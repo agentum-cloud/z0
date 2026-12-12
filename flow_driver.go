@@ -93,8 +93,17 @@ func (e *flowEngine) handler() Handler {
 			switch {
 			case r.Resource == fl.ResRun && (r.Op == OpCreate || fl.Drives(r.Action)): // a run is driven when it is made, and again when an operator retries, resumes or compensates it
 				return []string{"run"}
-			case r.Resource == fl.ResVersion && r.Action == "activate" && fl.Scheduled(r.New["definition"]): // the row of a schedule: decided from the write alone
-				return []string{flowScheduleTag}
+			case r.Resource == fl.ResFlow && r.Action == "activate": // the row of a schedule: the version put in force, as this transaction reads it
+				vid, _ := r.New["active_version_id"].(string)
+				v, found, err := ReaderFrom(ctx).Get(fl.ResVersion, vid)
+				if err != nil {
+					slog.Error("flow: the version of an activation could not be read", "version", vid, "error", err.Error())
+					panic(err) // the database's error: the write is run again
+				}
+				if found && fl.Scheduled(v["definition"]) {
+					return []string{flowScheduleTag + ":" + vid}
+				}
+				return nil
 			case fl.OwnResource(r.Resource):
 				return nil // the engine's own resources start nothing and wake nothing
 			}
@@ -131,8 +140,8 @@ func (e *flowEngine) handler() Handler {
 					err = run.trigger(ev, vid, via)
 				} else if tag == flowWakeTag {
 					err = run.wake(ev)
-				} else if tag == flowScheduleTag && ev.Resource == fl.ResVersion {
-					err = run.fire(ev)
+				} else if vid, ok := strings.CutPrefix(tag, flowScheduleTag+":"); ok && ev.Resource == fl.ResFlow {
+					err = run.fire(ev, vid)
 				}
 				if first == nil {
 					first = err
@@ -189,32 +198,46 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 	}
 	var tags []string
 	const page = model.MaxLimit
-	conds := []Filter{Eq("status", "active"), Eq("trigger_type", typ)}
+	conds := []Filter{Eq("trigger_type", typ)} // the flows whose version in force has the type (copied to the flow by its activation)
 	seen := map[string]bool{}
-	for { // every version in force of the type, a page at a time, oldest first (by created_at; an id has no order, so the next page starts AT the last time)
-		vs, err := ReaderFrom(ctx).List(fl.ResVersion, page, conds...)
+	read := func(vs []map[string]any, err error) []map[string]any {
 		if err != nil {
 			slog.Error("flow: the triggers of a write could not be read", "resource", r.Resource, "error", err.Error())
 			panic(err) // the database's error: the write is run again
 		}
+		return vs
+	}
+	for { // every flow of the type, a page at a time, oldest first (by created_at; an id has no order, so the next page starts AT the last time)
+		fs := read(ReaderFrom(ctx).List(fl.ResFlow, page, conds...))
 		fresh := 0
-		for _, v := range vs {
-			if id := flowStr(v, "id"); !seen[id] {
+		pointers := make([]any, 0, len(fs))
+		for _, f := range fs {
+			if id := flowStr(f, "id"); !seen[id] {
 				seen[id], fresh = true, fresh+1
-				switch fires, err := e.ops.Fires(r.Resource, v["definition"], r.At, r.Old, r.New); {
-				case err != nil: // a version in force that cannot be judged: this write is a logged 500 until it is replaced
-					slog.Error("flow: a trigger in force cannot be judged", "version", id, "error", err.Error())
-					panic(err)
-				case fires:
-					tags = append(tags, flowStartTag+id)
+				if v := flowStr(f, "active_version_id"); v != "" {
+					pointers = append(pointers, v)
 				}
 			}
 		}
-		// ponytail: a whole page of versions made in the same microsecond ends the paging (fresh is 0); it cannot happen to versions saved one by one
-		if len(vs) < page || fresh == 0 {
+		var vs []map[string]any
+		if len(pointers) > 0 {
+			vs = read(ReaderFrom(ctx).List(fl.ResVersion, page, model.CondIn("id", pointers...)))
+		}
+		for _, v := range vs {
+			id := flowStr(v, "id")
+			switch fires, err := e.ops.Fires(r.Resource, v["definition"], r.At, r.Old, r.New); {
+			case err != nil: // a version in force that cannot be judged: this write is a logged 500 until it is replaced
+				slog.Error("flow: a trigger in force cannot be judged", "version", id, "error", err.Error())
+				panic(err)
+			case fires:
+				tags = append(tags, flowStartTag+id)
+			}
+		}
+		// ponytail: a whole page of flows made in the same microsecond ends the paging (fresh is 0); it cannot happen to flows saved one by one
+		if len(fs) < page || fresh == 0 {
 			return tags
 		}
-		conds = append(conds[:2:2], Gte("created_at", vs[len(vs)-1]["created_at"]))
+		conds = append(conds[:1:1], Gte("created_at", fs[len(fs)-1]["created_at"]))
 	}
 }
 

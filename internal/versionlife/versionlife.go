@@ -111,6 +111,9 @@ func (s Spec) ParentHook(ctx context.Context, req model.Request, rec map[string]
 		return nil
 	}
 	fault := func(code, detail string) error {
+		if _, ok := rec[s.Pointer]; !ok {
+			rec[s.Pointer] = nil // so that the pointer of the fault names a member of the record
+		}
 		return model.FieldError{Field: "/" + s.Pointer, Code: code, Detail: detail}
 	}
 	switch {

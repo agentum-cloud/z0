@@ -23,24 +23,34 @@ import (
 // flowScheduleTag marks the tag of the activation of a version that has a schedule.
 const flowScheduleTag = "schedule"
 
-// fire is the delivery of the row of the schedule of the version of the event.
-func (r *flowRunner) fire(ev Event) error {
-	code, ver, _ := r.do(r.ctx, "GET", "/flow_versions/"+ev.RecordID, nil)
+// fire is the delivery of the row of the schedule of the version vid (the tag), made by an activation of the flow of the event (ev.RecordID).
+func (r *flowRunner) fire(ev Event, vid string) error {
+	code, flow, _ := r.do(r.ctx, "GET", "/flows/"+ev.RecordID, nil)
 	switch code {
 	case http.StatusOK:
 	case http.StatusNotFound:
-		slog.Info("flow: a schedule ended, its version is gone", "version", ev.RecordID)
+		slog.Info("flow: a schedule ended, its flow is gone", "flow", ev.RecordID)
 		return nil
 	default:
 		return later()
 	}
-	if flowStr(ver, "status") != "active" { // retired by another activation or by an operator: the schedule of this version ends
-		slog.Info("flow: a schedule ended, its version is no longer in force", "version", ev.RecordID)
+	if flowStr(flow, "active_version_id") != vid { // another version was activated, or this one was put in force again later: the schedule of this row ends
+		slog.Info("flow: a schedule ended, its version is no longer in force", "version", vid)
 		return nil
 	}
-	// The row is the one of the version's latest activation, or it ends: a version retired and activated again has a newer row, and the old one
-	// (still alive, delivered late) would fire what fell due in the gap. The version's own activated_at is the lower bound of every instant.
-	if act, err := time.Parse(time.RFC3339Nano, flowStr(ver, fl.ActivatedKey)); err == nil {
+	code, ver, _ := r.do(r.ctx, "GET", "/flow_versions/"+vid, nil)
+	switch code {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		slog.Info("flow: a schedule ended, its version is gone", "version", vid)
+		return nil
+	default:
+		return later()
+	}
+	ev.RecordID = vid // from here the code reads the event as the version's: its id is the record
+	// The row is the one of the flow's latest activation, or it ends: a version put in force again has a newer row, and the old one (still alive,
+	// delivered late) would fire what fell due in the gap. The flow's own activated_at is the lower bound of every instant.
+	if act, err := time.Parse(time.RFC3339Nano, flowStr(flow, fl.ActivatedKey)); err == nil {
 		if act.After(ev.At) {
 			slog.Info("flow: a schedule row ended, its version was activated again", "version", ev.RecordID)
 			return nil
