@@ -12,6 +12,13 @@ import (
 // of an operation of a batch. The citation is the id only and binds nothing: internal/approval checks it against the write and marks it used
 // (or, for a read, checks it read-only) and only then marks it Verified, and a table of permissions reads that as $request.approval_request.
 
+// ResApprovalRequest is the resource of the approval requests, and ApprovalOpen the status of one that can still be voted on and run: the
+// two words that internal/approval and the hand-over of internal/decision (a layer apart) both spell.
+const (
+	ResApprovalRequest = "approval_request"
+	ApprovalOpen       = "open"
+)
+
 type citeKey struct{}
 
 // Cite is ctx with the approval_request id cited; "" cites none (a batch operation that names none clears the one of its request).
@@ -64,8 +71,9 @@ func (c Citation) Bind(req Request) Request {
 	return req
 }
 
-// OfRecord is req with no citation when it names another record (by its Old or New) than the one the citation was checked for.
-func (req Request) OfRecord() Request {
+// OfRecord is req with no citation when it names another record (by its Old or New) than the one the citation was checked for. It is a
+// function and not a method, so that the public Request has no new name.
+func OfRecord(req Request) Request {
 	if req.approvalRec == "" {
 		return req
 	}

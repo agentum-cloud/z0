@@ -516,8 +516,6 @@ type Request struct {
 	// contains filtered or unexported fields
 }
 
-func (req Request) OfRecord() Request
-
 func ResourceName(s Interface) string
 
 func ResourceSlot(resource string) string

@@ -323,6 +323,35 @@ type Reader interface {
 	List(resource string, limit int, conds ...Cond) ([]map[string]any, error)
 }
 
+// EachPage reads every live record of resource that satisfies conds, a page of MaxLimit at a time, oldest first, and calls fn with the
+// records of each page not seen before; fn says it is done by returning true, or refuses with an error, which EachPage returns with the
+// database's own. The next page starts AT the last created_at (an id has no order), and the ids seen end the loop when a page brings none.
+// ponytail: a whole page of records made in the same microsecond ends the paging; records saved one by one cannot do it.
+func EachPage(r Reader, resource string, conds []Cond, fn func(fresh []map[string]any) (done bool, err error)) error {
+	seen := map[string]bool{}
+	cur := conds
+	for {
+		page, err := r.List(resource, MaxLimit, cur...)
+		if err != nil {
+			return err
+		}
+		var fresh []map[string]any
+		for _, rec := range page {
+			if id, _ := rec["id"].(string); !seen[id] {
+				seen[id] = true
+				fresh = append(fresh, rec)
+			}
+		}
+		if done, err := fn(fresh); done || err != nil {
+			return err
+		}
+		if len(page) < MaxLimit || len(fresh) == 0 {
+			return nil
+		}
+		cur = append(slices.Clone(conds), CondCmp("created_at", Gte, page[len(page)-1]["created_at"]))
+	}
+}
+
 // Closed is the rule of a resource nothing rules: it refuses every request. z0 gives it to every resource that has no Policy and no source.
 func Closed(context.Context, Reader, Request) (Decision, error) { return Deny(), nil }
 

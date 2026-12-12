@@ -14,12 +14,10 @@ import (
 	"github.com/agentum-cloud/z0/internal/decision"
 )
 
-// tableRecord declares the record fields the example rows test, for z0.Match.
+// tableRecord is the record type of z0.Match: the example rows test the system column created_by, and a type needs a field.
 type tableRecord struct{ z0.Schema }
 
-func (tableRecord) Fields() []z0.Field {
-	return []z0.Field{z0.Bool("redacted")}
-}
+func (tableRecord) Fields() []z0.Field { return []z0.Field{z0.String("note").Optional()} }
 
 // A tableCase is one question to an example table. "kind" is "" for a visitor; "move" is the operation or the move; a record is needed only
 // when a row tests it.
@@ -70,8 +68,6 @@ func TestExampleTables(t *testing.T) {
 	cat.Resources["invoice"] = resourceOf("invoice", []string{"pay"})
 
 	mine, theirs := map[string]any{"created_by": "ann"}, map[string]any{"created_by": "bob"}
-	hidden, shown := map[string]any{"redacted": true}, map[string]any{"redacted": false}
-	const rw, rwr = "settings:read settings:update", "settings:read settings:update settings:reveal"
 	for name, cases := range map[string][]tableCase{
 		"closed": {
 			{resource: "order", move: "get", kind: "person"},
@@ -119,20 +115,6 @@ func TestExampleTables(t *testing.T) {
 			{resource: "flow_wait", move: "list", kind: "person", allow: true},
 			{resource: "flow_wait", move: "create", kind: "person"},
 			{resource: "flow_wait", move: "update", kind: "service", handler: "z0_flow", allow: true},
-		},
-		"settings-approval": {
-			{resource: "setting", move: "confirm", kind: "person", scopes: rw, record: shown, allow: true},
-			{resource: "setting", move: "reject", kind: "person", scopes: rw, record: shown, allow: true},
-			{resource: "setting", move: "confirm", kind: "agent", scopes: rw, record: shown},
-			{resource: "setting", move: "confirm", kind: "person", via: "bot", scopes: rw, record: shown},
-			{resource: "setting", move: "confirm", kind: "person", scopes: rw, record: hidden},
-			{resource: "setting", move: "confirm", kind: "person", scopes: rwr, record: hidden, allow: true},
-			{resource: "setting", move: "get", kind: "agent", scopes: "settings:read", record: shown, allow: true},
-			{resource: "setting", move: "get", kind: "agent", scopes: "settings:update", record: shown},
-			{resource: "setting", move: "get", kind: "person", scopes: rw, record: hidden},
-			{resource: "setting", move: "get", kind: "person", scopes: rwr, record: hidden, allow: true},
-			{resource: "setting", move: "patch", kind: "person", scopes: rw, record: shown, allow: true},
-			{resource: "setting", move: "patch", kind: "person", scopes: "settings:read", record: shown},
 		},
 	} {
 		raw, err := os.ReadFile("testdata/tables/" + name + ".json")

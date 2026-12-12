@@ -216,6 +216,78 @@ func TestStaleRecordVersion(t *testing.T) {
 	}
 }
 
+// Case 4, the Part sub-case: a write of a line of a whole bumps the whole, so a request made before it is void, and one made after it runs.
+func TestStaleRecordAfterAPartWrite(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, nil, nil, Folio{}, FolioLine{})
+	fo := f.make(apAlice, "/folios", `{"title":"a"}`)
+	ask := func() string {
+		return f.make(apBob, "/approval_requests", `{"operation":"patch_folio","record_id":"`+fo+`","input":{"title":"b"},"expires_at":"`+inAnHour()+`"}`)
+	}
+	run := func(r string) (int, string) {
+		return f.do(apBob, "PATCH", "/folios/"+fo, `{"title":"b"}`, "If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/folios/"+fo)["version"]), "Approval-Request", r)
+	}
+	r := ask()
+	f.make(apAlice, "/folio_lines", `{"folio_id":"`+fo+`","price":1}`)
+	code, b := run(r)
+	mustHave(t, "a run after a write of a line of the record", code, b, 409, "approval_refused")
+	if f.status(r) != "open" {
+		t.Errorf("the refused run left the request %v, want open", f.status(r))
+	}
+	r = ask()
+	code, b = run(r)
+	mustHave(t, "a request made after the line write", code, b, 200)
+	if f.status(r) != "used" {
+		t.Errorf("the request is %v after its run, want used", f.status(r))
+	}
+}
+
+// Case 2 (plan 5, "the AI refund"): Alice's agent asks to set a weight (the amount) of parcel A to 500; a person who is no author votes; the
+// agent runs it, and the request is used in that transaction. Refused, with the request open: 600, parcel B, Alice running the agent's request,
+// the same agent for Bob, another agent for Alice. An uncited run is refused by the row.
+func TestAIRefundConfirmed(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, map[string]string{"bale": patchNeedsApproval}, map[string]string{"bale": votesInput}, Bale{})
+	a := f.make(apAlice, "/bales", `{"weight":1}`)
+	b := f.make(apAlice, "/bales", `{"weight":1}`)
+	r := f.make(apAgentAlice, "/approval_requests", `{"operation":"patch_bale","record_id":"`+a+`","input":{"weight":500},"expires_at":"`+inAnHour()+`"}`)
+	patch := func(tok, id string, weight int, cite string) (int, string) {
+		hdr := []string{"If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/bales/"+id)["version"])}
+		if cite != "" {
+			hdr = append(hdr, "Approval-Request", cite)
+		}
+		return f.do(tok, "PATCH", "/bales/"+id, fmt.Sprintf(`{"weight":%d}`, weight), hdr...)
+	}
+	code, body := patch(apAgentAlice, a, 500, "")
+	mustHave(t, "the agent's uncited run", code, body, 403, "needs-approval")
+	code, body = patch(apAgentAlice, a, 500, r)
+	mustHave(t, "the agent's run before a vote", code, body, 403, "needs-approval")
+	if code, body = f.vote(apCarol, r); code != 201 || !strings.Contains(body, `"by_author":false`) {
+		t.Fatalf("the person's vote: %d %s", code, body)
+	}
+	for _, c := range []struct {
+		name, tok, id string
+		weight        int
+	}{
+		{"600 instead of 500", apAgentAlice, a, 600},
+		{"another parcel", apAgentAlice, b, 500},
+		{"Alice running the agent's request", apAlice, a, 500},
+		{"the same agent for Bob", apAgentBob, a, 500},
+		{"another agent for Alice", "n-alice.agent.n-y", a, 500},
+	} {
+		code, body := patch(c.tok, c.id, c.weight, r)
+		mustHave(t, c.name, code, body, 409, "approval_refused")
+	}
+	if f.status(r) != "open" {
+		t.Errorf("the refused runs left the request %v, want open", f.status(r))
+	}
+	code, body = patch(apAgentAlice, a, 500, r)
+	mustHave(t, "the agent's run once confirmed", code, body, 200)
+	if f.status(r) != "used" || f.get(apAlice, "/bales/"+a)["weight"] != float64(500) {
+		t.Errorf("after the run the request is %v and the parcel %v, want used and 500", f.status(r), f.get(apAlice, "/bales/"+a)["weight"])
+	}
+}
+
 // Case 5: a request is used once: a second run, a retry with a new Idempotency-Key, a concurrent pair and two items of a batch.
 func TestSecondUseRefused(t *testing.T) {
 	t.Parallel()
@@ -628,5 +700,28 @@ func TestMCPRunCitesTheRequest(t *testing.T) {
 	}
 	if f.status(r) != "used" {
 		t.Errorf("the request is %v after its MCP run, want used", f.status(r))
+	}
+	// the other cases through MCP: a second run of a used request and a run of a cancelled one are refused
+	if text, isErr = tool(t, cs, "run", args(r)); !isErr {
+		t.Errorf("a second MCP run of a used request: %s, want a refusal", text)
+	}
+	d2 := f.make(apAlice, "/decisions", `{"name":"d2"}`)
+	v2 := f.make(apCarol, "/decision_versions", `{"decision_id":"`+d2+`","table":`+emptyTable+`}`)
+	made, isErr = tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/approval_requests"), "control": "create", "input": map[string]any{
+		"operation": "activate_decision", "record_id": d2, "input": map[string]any{"active_version_id": v2}, "expires_at": inAnHour()}})
+	if err := json.Unmarshal([]byte(made), &created); err != nil || isErr || created.Document.ID == "" {
+		t.Fatalf("the agent makes a second request: %v %s", isErr, made)
+	}
+	r2 := created.Document.ID
+	if code, b := f.vote(apAlice, r2); code != 201 {
+		t.Fatalf("Alice's vote on the second request: %d %s", code, b)
+	}
+	if code, b := f.do(apBob, "POST", "/approval_requests/"+r2+"/cancel", "", "If-Match", `"1.z0"`); code != 200 {
+		t.Fatalf("cancel: %d %s", code, b)
+	}
+	run2 := map[string]any{"href": hrefOf(t, cs, "/decisions") + "/" + d2, "control": "activate", "input": map[string]any{"active_version_id": v2},
+		"version": f.get(apAlice, "/decisions/"+d2)["version"], "approval_request": r2}
+	if text, isErr = tool(t, cs, "run", run2); !isErr {
+		t.Errorf("an MCP run of a cancelled request: %s, want a refusal", text)
 	}
 }

@@ -146,26 +146,23 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	return true, true, nil
 }
 
-// resRequest is the resource of the approval requests, core's own; a hand-over cancels every one that is open: the votes were given to the
-// owners that are gone.
-const resRequest = "approval_request"
-
-// cancelRequests cancels each open approval request, a page at a time, by the action cancel of the resource (the Strict edge open to
-// cancelled), so a run that cites one is refused.
+// cancelRequests cancels each open approval request of core's own resource (a hand-over: the votes were given to the owners that are gone),
+// a page at a time, by the action cancel (the Strict edge open to cancelled), so a run that cites one is refused. The query holds the open
+// ones only; each cancelled drops out of it, and the next page starts after the last one read.
 // Law: ApprovalRequest.declare_voids_requests
 func cancelRequests(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) error {
 	const page = 200
-	q := model.Query{SortField: "created_at", SortType: model.Time, Limit: page}
+	q := model.Query{
+		Filters:   []model.Where{{Field: "status", Type: model.String, Cmp: model.Eq, Value: model.ApprovalOpen}},
+		SortField: "created_at", SortType: model.Time, Limit: page,
+	}
 	for {
-		rows, err := tx.List(resRequest, q)
+		rows, err := tx.List(model.ResApprovalRequest, q)
 		if err != nil {
 			return err
 		}
 		for _, r := range rows {
-			if r["status"] != "open" {
-				continue
-			}
-			if _, err := seedHandle(ctx, tx, peers, by).Move(resRequest, versionlife.Str(r, "id"), "cancel", nil); err != nil {
+			if _, err := seedHandle(ctx, tx, peers, by).Move(model.ResApprovalRequest, versionlife.Str(r, "id"), "cancel", nil); err != nil {
 				return fmt.Errorf("policy: cancel of an approval request: %w", err)
 			}
 		}

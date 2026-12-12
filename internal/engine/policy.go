@@ -59,7 +59,7 @@ func copyOuter(o *model.Request) *model.Request {
 // asked is req as a rule or a hook gets it: copies of Old and New, which they may keep or change, with the set of writers cut out
 // of Old (and of New) and given as Writers.
 func asked(req model.Request) model.Request {
-	req = req.OfRecord() // a rule meets the citation only for the record it was verified for
+	req = model.OfRecord(req) // a rule meets the citation only for the record it was verified for
 	req.Old, req.New = maps.Clone(req.Old), maps.Clone(req.New)
 	req.Writers = slices.Clone(model.WritersOf(req.Old))
 	delete(req.Old, model.WritersField)

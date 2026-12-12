@@ -197,31 +197,24 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 		typ = r.Resource + "." + r.Action
 	}
 	var tags []string
-	const page = model.MaxLimit
-	conds := []Filter{Eq("trigger_type", typ)} // the flows whose version in force has the type (copied to the flow by its activation)
-	seen := map[string]bool{}
-	read := func(vs []map[string]any, err error) []map[string]any {
-		if err != nil {
-			slog.Error("flow: the triggers of a write could not be read", "resource", r.Resource, "error", err.Error())
-			panic(err) // the database's error: the write is run again
-		}
-		return vs
+	failed := func(err error) {
+		slog.Error("flow: the triggers of a write could not be read", "resource", r.Resource, "error", err.Error())
+		panic(err) // the database's error: the write is run again
 	}
-	for { // every flow of the type, a page at a time, oldest first (by created_at; an id has no order, so the next page starts AT the last time)
-		fs := read(ReaderFrom(ctx).List(fl.ResFlow, page, conds...))
-		fresh := 0
+	// every flow of the type (the flows whose version in force has it, copied to the flow by its activation), a page at a time, oldest first
+	err := model.EachPage(ReaderFrom(ctx), fl.ResFlow, []Filter{Eq("trigger_type", typ)}, func(fs []map[string]any) (bool, error) {
 		pointers := make([]any, 0, len(fs))
 		for _, f := range fs {
-			if id := flowStr(f, "id"); !seen[id] {
-				seen[id], fresh = true, fresh+1
-				if v := flowStr(f, "active_version_id"); v != "" {
-					pointers = append(pointers, v)
-				}
+			if v := flowStr(f, "active_version_id"); v != "" {
+				pointers = append(pointers, v)
 			}
 		}
-		var vs []map[string]any
-		if len(pointers) > 0 {
-			vs = read(ReaderFrom(ctx).List(fl.ResVersion, page, model.CondIn("id", pointers...)))
+		if len(pointers) == 0 {
+			return false, nil
+		}
+		vs, err := ReaderFrom(ctx).List(fl.ResVersion, model.MaxLimit, model.CondIn("id", pointers...))
+		if err != nil {
+			failed(err)
 		}
 		for _, v := range vs {
 			id := flowStr(v, "id")
@@ -233,12 +226,12 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 				tags = append(tags, flowStartTag+id)
 			}
 		}
-		// ponytail: a whole page of flows made in the same microsecond ends the paging (fresh is 0); it cannot happen to flows saved one by one
-		if len(fs) < page || fresh == 0 {
-			return tags
-		}
-		conds = append(conds[:1:1], Gte("created_at", fs[len(fs)-1]["created_at"]))
+		return false, nil
+	})
+	if err != nil {
+		failed(err)
 	}
+	return tags
 }
 
 // trigger makes the run of version vid for the event: as the account of its flow reads the record, and through the engine's api makes the run

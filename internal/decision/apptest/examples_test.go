@@ -30,7 +30,6 @@ func exampleCatalogue(extra ...string) decision.App {
 		resourceOf("note", nil),
 		resourceOf("project", nil, fieldOf("team_id", model.String)),
 		resourceOf("project_member", nil, fieldOf("person", model.String), fieldOf("team_id", model.String), fieldOf("active", model.Bool), fieldOf("role", model.String)),
-		resourceOf("setting", []string{"confirm", "reject"}, fieldOf("redacted", model.Bool)),
 		resourceOf("api_key", nil, fieldOf("name", model.String), fieldOf("actor", model.String), fieldOf("kind", model.String)),
 		resourceOf("flow", []string{"activate"}),
 		resourceOf("flow_version", nil),
@@ -41,12 +40,9 @@ func exampleCatalogue(extra ...string) decision.App {
 	for _, n := range extra {
 		rs = append(rs, resourceOf(n, nil))
 	}
-	// the modules' scopes no operation names, declared by their schemas (settings:read and :update are the setting's own)
+	// the modules' scopes no operation names, declared by their schemas
 	for i := range rs {
-		switch rs[i].Name {
-		case "setting":
-			rs[i].Scopes = []string{"settings:reveal"}
-		case "api_key":
+		if rs[i].Name == "api_key" {
 			rs[i].Scopes = []string{"identity:keys"}
 		}
 	}

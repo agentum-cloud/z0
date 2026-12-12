@@ -209,11 +209,12 @@ type row struct {
 	Changes                                      map[string]any
 }
 
-// trail is the rows of the trail of one resource, oldest first.
+// trail is the rows of the trail of one resource, oldest first: by record_version, then created_at, as docs/audit.md orders a record's rows
+// (two rows of a record may share an instant; the versions have no tie).
 func (g *rig) trail(resource string) []row {
 	g.t.Helper()
 	rs, err := g.pool.Query(context.Background(), `SELECT resource, op, coalesce(action, ''), coalesce(handler, ''), coalesce(request_id, ''), coalesce(created_by, ''), changes
-		FROM audits WHERE resource = $1 ORDER BY created_at, id`, resource)
+		FROM audits WHERE resource = $1 ORDER BY record_version, created_at, id`, resource)
 	if err != nil {
 		g.t.Fatal(err)
 	}

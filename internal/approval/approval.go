@@ -21,9 +21,9 @@ import (
 
 // The two resources, and the one status a request is voted on in.
 const (
-	ResRequest = "approval_request"
+	ResRequest = model.ResApprovalRequest
 	ResVote    = "approval"
-	Open       = "open"
+	Open       = model.ApprovalOpen
 )
 
 type operation struct {
@@ -328,29 +328,17 @@ func (c catalogue) vote(ctx context.Context, req model.Request, rec map[string]a
 		return closed
 	}
 	mine := account(req.Actor, req.Via)
-	// Every live vote of the request is read, a page at a time, oldest first: the check never decides on a cut list. The next page starts AT the
-	// last time (an id has no order), and the ids seen end the loop when a page brings none.
-	// ponytail: a whole page of votes made in the same microsecond ends the paging; votes are made one by one, so it cannot happen.
-	conds := []model.Cond{model.CondEq("approval_request_id", id)}
-	seen := map[string]bool{}
-	for {
-		votes, err := model.ReaderFrom(ctx).List(ResVote, model.MaxLimit, conds...)
-		if err != nil {
-			return err
-		}
-		fresh := 0
+	// Every live vote of the request is read, a page at a time: the check never decides on a cut list.
+	err = model.EachPage(model.ReaderFrom(ctx), ResVote, []model.Cond{model.CondEq("approval_request_id", id)}, func(votes []map[string]any) (bool, error) {
 		for _, v := range votes {
-			if vid := versionlife.Str(v, "id"); !seen[vid] {
-				seen[vid], fresh = true, fresh+1
-				if meets(mine, account(versionlife.Str(v, "created_by"), versionlife.Str(v, "created_via"))) {
-					return fault("/approval_request_id", model.CodeOneVote, "this account has a live vote on the request: withdraw it first")
-				}
+			if meets(mine, account(versionlife.Str(v, "created_by"), versionlife.Str(v, "created_via"))) {
+				return true, fault("/approval_request_id", model.CodeOneVote, "this account has a live vote on the request: withdraw it first")
 			}
 		}
-		if len(votes) < model.MaxLimit || fresh == 0 {
-			break
-		}
-		conds = []model.Cond{conds[0], model.CondCmp("created_at", model.Gte, votes[len(votes)-1]["created_at"])}
+		return false, nil
+	})
+	if err != nil {
+		return err
 	}
 	rec["by_author"] = meets(mine, idsOf(r["authors"]))
 	return nil
@@ -394,12 +382,16 @@ func Cited(o model.Operation, run Run) Run {
 // Law: ApprovalRequest.never_widens
 func Readable(ctx context.Context, tx model.Tx, resource, id, rid string, a model.Actor) bool {
 	req, found, err := tx.Get(ResRequest, rid)
-	if err != nil || !found || !model.IsLive(req) || req["status"] != Open || a.ID == "" || id == "" {
-		return false
-	}
+	return err == nil && found && a.ID != "" && id != "" && holds(ctx, req, resource, id, a.ID, a.Via, a.Kind)
+}
+
+// holds says the request req is live, open and not past its end, and was made by the principal (actor, via, kind) for this resource and
+// record: the test a read and a run both put to the request they cite.
+func holds(ctx context.Context, req model.Record, resource, id, actor, via string, kind model.Kind) bool {
 	end, err := time.Parse(time.RFC3339Nano, versionlife.Str(req, "expires_at"))
-	return err == nil && end.After(model.AtFrom(ctx)) && versionlife.Str(req, "created_by") == a.ID && versionlife.Str(req, "created_via") == a.Via &&
-		versionlife.Str(req, "created_kind") == string(a.Kind) && versionlife.Str(req, "resource") == resource && versionlife.Str(req, "record_id") == id
+	return model.IsLive(req) && req["status"] == Open && err == nil && end.After(model.AtFrom(ctx)) && versionlife.Str(req, "resource") == resource &&
+		versionlife.Str(req, "record_id") == id && versionlife.Str(req, "created_by") == actor && versionlife.Str(req, "created_via") == via &&
+		versionlife.Str(req, "created_kind") == string(kind)
 }
 
 // check reads the request rid and the record, raw, and says whether the run o of r on id with body, by by, is the one the request holds.
@@ -412,12 +404,7 @@ func check(ctx context.Context, tx model.Tx, o model.Operation, r model.Resource
 	if body == nil {
 		body = model.Record{}
 	}
-	end, perr := time.Parse(time.RFC3339Nano, versionlife.Str(req, "expires_at"))
-	switch {
-	case !found, !model.IsLive(req), req["status"] != Open, perr != nil, !end.After(model.AtFrom(ctx)),
-		versionlife.Str(req, "operation") != o.ID, versionlife.Str(req, "resource") != r.Name, versionlife.Str(req, "record_id") != id,
-		versionlife.Str(req, "created_by") != by.By, versionlife.Str(req, "created_via") != by.Via, versionlife.Str(req, "created_kind") != string(by.Kind),
-		!sameBody(map[string]any(body), req):
+	if !found || versionlife.Str(req, "operation") != o.ID || !holds(ctx, req, r.Name, id, by.By, by.Via, by.Kind) || !sameBody(map[string]any(body), req) {
 		return nil, model.ErrApprovalRefused
 	}
 	if id == "" {

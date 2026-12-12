@@ -21,8 +21,7 @@ func TestShippedDirectRowsKeepPolarity(t *testing.T) {
 		"examples/identity/seed.json", "examples/identity/testdata/seed.json", "examples/settings-approval/policy/seed.json",
 		"contrib/identity/testdata/tables.json", "internal/decision/seeds/decisions.json",
 		"internal/decision/apptest/testdata/tables/confirm-mfa.json", "internal/decision/apptest/testdata/tables/flow-approval.json",
-		"internal/decision/apptest/testdata/tables/settings-approval.json", "internal/decision/apptest/testdata/examples/confirm-mfa.json",
-		"internal/decision/apptest/testdata/examples/flow-approval.json", "internal/decision/apptest/testdata/examples/settings-approval.json",
+		"internal/decision/apptest/testdata/examples/confirm-mfa.json", "internal/decision/apptest/testdata/examples/flow-approval.json",
 	}
 	const viaSelf = `{"field":"$actor.via","intersects":{"ref":"$actor.via"}}`
 	sites := 0
@@ -82,8 +81,8 @@ func TestShippedDirectRowsKeepPolarity(t *testing.T) {
 		}
 		rows(doc)
 	}
-	if sites != 26 { // every row that read the direct row: the 27 of before, less the two that the proposal rows of settings-approval held (G6: its seed keeps one, `approve-person-only`), plus the `approve-person-only` of the shipped decisions seed (G6 F1); the two rows `admin-offboards` of 18.2d-3 are among them
-		t.Errorf("the shipped direct rows are %d, want 26", sites)
+	if sites != 22 { // every row that read the direct row: the 27 of before, less the two that the proposal rows of settings-approval held (G6: its seed keeps one, `approve-person-only`), plus the `approve-person-only` of the shipped decisions seed (G6 F1), less the four of the two synthetic settings tables (G6 F2); the two rows `admin-offboards` of 18.2d-3 are among them
+		t.Errorf("the shipped direct rows are %d, want 22", sites)
 	}
 }
 

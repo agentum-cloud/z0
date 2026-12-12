@@ -46,8 +46,8 @@ func (Approver) Hook() Hook {
 
 func init() { rowsOf[reflect.TypeOf(Approver{})] = "[" + allowRow + "]" }
 
-// 18.27a F5: a Hook's Writer.Patch of an approval (an Immutable resource) fails, whatever the record: the guard of an Immutable resource comes first.
-func TestAHooksWriterCannotPatchADecisionApproval(t *testing.T) {
+// 18.27a F5: a Hook's Writer.Patch of a record of an Immutable resource fails, whatever the record: the guard of an Immutable resource comes first.
+func TestAHooksWriterCannotPatchAnImmutableRecord(t *testing.T) {
 	url := scratch(t)
 	schemas := []Interface{Approver{}, Frozen{}}
 	exec(t, url, seededDDL(t, schemas))
