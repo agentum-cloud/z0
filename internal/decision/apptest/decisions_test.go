@@ -166,7 +166,7 @@ func TestDecisionVersionSaveCheck(t *testing.T) {
 		`[{"name":"approvals","value":{"count":{"resource":"refund_approval","where":{"all":[{"field":"refund_id","eq":{"ref":"$record.id"}},{"field":"refund_version","eq":{"ref":"$old.version"}}]}}}}]`,
 		`{"key":"small","when":{"all":[{"field":"$request.action","eq":"update"},{"field":"amount","lte":500},{"field":"$input.approvals","gte":1}]},"then":{"effect":"allow"}}`)))
 	a.want(201, "POST", "/decision_versions", versionOf(versions, permTable("",
-		`{"key":"creator-only","when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"created_by","ne":{"ref":"$actor.id"}}]},"then":{"effect":"deny"}}`)))
+		`{"key":"creator-only","when":{"all":[{"field":"$request.action","in":["delete"]},{"field":"created_by","ne":{"ref":"$actor.id"}}]},"then":{"effect":"deny"}}`)))
 	a.want(201, "POST", "/decision_versions", versionOf(level, levelTable))
 	a.want(201, "POST", "/decision_versions", versionOf(level,
 		`{"hit":"PRIORITY","outputs":[{"name":"level","values":["high","low"]}],"rows":[{"key":"k","when":{"field":"$request.kind","eq":"agent"},"then":{"level":"high"}}]}`))
@@ -226,8 +226,6 @@ func TestAnUnindexedReadIsRefusedOrWarnedAtSave(t *testing.T) {
 	one(v)
 	id := v["id"].(string)
 	one(a.want(200, "GET", "/decision_versions/"+id, ""))
-	a.want(400, "PATCH", "/decision_versions/"+id, `{"warnings":[],"reason":"edited"}`, "generated")
-	one(a.want(200, "PATCH", "/decision_versions/"+id, `{"reason":"edited"}`))
 }
 
 // Capped has a name no index leads and a seat that one does; Roster is what a list of names is read from.

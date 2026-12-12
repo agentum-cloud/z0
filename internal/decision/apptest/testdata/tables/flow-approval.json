@@ -11,24 +11,8 @@
           "key": "person-or-agent",
           "then": {"effect": "allow"},
           "when": {"all": [
-            {"field": "$request.action", "in": ["get", "list", "create", "update", "patch", "delete", "restore", "activate", "discard"]},
+            {"field": "$request.action", "in": ["get", "list", "create", "delete"]},
             {"field": "$request.kind", "in": ["person", "agent"]}
-          ]}
-        },
-        {
-          "key": "activate-person",
-          "then": {"effect": "deny"},
-          "when": {"all": [
-            {"field": "$request.action", "eq": "activate"},
-            {"field": "$request.kind", "ne": "person"}
-          ]}
-        },
-        {
-          "key": "activate-direct",
-          "then": {"effect": "deny"},
-          "when": {"all": [
-            {"field": "$request.action", "eq": "activate"},
-            {"any": [{"field": "$actor.via", "intersects": {"ref": "$actor.via"}}, {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}]}
           ]}
         }
       ]
@@ -54,8 +38,24 @@
           "key": "write",
           "then": {"effect": "allow"},
           "when": {"all": [
-            {"field": "$request.action", "in": ["create", "update", "patch", "delete", "restore"]},
+            {"field": "$request.action", "in": ["create", "update", "patch", "delete", "restore", "activate"]},
             {"field": "$request.kind", "in": ["person", "agent"]}
+          ]}
+        },
+        {
+          "key": "activate-person",
+          "then": {"effect": "deny"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "activate"},
+            {"field": "$request.kind", "ne": "person"}
+          ]}
+        },
+        {
+          "key": "activate-direct",
+          "then": {"effect": "deny"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "activate"},
+            {"any": [{"field": "$actor.via", "intersects": {"ref": "$actor.via"}}, {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}]}
           ]}
         }
       ]

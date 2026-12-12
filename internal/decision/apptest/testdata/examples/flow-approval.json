@@ -31,12 +31,7 @@
                   "get",
                   "list",
                   "create",
-                  "update",
-                  "patch",
-                  "delete",
-                  "restore",
-                  "activate",
-                  "discard"
+                  "delete"
                 ]
               },
               {
@@ -46,39 +41,6 @@
                   "agent"
                 ]
               }
-            ]
-          }
-        },
-        {
-          "key": "activate-person",
-          "then": {
-            "effect": "deny"
-          },
-          "when": {
-            "all": [
-              {
-                "eq": "activate",
-                "field": "$request.action"
-              },
-              {
-                "field": "$request.kind",
-                "ne": "person"
-              }
-            ]
-          }
-        },
-        {
-          "key": "activate-direct",
-          "then": {
-            "effect": "deny"
-          },
-          "when": {
-            "all": [
-              {
-                "eq": "activate",
-                "field": "$request.action"
-              },
-              {"any": [{"field": "$actor.via", "intersects": {"ref": "$actor.via"}}, {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}]}
             ]
           }
         }
@@ -139,7 +101,8 @@
                   "update",
                   "patch",
                   "delete",
-                  "restore"
+                  "restore",
+                  "activate"
                 ]
               },
               {
@@ -147,6 +110,57 @@
                 "in": [
                   "person",
                   "agent"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "key": "activate-person",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "eq": "activate",
+                "field": "$request.action"
+              },
+              {
+                "field": "$request.kind",
+                "ne": "person"
+              }
+            ]
+          }
+        },
+        {
+          "key": "activate-direct",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "eq": "activate",
+                "field": "$request.action"
+              },
+              {
+                "any": [
+                  {
+                    "field": "$actor.via",
+                    "intersects": {
+                      "ref": "$actor.via"
+                    }
+                  },
+                  {
+                    "field": "$request.token",
+                    "not_in": [
+                      "session",
+                      "access",
+                      "key",
+                      "oauth"
+                    ]
+                  }
                 ]
               }
             ]
@@ -260,7 +274,25 @@
                   "terminate"
                 ]
               },
-              {"any": [{"field": "$actor.via", "intersects": {"ref": "$actor.via"}}, {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}]}
+              {
+                "any": [
+                  {
+                    "field": "$actor.via",
+                    "intersects": {
+                      "ref": "$actor.via"
+                    }
+                  },
+                  {
+                    "field": "$request.token",
+                    "not_in": [
+                      "session",
+                      "access",
+                      "key",
+                      "oauth"
+                    ]
+                  }
+                ]
+              }
             ]
           }
         },

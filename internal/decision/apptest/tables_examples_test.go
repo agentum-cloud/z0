@@ -98,12 +98,12 @@ func TestExampleTables(t *testing.T) {
 			{resource: "invoice", move: "pay", kind: "person", via: "bot", amr: "mfa"},
 		},
 		"flow-approval": {
-			{resource: "flow_version", move: "discard", kind: "agent", allow: true},
-			{resource: "flow_version", move: "update", kind: "person", allow: true},
+			{resource: "flow_version", move: "create", kind: "agent", allow: true},
+			{resource: "flow_version", move: "delete", kind: "person", allow: true},
 			{resource: "flow_version", move: "get", kind: "service"},
-			{resource: "flow_version", move: "activate", kind: "person", allow: true},
-			{resource: "flow_version", move: "activate", kind: "agent"},
-			{resource: "flow_version", move: "activate", kind: "person", via: "bot"}, // the agent behind the token: not acting for themselves
+			{resource: "flow", move: "activate", kind: "person", allow: true},
+			{resource: "flow", move: "activate", kind: "agent"},
+			{resource: "flow", move: "activate", kind: "person", via: "bot"}, // the agent behind the token: not acting for themselves
 			{resource: "flow", move: "create", kind: "agent", allow: true},
 			{resource: "flow", move: "get", kind: "service"},
 			{resource: "flow_run", move: "get", kind: "person", allow: true},

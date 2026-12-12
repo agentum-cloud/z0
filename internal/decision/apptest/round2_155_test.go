@@ -75,7 +75,7 @@ func TestEvaluateAsksBeforeItComputes(t *testing.T) {
 // is refused and a token with it gets past the scope check.
 func TestTheEvaluateScopeComesFromItsRead(t *testing.T) {
 	a := newJudgedBy(t, scopedVerify)
-	a.engineTables(permTable("", row("editors", "allow", actionIn(`"get","list","create","activate"`))))
+	a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))))
 	names, err := z0.Scopes([]z0.Interface{Refund{}})
 	if err != nil || !slices.Contains(names, "decisions:evaluate") {
 		t.Fatalf("scope names: %v %v", names, err)
