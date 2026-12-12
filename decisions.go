@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	appr "github.com/agentum-cloud/z0/internal/approval"
 	dec "github.com/agentum-cloud/z0/internal/decision"
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -18,7 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The decision tables are core resources of every app: a decision and the versions of its table. An approval of a version is the app's own resource, with an edge to [DecisionVersion]. The
+// The decision tables are core resources of every app: a decision and the versions of its table. The approvals are core's too (approvals.go). The
 // permission table in force of a resource judges it (internal/decision); a resource with none is closed. Their hooks are the judge's, set at assembly.
 
 // decision is one decision table kept as records; with a resource it is the permission table of that resource, one per resource. The
@@ -37,22 +38,22 @@ func (decision) Fields() []Field {
 
 // Edges: the version in force, written by the activate action alone (its Input; any other write of it is 400 immutable).
 func (decision) Edges() []Edge {
-	return []Edge{To("active_version", DecisionVersion{}).Optional().Immutable()}
+	return []Edge{To("active_version", decisionVersion{}).Optional().Immutable()}
 }
 
 // Actions: activate puts a version of this decision in force; the request is judged by the table in force of decision.
 // Law: Decisions.one_activation_per_revision
 func (decision) Actions() []Action { return []Action{Act("activate").Input("active_version_id")} }
 
-// DecisionVersion is one version of the table of a decision.
-type DecisionVersion struct{ Schema }
+// decisionVersion is one version of the table of a decision.
+type decisionVersion struct{ Schema }
 
 // Immutable: a version is created, read and deleted, never written; the decision's activate action puts one in force.
 // Law: Decisions.immutable_resource_constant
-func (DecisionVersion) Immutable() bool { return true }
+func (decisionVersion) Immutable() bool { return true }
 
 // Fields lists the version.
-func (DecisionVersion) Fields() []Field {
+func (decisionVersion) Fields() []Field {
 	return []Field{
 		JSON("table").grammar(dec.TableGrammar).Comment("The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md."),
 		String("reason").MaxLen(500).Optional().Comment("Why this change."),
@@ -61,14 +62,10 @@ func (DecisionVersion) Fields() []Field {
 }
 
 // Edges: the decision the version is of.
-func (DecisionVersion) Edges() []Edge { return []Edge{To("decision", decision{}).Immutable()} }
-
-// Writers: a version keeps who wrote it (actor and chain), so a row of an approval table can refuse a writer of the version it approves
-// (`writers intersects ...`); a version is never written after its create, so they stay as the create left them.
-func (DecisionVersion) Writers() bool { return true }
+func (decisionVersion) Edges() []Edge { return []Edge{To("decision", decision{}).Immutable()} }
 
 // coreSchemas are the schema types core declares for every app, after the app's own.
-var coreSchemas = []Interface{decision{}, DecisionVersion{}, flow{}, flowVersion{}, flowRun{}, flowStep{}, flowWait{}}
+var coreSchemas = []Interface{decision{}, decisionVersion{}, flow{}, flowVersion{}, flowRun{}, flowStep{}, flowWait{}, approvalRequest{}, approval{}}
 
 // plugLoginMethods: see Plugin.LoginMethods.
 func plugLoginMethods(names ...string) Option {
@@ -246,7 +243,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	for i := range hooked { // before the flow engine reads them: the save of a flow refuses a step core's route alone makes
 		hooked[i].Only, hooked[i].Confirms = only[hooked[i].Name], confirms[hooked[i].Name]
 	}
-	out := fl.Hooks(hooked, allowed, readAsRun, flowWaitTimeout.Get)
+	out := appr.Hooks(fl.Hooks(hooked, allowed, readAsRun, flowWaitTimeout.Get))
 	for i := range out {
 		out[i].Policy, out[i].Hides = j.Rules(out[i].Name), j.Hides(out[i].Name)
 	}

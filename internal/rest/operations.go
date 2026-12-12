@@ -24,17 +24,6 @@ type operation struct {
 	run   func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (rec model.Record, found bool, err error)
 }
 
-// prepare checks and completes the body of the row the way the engine expects it; the error is an *engine.Invalid.
-func (op operation) prepare(r model.Resource, rec model.Record) error {
-	switch op.Body {
-	case model.BodyCreate:
-		return engine.PrepareCreate(r, rec, false)
-	case model.BodyPatch, model.BodyMove:
-		return engine.Prepare(r, rec, true) // a patch is checked after it is merged
-	}
-	return engine.PrepareReplace(r, rec)
-}
-
 const (
 	textForbidden         = "a policy refused the request"
 	textInsufficientScope = "the token lacks a scope this request needs: ask the authorization server for the scope member and try again"

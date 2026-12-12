@@ -24,7 +24,7 @@ func (LockedLine) Edges() []Edge   { return []Edge{To("locked", Locked{}).Part()
 type VersionLine struct{ Schema }
 
 func (VersionLine) Fields() []Field { return []Field{Int("price")} }
-func (VersionLine) Edges() []Edge   { return []Edge{To("decision_version", DecisionVersion{}).Part()} }
+func (VersionLine) Edges() []Edge   { return []Edge{To("decision_version", decisionVersion{}).Part()} }
 
 // RT98 sec M1: a Part edge onto an Immutable resource (a version of core, an app's own) is refused at start: the bump of a part's write
 // would change a record that is created and deleted, never written.

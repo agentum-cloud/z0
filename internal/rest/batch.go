@@ -258,7 +258,7 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 		if row.Read != nil { // its own run reads it
 			return op, "", nil
 		}
-		if inv, ok := errors.AsType[*engine.Invalid](row.prepare(r, op.body)); ok {
+		if inv, ok := errors.AsType[*engine.Invalid](engine.PrepareBody(r, row.Body, op.body)); ok {
 			return op, "", inv
 		}
 	}

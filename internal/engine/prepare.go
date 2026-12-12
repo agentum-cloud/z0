@@ -136,6 +136,18 @@ func PrepareCreate(r model.Resource, rec model.Record, own bool) error {
 	return newInvalid(faults)
 }
 
+// PrepareBody prepares the body of an operation row of kind kind the way the engine expects it (the one place REST's routes, /batch and
+// the approval request's Hook share); the error is an *Invalid.
+func PrepareBody(r model.Resource, kind model.BodyKind, rec model.Record) error {
+	switch kind {
+	case model.BodyCreate:
+		return PrepareCreate(r, rec, false)
+	case model.BodyPatch, model.BodyMove:
+		return Prepare(r, rec, true) // a patch is checked after it is merged
+	}
+	return PrepareReplace(r, rec)
+}
+
 // checkImmutable is the fault of a write that gives an Immutable field of r other than open another value than old has (none is the same
 // as none). open is the Input of the action the route names (namedInput), never a derived one's. It runs on the record the engine ends
 // with, after the hook, so a body, a merge and a hook are all held to it.

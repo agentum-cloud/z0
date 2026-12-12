@@ -309,7 +309,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 			} else {
 				body = b
 			}
-			if err := op.prepare(h.r, body); err != nil {
+			if err := engine.PrepareBody(h.r, op.Body, body); err != nil {
 				if _, invalid := errors.AsType[*engine.Invalid](err); invalid || op.Body != model.BodyPatch && op.Body != model.BodyMove { // a patch is not checked here: another fault of Prepare is the server's to classify
 					problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
 				} else {
