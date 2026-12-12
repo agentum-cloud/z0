@@ -17,8 +17,9 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ops) != 12+13+38 || ops[0].ID != "batch" || ops[0].Scope != "" || ops[0].Effect != EffectWrite || !ops[0].Idempotent { // with core's 13 of the decisions and 38 of the flows
-		t.Fatalf("want batch first among 12+13+38 operations, got %d: %+v", len(ops), ops[0])
+	batch := mustOp(t, ops, "batch")
+	if len(ops) != 12+13+38+12 || batch.Scope != "" || batch.Effect != EffectWrite || !batch.Idempotent { // with core's 13 of the decisions, 38 of the flows and 12 of the approvals
+		t.Fatalf("want batch among 12+13+38+12 operations, got %d: %+v", len(ops), batch)
 	}
 	if !slices.IsSortedFunc(ops, func(a, b Operation) int { return strings.Compare(a.Path+" "+a.Method, b.Path+" "+b.Method) }) {
 		t.Errorf("the operations are not in the order of the OpenAPI paths")
@@ -45,8 +46,8 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 		"cancel_purchase":  {effect: EffectHighImpact, scope: "purchases:cancel", from: []string{"new", "paid"}, to: "cancelled", input: []string{"cancel_reason"}, ifMatch: true, idem: true, errorHas: "invalid_header"},
 		"reopen_purchase":  {effect: EffectWrite, scope: "purchases:reopen", ifMatch: true, idem: true, errorHas: "invalid_header"},
 	}
-	for _, o := range ops[1:] {
-		if coreResource(o.Resource) { // TestTheRowSaysItsOpAndResult lists them
+	for _, o := range ops {
+		if o.ID == "batch" || coreResource(o.Resource) { // TestTheRowSaysItsOpAndResult lists them
 			continue
 		}
 		w, ok := want[o.ID]
@@ -83,7 +84,7 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 
 // coreResource says whether name is one of core's seven resources, the decision tables and the flows, which every app has.
 func coreResource(name string) bool {
-	return slices.Contains([]string{"decision", "decision_version", "flow", "flow_version", "flow_run", "flow_step", "flow_wait"}, name)
+	return slices.Contains([]string{"decision", "decision_version", "flow", "flow_version", "flow_run", "flow_step", "flow_wait", "approval_request", "approval"}, name)
 }
 
 func mustOp(t *testing.T, ops []Operation, id string) Operation {
@@ -179,6 +180,15 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 		}
 		for _, m := range r.moves {
 			want[m+"_"+r.name] = row{OpPatch, ResultRecord, r.plural + ":" + m}
+		}
+	}
+	// core's two approval resources: an approval is Immutable (no update, patch or restore); a request has the seven rows and its cancel
+	for _, r := range []struct{ name, plural string }{{"approval_request", "approval_requests"}, {"approval", "approvals"}} {
+		want["list_"+r.plural], want["get_"+r.name] = row{OpList, ResultPage, r.plural + ":read"}, row{OpGet, ResultRecord, r.plural + ":read"}
+		want["create_"+r.name], want["delete_"+r.name] = row{OpCreate, ResultRecord, r.plural + ":create"}, row{OpDelete, ResultNone, r.plural + ":delete"}
+		if r.name == "approval_request" {
+			want["update_"+r.name], want["patch_"+r.name] = row{OpUpdate, ResultRecord, r.plural + ":update"}, row{OpPatch, ResultRecord, r.plural + ":update"}
+			want["restore_"+r.name], want["cancel_"+r.name] = row{OpRestore, ResultRecord, r.plural + ":restore"}, row{OpPatch, ResultRecord, r.plural + ":cancel"}
 		}
 	}
 	if len(ops) != len(want) {

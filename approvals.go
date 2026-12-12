@@ -29,7 +29,9 @@ func (approvalRequest) Fields() []Field {
 
 // Hook: the one of internal/approval is set at assembly (judged), over this one, which only lets the schema check that the HookSet fields it
 // leaves required have a Hook to give them a value.
-func (approvalRequest) Hook() Hook { return func(context.Context, Request, map[string]any) error { return nil } }
+func (approvalRequest) Hook() Hook {
+	return func(context.Context, Request, map[string]any) error { return nil }
+}
 
 // Actions: cancel ends a request that is open. `used` has no action: core alone writes it, in the transaction of the run.
 func (approvalRequest) Actions() []Action {
@@ -52,7 +54,9 @@ func (approval) Fields() []Field {
 }
 
 // Hook: as approvalRequest's.
-func (approval) Hook() Hook { return func(context.Context, Request, map[string]any) error { return nil } }
+func (approval) Hook() Hook {
+	return func(context.Context, Request, map[string]any) error { return nil }
+}
 
 // Edges: the request voted on.
 func (approval) Edges() []Edge {

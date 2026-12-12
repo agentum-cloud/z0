@@ -1,6 +1,679 @@
 {
   "components": {
     "schemas": {
+      "approval": {
+        "additionalProperties": false,
+        "properties": {
+          "approval_request_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "by_author": {
+            "description": "The voter's account meets the authors of the request; stamped by core. Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "approval_create": {
+        "additionalProperties": false,
+        "properties": {
+          "approval_request_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "by_author": {
+            "description": "The voter's account meets the authors of the request; stamped by core. Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "verdict",
+          "approval_request_id"
+        ],
+        "type": "object"
+      },
+      "approval_patch": {
+        "additionalProperties": false,
+        "properties": {
+          "approval_request_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "by_author": {
+            "description": "The voter's account meets the authors of the request; stamped by core. Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "reason": {
+            "maxLength": 500,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verdict": {
+            "enum": [
+              "approve",
+              "reject",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "approval_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "approval_request_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "by_author": {
+            "description": "The voter's account meets the authors of the request; stamped by core. Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "verdict",
+          "approval_request_id"
+        ],
+        "type": "object"
+      },
+      "approval_request": {
+        "additionalProperties": false,
+        "properties": {
+          "authors": {
+            "description": "The ids of the requester, the agents it acted through and the makers of the records the input names: a vote of one of them counts as by_author; stamped by core. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "x-z0-kind": "json"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "The instant after which the request cannot be voted on or run, by the database's clock. Immutable: set on create, never changed.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "input": {
+            "description": "The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
+            "x-z0-kind": "json"
+          },
+          "operation": {
+            "description": "The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "record_id": {
+            "description": "The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "record_version": {
+            "description": "The version of the record when the request was made: any write of it after this voids the request; stamped by core. Set by z0 or the module, never by a client.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "readOnly": true,
+            "type": "integer"
+          },
+          "resource": {
+            "description": "The resource of the operation; stamped by core. Set by z0 or the module, never by a client.",
+            "maxLength": 40,
+            "readOnly": true,
+            "type": "string"
+          },
+          "status": {
+            "default": "open",
+            "description": "open; used: the run it names committed, set by core alone; cancelled.",
+            "enum": [
+              "open",
+              "used",
+              "cancelled"
+            ],
+            "type": "string",
+            "x-z0-strict": true
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "approval_request_create": {
+        "additionalProperties": false,
+        "properties": {
+          "authors": {
+            "description": "The ids of the requester, the agents it acted through and the makers of the records the input names: a vote of one of them counts as by_author; stamped by core. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "x-z0-kind": "json"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "The instant after which the request cannot be voted on or run, by the database's clock. Immutable: set on create, never changed.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "input": {
+            "description": "The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
+            "x-z0-kind": "json"
+          },
+          "operation": {
+            "description": "The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "record_id": {
+            "description": "The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "record_version": {
+            "description": "The version of the record when the request was made: any write of it after this voids the request; stamped by core. Set by z0 or the module, never by a client.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "readOnly": true,
+            "type": "integer"
+          },
+          "resource": {
+            "description": "The resource of the operation; stamped by core. Set by z0 or the module, never by a client.",
+            "maxLength": 40,
+            "readOnly": true,
+            "type": "string"
+          },
+          "status": {
+            "default": "open",
+            "description": "open; used: the run it names committed, set by core alone; cancelled.",
+            "enum": [
+              "open",
+              "used",
+              "cancelled"
+            ],
+            "type": "string",
+            "x-z0-strict": true
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "operation",
+          "input",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "approval_request_patch": {
+        "additionalProperties": false,
+        "properties": {
+          "authors": {
+            "description": "The ids of the requester, the agents it acted through and the makers of the records the input names: a vote of one of them counts as by_author; stamped by core. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "x-z0-kind": "json"
+          },
+          "expires_at": {
+            "description": "The instant after which the request cannot be voted on or run, by the database's clock. Immutable: set on create, never changed.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "input": {
+            "description": "The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
+            "x-z0-kind": "json"
+          },
+          "operation": {
+            "description": "The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed.",
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "record_id": {
+            "description": "The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed.",
+            "maxLength": 36,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "record_version": {
+            "description": "The version of the record when the request was made: any write of it after this voids the request; stamped by core. Set by z0 or the module, never by a client.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "readOnly": true,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "resource": {
+            "description": "The resource of the operation; stamped by core. Set by z0 or the module, never by a client.",
+            "maxLength": 40,
+            "readOnly": true,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "open; used: the run it names committed, set by core alone; cancelled.",
+            "enum": [
+              "open",
+              "used",
+              "cancelled",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-z0-strict": true
+          }
+        },
+        "type": "object"
+      },
+      "approval_request_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "authors": {
+            "description": "The ids of the requester, the agents it acted through and the makers of the records the input names: a vote of one of them counts as by_author; stamped by core. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "x-z0-kind": "json"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "The instant after which the request cannot be voted on or run, by the database's clock. Immutable: set on create, never changed.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "input": {
+            "description": "The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
+            "x-z0-kind": "json"
+          },
+          "operation": {
+            "description": "The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "record_id": {
+            "description": "The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "record_version": {
+            "description": "The version of the record when the request was made: any write of it after this voids the request; stamped by core. Set by z0 or the module, never by a client.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "readOnly": true,
+            "type": "integer"
+          },
+          "resource": {
+            "description": "The resource of the operation; stamped by core. Set by z0 or the module, never by a client.",
+            "maxLength": 40,
+            "readOnly": true,
+            "type": "string"
+          },
+          "status": {
+            "default": "open",
+            "description": "open; used: the run it names committed, set by core alone; cancelled.",
+            "enum": [
+              "open",
+              "used",
+              "cancelled"
+            ],
+            "type": "string",
+            "x-z0-strict": true
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "operation",
+          "input",
+          "expires_at"
+        ],
+        "type": "object"
+      },
       "decision": {
         "additionalProperties": false,
         "properties": {
@@ -4357,6 +5030,1877 @@
         "summary": "the entry of the service: a link to every resource"
       }
     },
+    "/approval_requests": {
+      "get": {
+        "operationId": "list_approval_requests",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the next value of the previous page; it belongs to the sort that made it",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "a - in front sorts downwards; the record id breaks ties",
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "also list the deleted records",
+            "in": "query",
+            "name": "include_deleted",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "id equal to one of the values",
+            "explode": false,
+            "in": "query",
+            "name": "id_in",
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "description": "created_at greater than the value",
+            "in": "query",
+            "name": "created_at_gt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at greater than or equal to the value",
+            "in": "query",
+            "name": "created_at_gte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at less than the value",
+            "in": "query",
+            "name": "created_at_lt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at less than or equal to the value",
+            "in": "query",
+            "name": "created_at_lte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at greater than the value",
+            "in": "query",
+            "name": "updated_at_gt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at greater than or equal to the value",
+            "in": "query",
+            "name": "updated_at_gte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at less than the value",
+            "in": "query",
+            "name": "updated_at_lt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at less than or equal to the value",
+            "in": "query",
+            "name": "updated_at_lte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "operation equal to the value",
+            "in": "query",
+            "name": "operation",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "resource equal to the value",
+            "in": "query",
+            "name": "resource",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "record_id equal to the value",
+            "in": "query",
+            "name": "record_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "status equal to the value",
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "enum": [
+                "open",
+                "used",
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "status equal to one of the values",
+            "explode": false,
+            "in": "query",
+            "name": "status_in",
+            "schema": {
+              "items": {
+                "enum": [
+                  "open",
+                  "used",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/approval_request"
+                      },
+                      "type": "array"
+                    },
+                    "next": {
+                      "description": "cursor of the next page; absent on the last page",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "a page of approval_requests",
+            "headers": {
+              "Link": {
+                "description": "the first and the next page (RFC 8288): \u003chref\u003e; rel=\"first\", \u003chref\u003e; rel=\"next\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid parameter"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "List approval requests"
+      },
+      "post": {
+        "operationId": "create_approval_request",
+        "parameters": [
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/approval_request_create"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/approval_request"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "created",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "description": "the URL of the new record",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "approvals": {
+                "operationId": "list_approvals",
+                "parameters": {
+                  "approval_request_id": "$response.body#/id"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the body is larger than 4,259,840 bytes"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Content-Type is not JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "Create approval request"
+      }
+    },
+    "/approval_requests/{id}": {
+      "delete": {
+        "operationId": "delete_approval_request",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "z0 Hypermedia only (Accept: application/vnd.z0+json): deleted, and the record as it is now"
+          },
+          "204": {
+            "description": "deleted"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the If-Match header cannot be used"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a live record still names it"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "hide the record; restore brings it back"
+      },
+      "get": {
+        "operationId": "get_approval_request",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/approval_request"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "approval_request",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "approvals": {
+                "operationId": "list_approvals",
+                "parameters": {
+                  "approval_request_id": "$response.body#/id"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "Get approval request"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "patch_approval_request",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/approval_request_patch"
+              }
+            },
+            "application/merge-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/approval_request_patch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/approval_request"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "patched",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "approvals": {
+                "operationId": "list_approvals",
+                "parameters": {
+                  "approval_request_id": "$response.body#/id"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record kept changing; try again"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the body is larger than 4,259,840 bytes"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Content-Type is not JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "JSON Merge Patch: a field is set, null removes it, absent is kept"
+      },
+      "put": {
+        "operationId": "update_approval_request",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/approval_request_replace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/approval_request"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "updated",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "approvals": {
+                "operationId": "list_approvals",
+                "parameters": {
+                  "approval_request_id": "$response.body#/id"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the body is larger than 4,259,840 bytes"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Content-Type is not JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "Update approval request"
+      }
+    },
+    "/approval_requests/{id}/cancel": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "cancel_approval_request",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/approval_request"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "cancel",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "approvals": {
+                "operationId": "list_approvals",
+                "parameters": {
+                  "approval_request_id": "$response.body#/id"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the body is not valid, or the record cannot take the action from where it is (action_refused)"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record kept changing; try again"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "Cancel approval request"
+      }
+    },
+    "/approval_requests/{id}/restore": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "restore_approval_request",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/approval_request"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "restored",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "approvals": {
+                "operationId": "list_approvals",
+                "parameters": {
+                  "approval_request_id": "$response.body#/id"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the If-Match header cannot be used"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "bring a deleted record back"
+      }
+    },
+    "/approvals": {
+      "get": {
+        "operationId": "list_approvals",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the next value of the previous page; it belongs to the sort that made it",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "a - in front sorts downwards; the record id breaks ties",
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "also list the deleted records",
+            "in": "query",
+            "name": "include_deleted",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it",
+            "explode": false,
+            "in": "query",
+            "name": "expand",
+            "schema": {
+              "items": {
+                "enum": [
+                  "approval_request"
+                ],
+                "type": "string"
+              },
+              "maxItems": 4,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "style": "form"
+          },
+          {
+            "description": "id equal to one of the values",
+            "explode": false,
+            "in": "query",
+            "name": "id_in",
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "description": "created_at greater than the value",
+            "in": "query",
+            "name": "created_at_gt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at greater than or equal to the value",
+            "in": "query",
+            "name": "created_at_gte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at less than the value",
+            "in": "query",
+            "name": "created_at_lt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at less than or equal to the value",
+            "in": "query",
+            "name": "created_at_lte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at greater than the value",
+            "in": "query",
+            "name": "updated_at_gt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at greater than or equal to the value",
+            "in": "query",
+            "name": "updated_at_gte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at less than the value",
+            "in": "query",
+            "name": "updated_at_lt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at less than or equal to the value",
+            "in": "query",
+            "name": "updated_at_lte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "approval_request_id equal to the value",
+            "in": "query",
+            "name": "approval_request_id",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/approval_requests",
+              "value": "id"
+            }
+          },
+          {
+            "description": "approval_request_id equal to one of the values",
+            "explode": false,
+            "in": "query",
+            "name": "approval_request_id_in",
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form",
+            "x-z0-options": {
+              "href": "/approval_requests",
+              "value": "id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/approval"
+                      },
+                      "type": "array"
+                    },
+                    "next": {
+                      "description": "cursor of the next page; absent on the last page",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "a page of approvals",
+            "headers": {
+              "Link": {
+                "description": "the first and the next page (RFC 8288): \u003chref\u003e; rel=\"first\", \u003chref\u003e; rel=\"next\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid parameter"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "List approvals"
+      },
+      "post": {
+        "operationId": "create_approval",
+        "parameters": [
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/approval_create"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/approval"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "created",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "description": "the URL of the new record",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "approval_request": {
+                "operationId": "get_approval_request",
+                "parameters": {
+                  "id": "$response.body#/approval_request_id"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the body is larger than 4,259,840 bytes"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Content-Type is not JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "Create approval"
+      }
+    },
+    "/approvals/{id}": {
+      "delete": {
+        "operationId": "delete_approval",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "z0 Hypermedia only (Accept: application/vnd.z0+json): deleted, and the record as it is now"
+          },
+          "204": {
+            "description": "deleted"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the If-Match header cannot be used"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "hide the record for good"
+      },
+      "get": {
+        "operationId": "get_approval",
+        "parameters": [
+          {
+            "description": "z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it",
+            "explode": false,
+            "in": "query",
+            "name": "expand",
+            "schema": {
+              "items": {
+                "enum": [
+                  "approval_request"
+                ],
+                "type": "string"
+              },
+              "maxItems": 4,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/approval"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "approval",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "approval_request": {
+                "operationId": "get_approval_request",
+                "parameters": {
+                  "id": "$response.body#/approval_request_id"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid parameter"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "Get approval"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "/batch": {
       "post": {
         "operationId": "batch",
@@ -5600,6 +8144,216 @@
                             "if_match"
                           ],
                           "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "body": {
+                              "$ref": "#/components/schemas/approval_request_create"
+                            },
+                            "op": {
+                              "const": "create"
+                            },
+                            "resource": {
+                              "const": "approval_requests"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "body"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "body": {
+                              "$ref": "#/components/schemas/approval_request_replace"
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "update"
+                            },
+                            "resource": {
+                              "const": "approval_requests"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match",
+                            "body"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "body": {
+                              "$ref": "#/components/schemas/approval_request_patch"
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "patch"
+                            },
+                            "resource": {
+                              "const": "approval_requests"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match",
+                            "body"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "delete"
+                            },
+                            "resource": {
+                              "const": "approval_requests"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "restore"
+                            },
+                            "resource": {
+                              "const": "approval_requests"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "cancel"
+                            },
+                            "resource": {
+                              "const": "approval_requests"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "body": {
+                              "$ref": "#/components/schemas/approval_create"
+                            },
+                            "op": {
+                              "const": "create"
+                            },
+                            "resource": {
+                              "const": "approvals"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "body"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "delete"
+                            },
+                            "resource": {
+                              "const": "approvals"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match"
+                          ],
+                          "type": "object"
                         }
                       ]
                     },
@@ -5633,6 +8387,7 @@
                           "op": {
                             "enum": [
                               "activate",
+                              "cancel",
                               "compensate",
                               "create",
                               "delete",
@@ -5677,6 +8432,12 @@
                               },
                               {
                                 "$ref": "#/components/schemas/flow_wait"
+                              },
+                              {
+                                "$ref": "#/components/schemas/approval_request"
+                              },
+                              {
+                                "$ref": "#/components/schemas/approval"
                               }
                             ]
                           },

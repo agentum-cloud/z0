@@ -68,11 +68,11 @@ func TestInitOwnerSub(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "owner: idp|alice-7") || strings.Contains(out, "(created)") {
 		t.Fatalf("init: %d %q %q", code, out, errs)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions)`); n != 8 {
-		t.Errorf("active versions: %d, want 7 of core (2 decisions, 5 flows) and the app's own", n)
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions)`); n != 10 {
+		t.Errorf("active versions: %d, want 9 of core (2 decisions, 5 flows, 2 approvals) and the app's own", n)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions) AND "table"::text LIKE '%idp|alice-7%'`); n != 7 {
-		t.Errorf("tables that name the owner: %d, want core's seven", n)
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions) AND "table"::text LIKE '%idp|alice-7%'`); n != 9 {
+		t.Errorf("tables that name the owner: %d, want core's nine", n)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM decisions WHERE resource = 'session'`); n != 0 {
 		t.Errorf("a table of session: %d", n)
@@ -92,8 +92,8 @@ func TestInitOwnerCreates(t *testing.T) {
 	if code != 0 || got != "alice@example.com" || !strings.Contains(out, "owner: alice@example.com declared") {
 		t.Fatalf("init: %d, resolve of %q, %q %q", code, got, out, errs)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions) AND "table"::text LIKE '%3f2c0000-0000-4000-8000-000000000001%'`); n != 7 {
-		t.Errorf("tables that name the owner: %d, want 7", n)
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions) AND "table"::text LIKE '%3f2c0000-0000-4000-8000-000000000001%'`); n != 9 {
+		t.Errorf("tables that name the owner: %d, want 9", n)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM z0_owner WHERE owners = '["alice@example.com"]'`); n != 1 {
 		t.Errorf("the set stored by its key: %d rows", n)
@@ -126,8 +126,8 @@ func TestInitTheSameOwnerTwiceWritesNothing(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "ann already declared") {
 		t.Fatalf("second init: %d %q %q", code, out, errs)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != 8 {
-		t.Errorf("versions %d (want 8)", n)
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != 10 {
+		t.Errorf("versions %d (want 10)", n)
 	}
 }
 
@@ -147,8 +147,8 @@ func TestInitAfterATableIsInForceHandsOver(t *testing.T) {
 	if code := run(context.Background(), []string{"init", "--owner", "ann"}, envOf("DATABASE_URL", u), nil, &o, &e, initSchemas, seed); code != 0 || !strings.Contains(o.String(), "ann declared") {
 		t.Fatalf("init: %d %q %q", code, o.String(), e.String())
 	}
-	if n := namesOf(t, u, "ann"); n != 6 { // the developer's table of flow wins over core's, so six name ann
-		t.Errorf("tables naming ann: %d, want core's six (the app's table of flow stays)", n)
+	if n := namesOf(t, u, "ann"); n != 8 { // the developer's table of flow wins over core's, so eight name ann
+		t.Errorf("tables naming ann: %d, want core's eight (the app's table of flow stays)", n)
 	}
 }
 
@@ -165,8 +165,8 @@ func TestInitAfterTheStartKeepsTheAppsTables(t *testing.T) {
 	if code, out, errs := initRun(t, u, nil, "--owner", "ann"); code != 0 {
 		t.Fatalf("init: %d %q %q", code, out, errs)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != 8 {
-		t.Errorf("versions: %d, want the app's one and core's seven", n)
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != 10 {
+		t.Errorf("versions: %d, want the app's one and core's nine", n)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'alpha'`); n != 1 {
 		t.Errorf("versions of the app's own table: %d, want 1", n)

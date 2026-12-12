@@ -98,6 +98,9 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 		"flow_runs:retry", "flow_runs:pause", "flow_runs:resume", "flow_runs:compensate", "flow_runs:terminate",
 		"flow_steps:read", "flow_steps:create", "flow_steps:update", "flow_steps:delete", "flow_steps:restore",
 		"flow_waits:read", "flow_waits:create", "flow_waits:update", "flow_waits:delete", "flow_waits:restore",
+		// core's two approval resources; an approval is Immutable: no :update and no :restore
+		"approval_requests:read", "approval_requests:create", "approval_requests:update", "approval_requests:delete", "approval_requests:restore", "approval_requests:cancel",
+		"approvals:read", "approvals:create", "approvals:delete",
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("the scopes: %v, %v; want %v", got, err, want)

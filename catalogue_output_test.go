@@ -43,6 +43,8 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 	}
 	// the runs, steps and waits are written by the flow engine alone: no client makes the record an operation starts from
 	engineWritten := []string{"flow_run", "flow_step", "flow_wait"}
+	// core's table of the approval requests grants get, list, create and cancel only: the generic writes of a request answer 403, by design
+	refusedByTheSeed := []string{"update_approval_request", "patch_approval_request", "delete_approval_request", "restore_approval_request"}
 	table := `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":7},"rows":[]}`
 	open := owned                                                // core's decision rows are the owner's, who is the actor of every request (tableOwner, below); the schema's rows for the rest
 	ann := WithMiddleware(func(next http.Handler) http.Handler { // the hooks of the decision rows ask the rule for an actor; a person (core's table refuses an approval of any other kind)
@@ -81,6 +83,10 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 					return fmt.Sprintf(`{"name":"f%d"}`, made)
 				case "flow_version":
 					return `{"flow_id":"` + post("/flows", creating("flow")) + `","definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`
+				case "approval_request": // a request to patch a decision
+					return `{"operation":"patch_decision","record_id":"` + post("/decisions", creating("decision")) + `","input":{"title":"p"},"expires_at":"2099-01-01T00:00:00Z"}`
+				case "approval":
+					return `{"approval_request_id":"` + post("/approval_requests", creating("approval_request")) + `","verdict":"approve"}`
 				}
 				return bodies["create_"+res]
 			}
@@ -91,7 +97,7 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 				return []string{"If-Match", h.Get("ETag")}
 			}
 			for _, op := range ops {
-				if slices.Contains(engineWritten, op.Resource) {
+				if slices.Contains(engineWritten, op.Resource) || slices.Contains(refusedByTheSeed, op.ID) {
 					continue
 				}
 				// a fresh record of the resource, brought to the state the operation starts from
@@ -124,7 +130,7 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 				switch op.ID {
 				case "batch":
 					body = batch
-				case "create_decision", "create_decision_version", "create_flow", "create_flow_version":
+				case "create_decision", "create_decision_version", "create_flow", "create_flow_version", "create_approval_request", "create_approval":
 					body = creating(op.Resource)
 				case "update_decision", "update_decision_version", "update_flow", "update_flow_version": // a PUT of what it was made with
 					body = setup
