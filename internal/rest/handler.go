@@ -140,7 +140,16 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		if a.Anonymous && !visitorMay(w, req, reads) {
 			return
 		}
-		router.ServeHTTP(w, req.WithContext(model.WithAt(req.Context()))) // one instant for every rule and hook of the request
+		ctx := req.Context()
+		if cited := req.Header.Values(headerApproval); len(cited) > 0 { // the approval_request this request cites, for a read too: the controls show what its votes unlock
+			id := model.CanonicalID(strings.TrimSpace(cited[0]))
+			if len(cited) > 1 || id == "" {
+				problem(w, http.StatusBadRequest, codeInvalidHeader, headerApproval+" must be one approval request id (a UUID)")
+				return
+			}
+			ctx = model.Cite(ctx, id)
+		}
+		router.ServeHTTP(w, req.WithContext(model.WithAt(ctx))) // one instant for every rule and hook of the request
 	}), o.trustID), nil
 }
 

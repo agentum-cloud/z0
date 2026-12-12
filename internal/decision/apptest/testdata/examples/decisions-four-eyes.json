@@ -1,8 +1,7 @@
 {
- "inputs": [{"name": "approvals", "value": {"count": {"resource": "decision_approval", "where": {"all": [
-   {"field": "decision_version_id", "eq": {"ref": "$record.id"}},
-   {"field": "record_version", "eq": {"ref": "$old.version"}},
-   {"field": "created_by", "ne": {"ref": "$record.created_by"}}]}}}}],
- "rows": [{"key": "another-must-approve", "when": {"all": [
-   {"field": "$request.action", "in": ["activate"]}, {"field": "$input.approvals", "lt": 1}]}, "then": {"effect": "deny"}}]
+ "inputs": [{"name": "votes", "value": {"count": {"resource": "approval", "where": {"all": [
+   {"field": "approval_request_id", "eq": {"ref": "$request.approval_request"}},
+   {"field": "verdict", "eq": "approve"}, {"field": "by_author", "eq": false}]}}}}],
+ "rows": [{"key": "needs-approval", "when": {"all": [{"field": "$request.action", "in": ["activate"]},
+   {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.votes", "lt": 1}]}]}, "then": {"effect": "deny"}}]
 }

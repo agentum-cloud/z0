@@ -64,8 +64,12 @@ type Request struct {
 	// of the handle z0.WithHandler returned). It is "" for a request that reaches the app from the network, for a hook's Writer (its Outer
 	// carries it) and for Allowed, and nothing a caller supplies sets it.
 	Handler string
-	step    bool   // set by MarkStep, read by IsStep
-	plainOf string // set by PlainAsk, read by PlainOf
+	// Approval is the id of the approval_request the request cites (the header Approval-Request): "" for none, and for every write a Hook makes
+	// (only the outer request binds it), so a citation never widens what a Hook's inner write may do.
+	// Law: ApprovalRequest.never_widens
+	Approval string
+	step     bool   // set by MarkStep, read by IsStep
+	plainOf  string // set by PlainAsk, read by PlainOf
 }
 
 // PlainAsk is req as the plain ask of its action: the edits the write makes besides the action, asked as a patch with no action. PlainOf

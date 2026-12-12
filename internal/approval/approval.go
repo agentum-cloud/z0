@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -210,7 +211,10 @@ func (c catalogue) input(ctx context.Context, op operation, rec map[string]any) 
 		if _, ok := model.UUIDBytes(id); !ok {
 			return nil, unknown
 		}
-		row, found, err := model.ReaderFrom(ctx).Get(f.Target, id)
+		if _, found, err := model.GetterFrom(ctx)(ctx, f.Target, id); err != nil || !found { // as the requester's own get shows it: a record they cannot read is one that is not there
+			return nil, orElse(err, unknown)
+		}
+		row, found, err := model.ReaderFrom(ctx).Get(f.Target, id) // raw: the maker is stamped whatever a mask hides
 		if err != nil || !found {
 			return nil, orElse(err, unknown)
 		}
@@ -269,15 +273,104 @@ func (c catalogue) vote(ctx context.Context, req model.Request, rec map[string]a
 		return closed
 	}
 	mine := account(req.Actor, req.Via)
-	votes, err := model.ReaderFrom(ctx).List(ResVote, model.MaxLimit, model.CondEq("approval_request_id", id))
-	if err != nil {
-		return err
-	}
-	for _, v := range votes {
-		if meets(mine, account(versionlife.Str(v, "created_by"), versionlife.Str(v, "created_via"))) {
-			return fault("/approval_request_id", model.CodeOneVote, "this account has a live vote on the request: withdraw it first")
+	// Every live vote of the request is read, a page at a time, oldest first: the check never decides on a cut list. The next page starts AT the
+	// last time (an id has no order), and the ids seen end the loop when a page brings none.
+	// ponytail: a whole page of votes made in the same microsecond ends the paging; votes are made one by one, so it cannot happen.
+	conds := []model.Cond{model.CondEq("approval_request_id", id)}
+	seen := map[string]bool{}
+	for {
+		votes, err := model.ReaderFrom(ctx).List(ResVote, model.MaxLimit, conds...)
+		if err != nil {
+			return err
 		}
+		fresh := 0
+		for _, v := range votes {
+			if vid := versionlife.Str(v, "id"); !seen[vid] {
+				seen[vid], fresh = true, fresh+1
+				if meets(mine, account(versionlife.Str(v, "created_by"), versionlife.Str(v, "created_via"))) {
+					return fault("/approval_request_id", model.CodeOneVote, "this account has a live vote on the request: withdraw it first")
+				}
+			}
+		}
+		if len(votes) < model.MaxLimit || fresh == 0 {
+			break
+		}
+		conds = []model.Cond{conds[0], model.CondCmp("created_at", model.Gte, votes[len(votes)-1]["created_at"])}
 	}
 	rec["by_author"] = meets(mine, idsOf(r["authors"]))
 	return nil
+}
+
+// Run is what a write row does, in its transaction: the row of the REST table (internal/rest.operation.run).
+type Run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error)
+
+// Cited is run for the write row o, that a citation of an approval_request lets through. A run that cites none is run as it is (the table of
+// permissions then judges it with $request.approval_request NULL). One that cites R, in the transaction of the write, reads R and the record
+// raw and refuses it, as ErrApprovalRefused, unless R is open and not past its end and is the one this principal made for this very run:
+// the operation, the resource, the record, the version the record has now, the body as prepared, and the actor, the chain behind it and the
+// kind. Then it runs the write, which the table judges counting the votes of R in this same transaction, and only when the write is done and
+// found it marks R used (core's own write: no client route reaches it). A write refused leaves R open. A second run, a concurrent one and a
+// second item of a batch read R used or conflict, and are refused.
+// Law: ApprovalRequest.used_once
+// Law: ApprovalRequest.run_binds
+func Cited(o model.Operation, run Run) Run {
+	if !o.Writes || o.Read != nil {
+		return run
+	}
+	return func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+		rid := model.CitationFrom(ctx)
+		if rid == "" {
+			return run(ctx, tx, r, id, body, by, ifMatch)
+		}
+		req, err := check(ctx, tx, o, r, id, body, by, rid)
+		if err != nil {
+			return nil, false, err
+		}
+		rec, found, err := run(ctx, tx, r, id, body, by, ifMatch)
+		if err != nil || !found {
+			return rec, found, err
+		}
+		return rec, true, use(ctx, tx, r.Peers[ResRequest], req, by)
+	}
+}
+
+// check reads the request rid and the record, raw, and says whether the run o of r on id with body, by by, is the one the request holds.
+func check(ctx context.Context, tx model.Tx, o model.Operation, r model.Resource, id string, body model.Record, by model.Stamp, rid string) (model.Record, error) {
+	req, found, err := tx.Get(ResRequest, rid)
+	if err != nil {
+		return nil, err
+	}
+	if body == nil {
+		body = model.Record{}
+	}
+	end, perr := time.Parse(time.RFC3339Nano, versionlife.Str(req, "expires_at"))
+	switch {
+	case !found, !model.IsLive(req), req["status"] != Open, perr != nil, !end.After(model.AtFrom(ctx)),
+		versionlife.Str(req, "operation") != o.ID, versionlife.Str(req, "resource") != r.Name, versionlife.Str(req, "record_id") != id,
+		versionlife.Str(req, "created_by") != by.By, versionlife.Str(req, "created_via") != by.Via, versionlife.Str(req, "created_kind") != string(by.Kind),
+		!versionlife.SameJSON(map[string]any(body), req["input"]):
+		return nil, model.ErrApprovalRefused
+	}
+	if id == "" {
+		return req, nil
+	}
+	cur, live, err := engine.GetLive(tx, r.Name, id)
+	if err != nil {
+		return nil, err
+	}
+	want, _ := req["record_version"].(json.Number)
+	if n, perr := want.Int64(); !live || perr != nil || model.Version(cur) != n {
+		return nil, model.ErrApprovalRefused
+	}
+	return req, nil
+}
+
+// use marks the request used: a raw write of core, in the transaction of the run, with its outbox rows.
+func use(ctx context.Context, tx model.Tx, r model.Resource, old model.Record, by model.Stamp) error {
+	rec := model.StampUpdate(old, maps.Clone(old), by)
+	rec["status"] = "used"
+	if err := tx.Update(ResRequest, rec); err != nil {
+		return err
+	}
+	return engine.Emit(ctx, tx, r, model.OpUpdate, "", old, rec, by)
 }

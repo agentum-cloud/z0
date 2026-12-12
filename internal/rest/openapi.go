@@ -142,11 +142,12 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		"properties": obj{"_links": obj{"type": "object"}, "_fields": obj{"type": "array", "items": obj{"type": "object"}}, "_controls": obj{"type": "object"}},
 		"required":   []string{"_links"}}
 	doc := obj{
-		"openapi":    "3.1.0",
-		"servers":    []obj{{"url": cfg.basePath + "/"}}, // the paths are relative to where the handler is mounted; WithBasePath says where when the handler cannot see it
-		"info":       info(),
-		"paths":      paths,
-		"components": obj{"schemas": schemas},
+		"openapi": "3.1.0",
+		"servers": []obj{{"url": cfg.basePath + "/"}}, // the paths are relative to where the handler is mounted; WithBasePath says where when the handler cannot see it
+		"info":    info(),
+		"paths":   paths,
+		"components": obj{"schemas": schemas, "parameters": obj{approvalParam: obj{"name": headerApproval, "in": "header", "description": "the id of an approval_request this write is the one run of: it must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A batch names it in the member approval_request of an operation, and the header on a batch is ignored",
+			"schema": obj{"type": "string", "format": "uuid"}}}},
 	}
 	if cfg.bearer {
 		bearerScheme(doc, paths, rs)
@@ -214,6 +215,9 @@ func specOperation(r model.Resource, op operation) obj {
 	if op.Version {
 		params = append(params, obj{"name": "If-Match", "in": "header", "required": true, "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
 			"schema": obj{"type": "string"}})
+	}
+	if op.Writes && op.Body != model.BodyBatch { // a batch operation names its own request: the member approval_request
+		params = append(params, obj{"$ref": "#/components/parameters/" + approvalParam})
 	}
 	if op.Idempotent {
 		params = append(params, obj{"name": "Idempotency-Key", "in": "header", "description": fmt.Sprintf("a key of the client's choosing (1 to %d printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice", maxKey),

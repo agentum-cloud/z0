@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/agentum-cloud/z0/internal/approval"
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -40,7 +41,11 @@ func operations(r model.Resource) []operation {
 	}
 	var rows []operation
 	for _, o := range model.Catalogue(r) {
-		rows = append(rows, attach(o))
+		op := attach(o)
+		if op.run != nil {
+			op.run = approval.Cited(o, op.run) // every write, REST, /batch and (through REST) MCP: a citation is checked and used in the write's own transaction
+		}
+		rows = append(rows, op)
 	}
 	if more := moreRows.Get(); more != nil {
 		rows = append(rows, more(r)...)

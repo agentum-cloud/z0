@@ -60,6 +60,8 @@ type RunIn struct {
 	Input   map[string]any `json:"input,omitempty" jsonschema:"the fields of the body, taken from the _fields of the document; for search, the values of its fields (limit among them). For a patch only the fields to change, and null clears one; for an update every field kept. Never id (a create may carry one, a UUID v4, to name a record in a batch before using it), version or fields ending in _at"`
 	Version any            `json:"version,omitempty" jsonschema:"the etag of your last open or run of the record (3.z0 or \"3.z0\") or its version number; required by a control that carries If-Match"`
 	Key     string         `json:"key,omitempty" jsonschema:"an Idempotency-Key for a write, your own, one for each change: sent again with the same key and the same input, the change is made once"`
+	// ApprovalRequest is sent as the header Approval-Request on the read of the document (so that its controls show what the votes unlock) and on the write.
+	ApprovalRequest string `json:"approval_request,omitempty" jsonschema:"the id of an approval_request this write is the one run of: made by you for this very operation, record, version and input, and voted; the write uses it up"`
 }
 
 // Server holds what the two tools share.
@@ -247,6 +249,15 @@ func (s *Server) do(ctx context.Context, method string, u *url.URL, header http.
 
 func hyperHeader() http.Header { return http.Header{"Accept": {hyper}} }
 
+// citeHeader is hyperHeader that cites the approval request, when the agent named one.
+func citeHeader(approval string) http.Header {
+	h := hyperHeader()
+	if approval != "" {
+		h.Set("Approval-Request", approval)
+	}
+	return h
+}
+
 func (s *Server) open(ctx context.Context, _ *mcp.CallToolRequest, in OpenIn) (*mcp.CallToolResult, any, error) {
 	u, err := s.base.Resolve(in.Href)
 	if err != nil {
@@ -282,7 +293,7 @@ func (s *Server) run(ctx context.Context, _ *mcp.CallToolRequest, in RunIn) (*mc
 	if err != nil {
 		return fail("refused: "+err.Error(), map[string]any{"href": in.Href}), nil, nil
 	}
-	seen, err := s.do(ctx, http.MethodGet, u0, hyperHeader(), nil)
+	seen, err := s.do(ctx, http.MethodGet, u0, citeHeader(in.ApprovalRequest), nil)
 	if err != nil {
 		return fail(err.Error(), nil), nil, nil
 	}
@@ -309,7 +320,7 @@ func (s *Server) run(ctx context.Context, _ *mcp.CallToolRequest, in RunIn) (*mc
 	if err != nil {
 		return fail("refused: the control's href: "+err.Error(), nil), nil, nil
 	}
-	header := hyperHeader()
+	header := citeHeader(in.ApprovalRequest)
 	hdrs, _ := ctl["headers"].(map[string]any)
 	_, hasIfMatch := hdrs["If-Match"]
 	switch {

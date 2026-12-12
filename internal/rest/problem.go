@@ -87,6 +87,7 @@ var problemTable = []Problem{
 	{codePreconditionNeeded, 428, "no", "Send an If-Match with the version of the record, read first; * is not accepted."},
 	{codeUniqueConflict, 409, "no", "Choose a value that no other record has for the field the errors member names."},
 	{codeReferenced, 409, "no", "Delete or change the records that name this one first."},
+	{model.CodeApprovalRefused, 409, "no", "Make a new approval request for exactly this run (operation, record, version, body), have it voted, and cite that one."},
 	{codeContention, 409, "same", "Writes clashed: send the same request again, with the same Idempotency-Key."},
 	{codeOutcomeUnknown, 503, "same", "The write may have happened: read the record, or send the same request again with the same Idempotency-Key; if it answers the same again (during a rolling deploy an older version meets an answer a newer one kept), read the record."},
 	{codeTimeout, 503, "later", "The read took longer than the server allows: narrow it (a filter, a smaller limit), or send it again after the Retry-After."},
@@ -206,6 +207,8 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 		return http.StatusServiceUnavailable, codeOutcomeUnknown, "an earlier request with this Idempotency-Key was kept by a newer version of z0, whose answer this version cannot read, so it may have been done: read the record; a new key sends the request again", true
 	case errors.As(err, &ce):
 		return http.StatusConflict, codeUniqueConflict, fmt.Sprintf("a record with this %s already exists", ce.What()), true
+	case errors.Is(err, model.ErrApprovalRefused):
+		return http.StatusConflict, model.CodeApprovalRefused, model.TextApprovalRefused, true
 	case errors.Is(err, model.ErrContention):
 		return http.StatusConflict, codeContention, model.TextBusy, true
 	case errors.Is(err, model.ErrOutcomeUnknown):

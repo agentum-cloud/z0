@@ -37,6 +37,12 @@ func WithLink(rel, path string) Option {
 // headerRequestID is the header that carries the id of a request, in the answer and (when WithRequestIDHeader) in the request.
 const headerRequestID = "X-Request-Id"
 
+// headerApproval is the header that cites an approval_request (model.Cite); approvalParam is its OpenAPI component parameter.
+const (
+	headerApproval = "Approval-Request"
+	approvalParam  = "ApprovalRequest"
+)
+
 // WithRequestIDHeader makes the handler take the id of a request from its X-Request-Id header when that is a UUID version 4 in lower
 // case (any other value is dropped, never logged, and replaced by an id of the handler's own): for a service behind a proxy that
 // sets it. Without it every request gets an id of the handler's own.

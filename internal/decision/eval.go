@@ -67,6 +67,7 @@ func unixOf(v any) time.Time {
 // behind each), the chain of agents behind the actor, the kind and the scopes of the token, how and when its login was proven, and the fields a patch changes.
 type Facts struct {
 	action, kind, actor string
+	approval            string // the approval_request the request cites ($request.approval_request): "" is NULL
 	anonymous, present  bool
 	handler             string // the handler whose api made it: Request.Handler, "" for none
 	at                  time.Time
@@ -84,7 +85,7 @@ type Facts struct {
 // FactsOf is the facts of a request: the sources $actor.*, $request.* and $old, $new that a row reads.
 // Law: Sources.sources_exact
 func FactsOf(res model.Resource, req model.Request, cr Credential) Facts {
-	f := Facts{action: cmp.Or(req.Action, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, handler: req.Handler, at: req.At,
+	f := Facts{action: cmp.Or(req.Action, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, handler: req.Handler, at: req.At, approval: req.Approval,
 		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes, amr: cr.AMR, authTime: cr.AuthTime, old: req.Old, new: req.New}
 	if f.present && req.Via != "" {
 		f.via = model.ViaIDs(req.Via)
@@ -130,6 +131,7 @@ func (f Facts) env(res model.Resource) condition.Env {
 		actor["via"] = f.via
 	}
 	set(request, "token", f.token)
+	set(request, "approval_request", f.approval) // NULL for a request that cites none
 	if f.held {
 		request["scopes"] = f.scopes
 	}
@@ -156,7 +158,7 @@ func (f Facts) env(res model.Resource) condition.Env {
 		"actor":           {Rec: actor, Fields: []condition.Field{field("id", "string"), field("present", "bool"), field("via", "[]string")}},
 		"request": {Rec: request, Fields: []condition.Field{field("action", "string"), field("kind", "string"), field("anonymous", "bool"),
 			field("handler", "string"), field(handlerRef, "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
-			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int")}},
+			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int"), field("approval_request", "string")}},
 	}}
 }
 

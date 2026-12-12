@@ -45,6 +45,7 @@ type batchOp struct {
 	id      string
 	ifMatch int64
 	body    model.Record
+	cites   string // the id of the approval_request the operation cites, "" for none
 }
 
 // itemError is the error of the operation at index of a batch.
@@ -195,7 +196,7 @@ func (h batchHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[str
 // and the third the faults of the fields of its body.
 func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invalid) {
 	for k := range m {
-		if k != "resource" && k != "op" && k != "id" && k != "if_match" && k != "body" {
+		if k != "resource" && k != "op" && k != "id" && k != "if_match" && k != "body" && k != "approval_request" {
 			return batchOp{}, fmt.Sprintf("unknown member %q", k), nil
 		}
 	}
@@ -242,6 +243,12 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 		}
 		op.ifMatch = version
 	}
+	if v, has := m["approval_request"]; has {
+		s, _ := v.(string)
+		if op.cites = model.CanonicalID(s); op.cites == "" || !row.Writes {
+			return op, "approval_request must be the id of an approval request, and only a write cites one", nil
+		}
+	}
 	body, hasBody := m["body"]
 	if needsBody := row.Body != model.BodyNone; hasBody != needsBody {
 		if needsBody {
@@ -272,7 +279,8 @@ func runBatch(ctx context.Context, tx model.Tx, ops []batchOp, by model.Stamp) (
 	for i, op := range ops {
 		by := by
 		by.At = by.At.Add(time.Duration(i) * time.Microsecond) // records made by one batch keep their order in a list
-		rec, found, err := op.row.run(ctx, tx, op.r, op.id, op.body, by, op.ifMatch)
+		// each operation names its own request, or none: the header of the batch cites nothing
+		rec, found, err := op.row.run(model.Cite(ctx, op.cites), tx, op.r, op.id, op.body, by, op.ifMatch)
 		if op.row.Result == model.ResultNone { // a delete answers with no record
 			rec = nil
 		}
@@ -306,6 +314,9 @@ func batchRequestBody(rs []model.Resource) obj {
 			if row.Version {
 				props["if_match"] = ifMatch
 				required = append(required, "if_match")
+			}
+			if row.Writes {
+				props["approval_request"] = obj{"type": "string", "format": "uuid", "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)"}
 			}
 			switch row.Body {
 			case model.BodyCreate:

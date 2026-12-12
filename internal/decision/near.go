@@ -95,7 +95,7 @@ func (p *Plan) certain(f Facts, n *condition.Node) bool {
 func (p *Plan) known(f Facts, atom condition.Node) (v model.Tri, ok bool) {
 	env := f.env(p.res)
 	slot, name, _ := strings.Cut(strings.TrimPrefix(atom.Field, "$"), ".")
-	if !strings.HasPrefix(atom.Field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "handler", "token"}, name)) {
+	if !strings.HasPrefix(atom.Field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "handler", "token", "approval_request"}, name)) {
 		return model.TriUnknown, false
 	}
 	for _, x := range atom.Vals {

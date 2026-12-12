@@ -258,7 +258,7 @@ func (op *Operation) describe(r Resource, edge bool) {
 	add(op.Idempotent, "key_reused")
 	add(edge && (op.Body == BodyCreate || op.Body == BodyRecord || op.Body == BodyPatch || op.Body == BodyMove), CodeUnknownReference)
 	add(op.Hooked && r.Hook != nil, "hook_refused") // a resource with no Hook never answers it
-	add(op.Writes, "contention", "outcome_unknown", "database_refused")
+	add(op.Writes, "contention", "outcome_unknown", "database_refused", CodeApprovalRefused) // the last: a write may cite an approval_request
 	add(op.Body == BodyFile, "invalid_body", "unsupported_media", "body_too_large", "contention", "outcome_unknown", "forbidden", "undetermined", "insufficient_scope")
 	add(op.Body == BodyBatch, "invalid_operation", "precondition_required", "invalid_record", "forbidden", "undetermined") // what the operations it holds answer
 	add(op.Body == BodyBatch && r.Hook != nil, "hook_refused")

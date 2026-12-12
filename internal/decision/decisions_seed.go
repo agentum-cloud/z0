@@ -136,12 +136,45 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 			return false, false, err
 		}
 	}
-	// G6 (F7): cancel the open approval_requests here. Law: ApprovalRequest.declare_voids_requests
 	if len(ever) > 0 {
+		if err := cancelRequests(ctx, tx, peers, by); err != nil {
+			return false, false, err
+		}
 		j.patchSeed(ctx, tx, peers, by)
 	}
 	slog.Info("policy: the owners are declared; the decision tables are managed by: " + strings.Join(owners, ", "))
 	return true, true, nil
+}
+
+// resRequest is the resource of the approval requests, core's own; a hand-over cancels every one that is open: the votes were given to the
+// owners that are gone.
+const resRequest = "approval_request"
+
+// cancelRequests cancels each open approval request, a page at a time, by the action cancel of the resource (the Strict edge open to
+// cancelled), so a run that cites one is refused.
+// Law: ApprovalRequest.declare_voids_requests
+func cancelRequests(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) error {
+	const page = 200
+	q := model.Query{SortField: "created_at", SortType: model.Time, Limit: page}
+	for {
+		rows, err := tx.List(resRequest, q)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if r["status"] != "open" {
+				continue
+			}
+			if _, err := seedHandle(ctx, tx, peers, by).Move(resRequest, versionlife.Str(r, "id"), "cancel", nil); err != nil {
+				return fmt.Errorf("policy: cancel of an approval request: %w", err)
+			}
+		}
+		if len(rows) < page {
+			return nil
+		}
+		last := rows[len(rows)-1]
+		q.After = &model.Position{Value: last["created_at"], ID: versionlife.Str(last, "id")}
+	}
 }
 
 // resourcesOf is the tables by the resource they rule (a later entry of a resource wins).
