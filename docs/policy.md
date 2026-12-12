@@ -495,7 +495,15 @@ The four-eyes row is data (the example table `internal/decision/apptest/testdata
   {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.votes", "lt": 1}]}]}}
 ```
 
-The `eq null` atom makes an uncited run a 403 `needs-approval` and not a 422 `undetermined`. The same shape protects a payment (`refund_order` on an order) or a setting (`PATCH /settings/{id}` of a key that needs it): change the `$request.action` and the resource. The first tables of `approval_request` and `approval` (`approval-requests-access`, `approvals-access`) let the owners read, create, cancel, vote and withdraw, refuse a vote by a caller that is not a person (`approve-person-only`) and a withdrawal of another's vote (`withdraw-own-only`); an app may remove or change the rows. A hand-over cancels every open request.
+The `eq null` atom makes an uncited run a 403 `needs-approval` and not a 422 `undetermined`. The same shape protects a payment (`refund_order` on an order) or a setting (`PATCH /settings/{id}` of a key that needs it): change the `$request.action` and the resource. Four-eyes and "the AI proposes, a person confirms" are two policies, two rows of data: for a refund an agent asked for, replace the `by_author` atom of the input by `{"field": "created_kind", "eq": "person"}`, and the person who owns the agent may confirm it (the agent's own vote is refused by `approve-person-only`):
+
+```json
+{"name": "votes", "value": {"count": {"resource": "approval", "where": {"all": [
+  {"field": "approval_request_id", "eq": {"ref": "$request.approval_request"}},
+  {"field": "verdict", "eq": "approve"}, {"field": "created_kind", "eq": "person"}]}}}}
+```
+
+The first tables of `approval_request` and `approval` (`approval-requests-access`, `approvals-access`) let the owners read, create, cancel, vote and withdraw, refuse a vote by a caller that is not a person (`approve-person-only`) and a withdrawal of another's vote (`withdraw-own-only`); an app may remove or change the rows. A hand-over cancels every open request.
 
 **The approvals of a table.** An activation of a `decision` (or a `flow`) is a cited write like any other: the row above on `activate` of the parent is what asks for another actor.
 

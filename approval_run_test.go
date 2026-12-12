@@ -242,12 +242,13 @@ func TestStaleRecordAfterAPartWrite(t *testing.T) {
 	}
 }
 
-// Case 2 (plan 5, "the AI refund"): Alice's agent asks to set a weight (the amount) of parcel A to 500; a person who is no author votes; the
-// agent runs it, and the request is used in that transaction. Refused, with the request open: 600, parcel B, Alice running the agent's request,
-// the same agent for Bob, another agent for Alice. An uncited run is refused by the row.
+// Case 2 (plan 5, "the AI refund"): Alice's agent asks to set a weight (the amount) of parcel A to 500; Alice, a person and an author of the
+// request, confirms (the row counts the votes of persons, not four-eyes); the agent runs it, and the request is used in that transaction.
+// Refused, with the request open: 600, parcel B, Alice running the agent's request, the same agent for Bob, another agent for Alice, the
+// agent's own vote. An uncited run is refused by the row.
 func TestAIRefundConfirmed(t *testing.T) {
 	t.Parallel()
-	f := feAppWith(t, apVerify, map[string]string{"bale": patchNeedsApproval}, map[string]string{"bale": votesInput}, Bale{})
+	f := feAppWith(t, apVerify, map[string]string{"bale": patchNeedsApproval, "approval": approvePersonOnly}, map[string]string{"bale": votesByPerson}, Bale{})
 	a := f.make(apAlice, "/bales", `{"weight":1}`)
 	b := f.make(apAlice, "/bales", `{"weight":1}`)
 	r := f.make(apAgentAlice, "/approval_requests", `{"operation":"patch_bale","record_id":"`+a+`","input":{"weight":500},"expires_at":"`+inAnHour()+`"}`)
@@ -262,8 +263,12 @@ func TestAIRefundConfirmed(t *testing.T) {
 	mustHave(t, "the agent's uncited run", code, body, 403, "needs-approval")
 	code, body = patch(apAgentAlice, a, 500, r)
 	mustHave(t, "the agent's run before a vote", code, body, 403, "needs-approval")
-	if code, body = f.vote(apCarol, r); code != 201 || !strings.Contains(body, `"by_author":false`) {
-		t.Fatalf("the person's vote: %d %s", code, body)
+	code, body = f.vote(apAgentAlice, r)
+	mustHave(t, "the agent's own vote", code, body, 403)
+	code, body = patch(apAgentAlice, a, 500, r)
+	mustHave(t, "the agent's run after its own vote", code, body, 403, "needs-approval")
+	if code, body = f.vote(apAlice, r); code != 201 || !strings.Contains(body, `"by_author":true`) {
+		t.Fatalf("Alice's vote: %d %s", code, body)
 	}
 	for _, c := range []struct {
 		name, tok, id string
@@ -581,6 +586,11 @@ func (Bale) Fields() []Field { return []Field{Int("weight").Optional()} }
 func (Bale) Writers() bool   { return true }
 
 const (
+	// votesByPerson is the refund policy, apart from four-eyes: the person who confirms may be an author (Alice, whose agent asked), so no by_author atom;
+	// only a vote made by a person counts.
+	votesByPerson = `[{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"created_kind","eq":"person"}]}}}}]`
+	// approvePersonOnly is the row of the shipped table of approval (internal/decision/seeds/decisions.json) that refuses a vote by an agent.
+	approvePersonOnly  = `{"key":"approve-person-only","when":{"all":[{"field":"$request.action","in":["create"]},{"any":[{"field":"$request.kind","ne":"person"},{"field":"$actor.via","intersects":{"ref":"$actor.via"}}]}]},"then":{"effect":"deny"}}`
 	patchNeedsApproval = `{"key":"needs-approval","when":{"all":[{"field":"$request.action","in":["patch"]},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}}`
 	votesNotWriters    = `[{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"by_author","eq":false},` +
 		`{"not":{"field":"created_by","intersects":{"ref":"$request.writers"}}},{"not":{"field":"created_via","intersects":{"ref":"$request.writers"}}}]}}}}]`
