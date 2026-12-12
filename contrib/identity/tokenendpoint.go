@@ -261,10 +261,9 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 	var family, reused string // reused: the family a used code's second use ended
 	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
 		p, won, in, reused = pair{}, false, idInput{}, ""
-		var g grant
+		g := grant{client: c.id}
 		var at time.Time
-		var kind string
-		e := tx.QueryRow(ctx, redeemSQL, d, c.id, ru, chal).Scan(&g.family, &g.actor, &g.scopes, &g.aud, &at, &g.amr, &kind, &g.grantID, &in.nonce, &in.iat)
+		e := tx.QueryRow(ctx, redeemSQL, d, c.id, ru, chal).Scan(&g.family, &g.actor, &g.scopes, &g.aud, &at, &g.amr, &g.kind, &g.grantID, &in.nonce, &in.iat)
 		if errors.Is(e, pgx.ErrNoRows) {
 			var fam string // a used code presented again with a valid binding: its family was stolen or raced; the revoke commits although the answer is a refusal
 			switch e = tx.QueryRow(ctx, usedCodeSQL, d, c.id, ru, chal).Scan(&fam); {
@@ -282,33 +281,15 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 		}
 		// the client and the grant are read HERE, in the transaction: never what /authorize read, so a ceiling lowered or a consent withdrawn
 		// since is seen (and one that commits after this read makes this transaction run again)
-		cur, ok, e := m.client(ctx, tx, c.id)
+		// g.kind is the code's (the session's); reconsider lowers it to the ceiling now and the kind consented at
+		cur, live, e := m.reconsider(ctx, tx, &g)
 		if e != nil {
 			return e
 		}
-		var gs, ga, gk string
-		e = tx.QueryRow(ctx, `SELECT scopes, audience, consent_kind FROM oauth_grants WHERE id = $1::uuid AND actor = $2 AND client_id = $3 AND revoked_at IS NULL AND deleted_at IS NULL AND NOT `+grantStale,
-			g.grantID, g.actor, c.id).Scan(&gs, &ga, &gk)
-		if errors.Is(e, pgx.ErrNoRows) || (e == nil && !ok) {
+		if !live {
 			return errRefused // rolls the use of the code back: nothing is issued, nothing is spent
 		}
-		if e != nil {
-			return e
-		}
-		g.kind = string(z0.NarrowKind(z0.NarrowKind(z0.ParseKind(cur.ceiling), z0.ParseKind(kind)), z0.ParseKind(gk))) // the ceiling now, the session's kind and the kind consented at
-		if z0.ParseKind(g.kind) == z0.KindUnknown {
-			return errRefused
-		}
-		g.scopes = slices.DeleteFunc(g.scopes, func(s string) bool {
-			return !slices.Contains(cur.scopes, s) || !slices.Contains(m.declaredScopes(), s) || s == keysScope || !slices.Contains(strings.Fields(gs), s)
-		})
-		if g.aud, e = m.heldAudience(ctx, tx, g.aud, ga); e != nil {
-			return e
-		}
-		if len(g.scopes) == 0 || len(g.aud) == 0 {
-			return errRefused
-		}
-		g.authTime, g.via, g.client, g.public = &at, c.id, c.id, cur.method == authNone
+		g.authTime, g.via = &at, c.id
 		// A code is an issue: asked at the redemption, with the amr and the auth_time it carries, whatever was asked at /authorize. Refused or
 		// undecided: nothing is issued and the code stays spent (RFC 6749 4.1.2).
 		if e = m.askSession(ctx, tx, sessionAsk{actor: g.actor, user: g.actor, client: c.id, kind: z0.ParseKind(g.kind), amr: g.amr, authTime: &at}); e != nil {
@@ -374,27 +355,20 @@ func (m *Module) heldAudience(ctx context.Context, q queryer, aud []string, gran
 // reconsider re-reads, inside tx, the client and the grant a refresh token hangs on and lowers g to what they allow now: the kind is the
 // lower of the client's ceiling now and the stored kind, the scopes are the stored ones the client allows and the grant holds (never the
 // keys scope), the audience the stored ones heldAudience keeps. live is false when the client or the grant is gone or revoked, or nothing is left.
-func (m *Module) reconsider(ctx context.Context, tx pgx.Tx, g *grant) (live bool, err error) {
+func (m *Module) reconsider(ctx context.Context, tx pgx.Tx, g *grant) (c client, live bool, err error) {
 	c, found, err := m.client(ctx, tx, g.client)
 	if err != nil || !found {
-		return false, err
+		return c, false, err
 	}
-	var gs, ga, gk string
-	err = tx.QueryRow(ctx, `SELECT scopes, audience, consent_kind FROM oauth_grants WHERE id = $1::uuid AND client_id = $2 AND actor = $3 AND revoked_at IS NULL AND deleted_at IS NULL AND NOT `+grantStale,
-		g.grantID, c.id, g.actor).Scan(&gs, &ga, &gk)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+	gr, found, err := liveGrant(ctx, tx, g.actor, c.id, byID, g.grantID)
+	if err != nil || !found {
+		return c, false, err
 	}
-	if err != nil {
-		return false, err
-	}
-	kind := z0.NarrowKind(z0.NarrowKind(z0.ParseKind(c.ceiling), z0.ParseKind(g.kind)), z0.ParseKind(gk))
-	g.scopes = slices.DeleteFunc(g.scopes, func(s string) bool {
-		return s == keysScope || !slices.Contains(c.scopes, s) || !slices.Contains(m.declaredScopes(), s) || !slices.Contains(strings.Fields(gs), s)
-	})
-	if g.aud, err = m.heldAudience(ctx, tx, g.aud, ga); err != nil {
-		return false, err
+	kind := z0.NarrowKind(consentKind(c, z0.ParseKind(g.kind)), z0.ParseKind(gr.kind))
+	g.scopes = gr.within(m.keptScopes(c, g.scopes))
+	if g.aud, err = m.heldAudience(ctx, tx, g.aud, gr.audience); err != nil {
+		return c, false, err
 	}
 	g.kind, g.public = string(kind), c.method == authNone
-	return kind != z0.KindUnknown && len(g.scopes) > 0 && len(g.aud) > 0, nil
+	return c, kind != z0.KindUnknown && len(g.scopes) > 0 && len(g.aud) > 0, nil
 }

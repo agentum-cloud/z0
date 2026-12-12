@@ -216,11 +216,19 @@ func (m *Module) requestClient(w http.ResponseWriter, r *http.Request, q url.Val
 // grantable is what the client may carry out of what it asked: the scopes it asked for that it is allowed (all it is allowed when it asked
 // for none), and never the scope that makes keys.
 func (m *Module) grantable(c client, asked []string) []string {
-	allowed := slices.DeleteFunc(slices.Clone(c.scopes), func(s string) bool { return s == keysScope || !slices.Contains(m.declaredScopes(), s) })
 	if len(asked) == 0 {
-		return allowed
+		return m.keptScopes(c, c.scopes)
 	}
-	return slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(asked))), func(s string) bool { return !slices.Contains(allowed, s) })
+	return slices.Compact(slices.Sorted(slices.Values(m.keptScopes(c, asked))))
+}
+
+// keptScopes is what of scopes a grant or a token of the client may carry: the ones the client is allowed and the application declares, never
+// the scope that makes keys. The one rule of every place that narrows scopes: the request, the consent, the code, the redemption and the refresh.
+func (m *Module) keptScopes(c client, scopes []string) []string {
+	declared := m.declaredScopes()
+	return slices.DeleteFunc(slices.Clone(scopes), func(s string) bool {
+		return s == keysScope || !slices.Contains(c.scopes, s) || !slices.Contains(declared, s)
+	})
 }
 
 func redirectTo(w http.ResponseWriter, path, id string) {
@@ -277,17 +285,37 @@ var grantStale = `(oauth_grants.updated_at <= ` + cutK("oauth_grants.actor::uuid
 // for another never counts) holds every scope of the request.
 // kind is the kind a token would have now (the lower of the client's ceiling and the session's): a grant consented at a lower kind does not cover it.
 func covers(ctx context.Context, q queryer, actor, client string, scopes, aud []string, kind z0.Kind) (bool, error) {
-	var gs, gk string
-	err := q.QueryRow(ctx, `SELECT scopes, consent_kind FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL AND NOT `+grantStale,
-		actor, client, strings.Join(aud, " ")).Scan(&gs, &gk)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
+	g, found, err := liveGrant(ctx, q, actor, client, byAudience, strings.Join(aud, " "))
+	if err != nil || !found {
 		return false, err
 	}
-	h := strings.Fields(gs)
-	return !slices.ContainsFunc(scopes, func(s string) bool { return !slices.Contains(h, s) }) && z0.NarrowKind(kind, z0.ParseKind(gk)) == kind, nil
+	return len(g.within(slices.Clone(scopes))) == len(scopes) && z0.NarrowKind(kind, z0.ParseKind(g.kind)) == kind, nil
+}
+
+// grantRow is a live grant as the provider reads it.
+type grantRow struct{ id, scopes, audience, kind string }
+
+// within is what of scopes the grant holds (it deletes in place).
+func (g grantRow) within(scopes []string) []string {
+	held := strings.Fields(g.scopes)
+	return slices.DeleteFunc(scopes, func(s string) bool { return !slices.Contains(held, s) })
+}
+
+// What liveGrant finds a grant by: the resource it is for (a grant is for one), or its id (a token hangs on it).
+const (
+	byAudience = "audience = $3"
+	byID       = "id = $3::uuid"
+)
+
+// liveGrant is the one read of the live grant of actor for client that by names (byAudience or byID, arg its value): not revoked, not deleted, not
+// stale (grantStale). found is false when there is none. [Module.writeGrant] keeps its own SELECT, which must see a stale grant.
+func liveGrant(ctx context.Context, q queryer, actor, client, by, arg string) (g grantRow, found bool, err error) {
+	err = q.QueryRow(ctx, `SELECT id::text, scopes, audience, consent_kind FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND `+by+` AND revoked_at IS NULL AND deleted_at IS NULL AND NOT `+grantStale,
+		actor, client, arg).Scan(&g.id, &g.scopes, &g.audience, &g.kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return g, false, nil
+	}
+	return g, err == nil, err
 }
 
 // proceed goes on with a request for the user of a live browser session: a code when a grant covers it (a trusted client gets its grant
@@ -334,7 +362,7 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 		m.promptError(w, r, a, c, "access_denied", true)
 		return
 	}
-	ok, err := covers(ctx, m.pool, bs.actor, c.id, a.scopes, a.audience, z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind))
+	ok, err := covers(ctx, m.pool, bs.actor, c.id, a.scopes, a.audience, consentKind(c, bs.kind)) // the scopes a code would carry: a client narrowed since the request is not asked again for what it lost
 	if ok && !c.trusted && !identityProven(c, a.redirect) {
 		ok = false // RFC 8252 8.6: a public client on a loopback or private-use address could be any program: it is asked every time
 	}
@@ -481,22 +509,17 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 				return errReauth
 			}
 		}
-		var gid string
-		var gs, gk string
-		e = tx.QueryRow(ctx, `SELECT id::text, scopes, consent_kind FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL AND NOT `+grantStale,
-			bs.actor, c.id, strings.Join(a.audience, " ")).Scan(&gid, &gs, &gk)
-		if errors.Is(e, pgx.ErrNoRows) {
-			return errNoGrant // rolls the consumption back: the user may consent and go on
-		}
+		gr, found, e := liveGrant(ctx, tx, bs.actor, c.id, byAudience, strings.Join(a.audience, " "))
 		if e != nil {
 			return e
 		}
-		scopes := slices.DeleteFunc(slices.Clone(a.scopes), func(s string) bool {
-			return !slices.Contains(strings.Fields(gs), s) || !slices.Contains(c.scopes, s) || !slices.Contains(m.declaredScopes(), s)
-		})
+		if !found {
+			return errNoGrant // rolls the consumption back: the user may consent and go on
+		}
+		scopes := gr.within(m.keptScopes(c, a.scopes))
 		aud := a.audience // the grant is the one of this resource
-		kind := z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind)
-		if len(scopes) == 0 || len(aud) == 0 || z0.NarrowKind(kind, z0.ParseKind(gk)) != kind { // a ceiling raised since the consent asks the question again
+		kind := consentKind(c, bs.kind)
+		if len(scopes) == 0 || len(aud) == 0 || z0.NarrowKind(kind, z0.ParseKind(gr.kind)) != kind { // a ceiling raised since the consent asks the question again
 			return errNoGrant
 		}
 		// the rows of session, in this transaction, at its now(); a refusal rolls the consumption back
@@ -508,7 +531,7 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 				redirect_uri, code_challenge, nonce, created_at)
 			SELECT $1, gen_random_uuid(), 'code', $2, $3, $4, $5, $6, $7, now() + $8::float8 * interval '1 second', $9, $10, $11::uuid, $12, NULLIF($13, ''), NULLIF($14, ''), $15
 			WHERE `+canActSQL("$3"),
-			digest, fam, bs.actor, scopes, aud, bs.authTime, bs.amr, m.prov.code.Get(ctx).Seconds(), string(kind), c.id, gid, a.redirect, a.challenge, a.nonce, z0.At(ctx)))
+			digest, fam, bs.actor, scopes, aud, bs.authTime, bs.amr, m.prov.code.Get(ctx).Seconds(), string(kind), c.id, gr.id, a.redirect, a.challenge, a.nonce, z0.At(ctx)))
 		if errors.Is(e, errCannotAct) {
 			return errRequestGone // the user is disabled or gone: the consumption rolls back, nothing is issued
 		}
@@ -540,7 +563,7 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 // the consent fails and nothing is written.
 func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, aud []string) error {
 	actor, clientID, audience := bs.actor, c.id, strings.Join(aud, " ")
-	kind := consentKind(c, bs)
+	kind := consentKind(c, bs.kind)
 	who := m.who(bs)
 	who.Kind = kind
 	op := z0.OpCreate
@@ -590,32 +613,30 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 	return err
 }
 
-// consentKind is the kind a consent is given at: what the client may act as, narrowed to what the session is.
-func consentKind(c client, bs bsession) z0.Kind {
-	return z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind)
+// consentKind is the kind a consent is given at: what the client may act as, narrowed to the kind of the session (a browser session's, or the
+// one a code carries).
+func consentKind(c client, sessionKind z0.Kind) z0.Kind {
+	return z0.NarrowKind(z0.ParseKind(c.ceiling), sessionKind)
 }
 
 // recordScopes is the scopes of the record a consent writes for a resource: the scopes the live grant of it holds that the client may still
 // have, and the new ones, in order and once each.
 func (m *Module) recordScopes(c client, stored, asked []string) []string {
-	old := slices.DeleteFunc(slices.Clone(stored), func(x string) bool { return !slices.Contains(c.scopes, x) || !slices.Contains(m.declaredScopes(), x) })
-	return slices.Compact(slices.Sorted(slices.Values(append(old, asked...))))
+	return slices.Compact(slices.Sorted(slices.Values(append(m.keptScopes(c, stored), asked...))))
 }
 
 // askedScopes is what the consent page names: the scopes of the request, and, when the kind a token would have now rises above the kind the
 // live grant of the resource was consented at, the scopes of the grant too (the ones the client may still have): the higher kind is given to
 // all of them or to none, never to scopes the user only consented to at the lower kind.
 func (m *Module) askedScopes(ctx context.Context, bs bsession, c client, scopes, aud []string) ([]string, error) {
-	var gs, gk string
-	err := m.pool.QueryRow(ctx, `SELECT scopes, consent_kind FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL AND NOT `+grantStale,
-		bs.actor, c.id, strings.Join(aud, " ")).Scan(&gs, &gk)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && z0.NarrowKind(z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind), z0.ParseKind(gk)) == z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind)) {
-		return scopes, nil
-	}
+	g, found, err := liveGrant(ctx, m.pool, bs.actor, c.id, byAudience, strings.Join(aud, " "))
 	if err != nil {
 		return nil, err
 	}
-	return m.recordScopes(c, strings.Fields(gs), scopes), nil
+	if kind := consentKind(c, bs.kind); !found || z0.NarrowKind(kind, z0.ParseKind(g.kind)) == kind {
+		return scopes, nil
+	}
+	return m.recordScopes(c, strings.Fields(g.scopes), scopes), nil
 }
 
 // RevokeGrant withdraws the grants of a user for a client, the one of each resource, and revokes every family hung on them (the code, the access and the refresh tokens
@@ -757,7 +778,7 @@ func (m *Module) showConsent(w http.ResponseWriter, r *http.Request, id string, 
 		busyPage(w, err)
 		return
 	}
-	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w), Client: c.name, Acts: kindWords(c.ceiling), Scopes: words(scopes), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs)),
+	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w), Client: c.name, Acts: kindWords(c.ceiling), Scopes: words(scopes), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs.kind)),
 		Host: clientHost(c), RedirectHost: redirectHost(a.redirect), SelfRegistered: c.source != sourceStatic, LocalOnly: c.source != sourceStatic && localOnly(c.redirects)})
 }
 
@@ -854,7 +875,7 @@ func (m *Module) consentSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	// the page named the scopes at the kind it showed (askedScopes): at another kind the person has not seen what the grant would hold, so
 	// they see the page again and nothing is written (a form with no kind, one from before the field existed, is shown the page too)
-	if r.PostFormValue("kind") != string(consentKind(c, bs)) {
+	if r.PostFormValue("kind") != string(consentKind(c, bs.kind)) {
 		m.showConsent(w, r, id, bs)
 		return
 	}

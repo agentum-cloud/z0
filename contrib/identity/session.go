@@ -192,7 +192,7 @@ func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string,
 			if g.grantID != "" {
 				// A client's family is judged again, in THIS transaction, by what the client and the grant are now: the ceiling that was
 				// lowered, a scope the client or the grant lost, a client or a grant that is gone. Nothing of the first issue is trusted.
-				live, e := m.reconsider(ctx, tx, &g)
+				_, live, e := m.reconsider(ctx, tx, &g)
 				if e != nil {
 					return e
 				}
