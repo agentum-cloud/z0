@@ -360,7 +360,7 @@ func TestInviteTwoAcceptsOne(t *testing.T) {
 		go func() { defer wg.Done(); codes[i], _, _ = r.accept(tok) }()
 	}
 	wg.Wait()
-	if !(codes[0] == 204 && codes[1] == 401 || codes[0] == 401 && codes[1] == 204) {
+	if (codes[0] != 204 || codes[1] != 401) && (codes[0] != 401 || codes[1] != 204) {
 		t.Errorf("two accepts of one token: %v", codes[:2])
 	}
 	if codes[2] != 204 || codes[3] != 204 {
@@ -478,7 +478,7 @@ func TestInviteServerSetFieldsRefused(t *testing.T) {
 	}
 	id, _ := r.invite(t, "srv2@example.com")
 	for _, f := range []string{`"state":"accepted"`, `"token_hash":"` + strings.Repeat("a", 64) + `"`, `"sent_at":"2020-01-01T00:00:00Z"`, `"expires_at":"2099-01-01T00:00:00Z"`} {
-		if c := r.write(t, "PATCH", id, "", `{`+f+`}`); c != 400 && !(c == 403 && strings.HasPrefix(f, `"state"`)) { // a state by patch is the move to accepted: the module's alone
+		if c := r.write(t, "PATCH", id, "", `{`+f+`}`); c != 400 && (c != 403 || !strings.HasPrefix(f, `"state"`)) { // a state by patch is the move to accepted: the module's alone
 			t.Errorf("patch naming %s: %d", f, c)
 		}
 	}
