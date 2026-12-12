@@ -721,7 +721,13 @@ func (w *flowWorld) saveChargebackRows(rows string) (int, string) {
 // activateDraft activates the draft version of a table (the first activation, so "1") as the tables' owner.
 func (w *flowWorld) activateDraft(version string) (int, string) {
 	w.t.Helper()
-	code, _, b := w.as(tableOwnerActor, "POST", "/decision_versions/"+version+"/activate", "", "If-Match", `"1"`)
+	_, _, b := w.as(tableOwnerActor, "GET", "/decisions?resource=chargeback", "")
+	var ds struct{ Items []struct{ ID string } }
+	if err := json.Unmarshal([]byte(b), &ds); err != nil || len(ds.Items) != 1 {
+		w.t.Fatalf("the decision of chargeback: %s", b)
+	}
+	_, h, _ := w.as(tableOwnerActor, "GET", "/decisions/"+ds.Items[0].ID, "")
+	code, _, b := w.as(tableOwnerActor, "POST", "/decisions/"+ds.Items[0].ID+"/activate", `{"active_version_id":"`+version+`"}`, "If-Match", h.Get("ETag"))
 	return code, b
 }
 

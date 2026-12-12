@@ -404,13 +404,11 @@ func TestSaveLocksTableID(t *testing.T) {
 	if code, _, b := hdo(t, "PATCH", ts.URL+"/decisions/"+d.ID, `{"name":"renamed"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json"); code != 200 {
 		t.Fatalf("rename: %d %s", code, b)
 	}
-	_, h, again := hdo(t, "GET", ts.URL+"/flow_versions/"+v.ID, "")
+	_, _, again := hdo(t, "GET", ts.URL+"/flow_versions/"+v.ID, "")
 	if !strings.Contains(again, d.ID) || strings.Contains(again, "refund-limit") {
 		t.Errorf("after the rename the version reads %s", again)
 	}
-	if code, _, b := hdo(t, "POST", ts.URL+"/flow_versions/"+v.ID+"/activate", "", "If-Match", h.Get("ETag")); code != 200 {
-		t.Errorf("activate: %d %s", code, b)
-	}
+	activateFlowVersion(t, ts.URL, v.ID)
 }
 
 // TestSavesShareNoState: a save that names an output after a field (an output "pin" that is the channel) renames only its own copy of the

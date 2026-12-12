@@ -45,9 +45,22 @@ func logged(t *testing.T) func(substr string) int {
 
 func (w *flowWorld) activateVersion(v string) {
 	w.t.Helper()
-	_, h, _ := hdo(w.t, "GET", w.base+"/flow_versions/"+v, "")
-	if code, _, b := hdo(w.t, "POST", w.base+"/flow_versions/"+v+"/activate", "", "If-Match", h.Get("ETag")); code != 200 {
-		w.t.Fatalf("activate: %d %s", code, b)
+	activateFlowVersion(w.t, w.base, v)
+}
+
+// activateFlowVersion puts a version in force the way RT98 has it: the flow's activate, with the flow's ETag and the version named in the body.
+func activateFlowVersion(t *testing.T, base, v string) {
+	t.Helper()
+	_, _, vb := hdo(t, "GET", base+"/flow_versions/"+v, "")
+	var ver struct {
+		FlowID string `json:"flow_id"`
+	}
+	if err := json.Unmarshal([]byte(vb), &ver); err != nil || ver.FlowID == "" {
+		t.Fatalf("the version %s: %s", v, vb)
+	}
+	_, h, _ := hdo(t, "GET", base+"/flows/"+ver.FlowID, "")
+	if code, _, b := hdo(t, "POST", base+"/flows/"+ver.FlowID+"/activate", `{"active_version_id":"`+v+`"}`, "If-Match", h.Get("ETag")); code != 200 {
+		t.Fatalf("activate: %d %s", code, b)
 	}
 }
 

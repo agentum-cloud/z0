@@ -65,10 +65,10 @@ func oneText(t *testing.T, u, query string) (s string) {
 	return s
 }
 
-// namesOf counts the active versions whose table names id.
+// namesOf counts the versions in force (the pointers of the decisions) whose table names id.
 func namesOf(t *testing.T, u, id string) int {
 	t.Helper()
-	return countOf(t, u, `SELECT count(*) FROM decision_versions WHERE status = 'active' AND deleted_at IS NULL AND "table"::text LIKE $1`, `%"`+id+`"%`)
+	return countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions) AND deleted_at IS NULL AND "table"::text LIKE $1`, `%"`+id+`"%`)
 }
 
 // D1, D3, D8, D9 (roles.md test 9, cases 1, 3 and 4: an actor-id owner without identity): the first boot declares ann and puts core's seven
@@ -124,17 +124,17 @@ func TestAnAppSeedOfACoreResourceWinsOverCore(t *testing.T) {
 		mustStart(t, u, "ann", withOpenFlowRules("flow")).Close()
 		mustStart(t, u, "ann,bob", withOpenFlowRules("flow")).Close()
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'flow' AND v.status = 'active' AND v."table"::text LIKE '%"ann"%'`); n != 0 {
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'flow' AND d.active_version_id = v.id AND v."table"::text LIKE '%"ann"%'`); n != 0 {
 		t.Errorf("active flow tables naming the owners: %d, want 0 (the app's allow-all stays)", n)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'flow' AND v.status = 'active'`); n != 1 {
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'flow' AND d.active_version_id = v.id`); n != 1 {
 		t.Errorf("active flow tables: %d, want the app's one", n)
 	}
 }
 
 // A hand-over puts the app's seed table of a core resource back in force (RULINGS 18.2b, "Hand-over and the app's seed"): the app's table of
 // flow lets only dev read; ann, the owner, rewrites it through the API to let every request through; bob is declared. The table in force of
-// flow is then the app seed's again, not ann's edit, and ann's version is retired.
+// flow is then the app seed's again, not ann's edit: the pointer of the decision names the seed's version.
 func TestAHandOverPutsTheAppSeedOfACoreResourceBack(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
@@ -154,18 +154,21 @@ func TestAHandOverPutsTheAppSeedOfACoreResourceBack(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := as(a, "ann", func(tx Tx) error { _, err := tx.Action("decision_version", edit, "activate", nil); return err }); err != nil {
+	if err := as(a, "ann", func(tx Tx) error {
+		_, err := tx.Action("decision", flows, "activate", map[string]any{"active_version_id": edit})
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE decision_id::text = $1 AND status = 'active' AND reason = $2`, flows, "ann's edit"); n != 1 {
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE decision_id::text = $1 AND id IN (SELECT active_version_id FROM decisions) AND reason = $2`, flows, "ann's edit"); n != 1 {
 		t.Fatalf("ann's edit is in force before the hand-over: %d", n)
 	}
 	a.Close()
 	mustStart(t, u, "bob", appFlows).Close()
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE decision_id::text = $1 AND status = 'active' AND "table"::text LIKE '%dev-reads%'`, flows); n != 1 {
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE decision_id::text = $1 AND id IN (SELECT active_version_id FROM decisions) AND "table"::text LIKE '%dev-reads%'`, flows); n != 1 {
 		t.Errorf("active tables of flow from the app's seed: %d, want 1", n)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE decision_id::text = $1 AND status = 'active' AND reason = $2`, flows, "ann's edit"); n != 0 {
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE decision_id::text = $1 AND id IN (SELECT active_version_id FROM decisions) AND reason = $2`, flows, "ann's edit"); n != 0 {
 		t.Errorf("ann's edit of flow after the hand-over: %d active, want 0 (the app's table, not ann's edit)", n)
 	}
 }
@@ -217,19 +220,19 @@ func seenBy() (Option, func(t *testing.T, n int) []string) {
 }
 
 // 18.46 (Lean seed line 5): the seed puts a table in force through the versions' own life, so its outbox events are the API's: a first boot
-// makes, for each table, the create of the decision and of its version, the activation of the version and the pointer of the decision; a
-// hand-over adds the retirement of the version before. The same activation through the API makes the same events (its create of the draft
-// included), so the sets are equal.
+// makes, for each table, the create of the decision and of its version and the activate of the decision (RT98: the pointer moves by the
+// parent's action alone; nothing is retired). The same activation through the API makes the same events (its create of the draft included),
+// so the sets are equal.
 func TestASeedActivationEmitsTheAPIEvents(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
 	opt, next := seenBy()
 	a := mustStart(t, u, "ann", opt)
 	count := map[string]int{}
-	for _, e := range next(t, 32) { // 8 tables
+	for _, e := range next(t, 24) { // 8 tables
 		count[e]++
 	}
-	for _, k := range []string{"decision/create/", "decision_version/create/", "decision_version/patch/activate", "decision/patch/"} {
+	for _, k := range []string{"decision/create/", "decision_version/create/", "decision/patch/activate"} {
 		if count[k] != 8 {
 			t.Errorf("first boot: %d events %s, want 8 (all: %v)", count[k], k, count)
 		}
@@ -247,20 +250,23 @@ func TestASeedActivationEmitsTheAPIEvents(t *testing.T) {
 		draft, _ = v["id"].(string)
 		return err
 	})
-	as(func(tx Tx) error { _, err := tx.Action("decision_version", draft, "activate", nil); return err })
+	as(func(tx Tx) error {
+		_, err := tx.Action("decision", alpha, "activate", map[string]any{"active_version_id": draft})
+		return err
+	})
 	api := map[string]bool{}
-	for _, e := range next(t, 4) {
+	for _, e := range next(t, 2) {
 		api[e] = true
 	}
 	a.Close()
 	opt2, next2 := seenBy()
-	mustStart(t, u, "bob", opt2) // the hand-over: core's seven tables put back, each retiring the version before
+	mustStart(t, u, "bob", opt2) // the hand-over: core's seven tables put back
 	handover := map[string]bool{}
-	for _, e := range next2(t, 28) {
+	for _, e := range next2(t, 14) {
 		handover[e] = true
 	}
-	if len(api) != 4 || len(handover) != 4 {
-		t.Fatalf("the API's events %v, the hand-over's %v: want four kinds each", api, handover)
+	if len(api) != 2 || len(handover) != 2 {
+		t.Fatalf("the API's events %v, the hand-over's %v: want two kinds each", api, handover)
 	}
 	for k := range api {
 		if !handover[k] {
@@ -385,105 +391,8 @@ func TestTheForceCommandsAreGone(t *testing.T) {
 	}
 }
 
-// D4 (18.21): a declaration that acts discards every draft version, so no approval of a draft counts after it: the draft stays a row (its id is
-// never reused), is no longer a draft, and cannot be activated. Control: a draft activates without a declaration. The RESIDUAL is pinned: an
-// approval of a RETIRED version, made at its current version, still counts when that version is activated again (docs/deferred.md).
-func TestADeclarationVoidsAnEarlierApproval(t *testing.T) {
-	t.Parallel()
-	schemas := []Interface{Alpha{}, DecisionApproval{}}
-	u := scratch(t)
-	exec(t, u, seededDDL(t, schemas))
-	start := func(owners string) *App {
-		t.Helper()
-		rs, err := resources(schemas)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var e syncBuffer
-		a, err := newApp(t.Context(), rs, envOf("DATABASE_URL", u, "Z0_OWNER", owners), &e, newConfig(allowAllSeed(schemas)))
-		if err != nil {
-			t.Fatalf("start with %q: %v %s", owners, err, e.String())
-		}
-		t.Cleanup(a.Close)
-		return a
-	}
-	as := func(a *App, who string, fn func(Tx) error) error {
-		return Do(a.Context(t.Context()), As(Principal{Actor: who, Kind: KindPerson}), fn)
-	}
-	a := start("ann,cat,dan")
-	alpha := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'alpha'`)
-	draftOf := func(a *App) (id string, version any) {
-		t.Helper()
-		if err := as(a, "cat", func(tx Tx) error {
-			v, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "]")})
-			id, version = v["id"].(string), v["version"]
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return id, version
-	}
-	move := func(a *App, who, id, action string) error {
-		return as(a, who, func(tx Tx) error { _, err := tx.Action("decision_version", id, action, nil); return err })
-	}
-	approve := func(a *App, who, id string, version any) {
-		t.Helper()
-		if err := as(a, who, func(tx Tx) error {
-			_, err := tx.Create("decision_approval", map[string]any{"decision_version_id": id, "record_version": version})
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	first := oneText(t, u, `SELECT id::text FROM decision_versions WHERE decision_id::text = '`+alpha+`' AND status = 'active'`)
-	control, _ := draftOf(a)
-	if err := move(a, "ann", control, "activate"); err != nil { // no declaration between: the draft activates; the first version is retired
-		t.Fatalf("control: a draft with no declaration did not activate: %v", err)
-	}
-	var retiredVersion any
-	if err := as(a, "ann", func(tx Tx) error {
-		v, _, err := tx.Get("decision_version", first)
-		retiredVersion = v["version"]
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	approve(a, "ann", first, retiredVersion) // the RESIDUAL: an approval of a retired version at its current version
-	draft, draftVersion := draftOf(a)
-	approve(a, "ann", draft, draftVersion)
-	a.Close()
-
-	a = start("bob,cat,dan") // the declaration
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id::text = $1 AND status = 'discarded' AND deleted_at IS NULL`, draft); n != 1 {
-		t.Errorf("the draft after the declaration: %d rows discarded and kept, want 1 (its id is never reused)", n)
-	}
-	if err := move(a, "bob", draft, "activate"); err == nil {
-		t.Error("the draft with ann's approval activated after the declaration")
-	}
-	// bob's table: an activation needs one approval of the version at the version activated
-	needsOne := tableOf(`[{"key":"needs-one","when":{"all":[{"field":"$request.action","eq":"activate"},{"field":"$input.approvals","lt":1}]},"then":{"effect":"deny"}},` +
-		`{"key":"owners","when":{"field":"$actor.id","in":["bob","cat","dan"]},"then":{"effect":"allow"}}]`)
-	needsOne["inputs"] = json.RawMessage(`[{"name":"approvals","value":{"count":{"resource":"decision_approval","where":{"all":[` +
-		`{"field":"decision_version_id","eq":{"ref":"$record.id"}},{"field":"record_version","eq":{"ref":"$old.version"}}]}}}}]`)
-	rule := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'decision_version'`)
-	var tableVersion string
-	if err := as(a, "bob", func(tx Tx) error {
-		v, err := tx.Create("decision_version", map[string]any{"decision_id": rule, "table": needsOne})
-		tableVersion, _ = v["id"].(string)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := move(a, "bob", tableVersion, "activate"); err != nil {
-		t.Fatal(err)
-	}
-	if d2, _ := draftOf(a); move(a, "bob", d2, "activate") == nil { // control of the residual: a version with no approval is refused
-		t.Error("a version with no approval activated")
-	}
-	if err := move(a, "bob", first, "activate"); err != nil { // the residual: ann's approval of before the declaration counts
-		t.Errorf("RESIDUAL changed: an approval of a retired version at its current version no longer counts at re-activation: %v", err)
-	}
-}
+// D4 (18.21) is G6's: the declaration cancels the open approval requests (F7, laws ApprovalRequest.declare_voids_requests), and G6 writes its test.
+// The drafts of RT98 are plain versions, never discarded, so no test of a draft voided by a declaration is left here.
 
 // D7, D9 (core alone): the owner's API edit of the app's table stays in force across a restart of the same set and across a hand-over.
 func TestAHandOverLeavesTheSeedAndAPITables(t *testing.T) {
@@ -503,7 +412,7 @@ func TestAHandOverLeavesTheSeedAndAPITables(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := Do(a.Context(t.Context()), As(Principal{Actor: "ann", Kind: KindPerson}), func(tx Tx) error {
-		_, err := tx.Action("decision_version", edited, "activate", nil)
+		_, err := tx.Action("decision", alpha, "activate", map[string]any{"active_version_id": edited})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -511,7 +420,7 @@ func TestAHandOverLeavesTheSeedAndAPITables(t *testing.T) {
 	a.Close()
 	for _, owners := range []string{"ann", "bob"} {
 		mustStart(t, u, owners).Close()
-		if got := oneText(t, u, `SELECT active_version_id FROM decisions WHERE resource = 'alpha'`); got != edited {
+		if got := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = 'alpha'`); got != edited {
 			t.Errorf("after the start of %s the version in force of alpha is %s, want ann's edit %s", owners, got, edited)
 		}
 	}
@@ -548,7 +457,10 @@ func TestAnOldOwnerLosesManagementAtTheHandOver(t *testing.T) {
 			_, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "]")})
 			return err
 		},
-		"activate her draft": func(tx Tx) error { _, err := tx.Action("decision_version", draft, "activate", nil); return err },
+		"activate her draft": func(tx Tx) error {
+			_, err := tx.Action("decision", alpha, "activate", map[string]any{"active_version_id": draft})
+			return err
+		},
 		"create a decision":  func(tx Tx) error { _, err := tx.Create("decision", map[string]any{"name": "ann-made"}); return err },
 		"create a flow":      func(tx Tx) error { _, err := tx.Create("flow", map[string]any{"name": "ann-flow"}); return err },
 	} {
@@ -588,7 +500,10 @@ func TestAnOldReplicaChangesNothingAndTheOwnerHandsBack(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("bob writes the table that hands back: %v", err)
 	}
-	if err := ownerAs(t, a, "bob", func(tx Tx) error { _, err := tx.Action("decision_version", handed, "activate", nil); return err }); err != nil {
+	if err := ownerAs(t, a, "bob", func(tx Tx) error {
+		_, err := tx.Action("decision", rule, "activate", map[string]any{"active_version_id": handed})
+		return err
+	}); err != nil {
 		t.Fatalf("bob activates it: %v", err)
 	}
 	create := func(name string) func(Tx) error {

@@ -81,18 +81,20 @@ func (w *flowWorld) scanAt(vid string, at time.Time) {
 	}
 }
 
-// activatedAt is the activated_at of the version, as its api answers it.
+// activatedAt is the activated_at of the flow of the version, as its api answers it: the instant of the last activation (RT98: the pointer is the
+// flow's, so is the stamp; a test asks it of the version in force).
 func (w *flowWorld) activatedAt(vid string) time.Time {
 	w.t.Helper()
 	_, v := w.call("GET", "/flow_versions/"+vid, "")
-	at, err := time.Parse(time.RFC3339Nano, flowStr(v, fl.ActivatedKey))
+	_, f := w.call("GET", "/flows/"+flowStr(v, "flow_id"), "")
+	at, err := time.Parse(time.RFC3339Nano, flowStr(f, fl.ActivatedKey))
 	if err != nil {
-		w.t.Fatalf("the version %s has no activated_at: %v", vid, v)
+		w.t.Fatalf("the flow of the version %s has no activated_at: %v", vid, f)
 	}
 	return at
 }
 
-// TestActivatedAtIsTheActivation: every activation stamps the version with the instant of the move, which is the At of the row it leaves; no client writes it.
+// TestActivatedAtIsTheActivation: every activation stamps the flow with the instant of the move, which is the At of the row it leaves; no client writes it.
 func TestActivatedAtIsTheActivation(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
@@ -100,13 +102,12 @@ func TestActivatedAtIsTheActivation(t *testing.T) {
 		if got := w.activatedAt(v1); !got.Equal(began) {
 			t.Errorf("activated_at %s, the row's At %s", got, began)
 		}
-		_, v := w.call("GET", "/flow_versions/"+v1, "")
-		if v[fl.ActivatedKey] != v["updated_at"] {
-			t.Errorf("activated_at %v is not the instant of the move %v", v[fl.ActivatedKey], v["updated_at"])
+		_, f := w.call("GET", "/flows/"+fid, "")
+		if f[fl.ActivatedKey] != f["updated_at"] {
+			t.Errorf("activated_at %v is not the instant of the move %v", f[fl.ActivatedKey], f["updated_at"])
 		}
-		body := `{"flow_id":"` + fid + `","activated_at":"2020-01-01T00:00:00Z","definition":` + trigDef(`{"type":"refund.create"}`, "1h") + `}`
-		if code, m := w.call("POST", "/flow_versions", body); code != 400 || !strings.Contains(toJSON(m["errors"]), "generated") {
-			t.Fatalf("a draft written with an activated_at: %d %v, want 400 generated", code, m)
+		if code, m := w.call("POST", "/flows", `{"name":"stamped","activated_at":"2020-01-01T00:00:00Z"}`); code != 400 || !strings.Contains(toJSON(m["errors"]), "generated") {
+			t.Fatalf("a flow written with an activated_at: %d %v, want 400 generated", code, m)
 		}
 		code, m := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.create"}`, "1h")+`}`)
 		if code != 201 || m[fl.ActivatedKey] != nil {
@@ -114,12 +115,13 @@ func TestActivatedAtIsTheActivation(t *testing.T) {
 		}
 		v2 := flowStr(m, "id")
 		w.activateVersion(v2)
-		w.activateVersion(v1) // retired and activated again: the stamp is the new activation
-		if got := w.activatedAt(v1); !got.After(began) {
-			t.Errorf("activated again: %s is not after %s", got, began)
+		at2 := w.activatedAt(v2)
+		if !at2.After(began) {
+			t.Errorf("v2: %s is not after %s", at2, began)
 		}
-		if got := w.activatedAt(v2); !got.After(began) {
-			t.Errorf("v2: %s is not after %s", got, began)
+		w.activateVersion(v1) // activated again over v2: the stamp is the new activation
+		if got := w.activatedAt(v1); !got.After(at2) {
+			t.Errorf("activated again: %s is not after %s", got, at2)
 		}
 	})
 }
@@ -128,8 +130,8 @@ func TestActivatedAtIsTheActivation(t *testing.T) {
 func TestPatchActivatedAtIsGenerated(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
-		_, v1, began := w.atFlow("stamp", "due_at", "")
-		code, _, b := hdo(t, "PATCH", w.base+"/flow_versions/"+v1, `{"activated_at":"2020-01-01T00:00:00Z"}`, "If-Match", w.etag("/flow_versions/"+v1), "Content-Type", "application/merge-patch+json")
+		fid, v1, began := w.atFlow("stamp", "due_at", "")
+		code, _, b := hdo(t, "PATCH", w.base+"/flows/"+fid, `{"activated_at":"2020-01-01T00:00:00Z"}`, "If-Match", w.etag("/flows/"+fid), "Content-Type", "application/merge-patch+json")
 		if code != 400 || !strings.Contains(b, "generated") {
 			t.Errorf("patch of activated_at: %d %s, want 400 generated", code, b)
 		}

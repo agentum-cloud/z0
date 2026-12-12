@@ -158,23 +158,23 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 		"patch_decision": {OpPatch, ResultRecord, "decisions:update"}, "delete_decision": {OpDelete, ResultNone, "decisions:delete"},
 		"restore_decision": {OpRestore, ResultRecord, "decisions:restore"}, "evaluate_decision": {OpPatch, ResultRecord, "decisions:evaluate"},
 		"list_decision_versions": {OpList, ResultPage, "decision_versions:read"}, "get_decision_version": {OpGet, ResultRecord, "decision_versions:read"},
-		"create_decision_version": {OpCreate, ResultRecord, "decision_versions:create"}, "update_decision_version": {OpUpdate, ResultRecord, "decision_versions:update"},
-		"patch_decision_version": {OpPatch, ResultRecord, "decision_versions:update"}, "delete_decision_version": {OpDelete, ResultNone, "decision_versions:delete"},
-		"restore_decision_version":  {OpRestore, ResultRecord, "decision_versions:restore"},
-		"activate_decision_version": {OpPatch, ResultRecord, "decision_versions:activate"}, "discard_decision_version": {OpPatch, ResultRecord, "decision_versions:discard"},
-		"retire_decision_version": {OpPatch, ResultRecord, "decision_versions:retire"},
+		"create_decision_version": {OpCreate, ResultRecord, "decision_versions:create"}, "delete_decision_version": {OpDelete, ResultNone, "decision_versions:delete"},
+		"restore_decision_version": {OpRestore, ResultRecord, "decision_versions:restore"},
+		"activate_decision":        {OpPatch, ResultRecord, "decisions:activate"}, // RT98: the pointer moves by the parent's action; a version is immutable, so it has no update, patch or move
 	}
 	// core's five flow resources, in every app: the seven rows of a resource, and the moves of a version and of a run
 	for _, r := range []struct {
 		name, plural string
 		moves        []string
 	}{
-		{"flow", "flows", nil}, {"flow_version", "flow_versions", []string{"activate", "discard", "retire"}},
+		{"flow", "flows", []string{"activate"}}, {"flow_version", "flow_versions", nil},
 		{"flow_run", "flow_runs", []string{"retry", "pause", "resume", "compensate", "terminate"}}, {"flow_step", "flow_steps", nil}, {"flow_wait", "flow_waits", nil},
 	} {
 		want["list_"+r.plural], want["get_"+r.name] = row{OpList, ResultPage, r.plural + ":read"}, row{OpGet, ResultRecord, r.plural + ":read"}
-		want["create_"+r.name], want["update_"+r.name] = row{OpCreate, ResultRecord, r.plural + ":create"}, row{OpUpdate, ResultRecord, r.plural + ":update"}
-		want["patch_"+r.name], want["delete_"+r.name] = row{OpPatch, ResultRecord, r.plural + ":update"}, row{OpDelete, ResultNone, r.plural + ":delete"}
+		want["create_"+r.name], want["delete_"+r.name] = row{OpCreate, ResultRecord, r.plural + ":create"}, row{OpDelete, ResultNone, r.plural + ":delete"}
+		if r.name != "flow_version" { // a version is immutable: no update, no patch
+			want["update_"+r.name], want["patch_"+r.name] = row{OpUpdate, ResultRecord, r.plural + ":update"}, row{OpPatch, ResultRecord, r.plural + ":update"}
+		}
 		want["restore_"+r.name] = row{OpRestore, ResultRecord, r.plural + ":restore"}
 		for _, m := range r.moves {
 			want[m+"_"+r.name] = row{OpPatch, ResultRecord, r.plural + ":" + m}

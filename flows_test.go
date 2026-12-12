@@ -54,8 +54,8 @@ func TestFlowResourcesClosed(t *testing.T) {
 		moves []string
 		body  string
 	}{
-		"flows":         {nil, `{"name":"a"}`},
-		"flow_versions": {[]string{"activate", "discard", "retire"}, `{"flow_id":"` + id + `","definition":{}}`},
+		"flows":         {[]string{"activate"}, `{"name":"a"}`},
+		"flow_versions": {nil, `{"flow_id":"` + id + `","definition":{}}`},
 		"flow_runs":     {[]string{"retry", "pause", "resume", "compensate", "terminate"}, `{"flow_id":"` + id + `","flow_version_id":"` + id + `"}`},
 		"flow_steps":    {nil, `{"flow_run_id":"` + id + `","node":"n","try":1}`},
 		"flow_waits":    {nil, `{"flow_run_id":"` + id + `","node":"w","try":1,"resource":"wicket","target_id":"` + id + `","until":{},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration"}`},
@@ -83,139 +83,8 @@ func TestFlowResourcesClosed(t *testing.T) {
 	}
 }
 
-// versionLifeCases are the two users of the one version life: the decision tables and the flows.
-var versionLifeCases = []struct {
-	name, parent, version, key, parentBody, content, a, b, edit string // three contents that differ under a merge patch too
-}{
-	{"decision", "/decisions", "/decision_versions", "decision_id", `{"name":"d1"}`, "table",
-		`{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":7},"rows":[]}`, `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":8},"rows":[]}`,
-		`{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":9},"rows":[]}`},
-	{"flow", "/flows", "/flow_versions", "flow_id", `{"name":"f1"}`, "definition", `{"steps":[{"stepId":"d","delay":"1h"}]}`, `{"steps":[{"stepId":"b","delay":"2h"}]}`, `{"steps":[{"stepId":"e","delay":"3h"}]}`},
-}
-
-// TestVersionLifeShared: decision_versions and flow_versions follow the one frame: only a draft is edited; an activation (from a draft or a
-// retired version) retires the version in force and sets the pointer of the parent, so one version is active however often it is made;
-// only a draft is discarded; the version in force is not deleted; a client never writes the pointer.
-func TestVersionLifeShared(t *testing.T) {
-	for _, c := range versionLifeCases {
-		t.Run(c.name, func(t *testing.T) {
-			onPostgres(t, func(t *testing.T, mk appMaker) {
-				_, ts := mk(t, []Interface{Bare{}}, withOpenRules(), withOpenFlowRules(), asAnn)
-				do := func(method, path, body string, h ...string) (int, string) {
-					code, _, b := hdo(t, method, ts.URL+path, body, h...)
-					return code, b
-				}
-				get := func(path string) map[string]any {
-					t.Helper()
-					code, b := do("GET", path, "")
-					var m map[string]any
-					if err := json.Unmarshal([]byte(b), &m); code != 200 || err != nil {
-						t.Fatalf("GET %s: %d %s", path, code, b)
-					}
-					return m
-				}
-				match := func(path string) []string {
-					_, h, _ := hdo(t, "GET", ts.URL+path, "")
-					return []string{"If-Match", h.Get("ETag")}
-				}
-				post := func(path, body string) string {
-					t.Helper()
-					code, b := do("POST", path, body)
-					var r struct{ ID string }
-					if err := json.Unmarshal([]byte(b), &r); code != 201 || err != nil {
-						t.Fatalf("POST %s %s: %d %s", path, body, code, b)
-					}
-					return r.ID
-				}
-				move := func(v, name string) int {
-					code, _ := do("POST", c.version+"/"+v+"/"+name, "", match(c.version+"/"+v)...)
-					return code
-				}
-				patch := func(path, body string) int {
-					code, _ := do("PATCH", path, body, append(match(path), "Content-Type", "application/merge-patch+json")...)
-					return code
-				}
-				draft := func(p, content string) string {
-					return post(c.version, `{"`+c.key+`":"`+p+`","status":"draft","`+c.content+`":`+content+`}`)
-				}
-				actives := func(p string) (n int) {
-					t.Helper()
-					for _, v := range get(c.version + "?status=active")["items"].([]any) {
-						if v.(map[string]any)[c.key] == p {
-							n++
-						}
-					}
-					return n
-				}
-				status := func(v string) any { return get(c.version + "/" + v)["status"] }
-
-				p := post(c.parent, c.parentBody)
-				v1, v2 := draft(p, c.a), draft(p, c.b)
-				if code := move(v1, "activate"); code != 200 {
-					t.Fatalf("activate v1: %d", code)
-				}
-				if got := get(c.parent + "/" + p)["active_version_id"]; got != v1 {
-					t.Errorf("the pointer is %v after activating v1 (%s)", got, v1)
-				}
-				for i, v := range []string{v2, v1, v2} { // the second of each activation retires the one in force; a retired one is activated again
-					if code := move(v, "activate"); code != 200 {
-						t.Fatalf("activation %d of %s: %d", i, v, code)
-					}
-					if n := actives(p); n != 1 {
-						t.Errorf("after activating %s: %d active versions, want 1", v, n)
-					}
-					if got := get(c.parent + "/" + p)["active_version_id"]; got != v {
-						t.Errorf("the pointer is %v, want %s", got, v)
-					}
-				}
-				if got, want := status(v1), "retired"; got != want {
-					t.Errorf("v1 is %v, want %s", got, want)
-				}
-				if code := move(v2, "activate"); code < 400 {
-					t.Errorf("activating the version in force again: %d, want a refusal (it is not in a state the move leaves)", code)
-				}
-
-				// only a draft is edited: not the version in force, not a retired one; a draft is
-				for _, v := range []string{v2, v1} {
-					if code := patch(c.version+"/"+v, `{"`+c.content+`":`+c.edit+`}`); code < 400 || code >= 500 {
-						t.Errorf("editing %s (%v): %d, want a 4xx", v, status(v), code)
-					}
-				}
-				v3 := draft(p, c.a)
-				if code := patch(c.version+"/"+v3, `{"`+c.content+`":`+c.edit+`}`); code != 200 {
-					t.Errorf("editing a draft: %d", code)
-				}
-				if got, _ := json.Marshal(get(c.version + "/" + v3)[c.content]); !jsonEqual(string(got), c.edit) {
-					t.Errorf("the draft holds %s, want %s", got, c.edit)
-				}
-
-				// only a draft is discarded
-				for _, v := range []string{v2, v1} {
-					if code := move(v, "discard"); code < 400 {
-						t.Errorf("discarding %s (%v): %d", v, status(v), code)
-					}
-				}
-				if code := move(v3, "discard"); code != 200 || status(v3) != "discarded" {
-					t.Errorf("discarding a draft: %d, %v", code, status(v3))
-				}
-				if code := patch(c.version+"/"+v3, `{"`+c.content+`":`+c.a+`}`); code < 400 {
-					t.Errorf("editing a discarded version: %d", code)
-				}
-
-				// the version in force is not deleted, and no client writes the pointer
-				if code, _ := do("DELETE", c.version+"/"+v2, "", match(c.version+"/"+v2)...); code < 400 {
-					t.Errorf("deleting the version in force: %d", code)
-				}
-				if code := patch(c.parent+"/"+p, `{"active_version_id":"`+v1+`"}`); code < 400 {
-					t.Errorf("a client wrote the pointer: %d", code)
-				}
-				if got := get(c.parent + "/" + p)["active_version_id"]; got != v2 {
-					t.Errorf("the pointer is %v, want %s", got, v2)
-				}
-			})
-		})
-	}
-}
+// (RT98: TestVersionLifeShared is gone with the status, the retire and the discard; versions_test.go pins the immutable version and the activate
+// of the parent, for decisions and for flows.)
 
 func jsonEqual(a, b string) bool {
 	var x, y any

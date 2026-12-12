@@ -137,8 +137,8 @@ func TestWaitDeadlineLiteralPast(t *testing.T) {
 		waitUntil(t, due.Add(time.Second)) // the deadline is text to the second: it has passed
 		var v struct{ ID string }
 		_ = json.Unmarshal([]byte(body), &v)
-		_, h, _ := hdo(t, "GET", w.base+"/flow_versions/"+v.ID, "")
-		code, _, body = hdo(t, "POST", w.base+"/flow_versions/"+v.ID+"/activate", "", "If-Match", h.Get("ETag"))
+		_, h, _ := hdo(t, "GET", w.base+"/flows/"+fid, "")
+		code, _, body = hdo(t, "POST", w.base+"/flows/"+fid+"/activate", `{"active_version_id":"`+v.ID+`"}`, "If-Match", h.Get("ETag"))
 		refusedAt(t, code, body, "past_deadline", "")
 	})
 }

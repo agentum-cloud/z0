@@ -421,12 +421,7 @@ func TestOneRunPerRecordIsCopiedAndASecondTriggerIsSkipped(t *testing.T) {
 		w := newFlowWorld(t, mk)
 		const rec = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
 		fid, v1 := w.flow("one", defOf(`{"stepId":"hold","delay":"1h"}`))
-		activate := func(v string) {
-			_, h, _ := hdo(t, "GET", w.base+"/flow_versions/"+v, "")
-			if code, _, b := hdo(t, "POST", w.base+"/flow_versions/"+v+"/activate", "", "If-Match", h.Get("ETag")); code != 200 {
-				t.Fatalf("activate: %d %s", code, b)
-			}
-		}
+		activate := w.activateVersion
 		activate(v1)
 		first := w.start(fid, v1, "bob", rec, "k1")
 		if first == "" || w.run(first)["one_per_record"] != true {
@@ -597,12 +592,7 @@ func TestRetiredVersionFinishes(t *testing.T) {
 		fid, v1 := w.flow("refund", defOf(delayed, mkStep))
 		w.rows(fid)
 		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+defOf(`{"stepId":"other","delay":"1h"}`)+`}`)
-		move := func(v string) {
-			_, h, _ := hdo(t, "GET", w.base+"/flow_versions/"+v, "")
-			if code, _, b := hdo(t, "POST", w.base+"/flow_versions/"+v+"/activate", "", "If-Match", h.Get("ETag")); code != 200 {
-				t.Fatalf("activate: %d %s", code, b)
-			}
-		}
+		move := w.activateVersion
 		move(v1)
 		run := w.start(fid, v1, "bob", "", "k1")
 		move(v2) // v1 is retired while its run waits

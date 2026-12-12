@@ -35,8 +35,8 @@ func TestFlowSeedOpens(t *testing.T) {
 		if code != 200 {
 			t.Fatalf("the owner reads a version: %d %s", code, b)
 		}
-		_, h, _ := hdo(t, "GET", ts.URL+"/flow_versions/"+vid, "", "X-Test-Actor", owner)
-		if code, b := as(owner, "POST", "/flow_versions/"+vid+"/activate", "", "If-Match", h.Get("ETag")); code != 200 {
+		_, h, _ := hdo(t, "GET", ts.URL+"/flows/"+fid, "", "X-Test-Actor", owner)
+		if code, b := as(owner, "POST", "/flows/"+fid+"/activate", `{"active_version_id":"`+vid+`"}`, "If-Match", h.Get("ETag")); code != 200 {
 			t.Fatalf("the owner activates: %d %s", code, b)
 		}
 		run := made("/flow_runs", `{"flow_id":"`+fid+`"}`)

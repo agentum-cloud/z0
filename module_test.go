@@ -628,12 +628,13 @@ func TestAVersionTheDoActivatedDecidesItsLaterWrites(t *testing.T) {
 	ctx := a.Context(t.Context())
 	owner := Principal{Actor: tableOwner, Kind: KindPerson}
 	var before, after error
-	var draft string // a record is written once in a Do: the draft is made in another
+	var dec, draft string // a record is written once in a Do: the draft is made in another
 	if err := Do(ctx, As(owner), func(tx Tx) error {
 		ds, err := tx.List("decision", 1, Eq("resource", "mod_line"))
 		if err != nil || len(ds) != 1 {
 			return errors.Join(err, errors.New("no decision of mod_line"))
 		}
+		dec, _ = ds[0]["id"].(string)
 		v, err := tx.Create("decision_version", map[string]any{"decision_id": ds[0]["id"], "table": tableOf("[]")}) // no row: every request is refused
 		draft, _ = v["id"].(string)
 		return err
@@ -642,7 +643,7 @@ func TestAVersionTheDoActivatedDecidesItsLaterWrites(t *testing.T) {
 	}
 	err := Do(ctx, As(owner), func(tx Tx) error {
 		_, before = tx.Create("mod_line", map[string]any{"memo": "before"})
-		if _, err := tx.Action("decision_version", draft, "activate", nil); err != nil {
+		if _, err := tx.Action("decision", dec, "activate", map[string]any{"active_version_id": draft}); err != nil {
 			return err
 		}
 		_, after = tx.Create("mod_line", map[string]any{"memo": "after"})
@@ -708,12 +709,13 @@ func TestAllowedInADoReadsTheDosOwnTransaction(t *testing.T) {
 	ctx := a.Context(t.Context())
 	owner := Principal{Actor: tableOwner, Kind: KindPerson}
 	line := Request{Resource: "mod_line", Op: OpCreate, New: map[string]any{"memo": "q"}}
-	var draft string
+	var dec, draft string
 	if err := Do(ctx, As(owner), func(tx Tx) error {
 		ds, err := tx.List("decision", 1, Eq("resource", "mod_line"))
 		if err != nil || len(ds) != 1 {
 			return errors.Join(err, errors.New("no decision of mod_line"))
 		}
+		dec, _ = ds[0]["id"].(string)
 		v, err := tx.Create("decision_version", map[string]any{"decision_id": ds[0]["id"], "table": tableOf("[]")}) // no row: every request is refused
 		draft, _ = v["id"].(string)
 		return err
@@ -723,7 +725,7 @@ func TestAllowedInADoReadsTheDosOwnTransaction(t *testing.T) {
 	var yes, no error
 	err := Do(ctx, As(owner), func(tx Tx) error {
 		yes = Allowed(tx.Context(), line, ann)
-		if _, err := tx.Action("decision_version", draft, "activate", nil); err != nil {
+		if _, err := tx.Action("decision", dec, "activate", map[string]any{"active_version_id": draft}); err != nil {
 			return err
 		}
 		no = Allowed(tx.Context(), line, ann)

@@ -39,10 +39,8 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 		"create_purchase": `{"status":"new","note":"n"}`, "update_purchase": `{"status":"new","note":"m"}`, "patch_purchase": `{"note":"p"}`,
 		"cancel_purchase": `{"cancel_reason":"late"}`, "reopen_purchase": `{"status":"paid"}`,
 		"create_docket": `{"state":"open","title":"t"}`, "update_docket": `{"state":"open","title":"u"}`, "patch_docket": `{"title":"p"}`,
-		"patch_decision": `{"title":"p"}`, "patch_decision_version": `{"reason":"p"}`, "patch_flow": `{"title":"p"}`, "patch_flow_version": `{"definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`,
+		"patch_decision": `{"title":"p"}`, "patch_flow": `{"title":"p"}`,
 	}
-	// the hooks of core's decision rows refuse these whatever the rule says: a version is retired only by the activation of another
-	refused := []string{"retire_decision_version", "retire_flow_version"}
 	// the runs, steps and waits are written by the flow engine alone: no client makes the record an operation starts from
 	engineWritten := []string{"flow_run", "flow_step", "flow_wait"}
 	table := `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":7},"rows":[]}`
@@ -78,11 +76,11 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 				case "decision":
 					return fmt.Sprintf(`{"name":"d%d"}`, made)
 				case "decision_version":
-					return `{"decision_id":"` + post("/decisions", creating("decision")) + `","status":"draft","table":` + table + `}`
+					return `{"decision_id":"` + post("/decisions", creating("decision")) + `","table":` + table + `}`
 				case "flow":
 					return fmt.Sprintf(`{"name":"f%d"}`, made)
 				case "flow_version":
-					return `{"flow_id":"` + post("/flows", creating("flow")) + `","status":"draft","definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`
+					return `{"flow_id":"` + post("/flows", creating("flow")) + `","definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`
 				}
 				return bodies["create_"+res]
 			}
@@ -93,7 +91,7 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 				return []string{"If-Match", h.Get("ETag")}
 			}
 			for _, op := range ops {
-				if slices.Contains(refused, op.ID) || slices.Contains(engineWritten, op.Resource) {
+				if slices.Contains(engineWritten, op.Resource) {
 					continue
 				}
 				// a fresh record of the resource, brought to the state the operation starts from
@@ -131,7 +129,11 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 				case "update_decision", "update_decision_version", "update_flow", "update_flow_version": // a PUT of what it was made with
 					body = setup
 				case "evaluate_decision": // a version of the decision, on what the body gives
-					body = `{"version_id":"` + post("/decision_versions", `{"decision_id":"`+id+`","status":"draft","table":`+table+`}`) + `"}`
+					body = `{"version_id":"` + post("/decision_versions", `{"decision_id":"`+id+`","table":`+table+`}`) + `"}`
+				case "activate_decision": // the parent's action names a version of it (RT98)
+					body = `{"active_version_id":"` + post("/decision_versions", `{"decision_id":"`+id+`","table":`+table+`}`) + `"}`
+				case "activate_flow":
+					body = `{"active_version_id":"` + post("/flow_versions", `{"flow_id":"`+id+`","definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`) + `"}`
 				}
 				if body != "" && !validates(t, op.InputSchema, body) {
 					t.Errorf("%s: the input schema refuses the body %s", op.ID, body)
