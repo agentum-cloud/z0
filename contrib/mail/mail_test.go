@@ -389,7 +389,7 @@ func TestTheLastAttemptPanickingWipes(t *testing.T) {
 
 // Test 5: mail.send.enabled false (the deploy pins it): the row is dropped, nothing is sent, the code is NULL.
 func TestOffDropsAndWipes(t *testing.T) {
-	t.Setenv("Z0_SETTINGS", `{"mail.send.enabled":false}`)
+	t.Setenv("Z0_SETTINGS", `{"mail.send.enabled":false}`) //testhygiene:ok the deploy pins it through the process environment, as in production
 	g := newRig(t, rowMail, rowWriter)
 	id := g.write(msg("f@example.com"))
 	if s := g.ends(id); s != "dropped" {
