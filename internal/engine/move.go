@@ -30,7 +30,12 @@ func withAction(ctx context.Context, r model.Resource, id, action string) contex
 // withActivate marks the write of the record id as core's activate: OpActivate, a create judged as it (activatedAtCreate) and the probe's
 // ask of it. Nothing else sets the core bit; OpMove's withAction never does.
 func withActivate(ctx context.Context, r model.Resource, id string) context.Context {
-	return context.WithValue(ctx, actionKey{}, actionMark{r.Name, id, model.ActivateMove, true})
+	return withCore(ctx, r, id, model.ActivateMove)
+}
+
+// withCore marks the write of the record id as core's move of a Digest resource, the activate or the regenerate (IsCoreMove).
+func withCore(ctx context.Context, r model.Resource, id, move string) context.Context {
+	return context.WithValue(ctx, actionKey{}, actionMark{r.Name, id, move, true})
 }
 
 // owner is who makes the write of old for the Only entries: core when the core bit names this record, else handler (Request.Handler, which
@@ -72,7 +77,7 @@ func derived(ctx context.Context, r model.Resource, old, rec model.Record) strin
 	}
 	name, _ := r.Derive(old, rec, named(ctx, r, old))
 	if name == "" && activating(ctx, r, old) { // the core move of a Digest resource has no field to derive it from: the rule and the Hook are told its name
-		return model.ActivateMove
+		return named(ctx, r, old)
 	}
 	return name
 }

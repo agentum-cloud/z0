@@ -74,7 +74,7 @@ func TestWithClientsMakesEachDeclaredClientOnceWithTheAppsSecret(t *testing.T) {
 	if err != nil || !found || c.source != sourceStatic || c.name != "Declared" || !c.secretOK(secret) || c.secretOK("other") {
 		t.Fatalf("the declared client as read: %+v %v %v", c, found, err)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM oauth_clients WHERE secret LIKE '%`+secret+`%'`); n != 0 {
+	if n := count(t, pool, `SELECT count(*) FROM oauth_client_secrets WHERE secret LIKE '%`+secret+`%'`); n != 0 {
 		t.Error("the secret is stored in the clear")
 	}
 	exec(t, pool, `UPDATE oauth_clients SET name = 'Renamed here' WHERE client_id = $1`, spec.ID)

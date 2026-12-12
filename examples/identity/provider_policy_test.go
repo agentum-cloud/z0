@@ -63,7 +63,7 @@ func engine(seed string) ([]z0.Interface, []z0.Option, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return []z0.Interface{User{}, identity.OAuthClient{}, identity.OAuthGrant{}, identity.APIKey{}, identity.SigningKey{}, identity.Session{}}, // the module's two tables with no resource route are not in the catalogue
+	return []z0.Interface{User{}, identity.OAuthClient{}, identity.OAuthClientSecret{}, identity.OAuthGrant{}, identity.APIKey{}, identity.SigningKey{}, identity.Session{}}, // the module's two tables with no resource route are not in the catalogue
 		[]z0.Option{z0.WithSeed(tables)}, nil
 }
 

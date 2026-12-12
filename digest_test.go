@@ -601,8 +601,8 @@ func TestADigestCollisionIsRetriedWithANewDraw(t *testing.T) {
 	})
 	t.Run("collide with it", func(t *testing.T) {
 		val, n, store := create(t, model.DigestHex(first))
-		if n != 2 {
-			t.Fatalf("%d attempts, want 2: the first draw (%q) should have met the held digest", n, first)
+		if n != 1 { // turned for 18.6: the draw is redone inside the write (give's probe), so no 23505 and no second attempt
+			t.Fatalf("%d attempts, want 1: the first draw (%q) meets the held digest and is redone inside the attempt", n, first)
 		}
 		if val == first {
 			t.Errorf("the retry drew the same value again")

@@ -36,7 +36,7 @@ func operatorReady(pool *pgxpool.Pool) {
 func operatorOnly(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	_, self := z0.WithPlugin(z0.Plugin{Name: moduleName}) // the seed's rows name the handler, and a row naming none registered is refused
-	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), self,
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{overlap: newProviderSettings().secretOverlap}, OAuthGrant{}}, z0.WithPool(pool), self,
 		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+clientEntry(operatorWritesClients)+`]`)))
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func signingEntry(actions string) string {
 	return `{"name":"signing_key","resource":"signing_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + rows + `]}}`
 }
 
-// clientEntry is the seed entry of the table of oauth_client with the rows given.
+// clientEntry is the seed entry of the table of oauth_client with the rows given (the secret of a static client is the deploy's, written by SQL: no row).
 func clientEntry(rows ...string) string {
 	return `{"name":"oauth_client","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
 }

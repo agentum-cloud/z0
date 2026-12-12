@@ -4,6 +4,7 @@
 package model
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -86,6 +88,12 @@ type Field struct {
 	// Hint, on a String field, names the Digest field whose value's first MaxLength characters (at most MaxHint) z0 puts here when it makes the
 	// value. It is Optional (NULL while the record is pending), is never written by a client, and is no Secret.
 	Hint string
+	// PreviousOf, on an Optional String Secret of MaxLength DigestLen, names the Digest field whose digest before the last regenerate this holds;
+	// Window is the setting of how long that older value still opens (a Previous member has one, no other field does). UntilOf, on an
+	// Optional Time, names the Digest field whose window ends here. Both are written by the regenerate alone (ServerSet): no body, no Hook.
+	PreviousOf string
+	Window     func(context.Context) time.Duration
+	UntilOf    string
 	// Label is the name of the field in words for people (a form, a column head): "" for none, and the name of the field is all there is.
 	// 1 to MaxComment characters on one line: no control character and no bidirectional override (ForbiddenLine).
 	Label string
@@ -121,8 +129,10 @@ func NewGrammar(name string, files ...[]byte) *Grammar {
 	return g
 }
 
-// ServerSet says z0 itself gives the field its value: a Digest field, and the hint of one.
-func (f Field) ServerSet() bool { return f.Digest || f.Hint != "" }
+// ServerSet says z0 itself gives the field its value: a Digest field, and the hint, the previous digest and the window end of one.
+func (f Field) ServerSet() bool {
+	return f.Digest || f.Hint != "" || f.PreviousOf != "" || f.UntilOf != ""
+}
 
 // Given says no body writes the field: the database gives it (Generated), the module (HookSet) or z0 (ServerSet).
 func (f Field) Given() bool { return f.Generated || f.HookSet || f.ServerSet() }
@@ -139,6 +149,9 @@ const HookSetText = "Set by z0 or the module, never by a client."
 
 // HintText is the sentence the OpenAPI description of a hint field ends with.
 const HintText = "Set by z0 when it makes the value of the key, never by a client."
+
+// RotationText is the sentence the OpenAPI description of a previous-digest or window-end member ends with.
+const RotationText = "Set by z0 when the key is regenerated, never by a client."
 
 // GeneratedText is the sentence the OpenAPI description of a Generated field ends with.
 const GeneratedText = "Generated: set by the database, never by a client."
@@ -255,6 +268,9 @@ func (f Field) validateRules() error {
 	if err := f.digestFault(); err != nil {
 		return err
 	}
+	if err := f.rotationFault(); err != nil {
+		return err
+	}
 	if err := f.secretFault(); err != nil {
 		return err
 	}
@@ -297,15 +313,8 @@ func (f Field) validateRules() error {
 			return fmt.Errorf("the Enum value %q has a comma, and a filterable Enum is asked for by a list separated by commas", v)
 		}
 	}
-	if f.Strict {
-		switch {
-		case len(f.Enum) == 0:
-			return fmt.Errorf("a Strict field must be an Enum")
-		case f.Default == nil:
-			return fmt.Errorf("a Strict Enum needs a Default: the state a record starts in")
-		case f.Optional || f.Immutable || f.Generated:
-			return fmt.Errorf("a Strict Enum cannot be Optional, Immutable or Generated: it always has a value and it changes by its actions")
-		}
+	if err := f.strictFault(); err != nil {
+		return err
 	}
 	if err := f.jsonFault(); err != nil {
 		return err
@@ -331,6 +340,20 @@ func (f Field) validateRules() error {
 		case f.Unique:
 			return fmt.Errorf("a Unique field cannot have a Default: every record would get the same value")
 		}
+	}
+	return nil
+}
+
+// strictFault is the fault of a Strict field that is not an Enum with a Default, or is Optional, Immutable or Generated.
+func (f Field) strictFault() error {
+	switch {
+	case !f.Strict:
+	case len(f.Enum) == 0:
+		return fmt.Errorf("a Strict field must be an Enum")
+	case f.Default == nil:
+		return fmt.Errorf("a Strict Enum needs a Default: the state a record starts in")
+	case f.Optional || f.Immutable || f.Generated:
+		return fmt.Errorf("a Strict Enum cannot be Optional, Immutable or Generated: it always has a value and it changes by its actions")
 	}
 	return nil
 }
@@ -385,6 +408,29 @@ func (f Field) digestFault() error {
 		return fmt.Errorf("a Digest field is Secret, Unique, Optional and MaxLen(%d): z0.String(name).Digest(prefix) sets them", DigestLen)
 	case f.Filter || f.Sort || f.Default != nil || f.Enum != nil || f.Immutable || f.Generated || f.HookSet || f.MinLength != 0:
 		return fmt.Errorf("a Digest field cannot be Filter, Sort, Immutable, Generated or HookSet, or have a Default, an Enum or a MinLen: z0 makes its value and nothing else may")
+	}
+	return nil
+}
+
+// rotationFault is the fault of a previous-digest member (PreviousOf, which has the Window) or a window-end member (UntilOf) that
+// something else it declares would break: each is a plain field that z0 writes at a regenerate and nothing else may.
+func (f Field) rotationFault() error {
+	if f.PreviousOf == "" && f.UntilOf == "" {
+		if f.Window != nil {
+			return fmt.Errorf("a Window is for the PreviousOf member of a Digest field")
+		}
+		return nil
+	}
+	plain := f.Hint == "" && !f.Digest && !f.Unique && f.Default == nil && f.Enum == nil && !f.Generated && !f.HookSet && !f.Filter && !f.Sort && !f.Immutable && !f.Search && !f.Strict && !f.Title
+	switch {
+	case f.PreviousOf != "" && f.UntilOf != "":
+		return fmt.Errorf("a field is the previous digest or the window end of a Digest field, not both")
+	case !plain:
+		return fmt.Errorf("a previous-digest or window-end field is plain: no Hint, Digest, Unique, Default, Enum, Generated, HookSet, Filter, Sort, Immutable, Search, Strict or Title")
+	case f.PreviousOf != "" && (f.Type != String || !f.Secret || !f.Optional || f.MaxLength != DigestLen || f.Window == nil):
+		return fmt.Errorf("a PreviousOf field is an Optional Secret String of MaxLen(%d) with a window setting: z0.String(name).PreviousOf(digest, setting) sets them", DigestLen)
+	case f.UntilOf != "" && (f.Type != Time || f.Secret || !f.Optional || f.Window != nil):
+		return fmt.Errorf("an UntilOf field is an Optional Time that is no Secret")
 	}
 	return nil
 }
@@ -479,6 +525,11 @@ func JSONSchema(f Field, patch bool) map[string]any {
 	if f.Hint != "" {
 		d, _ := c["description"].(string)
 		c["description"] = strings.TrimSpace(d + " " + HintText)
+		c["readOnly"] = true
+	}
+	if f.UntilOf != "" { // the previous digest is in no schema (RecordSchema, PatchSchema)
+		d, _ := c["description"].(string)
+		c["description"] = strings.TrimSpace(d + " " + RotationText)
 		c["readOnly"] = true
 	}
 	if !patch && f.Default != nil {

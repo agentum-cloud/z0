@@ -367,7 +367,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 			return nil, nil, false, fault(err)
 		}
 		if !held && activating(ctx, r, old) { // the Hook of the activate leaves the record the move makes, or it is refused
-			if err := checkActivated(r, old, rec); err != nil {
+			if err := checkActivated(r, old, rec, named(ctx, r, old)); err != nil {
 				return nil, nil, false, fault(err)
 			}
 		}

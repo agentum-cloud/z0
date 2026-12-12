@@ -78,16 +78,16 @@ func newClient(t *testing.T, pool *pgxpool.Pool, edit func(*cOpts)) cfx {
 		edit(&o)
 	}
 	id := randomID(12)
-	secret := ""
-	if o.secret != "" {
-		secret = secretDigestP + hex.EncodeToString(digestOf(o.secret))
-	}
 	rj, _ := json.Marshal(o.redirects)
 	_, err := pool.Exec(context.Background(), `INSERT INTO oauth_clients (id, version, created_at, updated_at, client_id, name, redirect_uris, allowed_scopes, kind_ceiling,
-		token_endpoint_auth_method, pkce_required, trusted, secret, source) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, $5, $6, $7, $8, NULLIF($9, ''), $10)`,
-		id, o.name, string(rj), o.scopes, o.ceiling, o.method, o.pkce, o.trusted, secret, o.source)
+		token_endpoint_auth_method, pkce_required, trusted, source) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, $5, $6, $7, $8, $9)`,
+		id, o.name, string(rj), o.scopes, o.ceiling, o.method, o.pkce, o.trusted, o.source)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if o.secret != "" { // the secret of a confidential client is its own row (the module writes it so: createClient)
+		exec(t, pool, `INSERT INTO oauth_client_secrets (id, version, created_at, updated_at, client, secret) SELECT gen_random_uuid(), 1, now(), now(), id::text, $2 FROM oauth_clients WHERE client_id = $1`,
+			id, z0.DigestOf(o.secret))
 	}
 	return cfx{id, o.secret}
 }
@@ -493,7 +493,7 @@ func TestClientAuthentication_Spec_RFC6749_2_3_and_3_2_1(t *testing.T) {
 	signed(t, m, "ann@example.com", goodPassword, true)
 	secret := strings.Repeat("k", 40)
 	basic := newClient(t, pool, func(o *cOpts) { o.method = authBasic; o.secret = secret })
-	post := newClient(t, pool, func(o *cOpts) { o.method = authPost; o.secret = secret })
+	post := newClient(t, pool, func(o *cOpts) { o.method = authPost; o.secret = "p" + secret })
 	pub := newClient(t, pool, nil)
 	a := newAgent(t, m)
 	v, chal := pkce()
@@ -519,7 +519,7 @@ func TestClientAuthentication_Spec_RFC6749_2_3_and_3_2_1(t *testing.T) {
 		},
 		"id only": func() (int, map[string]any, *httptest.ResponseRecorder) { return a.token(exchange(code, v, basic)) },
 		"post by header": func() (int, map[string]any, *httptest.ResponseRecorder) {
-			return a.token(f, "Authorization", bh(post.id, secret))
+			return a.token(f, "Authorization", bh(post.id, post.secret))
 		},
 	} {
 		st, out, w := try()

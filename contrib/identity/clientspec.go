@@ -5,7 +5,6 @@ package identity
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -46,8 +45,8 @@ var errPublicPKCE = errors.New("identity: PKCE is never turned off for a public 
 
 var errActorNotLive = errors.New("identity: the actor is the id of a live user")
 
-// clientRecord judges a spec and makes the record of its client: the id, and for a client that authenticates its secret (32 random bytes, kept as
-// a digest in the record, returned this once).
+// clientRecord judges a spec and makes the record of its client: the id, and for a client that authenticates its secret (the app's, or 32 random
+// bytes, returned this once: createClient keeps its digest in the row of oauth_client_secret).
 func clientRecord(s ClientSpec) (id, secret string, rec map[string]any, err error) {
 	if s.Ceiling == "" {
 		s.Ceiling = "agent"
@@ -101,7 +100,6 @@ func clientRecord(s ClientSpec) (id, secret string, rec map[string]any, err erro
 		if secret = s.Secret; secret == "" {
 			secret = randomID(32)
 		}
-		rec["secret"] = secretDigestP + hex.EncodeToString(digestOf(secret))
 	}
 	if s.Resource != "" {
 		rec["resource"] = s.Resource
@@ -113,8 +111,9 @@ func clientRecord(s ClientSpec) (id, secret string, rec map[string]any, err erro
 }
 
 // createClient writes the record clientRecord made, in the Do of the module (the Hook admits the values only the module gives under its own
-// write). The actor of a machine is a live user, read in the transaction that writes the client.
-func createClient(tx z0.Tx, rec map[string]any) error {
+// write), and for a client that authenticates the row of its secret. The actor of a machine is a live user, read in the transaction that writes
+// the client.
+func createClient(tx z0.Tx, rec map[string]any, secret string) error {
 	if actor, _ := rec["actor"].(string); actor != "" {
 		var live bool
 		if e := tx.SQL().QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id::text = $1 AND disabled_at IS NULL AND deleted_at IS NULL)`, actor).Scan(&live); e != nil {
@@ -124,7 +123,14 @@ func createClient(tx z0.Tx, rec map[string]any) error {
 			return errActorNotLive
 		}
 	}
-	_, e := tx.Create("oauth_client", rec)
+	made, e := tx.Create("oauth_client", rec)
+	if e != nil || secret == "" {
+		return e
+	}
+	// The secret the DEPLOY gives (WithClients) is written by SQL, the row and its digest together, in the same transaction: core draws the
+	// value of a Digest field and shows it to a signed-in person only, and the start has none, so no write of the engine can hand it one. The
+	// deploy owns this secret; the rows of the app say who makes or regenerates one through the API.
+	_, e = tx.SQL().Exec(tx.Context(), `INSERT INTO oauth_client_secrets (id, version, created_at, updated_at, client, secret) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2)`, made["id"], z0.DigestOf(secret))
 	return e
 }
 
@@ -169,7 +175,7 @@ func checkSpec(s ClientSpec) error {
 // ensureClients is the part of the start that makes the declared clients that are absent.
 func (m *Module) ensureClients(ctx context.Context) error {
 	for _, s := range m.opt.clients {
-		_, _, rec, err := clientRecord(s)
+		_, secret, rec, err := clientRecord(s)
 		if err != nil {
 			return err
 		}
@@ -178,7 +184,7 @@ func (m *Module) ensureClients(ctx context.Context) error {
 			if e := tx.SQL().QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM oauth_clients WHERE client_id = $1 AND deleted_at IS NULL)`, s.ID).Scan(&found); e != nil || found {
 				return e
 			}
-			return createClient(tx, rec)
+			return createClient(tx, rec, secret)
 		}, z0.RetryFor(startupBudget))
 		if err != nil {
 			return fmt.Errorf("identity: the client %s: %w", s.ID, err)
