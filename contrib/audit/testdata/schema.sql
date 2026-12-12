@@ -15,13 +15,15 @@ CREATE TABLE "decisions" (
   "title" text NULL,
   "description" text NULL,
   "resource" text NULL,
-  "active_version_id" text NULL,
+  "active_version_id" uuid NULL,
   PRIMARY KEY ("id")
 );
 
 CREATE UNIQUE INDEX "decisions_name_key" ON "decisions" ("name") WHERE (deleted_at IS NULL);
 
 CREATE UNIQUE INDEX "decisions_resource_key" ON "decisions" ("resource") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "decisions_active_version_id_created_at_id_idx" ON "decisions" ("active_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "decisions_created_at_id_idx" ON "decisions" ("created_at", "id") WHERE (deleted_at IS NULL);
 
@@ -90,7 +92,6 @@ CREATE TABLE "decision_versions" (
   "table" jsonb NOT NULL,
   "reason" text NULL,
   "warnings" jsonb NULL,
-  "status" text NOT NULL,
   "decision_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "decision_versions_decision_id_fkey" FOREIGN KEY ("decision_id") REFERENCES "decisions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
@@ -99,8 +100,6 @@ CREATE TABLE "decision_versions" (
 CREATE INDEX "decision_versions_created_at_id_idx" ON "decision_versions" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "decision_versions_updated_at_id_idx" ON "decision_versions" ("updated_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "decision_versions_status_created_at_id_idx" ON "decision_versions" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "decision_versions_decision_id_created_at_id_idx" ON "decision_versions" ("decision_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
@@ -118,13 +117,19 @@ CREATE TABLE "flows" (
   "name" text NOT NULL,
   "title" text NULL,
   "description" text NULL,
-  "active_version_id" text NULL,
+  "active_version_id" uuid NULL,
+  "activated_at" timestamptz NULL,
+  "trigger_type" text NULL,
   "one_run_per_record" boolean NULL,
   "scanned_until" timestamptz NULL,
   PRIMARY KEY ("id")
 );
 
 CREATE UNIQUE INDEX "flows_name_key" ON "flows" ("name") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flows_trigger_type_created_at_id_idx" ON "flows" ("trigger_type", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flows_active_version_id_created_at_id_idx" ON "flows" ("active_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flows_created_at_id_idx" ON "flows" ("created_at", "id") WHERE (deleted_at IS NULL);
 
@@ -143,8 +148,6 @@ CREATE TABLE "flow_versions" (
   "deleted_by" text NULL,
   "definition" jsonb NOT NULL,
   "trigger_type" text NULL,
-  "status" text NOT NULL,
-  "activated_at" timestamptz NULL,
   "flow_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "flow_versions_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
@@ -155,8 +158,6 @@ CREATE INDEX "flow_versions_created_at_id_idx" ON "flow_versions" ("created_at",
 CREATE INDEX "flow_versions_updated_at_id_idx" ON "flow_versions" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_versions_trigger_type_created_at_id_idx" ON "flow_versions" ("trigger_type", "created_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "flow_versions_status_created_at_id_idx" ON "flow_versions" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_versions_flow_id_created_at_id_idx" ON "flow_versions" ("flow_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
@@ -357,6 +358,7 @@ CREATE TABLE "audits" (
   "deleted_by" text NULL,
   "resource" text NOT NULL,
   "record_id" text NOT NULL,
+  "record_version" bigint NOT NULL,
   "op" text NOT NULL,
   "action" text NULL,
   "handler" text NULL,
@@ -373,6 +375,8 @@ CREATE INDEX "audits_resource_created_at_id_idx" ON "audits" ("resource", "creat
 
 CREATE INDEX "audits_record_id_created_at_id_idx" ON "audits" ("record_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE INDEX "audits_record_version_created_at_id_idx" ON "audits" ("record_version", "created_at", "id") WHERE (deleted_at IS NULL);
+
 CREATE INDEX "audits_op_created_at_id_idx" ON "audits" ("op", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "audits_action_created_at_id_idx" ON "audits" ("action", "created_at", "id") WHERE (deleted_at IS NULL);
@@ -384,3 +388,7 @@ CREATE INDEX "audits_request_id_created_at_id_idx" ON "audits" ("request_id", "c
 CREATE INDEX "lines_order_id_created_at_id_idx" ON "lines" ("order_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "notes_title_created_at_id_idx" ON "notes" ("title", "created_at", "id") WHERE (deleted_at IS NULL);
+
+ALTER TABLE "decisions" ADD CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flows" ADD CONSTRAINT "flows_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;

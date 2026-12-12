@@ -328,8 +328,8 @@ func TestAGetRowForAnotherActorStillHidesItsFields(t *testing.T) {
 	}
 }
 
-// Test 4: these leave no row: a refused write, a Part parent's bump (the child's row names the child; the order has its create only),
-// and a resource switched off.
+// Test 4: these leave no row: a refused write and a resource switched off. A Part parent's bump leaves a row of its own (RT98: the rows of a
+// record are its versions; history_test.go), with no change in it.
 func TestNoExtraRows(t *testing.T) {
 	g := newRig(t, seedOf(table("note", allowAll), table("order", allowAll), table("line", allowAll), table("audit", allowAll)), "note")
 	if c, _ := g.ask("POST", "/notes", `{"body":"no title"}`); c != 400 {
@@ -341,7 +341,7 @@ func TestNoExtraRows(t *testing.T) {
 	if n := len(g.trail("note")); n != 0 {
 		t.Errorf("a resource switched off has %d rows", n)
 	}
-	if got := ops(g.trail("order")); got != "create/" {
+	if got := ops(g.trail("order")); got != "create/ update/" {
 		t.Errorf("the order's trail after its line was added: %q", got)
 	}
 	lines := g.trail("line")
@@ -365,14 +365,14 @@ func TestTheAuditResourceIsClosedAndNeverWrittenByARequest(t *testing.T) {
 	}
 	var page struct{ Items []struct{ ID string } }
 	_ = json.Unmarshal([]byte(b), &page)
-	if c, _ := g.ask("POST", "/audits", `{"resource":"note","record_id":"x","op":"create","changes":{}}`); c != 403 {
+	if c, _ := g.ask("POST", "/audits", `{"resource":"note","record_id":"x","record_version":1,"op":"create","changes":{}}`); c != 403 {
 		t.Errorf("a POST of an audit row, with a row that allows everything: %d", c)
 	}
 	if c, _ := g.ask("DELETE", "/audits/"+page.Items[0].ID, ``); c != 403 {
 		t.Errorf("a DELETE of an audit row, with a row that allows everything: %d", c)
 	}
 	var n int
-	if err := g.pool.QueryRow(t.Context(), `SELECT count(*) FROM audits`).Scan(&n); err != nil || n != 1 {
+	if err := g.pool.QueryRow(t.Context(), `SELECT count(*) FROM audits WHERE resource = 'note'`).Scan(&n); err != nil || n != 1 { // the policy tables the seed puts in force leave rows of decision
 		t.Errorf("rows after the refusals: %d %v", n, err)
 	}
 }

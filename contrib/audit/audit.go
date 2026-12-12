@@ -9,8 +9,8 @@ package audit
 
 import "github.com/agentum-cloud/z0"
 
-// Audit is one write of one record: the resource, the record, the op (create, update, patch, delete, restore), the action when the write
-// was one, the handler that wrote it and the request it was part of, and what changed. Who, which kind, through which agent and when are
+// Audit is one write of one record: the resource, the record, the version it has after the write (record_version), the op (create,
+// update, patch, delete, restore), the action when the write was one, the handler that wrote it and the request it was part of, and what changed. Who, which kind, through which agent and when are
 // the system columns created_by, created_kind, created_via and created_at, set by the trigger. The row is never changed; a Secret or
 // Digest field, a field the policy hid on the record and any field of a write the trigger was not told of are {"changed":true}, never a
 // value. Which request may read it is a row of the policy: with none the resource is closed.
@@ -21,6 +21,7 @@ func (Audit) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("resource").MaxLen(63).Filter().Comment("The resource written."),
 		z0.String("record_id").MaxLen(36).Filter().Comment("The id of the record written."),
+		z0.Int("record_version").Filter().Comment("The version the record has after the write: the rows of one record carry 1, 2, 3 and so on, one for each version."),
 		z0.String("op").MaxLen(16).Filter().Comment("create, update, patch, delete or restore."),
 		z0.String("action").MaxLen(63).Optional().Filter().Comment("The action the write was, when it was one."),
 		z0.String("handler").MaxLen(63).Optional().Filter().Comment("The handler that wrote it, when one did."),
