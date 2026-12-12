@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -121,6 +120,12 @@ func (o OAuthClient) Hook() z0.Hook {
 				return z0.FieldError{Field: "/allowed_scopes", Code: "unknown_scope", Detail: "a client's scopes are among the ones the application declares: " + strings.Fields(as)[i] + " is not"}
 			}
 		}
+		if r, _ := rec["resource"].(string); r != "" { // only a confidential client is a resource server (RFC 8707); stored in the one case the provider compares
+			if r = normalResource(r); rec["token_endpoint_auth_method"] == authNone || !resourceURI(r) {
+				return z0.FieldError{Field: "/resource", Code: "invalid_resource", Detail: resourceRule}
+			}
+			rec["resource"] = r
+		}
 		actor, _ := rec["actor"].(string)
 		if actor != "" { // no redirect address: /authorize never matches, the client has the one grant client_credentials
 			if l, ok := rec["redirect_uris"].([]any); !ok || len(l) != 0 {
@@ -140,6 +145,25 @@ func (o OAuthClient) Hook() z0.Hook {
 		}
 		return nil
 	}
+}
+
+const resourceRule = "a resource is an absolute https address with no fragment, of at most 255 bytes, and only a confidential client has one"
+
+// checkMachine is the Hook's judgment of a client with an actor (a machine): confidential, an agent or a service, no ID token and no refresh token.
+func checkMachine(rec map[string]any) error {
+	fault := func(field, code, detail string) error {
+		return z0.FieldError{Field: "/" + field, Code: code, Detail: detail}
+	}
+	scopes := strings.Fields(fmt.Sprint(rec["allowed_scopes"]))
+	switch {
+	case rec["token_endpoint_auth_method"] == authNone:
+		return fault("token_endpoint_auth_method", "invalid_client", "a client with an actor is confidential: it signs in with its secret")
+	case z0.ParseKind(fmt.Sprint(rec["kind_ceiling"])) == z0.KindPerson:
+		return fault("kind_ceiling", "invalid_client", "a client with an actor is an agent or a service, never a person")
+	case slices.Contains(scopes, "openid") || slices.Contains(scopes, "offline_access"):
+		return fault("allowed_scopes", "invalid_scope", "a client with an actor gets no ID token and no refresh token: neither openid nor offline_access")
+	}
+	return nil
 }
 
 // ownerOf is the owner a client is stored with: the requester's id, or none (NULL) when nobody is signed in (a registration).
@@ -323,20 +347,14 @@ func trunc(s string) string {
 // person with no Via at the create and at the move regenerate, and keeps its digest only; a regenerate keeps the digest it replaces until the
 // setting identity.client.secret_overlap has passed. A public, dynamic or CIMD client has no row (nothing of it is ever pending, so core's purge
 // of an unactivated row never reaches a client). Who may create or regenerate one is for the rows of the policy, as for a key.
-type OAuthClientSecret struct {
-	z0.Schema
-	overlap *z0.Setting[time.Duration] // the window of the previous digest (Module.Resources gives it the module's setting)
-}
+type OAuthClientSecret struct{ z0.Schema }
 
 // Fields of a secret: the member secret is the value z0 draws, secret_previous and secret_previous_until are z0's alone.
-func (s OAuthClientSecret) Fields() []z0.Field {
-	if s.overlap == nil { // a declaration only (z0 ddl, migrate, generate, before identity.New): the module's own setting runs the app, from [Module.Resources]
-		s.overlap = newProviderSettings().secretOverlap
-	}
+func (OAuthClientSecret) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("client").MaxLen(36).Unique().Immutable().Filter().Comment("The id of the row of the client this secret opens."),
 		z0.String("secret").Digest("").Comment("The SHA-256 of the secret, in hex: the secret itself is shown once and kept nowhere."),
-		z0.String("secret_previous").PreviousOf("secret", s.overlap).Comment("The digest a regenerate replaced, accepted until secret_previous_until."),
+		z0.String("secret_previous").PreviousOf("secret", secretOverlap).Comment("The digest a regenerate replaced, accepted until secret_previous_until."),
 		z0.Time("secret_previous_until").UntilOf("secret").Comment("When the replaced secret stops working."),
 	}
 }
@@ -369,6 +387,7 @@ func (OAuthClientSecret) Hook() z0.Hook {
 			if !found || c["token_endpoint_auth_method"] == authNone {
 				return errors.New("a secret belongs to a live client that authenticates with one: not a public client, and not one that is unknown or deleted")
 			}
+			rec["client"] = c["id"] // the canonical row id: the unique index and a row of the policy see one text, whatever case the body used
 		}
 		return nil
 	}

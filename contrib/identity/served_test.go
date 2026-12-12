@@ -36,7 +36,7 @@ func operatorReady(pool *pgxpool.Pool) {
 func operatorOnly(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	_, self := z0.WithPlugin(z0.Plugin{Name: moduleName}) // the seed's rows name the handler, and a row naming none registered is refused
-	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{overlap: newProviderSettings().secretOverlap}, OAuthGrant{}}, z0.WithPool(pool), self,
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{}, OAuthGrant{}}, z0.WithPool(pool), self,
 		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+clientEntry(operatorWritesClients)+`]`)))
 	if err != nil {
 		t.Fatal(err)

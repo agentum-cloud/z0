@@ -75,15 +75,6 @@ func main() {
 		log.Fatal(err)
 	}
 	defer id.Close()
-	for i, s := range schemas { // the secret of a client runs with the module's own setting of the overlap; the list above is the declaration
-		for _, r := range id.Resources() {
-			if _, ok := s.(identity.OAuthClientSecret); ok {
-				if _, ok := r.(identity.OAuthClientSecret); ok {
-					schemas[i] = r
-				}
-			}
-		}
-	}
 	z0.Run(schemas, append(append([]z0.Option{id.Plugin()}, tables...),
 		z0.WithPool(pool),
 		z0.WithAuth(resource, id.Verify, id.Issuer()),

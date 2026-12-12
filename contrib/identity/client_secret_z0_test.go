@@ -13,7 +13,9 @@ import (
 	"net/netip"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
@@ -36,10 +38,26 @@ const (
 // write the secrets; the secret of a static client is the deploy's (SQL), so no row is for the module.
 func newSecretRig(t *testing.T, clientRows ...string) *regRig {
 	t.Helper()
+	return newSecretRigOf(t, false, clientRows...)
+}
+
+// newSecretRigOf is newSecretRig; own is an app that declares identity.OAuthClientSecret{} itself (not the module's Resources) and reads its
+// settings from a stored table, as examples/identity does.
+func newSecretRigOf(t *testing.T, own bool, clientRows ...string) *regRig {
+	t.Helper()
 	if clientRows == nil {
 		clientRows = []string{moduleDeletesClients, allowAllRow, visitorRow}
 	}
 	pool := identity.NewDB(t, nil)
+	opts := []z0.Option{}
+	if own {
+		if _, err := pool.Exec(context.Background(), `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
+			created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, key text NOT NULL, value text NOT NULL, status text NOT NULL);
+			CREATE UNIQUE INDEX setting_rows_key_key ON setting_rows (key) WHERE deleted_at IS NULL`); err != nil {
+			t.Fatal(err)
+		}
+		opts = append(opts, withSettingsResource("setting_rows"))
+	}
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
 	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Issuer: "http://localhost", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
@@ -49,7 +67,11 @@ func newSecretRig(t *testing.T, clientRows ...string) *regRig {
 	}
 	t.Cleanup(m.Close)
 	m.SetRegistration(true, 100, 100)
-	app, err := z0.New(m.Resources(), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
+	resources := m.Resources()
+	if own {
+		resources = append(slices.DeleteFunc(resources, func(i z0.Interface) bool { _, ok := i.(identity.OAuthClientSecret); return ok }), identity.OAuthClientSecret{}, SettingRow{})
+	}
+	app, err := z0.New(resources, append(append(append([]z0.Option{m.Plugin()}, opts...), z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
 		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", clientRows...), tableOf("oauth_client_secret", "", personWritesSecrets))...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -223,6 +245,73 @@ func TestRegeneratingAClientSecretKeepsTheOldOneForTheWindow(t *testing.T) {
 	_ = json.Unmarshal(stored, &row)
 	if row["secret"] != nil && reflect.DeepEqual(row["secret"], v4) || row["secret"] == "sha256:"+v4 {
 		t.Error("the value is stored in the clear")
+	}
+}
+
+// 18.6 M1: a deleted secret is not restored. The Hook refuses it (422 hook_refused), so the revoked value stays closed at /token.
+func TestADeletedClientSecretIsNotRestored(t *testing.T) {
+	t.Parallel()
+	r := newSecretRig(t)
+	_, tok := r.person(t, "ann@example.com")
+	auth := []string{"Authorization", "Bearer " + tok}
+	cid, id := r.create(t, confClient, auth)
+	_, out, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"client":"`+id+`"}`, auth...)
+	v1, sid := s(out, "secret"), s(out, "id")
+	if !r.authed(t, cid, v1) {
+		t.Fatal("the value opens /token")
+	}
+	if c, out, _ := r.do(t, "DELETE", "/oauth_client_secrets/"+sid, "", "", append(auth, "If-Match", `"1"`)...); c != 200 && c != 204 {
+		t.Fatalf("delete secret: %d %v", c, out)
+	}
+	if c, out, _ := r.do(t, "POST", "/oauth_client_secrets/"+sid+"/restore", "", "", append(auth, "If-Match", `"2"`)...); c != 422 || s(out, "code") != "hook_refused" {
+		t.Errorf("restore: %d %v, want 422 hook_refused", c, out)
+	}
+	if r.authed(t, cid, v1) {
+		t.Error("a restore reopened /token for a revoked value")
+	}
+}
+
+// 18.6 M2: an app that declares identity.OAuthClientSecret{} itself (not the module's Resources) reads the stored overlap: a stored 0 closes the
+// old value at once, where the Default (one hour) would have kept it open.
+func TestADeclaredClientSecretReadsTheStoredOverlap(t *testing.T) {
+	t.Parallel()
+	r := newSecretRigOf(t, true)
+	_, tok := r.person(t, "ann@example.com")
+	auth := []string{"Authorization", "Bearer " + tok}
+	cid, id := r.create(t, confClient, auth)
+	_, out, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"client":"`+id+`"}`, auth...)
+	v1, sid := s(out, "secret"), s(out, "id")
+	r.runSQL(t, `INSERT INTO setting_rows (id, version, created_at, updated_at, key, value, status) VALUES (gen_random_uuid(), 1, now(), now(), 'identity.client.secret_overlap', '0', 'active')`)
+	settle()
+	c, out, _ := r.do(t, "POST", "/oauth_client_secrets/"+sid+"/regenerate", "application/json", "{}", append(auth, "If-Match", `"1"`)...)
+	if c != 200 {
+		t.Fatalf("regenerate: %d %v", c, out)
+	}
+	if !r.authed(t, cid, s(out, "secret")) || r.authed(t, cid, v1) {
+		t.Error("a stored overlap of 0 ends the old value at once, and the new one opens")
+	}
+}
+
+// 18.6 L1: an upper-case client id finds the client but is stored as the canonical id, so one client has one live secret row.
+func TestAClientSecretIsStoredWithTheCanonicalClientID(t *testing.T) {
+	t.Parallel()
+	r := newSecretRig(t)
+	_, tok := r.person(t, "ann@example.com")
+	auth := []string{"Authorization", "Bearer " + tok}
+	_, id := r.create(t, confClient, auth)
+	post := func(client string) int {
+		c, _, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"client":"`+client+`"}`, auth...)
+		return c
+	}
+	if c := post(strings.ToUpper(id)); c != 201 {
+		t.Fatalf("an upper-case id: %d, want 201", c)
+	}
+	if c := post(id); c != 409 {
+		t.Errorf("the canonical id after it: %d, want 409 (one live secret row)", c)
+	}
+	var stored string
+	if err := r.pool.QueryRow(context.Background(), `SELECT client FROM oauth_client_secrets`).Scan(&stored); err != nil || stored != id {
+		t.Errorf("stored client %q, want the canonical %q: %v", stored, id, err)
 	}
 }
 

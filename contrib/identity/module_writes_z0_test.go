@@ -124,7 +124,9 @@ func TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows(t *testing.T) 
 			t.Fatalf("%s: the control (a public client with none of the values): %q %v", pname, id, err)
 		}
 		for vname, extra := range values {
-			refusedRight := func(err error) bool { return errors.Is(err, z0.ErrForbidden) }
+			refusedRight := func(err error) bool { // a resource on a public client is the Hook's refusal (invalid_resource), which comes before the rows
+				return errors.Is(err, z0.ErrForbidden) || vname == "resource" && err != nil
+			}
 			before := count(t, pool, `SELECT count(*) FROM oauth_clients`)
 			err := z0.Do(ctx, z0.As(p), func(tx z0.Tx) error { _, e := tx.Create("oauth_client", registrantBody(extra)); return e })
 			if !refusedRight(err) || count(t, pool, `SELECT count(*) FROM oauth_clients`) != before {
