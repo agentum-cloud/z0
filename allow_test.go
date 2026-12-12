@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -213,7 +214,8 @@ func activateTable(t *testing.T, h http.Handler, bearer string, of Interface, do
 	d, _ := ds[0].(map[string]any)["id"].(string)
 	table, _ := json.Marshal(doc)
 	v, _ := call("POST", "/decision_versions", `{"decision_id":"`+d+`","table":`+string(table)+`}`, "")["id"].(string)
-	call("POST", "/decision_versions/"+v+"/activate", "", `"1"`)
+	rev, _ := call("GET", "/decisions/"+d, "", "")["version"].(float64) // RT98: the pointer of the decision moves by its activate, with the revision it was read at
+	call("POST", "/decisions/"+d+"/activate", `{"active_version_id":"`+v+`"}`, `"`+strconv.Itoa(int(rev))+`"`)
 }
 
 // denyAction refuses the action (an operation or a move) and allows the rest.
