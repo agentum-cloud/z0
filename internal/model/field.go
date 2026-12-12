@@ -557,6 +557,13 @@ const (
 	CodeImmutable       = "immutable"           // an Immutable field a replace or a patch would change (in OpenAPI only for a service that has one)
 	CodeGenerated       = "generated"           // a Generated field a write names with a value other than the stored one (in OpenAPI only for a service that has one)
 	CodeFileUnavailable = "file_unavailable"    // a File field that names a file the actor cannot claim, whatever the reason (in OpenAPI only for a service that has a File)
+
+	CodeUnknownOperation = "unknown_operation" // an approval request for an operationId that is no write of the app
+	CodeNoTarget         = "no_target"         // an approval request for an operation with a target, with no record_id
+	CodeNoInput          = "no_input"          // an approval request for an operation that takes no body, with an input
+	CodeInPast           = "in_past"           // an approval request that expires before it is made
+	CodeRequestClosed    = "request_closed"    // a vote on an approval request that is not open, or has expired
+	CodeOneVote          = "one_vote"          // a vote of an account that already has a live vote on the request
 )
 
 // CodeUnknownReference is the code of an edge that names a record that is not there, or is deleted: the answer's own
@@ -564,4 +571,4 @@ const (
 const CodeUnknownReference = "unknown_reference"
 
 // FieldCodes lists them, for the OpenAPI document.
-var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable, CodeGenerated, CodeFileUnavailable, CodeTooDeep, CodeMoveRefused}
+var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable, CodeGenerated, CodeFileUnavailable, CodeTooDeep, CodeMoveRefused, CodeUnknownOperation, CodeNoTarget, CodeNoInput, CodeInPast, CodeRequestClosed, CodeOneVote}

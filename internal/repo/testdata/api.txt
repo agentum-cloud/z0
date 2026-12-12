@@ -87,16 +87,6 @@ func Date(name string) *FieldBuilder
 
 func Decimal(name string, precision, scale int) *FieldBuilder
 
-type DecisionVersion struct{ Schema }
-
-func (DecisionVersion) Edges() []Edge
-
-func (DecisionVersion) Fields() []Field
-
-func (DecisionVersion) Immutable() bool
-
-func (DecisionVersion) Writers() bool
-
 type Decl map[string][]FieldInfo
 
 func DeclaredSettings(ctx context.Context) []SettingInfo

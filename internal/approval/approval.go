@@ -25,16 +25,6 @@ const (
 	Open       = "open"
 )
 
-// The codes of the faults of the two Hooks.
-const (
-	codeUnknownOperation = "unknown_operation"
-	codeNoTarget         = "no_target"
-	codeNoInput          = "no_input"
-	codeInPast           = "in_past"
-	codeClosed           = "request_closed"
-	codeOneVote          = "one_vote"
-)
-
 type operation struct {
 	model.Operation
 	res model.Resource
@@ -113,7 +103,7 @@ func (c catalogue) request(ctx context.Context, req model.Request, rec map[strin
 	}
 	op, ok := c.ops[versionlife.Str(rec, "operation")]
 	if !ok {
-		return fault("/operation", codeUnknownOperation, "no write of the app has this operationId")
+		return fault("/operation", model.CodeUnknownOperation, "no write of the app has this operationId")
 	}
 	if rec["status"] != Open { // core alone writes used, and a request is made open
 		return fault("/status", model.CodeGenerated, "a request is made open: cancel and the run change it")
@@ -142,7 +132,7 @@ func (c catalogue) request(ctx context.Context, req model.Request, rec map[strin
 	case err != nil:
 		return fault("/expires_at", model.CodeWrongType, "expires_at must be an instant")
 	case !at.After(req.At):
-		return fault("/expires_at", codeInPast, "expires_at must be after now")
+		return fault("/expires_at", model.CodeInPast, "expires_at must be after now")
 	}
 	return nil
 }
@@ -156,7 +146,7 @@ func target(ctx context.Context, op operation, rec map[string]any) error {
 	id, has := rec["record_id"].(string)
 	if op.On == model.OnCollection {
 		if has {
-			return fault("/record_id", codeNoTarget, op.ID+" acts on a collection: it has no record")
+			return fault("/record_id", model.CodeNoTarget, op.ID+" acts on a collection: it has no record")
 		}
 		return nil
 	}
@@ -207,7 +197,7 @@ func (c catalogue) input(ctx context.Context, op operation, rec map[string]any) 
 		}
 	default:
 		if len(body) > 0 {
-			return nil, fault("/input", codeNoInput, op.ID+" takes no body")
+			return nil, fault("/input", model.CodeNoInput, op.ID+" takes no body")
 		}
 	}
 	var makers []string
@@ -268,7 +258,7 @@ func (c catalogue) vote(ctx context.Context, req model.Request, rec map[string]a
 	if err != nil || !found {
 		return orElse(err, unknown)
 	}
-	closed := fault("/approval_request_id", codeClosed, "the request is used, cancelled or past its end")
+	closed := fault("/approval_request_id", model.CodeRequestClosed, "the request is used, cancelled or past its end")
 	if r["status"] != Open {
 		return closed
 	}
@@ -285,7 +275,7 @@ func (c catalogue) vote(ctx context.Context, req model.Request, rec map[string]a
 	}
 	for _, v := range votes {
 		if meets(mine, account(versionlife.Str(v, "created_by"), versionlife.Str(v, "created_via"))) {
-			return fault("/approval_request_id", codeOneVote, "this account has a live vote on the request: withdraw it first")
+			return fault("/approval_request_id", model.CodeOneVote, "this account has a live vote on the request: withdraw it first")
 		}
 	}
 	rec["by_author"] = meets(mine, idsOf(r["authors"]))

@@ -21,7 +21,7 @@ const Root = "github.com/agentum-cloud/z0"
 // version string. cmd/z0 and the example are above the facade, and internal/repo (it reads the whole module) above all.
 var Layer = map[string]int{
 	"internal/version": -1, "internal/wirejson": -1, "internal/layerrule": -1, "internal/generate": 0, "internal/model": 0, "internal/engine": 1, "internal/condition": 1,
-	"internal/versionlife": 1, "internal/postgres": 2, "internal/migrate": 2, "internal/decision": 2, "internal/flow": 2,
+	"internal/versionlife": 1, "internal/postgres": 2, "internal/migrate": 2, "internal/decision": 2, "internal/flow": 2, "internal/approval": 2,
 	"internal/rest": 3, "internal/outbox": 3, "internal/explorer": 3, "internal/testdb": 3, "internal/mcp": 0,
 	".": 5, "storagetest": 6, "lifecycle": 6,
 	"cmd/z0": 6, "examples/policy": 6, "internal/decision/fixture": 6, "internal/decision/apptest": 7, "internal/decision/apptest/company": 7, "internal/decision/apptest/prop": 8, "internal/repo": 8,
