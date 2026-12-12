@@ -506,7 +506,7 @@ func TestTheToolInputsAndTheEnvelopeAreSpeltLiterally(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]struct{ props, required string }{"open": {"href", ""}, "run": {"control href input key version", "control href"}}
+	want := map[string]struct{ props, required string }{"open": {"href", ""}, "run": {"approval_request control href input key version", "control href"}}
 	for _, tl := range tools.Tools {
 		raw, _ := json.Marshal(tl.InputSchema)
 		var sc struct {

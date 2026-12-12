@@ -15,7 +15,9 @@ import (
 type citeKey struct{}
 
 // Cite is ctx with the approval_request id cited; "" cites none (a batch operation that names none clears the one of its request).
-func Cite(ctx context.Context, id string) context.Context { return context.WithValue(ctx, citeKey{}, id) }
+func Cite(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, citeKey{}, id)
+}
 
 // CitationFrom is the approval_request id ctx cites, "" for none.
 func CitationFrom(ctx context.Context) string {

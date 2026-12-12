@@ -346,7 +346,7 @@ func TestACoreJSONFieldCarriesItsGrammar(t *testing.T) {
 	do := jsonApp(t)
 	_, body := do("GET", "/openapi.json", "")
 	var v struct {
-		Components struct{ Schemas map[string]any }
+		Components struct{ Schemas, Parameters map[string]any }
 	}
 	if err := json.Unmarshal([]byte(body), &v); err != nil {
 		t.Fatal(err)
@@ -361,7 +361,14 @@ func TestACoreJSONFieldCarriesItsGrammar(t *testing.T) {
 	var refs []string
 	refsOf(all, &refs)
 	for _, r := range refs {
-		if name, ok := strings.CutPrefix(r, "#/components/schemas/"); !ok || v.Components.Schemas[name] == nil {
+		name, ok := strings.CutPrefix(r, "#/components/schemas/")
+		if p, isParam := strings.CutPrefix(r, "#/components/parameters/"); isParam {
+			if v.Components.Parameters[p] == nil {
+				t.Errorf("/openapi.json: the reference %s dangles", r)
+			}
+			continue
+		}
+		if !ok || v.Components.Schemas[name] == nil {
 			t.Errorf("/openapi.json: the reference %s dangles", r)
 		}
 	}

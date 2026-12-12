@@ -123,7 +123,7 @@ func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
 		}
 	}
 	for code := range table {
-		if _, ok := seen[code]; !ok && code != "invalid_host" && code != "invalid_origin" {
+		if _, ok := seen[code]; !ok && code != "invalid_host" && code != "invalid_origin" && code != "approval_refused" { // the last: this world has no approval_request; TestRunRefusals (root) answers it
 			t.Errorf("the table has a row for %s, and no request made the server answer it", code)
 		}
 	}

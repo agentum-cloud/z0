@@ -158,7 +158,7 @@ func (f Facts) env(res model.Resource) condition.Env {
 		"actor":           {Rec: actor, Fields: []condition.Field{field("id", "string"), field("present", "bool"), field("via", "[]string")}},
 		"request": {Rec: request, Fields: []condition.Field{field("action", "string"), field("kind", "string"), field("anonymous", "bool"),
 			field("handler", "string"), field(handlerRef, "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
-			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int"), field("approval_request", "string")}},
+			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int"), field("approval_request", "ref")}}, // the id of a record: a vote's approval_request_id is compared with it
 	}}
 }
 

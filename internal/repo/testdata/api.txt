@@ -511,6 +511,8 @@ type Request struct {
 	Kind Kind
 
 	Handler string
+
+	Approval string
 	// contains filtered or unexported fields
 }
 

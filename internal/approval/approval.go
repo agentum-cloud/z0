@@ -312,7 +312,6 @@ type Run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 // found it marks R used (core's own write: no client route reaches it). A write refused leaves R open. A second run, a concurrent one and a
 // second item of a batch read R used or conflict, and are refused.
 // Law: ApprovalRequest.used_once
-// Law: ApprovalRequest.run_binds
 func Cited(o model.Operation, run Run) Run {
 	if !o.Writes || o.Read != nil {
 		return run
@@ -335,6 +334,7 @@ func Cited(o model.Operation, run Run) Run {
 }
 
 // check reads the request rid and the record, raw, and says whether the run o of r on id with body, by by, is the one the request holds.
+// Law: ApprovalRequest.run_binds
 func check(ctx context.Context, tx model.Tx, o model.Operation, r model.Resource, id string, body model.Record, by model.Stamp, rid string) (model.Record, error) {
 	req, found, err := tx.Get(ResRequest, rid)
 	if err != nil {

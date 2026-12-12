@@ -1,5 +1,16 @@
 {
   "components": {
+    "parameters": {
+      "ApprovalRequest": {
+        "description": "the id of an approval_request this write is the one run of: it must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A batch names it in the member approval_request of an operation, and the header on a batch is ignored",
+        "in": "header",
+        "name": "Approval-Request",
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        }
+      }
+    },
     "schemas": {
       "problem": {
         "properties": {
@@ -24,6 +35,7 @@
               "precondition_failed",
               "precondition_required",
               "unique_conflict",
+              "approval_refused",
               "contention",
               "outcome_unknown",
               "timeout",
@@ -84,6 +96,7 @@
                     "precondition_failed",
                     "precondition_required",
                     "unique_conflict",
+                    "approval_refused",
                     "contention",
                     "outcome_unknown",
                     "timeout",
@@ -603,6 +616,11 @@
                         {
                           "additionalProperties": false,
                           "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
                             "body": {
                               "$ref": "#/components/schemas/ticket_create"
                             },
@@ -623,6 +641,11 @@
                         {
                           "additionalProperties": false,
                           "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
                             "body": {
                               "$ref": "#/components/schemas/ticket_replace"
                             },
@@ -654,6 +677,11 @@
                         {
                           "additionalProperties": false,
                           "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
                             "body": {
                               "$ref": "#/components/schemas/ticket_patch"
                             },
@@ -685,6 +713,11 @@
                         {
                           "additionalProperties": false,
                           "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
                             "id": {
                               "format": "uuid",
                               "type": "string"
@@ -712,6 +745,11 @@
                         {
                           "additionalProperties": false,
                           "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
                             "id": {
                               "format": "uuid",
                               "type": "string"
@@ -1149,6 +1187,9 @@
         "operationId": "create_ticket",
         "parameters": [
           {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
             "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
             "in": "header",
             "name": "Idempotency-Key",
@@ -1291,6 +1332,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
           },
           {
             "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
@@ -1472,6 +1516,9 @@
             }
           },
           {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
             "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
             "in": "header",
             "name": "Idempotency-Key",
@@ -1643,6 +1690,9 @@
             }
           },
           {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
             "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
             "in": "header",
             "name": "Idempotency-Key",
@@ -1809,6 +1859,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
           },
           {
             "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",

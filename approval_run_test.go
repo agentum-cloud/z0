@@ -5,8 +5,10 @@ package z0
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // The example four-eyes table (internal/decision/apptest/testdata/examples/decisions-four-eyes.json) on decision: the activation is denied
@@ -27,10 +30,14 @@ const (
 
 // feSeed is the four core tables of the approval tests, open to every request but the activation of a decision (needsApproval); extra adds
 // rows to the table of a resource.
-func feSeed(extra map[string]string) []Option {
+func feSeed(extra, inputs map[string]string, more ...Interface) []Option {
+	ts := openTables()
+	for _, s := range more {
+		ts = append(ts, table{s, ""})
+	}
 	var tables []map[string]any
-	for _, t := range openTables() {
-		r, _, _ := resourceOf(t.of)
+	for _, x := range ts {
+		r, _, _ := resourceOf(x.of)
 		rows := "[" + allowRow
 		if r.Name == "decision" {
 			rows += "," + needsApproval
@@ -42,6 +49,9 @@ func feSeed(extra map[string]string) []Option {
 		if r.Name == "decision" {
 			tb["inputs"] = json.RawMessage(votesInput)
 		}
+		if in := inputs[r.Name]; in != "" {
+			tb["inputs"] = json.RawMessage(in)
+		}
 		tables = append(tables, map[string]any{"name": "allow-" + r.Name, "resource": r.Name, "table": tb})
 	}
 	b, _ := json.Marshal(tables)
@@ -51,8 +61,14 @@ func feSeed(extra map[string]string) []Option {
 // feApp is an app of feSeed, served in process.
 func feApp(t *testing.T, extra map[string]string) *apFix {
 	t.Helper()
-	opts := append([]Option{WithAuth(authRes, apVerify, "https://idp.example.com")}, feSeed(extra)...)
-	schemas := []Interface{Bare{}}
+	return feAppWith(t, apVerify, extra, nil)
+}
+
+// feAppWith is feApp with the verifier v, the inputs of the tables of some resources, and the schemas more (each opened like the core ones).
+func feAppWith(t *testing.T, v Verifier, extra, inputs map[string]string, more ...Interface) *apFix {
+	t.Helper()
+	opts := append([]Option{WithAuth(authRes, v, "https://idp.example.com")}, feSeed(extra, inputs, more...)...)
+	schemas := append([]Interface{Bare{}}, more...)
 	a, err := newEnv(os.Getenv, schemas, append([]Option{pgStore(t, schemas, opts...)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -398,4 +414,219 @@ func TestOneVoteChecksEveryVote(t *testing.T) {
 	}
 	code, b := f.vote(apAgentAlice, r)
 	mustHave(t, "Alice's agent after 200 other votes and Alice's", code, b, 422, "one_vote")
+}
+
+// apScoped is apVerify, and a token "scoped:<actor>|<scopes>" is a person whose scopes are checked; apBoth serves REST and MCP.
+func apScoped(ctx context.Context, tok string) (Principal, error) {
+	if s, ok := strings.CutPrefix(tok, "scoped."); ok {
+		raw, _ := base64.RawURLEncoding.DecodeString(s)
+		actor, scopes, _ := strings.Cut(string(raw), "|")
+		return Principal{Actor: actor, Kind: KindPerson, Scopes: strings.Fields(scopes), Audience: restAud, CheckScopes: true}, nil
+	}
+	return apVerify(ctx, tok)
+}
+
+// scopedTok is the token of actor, a person whose scopes (separated by spaces) are checked.
+func scopedTok(actor, scopes string) string {
+	return "scoped." + base64.RawURLEncoding.EncodeToString([]byte(actor+"|"+scopes))
+}
+
+func apBoth(ctx context.Context, tok string) (Principal, error) {
+	p, err := apVerify(ctx, tok)
+	p.Audience = bothAud
+	return p, err
+}
+
+// Go-must 7: an approval never replaces a scope. A token that lacks the scope of the operation is refused, with the request approved, and
+// the request stays open; the same principal with the scope runs it.
+func TestApprovalNeverReplacesScope(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apScoped, nil, nil)
+	d, v := f.setup()
+	r := f.voted(d, v)
+	code, b := f.run(scopedTok("n-bob", "decisions:read"), d, v, r)
+	mustHave(t, "a token without the scope", code, b, 403, "insufficient_scope", "decisions:activate")
+	if f.status(r) != "open" {
+		t.Errorf("a run refused for its scope left the request %v, want open", f.status(r))
+	}
+	code, b = f.run(scopedTok("n-bob", "decisions:read decisions:activate decision_versions:read"), d, v, r)
+	mustHave(t, "the token with the scope", code, b, 200)
+}
+
+// Sluice is a record whose open move writes a decision through the Writer, as its Hook: the inner write is no run of the request.
+type Sluice struct{ Schema }
+
+func (Sluice) Fields() []Field {
+	return []Field{Enum("status").Values("closed", "opened").Default("closed")}
+}
+func (Sluice) Actions() []Action {
+	return []Action{Act("open").Sets("status", "opened").From("closed")}
+}
+func (Sluice) Hook() Hook {
+	return func(ctx context.Context, req Request, _ map[string]any) error {
+		if req.Action != "open" {
+			return nil
+		}
+		_, err := WriterFrom(ctx).Create("decision", map[string]any{"name": "inner"})
+		return err
+	}
+}
+
+// bobNeedsCite denies Bob's create of a decision that cites no request.
+const bobNeedsCite = `{"key":"bob-needs-cite","when":{"all":[{"field":"$request.action","in":["create"]},{"field":"$actor.id","eq":"n-bob"},{"field":"$request.approval_request","eq":null}]},"then":{"effect":"deny"}}`
+
+// A citation binds the outer request alone: the decision a Hook writes through the Writer is judged with $request.approval_request NULL,
+// whatever the run cites. Without the row, the run commits and uses the request; with it, the inner write is refused and everything rolls back.
+func TestCitationBindsOuterOnly(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		extra map[string]string
+		want  int
+	}{{"no row", nil, 200}, {"a row that asks a citation", map[string]string{"decision": bobNeedsCite}, 403}} {
+		f := feAppWith(t, apVerify, c.extra, nil, Sluice{})
+		g := f.make(apAlice, "/sluices", `{}`)
+		r := f.make(apBob, "/approval_requests", `{"operation":"open_sluice","record_id":"`+g+`","input":{},"expires_at":"`+inAnHour()+`"}`)
+		code, b := f.do(apBob, "POST", "/sluices/"+g+"/open", "", "If-Match", `"1.z0"`, "Approval-Request", r)
+		mustHave(t, c.name+": Bob opens the gate citing the request", code, b, c.want)
+		want, wantStatus := "used", "opened"
+		if c.want != 200 {
+			want, wantStatus = "open", "closed"
+		}
+		if f.status(r) != want || f.get(apAlice, "/sluices/"+g)["status"] != wantStatus {
+			t.Errorf("%s: the request is %v and the gate %v, want %s and %s", c.name, f.status(r), f.get(apAlice, "/sluices/"+g)["status"], want, wantStatus)
+		}
+		if code, b := f.do(apBob, "POST", "/decisions", `{"name":"direct"}`); c.extra != nil && code != 403 {
+			t.Errorf("%s: Bob's own create of a decision: %d %s, want 403", c.name, code, b)
+		}
+	}
+}
+
+// Bale keeps its writers: a row of its table reads them as $request.writers.
+type Bale struct{ Schema }
+
+func (Bale) Fields() []Field { return []Field{Int("weight").Optional()} }
+func (Bale) Writers() bool   { return true }
+
+const (
+	patchNeedsApproval = `{"key":"needs-approval","when":{"all":[{"field":"$request.action","in":["patch"]},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}}`
+	votesNotWriters    = `[{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"by_author","eq":false},` +
+		`{"not":{"field":"created_by","intersects":{"ref":"$request.writers"}}},{"not":{"field":"created_via","intersects":{"ref":"$request.writers"}}}]}}}}]`
+)
+
+// writer_row_excludes: a target that keeps its writers (a CRUD record, not an immutable version) leaves a writer's vote out only when the
+// table says so: Carol, who wrote the parcel after Alice made it, counts without the row and counts nothing with it, Alice neither, Dave does.
+func TestWriterRowExcludes(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, inputs string
+		voters       []string
+		want         []int
+	}{
+		{"without the row", votesInput, []string{apCarol}, []int{200}},
+		{"with the row", votesNotWriters, []string{apCarol, apAlice, apDave}, []int{403, 403, 200}},
+	} {
+		f := feAppWith(t, apVerify, map[string]string{"bale": patchNeedsApproval}, map[string]string{"bale": c.inputs}, Bale{})
+		p := f.make(apAlice, "/bales", `{"weight":1}`)
+		if code, b := f.do(apCarol, "PUT", "/bales/"+p, `{"weight":2}`, "If-Match", `"1.z0"`); code != 200 {
+			t.Fatalf("%s: Carol writes the parcel: %d %s", c.name, code, b)
+		}
+		for i, voter := range c.voters {
+			r := f.make(apBob, "/approval_requests", `{"operation":"patch_bale","record_id":"`+p+`","input":{"weight":9},"expires_at":"`+inAnHour()+`"}`)
+			if code, b := f.vote(voter, r); code != 201 {
+				t.Fatalf("%s: the vote of %s: %d %s", c.name, voter, code, b)
+			}
+			code, b := f.do(apBob, "PATCH", "/bales/"+p, `{"weight":9}`, "If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/bales/"+p)["version"]), "Approval-Request", r)
+			mustHave(t, fmt.Sprintf("%s: the run on the vote of %s", c.name, voter), code, b, c.want[i])
+		}
+	}
+}
+
+// The ones who moved the pointer of a decision before count for a later version: moving it makes no one a writer of the version, so the
+// vote of Alice and of Carol, who each activated D, is no author's vote for a third version made by Dave.
+func TestPointerMoversVote(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	d := f.make(apAlice, "/decisions", `{"name":"moved"}`)
+	mk := func(maker string) string {
+		return f.make(maker, "/decision_versions", `{"decision_id":"`+d+`","table":`+emptyTable+`}`)
+	}
+	activate := func(runner, voter, v string) {
+		t.Helper()
+		r := f.make(runner, "/approval_requests", activateRequest(d, v, inAnHour()))
+		if code, b := f.vote(voter, r); code != 201 {
+			t.Fatalf("the vote of %s: %d %s", voter, code, b)
+		}
+		if code, b := f.run(runner, d, v, r); code != 200 {
+			t.Fatalf("%s activates %s: %d %s", runner, v, code, b)
+		}
+	}
+	activate(apAlice, apBob, mk(apCarol)) // Alice moves the pointer to a version of Carol's
+	activate(apCarol, apBob, mk(apDave))  // Carol moves it to a version of Dave's
+	v3 := mk(apDave)
+	for _, voter := range []string{apAlice, apCarol} {
+		r := f.make(apBob, "/approval_requests", activateRequest(d, v3, inAnHour()))
+		if code, b := f.vote(voter, r); code != 201 || !strings.Contains(b, `"by_author":false`) {
+			t.Fatalf("the vote of %s: %d %s, want by_author false", voter, code, b)
+		}
+		code, b := f.run(apBob, d, v3, r)
+		mustHave(t, "the run on the vote of "+voter, code, b, 200)
+		// the pointer is on v3 now: go back to a version of Carol's, by the same two, for the next voter
+		activate(apAlice, apBob, mk(apCarol))
+	}
+}
+
+// mcpAs is an MCP client of the app at url, signed in as tok.
+func mcpAs(t *testing.T, url, tok string) *mcp.ClientSession {
+	t.Helper()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(),
+		&mcp.StreamableClientTransport{Endpoint: url + "/mcp", OAuthHandler: &stepUpHandler{token: tok}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
+// Case 1 through MCP: run takes approval_request, sent on the read of the document and on the write. The control is not offered while the
+// votes do not suffice; once they do, the run commits and uses the request.
+func TestMCPRunCitesTheRequest(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apBoth, nil, nil)
+	ts := httptest.NewServer(f.a)
+	t.Cleanup(ts.Close)
+	d, v := f.setup()
+	cs := mcpAs(t, ts.URL, apBob) // whoever signs in to /mcp acts as an agent: the request is made by that agent, so it must be run by it
+	href := hrefOf(t, cs, "/decisions") + "/" + d
+	made, isErr := tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/approval_requests"), "control": "create", "input": map[string]any{
+		"operation": "activate_decision", "record_id": d, "input": map[string]any{"active_version_id": v}, "expires_at": inAnHour()}})
+	var created struct{ Document struct{ ID string } }
+	if err := json.Unmarshal([]byte(made), &created); err != nil || isErr || created.Document.ID == "" {
+		t.Fatalf("the agent makes the request: %v %s", isErr, made)
+	}
+	r := created.Document.ID
+	args := func(cite string) map[string]any {
+		a := map[string]any{"href": href, "control": "activate", "input": map[string]any{"active_version_id": v}, "version": f.get(apAlice, "/decisions/"+d)["version"]}
+		if cite != "" {
+			a["approval_request"] = cite
+		}
+		return a
+	}
+	text, isErr := tool(t, cs, "run", args(r))
+	if !isErr || !strings.Contains(text, "not offered now") {
+		t.Fatalf("a run on an unvoted request: %v %s", isErr, text)
+	}
+	if code, b := f.vote(apAlice, r); code != 201 {
+		t.Fatalf("Alice's vote: %d %s", code, b)
+	}
+	if text, isErr = tool(t, cs, "run", args("")); !isErr {
+		t.Errorf("a run that cites nothing: %s, want a refusal", text)
+	}
+	text, isErr = tool(t, cs, "run", args(r))
+	if isErr || !strings.Contains(text, `"status":200`) {
+		t.Fatalf("the run citing the voted request: %v %s", isErr, text)
+	}
+	if f.status(r) != "used" {
+		t.Errorf("the request is %v after its MCP run, want used", f.status(r))
+	}
 }
