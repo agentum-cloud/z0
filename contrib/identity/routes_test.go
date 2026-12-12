@@ -48,6 +48,22 @@ func TestBearerRoutesMux(t *testing.T) {
 	}
 }
 
+// A method pattern GET matches HEAD (RFC 9110 9.3.2): HEAD on GET /sessions and GET /mfa reaches the handler and answers as GET does (here 401, no
+// token), not a 405 and not next.
+func TestHeadAnswersLikeGet(t *testing.T) {
+	t.Parallel()
+	m := &Module{cfg: Config{Prefix: "/auth"}}
+	h := m.bearerRoutes(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(299) }))
+	for _, path := range []string{"/auth/sessions", "/auth/mfa"} {
+		get, head := httptest.NewRecorder(), httptest.NewRecorder()
+		h.ServeHTTP(get, httptest.NewRequest("GET", path, nil))
+		h.ServeHTTP(head, httptest.NewRequest("HEAD", path, nil))
+		if get.Code != 401 || head.Code != get.Code {
+			t.Errorf("%s: GET %d, HEAD %d, want 401 for both", path, get.Code, head.Code)
+		}
+	}
+}
+
 // A { or a } in the Prefix would be read as a wildcard of a pattern: Config.check refuses it (18.37).
 func TestPrefixWithBracesRefused(t *testing.T) {
 	t.Parallel()

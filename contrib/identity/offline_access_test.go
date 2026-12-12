@@ -103,7 +103,7 @@ func TestOfflineAccessMatrix(t *testing.T) {
 func TestOfflineAccessTrustedClientAsksTheRows(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
-	m.consent = allowedConsent{} // the engine of the app below, not the double
+	allowIssues(m) // the engine of the app below, not the double
 	servedWith(m, z0.WithSeed([]byte(`[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],`+
 		`"default":{"effect":"deny"},"rows":[{"key":"no-offline","when":{"field":"scopes","eq":"`+offlineScopes+`"},"then":{"effect":"deny"}},`+
 		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}},`+keysEntry(moduleKeysActions)+`]`)))

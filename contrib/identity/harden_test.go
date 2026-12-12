@@ -124,7 +124,7 @@ func TestTheConfiguredResourceIsNormalised(t *testing.T) {
 func TestEndingAnotherSessionFromThePageNeedsAFreshLogin_Spec_ASVS_7_5_2(t *testing.T) {
 	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
-	m.consent = &recording{asker: m.consent.(*asker), say: true}
+	m.grantsBy(&recording{say: true})
 	ag := signedIn(t, m, a, "ann@example.com")
 	browser, ann := browserFamily(t, pool)
 	other, err := m.loginPair(context.Background(), ann, "pwd")
