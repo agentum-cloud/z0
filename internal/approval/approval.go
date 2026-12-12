@@ -377,12 +377,12 @@ func Cited(o model.Operation, run Run) Run {
 }
 
 // Readable says whether a read of the record id of resource may bind the request rid, which its header cites: rid is open, not past its end,
-// and made by this principal (actor, via and kind) for this resource and this record. A list has no record and never binds. It marks nothing
-// used. A read that fails it goes on citing nothing, and its answer says nothing about rid.
+// and made by this principal (actor, via and kind) for this resource and this record (id "" is a read of the collection, which binds only a
+// request with no record). It marks nothing used. A read that fails it goes on citing nothing, and its answer says nothing about rid.
 // Law: ApprovalRequest.never_widens
 func Readable(ctx context.Context, tx model.Tx, resource, id, rid string, a model.Actor) bool {
 	req, found, err := tx.Get(ResRequest, rid)
-	return err == nil && found && a.ID != "" && id != "" && holds(ctx, req, resource, id, a.ID, a.Via, a.Kind)
+	return err == nil && found && a.ID != "" && holds(ctx, req, resource, id, a.ID, a.Via, a.Kind)
 }
 
 // holds says the request req is live, open and not past its end, and was made by the principal (actor, via, kind) for this resource and

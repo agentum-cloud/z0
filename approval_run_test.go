@@ -657,6 +657,60 @@ func TestPointerMoversVote(t *testing.T) {
 	}
 }
 
+const (
+	createNeedsApproval = `{"key":"needs-approval","when":{"all":[{"field":"$request.action","in":["create"]},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}}`
+	// listSeesCitation denies a list that has a request bound: it shows what a list binds.
+	listSeesCitation = `{"key":"list-sees-citation","when":{"all":[{"field":"$request.action","in":["list"]},{"field":"$request.approval_request","ne":null}]},"then":{"effect":"deny"}}`
+)
+
+// An approved create runs through MCP: the collection document, read with the header, shows the control the votes unlock.
+func TestMCPApprovedCreateRuns(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apBoth, map[string]string{"bale": createNeedsApproval}, map[string]string{"bale": votesInput}, Bale{})
+	ts := httptest.NewServer(f.a)
+	t.Cleanup(ts.Close)
+	cs := mcpAs(t, ts.URL, apBob)
+	href := hrefOf(t, cs, "/bales")
+	made, isErr := tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/approval_requests"), "control": "create", "input": map[string]any{
+		"operation": "create_bale", "input": map[string]any{"weight": 5}, "expires_at": inAnHour()}})
+	var created struct{ Document struct{ ID string } }
+	if err := json.Unmarshal([]byte(made), &created); err != nil || isErr || created.Document.ID == "" {
+		t.Fatalf("the agent makes the request: %v %s", isErr, made)
+	}
+	r := created.Document.ID
+	run := map[string]any{"href": href, "control": "create", "input": map[string]any{"weight": 5}, "approval_request": r}
+	if text, isErr := tool(t, cs, "run", run); !isErr {
+		t.Fatalf("a create on an unvoted request: %v %s", isErr, text)
+	}
+	if code, b := f.vote(apAlice, r); code != 201 {
+		t.Fatalf("Alice's vote: %d %s", code, b)
+	}
+	text, isErr := tool(t, cs, "run", run)
+	if isErr || !strings.Contains(text, `"status":201`) {
+		t.Fatalf("the create citing the voted request: %v %s", isErr, text)
+	}
+	if f.status(r) != "used" {
+		t.Errorf("the request is %v after its MCP run, want used", f.status(r))
+	}
+}
+
+// A list binds a citation only when it is a request about the collection (no record_id) of this principal: a request about a record binds
+// nothing on a list, so the list sees NULL.
+func TestListBindsOnlyACollectionRequest(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, map[string]string{"bale": listSeesCitation}, nil, Bale{})
+	p := f.make(apAlice, "/bales", `{"weight":1}`)
+	exp := `"expires_at":"` + inAnHour() + `"`
+	forCollection := f.make(apBob, "/approval_requests", `{"operation":"create_bale","input":{"weight":5},`+exp+`}`)
+	forRecord := f.make(apBob, "/approval_requests", `{"operation":"patch_bale","record_id":"`+p+`","input":{"weight":9},`+exp+`}`)
+	code, b := f.do(apBob, "GET", "/bales", "", "Approval-Request", forRecord)
+	mustHave(t, "a list citing a request about a record", code, b, 200)
+	code, b = f.do(apBob, "GET", "/bales", "", "Approval-Request", forCollection)
+	mustHave(t, "a list citing a request about the collection", code, b, 403, "list-sees-citation")
+	code, b = f.do(apAlice, "GET", "/bales", "", "Approval-Request", forCollection)
+	mustHave(t, "a list citing another principal's request", code, b, 200)
+}
+
 // mcpAs is an MCP client of the app at url, signed in as tok.
 func mcpAs(t *testing.T, url, tok string) *mcp.ClientSession {
 	t.Helper()
