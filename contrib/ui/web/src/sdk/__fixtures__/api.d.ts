@@ -129,88 +129,10 @@ export interface paths {
         };
         /** Get decision version */
         get: operations["get_decision_version"];
-        /** Update decision version */
-        put: operations["update_decision_version"];
+        put?: never;
         post?: never;
-        /** hide the record; restore brings it back */
+        /** hide the record for good */
         delete: operations["delete_decision_version"];
-        options?: never;
-        head?: never;
-        /** JSON Merge Patch: a field is set, null removes it, absent is kept */
-        patch: operations["patch_decision_version"];
-        trace?: never;
-    };
-    "/decision_versions/{id}/activate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Activate decision version */
-        post: operations["activate_decision_version"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/decision_versions/{id}/discard": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Discard decision version */
-        post: operations["discard_decision_version"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/decision_versions/{id}/restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** bring a deleted record back */
-        post: operations["restore_decision_version"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/decision_versions/{id}/retire": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Retire decision version */
-        post: operations["retire_decision_version"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -254,6 +176,25 @@ export interface paths {
         head?: never;
         /** JSON Merge Patch: a field is set, null removes it, absent is kept */
         patch: operations["patch_decision"];
+        trace?: never;
+    };
+    "/decisions/{id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activate decision */
+        post: operations["activate_decision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/decisions/{id}/evaluate": {
@@ -536,88 +477,10 @@ export interface paths {
         };
         /** Get flow version */
         get: operations["get_flow_version"];
-        /** Update flow version */
-        put: operations["update_flow_version"];
+        put?: never;
         post?: never;
-        /** hide the record; restore brings it back */
+        /** hide the record for good */
         delete: operations["delete_flow_version"];
-        options?: never;
-        head?: never;
-        /** JSON Merge Patch: a field is set, null removes it, absent is kept */
-        patch: operations["patch_flow_version"];
-        trace?: never;
-    };
-    "/flow_versions/{id}/activate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Activate flow version */
-        post: operations["activate_flow_version"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/flow_versions/{id}/discard": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Discard flow version */
-        post: operations["discard_flow_version"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/flow_versions/{id}/restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** bring a deleted record back */
-        post: operations["restore_flow_version"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/flow_versions/{id}/retire": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Retire flow version */
-        post: operations["retire_flow_version"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -720,6 +583,25 @@ export interface paths {
         head?: never;
         /** JSON Merge Patch: a field is set, null removes it, absent is kept */
         patch: operations["patch_flow"];
+        trace?: never;
+    };
+    "/flows/{id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activate flow */
+        post: operations["activate_flow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/flows/{id}/restore": {
@@ -944,7 +826,10 @@ export interface components {
             readonly version?: number;
         };
         decision: {
-            /** @description The version in force; only an activation writes it. */
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
             active_version_id?: string;
             /** Format: date-time */
             readonly created_at: string;
@@ -968,7 +853,10 @@ export interface components {
             readonly version: number;
         };
         decision_create: {
-            /** @description The version in force; only an activation writes it. */
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
             active_version_id?: string;
             /** Format: date-time */
             readonly created_at?: string;
@@ -1020,7 +908,10 @@ export interface components {
             version_id: string;
         };
         decision_patch: {
-            /** @description The version in force; only an activation writes it. */
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
             active_version_id?: string | null;
             description?: string | null;
             name?: string | null;
@@ -1029,7 +920,10 @@ export interface components {
             title?: string | null;
         };
         decision_replace: {
-            /** @description The version in force; only an activation writes it. */
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
             active_version_id?: string;
             /** Format: date-time */
             readonly created_at?: string;
@@ -1070,11 +964,6 @@ export interface components {
             readonly id: string;
             /** @description Why this change. */
             reason?: string;
-            /**
-             * @default draft
-             * @enum {string}
-             */
-            status?: "draft" | "active" | "retired" | "discarded";
             /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md. */
             table?: components["schemas"]["z0_decision_table"];
             /** Format: date-time */
@@ -1106,11 +995,6 @@ export interface components {
             id?: string;
             /** @description Why this change. */
             reason?: string;
-            /**
-             * @default draft
-             * @enum {string}
-             */
-            status?: "draft" | "active" | "retired" | "discarded";
             /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md. */
             table: components["schemas"]["z0_decision_table"];
             /** Format: date-time */
@@ -1129,8 +1013,6 @@ export interface components {
             decision_id?: string | null;
             /** @description Why this change. */
             reason?: string | null;
-            /** @enum {string|null} */
-            status?: "draft" | "active" | "retired" | "discarded" | null;
             /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             table?: unknown;
             /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
@@ -1154,11 +1036,6 @@ export interface components {
             readonly id?: string;
             /** @description Why this change. */
             reason?: string;
-            /**
-             * @default draft
-             * @enum {string}
-             */
-            status?: "draft" | "active" | "retired" | "discarded";
             /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md. */
             table: components["schemas"]["z0_decision_table"];
             /** Format: date-time */
@@ -1170,7 +1047,15 @@ export interface components {
             readonly warnings?: unknown;
         };
         flow: {
-            /** @description The version in force; only an activation writes it. */
+            /**
+             * Format: date-time
+             * @description The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow. Set by z0 or the module, never by a client.
+             */
+            readonly activated_at?: string;
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
             active_version_id?: string;
             /** Format: date-time */
             readonly created_at: string;
@@ -1195,6 +1080,8 @@ export interface components {
              */
             scanned_until?: string;
             title?: string;
+            /** @description The operation event the definition in force is triggered by, <resource>.<op|action>; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
+            readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at: string;
             readonly updated_by?: string;
@@ -1202,7 +1089,15 @@ export interface components {
             readonly version: number;
         };
         flow_create: {
-            /** @description The version in force; only an activation writes it. */
+            /**
+             * Format: date-time
+             * @description The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow. Set by z0 or the module, never by a client.
+             */
+            readonly activated_at?: string;
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
             active_version_id?: string;
             /** Format: date-time */
             readonly created_at?: string;
@@ -1227,6 +1122,8 @@ export interface components {
              */
             scanned_until?: string;
             title?: string;
+            /** @description The operation event the definition in force is triggered by, <resource>.<op|action>; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
+            readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at?: string;
             readonly updated_by?: string;
@@ -1234,7 +1131,15 @@ export interface components {
             readonly version?: number;
         };
         flow_patch: {
-            /** @description The version in force; only an activation writes it. */
+            /**
+             * Format: date-time
+             * @description The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow. Set by z0 or the module, never by a client.
+             */
+            readonly activated_at?: string | null;
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
             active_version_id?: string | null;
             description?: string | null;
             name?: string | null;
@@ -1246,9 +1151,19 @@ export interface components {
              */
             scanned_until?: string | null;
             title?: string | null;
+            /** @description The operation event the definition in force is triggered by, <resource>.<op|action>; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
+            readonly trigger_type?: string | null;
         };
         flow_replace: {
-            /** @description The version in force; only an activation writes it. */
+            /**
+             * Format: date-time
+             * @description The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow. Set by z0 or the module, never by a client.
+             */
+            readonly activated_at?: string;
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
             active_version_id?: string;
             /** Format: date-time */
             readonly created_at?: string;
@@ -1273,6 +1188,8 @@ export interface components {
              */
             scanned_until?: string;
             title?: string;
+            /** @description The operation event the definition in force is triggered by, <resource>.<op|action>; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
+            readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at?: string;
             readonly updated_by?: string;
@@ -1692,11 +1609,6 @@ export interface components {
             readonly version?: number;
         };
         flow_version: {
-            /**
-             * Format: date-time
-             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by z0 or the module, never by a client.
-             */
-            readonly activated_at?: string;
             /** Format: date-time */
             readonly created_at: string;
             readonly created_by?: string;
@@ -1714,11 +1626,6 @@ export interface components {
             flow_id?: string;
             /** Format: uuid */
             readonly id: string;
-            /**
-             * @default draft
-             * @enum {string}
-             */
-            status?: "draft" | "active" | "retired" | "discarded";
             /** @description The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
@@ -1728,11 +1635,6 @@ export interface components {
             readonly version: number;
         };
         flow_version_create: {
-            /**
-             * Format: date-time
-             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by z0 or the module, never by a client.
-             */
-            readonly activated_at?: string;
             /** Format: date-time */
             readonly created_at?: string;
             readonly created_by?: string;
@@ -1753,11 +1655,6 @@ export interface components {
              * @description optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409
              */
             id?: string;
-            /**
-             * @default draft
-             * @enum {string}
-             */
-            status?: "draft" | "active" | "retired" | "discarded";
             /** @description The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
@@ -1767,11 +1664,6 @@ export interface components {
             readonly version?: number;
         };
         flow_version_patch: {
-            /**
-             * Format: date-time
-             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by z0 or the module, never by a client.
-             */
-            readonly activated_at?: string | null;
             /** @description The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             definition?: unknown;
             /**
@@ -1779,17 +1671,10 @@ export interface components {
              * @description Immutable: set on create, never changed.
              */
             flow_id?: string | null;
-            /** @enum {string|null} */
-            status?: "draft" | "active" | "retired" | "discarded" | null;
             /** @description The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string | null;
         };
         flow_version_replace: {
-            /**
-             * Format: date-time
-             * @description The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version. Set by z0 or the module, never by a client.
-             */
-            readonly activated_at?: string;
             /** Format: date-time */
             readonly created_at?: string;
             readonly created_by?: string;
@@ -1807,11 +1692,6 @@ export interface components {
             flow_id: string;
             /** Format: uuid */
             readonly id?: string;
-            /**
-             * @default draft
-             * @enum {string}
-             */
-            status?: "draft" | "active" | "retired" | "discarded";
             /** @description The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
@@ -2727,6 +2607,22 @@ export interface operations {
                         /** @constant */
                         resource: "decisions";
                     } | {
+                        body: {
+                            /**
+                             * Format: uuid
+                             * @description Immutable: set on create, never changed.
+                             */
+                            active_version_id?: string | null;
+                        };
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "activate";
+                        /** @constant */
+                        resource: "decisions";
+                    } | {
                         body: components["schemas"]["decision_evaluate_in_force"] | components["schemas"]["decision_evaluate_version"];
                         /** Format: uuid */
                         id: string;
@@ -2741,68 +2637,12 @@ export interface operations {
                         /** @constant */
                         resource: "decision_versions";
                     } | {
-                        body: components["schemas"]["decision_version_replace"];
-                        /** Format: uuid */
-                        id: string;
-                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
-                        /** @constant */
-                        op: "update";
-                        /** @constant */
-                        resource: "decision_versions";
-                    } | {
-                        body: components["schemas"]["decision_version_patch"];
-                        /** Format: uuid */
-                        id: string;
-                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
-                        /** @constant */
-                        op: "patch";
-                        /** @constant */
-                        resource: "decision_versions";
-                    } | {
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
                         if_match: number;
                         /** @constant */
                         op: "delete";
-                        /** @constant */
-                        resource: "decision_versions";
-                    } | {
-                        /** Format: uuid */
-                        id: string;
-                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
-                        /** @constant */
-                        op: "restore";
-                        /** @constant */
-                        resource: "decision_versions";
-                    } | {
-                        /** Format: uuid */
-                        id: string;
-                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
-                        /** @constant */
-                        op: "activate";
-                        /** @constant */
-                        resource: "decision_versions";
-                    } | {
-                        /** Format: uuid */
-                        id: string;
-                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
-                        /** @constant */
-                        op: "discard";
-                        /** @constant */
-                        resource: "decision_versions";
-                    } | {
-                        /** Format: uuid */
-                        id: string;
-                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
-                        /** @constant */
-                        op: "retire";
                         /** @constant */
                         resource: "decision_versions";
                     } | {
@@ -2850,29 +2690,25 @@ export interface operations {
                         /** @constant */
                         resource: "flows";
                     } | {
+                        body: {
+                            /**
+                             * Format: uuid
+                             * @description Immutable: set on create, never changed.
+                             */
+                            active_version_id?: string | null;
+                        };
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "activate";
+                        /** @constant */
+                        resource: "flows";
+                    } | {
                         body: components["schemas"]["flow_version_create"];
                         /** @constant */
                         op: "create";
-                        /** @constant */
-                        resource: "flow_versions";
-                    } | {
-                        body: components["schemas"]["flow_version_replace"];
-                        /** Format: uuid */
-                        id: string;
-                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
-                        /** @constant */
-                        op: "update";
-                        /** @constant */
-                        resource: "flow_versions";
-                    } | {
-                        body: components["schemas"]["flow_version_patch"];
-                        /** Format: uuid */
-                        id: string;
-                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
-                        /** @constant */
-                        op: "patch";
                         /** @constant */
                         resource: "flow_versions";
                     } | {
@@ -2882,42 +2718,6 @@ export interface operations {
                         if_match: number;
                         /** @constant */
                         op: "delete";
-                        /** @constant */
-                        resource: "flow_versions";
-                    } | {
-                        /** Format: uuid */
-                        id: string;
-                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
-                        /** @constant */
-                        op: "restore";
-                        /** @constant */
-                        resource: "flow_versions";
-                    } | {
-                        /** Format: uuid */
-                        id: string;
-                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
-                        /** @constant */
-                        op: "activate";
-                        /** @constant */
-                        resource: "flow_versions";
-                    } | {
-                        /** Format: uuid */
-                        id: string;
-                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
-                        /** @constant */
-                        op: "discard";
-                        /** @constant */
-                        resource: "flow_versions";
-                    } | {
-                        /** Format: uuid */
-                        id: string;
-                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
-                        /** @constant */
-                        op: "retire";
                         /** @constant */
                         resource: "flow_versions";
                     } | {
@@ -3115,7 +2915,7 @@ export interface operations {
                         dry_run?: boolean;
                         results: {
                             /** @enum {string} */
-                            op: "activate" | "compensate" | "create" | "delete" | "discard" | "evaluate" | "patch" | "pause" | "restore" | "resume" | "retire" | "retry" | "terminate" | "update";
+                            op: "activate" | "compensate" | "create" | "delete" | "evaluate" | "patch" | "pause" | "restore" | "resume" | "retry" | "terminate" | "update";
                             record?: components["schemas"]["customer"] | components["schemas"]["order"] | components["schemas"]["product"] | components["schemas"]["decision"] | components["schemas"]["decision_evaluation"] | components["schemas"]["decision_version"] | components["schemas"]["flow"] | components["schemas"]["flow_version"] | components["schemas"]["flow_run"] | components["schemas"]["flow_step"] | components["schemas"]["flow_wait"];
                             /** @description the status the same operation alone would answer with */
                             status: number;
@@ -3936,10 +3736,6 @@ export interface operations {
                 updated_at_lt?: string;
                 /** @description updated_at less than or equal to the value */
                 updated_at_lte?: string;
-                /** @description status equal to the value */
-                status?: "draft" | "active" | "retired" | "discarded";
-                /** @description status equal to one of the values */
-                status_in?: ("draft" | "active" | "retired" | "discarded")[];
                 /** @description decision_id equal to the value */
                 decision_id?: string;
                 /** @description decision_id equal to one of the values */
@@ -4166,126 +3962,6 @@ export interface operations {
             };
         };
     };
-    update_decision_version: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
-                "If-Match": string;
-                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["decision_version_replace"];
-            };
-        };
-        responses: {
-            /** @description updated */
-            200: {
-                headers: {
-                    /** @description the version of the record, for If-Match */
-                    ETag?: string;
-                    /** @description true when this is the answer kept under the Idempotency-Key */
-                    "Idempotent-Replayed"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["decision_version"];
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description invalid */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record changed since the If-Match version */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the body is larger than 4,259,840 bytes */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the Content-Type is not JSON */
-            415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description there is no If-Match, or it is * */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
     delete_decision_version: {
         parameters: {
             query?: never;
@@ -4348,547 +4024,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the record changed since the If-Match version */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description there is no If-Match, or it is * */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
-    patch_decision_version: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
-                "If-Match": string;
-                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["decision_version_patch"];
-                "application/merge-patch+json": components["schemas"]["decision_version_patch"];
-            };
-        };
-        responses: {
-            /** @description patched */
-            200: {
-                headers: {
-                    /** @description the version of the record, for If-Match */
-                    ETag?: string;
-                    /** @description true when this is the answer kept under the Idempotency-Key */
-                    "Idempotent-Replayed"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["decision_version"];
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description invalid */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record kept changing; try again */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record changed since the If-Match version */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the body is larger than 4,259,840 bytes */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the Content-Type is not JSON */
-            415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description there is no If-Match, or it is * */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
-    activate_decision_version: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
-                "If-Match": string;
-                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description activate */
-            200: {
-                headers: {
-                    /** @description the version of the record, for If-Match */
-                    ETag?: string;
-                    /** @description true when this is the answer kept under the Idempotency-Key */
-                    "Idempotent-Replayed"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["decision_version"];
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record kept changing; try again */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record changed since the If-Match version */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description there is no If-Match, or it is * */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
-    discard_decision_version: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
-                "If-Match": string;
-                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description discard */
-            200: {
-                headers: {
-                    /** @description the version of the record, for If-Match */
-                    ETag?: string;
-                    /** @description true when this is the answer kept under the Idempotency-Key */
-                    "Idempotent-Replayed"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["decision_version"];
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record kept changing; try again */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record changed since the If-Match version */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description there is no If-Match, or it is * */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
-    restore_decision_version: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
-                "If-Match": string;
-                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description restored */
-            200: {
-                headers: {
-                    /** @description the version of the record, for If-Match */
-                    ETag?: string;
-                    /** @description true when this is the answer kept under the Idempotency-Key */
-                    "Idempotent-Replayed"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["decision_version"];
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description the If-Match header cannot be used */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record changed since the If-Match version */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description there is no If-Match, or it is * */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
-    retire_decision_version: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
-                "If-Match": string;
-                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description retire */
-            200: {
-                headers: {
-                    /** @description the version of the record, for If-Match */
-                    ETag?: string;
-                    /** @description true when this is the answer kept under the Idempotency-Key */
-                    "Idempotent-Replayed"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["decision_version"];
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record kept changing; try again */
+            /** @description a live record still names it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4945,6 +4081,8 @@ export interface operations {
                 sort?: "created_at" | "-created_at" | "updated_at" | "-updated_at";
                 /** @description also list the deleted records */
                 include_deleted?: boolean;
+                /** @description z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it */
+                expand?: "active_version"[];
                 /** @description id equal to one of the values */
                 id_in?: string[];
                 /** @description created_at greater than the value */
@@ -4967,6 +4105,10 @@ export interface operations {
                 name?: string;
                 /** @description resource equal to the value */
                 resource?: string;
+                /** @description active_version_id equal to the value */
+                active_version_id?: string;
+                /** @description active_version_id equal to one of the values */
+                active_version_id_in?: string[];
             };
             header?: never;
             path?: never;
@@ -5124,7 +4266,10 @@ export interface operations {
     };
     get_decision: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it */
+                expand?: "active_version"[];
+            };
             header?: never;
             path: {
                 id: string;
@@ -5143,6 +4288,15 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["decision"];
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -5451,6 +4605,141 @@ export interface operations {
                 };
             };
             /** @description invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description a Unique field already has this value */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the body is larger than 4,259,840 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Content-Type is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    activate_decision: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: uuid
+                     * @description Immutable: set on create, never changed.
+                     */
+                    active_version_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description activate */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["decision"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -7788,10 +7077,6 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description trigger_type equal to the value */
                 trigger_type?: string;
-                /** @description status equal to the value */
-                status?: "draft" | "active" | "retired" | "discarded";
-                /** @description status equal to one of the values */
-                status_in?: ("draft" | "active" | "retired" | "discarded")[];
                 /** @description flow_id equal to the value */
                 flow_id?: string;
                 /** @description flow_id equal to one of the values */
@@ -8018,126 +7303,6 @@ export interface operations {
             };
         };
     };
-    update_flow_version: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
-                "If-Match": string;
-                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["flow_version_replace"];
-            };
-        };
-        responses: {
-            /** @description updated */
-            200: {
-                headers: {
-                    /** @description the version of the record, for If-Match */
-                    ETag?: string;
-                    /** @description true when this is the answer kept under the Idempotency-Key */
-                    "Idempotent-Replayed"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["flow_version"];
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description invalid */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record changed since the If-Match version */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the body is larger than 4,259,840 bytes */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the Content-Type is not JSON */
-            415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description there is no If-Match, or it is * */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
     delete_flow_version: {
         parameters: {
             query?: never;
@@ -8201,555 +7366,6 @@ export interface operations {
                 };
             };
             /** @description a live record still names it */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record changed since the If-Match version */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description there is no If-Match, or it is * */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
-    patch_flow_version: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
-                "If-Match": string;
-                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["flow_version_patch"];
-                "application/merge-patch+json": components["schemas"]["flow_version_patch"];
-            };
-        };
-        responses: {
-            /** @description patched */
-            200: {
-                headers: {
-                    /** @description the version of the record, for If-Match */
-                    ETag?: string;
-                    /** @description true when this is the answer kept under the Idempotency-Key */
-                    "Idempotent-Replayed"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["flow_version"];
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description invalid */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record kept changing; try again */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record changed since the If-Match version */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the body is larger than 4,259,840 bytes */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the Content-Type is not JSON */
-            415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description there is no If-Match, or it is * */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
-    activate_flow_version: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
-                "If-Match": string;
-                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description activate */
-            200: {
-                headers: {
-                    /** @description the version of the record, for If-Match */
-                    ETag?: string;
-                    /** @description true when this is the answer kept under the Idempotency-Key */
-                    "Idempotent-Replayed"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["flow_version"];
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record kept changing; try again */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record changed since the If-Match version */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description there is no If-Match, or it is * */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
-    discard_flow_version: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
-                "If-Match": string;
-                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description discard */
-            200: {
-                headers: {
-                    /** @description the version of the record, for If-Match */
-                    ETag?: string;
-                    /** @description true when this is the answer kept under the Idempotency-Key */
-                    "Idempotent-Replayed"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["flow_version"];
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record kept changing; try again */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record changed since the If-Match version */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description there is no If-Match, or it is * */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
-    restore_flow_version: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
-                "If-Match": string;
-                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description restored */
-            200: {
-                headers: {
-                    /** @description the version of the record, for If-Match */
-                    ETag?: string;
-                    /** @description true when this is the answer kept under the Idempotency-Key */
-                    "Idempotent-Replayed"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["flow_version"];
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description the If-Match header cannot be used */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record changed since the If-Match version */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description there is no If-Match, or it is * */
-            428: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description any other error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-        };
-    };
-    retire_flow_version: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
-                "If-Match": string;
-                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
-                "Idempotency-Key"?: string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description retire */
-            200: {
-                headers: {
-                    /** @description the version of the record, for If-Match */
-                    ETag?: string;
-                    /** @description true when this is the answer kept under the Idempotency-Key */
-                    "Idempotent-Replayed"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["flow_version"];
-                    "application/vnd.z0+json": components["schemas"]["z0_document"];
-                };
-            };
-            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description a policy refused the request */
-            403: {
-                headers: {
-                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
-                    "WWW-Authenticate"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["problem"];
-                };
-            };
-            /** @description the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9516,6 +8132,8 @@ export interface operations {
                 sort?: "created_at" | "-created_at" | "updated_at" | "-updated_at";
                 /** @description also list the deleted records */
                 include_deleted?: boolean;
+                /** @description z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it */
+                expand?: "active_version"[];
                 /** @description id equal to one of the values */
                 id_in?: string[];
                 /** @description created_at greater than the value */
@@ -9536,6 +8154,12 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description name equal to the value */
                 name?: string;
+                /** @description trigger_type equal to the value */
+                trigger_type?: string;
+                /** @description active_version_id equal to the value */
+                active_version_id?: string;
+                /** @description active_version_id equal to one of the values */
+                active_version_id_in?: string[];
             };
             header?: never;
             path?: never;
@@ -9693,7 +8317,10 @@ export interface operations {
     };
     get_flow: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it */
+                expand?: "active_version"[];
+            };
             header?: never;
             path: {
                 id: string;
@@ -9712,6 +8339,15 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["flow"];
                     "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -10020,6 +8656,141 @@ export interface operations {
                 };
             };
             /** @description invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description a Unique field already has this value */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the body is larger than 4,259,840 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Content-Type is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    activate_flow: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: uuid
+                     * @description Immutable: set on create, never changed.
+                     */
+                    active_version_id?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description activate */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["flow"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
             400: {
                 headers: {
                     [name: string]: unknown;

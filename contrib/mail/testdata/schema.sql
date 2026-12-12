@@ -15,7 +15,7 @@ CREATE TABLE "decisions" (
   "title" text NULL,
   "description" text NULL,
   "resource" text NULL,
-  "active_version_id" text NULL,
+  "active_version_id" uuid NULL,
   PRIMARY KEY ("id")
 );
 
@@ -26,6 +26,8 @@ CREATE UNIQUE INDEX "decisions_resource_key" ON "decisions" ("resource") WHERE (
 CREATE INDEX "decisions_created_at_id_idx" ON "decisions" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "decisions_updated_at_id_idx" ON "decisions" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "decisions_active_version_id_created_at_id_idx" ON "decisions" ("active_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "z0_idempotency" (
   "actor" text NOT NULL,
@@ -90,17 +92,13 @@ CREATE TABLE "decision_versions" (
   "table" jsonb NOT NULL,
   "reason" text NULL,
   "warnings" jsonb NULL,
-  "status" text NOT NULL,
   "decision_id" uuid NOT NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "decision_versions_decision_id_fkey" FOREIGN KEY ("decision_id") REFERENCES "decisions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  PRIMARY KEY ("id")
 );
 
 CREATE INDEX "decision_versions_created_at_id_idx" ON "decision_versions" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "decision_versions_updated_at_id_idx" ON "decision_versions" ("updated_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "decision_versions_status_created_at_id_idx" ON "decision_versions" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "decision_versions_decision_id_created_at_id_idx" ON "decision_versions" ("decision_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
@@ -118,9 +116,11 @@ CREATE TABLE "flows" (
   "name" text NOT NULL,
   "title" text NULL,
   "description" text NULL,
-  "active_version_id" text NULL,
+  "activated_at" timestamptz NULL,
+  "trigger_type" text NULL,
   "one_run_per_record" boolean NULL,
   "scanned_until" timestamptz NULL,
+  "active_version_id" uuid NULL,
   PRIMARY KEY ("id")
 );
 
@@ -129,6 +129,10 @@ CREATE UNIQUE INDEX "flows_name_key" ON "flows" ("name") WHERE (deleted_at IS NU
 CREATE INDEX "flows_created_at_id_idx" ON "flows" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flows_updated_at_id_idx" ON "flows" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flows_trigger_type_created_at_id_idx" ON "flows" ("trigger_type", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flows_active_version_id_created_at_id_idx" ON "flows" ("active_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "flow_versions" (
   "id" uuid NOT NULL,
@@ -143,11 +147,8 @@ CREATE TABLE "flow_versions" (
   "deleted_by" text NULL,
   "definition" jsonb NOT NULL,
   "trigger_type" text NULL,
-  "status" text NOT NULL,
-  "activated_at" timestamptz NULL,
   "flow_id" uuid NOT NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "flow_versions_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  PRIMARY KEY ("id")
 );
 
 CREATE INDEX "flow_versions_created_at_id_idx" ON "flow_versions" ("created_at", "id") WHERE (deleted_at IS NULL);
@@ -155,8 +156,6 @@ CREATE INDEX "flow_versions_created_at_id_idx" ON "flow_versions" ("created_at",
 CREATE INDEX "flow_versions_updated_at_id_idx" ON "flow_versions" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_versions_trigger_type_created_at_id_idx" ON "flow_versions" ("trigger_type", "created_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "flow_versions_status_created_at_id_idx" ON "flow_versions" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_versions_flow_id_created_at_id_idx" ON "flow_versions" ("flow_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
@@ -188,9 +187,7 @@ CREATE TABLE "flow_runs" (
   "due_at" timestamptz NULL,
   "flow_id" uuid NULL,
   "flow_version_id" uuid NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "flow_runs_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
-  CONSTRAINT "flow_runs_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  PRIMARY KEY ("id")
 );
 
 CREATE UNIQUE INDEX "flow_runs_trigger_key_key" ON "flow_runs" ("trigger_key") WHERE (deleted_at IS NULL);
@@ -228,8 +225,7 @@ CREATE TABLE "flow_steps" (
   "outcome" jsonb NULL,
   "if_match" text NULL,
   "flow_run_id" uuid NOT NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  PRIMARY KEY ("id")
 );
 
 CREATE UNIQUE INDEX "flow_steps_flow_run_id_node_try_key" ON "flow_steps" ("flow_run_id", "node", "try") WHERE (deleted_at IS NULL);
@@ -264,8 +260,7 @@ CREATE TABLE "flow_waits" (
   "woken_by" text NULL,
   "ended_code" text NULL,
   "flow_run_id" uuid NOT NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "flow_waits_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  PRIMARY KEY ("id")
 );
 
 CREATE INDEX "flow_waits_waiting_idx" ON "flow_waits" ("resource", "target_id") WHERE (status = 'waiting'::text);
@@ -279,7 +274,6 @@ CREATE INDEX "flow_waits_target_id_created_at_id_idx" ON "flow_waits" ("target_i
 CREATE INDEX "flow_waits_status_created_at_id_idx" ON "flow_waits" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_waits_flow_run_id_created_at_id_idx" ON "flow_waits" ("flow_run_id", "created_at", "id") WHERE (deleted_at IS NULL);
-
 
 CREATE TABLE "mails" (
   "id" uuid NOT NULL,
@@ -310,3 +304,25 @@ CREATE INDEX "mails_updated_at_id_idx" ON "mails" ("updated_at", "id") WHERE (de
 CREATE INDEX "mails_purpose_created_at_id_idx" ON "mails" ("purpose", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "mails_state_created_at_id_idx" ON "mails" ("state", "created_at", "id") WHERE (deleted_at IS NULL);
+
+ALTER TABLE "decisions" ADD
+CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "decision_versions" ADD
+CONSTRAINT "decision_versions_decision_id_fkey" FOREIGN KEY ("decision_id") REFERENCES "decisions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flows" ADD
+CONSTRAINT "flows_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_versions" ADD
+CONSTRAINT "flow_versions_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_runs" ADD
+CONSTRAINT "flow_runs_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "flow_runs_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_steps" ADD
+CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_waits" ADD
+CONSTRAINT "flow_waits_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
