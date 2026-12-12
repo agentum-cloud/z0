@@ -32,10 +32,13 @@ const (
 // authorization requests and what a change of password ends.
 type providerSettings struct {
 	code, request, browserIdle, browserAbsolute, idToken *z0.Setting[time.Duration]
-	secretOverlap                                        *z0.Setting[time.Duration] // how long a client's old secret still opens after a regenerate
 	rate                                                 *z0.Setting[int]
 	revokeClients                                        *z0.Setting[bool]
 }
+
+// secretOverlap is how long a client's old secret still opens after a regenerate. One package-level setting, as the Fields of
+// [OAuthClientSecret] and the module's settings both name it: an app that declares OAuthClientSecret{} itself reads the stored value too.
+var secretOverlap = dur("identity.client.secret_overlap", "How long the old secret of a client still opens /token after a person regenerates it, so a deploy can roll the new one out. 0: the old one stops at once.", time.Hour, 0, 30*day)
 
 func newProviderSettings() providerSettings {
 	return providerSettings{
@@ -46,14 +49,13 @@ func newProviderSettings() providerSettings {
 		browserIdle:     dur("identity.browser.idle_ttl", "How long a browser session lives unused.", 2*time.Hour, time.Minute, 30*day),
 		browserAbsolute: dur("identity.browser.absolute_ttl", "How long a browser session lives at most, counted from the login.", 8*time.Hour, time.Minute, 90*day),
 		idToken:         dur("identity.provider.id_token_ttl", "How long an ID token is valid (its exp is its iat plus this).", 10*time.Minute, time.Minute, time.Hour),
-		secretOverlap:   dur("identity.client.secret_overlap", "How long the old secret of a client still opens /token after a person regenerates it, so a deploy can roll the new one out. 0: the old one stops at once.", time.Hour, 0, 30*day),
 		rate: num("identity.provider.authorize_rate", "How many authorization requests (each stores a row of at most 4 KiB until it expires) one address may start within identity.throttle.window.",
 			120, 1, 100000),
 	}
 }
 
 func (p providerSettings) all() []z0.AnySetting {
-	return []z0.AnySetting{p.code, p.request, p.browserIdle, p.browserAbsolute, p.idToken, p.secretOverlap, p.rate, p.revokeClients}
+	return []z0.AnySetting{p.code, p.request, p.browserIdle, p.browserAbsolute, p.idToken, secretOverlap, p.rate, p.revokeClients}
 }
 
 // router is what providerRoutes needs of a mux (a test hands it a recorder, to see every pattern that is mounted).

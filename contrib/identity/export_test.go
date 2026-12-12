@@ -92,7 +92,7 @@ var ErrInvalidPassword = errors.New("identity: " + passwordRule)
 
 func asModule(ctx context.Context, pool *pgxpool.Pool, fn func(tx z0.Tx) error) error {
 	h, opt := z0.WithPlugin(z0.Plugin{Name: moduleName})
-	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{overlap: newProviderSettings().secretOverlap}, OAuthGrant{}}, z0.WithPool(pool), opt)
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{}, OAuthGrant{}}, z0.WithPool(pool), opt)
 	if err != nil {
 		return err
 	}
