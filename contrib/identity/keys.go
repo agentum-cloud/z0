@@ -158,7 +158,38 @@ const (
 // bearerRoutes serves the routes that need a token (POST {Prefix}/keys, /password and /email, GET /sessions, DELETE /sessions/{id}, the routes of /mfa) behind
 // WithAuth: they cannot be public.
 func (m *Module) bearerRoutes(next http.Handler) http.Handler {
-	routes := map[string]http.HandlerFunc{m.cfg.Prefix + "/keys": func(w http.ResponseWriter, r *http.Request) { m.mint(w, r, next) }, m.cfg.Prefix + "/password": m.changePassword, m.cfg.Prefix + "/email": m.changeEmail}
+	p := m.cfg.Prefix
+	mux := http.NewServeMux() // no "/" pattern: a path it does not know is next's, never the mux's redirect or 404
+	taken := map[string][]string{}
+	for _, rt := range []struct {
+		pattern string
+		h       http.HandlerFunc
+	}{
+		{"POST " + p + "/keys", func(w http.ResponseWriter, r *http.Request) { m.mint(w, r, next) }},
+		{"POST " + p + "/password", m.changePassword},
+		{"POST " + p + "/email", m.changeEmail},
+		{"GET " + p + "/sessions", m.listSessions},
+		{"DELETE " + p + "/sessions", m.endOtherSessions},
+		{"DELETE " + p + "/sessions/{id}", m.deleteSession},
+		{"GET " + p + "/mfa", m.mfaState},
+		{"DELETE " + p + "/mfa", m.mfaRemove},
+		{"POST " + p + "/mfa/totp", m.mfaEnroll},
+		{"POST " + p + "/mfa/totp/confirm", m.mfaConfirm},
+		{"POST " + p + "/mfa/recovery", m.mfaRegenerate},
+	} {
+		mux.HandleFunc(rt.pattern, rt.h)
+		method, path, _ := strings.Cut(rt.pattern, " ")
+		taken[path] = append(taken[path], method)
+	}
+	for path, methods := range taken { // any other method of a path: 405 with the methods it takes, in the order declared
+		allow := strings.Join(methods, ", ")
+		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Allow", allow)
+			problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes "+strings.Join(methods, " or "), 0)
+		})
+	}
+	// the method pattern only: any other method of an activate path is core's
+	mux.HandleFunc("POST /api_keys/{id}/"+moveActivate, func(w http.ResponseWriter, r *http.Request) { m.activate(w, r, next) })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if m.provider() && r.URL.Path == userinfoPath { // GET and POST, behind WithAuth: z0 reads the Authorization header on this route only
 			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
@@ -168,20 +199,11 @@ func (m *Module) bearerRoutes(next http.Handler) http.Handler {
 			m.userinfo(w, r)
 			return
 		}
-		h, ok := routes[r.URL.Path]
-		switch {
-		case !ok && activateRoute(r):
-			m.activate(w, r, next)
-		case !ok:
-			if !m.sessionRoute(w, r) && !m.mfaRoute(w, r) {
-				next.ServeHTTP(w, r)
-			}
-		case r.Method != http.MethodPost:
-			w.Header().Set("Allow", "POST")
-			problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes POST", 0)
-		default:
-			h(w, r)
+		if _, pat := mux.Handler(r); pat != "" { // Handler sets no path values: ServeHTTP matches again
+			mux.ServeHTTP(w, r)
+			return
 		}
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -343,13 +365,6 @@ func answered(w http.ResponseWriter, r *http.Request, ref *refusal, err error, w
 		return false
 	}
 	return true
-}
-
-// activateRoute says r is POST /api_keys/{id}/activate, the action of core that gives a pending key its value.
-func activateRoute(r *http.Request) bool {
-	id, ok := strings.CutPrefix(r.URL.Path, "/api_keys/")
-	id, isMove := strings.CutSuffix(id, "/"+moveActivate)
-	return r.Method == http.MethodPost && ok && isMove && id != "" && !strings.Contains(id, "/")
 }
 
 // activate is the gate of the mint for the route of the activate, read before the engine sees the request and kept in code whatever the

@@ -7,7 +7,6 @@ import (
 	"context"
 	"net/http"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -84,35 +83,6 @@ func sessionsOf(ctx context.Context, tx pgx.Tx, actor, current string, idle time
 	return out, rows.Err()
 }
 
-// sessionRoute serves GET {Prefix}/sessions and DELETE {Prefix}/sessions/{id}; it reports whether path is one of them.
-func (m *Module) sessionRoute(w http.ResponseWriter, r *http.Request) bool {
-	rest, ok := strings.CutPrefix(r.URL.Path, m.cfg.Prefix+"/sessions")
-	switch {
-	case !ok:
-		return false
-	case rest == "":
-		switch r.Method {
-		case http.MethodGet:
-			m.listSessions(w, r)
-		case http.MethodDelete:
-			m.endOtherSessions(w, r)
-		default:
-			w.Header().Set("Allow", "GET, DELETE")
-			problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes GET or DELETE", 0)
-		}
-	case rest[0] == '/' && !strings.Contains(rest[1:], "/"):
-		if r.Method != http.MethodDelete {
-			w.Header().Set("Allow", "DELETE")
-			problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes DELETE", 0)
-			return true
-		}
-		m.deleteSession(w, r, rest[1:])
-	default:
-		return false
-	}
-	return true
-}
-
 // personCaller reads the caller of the sessions and second-factor routes: the access token of a person's login. A key, a token issued to
 // an application and an agent are 403 (as in mint), the message naming what only a person has. The token itself is checked in the
 // transaction of the route with tokenOf, so one revoked or expired in the database is a 401 there.
@@ -160,11 +130,12 @@ func (m *Module) listSessions(w http.ResponseWriter, r *http.Request) {
 
 // deleteSession is DELETE {Prefix}/sessions/{id}: it ends the caller's own live session with endSession, in the one Do of callerTx. The step-up (a login
 // within reauthWindow) depends on the id, so endSession asks for it, not callerTx.
-func (m *Module) deleteSession(w http.ResponseWriter, r *http.Request, id string) {
+func (m *Module) deleteSession(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := personCaller(w, r, "sessions")
 	if !ok {
 		return
 	}
+	id := r.PathValue("id")
 	if !m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, "the session could not be ended", z0.As(p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
 		return m.endSession(dtx, p, id, t.family, t.fresh)
 	}) {

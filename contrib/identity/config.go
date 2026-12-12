@@ -72,8 +72,8 @@ type Message struct {
 
 func (c Config) check() error {
 	var errs []error
-	if c.Prefix == "" || c.Prefix[0] != '/' || strings.HasSuffix(c.Prefix, "/") || path.Clean(c.Prefix) != c.Prefix || strings.ContainsAny(c.Prefix, "?#%") {
-		errs = append(errs, errors.New("identity: Config.Prefix must start with / , not end with one, be clean and hold no ? # or %, such as /auth"))
+	if c.Prefix == "" || c.Prefix[0] != '/' || strings.HasSuffix(c.Prefix, "/") || path.Clean(c.Prefix) != c.Prefix || strings.ContainsAny(c.Prefix, "?#%{}") {
+		errs = append(errs, errors.New("identity: Config.Prefix must start with / , not end with one, be clean and hold no ? # % { or }, such as /auth"))
 	}
 	if c.Resource == "" || strings.HasSuffix(c.Resource, "/") || !strings.HasPrefix(c.Resource, "http") {
 		errs = append(errs, errors.New("identity: Config.Resource is required: an http(s) address with no trailing slash"))
