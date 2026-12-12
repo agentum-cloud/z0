@@ -231,7 +231,7 @@ func (h *Handle) prepCreate(r model.Resource, rec *map[string]any) (string, erro
 	if *rec, err = asBody(*rec); err != nil {
 		return "", err
 	}
-	if err := PrepareCreate(r, *rec, h.q == nil); err != nil { // a Do's write is the module's own; a Hook's is refused an actor's id
+	if err := PrepareCreate(r, *rec, h.q == nil && model.InternalFrom(h.ctx) != ""); err != nil { // only a handler's Do (z0.AsHandler's mark) may name an actor's id: an app's Do as a person and a Hook's write are refused
 		return "", err
 	}
 	if id, _ := (*rec)["id"].(string); id != "" {

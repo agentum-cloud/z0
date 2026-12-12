@@ -6,13 +6,16 @@ package z0
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -28,6 +31,8 @@ func (a actorHeaderTransport) RoundTrip(r *http.Request) (*http.Response, error)
 // A Claimer's Hook writes a flow with a chosen id through the Writer.
 type Claimer struct{ Schema }
 
+func init() { rowsOf[reflect.TypeOf(Claimer{})] = "[" + allowRow + "]" }
+
 func (Claimer) Fields() []Field { return []Field{String("name").MaxLen(20)} }
 func (Claimer) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
@@ -36,12 +41,65 @@ func (Claimer) Hook() Hook {
 	}
 }
 
+// An app's z0.Do as a person (no handler mark) names no id for a flow, whichever of Create and CreateIfAbsent it calls: the same fault
+// invalid_id the API gives. The rows of the flows allow the create, so only the guard refuses it.
+func TestAnAppsDoTakesNoChosenActorID(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		a, _ := mk(t, []Interface{Chargeback{}}, owned, asTestActor, withOpenFlowRules())
+		ctx := a.Context(t.Context())
+		userID := model.NewID()
+		as := As(Principal{Actor: userID, Kind: KindPerson})
+		for name, f := range map[string]func(Tx) error{
+			"Create": func(tx Tx) error {
+				_, err := tx.Create("flow", map[string]any{"id": userID, "name": "wears-a-user"})
+				return err
+			},
+			"CreateIfAbsent": func(tx Tx) error {
+				_, _, err := tx.CreateIfAbsent("flow", map[string]any{"id": userID, "name": "wears-a-user"})
+				return err
+			},
+		} {
+			err := Do(ctx, as, f)
+			inv, ok := errors.AsType[*engine.Invalid](err)
+			if !errors.Is(err, ErrInvalid) || !ok || len(inv.Errs) != 1 || inv.Errs[0].Field != "/id" || inv.Errs[0].Code != model.CodeInvalidID {
+				t.Errorf("%s: %v, want ErrInvalid with the fault /id invalid_id", name, err)
+			}
+		}
+		var n int
+		if err := Do(ctx, as, func(tx Tx) error {
+			recs, err := tx.List("flow", 10)
+			n = len(recs)
+			return err
+		}); err != nil || n != 0 {
+			t.Errorf("a refused create left %d flows (%v)", n, err)
+		}
+	})
+}
+
+// A flow step cannot create a flow at all: the engine's own resources are not callable by a flow, so a definition whose step creates one is
+// refused at its creation (module_resource), and no step ever reaches the id guard with a flow. The test pins that road, which the Lean list
+// names ("a flow step that creates a flow with a chosen id is refused"), and that nothing is stored.
+func TestAFlowStepCannotCreateAFlow(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid := w.make("/flows", `{"name":"host"}`)
+		step := `{"stepId":"mk","operationId":"create_flow","requestBody":{"id":"` + model.NewID() + `","name":"wears-a-user"}}`
+		code, m := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","definition":`+defOf(step)+`}`)
+		if b, _ := json.Marshal(m); code != 422 || !strings.Contains(string(b), "module_resource") {
+			t.Errorf("a definition whose step creates a flow: %d %s, want 422 module_resource", code, b)
+		}
+		if _, page := w.call("GET", "/flows", ""); len(page["items"].([]any)) != 1 {
+			t.Errorf("flows after the refusal: %v, want the host alone", page["items"])
+		}
+	})
+}
+
 // A resource whose record id becomes an actor (a flow's run acts as its id) is given its id by z0 alone: a create that names one is 400
 // invalid_id on every road (REST, /batch, MCP), so a flow cannot be made with the id of a user and act as that user. A resource that
 // is no actor's keeps the id a client chose.
 func TestActorResourceTakesNoChosenID(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		_, ts := mk(t, []Interface{Chargeback{}, Claimer{}}, owned, asTestActor)
+		_, ts := mk(t, []Interface{Chargeback{}, Claimer{}}, owned, asTestActor, withOpenFlowRules()) // the table of the flows allows every create: only the guard refuses
 		owner := tableOwner + ":person"
 		userID := model.NewID() // the id of some user: what the hole would let a flow wear
 		refused := func(what string, code int, body string) {

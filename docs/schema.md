@@ -374,7 +374,7 @@ refuses one that is the target of an edge or declares an edge, a `File`, `Writer
 A method `Actor() bool` (Experimental) that returns true declares a resource whose record id becomes an actor: a `Principal.Actor` or
 `Via` (core's `flow`, identity's `user` and `api_key`). z0 draws every id of it, and a create that names an `id` from outside answers 400
 `invalid_id`, on every road (REST, `/batch`, `/mcp`, a flow step, a Hook's Writer): a record of another resource could otherwise be given the id
-of a user and act as it. Only a [z0.Do] write of a module may name the id (identity draws a user's own). A new resource of this kind carries it.
+of a user and act as it. Only a handler's [z0.Do] write (one under [AsHandler] or [AsHandlerFor]) may name the id (identity draws a user's own); an app's Do as a person may not. A new resource of this kind carries it.
 
 A method `Immutable() bool` (Experimental) that returns true declares a resource whose records never change once created: a record
 may be deleted, never updated, patched or restored. The catalogue has no update, patch or restore row for it, so there is no such
