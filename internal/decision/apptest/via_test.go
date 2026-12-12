@@ -18,7 +18,7 @@ func viaVerify(ctx context.Context, tok string) (z0.Principal, error) {
 	if !ok {
 		return itemVerify(ctx, tok) // ann reads the seed back
 	}
-	return z0.Principal{Actor: "sam", Via: via, Kind: z0.KindPerson, Scopes: []string{"items:read", "items:create"}, Audience: []string{itemAud}}, nil
+	return z0.Principal{Actor: "sam", Via: via, Kind: z0.KindPerson, Scopes: []string{"items:read", "items:list", "items:create"}, Audience: []string{itemAud}}, nil
 }
 
 // viaTrial is the table of Z0laws.Cond3 via_trial: every get and list allowed, denied where the owner is an agent the request came

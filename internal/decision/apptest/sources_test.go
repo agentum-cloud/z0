@@ -203,8 +203,10 @@ func sPool(rng *rand.Rand, scopes []string, n int) []sPrinCase {
 			sc = []string{}
 		case 2:
 			sc = slices.Clone(scopes[:rng.IntN(len(scopes)+1)])
-			if len(sc) > 0 && !slices.Contains(sc, "items:read") { // a token with a name of the catalogue is checked: the read needs this one
-				sc = append(sc, "items:read")
+			for _, n := range []string{"items:read", "items:list"} { // a token with a name of the catalogue is checked: the get and the list need theirs
+				if len(sc) > 0 && !slices.Contains(sc, n) {
+					sc = append(sc, n)
+				}
 			}
 		}
 		out = append(out, sPrinCase{id: "u" + strconv.Itoa(i), kind: kind, via: via, tk: tk, scopes: sc})

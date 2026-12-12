@@ -34,11 +34,11 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 		idem     bool
 		errorHas string
 	}{
-		"list_purchases":   {effect: EffectRead, scope: "purchases:read", errorHas: "invalid_query"},
+		"list_purchases":   {effect: EffectRead, scope: "purchases:list", errorHas: "invalid_query"},
 		"get_purchase":     {effect: EffectRead, scope: "purchases:read", errorHas: "not_found"},
 		"create_purchase":  {effect: EffectWrite, scope: "purchases:create", idem: true, errorHas: "invalid_record"},
 		"update_purchase":  {effect: EffectWrite, scope: "purchases:update", ifMatch: true, idem: true, errorHas: "precondition_failed"},
-		"patch_purchase":   {effect: EffectWrite, scope: "purchases:update", ifMatch: true, idem: true, errorHas: "contention"},
+		"patch_purchase":   {effect: EffectWrite, scope: "purchases:patch", ifMatch: true, idem: true, errorHas: "contention"},
 		"delete_purchase":  {effect: EffectWrite, scope: "purchases:delete", ifMatch: true, idem: true, errorHas: "not_found"},
 		"restore_purchase": {effect: EffectWrite, scope: "purchases:restore", ifMatch: true, idem: true, errorHas: "precondition_required"},
 		"pay_purchase":     {effect: EffectWrite, scope: "purchases:pay", from: []string{"new"}, to: "paid", ifMatch: true, idem: true, errorHas: "invalid_header"},
@@ -141,24 +141,24 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 	}
 	want := map[string]row{
 		"batch":       {"", ResultBatch, ""},
-		"list_claims": {OpList, ResultPage, "claims:read"}, "get_claim": {OpGet, ResultRecord, "claims:read"},
+		"list_claims": {OpList, ResultPage, "claims:list"}, "get_claim": {OpGet, ResultRecord, "claims:read"},
 		"create_claim": {OpCreate, ResultRecord, "claims:create"}, "update_claim": {OpUpdate, ResultRecord, "claims:update"},
-		"patch_claim": {OpPatch, ResultRecord, "claims:update"}, "delete_claim": {OpDelete, ResultNone, "claims:delete"},
+		"patch_claim": {OpPatch, ResultRecord, "claims:patch"}, "delete_claim": {OpDelete, ResultNone, "claims:delete"},
 		"restore_claim":          {OpRestore, ResultRecord, "claims:restore"},
-		"upload_claim_receipt":   {"", ResultNone, "claims:create"},
-		"download_claim_receipt": {OpGet, ResultFile, "claims:read"}, "open_claim_receipt": {OpGet, ResultFile, "claims:read"},
-		"list_purchases": {OpList, ResultPage, "purchases:read"}, "get_purchase": {OpGet, ResultRecord, "purchases:read"},
+		"upload_claim_receipt":   {"", ResultNone, "claims:upload_receipt"},
+		"download_claim_receipt": {OpGet, ResultFile, "claims:download_receipt"}, "open_claim_receipt": {OpGet, ResultFile, "claims:open_receipt"},
+		"list_purchases": {OpList, ResultPage, "purchases:list"}, "get_purchase": {OpGet, ResultRecord, "purchases:read"},
 		"create_purchase": {OpCreate, ResultRecord, "purchases:create"}, "update_purchase": {OpUpdate, ResultRecord, "purchases:update"},
-		"patch_purchase": {OpPatch, ResultRecord, "purchases:update"}, "delete_purchase": {OpDelete, ResultNone, "purchases:delete"},
+		"patch_purchase": {OpPatch, ResultRecord, "purchases:patch"}, "delete_purchase": {OpDelete, ResultNone, "purchases:delete"},
 		"restore_purchase": {OpRestore, ResultRecord, "purchases:restore"},
 		"pay_purchase":     {OpPatch, ResultRecord, "purchases:pay"}, "ship_purchase": {OpPatch, ResultRecord, "purchases:ship"},
 		"cancel_purchase": {OpPatch, ResultRecord, "purchases:cancel"}, "reopen_purchase": {OpPatch, ResultRecord, "purchases:reopen"},
 		// core's two decision resources, in every app
-		"list_decisions": {OpList, ResultPage, "decisions:read"}, "get_decision": {OpGet, ResultRecord, "decisions:read"},
+		"list_decisions": {OpList, ResultPage, "decisions:list"}, "get_decision": {OpGet, ResultRecord, "decisions:read"},
 		"create_decision": {OpCreate, ResultRecord, "decisions:create"}, "update_decision": {OpUpdate, ResultRecord, "decisions:update"},
-		"patch_decision": {OpPatch, ResultRecord, "decisions:update"}, "delete_decision": {OpDelete, ResultNone, "decisions:delete"},
+		"patch_decision": {OpPatch, ResultRecord, "decisions:patch"}, "delete_decision": {OpDelete, ResultNone, "decisions:delete"},
 		"restore_decision": {OpRestore, ResultRecord, "decisions:restore"}, "evaluate_decision": {OpPatch, ResultRecord, "decisions:evaluate"},
-		"list_decision_versions": {OpList, ResultPage, "decision_versions:read"}, "get_decision_version": {OpGet, ResultRecord, "decision_versions:read"},
+		"list_decision_versions": {OpList, ResultPage, "decision_versions:list"}, "get_decision_version": {OpGet, ResultRecord, "decision_versions:read"},
 		"create_decision_version": {OpCreate, ResultRecord, "decision_versions:create"}, "delete_decision_version": {OpDelete, ResultNone, "decision_versions:delete"},
 		"activate_decision": {OpPatch, ResultRecord, "decisions:activate"}, // RT98: the pointer moves by the parent's action; a version is immutable, so it has no update, patch, restore or move
 	}
@@ -170,10 +170,10 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 		{"flow", "flows", []string{"activate"}}, {"flow_version", "flow_versions", nil},
 		{"flow_run", "flow_runs", []string{"retry", "pause", "resume", "compensate", "terminate"}}, {"flow_step", "flow_steps", nil}, {"flow_wait", "flow_waits", nil},
 	} {
-		want["list_"+r.plural], want["get_"+r.name] = row{OpList, ResultPage, r.plural + ":read"}, row{OpGet, ResultRecord, r.plural + ":read"}
+		want["list_"+r.plural], want["get_"+r.name] = row{OpList, ResultPage, r.plural + ":list"}, row{OpGet, ResultRecord, r.plural + ":read"}
 		want["create_"+r.name], want["delete_"+r.name] = row{OpCreate, ResultRecord, r.plural + ":create"}, row{OpDelete, ResultNone, r.plural + ":delete"}
 		if r.name != "flow_version" { // a version is immutable: no update, no patch, no restore
-			want["update_"+r.name], want["patch_"+r.name] = row{OpUpdate, ResultRecord, r.plural + ":update"}, row{OpPatch, ResultRecord, r.plural + ":update"}
+			want["update_"+r.name], want["patch_"+r.name] = row{OpUpdate, ResultRecord, r.plural + ":update"}, row{OpPatch, ResultRecord, r.plural + ":patch"}
 		}
 		if r.name != "flow_version" {
 			want["restore_"+r.name] = row{OpRestore, ResultRecord, r.plural + ":restore"}
@@ -184,10 +184,10 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 	}
 	// core's two approval resources: an approval is Immutable (no update, patch or restore); a request has the seven rows and its cancel
 	for _, r := range []struct{ name, plural string }{{"approval_request", "approval_requests"}, {"approval", "approvals"}} {
-		want["list_"+r.plural], want["get_"+r.name] = row{OpList, ResultPage, r.plural + ":read"}, row{OpGet, ResultRecord, r.plural + ":read"}
+		want["list_"+r.plural], want["get_"+r.name] = row{OpList, ResultPage, r.plural + ":list"}, row{OpGet, ResultRecord, r.plural + ":read"}
 		want["create_"+r.name], want["delete_"+r.name] = row{OpCreate, ResultRecord, r.plural + ":create"}, row{OpDelete, ResultNone, r.plural + ":delete"}
 		if r.name == "approval_request" {
-			want["update_"+r.name], want["patch_"+r.name] = row{OpUpdate, ResultRecord, r.plural + ":update"}, row{OpPatch, ResultRecord, r.plural + ":update"}
+			want["update_"+r.name], want["patch_"+r.name] = row{OpUpdate, ResultRecord, r.plural + ":update"}, row{OpPatch, ResultRecord, r.plural + ":patch"}
 			want["restore_"+r.name], want["cancel_"+r.name] = row{OpRestore, ResultRecord, r.plural + ":restore"}, row{OpPatch, ResultRecord, r.plural + ":cancel"}
 		}
 	}

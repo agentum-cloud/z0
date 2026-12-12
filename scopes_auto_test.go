@@ -66,7 +66,7 @@ func TestAScopeTheAppNamesInDecisionTablesIsOfTheCatalogue(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}})
 		c, h, b := f.call("n-u|billing:audit", "GET", "/purchases", "")
-		wantScope(t, "billing:audit only", c, h, b, "purchases:read")
+		wantScope(t, "billing:audit only", c, h, b, "purchases:list")
 		if c, _, b := f.call("n-u|billing:other", "GET", "/purchases", ""); c != 200 {
 			t.Errorf("a name no one declared is foreign: %d %s", c, b)
 		}

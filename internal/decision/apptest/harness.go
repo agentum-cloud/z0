@@ -378,7 +378,7 @@ const itemAud = "https://items.test"
 
 // itemVerify: ann, bob and cat are persons, bot an agent, svc a service; every one holds the scopes of items.
 func itemVerify(_ context.Context, tok string) (z0.Principal, error) {
-	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Scopes: []string{"items:read", "items:create", "items:update", "items:delete", "items:submit"}, Audience: []string{itemAud}}
+	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Scopes: []string{"items:read", "items:list", "items:create", "items:update", "items:patch", "items:delete", "items:submit"}, Audience: []string{itemAud}}
 	switch tok {
 	case worldOwner:
 		p.Scopes = append(p.Scopes, ownerScopes...)
@@ -450,7 +450,7 @@ const worldOwner = "ann"
 
 // ownerScopes are the scopes the owner of a world's tables holds to put one in force: read the decision, create a version, activate it (the
 // action of the decision, which moves its pointer).
-var ownerScopes = []string{"decisions:read", "decisions:update", "decisions:activate", "decision_versions:read", "decision_versions:create"}
+var ownerScopes = []string{"decisions:read", "decisions:list", "decisions:update", "decisions:patch", "decisions:activate", "decision_versions:read", "decision_versions:list", "decision_versions:create"}
 
 // seedAllow is the option that has every request of the resources res allowed when a world starts, and a decision for each, which Put finds.
 func seedAllow(res ...string) z0.Option {

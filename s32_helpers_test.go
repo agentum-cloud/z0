@@ -17,7 +17,7 @@ import (
 const actorRows = portalRows
 
 // memoScopes are the scopes of a token that reads and writes a Memo.
-var memoScopes = []string{"memos:read", "memos:create"}
+var memoScopes = []string{"memos:read", "memos:list", "memos:create"}
 
 // memoRows: read to see (memos:read), write to change (memos:create), and nobody without an actor.
 const memoRows = `[{"key":"no-read","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.scopes","lacks":"memos:read"}]},"then":{"effect":"deny"}},` +

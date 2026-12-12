@@ -331,7 +331,7 @@ func TestAHandlerAPIRunsAsItsAuthorityWithNoNarrowing(t *testing.T) {
 // The Scopes and CheckScopes of WithPrincipal reach the handler's api: a read-only principal reads and cannot write, one with the create
 // scope creates, and none of them gets more than it holds.
 func TestAHandlerAPIChecksTheScopesOfWithPrincipal(t *testing.T) {
-	read := &Principal{Actor: "pat", Scopes: []string{"deals:read"}, CheckScopes: true}
+	read := &Principal{Actor: "pat", Scopes: []string{"deals:list", "deals:read"}, CheckScopes: true}
 	write := &Principal{Actor: "pat", Scopes: []string{"deals:create"}, CheckScopes: true}
 	none := &Principal{Actor: "pat", CheckScopes: true}
 	unchecked := &Principal{Actor: "pat"}

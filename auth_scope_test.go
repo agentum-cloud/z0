@@ -39,9 +39,9 @@ func (Ledger) Hook() Hook {
 func scopeVerifier(_ context.Context, tok string) (Principal, error) {
 	switch tok {
 	case "reader":
-		return Principal{Actor: "rob", Scopes: []string{"ledgers:read"}, Audience: bothAud}, nil
+		return Principal{Actor: "rob", Scopes: []string{"ledgers:list", "ledgers:read"}, Audience: bothAud}, nil
 	case "writer":
-		return Principal{Actor: "wes", Scopes: []string{"ledgers:read", "ledgers:create", "ledgers:write"}, Audience: bothAud}, nil // ledgers:read is a name of the catalogue: the token is checked, so it holds the create too
+		return Principal{Actor: "wes", Scopes: []string{"ledgers:list", "ledgers:read", "ledgers:create", "ledgers:write"}, Audience: bothAud}, nil // ledgers:list and :read are names of the catalogue: the token is checked, so it holds the create too
 	}
 	return Principal{}, ErrInvalidToken
 }
@@ -189,11 +189,11 @@ func TestOnlyASingleScopeRefusalWithAChallengeIsLifted(t *testing.T) {
 	run := func(id int, note string) string {
 		return fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"run","arguments":{"href":"/asked_twices","control":"create","input":{"note":%q}}}}`, id, note)
 	}
-	if c, ch, b := call("u|asked_twices:read", run(1, "n")); c != 403 || !strings.Contains(ch, `scope="asked_twices:create"`) || !strings.Contains(b, "-32010") {
+	if c, ch, b := call("u|asked_twices:list asked_twices:read", run(1, "n")); c != 403 || !strings.Contains(ch, `scope="asked_twices:create"`) || !strings.Contains(b, "-32010") {
 		t.Errorf("one refused call: %d %q %s", c, ch, b)
 	}
 	// 33 scopes: no challenge, so a plain 403 in a tool result
-	if c, ch, b := call("u|asked_twices:read", run(1, "many")); c != 200 || ch != "" || !strings.Contains(b, "forbidden") || strings.Contains(b, "-32010") {
+	if c, ch, b := call("u|asked_twices:list asked_twices:read", run(1, "many")); c != 200 || ch != "" || !strings.Contains(b, "forbidden") || strings.Contains(b, "-32010") {
 		t.Errorf("a plain 403: %d %q %s", c, ch, b)
 	}
 	c, ch, b := call("u|asked_twices:create", "["+run(1, "n")+","+run(2, "ask-x")+"]")

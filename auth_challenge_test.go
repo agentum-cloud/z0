@@ -81,12 +81,12 @@ func TestOneChallengeNamesEveryScope(t *testing.T) {
 			}
 		}
 		c, ch, b := patch("u|asked_twices:read", `{"status":"closed","note":"n"}`)
-		want("a move and an edit with neither scope", "asked_twices:close asked_twices:update", c, ch, b)
+		want("a move and an edit with neither scope", "asked_twices:close asked_twices:patch", c, ch, b)
 		// the hook runs before the check of the token (S32: no rule is asked in Go any more): its refusal names its own scopes, and the
 		// built-in ones are asked once it passes, so the step-up of a hook that asks takes two rounds
-		c, ch, b = patch("u|asked_twices:read asked_twices:update", `{"status":"closed","note":"ask-r"}`)
+		c, ch, b = patch("u|asked_twices:read asked_twices:patch", `{"status":"closed","note":"ask-r"}`)
 		want("the hook's scope comes first", "r", c, ch, b)
-		c, ch, b = patch("u|asked_twices:read asked_twices:update r", `{"status":"closed","note":"ask-r"}`)
+		c, ch, b = patch("u|asked_twices:read asked_twices:patch r", `{"status":"closed","note":"ask-r"}`)
 		want("then the built-in one", "asked_twices:close", c, ch, b)
 		c, h, b := f.call("u|asked_twices:read", "POST", "/asked_twices", `{"note":"ask-x"}`)
 		want("a hook's scope", "x:y", c, h.Get("WWW-Authenticate"), b)
@@ -100,7 +100,7 @@ func TestOneChallengeNamesEveryScope(t *testing.T) {
 		}
 		c, ch, b = patch("u|asked_twices:read", `{"status":"closed","note":"deny"}`)
 		plain("one ask denies", c, ch, b)
-		if c, _, b := patch("u|asked_twices:close asked_twices:update r", `{"status":"closed","note":"ask-r"}`); c != 200 {
+		if c, _, b := patch("u|asked_twices:close asked_twices:patch r", `{"status":"closed","note":"ask-r"}`); c != 200 {
 			t.Errorf("with every scope of the challenge: %d %s", c, b)
 		}
 	})

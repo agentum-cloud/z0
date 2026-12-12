@@ -52,7 +52,7 @@ func verifier(calls *atomic.Int32) Verifier {
 		case "both":
 			return Principal{Actor: "ann", Scopes: memoScopes, Audience: bothAud}, nil
 		case "readonly":
-			return Principal{Actor: "rob", Scopes: []string{"memos:read"}, Audience: bothAud}, nil
+			return Principal{Actor: "rob", Scopes: []string{"memos:read", "memos:list"}, Audience: bothAud}, nil
 		case "slash":
 			return Principal{Actor: "ann", Audience: []string{authRes + "/", authRes + "/mcp/"}}, nil
 		case "prefix":

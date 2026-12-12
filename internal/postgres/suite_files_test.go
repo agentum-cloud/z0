@@ -172,13 +172,14 @@ func RunFiles(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Sto
 		refused(t, "html as jpeg", up(ann, nil, "image/jpeg", html), 415, "unsupported_media")
 		refused(t, "visitor", up(model.Actor{Anonymous: true}, nil, "image/jpeg", jpeg), 401, "unauthorized")
 		refused(t, "no actor", up(model.Actor{}, nil, "image/jpeg", jpeg), 403, "forbidden")
-		refused(t, "token without create or update", up(ann, []string{"photos:read"}, "image/jpeg", jpeg), 403, "insufficient_scope")
+		refused(t, "token without the upload scope", up(ann, []string{"photos:read"}, "image/jpeg", jpeg), 403, "insufficient_scope")
 		refused(t, "rule denies", up(model.Actor{ID: "denied"}, nil, "image/jpeg", jpeg), 403, "forbidden")
 		refused(t, "rule errs", up(model.Actor{ID: "errs"}, nil, "image/jpeg", jpeg), 403, "forbidden")
-		// the scope and the rule must agree on one operation: a token with only :create does not upload where the rule allows only an update
-		refused(t, "create scope, rule allows only update", up(model.Actor{ID: "updates"}, []string{"photos:create"}, "image/jpeg", jpeg), 403, "forbidden")
-		refused(t, "update scope, rule allows only create", up(model.Actor{ID: "creates"}, []string{"photos:update"}, "image/jpeg", jpeg), 403, "forbidden")
-		refused(t, "scope held, rule denies", up(model.Actor{ID: "denied"}, []string{"photos:create", "photos:update"}, "image/jpeg", jpeg), 403, "forbidden")
+		// the upload has its own scope: the names of create and update, held alone or together, do not open it
+		refused(t, "create scope alone", up(ann, []string{"photos:create"}, "image/jpeg", jpeg), 403, "insufficient_scope")
+		refused(t, "update scope alone", up(ann, []string{"photos:update"}, "image/jpeg", jpeg), 403, "insufficient_scope")
+		refused(t, "create and update scopes", up(ann, []string{"photos:create", "photos:update"}, "image/jpeg", jpeg), 403, "insufficient_scope")
+		refused(t, "scope held, rule denies", up(model.Actor{ID: "denied"}, []string{"photos:upload_image"}, "image/jpeg", jpeg), 403, "forbidden")
 		if rowsMade() != before || spy.puts.Load() != puts {
 			t.Errorf("a refused upload wrote %d rows and %d bodies", rowsMade()-before, spy.puts.Load()-puts)
 		}
@@ -186,11 +187,9 @@ func RunFiles(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Sto
 	t.Run("Allowed", func(t *testing.T) {
 		for what, r := range map[string]reply{
 			"narrowed rule":             up(model.Actor{ID: "narrow"}, nil, "image/jpeg", jpeg),
-			"update scope":              up(ann, []string{"photos:update"}, "image/jpeg", jpeg),
-			"create scope":              up(ann, []string{"photos:create"}, "image/jpeg", jpeg),
-			"update scope, update rule": up(model.Actor{ID: "updates"}, []string{"photos:update"}, "image/jpeg", jpeg),
-			"both scopes, create rule":  up(model.Actor{ID: "creates"}, []string{"photos:create", "photos:update"}, "image/jpeg", jpeg),
-			"both scopes, update rule":  up(model.Actor{ID: "updates"}, []string{"photos:create", "photos:update"}, "image/jpeg", jpeg),
+			"upload scope alone":        up(ann, []string{"photos:upload_image"}, "image/jpeg", jpeg),
+			"upload scope, update rule": up(model.Actor{ID: "updates"}, []string{"photos:upload_image"}, "image/jpeg", jpeg),
+			"upload scope, create rule": up(model.Actor{ID: "creates"}, []string{"photos:upload_image"}, "image/jpeg", jpeg),
 			"png":                       up(ann, nil, "image/png", jpeg),
 			"svg-free sniff":            up(ann, nil, "image/jpeg", []byte("plain bytes")),
 		} {

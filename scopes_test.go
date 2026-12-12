@@ -84,23 +84,23 @@ func wantScope(t *testing.T, what string, code int, h http.Header, body, scope s
 func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 	got, err := Scopes([]Interface{Purchase{}, Ledger{}})
 	want := []string{
-		"purchases:read", "purchases:create", "purchases:update", "purchases:delete", "purchases:restore", "purchases:pay", "purchases:ship", "purchases:cancel", "purchases:reopen",
+		"purchases:list", "purchases:create", "purchases:read", "purchases:update", "purchases:patch", "purchases:delete", "purchases:restore", "purchases:pay", "purchases:ship", "purchases:cancel", "purchases:reopen",
 		"billing:audit", // the one Purchase declares by Scopes(): it follows the names of its resource
-		"ledgers:read", "ledgers:create", "ledgers:update", "ledgers:delete", "ledgers:restore",
+		"ledgers:list", "ledgers:create", "ledgers:read", "ledgers:update", "ledgers:patch", "ledgers:delete", "ledgers:restore",
 		// core's two decision resources, in every app
-		"decisions:read", "decisions:create", "decisions:update", "decisions:delete", "decisions:restore", "decisions:activate", "decisions:evaluate",
+		"decisions:list", "decisions:create", "decisions:read", "decisions:update", "decisions:patch", "decisions:delete", "decisions:restore", "decisions:activate", "decisions:evaluate",
 		// a version is Immutable: no :update and no :restore, as its catalogue has no such row
-		"decision_versions:read", "decision_versions:create", "decision_versions:delete",
+		"decision_versions:list", "decision_versions:create", "decision_versions:read", "decision_versions:delete",
 		// core's five flow resources
-		"flows:read", "flows:create", "flows:update", "flows:delete", "flows:restore", "flows:activate",
-		"flow_versions:read", "flow_versions:create", "flow_versions:delete",
-		"flow_runs:read", "flow_runs:create", "flow_runs:update", "flow_runs:delete", "flow_runs:restore",
+		"flows:list", "flows:create", "flows:read", "flows:update", "flows:patch", "flows:delete", "flows:restore", "flows:activate",
+		"flow_versions:list", "flow_versions:create", "flow_versions:read", "flow_versions:delete",
+		"flow_runs:list", "flow_runs:create", "flow_runs:read", "flow_runs:update", "flow_runs:patch", "flow_runs:delete", "flow_runs:restore",
 		"flow_runs:retry", "flow_runs:pause", "flow_runs:resume", "flow_runs:compensate", "flow_runs:terminate",
-		"flow_steps:read", "flow_steps:create", "flow_steps:update", "flow_steps:delete", "flow_steps:restore",
-		"flow_waits:read", "flow_waits:create", "flow_waits:update", "flow_waits:delete", "flow_waits:restore",
+		"flow_steps:list", "flow_steps:create", "flow_steps:read", "flow_steps:update", "flow_steps:patch", "flow_steps:delete", "flow_steps:restore",
+		"flow_waits:list", "flow_waits:create", "flow_waits:read", "flow_waits:update", "flow_waits:patch", "flow_waits:delete", "flow_waits:restore",
 		// core's two approval resources; an approval is Immutable: no :update and no :restore
-		"approval_requests:read", "approval_requests:create", "approval_requests:update", "approval_requests:delete", "approval_requests:restore", "approval_requests:cancel",
-		"approvals:read", "approvals:create", "approvals:delete",
+		"approval_requests:list", "approval_requests:create", "approval_requests:read", "approval_requests:update", "approval_requests:patch", "approval_requests:delete", "approval_requests:restore", "approval_requests:cancel",
+		"approvals:list", "approvals:create", "approvals:read", "approvals:delete",
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("the scopes: %v, %v; want %v", got, err, want)
@@ -182,18 +182,23 @@ func TestScopeExactName(t *testing.T) {
 		f := newScoped(t, mk, []Interface{Purchase{}})
 		_, _, b := f.call("admin|purchases:create purchases:update", "POST", "/purchases", `{}`)
 		one := "/purchases/" + idOf(t, b)
-		for _, path := range []string{"/purchases", one} {
-			if c, _, b := f.call("u|purchases:read", "GET", path, ""); c != 200 {
-				t.Errorf("purchases:read reads %s: %d %s", path, c, b)
+		// the list asks purchases:list and the get purchases:read: neither opens the other
+		reads := []struct{ path, scope string }{{"/purchases", "purchases:list"}, {one, "purchases:read"}}
+		for _, rd := range reads {
+			if c, _, b := f.call("u|"+rd.scope, "GET", rd.path, ""); c != 200 {
+				t.Errorf("%s reads %s: %d %s", rd.scope, rd.path, c, b)
 			}
 		}
 		c, h, b := f.call("u|purchases:pay", "POST", "/purchases", `{}`)
 		wantScope(t, "pay creates", c, h, b, "purchases:create")
-		for _, held := range []string{"", "openid profile", "ledgers:read", "ledgers:pay", "purchases:bogus",
-			"purchases:pay", "purchases:update", "purchases:delete", "purchases:restore", "purchases:create"} {
-			for _, path := range []string{"/purchases", one} {
-				c, h, b = f.call("u|"+held, "GET", path, "")
-				wantScope(t, "held "+held+" reads "+path, c, h, b, "purchases:read")
+		for _, held := range []string{"", "openid profile", "ledgers:read", "ledgers:list", "ledgers:pay", "purchases:bogus",
+			"purchases:pay", "purchases:update", "purchases:patch", "purchases:delete", "purchases:restore", "purchases:create", "purchases:list", "purchases:read"} {
+			for _, rd := range reads {
+				if held == rd.scope {
+					continue
+				}
+				c, h, b = f.call("u|"+held, "GET", rd.path, "")
+				wantScope(t, "held "+held+" reads "+rd.path, c, h, b, rd.scope)
 			}
 		}
 		// a create answers 201 with its record under the exact check; reading it again needs purchases:read
@@ -202,9 +207,9 @@ func TestScopeExactName(t *testing.T) {
 		if c != 201 || !strings.Contains(b, `"status"`) {
 			t.Fatalf("the clerk creates: %d %s", c, b)
 		}
-		for _, path := range []string{"/purchases", mine} {
-			c, h, b = f.call("clerk|purchases:create", "GET", path, "")
-			wantScope(t, "the clerk reads "+path, c, h, b, "purchases:read")
+		for _, rd := range []struct{ path, scope string }{{"/purchases", "purchases:list"}, {mine, "purchases:read"}} {
+			c, h, b = f.call("clerk|purchases:create", "GET", rd.path, "")
+			wantScope(t, "the clerk reads "+rd.path, c, h, b, rd.scope)
 		}
 		if c, _, b := f.call("clerk|purchases:create purchases:read", "GET", mine, ""); c != 200 {
 			t.Errorf("the clerk with the read: %d %s", c, b)
@@ -242,17 +247,20 @@ func TestAWriteNeedsTheScopeOfItsMove(t *testing.T) {
 			return f.call(tok, "PATCH", one, body, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json")
 		}
 		one := fresh()
-		c, h, b := f.call("u|purchases:read purchases:update", "POST", one+"/pay", "", "If-Match", `"1"`)
+		c, h, b := f.call("u|purchases:read purchases:patch", "POST", one+"/pay", "", "If-Match", `"1"`)
 		wantScope(t, "the route without pay", c, h, b, "purchases:pay")
-		c, h, b = patch("u|purchases:read purchases:update", one, `{"status":"paid"}`)
+		c, h, b = patch("u|purchases:read purchases:patch", one, `{"status":"paid"}`)
 		wantScope(t, "the raw patch of the edge without pay", c, h, b, "purchases:pay")
 		c, h, b = patch("u|purchases:read purchases:pay", one, `{"note":"n"}`)
-		wantScope(t, "a plain edit with only pay", c, h, b, "purchases:update")
+		wantScope(t, "a plain edit with only pay", c, h, b, "purchases:patch")
 		c, h, b = patch("u|purchases:read purchases:pay", one, `{"status":"paid","note":"n"}`)
-		wantScope(t, "a move and an edit with only pay", c, h, b, "purchases:update")
-		c, h, b = patch("u|purchases:read purchases:update", one, `{"status":"paid","note":"n"}`)
-		wantScope(t, "a move and an edit with only update", c, h, b, "purchases:pay")
-		if c, _, b := patch("u|purchases:read purchases:pay purchases:update", one, `{"status":"paid","note":"n"}`); c != 200 {
+		wantScope(t, "a move and an edit with only pay", c, h, b, "purchases:patch")
+		c, h, b = patch("u|purchases:read purchases:patch", one, `{"status":"paid","note":"n"}`)
+		wantScope(t, "a move and an edit with only patch", c, h, b, "purchases:pay")
+		// the PUT is the edit of the whole record and has its own name: purchases:update does not open a PATCH
+		c, h, b = patch("u|purchases:read purchases:pay purchases:update", one, `{"note":"n"}`)
+		wantScope(t, "a plain edit with update, not patch", c, h, b, "purchases:patch")
+		if c, _, b := patch("u|purchases:read purchases:pay purchases:patch", one, `{"status":"paid","note":"n"}`); c != 200 {
 			t.Errorf("a move and an edit with both: %d %s", c, b)
 		}
 		two := fresh()
@@ -269,7 +277,7 @@ func TestAWriteNeedsTheScopeOfItsMove(t *testing.T) {
 		if c != 403 || !strings.Contains(h.Get("WWW-Authenticate"), `scope="purchases:delete"`) {
 			t.Errorf("a batch with an item without its scope: %d %s %s", c, h.Get("WWW-Authenticate"), b)
 		}
-		_, _, b = f.call("admin|purchases:read", "GET", "/purchases", "")
+		_, _, b = f.call("admin|purchases:list", "GET", "/purchases", "")
 		var l struct{ Items []any }
 		_ = json.Unmarshal([]byte(b), &l)
 		if len(l.Items) != 1 { // one (two is deleted): the create of the batch was rolled back
@@ -320,7 +328,7 @@ func TestTheScopeCheckHoldsOnMCP(t *testing.T) {
 	f := newAuth(t, scopeToken, []Interface{Purchase{}})
 	ts := httptest.NewServer(f.app)
 	t.Cleanup(ts.Close)
-	cs, err := mcpWithToken(ts, base64.RawURLEncoding.EncodeToString([]byte("u|purchases:read")))
+	cs, err := mcpWithToken(ts, base64.RawURLEncoding.EncodeToString([]byte("u|purchases:list purchases:read")))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ import (
 func TestReplayAsksTheRowsOp(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}})
-		const all = "purchases:read purchases:create purchases:update purchases:delete purchases:pay"
+		const all = "purchases:read purchases:create purchases:patch purchases:delete purchases:pay"
 		fresh := func() string {
 			_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
 			return "/purchases/" + idOf(t, b)
@@ -30,9 +30,9 @@ func TestReplayAsksTheRowsOp(t *testing.T) {
 			shows                    bool // plain JSON shows a record
 		}{
 			{"create", "POST", "/purchases", `{}`, []string{"purchases:create"}, nil, true},
-			{"patch", "PATCH", "{one}", `{"note":"n"}`, []string{"purchases:update"}, patch, true},
+			{"patch", "PATCH", "{one}", `{"note":"n"}`, []string{"purchases:patch"}, patch, true},
 			{"move", "POST", "{one}/pay", ``, []string{"purchases:pay"}, nil, true},
-			{"move and edit", "PATCH", "{one}", `{"status":"paid","note":"n"}`, []string{"purchases:pay", "purchases:update"}, patch, true},
+			{"move and edit", "PATCH", "{one}", `{"status":"paid","note":"n"}`, []string{"purchases:pay", "purchases:patch"}, patch, true},
 			{"delete", "DELETE", "{one}", ``, []string{"purchases:delete"}, nil, false},
 			{"batch", "POST", "/batch", `{"operations":[{"resource":"purchases","op":"create","body":{}}]}`, []string{"purchases:create"}, nil, true},
 		}

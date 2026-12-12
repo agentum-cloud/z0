@@ -302,10 +302,10 @@ func replayUncheckedMoveWithEdit(t *testing.T, mk func(t *testing.T, rs []model.
 	if first.code != 200 {
 		t.Fatalf("the unchecked move with an edit: %d %s", first.code, first.body)
 	}
-	if r := send(asVia(h, "ann", "", []string{"notes:read", "notes:send"})); r.code != 403 || !strings.Contains(r.body, "notes:update") || strings.Contains(r.body, "notes:send") {
-		t.Errorf("the replay without the name of the edit: %d %s, want 403 naming notes:update", r.code, r.body)
+	if r := send(asVia(h, "ann", "", []string{"notes:read", "notes:send"})); r.code != 403 || !strings.Contains(r.body, "notes:patch") || strings.Contains(r.body, "notes:send") {
+		t.Errorf("the replay without the name of the edit: %d %s, want 403 naming notes:patch", r.code, r.body)
 	}
-	if r := send(asVia(h, "ann", "", []string{"notes:read", "notes:send", "notes:update"})); r.code != 200 || !replayed(r) || r.body != first.body {
+	if r := send(asVia(h, "ann", "", []string{"notes:read", "notes:send", "notes:patch"})); r.code != 200 || !replayed(r) || r.body != first.body {
 		t.Errorf("the replay with both names: %d %s", r.code, r.body)
 	}
 }
