@@ -45,18 +45,22 @@ func ownedGrantApp(t *testing.T, m *Module) http.Handler {
 // putVersion puts a new version of the table of res in force through h, as the owner: add it, then activate it.
 func putVersion(t *testing.T, h http.Handler, res, table string) {
 	t.Helper()
+	var etag string // the If-Match of an activation: the ETag the decision had when last read
 	call := func(method, path, body string) map[string]any {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Host = "localhost"
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer the-owner")
 		if strings.HasSuffix(path, "/activate") {
-			req.Header.Set("If-Match", `"1"`)
+			req.Header.Set("If-Match", etag)
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		if w.Code != 200 && w.Code != 201 {
 			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body)
+		}
+		if method == "GET" {
+			etag = w.Header().Get("ETag")
 		}
 		var out map[string]any
 		_ = json.Unmarshal(w.Body.Bytes(), &out)
@@ -68,7 +72,8 @@ func putVersion(t *testing.T, h http.Handler, res, table string) {
 	}
 	d, _ := ds[0].(map[string]any)["id"].(string)
 	v, _ := call("POST", "/decision_versions", `{"decision_id":"`+d+`","table":`+table+`}`)["id"].(string)
-	call("POST", "/decision_versions/"+v+"/activate", "")
+	call("GET", "/decisions/"+d, "")
+	call("POST", "/decisions/"+d+"/activate", `{"active_version_id":"`+v+`"}`)
 }
 
 // The consent question is the row of the write, read in the transaction that writes: a run that failed with 40001 is run again, and a version put

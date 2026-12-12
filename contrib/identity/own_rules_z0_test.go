@@ -173,6 +173,7 @@ func setTable(t *testing.T, url, res, table string) {
 // putTable is setTable whose activation answers want: 422 is a version that drops a Need of a handler, refused with the table in force unchanged.
 func putTable(t *testing.T, url, res, table string, want int) {
 	t.Helper()
+	var etag string // the If-Match of an activation: the ETag the decision had when last read
 	call := func(method, path, body string, want int) map[string]any {
 		t.Helper()
 		req, _ := http.NewRequest(method, url+path, strings.NewReader(body))
@@ -180,7 +181,7 @@ func putTable(t *testing.T, url, res, table string, want int) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+ownerToken)
 		if strings.HasSuffix(path, "/activate") {
-			req.Header.Set("If-Match", `"1"`) // the new version, as created
+			req.Header.Set("If-Match", etag)
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -190,6 +191,9 @@ func putTable(t *testing.T, url, res, table string, want int) {
 		b, _ := io.ReadAll(resp.Body)
 		if resp.StatusCode != want {
 			t.Fatalf("%s %s: %d %s", method, path, resp.StatusCode, b)
+		}
+		if method == "GET" {
+			etag = resp.Header.Get("ETag")
 		}
 		var out map[string]any
 		_ = json.Unmarshal(b, &out)
@@ -201,7 +205,8 @@ func putTable(t *testing.T, url, res, table string, want int) {
 	}
 	d, _ := ds[0].(map[string]any)["id"].(string)
 	v, _ := call("POST", "/decision_versions", `{"decision_id":"`+d+`","table":`+table+`}`, 201)["id"].(string)
-	call("POST", "/decision_versions/"+v+"/activate", "", want)
+	call("GET", "/decisions/"+d, "", 200)
+	call("POST", "/decisions/"+d+"/activate", `{"active_version_id":"`+v+`"}`, want)
 }
 
 // flag and value are switches of a test's rows: a Store puts the rows they choose in force (sync, once the app runs; before, the seed reads them).

@@ -142,8 +142,16 @@ func manage(t *testing.T, r *tokRig, token, res, table string) (int, string) {
 		return c, ""
 	}
 	v := s(out, "id")
-	c, _, _ = r.do(t, "POST", "/decision_versions/"+v+"/activate", token, "", "If-Match", `"1"`)
+	c, _ = activateVersion(t, r, token, d, v)
 	return c, v
+}
+
+// activateVersion puts version v in force on decision d, as token: the activate action of the decision, with the ETag the decision has now.
+func activateVersion(t *testing.T, r *tokRig, token, d, v string) (int, map[string]any) {
+	t.Helper()
+	_, _, h := r.do(t, "GET", "/decisions/"+d, token, "")
+	c, out, _ := r.do(t, "POST", "/decisions/"+d+"/activate", token, `{"active_version_id":"`+v+`"}`, "If-Match", h.Get("ETag"))
+	return c, out
 }
 
 // notes is the table of note the owners put in force through the API.
@@ -449,7 +457,7 @@ func TestAnActivationThatDropsAHandlersNeedIsRefused(t *testing.T) {
 	if c != 201 {
 		t.Fatalf("ann's draft: %d %v", c, out)
 	}
-	c, out, _ = d.do(t, "POST", "/decision_versions/"+s(out, "id")+"/activate", annTok, "", "If-Match", `"1"`)
+	c, out = activateVersion(t, d.tokRig, annTok, d0, s(out, "id"))
 	if c != 422 || !strings.Contains(fmt.Sprint(out), `the handler "identity" has no row`) || !strings.Contains(fmt.Sprint(out), "user admits it to create") {
 		t.Errorf("the activation without the module's row: %d %v, want 422 naming identity and user create", c, out)
 	}
@@ -605,7 +613,7 @@ func TestTheActivationKeyChangesNoOtherQuestion(t *testing.T) {
 	if c != 201 {
 		t.Fatalf("ann's draft: %d %v", c, out)
 	}
-	if c, out, _ = d.do(t, "POST", "/decision_versions/"+s(out, "id")+"/activate", annTok, "", "If-Match", `"1"`); c != 422 {
+	if c, out = activateVersion(t, d.tokRig, annTok, d0, s(out, "id")); c != 422 {
 		t.Fatalf("the activation without the module's row: %d %v, want 422", c, out)
 	}
 	ch, code := d.signup(t, d.mails, "carol@example.com", "carol's own password 1") // fatal unless 202
