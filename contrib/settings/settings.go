@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/agentum-cloud/z0"
@@ -44,7 +45,8 @@ func Plugin() z0.Option {
 func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 
 // Hook asks the rows about a create, an update and a patch first, and refuses as they do (z0.ErrAsRule): a caller the rows refuse learns
-// nothing of the key, whatever the key, the value or the bounds. Only then does it check every value against the declaration of its key now
+// nothing of the key, whatever the key, the value or the bounds (it asks with the record as the rule will see it, status as the Hook sets it;
+// a write of a handler is judged by the rule alone, with the handler's mark). Only then does it check every value against the declaration of its key now
 // (a refusal is a 422) and keep what the client cannot set: status. The scopes of a write are the Catalogue's, which core asks for the
 // operation; who may write which key, and who reads a Redacted value, and whether a change takes an approved approval_request, are rows of
 // the policy.
@@ -56,12 +58,18 @@ func (Setting) Hook() z0.Hook {
 			rec["base"], _, _ = strings.Cut(key, "@")
 			rec["redacted"] = info.Redacted || !known // fail closed: an undeclared key is hidden like a Redacted one
 		}
-		if req.Op == z0.OpCreate || req.Op == z0.OpUpdate || req.Op == z0.OpPatch {
+		// A handler's own write is asked by the rule alone, with its mark: Allowed's question is never a handler's, so it would refuse a row
+		// that admits only the handler. Nobody is there to be kept from learning the key.
+		if (req.Op == z0.OpCreate || req.Op == z0.OpUpdate || req.Op == z0.OpPatch) && req.Handler == "" {
 			p, ok := z0.PrincipalFrom(ctx)
 			if !ok { // an app without WithAuth
 				p = z0.Principal{Actor: req.Actor, Kind: req.Kind, Via: req.Via}
 			}
-			if err := z0.Allowed(ctx, z0.Request{Resource: req.Resource, Op: req.Op, Action: req.Action, Old: req.Old, New: rec, At: req.At}, p); errors.Is(err, z0.ErrForbidden) {
+			ask := maps.Clone(rec) // the rule meets the record as the Hook leaves it: status as write sets it
+			if moves(req, rec) {
+				ask["status"] = "active"
+			}
+			if err := z0.Allowed(ctx, z0.Request{Resource: req.Resource, Op: req.Op, Action: req.Action, Old: req.Old, New: ask, At: req.At}, p); errors.Is(err, z0.ErrForbidden) {
 				return z0.ErrAsRule
 			} else if err != nil {
 				return err
@@ -88,11 +96,16 @@ func (Setting) Hook() z0.Hook {
 	}
 }
 
+// moves says a write puts a value in force: a create, or a value that differs from the stored one (write sets status "active" then).
+func moves(req z0.Request, rec map[string]any) bool {
+	return req.Old == nil || str(rec, "value") != str(req.Old, "value")
+}
+
 // write is the Hook of a create, an update and a patch: a value that differs from the stored one is checked against the declaration of its
 // key now and put in force; one that does not leaves status as it was (status is HookSet: no body moves it). The reset is a DELETE.
 func write(ctx context.Context, req z0.Request, rec map[string]any) error {
 	key := str(rec, "key")
-	if req.Old != nil && str(rec, "value") == str(req.Old, "value") {
+	if !moves(req, rec) {
 		return nil
 	}
 	if err := z0.CheckSetting(ctx, key, json.RawMessage(str(rec, "value"))); err != nil {
