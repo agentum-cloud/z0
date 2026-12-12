@@ -335,6 +335,7 @@ func (m *Module) docs() []byte {
 			m.cfg.Prefix + "/signup":     op("Sign up (when the application allows it); the answer is the same for a new and a known address", 202, "Accepted", "identity_challenge", 400, 404, 413, 429, 503),
 			m.cfg.Prefix + "/otp":        opOf("Ask for a code by mail (identity.otp.digits digits, 8 by default), to verify an address or to reset a password; the answer is the same for every address", "application/json", "identity_otp_request", "application/problem+json", "identity_error", 202, "Accepted", "identity_challenge", 400, 413, 429, 503),
 			m.cfg.Prefix + "/otp/verify": verifyOp(),
+			m.cfg.Prefix + "/invitations/accept": acceptOp(),
 			m.cfg.Prefix + "/login":      op("Log in with an email and a password; a user with a second factor is answered 401 mfa_required with a challenge", 200, "The access token", "identity_token", 400, 401, 413, 429, 503),
 			m.cfg.Prefix + "/login/mfa": opOf("The second step of a login: the challenge with a code of the authenticator or with a recovery code", "application/json",
 				"identity_mfa_request", "application/problem+json", "identity_error", 200, "The pair of the login", "identity_token", 400, 401, 409, 413, 429, 503),
@@ -356,6 +357,7 @@ func (m *Module) docs() []byte {
 				"properties": map[string]any{"challenge": str, "email": map[string]any{"type": "string", "maxLength": 254},
 					"purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset", "change"}}, "code": map[string]any{"type": "string", "pattern": otpPattern},
 					"password": map[string]any{"type": "string", "minLength": minPassword, "maxLength": maxPassword, "description": "Required for a reset, refused for the others."}}},
+			"identity_invite_accept_request": map[string]any{"type": "object", "required": []string{"token"}, "additionalProperties": false, "properties": map[string]any{"token": str}},
 			"identity_otp_request": map[string]any{"type": "object", "required": []string{"email", "purpose"}, "additionalProperties": false,
 				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset"}}}},
 			"identity_token": map[string]any{"type": "object", "required": []string{"access_token", "token_type", "expires_in"},
@@ -391,6 +393,14 @@ func verifyOp() map[string]any {
 	op := opOf("Prove an address with the code of a mail: verify an address, reset a password (with a new one) or complete a change of address", "application/json",
 		"identity_otp_verify_request", "application/problem+json", "identity_error", 200, "A login (verify, reset)", "identity_token", 400, 401, 409, 413, 429, 503)
 	op["post"].(map[string]any)["responses"].(map[string]any)["204"] = map[string]any{"description": "The address was changed; no session is started"}
+	return op
+}
+
+// acceptOp is POST {Prefix}/invitations/accept: 204 and no session, one 401 for every refusal.
+func acceptOp() map[string]any {
+	op := opOf("Accept an invitation with the token of its mail: the user of the address is made, or verified, and no session is started; every refusal is the same 401", "application/json",
+		"identity_invite_accept_request", "application/problem+json", "identity_error", 204, "Accepted", "identity_empty", 400, 401, 413, 429, 503)
+	op["post"].(map[string]any)["responses"].(map[string]any)["204"] = map[string]any{"description": "The invitation was accepted; no session is started"}
 	return op
 }
 

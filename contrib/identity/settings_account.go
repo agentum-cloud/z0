@@ -19,6 +19,7 @@ type accountSettings struct {
 	pendingTTL, confirmTTL      *z0.Setting[time.Duration]
 	pendingAttempts             *z0.Setting[int]
 	maxKeyTTL                   *z0.Setting[time.Duration]
+	inviteTTL                   *z0.Setting[time.Duration]
 }
 
 func newAccountSettings(cfg Config, o options) accountSettings {
@@ -38,9 +39,10 @@ func newAccountSettings(cfg Config, o options) accountSettings {
 			10*time.Minute, time.Minute, time.Hour),
 		maxKeyTTL: dur("identity.api_key.max_ttl", "The longest life of a new API key: a mint with no expires_at gets it, one that asks for later is refused. 0 is no cap. A stored key keeps the end it has.",
 			o.maxKey, 0, 3650*day),
+		inviteTTL: newInviteTTL(),
 	}
 }
 
 func (a accountSettings) all() []z0.AnySetting {
-	return []z0.AnySetting{a.signupOpen, a.allowUnverified, a.otpTTL, a.otpAttempts, a.otpDigits, a.otpSendRate, a.passwordMin, a.pendingTTL, a.pendingAttempts, a.confirmTTL, a.maxKeyTTL}
+	return []z0.AnySetting{a.signupOpen, a.allowUnverified, a.otpTTL, a.otpAttempts, a.otpDigits, a.otpSendRate, a.passwordMin, a.pendingTTL, a.pendingAttempts, a.confirmTTL, a.maxKeyTTL, a.inviteTTL}
 }
