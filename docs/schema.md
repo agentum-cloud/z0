@@ -379,7 +379,7 @@ of a user and act as it. Only a handler's [z0.Do] write (one under [AsHandler] o
 A method `Immutable() bool` (Experimental) that returns true declares a resource whose records never change once created: a record
 may be deleted, never updated, patched or restored. The catalogue has no update, patch or restore row for it, so there is no such
 route (a PUT or PATCH of a record answers 405, its restore path does not exist), no OpenAPI path, no control, no batch operation and
-no `/mcp` tool. Core's `decision_version` and `flow_version` and contrib/settings' `setting_approval` declare it: a version of a table or of a flow is never changed (a new content is a new version, put in force by the action `activate` of its parent, `If-Match` required, [policy.md](policy.md), [flow.md](flow.md)), and an approval is withdrawn by its delete
+no `/mcp` tool. Core's `decision_version` and `flow_version` and `approval` declare it: a version of a table or of a flow is never changed (a new content is a new version, put in force by the action `activate` of its parent, `If-Match` required, [policy.md](policy.md), [flow.md](flow.md)), and an approval is withdrawn by its delete
 and never comes back; contrib/audit's `audit` declares it too. The same holds off HTTP: `z0.Do` (`Tx.Update`, `Tx.Patch`, `Tx.Restore`, `Tx.Action`) and the Writer of a Hook
 refuse every write of such a record but a create and a delete, with a Go error (an `engine` refusal that says the resource is Immutable) and no wire code of its own. So a write
 over HTTP whose Hook's Writer updates, patches or restores such a record fails too: the request answers 422 `hook_refused` with that message
@@ -408,8 +408,8 @@ outbox events, and extra fields of the pair (a quantity, a note) are its fields.
 
 A resource declares a unique constraint over several fields in an optional `Indexes` method:
 `func (OrderTag) Indexes() []z0.Index { return []z0.Index{z0.Unique("order", "tag")} }`. A name is a field's, an edge's (the
-edge `tag` stands for its field `tag_id`), or the system column `created_by`: one record per author, as an approval of one version
-by one actor (`z0.Unique("setting", "record_version", "created_by")`). The single `Unique()` of a field is the constraint of one name.
+edge `tag` stands for its field `tag_id`), or the system column `created_by`: one record per author, as a review of one
+document by one actor (`z0.Unique("doc", "created_by")`). The single `Unique()` of a field is the constraint of one name.
 
 - At most one live record holds a given value of all the names together. A write that would make a second answers 409
   `unique_conflict`, and its `detail` names the fields (`post_id and topic_id`). It checks a create, an update, a patch and a restore;

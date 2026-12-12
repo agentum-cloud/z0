@@ -94,7 +94,7 @@ where it gives one, core's otherwise), so what the old owners wrote of them thro
 API, stays as it is. The check of a handler's Needs proves that a row exists, not that it admits every record, so the owner lookup's create of a NEW address is judged by the app's own `WithSeed` table of `user`, never by the live one that the old owners can edit; an app that ships none, or one that denies the create, hands over only to an existing user (who is not asked of the table), and that user repairs the live table. A hand-over names a new owner when the old one cannot get in; a departing owner who still has access and acts against the new one is handled by the organisation, since co-owners in the app are peers. `Z0_OWNER` on an app that wires no decision tables is refused at start (exit 2). Nothing else writes the owners: the
 force commands (`policy force-activate`, `settings force`) are gone. OWNER is the actor id as given unless a module turns it into one
 (`Plugin.OwnerKey and Plugin.OwnerResolve`: `contrib/identity` finds or makes the verified user of an email address). `owners` are actor ids: they may manage
-the two decision resources and the five of the flows ([flow.md](flow.md): the owners author and activate flows, start a run by hand and read what the engine writes) and nothing else, and no approval is asked of them (`z0 init` writes `z0.Run(schema.All)`, so until
+the two decision resources, the five of the flows ([flow.md](flow.md): the owners author and activate flows, start a run by hand and read what the engine writes) and the two approval resources, and nothing else, and no approval is asked of them (`z0 init` writes `z0.Run(schema.All)`, so until
 `init --owner` has run nobody manages them and every resource is closed).
 `scopes` are the words no operation names that a `$request.scopes` atom may test. Plain example tables are the `policy/seed.json` files of `examples/` and the files of `internal/decision/apptest/testdata/examples`; copy one and change the resources and the ids.
 
@@ -104,11 +104,11 @@ the two decision resources and the five of the flows ([flow.md](flow.md): the ow
 |---|---|
 | `decision` | one decision table; with `resource` (unique, fixed) it is the permission table of that resource |
 | `decision_version` | the table, immutable: a version is created, read and deleted, never changed, and has no status. It is in force when `decision.active_version_id` names it |
-Core keeps no approval resource: an approval is the app's own declaration (see "Approvals" below).
+The two approval resources, `approval_request` and `approval`, are core's too (see "Approvals" below).
 
 After the first start a table changes through the API like any record: a new version is created, and `POST /decisions/{id}/activate` with `If-Match` (the revision of the decision) and `{"active_version_id": "<version>"}` puts it in force. A version is never edited, and only `activate` on the decision moves `active_version_id` (a PATCH or PUT of it is 400 `immutable`; no `If-Match` is 428, a stale one 412). The version named must be a version of that decision and not the one already in force (422), and a version in force is not deleted (409 `referenced`). `activate` is
 judged by the table in force before it, never by the candidate, as an action of `decision`. A rollback is the activation of an older version. The first tables of the two resources have this deny row: a permission
-table is never deleted (`keep-the-permission-tables`). One owner is enough. Core keeps no approval resource in this version, so an activation that needs another actor needs a resource of the app that records the approvals and a deny row on `activate` of `decision` that counts them.
+table is never deleted (`keep-the-permission-tables`). One owner is enough. An activation that needs another actor is a deny row on `activate` of `decision` that counts the votes of a cited request (see "Approvals" below).
 
 **Evaluate.** `POST /decisions/{id}/evaluate` computes a table and writes nothing. It needs a token; who may ask is a row of the table of `decision`
 on the action `evaluate` (a token whose scopes are checked needs `decisions:evaluate`). With no `version_id` it answers on the version in force:
@@ -381,7 +381,7 @@ What the caller must fill, which is the contract of `Env` and not this page's co
 
 ### Sets
 
-A set is a list of texts (ids, scopes, login methods, token kinds) with no order and no repeat. Its sources are the slots that are sets (`$actor.via`, `$request.writers`, `$request.scopes`, `$request.amr`), a text field that holds a chain of ids (`created_via`, `proposed_via` of `contrib/settings`: a text field on the left of a set operator is read split at the separator core writes, which a client cannot send; in an aggregate's `where` a system chain column, `created_via` or `updated_via`, is NULL for a direct write and reads as the empty set), the field `writers` of a resource whose schema has `Writers()` (a set of each writer and each agent they acted through; a NULL column is a NULL set; a row may name it, a client's filter or sort may not), and the values below. In the `where` of an aggregate, `{"ref": "$row.f"}` is a member of a set that names a field `f` of the aggregated row (a text or a set field; outside an aggregate's `where` it is refused), as `$actor.id` names the actor's: `{"field": "created_via", "intersects": {"set": [{"ref": "$row.created_by"}, {"ref": "$row.writers"}]}}`. The left of an atom in the `where` stays a field of the row, so "the actor is one of the accounts of the row" is written as two atoms, `created_by in {"set": [$actor.id, $actor.via]}` and `created_via intersects` the same set, under an `any`. A NULL set, or a set with a NULL member, is NULL: every operator is three-valued, so an allow row on it does not match and a deny row fires.
+A set is a list of texts (ids, scopes, login methods, token kinds) with no order and no repeat. Its sources are the slots that are sets (`$actor.via`, `$request.writers`, `$request.scopes`, `$request.amr`), a text field that holds a chain of ids (`created_via`: a text field on the left of a set operator is read split at the separator core writes, which a client cannot send; in an aggregate's `where` a system chain column, `created_via` or `updated_via`, is NULL for a direct write and reads as the empty set), the field `writers` of a resource whose schema has `Writers()` (a set of each writer and each agent they acted through; a NULL column is a NULL set; a row may name it, a client's filter or sort may not), and the values below. In the `where` of an aggregate, `{"ref": "$row.f"}` is a member of a set that names a field `f` of the aggregated row (a text or a set field; outside an aggregate's `where` it is refused), as `$actor.id` names the actor's: `{"field": "created_via", "intersects": {"set": [{"ref": "$row.created_by"}, {"ref": "$row.writers"}]}}`. The left of an atom in the `where` stays a field of the row, so "the actor is one of the accounts of the row" is written as two atoms, `created_by in {"set": [$actor.id, $actor.via]}` and `created_via intersects` the same set, under an `any`. A NULL set, or a set with a NULL member, is NULL: every operator is three-valued, so an allow row on it does not match and a deny row fires.
 
 | operator | TRUE when |
 |---|---|
@@ -480,23 +480,24 @@ ann deletes the grant: 403
 
 Carol's `GET /docs/<ann's doc>` after the revoke answers 404, the answer for an id that does not exist.
 
-**Approvals.** A write that needs the approval of another actor is a deny row over a count of approvals: here a refund is paid
-only once someone other than the payer approved the version being paid (`refund_approval` has the edge `refund` and the field
-`refund_version`, which the approver sets to the version they read):
+**Approvals.** A write that needs the approval of another actor is a deny row over a count of votes on a request. Core has two resources for it. An `approval_request` names one operation of the catalogue (`operation`), the record it applies to (`record_id`), the `input` the run must send and an `expires_at`; core stamps the `resource`, the `record_version` of the target it was made for and `authors` (the requester and the writers of what the input names). It is `open`, then `used` by the one run it allows or `cancelled` (the action `cancel`; a client never sets `used`). An `approval` is a vote, immutable: `verdict` `approve` or `reject`, an optional `reason`, the edge `approval_request`, and `by_author`, which core sets when the voter's account is one of the request's `authors`. An account has one live vote per request (a person and their agent are one account, the actor with the chain it came through); deleting the vote withdraws it while the request is `open`.
+
+A run **cites** the request: the header `Approval-Request: <id>` on a write (a `/batch` item carries the member `approval_request`, a top-level header there is 400 `invalid_header`; the MCP `run` takes the member too). In the write's own transaction core checks that the request is `open` and unexpired, that its operation, resource and record are the run's, that the target's `version` is still `record_version`, that the prepared body equals `input`, and that the request was made by the same actor, via and kind; otherwise the answer is 409 `approval_refused`, the same for a foreign request, and the detail names nothing. Then the table in force judges the write with `$request.approval_request` bound to the citation (NULL when there is none, and for a `z0.Do`, `Tx.Action` or flow step, which cite nothing), and when the write commits the request is marked `used` in that same transaction: a second run is 409, and a write that fails and rolls back leaves it `open`. A read with the header binds it too, so the controls of a record show what the votes unlock. The citation widens nothing: the token's scope and every other row still apply.
+
+The four-eyes row is data (the example table `internal/decision/apptest/testdata/examples/decisions-four-eyes.json`): an `activate` of a `decision` is refused unless a cited request has an approving vote that is not by an author.
 
 ```json
-{"name": "others", "value": {"count": {"resource": "refund_approval", "where": {"all": [
-  {"field": "refund_id", "eq": {"ref": "$record.id"}},
-  {"field": "refund_version", "eq": {"ref": "$old.version"}},
-  {"field": "created_by", "ne": {"ref": "$actor.id"}}]}}}}
-{"key": "needs-another-approval", "then": {"effect": "deny"}, "when": {"all": [
-  {"field": "$request.action", "eq": "pay"}, {"field": "$input.others", "lt": 1}]}}
+{"name": "votes", "value": {"count": {"resource": "approval", "where": {"all": [
+  {"field": "approval_request_id", "eq": {"ref": "$request.approval_request"}},
+  {"field": "verdict", "eq": "approve"}, {"field": "by_author", "eq": false}]}}}}
+{"key": "needs-approval", "then": {"effect": "deny"}, "when": {"all": [
+  {"field": "$request.action", "in": ["activate"]},
+  {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.votes", "lt": 1}]}]}}
 ```
 
-The `ne` with a reference in the `where` is what makes it another actor; `$old.version` binds the approval to the content approved,
-so a change after the approval needs a new one. The deny row's key is what the caller reads in the 403.
+The `eq null` atom makes an uncited run a 403 `needs-approval` and not a 422 `undetermined`. The same shape protects a payment (`refund_order` on an order) or a setting (`PATCH /settings/{id}` of a key that needs it): change the `$request.action` and the resource. The first tables of `approval_request` and `approval` (`approval-requests-access`, `approvals-access`) let the owners read, create, cancel, vote and withdraw, refuse a vote by a caller that is not a person (`approve-person-only`) and a withdrawal of another's vote (`withdraw-own-only`); an app may remove or change the rows. A hand-over cancels every open request.
 
-**The approvals of a table.** Core keeps no approval resource in this version: an activation is judged by the rows of `decision` (or of `flow`) on `activate`, and an app that wants another actor's approval declares its own resource and counts it in a deny row, as `refund_approval` above does for a payment.
+**The approvals of a table.** An activation of a `decision` (or a `flow`) is a cited write like any other: the row above on `activate` of the parent is what asks for another actor.
 
 ## Own, shared or covered by a grant
 
@@ -662,7 +663,7 @@ A policy kept as data leaves no rule of who may do what in Go. What remains is m
 - **Attenuation of a key**: a key's scopes and audiences stay within its minter's at the mint, its kind is never above its minter's and never `person`, a minter reached through an agent never mints (the chain is not recorded on the key), and a key never makes a key. The rows of `api_key` say who may mint; the code only limits what a row can grant, because a row that could widen a key beyond its maker would make the mint a way round every other row. The fresh login of a mint (a login older than 10 minutes gets the 401 step-up) is the module's too.
 - **The scope check of a settings write**: the Hook of the settings resource refuses a write whose token lacks the write scope of the key (and `settings:reveal` for a Redacted key) with the same 403 for every key. It is a mechanism like the token checks of the transport: the scopes are what the token carries, and the answer must not tell which keys are Redacted, which a row would.
 - **The first tables and the order of an activation**: `activate` is judged by the table in force before it, never by the candidate, and the first tables are put in force by the seed at start; a table cannot say this about itself.
-- **The actions of other modules** (`confirm` and `reject` of a setting) are ordinary actions judged by the rows of their resource: `$request.action` is the action's name, whatever the route (the edits the hook makes with it are asked as the action), and a deny row that fires on it refuses it. Who may confirm, how many approvals count, who must be apart from whom and whether the caller is a person acting for themselves are rows (`examples/settings-approval/policy/seed.json`), never the module's code; the module keeps the proposal, a confirm that writes only the stored proposal, and the stale-proposal refusal. A deny row that cannot be decided (a NULL) denies; a resource no table names is closed, so with no table in force nobody confirms.
+- **The actions of other modules** (`cancel` of an `approval_request`, for one) are ordinary actions judged by the rows of their resource: `$request.action` is the action's name, whatever the route (the edits the hook makes with it are asked as the action), and a deny row that fires on it refuses it. Who may cancel, how many votes count, who must be apart from whom and whether the caller is a person acting for themselves are rows, never the module's code. A deny row that cannot be decided (a NULL) denies; a resource no table names is closed, so with no table in force nobody acts.
 - **The start probe is a snapshot**: the check of a no-user request runs once at start, against the version then in force. An activation while a no-auth app is serving can open it with no restart; run an app that serves the public behind `WithAuth`.
 
 ## What a policy does not do
