@@ -975,7 +975,7 @@ export interface components {
             expires_at?: string;
             /** Format: uuid */
             readonly id: string;
-            /** @description The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
+            /** @description The body the run must send, in its prepared form; {} for an operation with no body. A member no answer may hold (a Secret field) shows as true. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             input?: unknown;
             /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
             operation?: string;
@@ -988,6 +988,8 @@ export interface components {
             readonly record_version?: number;
             /** @description The resource of the operation; stamped by core. Set by z0 or the module, never by a client. */
             readonly resource?: string;
+            /** @description The one-way digests of the members of the input that no answer may hold (a Secret field, a hidden setting value): the input shows each as true; stamped by core, in no answer. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly secrets?: unknown;
             /**
              * @description open; used: the run it names committed, set by core alone; cancelled.
              * @default open
@@ -1021,7 +1023,7 @@ export interface components {
              * @description optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409
              */
             id?: string;
-            /** @description The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
+            /** @description The body the run must send, in its prepared form; {} for an operation with no body. A member no answer may hold (a Secret field) shows as true. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             input: unknown;
             /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
             operation: string;
@@ -1034,6 +1036,8 @@ export interface components {
             readonly record_version?: number;
             /** @description The resource of the operation; stamped by core. Set by z0 or the module, never by a client. */
             readonly resource?: string;
+            /** @description The one-way digests of the members of the input that no answer may hold (a Secret field, a hidden setting value): the input shows each as true; stamped by core, in no answer. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly secrets?: unknown;
             /**
              * @description open; used: the run it names committed, set by core alone; cancelled.
              * @default open
@@ -1054,7 +1058,7 @@ export interface components {
              * @description The instant after which the request cannot be voted on or run, by the database's clock. Immutable: set on create, never changed.
              */
             expires_at?: string | null;
-            /** @description The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
+            /** @description The body the run must send, in its prepared form; {} for an operation with no body. A member no answer may hold (a Secret field) shows as true. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             input?: unknown;
             /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
             operation?: string | null;
@@ -1067,6 +1071,8 @@ export interface components {
             readonly record_version?: number | null;
             /** @description The resource of the operation; stamped by core. Set by z0 or the module, never by a client. */
             readonly resource?: string | null;
+            /** @description The one-way digests of the members of the input that no answer may hold (a Secret field, a hidden setting value): the input shows each as true; stamped by core, in no answer. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly secrets?: unknown;
             /**
              * @description open; used: the run it names committed, set by core alone; cancelled.
              * @enum {string|null}
@@ -1091,7 +1097,7 @@ export interface components {
             expires_at: string;
             /** Format: uuid */
             readonly id?: string;
-            /** @description The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
+            /** @description The body the run must send, in its prepared form; {} for an operation with no body. A member no answer may hold (a Secret field) shows as true. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             input: unknown;
             /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
             operation: string;
@@ -1104,6 +1110,8 @@ export interface components {
             readonly record_version?: number;
             /** @description The resource of the operation; stamped by core. Set by z0 or the module, never by a client. */
             readonly resource?: string;
+            /** @description The one-way digests of the members of the input that no answer may hold (a Secret field, a hidden setting value): the input shows each as true; stamped by core, in no answer. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly secrets?: unknown;
             /**
              * @description open; used: the run it names committed, set by core alone; cancelled.
              * @default open

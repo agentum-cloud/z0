@@ -102,9 +102,9 @@ func (m *Module) Rewrap(ctx context.Context) (resealed int, unopened []string, e
 						_, err := tx.Action(t.engine, r.ID, "rewrap", nil)
 						return 1, err
 					})
-				})
+				}, z0.RetryFor(startupBudget)) // a deadlock is reported after deadlock_timeout: see startupBudget
 			} else {
-				err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+				err = m.serializableWithin(ctx, startupBudget, false, func(tx pgx.Tx) error {
 					return batch(ctx, tx, func(r sealedRow, sealed string) (int64, error) {
 						tag, err := tx.Exec(ctx, t.write, r.ID, r.Sealed, sealed)
 						return tag.RowsAffected(), err

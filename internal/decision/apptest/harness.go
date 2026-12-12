@@ -630,6 +630,10 @@ func (w *World) Put(res, doc string) {
 			hdr = append(hdr, "If-Match", match)
 		}
 		code, out := w.Call("ann", method, path, body, hdr...)
+		// A write that loses its retries under the parallel gate (409 contention, 503 timeout) rolled back whole: send it again, up to 5 times.
+		for try := 0; try < 5 && (code == 503 || code == 409 && bytes.Contains(out, []byte(`"contention"`))); try++ {
+			code, out = w.Call("ann", method, path, body, hdr...)
+		}
 		if code/100 != 2 {
 			w.T.Fatalf("put %s: %s %s: %d %s\n%s", res, method, path, code, out, doc)
 		}
