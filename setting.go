@@ -252,6 +252,7 @@ func (s *Setting[T]) declFault() error {
 }
 
 // within is why v is outside the bounds declared now, nil when it is inside.
+// Law: Settings.effective_in_bounds
 func (s *Setting[T]) within(v T) error {
 	switch s.kind() {
 	case reflect.Bool:

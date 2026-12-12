@@ -22,6 +22,7 @@ import (
 // run:each:i:sub:try), and the join at <each> (count and failed). A runner that dies is replaced by one that reads the same rows.
 
 // each does the next of an each step: its snapshot, its items, its join.
+// Law: FlowEach.item_judged_at_send
 func (r *flowRunner) each(run map[string]any, tag string, def any, steps []fl.Step, s fl.Step, rows map[string]map[string]any, rd fl.Reading) (bool, error) {
 	try := tryOf(run)
 	snap := rows[fl.SnapshotNode(s.ID)]

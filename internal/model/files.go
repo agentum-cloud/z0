@@ -156,6 +156,7 @@ func MaxFileField(rs []Resource) (n int64) {
 // SweepFiles removes the files nobody holds: it dooms first, then deletes only the ids the doom returned. The bytes go first (a
 // doomed row is unclaimable and unreadable, so nothing can want them), then the row: a failed Delete leaves the doomed row, and the
 // next run tries it again. It returns how many rows it deleted; maxSize is the largest MaxSize of a File field.
+// Law: Files.sweep_never_deletes_attached
 func SweepFiles(ctx context.Context, rows FileStore, st Storage, now time.Time, maxSize int64) (int, error) {
 	ids, err := rows.DoomFiles(ctx, now.Add(-PendingTTL(maxSize)), now.Add(-FileTTL), SweepLimit)
 	if err != nil {

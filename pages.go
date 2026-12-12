@@ -79,6 +79,7 @@ func (c config) pagesFault(rs []model.Resource) error {
 }
 
 // under says path is the prefix or below it, on the path as the request has it (nothing cleaned).
+// Law: Pages.cookie_only_under_prefix
 func (p *pagesConfig) under(path string) bool {
 	return p != nil && (path == p.prefix || strings.HasPrefix(path, p.prefix+"/"))
 }

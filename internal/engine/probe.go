@@ -32,11 +32,13 @@ type Denied struct {
 }
 
 // Has says whether op of record id of resource (id "": the collection) is left out of the document.
+// Law: Controls.absent_exact_iff
 func (d Denied) Has(resource, id string, op model.Op) bool { return d.ops[deniedKey{resource, id}][op] }
 
 // Writable is the `writable` member of the patch control of record id of resource: the names of the fields the person may change, in
 // the order of the schema (never nil: the empty list says none is offered), and false when the control has no member (nothing limits
 // a field, or the rule did not say). It is a hint: the write is judged anew.
+// Law: Writable.writable_covers
 func (d Denied) Writable(resource, id string) ([]string, bool) {
 	w, ok := d.writable[deniedKey{resource, id}]
 	return w, ok
@@ -52,6 +54,7 @@ type prober struct {
 }
 
 // newProber returns the probe of a read, nil when offers is nil. Every method of a nil *prober does nothing.
+// Law: Layers.layers_conjoin
 func newProber(tx model.Tx, offers Offers) *prober {
 	if offers == nil {
 		return nil

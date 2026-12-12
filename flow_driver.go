@@ -178,6 +178,7 @@ func (e *flowEngine) waitedFor(ctx context.Context, r Request) bool {
 // matchTriggers tags a write with each version in force whose trigger it is: the type is <resource>.<move, else op>, the criteria hold on the
 // record the write left and, with fields, one of them changed. It reads the versions through the write's own transaction, so a version
 // activated before the write is seen and one activated after it never is.
+// Law: FlowTrigger.judged_at_write
 func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 	if r.Op == OpGet || r.Op == OpList || r.New == nil && r.Op != OpDelete {
 		return nil

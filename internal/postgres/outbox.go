@@ -82,6 +82,7 @@ func nullable(s string) *string {
 
 // EnqueueAll writes every row of ms in one statement, which is issued for none as well (a write through z0.Do: what a write costs does not tell
 // how many handlers it selected).
+// Law: Outbox.outbox_atomic_all
 func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 	if !tx.write {
 		return model.ErrReadOnly
@@ -124,6 +125,7 @@ var claimSQL = `UPDATE ` + outboxName + ` SET status = 'claimed', claimed_by = $
 // Claim takes one row of handler in one indexed statement (the index of the rows still to deliver, ordered by due time): FOR
 // UPDATE SKIP LOCKED makes two runners that claim at once take two different rows. It never reads the rest of the table, so
 // under SERIALIZABLE it takes no lock that the writes of the app would conflict with.
+// Law: Outbox.claim_exclusive
 func (tx *pgTx) Claim(runner, handler string, now time.Time, lease time.Duration) (model.Message, bool, error) {
 	if !tx.write {
 		return model.Message{}, false, model.ErrReadOnly

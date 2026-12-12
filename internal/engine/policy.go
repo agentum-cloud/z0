@@ -206,11 +206,12 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 }
 
 // confirmsFact says req is the write of an action its handler declared as confirming a fact (r.Confirms), made by that handler's own mark with
-// nobody behind it: then no row is asked. Every condition is one the Lean law fact (ConfirmFact) holds: a PATCH (the action route or a Move; a PUT that
+// nobody behind it: then no row is asked. Every condition is one the law holds: a PATCH (the action route or a Move; a PUT that
 // derives the action goes to the rows), the action owned by name (r.Only) by the request's handler, no actor, no visitor (a Principal that is none
 // fails closed: Anonymous), the kind unknown, no agent, no parent (a Hook's inner write goes to the rows), and no effect of another action in
 // the record (effectFault with only this action as its own). The guards (the key check above, the 404, the version, the effect check and the
 // token check) all still run.
+// Law: ConfirmFact.fact_then_rows
 func confirmsFact(ctx context.Context, r model.Resource, req model.Request) bool {
 	a := req.Action
 	return req.Op == model.OpPatch && r.Confirms[a] && req.Old != nil && req.New != nil && req.Handler != "" && r.Only[a] == req.Handler && req.Actor == "" && !req.Anonymous &&
