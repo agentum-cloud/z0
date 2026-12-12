@@ -389,8 +389,8 @@ func TestActivateIsJudgedByTheParentsTable(t *testing.T) {
 			return err
 		})
 	}
-	if err := activate(bob, d, v); !errors.Is(err, ErrForbidden) {
-		t.Errorf("a person the table of decision does not allow activated: %v, want ErrForbidden", err)
+	if err := activate(bob, d, v); !errors.Is(err, ErrForbidden) && !errors.Is(err, ErrNotFound) { // bob may not even get the decision
+		t.Errorf("a person the table of decision does not allow activated: %v, want ErrForbidden or ErrNotFound", err)
 	}
 	if err := activate(owner, nd, nv); err == nil {
 		t.Errorf("a table that leaves a Need of a handler unmet was activated")

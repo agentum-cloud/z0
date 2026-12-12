@@ -116,10 +116,10 @@ func (s Spec) ParentHook(ctx context.Context, req model.Request, rec map[string]
 		}
 		return model.FieldError{Field: "/" + s.Pointer, Code: code, Detail: detail}
 	}
-	switch {
-	case id == "":
+	switch id {
+	case "":
 		return fault("bad_version", "an activation names a version; closing a "+s.Parent+" is no activation")
-	case id == was:
+	case was:
 		return fault("in_force", "the version is in force already")
 	}
 	v, found, err := model.ReaderFrom(ctx).Get(s.Version, id)

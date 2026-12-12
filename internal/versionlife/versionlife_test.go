@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -24,5 +25,139 @@ func TestMayCreateAsksWithTheMarkOfTheWrite(t *testing.T) {
 	no := func(context.Context, model.Request) error { return model.ErrForbidden }
 	if err := MayCreate(context.Background(), no, req, map[string]any{}); !errors.Is(err, model.ErrAsRule) {
 		t.Errorf("a no: %v, want ErrAsRule", err)
+	}
+}
+
+// reads is a Reader of rows keyed "resource/id".
+type reads map[string]map[string]any
+
+func (r reads) Get(res, id string) (map[string]any, bool, error) {
+	m, ok := r[res+"/"+id]
+	return m, ok, nil
+}
+func (reads) List(string, int, ...model.Cond) ([]map[string]any, error) {
+	return nil, nil
+}
+
+func inTx(r reads) context.Context {
+	return model.WithHooked(context.Background(), &model.Hooked{Reader: r})
+}
+
+var spec = Spec{Parent: "decision", Version: "decision_version", ParentKey: "decision_id", Pointer: "active_version_id", Activated: "activated_at", Copy: []string{"trigger_type"}}
+
+var world = reads{
+	"decision_version/v1": {"id": "v1", "decision_id": "d", "trigger_type": "t1"},
+	"decision_version/v2": {"id": "v2", "decision_id": "d", "trigger_type": "t2"},
+	"decision_version/x":  {"id": "x", "decision_id": "other"},
+}
+
+func activate(s Spec, old, rec map[string]any) error {
+	at := time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)
+	return s.ParentHook(inTx(world), model.Request{Resource: "decision", Op: model.OpUpdate, Action: ActivateAction, Old: old, At: at}, rec)
+}
+
+// RT98 F3: an activation names a version of this very parent that is not the one in force; null, the version in force, another parent's and
+// a version that is not there are refused with the pointer named, and the pointer stays a member of the record (the fault names it).
+func TestParentHookRefusesWhatIsNoActivation(t *testing.T) {
+	old := map[string]any{"id": "d", "active_version_id": "v1"}
+	for name, ptr := range map[string]any{"null": nil, "the version in force": "v1", "another parent's": "x", "not there": "zzz"} {
+		rec := map[string]any{}
+		if ptr != nil {
+			rec["active_version_id"] = ptr
+		}
+		var fe model.FieldError
+		if err := activate(spec, old, rec); !errors.As(err, &fe) || fe.Field != "/active_version_id" {
+			t.Errorf("%s: %v, want a FieldError on /active_version_id", name, err)
+		}
+		if _, ok := rec["active_version_id"]; !ok {
+			t.Errorf("%s: the record lost the pointer member the fault names", name)
+		}
+		if _, ok := rec["activated_at"]; ok {
+			t.Errorf("%s: a refused activation stamped the instant", name)
+		}
+	}
+}
+
+// RT98 F1, F2: an activation of a live version of this parent stamps the instant, copies the version's fields, and runs Check (with the stored
+// parent and the version) and Activating, either of which may refuse it.
+func TestParentHookActivates(t *testing.T) {
+	old := map[string]any{"id": "d", "active_version_id": "v1"}
+	rec := map[string]any{"active_version_id": "v2"}
+	var checked, needed map[string]any
+	s := spec
+	s.Check = func(_ context.Context, _ model.Request, parent, v map[string]any) (map[string]any, error) {
+		checked = parent
+		return nil, nil
+	}
+	s.Activating = func(_ context.Context, parent, v map[string]any) error { needed = v; return nil }
+	if err := activate(s, old, rec); err != nil {
+		t.Fatal(err)
+	}
+	if want := model.TimeText(time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)); rec["activated_at"] != want {
+		t.Errorf("activated_at = %v", rec["activated_at"])
+	}
+	if rec["trigger_type"] != "t2" {
+		t.Errorf("trigger_type = %v, want the version's", rec["trigger_type"])
+	}
+	if checked["id"] != "d" || needed["id"] != "v2" {
+		t.Errorf("Check saw the parent %v, Activating the version %v", checked, needed)
+	}
+	boom := errors.New("boom")
+	for name, mod := range map[string]func(*Spec){
+		"Check": func(s *Spec) {
+			s.Check = func(context.Context, model.Request, map[string]any, map[string]any) (map[string]any, error) {
+				return nil, boom
+			}
+		},
+		"Activating": func(s *Spec) {
+			s.Activating = func(context.Context, map[string]any, map[string]any) error { return boom }
+		},
+		"MayCreate": func(s *Spec) {
+			s.MayCreate = func(context.Context, model.Request, map[string]any) error { return boom }
+		},
+	} {
+		s := spec
+		mod(&s)
+		if err := activate(s, old, map[string]any{"active_version_id": "v2"}); !errors.Is(err, boom) {
+			t.Errorf("%s refusing: %v, want its error", name, err)
+		}
+	}
+}
+
+// RT98 F1: a write that leaves the pointer as stored (a rename) is no activation; a delete and a restore are not asked; a create naming any
+// version is refused (the record has no stored id yet, so no version is its own).
+func TestParentHookLetsOtherWritesBe(t *testing.T) {
+	old := map[string]any{"id": "d", "active_version_id": "v1"}
+	same := model.Request{Resource: "decision", Op: model.OpUpdate, Old: old}
+	if err := spec.ParentHook(inTx(world), same, map[string]any{"active_version_id": "v1", "name": "n"}); err != nil {
+		t.Errorf("a write that leaves the pointer: %v", err)
+	}
+	for _, op := range []model.Op{model.OpDelete, model.OpRestore} {
+		if err := spec.ParentHook(inTx(world), model.Request{Op: op, Old: old}, map[string]any{"active_version_id": "zzz"}); err != nil {
+			t.Errorf("%v: %v", op, err)
+		}
+	}
+	create := model.Request{Resource: "decision", Op: model.OpCreate}
+	if err := spec.ParentHook(inTx(world), create, map[string]any{"active_version_id": "v1"}); err == nil {
+		t.Errorf("a create naming a version of another record was allowed")
+	}
+}
+
+// RT98: VersionHook asks the rules of a create, then Check, and writes the fields Check returns; any other op needs nothing here.
+func TestVersionHookCreateOnly(t *testing.T) {
+	s := spec
+	s.Check = func(context.Context, model.Request, map[string]any, map[string]any) (map[string]any, error) {
+		return map[string]any{"trigger_type": "set"}, nil
+	}
+	rec := map[string]any{"decision_id": "d"}
+	world["decision/d"] = map[string]any{"id": "d"}
+	if err := s.VersionHook(inTx(world), model.Request{Op: model.OpCreate}, rec); err != nil || rec["trigger_type"] != "set" {
+		t.Errorf("create: %v %v", err, rec)
+	}
+	if err := s.VersionHook(inTx(world), model.Request{Op: model.OpUpdate}, map[string]any{"decision_id": "none"}); err != nil {
+		t.Errorf("an update is no business of the hook (the resource is Immutable): %v", err)
+	}
+	if err := s.VersionHook(inTx(world), model.Request{Op: model.OpCreate}, map[string]any{"decision_id": "none"}); err == nil {
+		t.Errorf("a version of a parent that is not there was created")
 	}
 }
