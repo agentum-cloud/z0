@@ -71,9 +71,10 @@ type scopeNotesKey struct{}
 // WithScopeNotes returns a context whose writes are noted in *names: the scope names a write asked of the rule and that held (one for
 // each op of every ask that passed; a move with another edit asks two), whether or not the token of the request is checked. The REST
 // layer keeps them with the answer of an Idempotency-Key, so a replay is held to the scopes the write needed.
-// A nil names turns noting off (a question asked inside a write is no part of it). A transaction's writes are sequential, so the one
-// slice of an attempt needs no lock; each attempt of a retried write gives its own.
-// Law: Replay.replay_needs_every_stored_scope
+// A nil names turns noting off (a question asked inside a write is no part of it). An inner write (Request.Outer set: a Hook's Writer, a
+// step of a flow) is noted by nobody: it is made under the scope of the write that asked for it. A transaction's writes are sequential, so
+// the one slice of an attempt needs no lock; each attempt of a retried write gives its own.
+// Law: Replay.recorded_is_the_write_check
 func WithScopeNotes(ctx context.Context, names *[]string) context.Context {
 	return context.WithValue(ctx, scopeNotesKey{}, names)
 }

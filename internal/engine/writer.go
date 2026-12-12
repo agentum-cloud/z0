@@ -119,8 +119,9 @@ func (w *hookWriter) Restore(resource, id string) error {
 }
 
 // runQueue runs the writes the hook of the stored write (op of r, old to rec) asked for, in order, one level deeper, as the same
-// actor, each through its own hook, rule, scope and outbox message. The first fault ends it: the transaction is then undone by the
-// caller. It reports whether any ran.
+// actor, each through its own hook, rule and outbox message, and under the scope of the outer write (the token is not asked again: see
+// scopeWith). The first fault ends it: the transaction is then undone by the caller. It reports whether any ran.
+// Law: Replay.inner_refusal_rolls_back
 func runQueue(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record) (bool, error) {
 	q, _ := ctx.Value(queueKey{}).(*queue)
 	if q == nil || len(q.runs) == 0 {

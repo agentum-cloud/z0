@@ -73,12 +73,18 @@ func asked(req model.Request) model.Request {
 // denial), and then one refusal names every scope: the rules' in ask order, then the built-in ones the token lacks, so that one
 // step-up is enough. A union that [model.ScopesOf] cannot send (more than model.MaxScopes) is a plain refusal, never cut
 // short: a cut challenge would be challenged again.
+//
+// An inner write (a Hook's Writer, a step of a flow, a cascade: Outer is set, and all asks of one write share it) is judged by the rules
+// alone: the token was checked once, for the scope of the action the client asked, and that scope covers everything the action does,
+// the writes it makes inside included. The inner write is not noted for a replay either: a replay holds the token to the scope of the outer write.
+// Law: Replay.first_run_scope_is_outer
 func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.Request) ([]model.Where, error) {
 	var (
 		want  []string
 		cause error
 		fs    []model.Where
 	)
+	inner := len(reqs) > 0 && reqs[0].Outer != nil
 	// lacking keeps the scopes of err and says whether it was a refusal that names some
 	lacking := func(err error) bool {
 		ref, ok := errors.AsType[*model.Refusal](err)
@@ -97,14 +103,19 @@ func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.
 		ruled[i] = got
 	}
 	for i, req := range reqs {
-		got, err := checkToken(ctx, r, req, ruled[i])
-		if err != nil && !lacking(err) {
-			return nil, err
+		got := ruled[i]
+		if !inner {
+			var err error
+			if got, err = checkToken(ctx, r, req, got); err != nil && !lacking(err) {
+				return nil, err
+			}
 		}
 		fs = append(fs, got...)
 	}
 	if want == nil {
-		model.NoteScopes(ctx, r, reqs...) // only the asks that passed: a refusal the write tolerates (the activate of a create) is no name it needs
+		if !inner {
+			model.NoteScopes(ctx, r, reqs...) // only the asks that passed: a refusal the write tolerates (the activate of a create) is no name it needs
+		}
 		return fs, nil
 	}
 	if want = model.ScopesOf(&model.ScopeError{Scopes: want}); want == nil {
@@ -163,7 +174,8 @@ func leftOut(ctx context.Context, rd *reader, r model.Resource, rec model.Record
 // checkToken is the automatic check of the scopes of the token, run AFTER the rules and only when none denied (a denial stays a
 // denial, so a probe never offers a control to a token whose user the rule refuses). A request with no token, or whose token is not
 // checked, is let through. A token that lacks the exact scope the request needs is refused with it, which answers 403
-// insufficient_scope for a record the actor can get. The check grants nothing: it only refuses.
+// insufficient_scope for a record the actor can get. The check grants nothing: it only refuses. It is made for the request of a client
+// alone (scopeWith skips it for an inner write).
 func checkToken(ctx context.Context, r model.Resource, req model.Request, fs []model.Where) ([]model.Where, error) {
 	held, ok := model.ActorFrom(ctx).CheckedScopes()
 	if !ok {
@@ -176,6 +188,8 @@ func checkToken(ctx context.Context, r model.Resource, req model.Request, fs []m
 }
 
 // ruleScope is scopeWith without the check of the token: what the rule of r allows. It keeps the field mask of the decision in rd.mask.
+// Every write, the outer and each inner one, is asked of its own rows.
+// Law: Replay.first_run_within_rows
 func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
 	// a handler-only write (r.Only), before any row: its op and its action, named or derived, are both asked, so neither key hides the other
 	for _, k := range [...]string{string(req.Op), req.Action} {
@@ -429,6 +443,7 @@ func ReplayScope(ctx context.Context, tx model.Tx, r model.Resource, deleted boo
 // names kept with the answer), and the read is no part of it (a token that may not read the record is told nothing of it, see the replay
 // in package rest). It reads nothing and asks no rule. One *model.Refusal names every scope the token lacks. A token that is not checked
 // passes, as it does for a write.
+// Law: Replay.replay_needs_every_stored_scope
 func ReplayCheck(ctx context.Context, r model.Resource, names []string) error {
 	held, ok := model.ActorFrom(ctx).CheckedScopes()
 	if !ok {

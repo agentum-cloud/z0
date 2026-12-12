@@ -723,22 +723,19 @@ type SlipLine struct{ Schema }
 func (SlipLine) Fields() []Field { return []Field{String("memo").MaxLen(10).Default("")} }
 func (SlipLine) Edges() []Edge   { return []Edge{To("slip", Slip{})} }
 
-// The token of a clerk holds the scope of the slip and not that of its line: the submit is refused with the scope it lacks, as the
-// line alone would be, and nothing is written.
-func TestAnInnerWriteNeedsTheScopeOfItsOwnResource(t *testing.T) {
+// The token of a clerk holds the scope of the slip and not that of its line: the submit commits and writes the line, since the scope of an
+// action covers the writes it makes inside (G1); the rows of the line judge the inner write, and a client that writes a line itself is
+// still asked for its scope.
+func TestAnInnerWriteIsCoveredByTheScopeOfItsAction(t *testing.T) {
 	t.Parallel()
 	v := func(_ context.Context, tok string) (Principal, error) {
-		scopes := []string{"slips:create", "slips:read", "slips:submit"}
-		if tok == "full" {
-			scopes = append(scopes, "slip_lines:create")
-		}
-		return Principal{Actor: tok, Scopes: scopes, Audience: bothAud, CheckScopes: true}, nil
+		return Principal{Actor: tok, Scopes: []string{"slips:create", "slips:read", "slips:submit", "slip_lines:read"}, Audience: bothAud, CheckScopes: true}, nil
 	}
 	f := newAuth(t, v, []Interface{Slip{}, SlipLine{}}, allowTables(Slip{}, SlipLine{})...)
-	do := func(tok, method, path, body string, h ...string) *httptest.ResponseRecorder {
+	do := func(method, path, body string, h ...string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Host = "localhost"
-		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Authorization", "Bearer clerk")
 		for i := 0; i+1 < len(h); i += 2 {
 			req.Header.Set(h[i], h[i+1])
 		}
@@ -746,17 +743,16 @@ func TestAnInnerWriteNeedsTheScopeOfItsOwnResource(t *testing.T) {
 		f.app.ServeHTTP(w, req)
 		return w
 	}
-	w := do("clerk", "POST", "/slips", `{}`, "Content-Type", "application/json")
+	w := do("POST", "/slips", `{}`, "Content-Type", "application/json")
 	id := partID(t, w.Body.String())
-	w = do("clerk", "POST", "/slips/"+id+"/submit", "", "If-Match", `"1"`)
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"insufficient_scope"`) || !strings.Contains(w.Body.String(), "slip_lines:create") {
-		t.Fatalf("submit without the line's scope: %d %s", w.Code, w.Body)
+	if w = do("POST", "/slips/"+id+"/submit", "", "If-Match", `"1"`); w.Code != 200 {
+		t.Fatalf("submit with the slip's scope alone: %d %s", w.Code, w.Body)
 	}
-	if b := do("full", "GET", "/slips/"+id, "").Body.String(); !strings.Contains(b, `"draft"`) {
-		t.Errorf("the slip after the refusal: %s", b)
+	if b := do("GET", "/slip_lines", "").Body.String(); strings.Count(b, `"slip_id"`) != 1 {
+		t.Errorf("the line of the submit: %s", b)
 	}
-	if w = do("full", "POST", "/slips/"+id+"/submit", "", "If-Match", `"1"`); w.Code != 200 {
-		t.Errorf("submit with both scopes: %d %s", w.Code, w.Body)
+	if w = do("POST", "/slip_lines", `{"slip_id":"`+id+`"}`, "Content-Type", "application/json"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "slip_lines:create") {
+		t.Errorf("a client's own write of a line: %d %s", w.Code, w.Body)
 	}
 }
 

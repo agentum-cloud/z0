@@ -265,7 +265,7 @@ refused on `$old` and `$new` as on `$input`.
 ## Who may move a run
 
 No table opens an action until an app adds the rows, and the seed opens none. Each of `pause`, `resume`, `retry`, `terminate` and `compensate` is a
-row of the table of `flow_runs` that names the action in `$request.action`; for a token, the scope is `flow_runs:<action>`. **An action needs a `patch`
+row of the table of `flow_runs` that names the action in `$request.action`; for a token, the scope is `flow_runs:<action>`, and it covers the cancel of the run's open waits that `compensate` and `terminate` make inside (no `flow_waits` scope is asked of the token; the rows of `flow_waits` still judge each write). **An action needs a `patch`
 row as well**, and `flow_runs:update` for a token, whenever its Hook writes more than the status: `pause` and `resume` write `paused_at`, `retry` and
 `compensate` the run's `try` (`compensate` also the mark that it compensates), and any action that leaves `paused` clears `paused_at`. A write that is an
 action and edits another field asks the table twice, as the action and as a patch ([policy.md](policy.md)); name both. The

@@ -499,9 +499,9 @@ The contract:
     `PATCH` of a client; there is no `Action` method and no bulk one (a loop). A body may hold Go numbers (`int`, `int64`, `float64`...): they
     are read as a JSON body would carry them. The Writer may be used from goroutines of the hook: its calls are serialized.
   - *What it runs through.* Each write goes through the code a client's write does: the Hook of its resource (which may write in
-    turn), its table and scope (the actor needs the right to the ledger line, not only to the invoice, and a token needs the scope
-    of `ledger_line:create`), its actions and `Strict`, the `Part` bump of its parents, its writers set and its outbox message.
-    Nothing is skipped. No row sees the write that asked for it ([policy.md](policy.md#what-a-table-sees-of-a-write)). There is no `If-Match` and no `Idempotency-Key` on an inner write.
+    turn), its table (the actor needs the right to the ledger line, not only to the invoice, so a row of the ledger line can ask `$request.scopes has "ledger_lines:create"`), its actions and `Strict`, the `Part` bump of its parents, its writers set and its outbox message.
+    **The scope of the token is checked once, for the action the client asked, and that scope covers the writes the action makes inside:** a token that holds `invoices:submit` submits, ledger line included, and needs no `ledger_lines:create`. An inner write is judged by the rows alone, so a Hook that writes a target the client picked, or answers an inner read, widens its action to what the rows allow. The token's scope names stay in `$request.scopes` for a row that asks for one.
+    Nothing else is skipped. No row sees the write that asked for it ([policy.md](policy.md#what-a-table-sees-of-a-write)). There is no `If-Match` and no `Idempotency-Key` on an inner write.
   - *What it sees.* The queue runs after the write is stored, so an inner write sees the record of the hook (a `Ref` to it resolves) and a row reads it.
     The answer of the client's write is the record read again after the queue ran: a `Part` line that bumped the invoice is in its
     `version` and `ETag`, equal to a `GET` right after.
