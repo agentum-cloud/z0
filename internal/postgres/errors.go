@@ -6,6 +6,7 @@ package postgres
 import (
 	"cmp"
 	"errors"
+	"fmt"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -29,6 +30,15 @@ func (s *Store) refuse(err error) error {
 		if cols, ok := s.unique[pe.ConstraintName]; ok {
 			return model.Conflict(cols, err)
 		}
+	}
+	return refusal(err)
+}
+
+// stillNamed is refusal for the error of an erase: a foreign key (23503) that still names the row is model.ErrStillNamed, the
+// error keeps the database's.
+func stillNamed(err error) error {
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "23503" {
+		return fmt.Errorf("%w: %w", model.ErrStillNamed, err)
 	}
 	return refusal(err)
 }
