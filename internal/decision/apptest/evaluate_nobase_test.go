@@ -12,7 +12,6 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
-	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // A version computed from the body alone (no reader) answers as before 18.12 (differential against d6cb7201): a row on a constant NULL, a
@@ -58,7 +57,7 @@ func TestEvaluateDraftAnswersAsBefore(t *testing.T) {
 			t.Fatal(c.name, err)
 		}
 		rd := onlyTables{t, map[string]any{"id": "d1", "name": "refunds", "resource": "refund"},
-			map[string]any{"id": "v1", "decision_id": "d1", "status": versionlife.StatusDraft, "table": doc}}
+			map[string]any{"id": "v1", "decision_id": "d1", "status": "draft", "table": doc}}
 		var body decision.EvaluateBody
 		d := json.NewDecoder(strings.NewReader(c.body))
 		d.UseNumber()

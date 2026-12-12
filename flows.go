@@ -6,7 +6,6 @@ package z0
 import (
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // The flow engine's five resources are core's, as the decision tables are: a flow, the versions of its definition, the runs of a version, the
@@ -22,7 +21,8 @@ func (flow) Fields() []Field {
 		String("name").MinLen(1).MaxLen(63).Unique().Filter(),
 		String("title").MaxLen(120).Optional(),
 		String("description").MaxLen(2000).Optional(),
-		String("active_version_id").MaxLen(36).Optional().Comment("The version in force; only an activation writes it."),
+		Time(fl.ActivatedKey).Optional().HookSet().Comment("The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow."),
+		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The operation event the definition in force is triggered by, <resource>.<op|action>; copied from the version at each activation, never written by a client."),
 		Bool(fl.OneRunKey).Optional().Default(true).Comment("One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live."),
 		Time(fl.CursorKey).Optional().Comment("The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone."),
 	}
@@ -31,30 +31,30 @@ func (flow) Fields() []Field {
 // Actor: a run acts as the flow, so z0 draws its id (a client names none).
 func (flow) Actor() bool { return true }
 
+// Edges: the version in force, written by the activate action alone (its Input; any other write of it is 400 immutable).
+func (flow) Edges() []Edge { return []Edge{To("active_version", flowVersion{}).Optional().Immutable()} }
+
+// Actions: activate puts a version of this flow in force; the request is judged by the table in force of flow.
+// Law: Decisions.one_activation_per_revision
+func (flow) Actions() []Action { return []Action{Act("activate").Input("active_version_id")} }
+
 // flowVersion is one version of the definition of a flow.
 type flowVersion struct{ Schema }
+
+// Immutable: a version is created, read and deleted, never written; the flow's activate action puts one in force.
+// Law: Decisions.immutable_resource_constant
+func (flowVersion) Immutable() bool { return true }
 
 // Fields lists the version.
 func (flowVersion) Fields() []Field {
 	return []Field{
 		JSON("definition").grammar(fl.DefinitionGrammar).Comment("The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md."),
 		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client."),
-		Enum("status").Values(versionlife.StatusDraft, versionlife.StatusActive, versionlife.StatusRetired, versionlife.StatusDiscarded).Default(versionlife.StatusDraft).Strict().Filter(),
-		Time(fl.ActivatedKey).Optional().HookSet().Comment("The instant of the latest activation; stamped by the activation, never written by a client. No due instant before it makes a run of the version."),
 	}
 }
 
 // Edges: the flow the version is of.
 func (flowVersion) Edges() []Edge { return []Edge{To("flow", flow{}).Immutable()} }
-
-// Actions are activate, discard and retire; retire is only a step of an activation.
-func (flowVersion) Actions() []Action {
-	return []Action{
-		Act("activate").Sets("status", versionlife.StatusActive).From(versionlife.StatusDraft, versionlife.StatusRetired),
-		Act("discard").Sets("status", versionlife.StatusDiscarded).From(versionlife.StatusDraft),
-		Act("retire").Sets("status", versionlife.StatusRetired).From(versionlife.StatusActive),
-	}
-}
 
 // flowRun is one run of a version. A client reads it and asks the actions; the engine writes it.
 type flowRun struct{ Schema }

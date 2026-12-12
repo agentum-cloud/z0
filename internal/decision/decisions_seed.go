@@ -52,9 +52,7 @@ func OwnerSet(ids []string) []string {
 // store that never had a decision the app's own tables ([z0.WithSeed]) go in force, with a warning. A set is written once: a set already
 // declared writes nothing (no version, no event) and last says whether it is still the newest. A new set acts, in this order: its row, the
 // app's own tables (all when no decision ever was, else those of core's seven resources only: each of the seven is put back in force from
-// code), core's tables for the owners (those of a resource the app's tables do not rule: the developer's table wins), and the discard of
-// every draft version (D4), so no approval of a draft counts after the table that judged its confirmers is replaced. An approval of a
-// retired version, made at its current version, still counts if that version is activated again (docs/deferred.md). Any error rolls the row back with the rest, so a refused set is not burnt. resolve, when not nil,
+// code), core's tables for the owners (those of a resource the app's tables do not rule: the developer's table wins). Any error rolls the row back with the rest, so a refused set is not burnt. resolve, when not nil,
 // turns each key of owners into the actor id core's tables name, after the app's own tables are in force; every key must resolve to an id
 // (D5). The context it is given makes the rules judge its writes by the app's own tables ([z0.WithSeed]) and never by the live ones, which
 // the departing owners can edit: a resource the app seeds no table for is closed to it (18.2e).
@@ -138,10 +136,8 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 			return false, false, err
 		}
 	}
-	if err := discardDrafts(ctx, tx, peers, by); err != nil {
-		return false, false, err
-	}
-	if len(ever) > 0 { // after the discard: a seed draft the hand-over discarded is a version still, and counts as the owners' discard (not offered again until the seed changes)
+	// G6 (F7): cancel the open approval_requests here. Law: ApprovalRequest.declare_voids_requests
+	if len(ever) > 0 {
 		j.patchSeed(ctx, tx, peers, by)
 	}
 	slog.Info("policy: the owners are declared; the decision tables are managed by: " + strings.Join(owners, ", "))
@@ -157,24 +153,6 @@ func resourcesOf(tables []seedTable) map[string]seedTable {
 		}
 	}
 	return out
-}
-
-// discardDrafts discards every draft version, as the API's discard does (status discarded, the event of the move): a draft written under
-// the owners before a declaration, and the approvals of it, never activate after it (D4). A version kept row stays, so its id is never reused.
-// Flow versions have no approval. The loop ends because a discarded version leaves the list of drafts.
-func discardDrafts(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) error {
-	drafts := model.Query{Filters: []model.Where{{Field: "status", Type: model.String, Cmp: model.Eq, Value: versionlife.StatusDraft}}, SortField: "created_at", SortType: model.Time, Limit: 500}
-	for {
-		live, err := tx.List(ResVersion, drafts)
-		if err != nil || len(live) == 0 {
-			return err
-		}
-		for _, v := range live {
-			if _, err := seedHandle(ctx, tx, peers, by).Move(ResVersion, versionlife.Str(v, "id"), "discard", nil); err != nil {
-				return err
-			}
-		}
-	}
 }
 
 // seedHandle is a fresh [engine.SeedDirect] Handle for one write of the declaration (a Handle writes a record once). Its outer request is the
@@ -236,7 +214,7 @@ func (j *Judge) putFlows(ctx context.Context, tx model.Tx, peers map[string]mode
 		if !ready {
 			continue // a draft: what it calls has no table of this start
 		}
-		if _, err := seedHandle(ctx, tx, peers, by).Move(resFlowVersion, versionlife.Str(v, "id"), "activate", nil); err != nil {
+		if _, err := seedHandle(ctx, tx, peers, by).Move(resFlow, ids[t.Name], "activate", map[string]any{"active_version_id": versionlife.Str(v, "id")}); err != nil {
 			return fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
 		}
 	}
@@ -438,7 +416,7 @@ func putInForce(ctx context.Context, tx model.Tx, peers map[string]model.Resourc
 	if err != nil {
 		return err
 	}
-	_, err = seedHandle(ctx, tx, peers, by).Move(ResVersion, versionlife.Str(v, "id"), "activate", nil)
+	_, err = seedHandle(ctx, tx, peers, by).Move(ResDecision, versionlife.Str(v, "decision_id"), "activate", map[string]any{"active_version_id": versionlife.Str(v, "id")})
 	return err
 }
 

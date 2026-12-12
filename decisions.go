@@ -15,7 +15,6 @@ import (
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/versionlife"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -33,12 +32,24 @@ func (decision) Fields() []Field {
 		String("title").MaxLen(120).Optional(),
 		String("description").MaxLen(2000).Optional(),
 		String("resource").MaxLen(40).Optional().Unique().Immutable().Filter().Comment("The resource this table is the permission table of, by name."),
-		String("active_version_id").MaxLen(36).Optional().Comment("The version in force; only an activation writes it."),
 	}
 }
 
+// Edges: the version in force, written by the activate action alone (its Input; any other write of it is 400 immutable).
+func (decision) Edges() []Edge {
+	return []Edge{To("active_version", DecisionVersion{}).Optional().Immutable()}
+}
+
+// Actions: activate puts a version of this decision in force; the request is judged by the table in force of decision.
+// Law: Decisions.one_activation_per_revision
+func (decision) Actions() []Action { return []Action{Act("activate").Input("active_version_id")} }
+
 // DecisionVersion is one version of the table of a decision.
 type DecisionVersion struct{ Schema }
+
+// Immutable: a version is created, read and deleted, never written; the decision's activate action puts one in force.
+// Law: Decisions.immutable_resource_constant
+func (DecisionVersion) Immutable() bool { return true }
 
 // Fields lists the version.
 func (DecisionVersion) Fields() []Field {
@@ -46,21 +57,11 @@ func (DecisionVersion) Fields() []Field {
 		JSON("table").grammar(dec.TableGrammar).Comment("The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md."),
 		String("reason").MaxLen(500).Optional().Comment("Why this change."),
 		JSON("warnings").Optional().HookSet().Comment("What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client."),
-		Enum("status").Values(versionlife.StatusDraft, versionlife.StatusActive, versionlife.StatusRetired, versionlife.StatusDiscarded).Default(versionlife.StatusDraft).Strict().Filter(),
 	}
 }
 
 // Edges: the decision the version is of.
 func (DecisionVersion) Edges() []Edge { return []Edge{To("decision", decision{}).Immutable()} }
-
-// Actions are activate, discard and retire; retire is only a step of an activation.
-func (DecisionVersion) Actions() []Action {
-	return []Action{
-		Act("activate").Sets("status", versionlife.StatusActive).From(versionlife.StatusDraft, versionlife.StatusRetired),
-		Act("discard").Sets("status", versionlife.StatusDiscarded).From(versionlife.StatusDraft),
-		Act("retire").Sets("status", versionlife.StatusRetired).From(versionlife.StatusActive),
-	}
-}
 
 // Writers: a version keeps who wrote it (actor and chain), so a row of an approval table can refuse a writer of the version it approves
 // (`writers intersects ...`); a move (activate, discard) keeps them.

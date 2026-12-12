@@ -22,7 +22,7 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 	return versionlife.Spec{
 		Check:  newCatalogue(rs, allowed).check,
 		Parent: ResFlow, Version: ResVersion, ParentKey: "flow_id", Pointer: "active_version_id",
-		Frozen: []string{"definition"}, Activated: ActivatedKey,
+		Copy: []string{"trigger_type"}, Activated: ActivatedKey,
 		MayCreate: func(ctx context.Context, req model.Request, rec map[string]any) error {
 			return versionlife.MayCreate(ctx, allowed, req, rec)
 		},
@@ -45,10 +45,7 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 				if req.Op == model.OpDelete || req.Op == model.OpRestore {
 					return nil
 				}
-				if err := spec.MayCreate(ctx, req, rec); err != nil {
-					return err
-				}
-				if err := spec.GuardPointer(req, rec); err != nil {
+				if err := spec.ParentHook(ctx, req, rec); err != nil {
 					return err
 				}
 				if err := versionlife.NameNotID(req, rec); err != nil {
@@ -311,17 +308,17 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 			}
 			rec["one_per_record"] = f[OneRunKey] != false
 			key := versionlife.Str(rec, "trigger_key")
-			if strings.HasPrefix(key, KeySchedule) || strings.HasPrefix(key, KeyAt) { // a due instant makes a run only for the version in force, as this transaction reads it
+			if strings.HasPrefix(key, KeySchedule) || strings.HasPrefix(key, KeyAt) { // a due instant makes a run only for the version in force, as this transaction reads it (the pointer of the flow f)
 				ver, found, err := model.ReaderFrom(ctx).Get(ResVersion, versionlife.Str(rec, "flow_version_id"))
 				switch {
 				case err != nil:
 					return err
-				case !found || versionlife.Str(ver, "status") != versionlife.StatusActive:
+				case !found || versionlife.Str(f, "active_version_id") != versionlife.Str(rec, "flow_version_id"):
 					return model.FieldError{Field: "/flow_version_id", Code: "not_active", Detail: "a due instant makes a run only of the version in force"}
 				}
 				// a due before the version's CURRENT activation never runs, whichever row of an earlier activation brings it (a version activated again)
 				if due, ok := KeyDue(key); ok {
-					if at, err := time.Parse(time.RFC3339Nano, versionlife.Str(ver, ActivatedKey)); err == nil && due.Before(at) {
+					if at, err := time.Parse(time.RFC3339Nano, versionlife.Str(f, ActivatedKey)); err == nil && due.Before(at) {
 						return model.FieldError{Field: "/trigger_key", Code: "before_activation", Detail: "the due instant is before the activation of the version in force"}
 					}
 				}

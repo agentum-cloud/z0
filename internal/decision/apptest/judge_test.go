@@ -20,7 +20,6 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // ruledApp is an app of the decision tables under the real judge. While open is set every request is let through: the only way to put the first
@@ -139,7 +138,7 @@ func TestActivateJudgedByActive(t *testing.T) {
 	a.want(403, "PATCH", allowAll, `{"status":"active"}`, `"decision":"tables-access"`) // the raw patch is the same move
 	cursed := a.draft(tables, "cursed", permTable("", row("all", "allow", actionIn(versionActions))))
 	a.want(403, "POST", cursed+"/activate", "", `"row":"never-the-cursed"`)
-	if got := a.inForce(tables); got != seed || a.status(allowAll) != versionlife.StatusDraft {
+	if got := a.inForce(tables); got != seed || a.status(allowAll) != "draft" {
 		t.Fatalf("a refused activation changed what is in force: %s", got)
 	}
 
@@ -159,13 +158,13 @@ func TestActivateJudgedByActive(t *testing.T) {
 	// the next one replaces it: the old one is retired, and may be activated again
 	second := a.draft(refunds, "blessed", permTable("", row("none", "allow", actionIn(`"list"`))))
 	a.want(200, "POST", second+"/activate", "")
-	if a.inForce(refunds) != second || a.status(first) != versionlife.StatusRetired {
+	if a.inForce(refunds) != second || a.status(first) != "retired" {
 		t.Fatalf("in force %s, the old one %s", a.inForce(refunds), a.status(first))
 	}
 	a.want(403, "POST", "/refunds", `{"amount":5}`, `"decision":"refunds-access"`, `"row":"default"`)
 	a.want(200, "POST", first+"/activate", "")
 	a.want(201, "POST", "/refunds", `{"amount":5}`)
-	if a.status(second) != versionlife.StatusRetired {
+	if a.status(second) != "retired" {
 		t.Fatal("not retired")
 	}
 
@@ -176,7 +175,7 @@ func TestActivateJudgedByActive(t *testing.T) {
 	// a new table of versions is judged by the current one, and rules the next activation only after it is in force
 	next := a.draft(tables, "blessed", permTable("", row("editors", "allow", actionIn(`"get","list","create","patch"`))))
 	a.want(200, "POST", next+"/activate", "")
-	if a.inForce(tables) != next || a.status(seed) != versionlife.StatusRetired {
+	if a.inForce(tables) != next || a.status(seed) != "retired" {
 		t.Fatal("the table of versions was not replaced")
 	}
 	a.want(403, "POST", a.draft(refunds, "blessed", permTable("", anyRow))+"/activate", "")
@@ -361,7 +360,7 @@ func TestStaleReferenceCloses(t *testing.T) {
 		t.Fatalf("%d lines, want one: %s", n, logs)
 	}
 	a.want(422, "POST", waiting+"/activate", "", "amount")
-	if a.inForce(refunds) != inForce || a.status(waiting) != versionlife.StatusDraft {
+	if a.inForce(refunds) != inForce || a.status(waiting) != "draft" {
 		t.Fatal("a stale version was activated")
 	}
 }

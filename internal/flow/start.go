@@ -65,7 +65,14 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 			return err
 		}
 	}
-	if !found || versionlife.Str(ver, "status") != versionlife.StatusActive {
+	if found { // the version must be the one in force of its flow, as this transaction reads it
+		f, _, err := rd.Get(ResFlow, versionlife.Str(ver, "flow_id"))
+		if err != nil {
+			return err
+		}
+		found = versionlife.Str(f, "active_version_id") == vid
+	}
+	if !found {
 		return model.FieldError{Field: given, Code: "not_active", Detail: "a run is started from the version in force"}
 	}
 	for _, k := range []string{"input", "started_by", "started_via", "trigger_key", "node", DueKey} {

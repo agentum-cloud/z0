@@ -35,17 +35,14 @@ func (j *Judge) Hooks(rs []model.Resource) []model.Resource {
 	return out
 }
 
-// decisionHook refuses a resource the app has not, and a client's write of active_version_id. A create is first asked of the rules
-// ([versionlife.MayCreate]), so a caller with no right is not told which resources the app has.
+// decisionHook refuses a resource the app has not, and checks the activation of a version ([versionlife.Spec.ParentHook], which first asks a
+// create of the rules, so a caller with no right is not told which resources the app has).
 // Law: Decisions.activate_judged_by_active
 func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[string]any) error {
 	if req.Op == model.OpDelete || req.Op == model.OpRestore {
 		return nil
 	}
-	if err := versionlife.MayCreate(ctx, j.core, req, rec); err != nil {
-		return err
-	}
-	if err := j.spec().GuardPointer(req, rec); err != nil {
+	if err := j.spec().ParentHook(ctx, req, rec); err != nil {
 		return err
 	}
 	// a flow names a table by its name or its id, and a value of the shape of an id is an id only: no table is named so
@@ -64,7 +61,6 @@ func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[str
 func (j *Judge) spec() versionlife.Spec {
 	return versionlife.Spec{
 		Parent: ResDecision, Version: ResVersion, ParentKey: "decision_id", Pointer: "active_version_id",
-		Frozen: []string{"table", "reason"},
 		MayCreate: func(ctx context.Context, req model.Request, rec map[string]any) error {
 			return versionlife.MayCreate(ctx, j.core, req, rec)
 		},

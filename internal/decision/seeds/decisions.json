@@ -1,18 +1,16 @@
 [
  {"name":"decisions-access","resource":"decision","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","evaluate"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","evaluate","activate"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
     {"key":"keep-the-permission-tables","when":{"all":[{"field":"$request.action","in":["delete"]},{"field":"resource","ne":null}]},"then":{"effect":"deny"}}]}},
  {"name":"decision-versions-access","resource":"decision_version","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","discard","activate"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
-    {"key":"only-its-creator-edits","when":{"all":[{"field":"$request.action","in":["update","patch","delete","restore"]},{"field":"created_by","ne":{"ref":"$actor.id"}}]},"then":{"effect":"deny"}}]}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}}]}},
  {"name":"flows-access","resource":"flow","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","activate"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
     {"key":"engine-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}},
     {"key":"engine-cursor","when":{"all":[{"field":"$request.action","in":["patch"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
  {"name":"flow-versions-access","resource":"flow_version","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","discard","activate"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
-    {"key":"engine-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}},
-    {"key":"only-its-creator-edits","when":{"all":[{"field":"$request.action","in":["update","patch","delete","restore"]},{"field":"created_by","ne":{"ref":"$actor.id"}}]},"then":{"effect":"deny"}}]}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
+    {"key":"engine-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
  {"name":"flow-runs-access","resource":"flow_run","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
     {"key":"engine","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},

@@ -225,7 +225,7 @@ func inForce(rd model.Reader, resource string) (in source, table any, ok bool, e
 		return in, nil, false, nil
 	}
 	v, found, err := rd.Get(ResVersion, in.version)
-	if err != nil || !found || v["status"] != versionlife.StatusActive || v["decision_id"] != ds[0]["id"] {
+	if err != nil || !found || v["decision_id"] != ds[0]["id"] {
 		return in, nil, false, err
 	}
 	return in, v["table"], true, nil
