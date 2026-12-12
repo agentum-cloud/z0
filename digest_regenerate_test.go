@@ -124,7 +124,7 @@ func TestARegenerateShowsTheNewValueOnceToAPerson(t *testing.T) {
 		t.Fatalf("regenerate: %d %s", c, got)
 	}
 	r := rotRow(t, store, "rot", id)
-	if r["token"] != model.DigestHex(v2) || r["old"] != model.DigestHex(v1) || r["hint"] != v2[:6] {
+	if r["token"] != DigestOf(v2) || r["old"] != DigestOf(v1) || r["hint"] != v2[:6] { // DigestOf is the stored column: what a module compares with
 		t.Errorf("stored %v / %v / %v, want the digest and hint of the new value and the digest of the old one as the previous", r["token"], r["old"], r["hint"])
 	}
 	if until := rotTime(t, r["old_until"]); until.Before(before.Add(time.Hour-time.Second)) || until.After(time.Now().Add(time.Hour+time.Second)) {
