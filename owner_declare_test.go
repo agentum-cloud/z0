@@ -5,7 +5,6 @@ package z0
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -461,8 +460,8 @@ func TestAnOldOwnerLosesManagementAtTheHandOver(t *testing.T) {
 			_, err := tx.Action("decision", alpha, "activate", map[string]any{"active_version_id": draft})
 			return err
 		},
-		"create a decision":  func(tx Tx) error { _, err := tx.Create("decision", map[string]any{"name": "ann-made"}); return err },
-		"create a flow":      func(tx Tx) error { _, err := tx.Create("flow", map[string]any{"name": "ann-flow"}); return err },
+		"create a decision": func(tx Tx) error { _, err := tx.Create("decision", map[string]any{"name": "ann-made"}); return err },
+		"create a flow":     func(tx Tx) error { _, err := tx.Create("flow", map[string]any{"name": "ann-flow"}); return err },
 	} {
 		// her own draft is one she may no longer read, so it is a record that is not there for her: the same answer as a person is given
 		if err := ownerAs(t, a, "ann", fn); !errors.Is(err, ErrForbidden) && (name != "activate her draft" || !errors.Is(err, ErrNotFound)) {
