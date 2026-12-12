@@ -28,6 +28,9 @@ func (flow) Fields() []Field {
 	}
 }
 
+// Actor: a run acts as the flow, so z0 draws its id (a client names none).
+func (flow) Actor() bool { return true }
+
 // flowVersion is one version of the definition of a flow.
 type flowVersion struct{ Schema }
 

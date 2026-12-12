@@ -144,7 +144,7 @@ func newPOS(t *testing.T) *pos {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	p := &pos{t: t, url: ts.URL, db: db, mcp: cs, flow: uuid4()}
+	p := &pos{t: t, url: ts.URL, db: db, mcp: cs}
 	p.install()
 	return p
 }
@@ -193,6 +193,7 @@ func (p *pos) activate(path string) {
 // install creates and activates the seven policy tables of inputs/policies.json (the flow's identity is the one id they name) and the flow.
 func (p *pos) install() {
 	p.t.Helper()
+	p.flow, _ = p.create("/flows", map[string]any{"name": "pos-checkout"})["id"].(string) // z0 draws the id of a flow: the tables name it after
 	var tables map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(strings.ReplaceAll(policiesJSON, `"@flow"`, `"`+p.flow+`"`)), &tables); err != nil {
 		p.t.Fatal(err)
@@ -206,9 +207,6 @@ func (p *pos) install() {
 		d := p.create("/decisions", map[string]any{"name": "pos-" + r, "resource": r})
 		v := p.create("/decision_versions", map[string]any{"decision_id": d["id"], "table": tables[r]})
 		p.activate("/decision_versions/" + v["id"].(string))
-	}
-	if f := p.create("/flows", map[string]any{"id": p.flow, "name": "pos-checkout"}); f["id"] != p.flow {
-		p.t.Fatalf("the flow has the id %v, want %s", f["id"], p.flow)
 	}
 	v := p.create("/flow_versions", map[string]any{"flow_id": p.flow, "definition": json.RawMessage(checkoutJSON)})
 	p.activate("/flow_versions/" + v["id"].(string))

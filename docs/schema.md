@@ -182,7 +182,7 @@ z0 adds these fields to every resource: `id` (a UUID v4), `version` (the ETag, w
 `created_by`, `updated_by`, `deleted_by`, `created_kind`, `created_via`. A client cannot write them and a schema cannot declare a field of the same name.
 `created_kind` and `created_via` (Experimental) say who made the record, beside `created_by`: the kind of the principal of the create (`person`, `agent` or `service`; a handler's own write has none, so `created_kind` is empty) and the agent it acted through (`Principal.Via`). They are set at the create and never changed. Each is absent (NULL) when unknown or there was no agent, on every record made before the columns existed, and on rows a module writes with its own SQL, so `created_kind` `eq` or `in` never matches such a record. An existing table gets both columns from `migrate diff` (nullable); apply it, then deploy. One exception: a create may carry its own `id`,
 a UUID v4 in lower case (anything else is 400 `invalid_id`; one already used, a deleted record's too, is 409); the `id` of a
-record never changes, and one sent with an update is ignored. `POST /batch` makes up to 100 changes to any resources in one
+record never changes, and one sent with an update is ignored. A resource that declares `Actor()` (`flow`, `user`, `api_key`) takes none: z0 draws its id, and a create that names one is 400 `invalid_id`. `POST /batch` makes up to 100 changes to any resources in one
 transaction, each operation naming its `resource` (`orders`), so a customer with its own `id` and the order that names it
 are made both or neither.
 
@@ -370,6 +370,11 @@ A method `Unstored() bool` (Experimental) that returns true declares a resource 
 link of the entry (so `/mcp` cannot reach it): a module asks about it through `z0.Allowed`, and its permission table judges it (with
 none in force it is closed). The catalogue's vocabulary names it, so a row can be written for it. It needs no table or route: `New`
 refuses one that is the target of an edge or declares an edge, a `File`, `Writers`, `Public` or `Actions`, with one fault naming them.
+
+A method `Actor() bool` (Experimental) that returns true declares a resource whose record id becomes an actor: a `Principal.Actor` or
+`Via` (core's `flow`, identity's `user` and `api_key`). z0 draws every id of it, and a create that names an `id` from outside answers 400
+`invalid_id`, on every road (REST, `/batch`, `/mcp`, a flow step, a Hook's Writer): a record of another resource could otherwise be given the id
+of a user and act as it. Only a [z0.Do] write of a module may name the id (identity draws a user's own). A new resource of this kind carries it.
 
 A method `Immutable() bool` (Experimental) that returns true declares a resource whose records never change once created: a record
 may be deleted, never updated, patched or restored. The catalogue has no update, patch or restore row for it, so there is no such

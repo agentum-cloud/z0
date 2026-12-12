@@ -86,8 +86,10 @@ func IssuedSchema(r Resource) map[string]any {
 func CreateSchema(r Resource) map[string]any {
 	s := ReplaceSchema(r)
 	delete(s, "description") // the record's, not the body's: as OpenAPI has always had it
-	s["properties"].(map[string]any)["id"] = map[string]any{"type": "string", "format": "uuid", "pattern": ClientIDPattern,
-		"description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409"}
+	if !r.Actor {            // z0 draws the id of an actor's resource: a body that names one is 400
+		s["properties"].(map[string]any)["id"] = map[string]any{"type": "string", "format": "uuid", "pattern": ClientIDPattern,
+			"description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409"}
+	}
 	for _, f := range r.Fields {
 		if f.Secret && !f.Optional && !f.HookSet { // a create must set it, unless the Hook gives it (a body that names it is refused)
 			req, _ := s["required"].([]string)

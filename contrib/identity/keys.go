@@ -35,6 +35,9 @@ type APIKey struct{ z0.Schema }
 // Scopes declares identity:keys, the scope that mints keys, which no operation of the resource names.
 func (APIKey) Scopes() []string { return []string{keysScope} }
 
+// Actor: the id of a key is the Via of an agent's token, so a create names none.
+func (APIKey) Actor() bool { return true }
+
 // Fields: the member `actor` is the id of the user the key acts as.
 func (APIKey) Fields() []z0.Field {
 	return []z0.Field{

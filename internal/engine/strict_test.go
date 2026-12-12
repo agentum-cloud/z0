@@ -80,7 +80,7 @@ func refused(err error) bool {
 }
 
 func (a *strictApp) create(body model.Record) error {
-	if err := engine.PrepareCreate(a.r, body); err != nil {
+	if err := engine.PrepareCreate(a.r, body, false); err != nil {
 		return err
 	}
 	return a.store.Do(a.t.Context(), func(tx model.Tx) error {

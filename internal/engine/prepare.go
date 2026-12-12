@@ -106,10 +106,15 @@ func normalize(r model.Resource, rec model.Record) {
 // PrepareCreate is Prepare for a create, which may carry the id the client chose:
 // a UUID version 4 in lower case (model.ClientID), else the fault /id
 // invalid_id, listed with the other faults of the record. A good id stays in rec;
-// StampCreate uses it.
-func PrepareCreate(r model.Resource, rec model.Record) error {
+// StampCreate uses it. The resource of an actor (model.Resource.Actor) takes none from a client: only an own write (a Do's) may name its id.
+func PrepareCreate(r model.Resource, rec model.Record, own bool) error {
 	chosen, has := rec["id"]
 	id, ok := model.ClientID(chosen)
+	detail := `field "id" must be a UUID version 4 in lower case`
+	// Law: Accounts.actor_tags_disjoint
+	if ok && r.Actor && !own {
+		ok, detail = false, `field "id" cannot be written: z0 draws the id of a `+r.Name+`, which becomes an actor`
+	}
 	named := checkGenerated(r, nil, rec)                                                          // the client's body, before prepare puts the defaults in
 	err := prepare(r, rec, false, func(f model.Field) bool { return f.HookSet || f.ServerSet() }) // the hook gives these their value: checked after it; z0 makes a digest and its hint (checkGenerated refuses a body that names them)
 	if err == nil {
@@ -122,7 +127,7 @@ func PrepareCreate(r model.Resource, rec model.Record) error {
 		rec["id"] = id
 		return err
 	}
-	faults := []FieldError{{Field: "/id", Code: model.CodeInvalidID, Detail: `field "id" must be a UUID version 4 in lower case`}}
+	faults := []FieldError{{Field: "/id", Code: model.CodeInvalidID, Detail: detail}}
 	if inv, isInv := errors.AsType[*Invalid](err); isInv {
 		faults = append(faults, inv.Errs...)
 	} else if err != nil {

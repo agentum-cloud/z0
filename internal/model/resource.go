@@ -77,6 +77,9 @@ type Resource struct {
 	// patch or restore row, so no route (a request answers 405), no OpenAPI path, no control and no /mcp reach for them, and the engine
 	// refuses them as well for a Do and a Hook's Writer (see Changes). It declares no action and no Digest field.
 	Immutable bool
+	// Actor says the id of a record of the resource becomes a Principal's Actor or Via (a flow, a user, a key): z0 draws it, and a create
+	// that names an id is refused (400 invalid_id) unless it is a Do's own write.
+	Actor bool
 
 	vocab *vocab // set by Link: see Vocabulary
 }

@@ -25,6 +25,9 @@ import (
 // schema.All without a word.
 type User struct{ z0.Schema }
 
+// Actor: the id of a user is an actor's, so the API names none; the module draws it ([createUser]) and writes it as its own.
+func (User) Actor() bool { return true }
+
 // Fields: email is what the user typed; email_key is the match key (see [EmailKey]), the only column a lookup uses. The members of the module are
 // Immutable (only its actions change them) or HookSet (the application's own SQL sets them).
 func (User) Fields() []z0.Field {

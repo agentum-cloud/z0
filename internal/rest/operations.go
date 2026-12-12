@@ -28,7 +28,7 @@ type operation struct {
 func (op operation) prepare(r model.Resource, rec model.Record) error {
 	switch op.Body {
 	case model.BodyCreate:
-		return engine.PrepareCreate(r, rec)
+		return engine.PrepareCreate(r, rec, false)
 	case model.BodyPatch, model.BodyMove:
 		return engine.Prepare(r, rec, true) // a patch is checked after it is merged
 	}
