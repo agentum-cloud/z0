@@ -12,50 +12,41 @@ import (
 // them. The names come from the declaration and nothing else; a scope admits an operation only by its exact name (round table 56
 // #7): no scope implies another, and none reads a Secret (a Secret is cut at every exit, whatever the scope).
 
-// ScopeNames are the scope names of r: "<plural>:read", ":create", ":update", ":delete", ":restore", one for each declared move
-// (":" and its name) and one for each of its Reads, then the names its schema declares (Scopes) that no operation names. An Immutable
-// resource has no ":update" and no ":restore": no operation of its catalogue needs them (see Changes).
+// ScopeNames are the scope names of r: the Scope column of its Catalogue (one name for each operation: "<plural>:read", ":list",
+// ":create", ":update", ":patch", ":delete", ":restore", the name of each move and Read, the Digest's activate and regenerate, the upload,
+// download and open of each File field), then the names its schema declares (Scopes) that no operation names. An Immutable resource has
+// no ":update", ":patch" or ":restore": no operation of its catalogue needs them (see Changes).
 func (r Resource) ScopeNames() []string {
-	out := []string{r.Plural + ":read", r.Plural + ":create"}
-	if r.Changes(OpUpdate) {
-		out = append(out, r.Plural+":update")
-	}
-	out = append(out, r.Plural+":delete")
-	if r.Changes(OpRestore) {
-		out = append(out, r.Plural+":restore")
-	}
-	for _, m := range r.Moves {
-		out = append(out, r.Plural+":"+m.Name)
-	}
-	for _, q := range r.Reads {
-		out = append(out, r.Plural+":"+q.Name)
+	var out []string
+	for _, o := range Catalogue(r) {
+		if !slices.Contains(out, o.Scope) {
+			out = append(out, o.Scope)
+		}
 	}
 	return append(out, r.Scopes...)
 }
 
-// scopeOf is the scope a request of r needs (see scopeFor).
-func (r Resource) scopeOf(req Request) string { return r.scopeFor(req.Op, req.Action) }
-
-// scopeFor is the scope an operation of r needs, and the one function that names it, for the check of a request and for the
-// catalogue: the read for a get and a list, the move's (or action's) name for a write that is one, else the verb of its operation (a patch is
-// an update).
-// Law: Scopes.exact_scope
-func (r Resource) scopeFor(op Op, move string) string {
-	p := r.Plural + ":"
-	switch op {
-	case OpCreate:
-		return p + "create"
-	case OpUpdate, OpPatch:
-		if _, ok := r.MoveByName(move); ok || slices.ContainsFunc(r.Reads, func(q ReadOp) bool { return q.Name == move }) {
-			return p + move
-		}
-		return p + "update"
-	case OpDelete:
-		return p + "delete"
-	case OpRestore:
-		return p + "restore"
+// scopeOf is the scope a request of r needs (see ScopeName): the name of its action counts for a PUT or a PATCH only.
+func (r Resource) scopeOf(req Request) string {
+	if req.Op != OpUpdate && req.Op != OpPatch {
+		return r.ScopeName(req.Op, "")
 	}
-	return p + "read"
+	return r.ScopeName(req.Op, req.Action)
+}
+
+// ScopeName is the scope an operation of r needs, and the one function that names it: for the check of a request, for the Scope column
+// of the catalogue and for what a route asks of a token itself. With a name (a move, a Read, the Digest's activate and regenerate,
+// "upload_<f>", "download_<f>" and "open_<f>") it is "<plural>:<name>"; without one it is the verb of the operation, and a get's is "read".
+// A name that is no operation of r is a scope no token holds: it refuses, and the test of the catalogue finds it.
+// Law: Scopes.one_op_one_scope
+func (r Resource) ScopeName(op Op, name string) string {
+	if name != "" {
+		return r.Plural + ":" + name
+	}
+	if op == OpGet {
+		return r.Plural + ":read"
+	}
+	return r.Plural + ":" + string(op)
 }
 
 // CheckScopes asks the scopes a token holds what req needs, by its exact name: need is the one scope it lacks, nil when it holds it.

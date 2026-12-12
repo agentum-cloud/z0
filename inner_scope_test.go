@@ -209,7 +209,7 @@ func TestAToolCallCarriesTheScopeOfItsActionOverItsInnerWrite(t *testing.T) {
 	ts := httptest.NewServer(f.app)
 	t.Cleanup(ts.Close)
 	tok := func(scopes string) string { return base64.RawURLEncoding.EncodeToString([]byte("u|" + scopes)) }
-	cs, err := mcpWithToken(ts, tok("lodgers:create lodgers:read"))
+	cs, err := mcpWithToken(ts, tok("lodgers:create lodgers:list"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestAToolCallCarriesTheScopeOfItsActionOverItsInnerWrite(t *testing.T) {
 	if isErr || !strings.Contains(text, `"status":201`) {
 		t.Fatalf("the create: %v %s", isErr, text)
 	}
-	if w := f.do("GET", "/lodger_notes", bearerOf(tok("lodger_notes:read"))...); w.Code != 200 || strings.Count(w.Body.String(), `"memo":"x"`) != 1 {
+	if w := f.do("GET", "/lodger_notes", bearerOf(tok("lodger_notes:list"))...); w.Code != 200 || strings.Count(w.Body.String(), `"memo":"x"`) != 1 {
 		t.Errorf("the lines: %d %s", w.Code, w.Body)
 	}
 }
@@ -249,8 +249,9 @@ func TestAMoveOfARunNeedsItsOwnScopeAlone(t *testing.T) {
 				} else {
 					_, run = waiting(t, w, "1h")
 				}
-				// what a client reads to act: the run, and the flow and version its record names (check A asks their :read, as it always did)
-				reads := "flow_runs:read flows:read flow_versions:read"
+				// the action's scope covers the reads its own route makes (the run, and the flow and version its record names): a token
+				// that holds it alone acts, and the same token reads none of those records
+				reads := "flow_runs:read"
 				scope, path := "flow_runs:"+c.move, "/flow_runs/"+run
 				etag := w.etag(path)
 				code, b := w.scoped(reads, "POST", path+"/"+c.move, "", "If-Match", etag)
@@ -262,6 +263,9 @@ func TestAMoveOfARunNeedsItsOwnScopeAlone(t *testing.T) {
 				}
 				method, href, hdr := "POST", path+"/"+c.move, []string{"If-Match", etag}
 				if c.form {
+					if code, b := w.scoped(scope, "GET", path, ""); code != 403 || !strings.Contains(b, "flow_runs:read") {
+						t.Fatalf("a get of the run with the scope of the move alone: %d %s", code, b)
+					}
 					_, doc := w.scoped(reads+" "+scope, "GET", path, "", "Accept", "application/vnd.z0+json")
 					var d struct {
 						Controls map[string]struct {
@@ -279,11 +283,14 @@ func TestAMoveOfARunNeedsItsOwnScopeAlone(t *testing.T) {
 					}
 				}
 				hdr = append(hdr, "Idempotency-Key", "k-"+c.move)
-				if code, b = w.scoped(reads+" "+scope, method, href, "", hdr...); code != 200 || w.waitStatus(run) != fl.WaitCancelled {
+				if code, b = w.scoped(scope, method, href, "", hdr...); code != 200 || w.waitStatus(run) != fl.WaitCancelled {
 					t.Fatalf("the move with its scope alone: %d %s, the wait %v", code, b, w.waitStatus(run))
 				}
-				if code, b = w.scoped(reads+" "+scope, method, href, "", hdr...); code != 200 {
+				if code, b = w.scoped(scope, method, href, "", hdr...); code != 200 {
 					t.Errorf("the replay with its scope alone: %d %s", code, b)
+				}
+				if code, b = w.scoped(scope, "GET", path, ""); code != 403 || !strings.Contains(b, "flow_runs:read") {
+					t.Errorf("a get of the run with the scope of the move alone: %d %s", code, b)
 				}
 				if code, b = w.scoped(reads, method, href, "", hdr...); code != 403 || strings.Contains(b, "flow_waits") || !strings.Contains(b, scope) {
 					t.Errorf("the replay without it: %d %s", code, b)

@@ -23,7 +23,16 @@ var raster = []string{"image/jpeg", "image/png", "image/webp", "image/gif"}
 // is the one for a record that is absent. The bytes then come under the STORED type, never one guessed from the name, with nosniff and
 // a sandbox policy, so a browser that opens them runs nothing.
 func (h resourceHandler) serveFile(w http.ResponseWriter, req *http.Request, field string, inline bool) {
-	rec, ok, _, err := engine.GetExpand(req.Context(), h.store, h.r, h.id(req), false, nil, nil)
+	kind := "download"
+	if inline {
+		kind = "open"
+	}
+	ctx, err := engine.AsOperation(req.Context(), h.r, h.r.ScopeName("", kind+"_"+field)) // its own scope covers the get it makes; the rows still judge a get
+	if err != nil {
+		h.forbidden(w, req, err)
+		return
+	}
+	rec, ok, _, err := engine.GetExpand(ctx, h.store, h.r, h.id(req), false, nil, nil)
 	if err != nil {
 		h.fail(w, req, err)
 		return
@@ -41,7 +50,7 @@ func (h resourceHandler) serveFile(w http.ResponseWriter, req *http.Request, fie
 		problem(w, http.StatusNotAcceptable, codeNotAcceptable, "this file is not shown inline: download it")
 		return
 	}
-	body, err := h.files.st.Open(req.Context(), id)
+	body, err := h.files.st.Open(ctx, id)
 	if err != nil {
 		slog.Error("z0: the bytes of a file are missing", "resource", h.r.Name, "field", field, "file", id, "err", err)
 		problem(w, http.StatusNotFound, codeNotFound, model.TextNotFound)

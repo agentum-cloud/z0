@@ -37,8 +37,8 @@ func TestTheCatalogueAndOpenAPIOfAPreviousDigest(t *testing.T) {
 	if row == nil {
 		t.Fatalf("a Digest field with a previous digest has no regenerate row")
 	}
-	if row.Scope != "keys:update" || row.Body != model.BodyMove || !row.Version || row.Path != "/{id}/regenerate" || row.Method != "POST" {
-		t.Errorf("the regenerate row is %+v, want scope keys:update, a body that takes no member, If-Match, POST /{id}/regenerate", *row)
+	if row.Scope != "keys:regenerate" || row.Body != model.BodyMove || !row.Version || row.Path != "/{id}/regenerate" || row.Method != "POST" {
+		t.Errorf("the regenerate row is %+v, want scope keys:regenerate, a body that takes no member, If-Match, POST /{id}/regenerate", *row)
 	}
 	doc, err := OpenAPI(model.Link([]model.Resource{rotating}))
 	if err != nil {

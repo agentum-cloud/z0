@@ -210,20 +210,17 @@ func Catalogue(r Resource) []Operation {
 		rows = append(rows, uploadRow(r, f), fileReadRow(r, f, "download"), fileReadRow(r, f, "open"))
 	}
 	for i, o := range rows {
-		op, move := o.Op, ""
+		move := ""
 		edge := slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Type == Ref })
 		if o.Move != nil {
 			edge = slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Type == Ref && slices.Contains(o.Move.Input, f.Name) })
 			move = o.Move.Name
 			rows[i].From, rows[i].To = slices.Clone(o.Move.From), o.Move.To
 		}
-		if o.Read != nil {
-			move = o.Read.Name
+		if o.Read != nil || o.Field != "" { // a Read, and an upload, a download or an open: the row's own name
+			move = o.Name
 		}
-		rows[i].Scope = r.scopeFor(op, move)
-		if o.Body == BodyFile {
-			rows[i].Scope = r.Plural + ":create" // or ":update": the upload route accepts either
-		}
+		rows[i].Scope = r.ScopeName(o.Op, move)
 		rows[i].describe(r, edge)
 	}
 	return rows

@@ -181,7 +181,7 @@ func bumpParents(tx model.Tx, peers map[string]model.Resource, r model.Resource,
 // shown is the field mask of the decision that allowed the write: the answer shows what a get of the record would.
 func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record, by model.Stamp, shown map[string]model.Cond) (model.Record, error) {
 	if op != model.OpDelete {
-		if err := checkTargets(ctx, tx, r, rec); err != nil {
+		if err := checkTargets(ctx, tx, r, old, rec); err != nil {
 			return nil, err
 		}
 		if err := checkDepth(ctx, tx, r, old, rec); err != nil {

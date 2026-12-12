@@ -29,15 +29,22 @@ func (e *Referenced) Error() string {
 // does so can be restored. A record that is deleted names nothing that matters, but its targets are checked all the same:
 // the only writes that reach here make it live. It reads every target of the record, also one a patch did not change: that
 // catches a row a migration left without a live target.
+// A target the write names (a create, or a Ref it changes) is asked the token's get scope of its resource as well as its rule. A target
+// the record already named (old, the same value) is no choice of the client: the action's own scope covers that read, and only the
+// rule of the target is asked.
 // ponytail: a patch of one field reads every Ref of the record; read only the changed ones when a hot path shows it.
 // Law: Reference.step_preserves
-func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record) error {
+func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec model.Record) error {
 	var errs []FieldError
 	type view struct { // what the actor can get of a target resource: the records that satisfy fs, none when !can
 		fs  []model.Where
 		can bool
 	}
-	views := map[string]view{} // asked once for each target resource
+	type asking struct { // a target resource, asked for a Ref the write names or one it keeps
+		target string
+		kept   bool
+	}
+	views := map[asking]view{} // asked once for each
 	for _, f := range r.Fields {
 		id, _ := rec[f.Name].(string)
 		if f.Type != model.Ref || id == "" {
@@ -46,18 +53,23 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.
 		if f.Target == r.Name && id == rec["id"] {
 			continue
 		}
-		v, asked := views[f.Target]
+		key := asking{f.Target, old[f.Name] == rec[f.Name]}
+		v, asked := views[key]
 		if !asked {
 			t, known := r.Peers[f.Target]
 			if !known {
 				t = model.Resource{Name: f.Target, Policy: model.Closed, Peers: r.Peers} // a target the app does not know has no rule: closed
 			}
-			fs, can, _, err := canGet(ctx, tx, t)
+			askCtx := ctx
+			if key.kept {
+				askCtx = unchecked(ctx)
+			}
+			fs, can, _, err := canGet(askCtx, tx, t)
 			if err != nil {
 				return err
 			}
 			v = view{fs, can}
-			views[f.Target] = v
+			views[key] = v
 		}
 		seen := false
 		if v.can {

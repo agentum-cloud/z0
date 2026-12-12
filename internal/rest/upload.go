@@ -57,15 +57,12 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 		problem(w, http.StatusForbidden, model.CodeRefused, textForbidden)
 		return
 	}
-	ops := []model.Op{model.OpCreate, model.OpUpdate} // the operations the upload may stand for: with a token's scopes, those it holds
-	if held, ok := a.CheckedScopes(); ok {
-		ops = slices.DeleteFunc(ops, func(op model.Op) bool { return !slices.Contains(held, h.r.Plural+":"+string(op)) })
-		if len(ops) == 0 {
-			h.forbidden(w, req, &model.Refusal{Resource: h.r.Name, Scopes: []string{h.r.Plural + ":" + string(model.OpCreate)}})
-			return
-		}
+	ctx, err := engine.AsOperation(req.Context(), h.r, h.r.ScopeName("", "upload_"+name)) // the token holds the scope of the upload, which is its own
+	if err != nil {
+		h.forbidden(w, req, err)
+		return
 	}
-	if err := engine.MayUpload(req.Context(), h.store, h.r, ops); err != nil { // the rule of the resource, for an operation the token holds, before a row or a byte
+	if err := engine.MayUpload(ctx, h.store, h.r, []model.Op{model.OpCreate, model.OpUpdate}); err != nil { // the rule of the resource, for a create or an update, before a row or a byte
 		h.fail(w, req, err)
 		return
 	}

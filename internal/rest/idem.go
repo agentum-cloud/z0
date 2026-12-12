@@ -249,7 +249,7 @@ func (h resourceHandler) replayCheck(ctx context.Context, tx model.Tx, res *resp
 	}
 	scopes := map[key]asked{}
 	for _, it := range items {
-		if checked && !slices.Contains(held, it.r.Plural+":read") {
+		if checked && !slices.Contains(held, it.r.ScopeName(model.OpGet, "")) {
 			it.put(nil)
 			continue
 		}

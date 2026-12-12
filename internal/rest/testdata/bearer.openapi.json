@@ -576,7 +576,7 @@
     },
     "securitySchemes": {
       "bearer": {
-        "description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. The scope names the schema derives, which the service checks for a token that asks for it (any scope of a resource gives its read, a create only the records its holder created): orders:read orders:create orders:update orders:delete orders:restore",
+        "description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. The scope names the schema derives, which the service checks for a token that asks for it (one scope for each operation, none implies another): orders:list orders:create orders:read orders:update orders:patch orders:delete orders:restore",
         "scheme": "bearer",
         "type": "http"
       }

@@ -187,6 +187,33 @@ func checkToken(ctx context.Context, r model.Resource, req model.Request, fs []m
 	return fs, nil
 }
 
+// AsOperation is the check of a route that is one operation with a scope of its own (an upload, a download, an open) and makes its reads
+// and asks of the rows under that scope alone: it refuses a checked token that lacks scope (naming it), and otherwise returns ctx with
+// the check of the token off and its scope names kept, so that a row still reads $request.scopes. A token that is not checked passes as it is.
+// Law: Scopes.exact_scope
+func AsOperation(ctx context.Context, r model.Resource, scope string) (context.Context, error) {
+	held, checked := model.ActorFrom(ctx).CheckedScopes()
+	if !checked {
+		return ctx, nil
+	}
+	if !slices.Contains(held, scope) {
+		return nil, &model.Refusal{Resource: r.Name, Scopes: []string{scope}}
+	}
+	return unchecked(ctx), nil
+}
+
+// unchecked is ctx whose token keeps its scope names and is no longer checked against the names of the schema.
+func unchecked(ctx context.Context) context.Context {
+	a := model.ActorFrom(ctx)
+	if a.Token == nil || !a.Token.Check {
+		return ctx
+	}
+	t := *a.Token
+	t.Check = false
+	a.Token = &t
+	return model.WithActor(ctx, a)
+}
+
 // ruleScope is scopeWith without the check of the token: what the rule of r allows. It keeps the field mask of the decision in rd.mask.
 // Every write, the outer and each inner one, is asked of its own rows.
 // Law: Replay.first_run_within_rows

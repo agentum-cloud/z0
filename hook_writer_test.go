@@ -729,7 +729,7 @@ func (SlipLine) Edges() []Edge   { return []Edge{To("slip", Slip{})} }
 func TestAnInnerWriteIsCoveredByTheScopeOfItsAction(t *testing.T) {
 	t.Parallel()
 	v := func(_ context.Context, tok string) (Principal, error) {
-		return Principal{Actor: tok, Scopes: []string{"slips:create", "slips:read", "slips:submit", "slip_lines:read"}, Audience: bothAud, CheckScopes: true}, nil
+		return Principal{Actor: tok, Scopes: []string{"slips:create", "slips:read", "slips:submit", "slip_lines:list"}, Audience: bothAud, CheckScopes: true}, nil
 	}
 	f := newAuth(t, v, []Interface{Slip{}, SlipLine{}}, allowTables(Slip{}, SlipLine{})...)
 	do := func(method, path, body string, h ...string) *httptest.ResponseRecorder {
