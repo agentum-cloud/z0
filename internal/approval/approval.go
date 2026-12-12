@@ -325,12 +325,25 @@ func Cited(o model.Operation, run Run) Run {
 		if err != nil {
 			return nil, false, err
 		}
-		rec, found, err := run(ctx, tx, r, id, body, by, ifMatch)
+		rec, found, err := run(model.Verified(ctx, rid), tx, r, id, body, by, ifMatch) // the engine binds the request from this mark alone
 		if err != nil || !found {
 			return rec, found, err
 		}
 		return rec, true, use(ctx, tx, r.Peers[ResRequest], req, by)
 	}
+}
+
+// Readable says whether a read of resource may bind the request rid, which its header cites: rid is open, not past its end, made by actor,
+// for resource, and for the record id when the read has one ("" for a list or an action on the collection). It marks nothing used. A read
+// that fails it goes on citing nothing, and its answer says nothing about rid.
+func Readable(ctx context.Context, tx model.Tx, resource, id, rid, actor string) bool {
+	req, found, err := tx.Get(ResRequest, rid)
+	if err != nil || !found || !model.IsLive(req) || req["status"] != Open || actor == "" {
+		return false
+	}
+	end, err := time.Parse(time.RFC3339Nano, versionlife.Str(req, "expires_at"))
+	return err == nil && end.After(model.AtFrom(ctx)) && versionlife.Str(req, "created_by") == actor &&
+		versionlife.Str(req, "resource") == resource && (id == "" || versionlife.Str(req, "record_id") == id)
 }
 
 // check reads the request rid and the record, raw, and says whether the run o of r on id with body, by by, is the one the request holds.

@@ -35,8 +35,8 @@ func scopeMask(ctx context.Context, tx model.Tx, r model.Resource, req model.Req
 func request(ctx context.Context, r model.Resource, op model.Op) model.Request {
 	a := model.ActorFrom(ctx)
 	req := model.Request{Resource: r.Name, Actor: a.ID, Anonymous: a.Anonymous, Op: op, At: model.AtFrom(ctx), ID: model.RequestIDFrom(ctx), Outer: outerFrom(ctx), Via: a.Via, Kind: a.Kind, Handler: model.InternalFrom(ctx)}
-	if req.Outer == nil { // the citation is the client's: a write a Hook makes binds none
-		req.Approval = model.CitationFrom(ctx)
+	if req.Outer == nil { // only a citation that internal/approval verified binds; a write a Hook makes binds none
+		req.Approval = model.VerifiedFrom(ctx)
 	}
 	return model.MarkStep(ctx, req)
 }

@@ -23,6 +23,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/agentum-cloud/z0/internal/approval"
 	"github.com/agentum-cloud/z0/internal/model"
 
 	"github.com/agentum-cloud/z0/internal/engine"
@@ -141,7 +142,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			return
 		}
 		ctx := req.Context()
-		if cited := req.Header.Values(headerApproval); len(cited) > 0 { // the approval_request this request cites, for a read too: the controls show what its votes unlock
+		if cited := req.Header.Values(headerApproval); len(cited) > 0 { // the approval_request this request cites: a raw citation that binds nothing until approval.Cited (a write) or citing (a read) verifies it
 			id := model.CanonicalID(strings.TrimSpace(cited[0]))
 			if len(cited) > 1 || id == "" {
 				problem(w, http.StatusBadRequest, codeInvalidHeader, headerApproval+" must be one approval request id (a UUID)")
@@ -385,15 +386,45 @@ func (h resourceHandler) read(w http.ResponseWriter, req *http.Request, op opera
 func (h resourceHandler) route(op operation) (http.HandlerFunc, error) {
 	switch {
 	case op.Read != nil:
-		return func(w http.ResponseWriter, req *http.Request) { op.serve(h, w, req) }, nil
+		return h.citing(op, func(w http.ResponseWriter, req *http.Request) { op.serve(h, w, req) }), nil
 	case op.run != nil:
 		return h.run(op), nil
 	case op.serve != nil && (op.Body == model.BodyFile || op.Result == model.ResultFile) && h.files == nil:
 		return nil, fmt.Errorf("z0: %s has a File field, so the handler needs rest.WithFiles", h.r.Name)
 	case op.serve != nil:
-		return func(w http.ResponseWriter, req *http.Request) { op.serve(h, w, req) }, nil
+		return h.citing(op, func(w http.ResponseWriter, req *http.Request) { op.serve(h, w, req) }), nil
 	}
 	return nil, fmt.Errorf("z0: the operation %s of %s has no run and no serve", op.Name, h.r.Name)
+}
+
+// citing is serve for a row that approval.Cited does not wrap, with the header Approval-Request (already parsed into the context as a raw
+// citation, which binds nothing) dealt with in one place. A get, a list and a read action may cite: the citation binds only after
+// approval.Readable passes, and a read that fails it goes on citing nothing. Every other such row (an upload, a download) answers 400, so
+// a citation can never fail open.
+func (h resourceHandler) citing(op operation, serve http.HandlerFunc) http.HandlerFunc {
+	file := op.Body == model.BodyFile || op.Result == model.ResultFile
+	reads := op.Read != nil || !file && (op.Op == model.OpGet || op.Op == model.OpList)
+	return func(w http.ResponseWriter, req *http.Request) {
+		rid := model.CitationFrom(req.Context())
+		switch {
+		case rid == "":
+		case !reads:
+			problem(w, http.StatusBadRequest, codeInvalidHeader, headerApproval+" is for a write, a get, a list or a read action: this route takes none")
+			return
+		default:
+			if _, ok := h.r.Peers[approval.ResRequest]; ok {
+				var bound bool
+				_ = h.store.View(req.Context(), func(tx model.Tx) error {
+					bound = approval.Readable(req.Context(), tx, h.r.Name, h.id(req), rid, model.ActorFrom(req.Context()).ID)
+					return nil
+				})
+				if bound {
+					req = req.WithContext(model.Verified(req.Context(), rid))
+				}
+			}
+		}
+		serve(w, req)
+	}
 }
 
 // write runs one change of the row op in a transaction and answers for it, with the row's success status. do may run more
