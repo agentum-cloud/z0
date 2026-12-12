@@ -76,19 +76,17 @@ func TestTheChangeEventNamesTheChange(t *testing.T) {
 	}
 }
 
-// A client cannot make a proposal an override in force: status is HookSet, so a body that names it is the 400 generated, on patch.
+// A client cannot take an override out of force: status is HookSet, so a body that names another value is the 400 generated, on patch.
 func TestAClientCannotSetStatusByPatch(t *testing.T) {
 	h := newHI(t)
-	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","proposal":"set","proposed_value":"50"}`), "id")
-	h.must(400, "ann", "PATCH", "/settings/"+id, `{"status":"active"}`)
-	h.must(400, "ann", "PATCH", "/settings/"+id, `{"status":"active","proposed_value":"60"}`)
+	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"50"}`), "id")
+	h.must(400, "ann", "PATCH", "/settings/"+id, `{"status":"inactive"}`)
+	h.must(400, "ann", "PATCH", "/settings/"+id, `{"status":"inactive","value":"60"}`)
 	_, m := h.call("ann", "GET", "/settings/"+id, "")
-	if str(m, "status") != "inactive" || m["value"] != nil {
-		t.Fatalf("a client put a proposal in force: %v", m)
+	if str(m, "status") != "active" || str(m, "value") != "50" {
+		t.Fatalf("a client took the override out of force: %v", m)
 	}
-	if got := h.probe(); got != "10 5" {
-		t.Fatalf("the probe says %q, want the default", got)
-	}
+	h.waitProbe("50 5")
 }
 
 // A restore brings an override back held to the bounds of the release that restores it.
@@ -105,15 +103,4 @@ func TestRestoreIsHeldToTheBoundsOfNow(t *testing.T) {
 	}
 	a.must(200, "ann", "POST", "/settings/"+id+"/restore", ``, etag)
 	a.waitProbe("40 5 10")
-}
-
-// A reset by a proposal of a low-impact key removes the override: the row keeps no value (the default is never written).
-func TestAResetByProposalWritesNoDefault(t *testing.T) {
-	h := newHI(t)
-	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.fixed","value":"9"}`), "id")
-	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"reset"}`)
-	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"none"}`)
-	if _, m := h.call("ann", "GET", "/settings/"+id, ""); m["value"] != nil || str(m, "status") != "inactive" || str(m, "proposal") != "none" {
-		t.Fatalf("a reset left %v", m)
-	}
 }

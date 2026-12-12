@@ -10,8 +10,7 @@ import (
 	"testing"
 )
 
-// A key the deploy pins (Z0_SETTINGS) reads as the pin, and the Hook refuses every write of its row: a create, an update, a proposal, a
-// reset and a delete. The row stored before the pin is untouched, and comes back with the next start that does not carry the pin.
+// A key the deploy pins (Z0_SETTINGS) reads as the pin, and the Hook refuses every write of its row: a create, an update and a delete. The row stored before the pin is untouched, and comes back with the next start that does not carry the pin.
 func TestThePinRefusesEveryWriteOfItsRowAndLetsGo(t *testing.T) {
 	pin := func(v string) { t.Setenv("Z0_SETTINGS", v) } //testhygiene:ok the app reads the process environment, as in production
 	pin(`{"shop.api.max_page": 3}`)
@@ -45,8 +44,6 @@ func TestThePinRefusesEveryWriteOfItsRowAndLetsGo(t *testing.T) {
 	for name, c := range map[string][3]string{
 		"update":  {"PATCH", "/settings/" + rec.ID, `{"value":"9"}`},
 		"same":    {"PATCH", "/settings/" + rec.ID, `{"value":"7"}`},
-		"propose": {"PATCH", "/settings/" + rec.ID, `{"proposal":"set","proposed_value":"9"}`},
-		"reset":   {"PATCH", "/settings/" + rec.ID, `{"proposal":"reset"}`},
 		"delete":  {"DELETE", "/settings/" + rec.ID, ``},
 		"qualify": {"POST", "/settings", `{"key":"shop.api.max_page@tenant","value":"9"}`},
 	} {
@@ -69,35 +66,25 @@ func TestThePinRefusesEveryWriteOfItsRowAndLetsGo(t *testing.T) {
 	waitFor(t, 50, get)
 }
 
-// The pin refuses the confirm of a proposal that was pending before it, and the restore of a row deleted before it; once the pin is gone both
-// work (the control: the refusal is the pin's).
-func TestAPinRefusesConfirmAndRestoreOfRowsFromBefore(t *testing.T) {
+// The pin refuses the restore of a row deleted before it; once the pin is gone the restore works (the control: the refusal is the pin's).
+func TestAPinRefusesTheRestoreOfARowFromBefore(t *testing.T) {
 	pin := func(v string) { t.Setenv("Z0_SETTINGS", v) } //testhygiene:ok the app reads the process environment, as in production
 	pin("")
 	db := newPG(t)
 	h := newHIOn(t, db)
-	pending := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"20"}`), "id")
-	h.must(200, "ann", "PATCH", "/settings/"+pending, `{"proposal":"set","proposed_value":"30"}`)
 	gone := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.fixed","value":"7"}`), "id")
 	h.must(204, "ann", "DELETE", "/settings/"+gone, ``)
 
-	pin(`{"shop.api.rate": 3, "shop.api.fixed": 4}`)
+	pin(`{"shop.api.fixed": 4}`)
 	h = newHIOn(t, db)
-	confirm := func() (int, map[string]any) {
-		return h.call("ann", "PATCH", "/settings/"+pending, `{"proposal":"none","proposed_value":"30"}`)
-	}
 	restore := func() (int, map[string]any) { return h.call("ann", "POST", "/settings/"+gone+"/restore", ``, `"2"`) }
-	for name, call := range map[string]func() (int, map[string]any){"confirm": confirm, "restore": restore} {
-		if code, m := call(); code != 422 || !strings.Contains(fmt.Sprint(m), "pinned") {
-			t.Errorf("%s under the pin: %d %v", name, code, m)
-		}
+	if code, m := restore(); code != 422 || !strings.Contains(fmt.Sprint(m), "pinned") {
+		t.Errorf("a restore under the pin: %d %v", code, m)
 	}
 
 	pin("")
 	h = newHIOn(t, db)
-	for name, call := range map[string]func() (int, map[string]any){"confirm": confirm, "restore": restore} {
-		if code, m := call(); code != 200 {
-			t.Errorf("%s once the pin is gone: %d %v", name, code, m)
-		}
+	if code, m := restore(); code != 200 {
+		t.Errorf("a restore once the pin is gone: %d %v", code, m)
 	}
 }

@@ -31,8 +31,9 @@ var (
 )
 
 // writeScopes are the scopes of the settings resource besides reveal: a token that holds a name of the catalogue is checked, so a test that
-// writes a setting holds the scope of each write it makes (create, update, confirm ...).
-var writeScopes = []string{"settings:read", "settings:create", "settings:update", "settings:delete", "settings:restore", "settings:confirm", "settings:reject"}
+// writes a setting holds the scope of each write it makes (create, update ...), and of the approval resources a cited change uses.
+var writeScopes = []string{"settings:read", "settings:create", "settings:update", "settings:delete", "settings:restore",
+	"approval_requests:read", "approval_requests:create", "approvals:read", "approvals:create"}
 
 // verifyHI: ann, bob and carol are people, agent7 is an agent that acts for ann (Via), agent7id and agentk are agents without Via, viap is a person with an agent behind it (Via), svc is
 // a service and unk has no kind; each may read and update.
@@ -49,7 +50,7 @@ func verifyHI(_ context.Context, tok string) (z0.Principal, error) {
 	}
 	aud := []string{aud, aud + "/mcp"}
 	if tok == "biller" { // may write the keys that name billing:admin, and no other
-		return z0.Principal{Actor: "biller", Kind: kind, Scopes: []string{"settings:read", "settings:create", "settings:update", "settings:delete", "settings:confirm", "billing:admin"}, Audience: aud}, nil
+		return z0.Principal{Actor: "biller", Kind: kind, Scopes: []string{"settings:read", "settings:create", "settings:update", "settings:delete", "billing:admin"}, Audience: aud}, nil
 	}
 	return z0.Principal{Actor: w[0], Via: w[1], Kind: kind, Scopes: writeScopes, Audience: aud}, nil
 }
@@ -175,63 +176,16 @@ func (h hi) must(code int, tok, method, path, body string, match ...string) map[
 
 func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 
-func TestAHighImpactChangeIsAProposalUntilAPersonConfirms(t *testing.T) {
+// A change the bounds refuse is the 422 whoever sends it, and a write in the bounds is in force at once: with the allow-all rows of the
+// test, who may write is not in question (the rows of the policy, and a change that cites an approval_request: approval_test.go).
+func TestAWriteIsHeldToTheBoundsAndInForceAtOnce(t *testing.T) {
 	h := newHI(t)
-	h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","proposal":"set","proposed_value":"50"}`)
-	c0, rows := h.call("ann", "GET", "/settings", "")
-	if rows["items"] == nil {
-		t.Fatalf("list: %d %v", c0, rows)
-	}
-	id := str(rows["items"].([]any)[0].(map[string]any), "id")
-	c, m := h.call("ann", "GET", "/settings/"+id, "")
-	if str(m, "status") != "inactive" || str(m, "proposal") != "set" || str(m, "proposed_value") != "50" || m["value"] != nil || str(m, "proposed_by") != "ann" {
-		t.Fatalf("a create of a high-impact key proposes:%d %v", c, m)
-	}
-	h.reloaded()
-	if got := h.probe(); got != "10 5" {
-		t.Fatalf("a proposal changed what Get answers: %s", got)
-	}
-	// the person confirms the value they name; the allow-all rules of the test let the proposer confirm (who may is the policy rows, tested in contrib/policy)
-	if c, m = h.call("ann", "PATCH", "/settings/"+id, `{"proposal":"none","proposed_value":"60"}`); c != 422 {
-		t.Fatalf("a confirm of a value that is not the pending one: %d %v", c, m)
-	}
-	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"none","proposed_value":"50"}`)
+	h.must(422, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"1000"}`)
+	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"50"}`), "id")
 	h.waitProbe("50 5")
-	// a second proposal leaves the value in force; a newer one replaces it and the confirm of the old one is refused
-	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"set","proposed_value":"60"}`)
-	_, m = h.call("ann", "GET", "/settings/"+id, "")
-	if str(m, "value") != "50" || str(m, "status") != "active" || str(m, "proposed_value") != "60" {
-		t.Fatalf("the proposal took the value in force away: %v", m)
-	}
-	stale := fmt.Sprint(m["version"])
-	h.must(200, "bob", "PATCH", "/settings/"+id, `{"proposal":"set","proposed_value":"70"}`)
-	if c, m = h.call("ann", "PATCH", "/settings/"+id, `{"proposal":"none","proposed_value":"70"}`, `"`+stale+`"`); c != 412 {
-		t.Fatalf("a confirm of a replaced proposal (old version): %d %v", c, m)
-	}
-	if c, m = h.call("ann", "PATCH", "/settings/"+id, `{"proposal":"none","proposed_value":"60"}`); c != 422 {
-		t.Fatalf("a confirm that names the replaced value: %d %v", c, m)
-	}
-	// bounds are rechecked at the confirm: a proposal of 70 is in the bounds, a new bound of the release is not modelled here (see pg_test)
-	// reject keeps the value in force
-	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"rejected"}`)
-	_, m = h.call("ann", "GET", "/settings/"+id, "")
-	if str(m, "proposal") != "rejected" || str(m, "value") != "50" || m["proposed_value"] != nil {
-		t.Fatalf("reject: %v", m)
-	}
-	h.reloaded()
-	if got := h.probe(); got != "50 5" {
-		t.Fatalf("a reject changed what Get answers: %s", got)
-	}
-	// the proposal of a reset applies by a confirm and never writes the default
-	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"reset"}`)
-	if _, m = h.call("ann", "GET", "/settings/"+id, ""); str(m, "value") != "50" || str(m, "status") != "active" || str(m, "proposal") != "reset" {
-		t.Fatalf("a proposal to reset changed the override in force: %v", m)
-	}
-	h.waitProbe("50 5")
-	h.must(200, "bob", "PATCH", "/settings/"+id, `{"proposal":"none"}`)
+	h.must(422, "bob", "PATCH", "/settings/"+id, `{"value":"1000"}`)
+	h.must(200, "bob", "PATCH", "/settings/"+id, `{"value":"60"}`)
+	h.waitProbe("60 5")
+	h.must(204, "ann", "DELETE", "/settings/"+id, ``)
 	h.waitProbe("10 5")
-	_, m = h.call("ann", "GET", "/settings/"+id, "")
-	if m["value"] != nil || str(m, "status") != "inactive" {
-		t.Fatalf("a confirmed reset leaves no override (the default is never written): %v", m)
-	}
 }

@@ -108,12 +108,12 @@ func TestTwoInstancesOnePostgreSQL(t *testing.T) {
 	if _, m := n.call("ann", "GET", "/settings/"+pid, ""); str(m, "value") != "40" || str(m, "status") != "active" {
 		t.Fatalf("the stale override is not listed with its row: %v", m)
 	}
-	// the confirm rechecks the bounds of the release that confirms: 50 was in bounds for a (100), not for n (30)
-	rid := str(a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","proposal":"set","proposed_value":"50"}`), "id")
-	if c, m := n.call("ann", "PATCH", "/settings/"+rid, `{"proposal":"none","proposed_value":"50"}`); c != 422 {
-		t.Fatalf("a confirm outside the bounds of the release: %d %v", c, m)
+	// a write is held to the bounds of the release that serves it: 50 is in bounds for a (100), not for n (30)
+	rid := str(a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"20"}`), "id")
+	if c, m := n.call("ann", "PATCH", "/settings/"+rid, `{"value":"50"}`); c != 422 {
+		t.Fatalf("a write outside the bounds of the release: %d %v", c, m)
 	}
-	a.must(200, "bob", "PATCH", "/settings/"+rid, `{"proposal":"none","proposed_value":"50"}`)
+	a.must(200, "bob", "PATCH", "/settings/"+rid, `{"value":"50"}`)
 	b.waitProbe("40 5 50")
 	// a reset by DELETE of a low-impact key: the default again on every instance, no write of it
 	a.must(204, "ann", "DELETE", "/settings/"+pid, ``)
@@ -180,9 +180,9 @@ func TestAStoredRowFollowsTheDeclarationNow(t *testing.T) {
 	if code, body := do(t, gone, "reader", "DELETE", "/settings/"+rows.Items[0].ID, ""); code == 204 || code == 200 {
 		t.Errorf("a reader deletes an undeclared key's row: %d %s", code, body)
 	}
-	// a stale override is not edited, not even to reset it by a proposal: it is deleted
-	if code, body := do(t, gone, "admin", "PATCH", "/settings/"+rows.Items[0].ID, `{"proposal":"reset"}`, "If-Match", `"1.z0"`); code != 422 {
-		t.Errorf("an admin resets a stale override by a proposal: %d %s", code, body)
+	// a stale override is not edited: it is deleted
+	if code, body := do(t, gone, "admin", "PATCH", "/settings/"+rows.Items[0].ID, `{"value":"\"a\""}`, "If-Match", `"1.z0"`); code != 422 {
+		t.Errorf("an admin edits a stale override: %d %s", code, body)
 	}
 	// a stale override of a key that is no longer declared can be deleted by one who may reveal it
 	if code, m := (hi{t, gone}).call("admin", "DELETE", "/settings/"+rows.Items[0].ID, ""); code != 204 && code != 200 {

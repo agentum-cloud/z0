@@ -22,7 +22,7 @@ var probe = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _
 
 const aud = "https://api.test"
 
-// allowSetting is the table of the resource setting that admits every request: nothing else judges a confirm or a reject.
+// allowSetting is the table of the resource setting that admits every request: nothing else judges a write.
 const allowSetting = `[{"name":"allow-setting","resource":"setting","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],
 "default":{"effect":"deny"},"rows":[{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}}]`
 
@@ -32,7 +32,7 @@ func ungovernedOptions() []z0.Option {
 }
 
 // testOptions is the module's options and a table that allows every request: the tests here are of the module's Hook (the bounds,
-// the proposals, the redaction, the live read); who may do what is a policy's rows and is tested with contrib/policy.
+// the redaction, the live read); who may do what is a policy's rows and is tested with contrib/policy.
 func testOptions() []z0.Option { return ungovernedOptions() }
 
 var maxPage = &z0.Setting[int]{Key: "shop.api.max_page", Default: 50, Min: 1, Max: 100, Live: true}

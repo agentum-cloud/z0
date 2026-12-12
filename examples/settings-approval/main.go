@@ -29,8 +29,7 @@ func engineFrom(seed string) ([]z0.Interface, []z0.Option, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return []z0.Interface{settings.SettingApproval{}},
-		[]z0.Option{z0.WithSeed(tables)}, nil
+	return nil, []z0.Option{z0.WithSeed(tables)}, nil // M1 moves the example onto approval_request
 }
 
 func main() {

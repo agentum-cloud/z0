@@ -89,7 +89,7 @@ func stampRedacted(ctx context.Context, c config, st model.Store, rs []model.Res
 	})
 }
 
-// hideStale is rs with the resource of the overrides, when it has a Bool redacted (contrib/settings), showing no value and no proposed_value
+// hideStale is rs with the resource of the overrides, when it has a Bool redacted (contrib/settings), showing no value
 // on a row stamped open whose key this release declares Redacted, to every caller, on top of the mask of the rule's decision. The stamp is
 // what a reveal row reads; in a rolling deploy an older release may write a row stamped open after this one stamped them all at New, and
 // this release's declaration can only hide more.
@@ -118,10 +118,8 @@ func (c config) hideStale(rs []model.Resource) []model.Resource {
 	}
 	shown := model.CondAny(model.CondEq("redacted", true), model.CondAll(open...))
 	var fields []string
-	for _, f := range []string{"value", "proposed_value"} {
-		if _, has := r.Field(f); has {
-			fields = append(fields, f)
-		}
+	if _, has := r.Field("value"); has {
+		fields = append(fields, "value")
 	}
 	out := slices.Clone(rs)
 	i := slices.IndexFunc(out, func(x model.Resource) bool { return x.Name == r.Name })

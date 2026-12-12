@@ -14,10 +14,6 @@ CREATE TABLE "settings" (
   "key" text NOT NULL,
   "value" text NULL,
   "status" text NOT NULL,
-  "proposal" text NOT NULL,
-  "proposed_value" text NULL,
-  "proposed_by" text NULL,
-  "proposed_via" text NULL,
   "base" text NULL,
   "redacted" boolean NOT NULL,
   PRIMARY KEY ("id")
@@ -62,54 +58,6 @@ CREATE INDEX "decisions_updated_at_id_idx" ON "decisions" ("updated_at", "id") W
 
 CREATE INDEX "decisions_active_version_id_created_at_id_idx" ON "decisions" ("active_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE TABLE "z0_idempotency" (
-  "actor" text NOT NULL,
-  "key" text NOT NULL,
-  "fingerprint" bytea NOT NULL,
-  "value" bytea NOT NULL,
-  "created_at" timestamptz NOT NULL,
-  PRIMARY KEY ("actor", "key")
-);
-
-CREATE INDEX "z0_idempotency_created_at_idx" ON "z0_idempotency" ("created_at");
-
-CREATE TABLE "z0_outbox" (
-  "id" uuid NOT NULL,
-  "handler" text NOT NULL,
-  "resource" text NOT NULL,
-  "record_id" uuid NOT NULL,
-  "op" text NOT NULL,
-  "version" bigint NOT NULL,
-  "actor" text NULL,
-  "created_at" timestamptz NOT NULL,
-  "status" text NOT NULL,
-  "attempts" integer NOT NULL,
-  "due_at" timestamptz NOT NULL,
-  "claimed_by" text NULL,
-  "claimed_until" timestamptz NULL,
-  "last_error" text NULL,
-  "action" text NULL,
-  "request_id" text NULL,
-  "tags" text[] NULL,
-  "internal_by" text NULL,
-  "kind" text NULL,
-  "via" text NULL,
-  PRIMARY KEY ("id", "handler")
-);
-
-CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
-
-CREATE TABLE "z0_owner" (
-  "id" uuid NOT NULL,
-  "owners" text NOT NULL,
-  "owners_key" text NOT NULL,
-  "at" timestamptz NOT NULL,
-  "request_id" text NULL,
-  PRIMARY KEY ("id")
-);
-
-CREATE UNIQUE INDEX "z0_owner_owners_key" ON "z0_owner" ("owners_key");
-
 CREATE TABLE "decision_versions" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
@@ -121,7 +69,6 @@ CREATE TABLE "decision_versions" (
   "updated_by" text NULL,
   "deleted_at" timestamptz NULL,
   "deleted_by" text NULL,
-  "z0_writers" jsonb NULL,
   "table" jsonb NOT NULL,
   "reason" text NULL,
   "warnings" jsonb NULL,
@@ -134,32 +81,6 @@ CREATE INDEX "decision_versions_created_at_id_idx" ON "decision_versions" ("crea
 CREATE INDEX "decision_versions_updated_at_id_idx" ON "decision_versions" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "decision_versions_decision_id_created_at_id_idx" ON "decision_versions" ("decision_id", "created_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE TABLE "setting_approvals" (
-  "id" uuid NOT NULL,
-  "version" bigint NOT NULL,
-  "created_at" timestamptz NOT NULL,
-  "updated_at" timestamptz NOT NULL,
-  "created_by" text NULL,
-  "created_kind" text NULL,
-  "created_via" text NULL,
-  "updated_by" text NULL,
-  "deleted_at" timestamptz NULL,
-  "deleted_by" text NULL,
-  "record_version" bigint NOT NULL,
-  "reason" text NULL,
-  "setting_id" uuid NOT NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "setting_approvals_setting_id_fkey" FOREIGN KEY ("setting_id") REFERENCES "settings" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
-);
-
-CREATE UNIQUE INDEX "setting_approvals_setting_id_record_version_created_by_idx" ON "setting_approvals" ("setting_id", "record_version", "created_by") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "setting_approvals_created_at_id_idx" ON "setting_approvals" ("created_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "setting_approvals_updated_at_id_idx" ON "setting_approvals" ("updated_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "setting_approvals_setting_id_created_at_id_idx" ON "setting_approvals" ("setting_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "flows" (
   "id" uuid NOT NULL,
@@ -334,6 +255,112 @@ CREATE INDEX "flow_waits_status_created_at_id_idx" ON "flow_waits" ("status", "c
 
 CREATE INDEX "flow_waits_flow_run_id_created_at_id_idx" ON "flow_waits" ("flow_run_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE TABLE "approval_requests" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "operation" text NOT NULL,
+  "resource" text NOT NULL,
+  "record_id" text NULL,
+  "record_version" bigint NULL,
+  "input" jsonb NOT NULL,
+  "authors" jsonb NOT NULL,
+  "expires_at" timestamptz NOT NULL,
+  "status" text NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "approval_requests_created_at_id_idx" ON "approval_requests" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_updated_at_id_idx" ON "approval_requests" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_operation_created_at_id_idx" ON "approval_requests" ("operation", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_resource_created_at_id_idx" ON "approval_requests" ("resource", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_record_id_created_at_id_idx" ON "approval_requests" ("record_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_status_created_at_id_idx" ON "approval_requests" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "approvals" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "verdict" text NOT NULL,
+  "by_author" boolean NOT NULL,
+  "reason" text NULL,
+  "approval_request_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "approvals_created_at_id_idx" ON "approvals" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approvals_updated_at_id_idx" ON "approvals" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approvals_approval_request_id_created_at_id_idx" ON "approvals" ("approval_request_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "z0_idempotency" (
+  "actor" text NOT NULL,
+  "key" text NOT NULL,
+  "fingerprint" bytea NOT NULL,
+  "value" bytea NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  PRIMARY KEY ("actor", "key")
+);
+
+CREATE INDEX "z0_idempotency_created_at_idx" ON "z0_idempotency" ("created_at");
+
+CREATE TABLE "z0_outbox" (
+  "id" uuid NOT NULL,
+  "handler" text NOT NULL,
+  "resource" text NOT NULL,
+  "record_id" uuid NOT NULL,
+  "op" text NOT NULL,
+  "version" bigint NOT NULL,
+  "actor" text NULL,
+  "created_at" timestamptz NOT NULL,
+  "status" text NOT NULL,
+  "attempts" integer NOT NULL,
+  "due_at" timestamptz NOT NULL,
+  "claimed_by" text NULL,
+  "claimed_until" timestamptz NULL,
+  "last_error" text NULL,
+  "action" text NULL,
+  "request_id" text NULL,
+  "tags" text[] NULL,
+  "internal_by" text NULL,
+  "kind" text NULL,
+  "via" text NULL,
+  PRIMARY KEY ("id", "handler")
+);
+
+CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
+
+CREATE TABLE "z0_owner" (
+  "id" uuid NOT NULL,
+  "owners" text NOT NULL,
+  "owners_key" text NOT NULL,
+  "at" timestamptz NOT NULL,
+  "request_id" text NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "z0_owner_owners_key" ON "z0_owner" ("owners_key");
+
 ALTER TABLE "decisions" ADD
 CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 
@@ -355,3 +382,6 @@ CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES 
 
 ALTER TABLE "flow_waits" ADD
 CONSTRAINT "flow_waits_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "approvals" ADD
+CONSTRAINT "approvals_approval_request_id_fkey" FOREIGN KEY ("approval_request_id") REFERENCES "approval_requests" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
