@@ -186,9 +186,14 @@ func (User) Hook() z0.Hook {
 			}
 		case z0.OpUpdate, z0.OpPatch:
 			if marks, admin := marksOf[req.Action]; admin || req.Action == "enable" {
-				at := stamp(z0.At(ctx)) // a body value is overwritten: the instant of the commit is the request's, never the caller's
-				for _, f := range marks {
-					rec[f] = at
+				now := z0.At(ctx) // a body value is overwritten: the instant of the commit is the request's, never the caller's
+				at := stamp(now)
+				for _, f := range marks { // a mark only rises: one microsecond above the stored one when that is not before the instant
+					t := now
+					if old, ok := req.Old[f].(time.Time); ok && !old.Add(time.Microsecond).Before(t) {
+						t = old.Add(time.Microsecond)
+					}
+					rec[f] = stamp(t)
 				}
 				switch {
 				case req.Action == "enable":

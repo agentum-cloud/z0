@@ -11,6 +11,22 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
+// A table core cannot parse (one that names a field the schema dropped) is closed and shows nothing, so it hides every field the mask may
+// hide: the audit trail keeps no value of any of them.
+func TestAClosedTableHidesEveryField(t *testing.T) {
+	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "title", Type: model.String}, {Name: "salary", Type: model.Int, Optional: true}}}
+	cat := AppOf([]model.Resource{res})
+	raw := `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},` +
+		`"rows":[{"key":"r","when":{"all":[{"field":"$request.action","in":["get"]},{"field":"dropped","eq":"x"}]},"then":{"effect":"allow"}}]}`
+	p := PlanOf(cat, "w", []byte(raw))
+	if p.Closed == "" {
+		t.Fatal("the table that names a dropped field is not closed")
+	}
+	if got, want := p.hides(), []string{"created_by", "salary", "title", "updated_by"}; !slices.Equal(got, want) {
+		t.Errorf("a closed plan hides %v, want %v", got, want)
+	}
+}
+
 // The names an audit row keeps no value of are the fields some allow get or list row with `fields` leaves out, whatever the row's other
 // conditions say: a row for one actor, one that needs a fact, one that reads the record. A row of another action, a deny row and a row with
 // no list leave no name.

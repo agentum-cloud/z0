@@ -311,6 +311,50 @@ func TestAFieldSomeGetRowLeavesOutHoldsNoValueWhateverTheWriterSees(t *testing.T
 	}
 }
 
+// W5-C A2: the trigger of an app that made pin a Secret after it printed the trail still says pin is no Secret ("pin":false in its arguments);
+// core's announcement hides every Secret of the live schema, so no value of pin is in any row.
+func TestAStaleSecretFlagKeepsNoValue(t *testing.T) {
+	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
+	trail, err := audit.SQL(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(trail, `"pin":true`) {
+		t.Fatal(`the trail has no "pin":true to make stale`)
+	}
+	if _, err := g.pool.Exec(t.Context(), strings.ReplaceAll(trail, `"pin":true`, `"pin":false`)); err != nil {
+		t.Fatal(err)
+	}
+	id := g.create("/notes", `{"title":"a","pin":"1234"}`)
+	if c, b := g.ask("PATCH", "/notes/"+id, `{"pin":"5678"}`); c != 200 {
+		t.Fatalf("patch: %d %s", c, b)
+	}
+	rs := g.trail("note")
+	if len(rs) != 2 || !changed(rs[0].Changes["pin"]) || !changed(rs[1].Changes["pin"]) || strings.Contains(fmt.Sprint(rs), "1234") || strings.Contains(fmt.Sprint(rs), "5678") {
+		t.Errorf("a Secret whose flag is stale has a value in the trail: %+v", rs)
+	}
+}
+
+// W5-C audit sql.go: a write core did not announce is stamped above the record's own stamp, so its row never sorts before the record's.
+func TestAnUnannouncedWriteIsNeverBeforeTheRecordsStamp(t *testing.T) {
+	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
+	id := g.create("/notes", `{"title":"a"}`)
+	for _, q := range []string{
+		`UPDATE notes SET updated_at = now() + interval '1 hour' WHERE id = $1`, // a record stamped ahead of this clock
+		`UPDATE notes SET body = 'raw' WHERE id = $1`,
+	} {
+		if _, err := g.pool.Exec(t.Context(), q, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var after bool
+	err := g.pool.QueryRow(t.Context(), `SELECT a.created_at > n.updated_at FROM audits a, notes n WHERE n.id = $1 AND a.record_id = $1::text
+		ORDER BY a.record_version DESC, a.created_at DESC LIMIT 1`, id).Scan(&after)
+	if err != nil || !after {
+		t.Errorf("the last row of the record is not after the record's updated_at: %v (%v)", after, err)
+	}
+}
+
 // (b) of the fix round: a get row with a list of fields counts whatever its condition names. This one is for the actor "nobody"; a write
 // by alice, whom it does not match, still leaves memo without a value, and the shown fields keep theirs.
 func TestAGetRowForAnotherActorStillHidesItsFields(t *testing.T) {

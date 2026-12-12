@@ -184,12 +184,12 @@ func (j *Judge) Rules(resource string) model.Rule {
 	return rule
 }
 
-// Hides is the fields some allow get row of the table in force of resource leaves out, sorted ([model.Resource.Hides]); none when no table is
-// in force.
+// Hides is the fields some allow get row of the table in force of resource leaves out, sorted ([model.Resource.Hides]); every field when the
+// table in force is closed (a table core cannot parse shows nothing); none when no table is in force.
 func (j *Judge) Hides(resource string) func(ctx context.Context, rd model.Reader) ([]string, error) {
 	return func(_ context.Context, rd model.Reader) ([]string, error) {
 		_, p, err := j.inForce(rd, resource)
-		if err != nil || p == nil || p.Closed != "" {
+		if err != nil || p == nil {
 			return nil, err
 		}
 		return p.hides(), nil
@@ -270,7 +270,7 @@ func PlanOf(cat App, resource string, raw []byte) *Plan {
 // planOf is the plan of t, the table of resource as [CheckDecisionTable] gave it with err.
 func planOf(cat App, resource string, t DecisionTable, err error) *Plan {
 	if err != nil {
-		return &Plan{Closed: resource + ": " + err.Error()}
+		return &Plan{res: cat.Resources[resource], Closed: resource + ": " + err.Error()} // res: a closed plan still names the fields it hides
 	}
 	return Compile(cat, cat.Resources[resource], t.Table)
 }
@@ -496,8 +496,11 @@ func (p *Plan) maskOf(get bool, as, ds []match) map[string]model.Cond {
 
 // hides are the fields some allow row of a get or a list with a list of fields leaves out, sorted: the union over the table, no actor's own
 // mask. Only a row's test of the action counts; every other part of its condition may hold for some reader, so the row counts whatever it
-// names ($actor.id, a field of the record, a fact): nothing is folded to NULL.
+// names ($actor.id, a field of the record, a fact): nothing is folded to NULL. A closed plan shows no field, so it hides every one.
 func (p *Plan) hides() []string {
+	if p.Closed != "" {
+		return slices.Sorted(slices.Values(p.maskNames()))
+	}
 	out := map[string]bool{}
 	for i := range p.rows {
 		r := &p.rows[i]
