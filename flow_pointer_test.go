@@ -133,6 +133,11 @@ func TestAManualStartNamesTheVersionInForce(t *testing.T) {
 		}
 		w.point(fid, v2)
 		refused(`{"flow_version_id":"` + v1 + `"}`) // replaced
+		// v1 is not in force, but the live run it made names it: it is not deleted (409 referenced) until the run ends
+		_, h, _ := hdo(t, "GET", w.base+"/flow_versions/"+v1, "")
+		if code, _, b := hdo(t, "DELETE", w.base+"/flow_versions/"+v1, "", "If-Match", h.Get("ETag")); code != 409 || !strings.Contains(b, "referenced") {
+			t.Errorf("delete of a version a live run names: %d %.200s, want 409 referenced", code, b)
+		}
 		code, m = w.call("POST", "/flow_runs", `{"flow_id":"`+fid+`"}`)
 		if code != 201 || m["flow_version_id"] != v2 {
 			t.Fatalf("start of the flow: %d %v, want a run of %s", code, m, v2)

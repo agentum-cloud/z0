@@ -54,4 +54,6 @@ opens the reads (put a condition on the actor or a scope in it as you would for 
 
 ## Cost
 
+An `at` flow's scan cursor (`scanned_until`, a field of `flows`) is a write of the flow at every pass, so each `at` flow leaves one audit row per pass (a pass every `z0.flow.wait_poll`, 5 minutes by default).
+
 One `INSERT` into `audits` for each write, in the transaction of the write, and one `set_config` that rides the batch of that write (no round trip of its own). Core never reads `audits`: its SERIALIZABLE paths scan none (TestNoCorePathReadsTheTrail), and the ids are v4, so the inserts of concurrent writes do not conflict. A row of the policy whose condition reads `audit` would make each write read the table every write inserts into: keep conditions on `audit` to the request.

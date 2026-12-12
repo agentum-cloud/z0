@@ -45,12 +45,22 @@ func TestEdgeDeclarationsAreChecked(t *testing.T) {
 	clash := edgeFixture()
 	clash[0].Fields = append(clash[0].Fields, Field{Name: "orders_id", Type: Ref, Target: "customer"}) // an edge of customer named orders
 	self := []Resource{{Name: "employee", Plural: "employees", Fields: []Field{{Name: "manager_id", Type: Ref, Target: "employee", Optional: true, Filter: true}}}}
+	part := edgeFixture()
+	part[1].Fields[0].Part = true
+	partOfFrozen := edgeFixture()
+	partOfFrozen[0].Immutable = true
+	partOfFrozen[1].Fields[0].Part = true
+	frozenEdge := edgeFixture()
+	frozenEdge[0].Immutable = true
 	for _, c := range []struct {
 		what string
 		rs   []Resource
 		want string // "" is valid
 	}{
 		{"an edge", edgeFixture(), ""},
+		{"a part", part, ""},
+		{"an edge to an Immutable resource", frozenEdge, ""},
+		{"a part of an Immutable resource", partOfFrozen, `is a Part of "customer", which is Immutable`},
 		{"an edge to its own resource", self, ""},
 		{"two edges to one target", two, `the link "orders" on "customer" is already taken`},
 		{"two edges to one target, one renamed", renamed, ""},

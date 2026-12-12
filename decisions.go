@@ -64,7 +64,7 @@ func (DecisionVersion) Fields() []Field {
 func (DecisionVersion) Edges() []Edge { return []Edge{To("decision", decision{}).Immutable()} }
 
 // Writers: a version keeps who wrote it (actor and chain), so a row of an approval table can refuse a writer of the version it approves
-// (`writers intersects ...`); a move (activate, discard) keeps them.
+// (`writers intersects ...`); a version is never written after its create, so they stay as the create left them.
 func (DecisionVersion) Writers() bool { return true }
 
 // coreSchemas are the schema types core declares for every app, after the app's own.
@@ -89,7 +89,7 @@ func plugLoginMethods(names ...string) Option {
 // table of that start, else left a draft. A table may name a seed flow by {"flow": name}. A table that does not check stops the start. It may be given more than once, by the app and by each module that keeps a resource of its own (identity
 // seeds its `session`): the entries are taken in the order given. A resource or a name given twice is refused (exit 2) with both
 // entries named. A seed is a first table only: a table in force is never replaced by a later seed. A later start whose seed has changed saves
-// the new table or flow definition as a draft of the same decision or flow, once, for the owners to activate or discard (docs/policy.md).
+// the new table or flow definition as a draft of the same decision or flow, once, for the owners to activate or delete (docs/policy.md).
 func WithSeed(data []byte) Option {
 	return func(c *config) {
 		if len(data) > 0 {

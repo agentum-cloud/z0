@@ -280,7 +280,7 @@ func TestARefusedWriteAndARolledBackBatchLeaveNoRow(t *testing.T) {
 			t.Errorf("%s: %d %s, want a refusal", name, c, b)
 		}
 	}
-	if c, b, _ := g.call("POST", "/batch", `{"operations":[{"resource":"decision","op":"create","body":{"name":"batch"}},{"resource":"decision","op":"create","body":{"name":"batch"}}]}`, "Idempotency-Key", "k1"); c < 400 {
+	if c, b, _ := g.call("POST", "/batch", `{"operations":[{"resource":"decisions","op":"create","body":{"name":"batch"}},{"resource":"decisions","op":"create","body":{"name":"batch"}}]}`, "Idempotency-Key", "k1"); c < 400 {
 		t.Errorf("the batch with a duplicate: %d %s", c, b)
 	}
 	boom := errors.New("boom")

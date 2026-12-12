@@ -156,7 +156,7 @@ func resourcesOf(tables []seedTable) map[string]seedTable {
 }
 
 // seedHandle is a fresh [engine.SeedDirect] Handle for one write of the declaration (a Handle writes a record once). Its outer request is the
-// declaration's own: a create of a decision, so no version's step ([versionlife.Spec]) is made by it.
+// declaration's own: a create of a decision.
 func seedHandle(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) *engine.Handle {
 	return engine.SeedDirect(ctx, tx, peers, by, model.Request{Resource: ResDecision, Op: model.OpCreate})
 }
@@ -240,7 +240,7 @@ func (j *Judge) checkFlow(ctx context.Context, tx model.Tx, peers map[string]mod
 
 // patchSeed is the seed of a later start (18.60 E): each entry of the app's and the modules' documents (never core's own tables, which a
 // hand-over puts back) whose stored form no version of its flow or decision holds is saved as a draft. The version in force is never touched,
-// and a version the owner discarded is a version still: it is not offered again until the seed changes. A flow is found by its name, and made
+// and a version the owner deleted is gone: it is saved again only when the seed changes. A flow is found by its name, and made
 // again, with a draft, when none has it (the owner renamed it). The flows go first: a table may name one. An entry whose check or save is
 // refused (a table it names that the owners renamed or deleted) is logged and skipped: the owners' data never stops a later start.
 func (j *Judge) patchSeed(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) {
@@ -313,7 +313,7 @@ func (j *Judge) patchTable(ctx context.Context, tx model.Tx, peers map[string]mo
 	return nil
 }
 
-// hasVersion says a version of the parent (its id under key), in any status, holds want in field.
+// hasVersion says a version of the parent (its id under key) holds want in field.
 func hasVersion(tx model.Tx, resource, key, parent, field string, want any) (bool, error) {
 	q := eqQuery(key, parent)
 	q.Limit = 500
@@ -407,9 +407,9 @@ func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]mod
 	return nil
 }
 
-// putInForce adds the table of t as the version in force of the permission table of its resource: a draft version, then its activation, which
-// retires the one before and points the decision at it, as the API's activation does (the version's hook checks the table, the handlers'
-// Needs run, the queued steps run, the outbox events are the API's). The decision is made, with t's name (with a random tail when a live
+// putInForce adds the table of t as the version in force of the permission table of its resource: a version, then the activation of the
+// decision, which points it at that version, as the API's activation does (the decision's hook checks the table, the handlers' Needs run, the
+// outbox events are the API's). The decision is made, with t's name (with a random tail when a live
 // decision holds it), when the resource has none. The writes are core's own declaration's ([engine.SeedDirect]): no rule judges them.
 func putInForce(ctx context.Context, tx model.Tx, peers map[string]model.Resource, t seedTable, by model.Stamp, reason string) error {
 	v, err := saveVersion(ctx, tx, peers, t, nil, by, reason)

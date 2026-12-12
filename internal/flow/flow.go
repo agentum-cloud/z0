@@ -50,9 +50,9 @@ func ScheduleDue(key string) (time.Time, bool) {
 	return t, err == nil
 }
 
-// ActivatedKey is the field of a version that holds the instant of its latest activation: every activation stamps it (the instant of the move, the At of the
-// outbox row it leaves), and no client writes it. A due instant before it never makes a run of the version: a version retired and activated again does
-// not fire what fell due while it was retired, nor does the row of its earlier activation.
+// ActivatedKey is the field of a flow that holds the instant of its latest activation: every activation stamps it (the instant of the move, the At of the
+// outbox row it leaves), and no client writes it. A due instant before it never makes a run of the version in force: a version put in force again
+// does not fire what fell due while another was, nor does the row of its earlier activation.
 const ActivatedKey = "activated_at"
 
 // KeyDue is the due instant a schedule key or an `at` key names.

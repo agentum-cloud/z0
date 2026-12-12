@@ -974,8 +974,7 @@ func WriterFrom(ctx context.Context) Writer {
 
 type stepKey struct{}
 
-// QueueStep queues a patch of a record as a step of the write whose Hook calls it (the pointer of an activation, the cancel of a wait of
-// a stopped run): the engine marks the request of the step (IsStep), so the table and the hook of its resource tell it from any write an app
+// QueueStep queues a patch of a record as a step of the write whose Hook calls it (the cancel of a wait of a stopped run): the engine marks the request of the step (IsStep), so the table and the hook of its resource tell it from any write an app
 // Hook asks for. It is core's alone: z0.Writer has no such method, and no header, token or app code can make the mark.
 func QueueStep(ctx context.Context, resource, id string, patch map[string]any) error {
 	if h := hookedOf(ctx); h != nil && h.Step != nil {

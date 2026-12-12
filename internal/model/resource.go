@@ -571,8 +571,10 @@ func schemaIDProblems(rs []Resource) (ps []*Problem) {
 // on one record (the links back of two edges, an edge of the target, or a name every record has).
 func edgeProblems(rs []Resource) (ps []*Problem) {
 	names := map[string]bool{}
+	frozen := map[string]bool{} // the Immutable resources
 	for _, r := range rs {
 		names[r.Name] = true
+		frozen[r.Name] = !r.Changes(OpPatch)
 	}
 	used := map[string]map[string]string{} // by target: link name -> who has it
 	take := func(target, link, who string) string {
@@ -607,6 +609,8 @@ func edgeProblems(rs []Resource) (ps []*Problem) {
 				ps = append(ps, bad(r.Name, f.Name, "resource %q: edge %q: the target %q is not a declared resource", r.Name, edge, f.Target))
 			case !ident.MatchString(link):
 				ps = append(ps, bad(r.Name, f.Name, "resource %q: edge %q: the link back %q must match %s", r.Name, edge, link, ident))
+			case f.Part && frozen[f.Target]: // a part's every write bumps its whole, which is a write of it
+				ps = append(ps, bad(r.Name, f.Name, "resource %q: edge %q is a Part of %q, which is Immutable: a part's write bumps its whole, and a record of an Immutable resource is never changed", r.Name, edge, f.Target))
 			default:
 				if prev := take(f.Target, link, r.Name+" "+f.Name); prev != "" {
 					ps = append(ps, bad(r.Name, f.Name, "resource %q: edge %q: the link %q on %q is already taken by %s; give this edge another name with Ref", r.Name, edge, link, f.Target, prev))

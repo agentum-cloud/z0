@@ -17,9 +17,6 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// ActivateAction is the action of the parent that moves its pointer.
-const ActivateAction = "activate"
-
 // Spec says what one use of the frame names and checks.
 type Spec struct {
 	Parent, Version string   // the resources: "decision", "decision_version"
@@ -38,13 +35,15 @@ type Spec struct {
 	Activating func(ctx context.Context, parent, rec map[string]any) error
 }
 
-// MayCreate asks allowed whether the caller may create rec; it is the MayCreate of a Spec whose core rules are allowed.
+// MayCreate asks allowed whether the caller may create rec, or activate a version of the stored parent req.Old (an activation: the Hook reads
+// the version it names, so the rule is asked first, and a caller refused is told nothing about it); it is the MayCreate of a Spec whose core
+// rules are allowed.
 func MayCreate(ctx context.Context, allowed func(context.Context, model.Request) error, req model.Request, rec map[string]any) error {
-	if req.Op != model.OpCreate || model.IsStep(req) { // core's own declaration of the seed is no caller to ask the rules of
+	if req.Op != model.OpCreate && req.Action != "activate" || model.IsStep(req) { // core's own declaration of the seed is no caller to ask the rules of
 		return nil
 	}
 	// who asks is the actor of ctx; req gives the instant and the handler's mark (a row on $request.handler reads it)
-	err := allowed(ctx, model.Request{Resource: req.Resource, Op: model.OpCreate, New: rec, At: req.At, Handler: req.Handler})
+	err := allowed(ctx, model.Request{Resource: req.Resource, Op: req.Op, Action: req.Action, Old: req.Old, New: rec, At: req.At, Handler: req.Handler})
 	if errors.Is(err, model.ErrForbidden) {
 		return model.ErrAsRule
 	}
@@ -92,10 +91,10 @@ func (s Spec) parent(ctx context.Context, rec map[string]any) (map[string]any, e
 	return p, nil
 }
 
-// ParentHook is the hook of the parent: a create is asked of the rules; a write that moves the pointer (the activate action, or any write
-// that would differ from the stored pointer, a create included) is refused unless the version it names is a live version of this very parent
-// and not the one in force; then the version is checked as it is activated (Check, Activating), and the parent stamps the instant and copies
-// the version's fields. The version is read in the write's own transaction, so an activation and a delete of the version end with one refused.
+// ParentHook is the hook of the parent: a create and an activate are asked of the rules first; the activate action (or a create that names a
+// version) is refused unless the version it names is a live version of this very parent and not the one in force; then the version is checked
+// as it is activated (Check, Activating), and the parent stamps the instant and copies the version's fields. Any other write of the pointer is
+// left to the engine, which refuses it as Immutable. The version is read in the write's own transaction, so an activation and a delete of the version end with one refused.
 // Law: Decisions.active_is_section
 func (s Spec) ParentHook(ctx context.Context, req model.Request, rec map[string]any) error {
 	if req.Op == model.OpDelete || req.Op == model.OpRestore {
@@ -107,7 +106,7 @@ func (s Spec) ParentHook(ctx context.Context, req model.Request, rec map[string]
 		}
 	}
 	id, was := Str(rec, s.Pointer), Str(req.Old, s.Pointer)
-	if req.Action != ActivateAction && id == was {
+	if req.Action != "activate" && (req.Old != nil || id == "") { // any other write of the pointer is no activation: the engine refuses it as Immutable
 		return nil
 	}
 	fault := func(code, detail string) error {

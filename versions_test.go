@@ -63,10 +63,29 @@ type verEnv struct {
 	seq int
 }
 
-func newVerEnv(t *testing.T, mk appMaker, k verKind) *verEnv {
+// newVerEnv is an app with the rules given, or with every rule open.
+func newVerEnv(t *testing.T, mk appMaker, k verKind, rules ...Option) *verEnv {
 	t.Helper()
-	app, ts := mk(t, []Interface{VerPoke{}}, withOpenRules(), withOpenFlowRules(), withOpenVerPoke(), asAnn)
+	if rules == nil {
+		rules = []Option{withOpenRules(), withOpenFlowRules()}
+	}
+	app, ts := mk(t, []Interface{VerPoke{}}, append(rules, withOpenVerPoke(), asAnn)...)
 	return &verEnv{t: t, app: app, url: ts.URL, k: k}
+}
+
+// noActivate is the rules of an app that lets every request of ann through but the activate of a decision and of a flow.
+func noActivate() []Option {
+	deny := `[{"key":"no-activate","when":{"field":"$request.action","eq":"activate"},"then":{"effect":"deny"}},` + allowRow + `]`
+	var ts []map[string]any
+	for _, r := range append([]string{"decision", "decision_version"}, flowResources...) {
+		rows := "[" + allowRow + "]"
+		if r == "decision" || r == "flow" {
+			rows = deny
+		}
+		ts = append(ts, map[string]any{"name": "allow-" + r, "resource": r, "table": tableOf(rows)})
+	}
+	b, _ := json.Marshal(ts)
+	return []Option{WithSeed(b)}
 }
 
 func (e *verEnv) do(method, path, body string, h ...string) (int, string) {
@@ -135,10 +154,13 @@ func (e *verEnv) activateOK(p, v string) {
 	}
 }
 
-func eachKind(t *testing.T, test func(*testing.T, *verEnv)) {
+func eachKind(t *testing.T, test func(*testing.T, *verEnv)) { eachKindWith(t, nil, test) }
+
+// eachKindWith is eachKind on an app with the rules given.
+func eachKindWith(t *testing.T, rules []Option, test func(*testing.T, *verEnv)) {
 	for _, k := range verKinds {
 		t.Run(k.name, func(t *testing.T) {
-			onPostgres(t, func(t *testing.T, mk appMaker) { test(t, newVerEnv(t, mk, k)) })
+			onPostgres(t, func(t *testing.T, mk appMaker) { test(t, newVerEnv(t, mk, k, rules...)) })
 		})
 	}
 }
@@ -223,6 +245,9 @@ func TestThePointerMovesByActivateAlone(t *testing.T) {
 		if c, b := e.do("PUT", path, `{"name":"`+name+`","active_version_id":"`+w+`"}`, e.match(path)...); c != 400 || !strings.Contains(b, "immutable") {
 			t.Errorf("PUT of the pointer: %d %.200s, want 400 immutable", c, b)
 		}
+		if c, b := e.do("PUT", path, `{"name":"`+name+`"}`, e.match(path)...); c != 400 || !strings.Contains(b, "immutable") { // omitting it is changing it
+			t.Errorf("PUT that omits the pointer: %d %.200s, want 400 immutable", c, b)
+		}
 		for i, id := range []string{v, w, other} { // a create naming any version: of this parent or another's
 			if c, b := e.do("POST", k.parent, `{"name":"c`+strconv.Itoa(i)+`","active_version_id":"`+id+`"}`); c < 400 || c >= 500 {
 				t.Errorf("create naming %s: %d %.200s, want a 4xx", id, c, b)
@@ -245,6 +270,28 @@ func TestThePointerMovesByActivateAlone(t *testing.T) {
 		e.activateOK(p, w)
 		if got := e.pointer(p); got != w {
 			t.Errorf("the pointer is %v after the activate of %s", got, w)
+		}
+	})
+}
+
+// TestARefusedActivateLearnsNothingOfTheVersion: a caller who may get the parent but whose table refuses activate is answered 403 whatever
+// version it names: one of this parent, another parent's, one that is not there (no 422 that tells them apart).
+func TestARefusedActivateLearnsNothingOfTheVersion(t *testing.T) {
+	eachKindWith(t, noActivate(), func(t *testing.T, e *verEnv) {
+		k := e.k
+		p, q := e.parent(), e.parent()
+		v, other := e.version(p, k.a), e.version(q, k.a)
+		for what, id := range map[string]string{"its own version": v, "another parent's": other, "none there": "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11", "null": ""} {
+			body := `{"active_version_id":"` + id + `"}`
+			if id == "" {
+				body = `{"active_version_id":null}`
+			}
+			if c, b := e.activate(p, body); c != 403 {
+				t.Errorf("activate naming %s: %d %.200s, want 403", what, c, b)
+			}
+		}
+		if got := e.pointer(p); got != nil {
+			t.Errorf("the pointer is %v after refused activates", got)
 		}
 	})
 }

@@ -128,7 +128,7 @@ func credentialFrom(ctx context.Context) Credential {
 }
 
 // compiledTable is the compiled form of the last table read for a resource. It is kept by the content of the table, not by the id of the
-// version: a transaction that activates and is then undone leaves a draft that may be edited under the same id and the same record version.
+// version, so a plan is never served for content it was not compiled from.
 type compiledTable struct {
 	raw  string
 	plan *Plan

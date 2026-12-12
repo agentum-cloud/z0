@@ -28,6 +28,18 @@ func TestMayCreateAsksWithTheMarkOfTheWrite(t *testing.T) {
 	if err := MayCreate(context.Background(), no, req, map[string]any{}); !errors.Is(err, model.ErrAsRule) {
 		t.Errorf("a no: %v, want ErrAsRule", err)
 	}
+	// an activation is asked first as well (with the stored parent), a plain update is not
+	old := map[string]any{"id": "d"}
+	act := model.Request{Resource: "decision", Op: model.OpUpdate, Action: "activate", Old: old}
+	if err := MayCreate(context.Background(), no, act, map[string]any{}); !errors.Is(err, model.ErrAsRule) {
+		t.Errorf("a no to an activate: %v, want ErrAsRule", err)
+	}
+	if err := MayCreate(context.Background(), yes, act, map[string]any{}); err != nil || got.Action != "activate" || got.Old["id"] != "d" {
+		t.Errorf("asked %+v (%v), want the activate of the stored parent", got, err)
+	}
+	if err := MayCreate(context.Background(), no, model.Request{Resource: "decision", Op: model.OpUpdate, Old: old}, map[string]any{}); err != nil {
+		t.Errorf("a plain update asked the rules: %v", err)
+	}
 }
 
 // reads is a Reader of rows keyed "resource/id".
@@ -55,7 +67,7 @@ var world = reads{
 
 func activate(s Spec, old, rec map[string]any) error {
 	at := time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)
-	return s.ParentHook(inTx(world), model.Request{Resource: "decision", Op: model.OpUpdate, Action: ActivateAction, Old: old, At: at}, rec)
+	return s.ParentHook(inTx(world), model.Request{Resource: "decision", Op: model.OpUpdate, Action: "activate", Old: old, At: at}, rec)
 }
 
 // RT98 F3: an activation names a version of this very parent that is not the one in force; null, the version in force, another parent's and
@@ -133,6 +145,11 @@ func TestParentHookLetsOtherWritesBe(t *testing.T) {
 	same := model.Request{Resource: "decision", Op: model.OpUpdate, Old: old}
 	if err := spec.ParentHook(inTx(world), same, map[string]any{"active_version_id": "v1", "name": "n"}); err != nil {
 		t.Errorf("a write that leaves the pointer: %v", err)
+	}
+	for name, rec := range map[string]map[string]any{"omits the pointer": {"name": "n"}, "changes it": {"active_version_id": "v2"}, "nulls it": {"active_version_id": nil}} {
+		if err := spec.ParentHook(inTx(world), same, rec); err != nil { // the engine answers 400 immutable: the hook has no word on it
+			t.Errorf("a write that %s: %v, want none from the hook", name, err)
+		}
 	}
 	for _, op := range []model.Op{model.OpDelete, model.OpRestore} {
 		if err := spec.ParentHook(inTx(world), model.Request{Op: op, Old: old}, map[string]any{"active_version_id": "zzz"}); err != nil {
