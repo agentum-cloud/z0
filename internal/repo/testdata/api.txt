@@ -560,14 +560,12 @@ type Setting[T ~int | ~int64 | ~bool | ~string] struct {
 	Min, Max T
 	OneOf    []T
 	Live     bool
-	Scope    string
 	Redacted bool
 	Doc      string
 }
 
 type SettingInfo struct {
 	Key      string
-	Scope    string
 	Live     bool
 	Redacted bool
 	Pinned   bool
