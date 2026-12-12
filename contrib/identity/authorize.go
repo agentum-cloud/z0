@@ -362,7 +362,7 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 		m.promptError(w, r, a, c, "access_denied", true)
 		return
 	}
-	ok, err := covers(ctx, m.pool, bs.actor, c.id, a.scopes, a.audience, consentKind(c, bs.kind)) // the scopes a code would carry: a client narrowed since the request is not asked again for what it lost
+	ok, err := covers(ctx, m.pool, bs.actor, c.id, m.keptScopes(c, a.scopes), a.audience, consentKind(c, bs.kind)) // the scopes a code would carry: a client narrowed since the request is not asked again for what it lost
 	if ok && !c.trusted && !identityProven(c, a.redirect) {
 		ok = false // RFC 8252 8.6: a public client on a loopback or private-use address could be any program: it is asked every time
 	}

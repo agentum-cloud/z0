@@ -107,7 +107,7 @@ func TestAClientNarrowedAfterTheRequestIsNotAskedAgainForWhatItLost(t *testing.T
 	w := a.do("GET", authz(c, chal, "scope", "notes:read notes:write"), nil)
 	id := reqID(w)
 	exec(t, pool, `UPDATE oauth_clients SET allowed_scopes = 'notes:read' WHERE client_id = $1`, c.id) // narrowed while the user signs in
-	w = a.login(id, "ann@example.com", goodPassword) // the login sends the user to the consent address, which goes on by itself when the grant covers the request
+	w = a.login(id, "ann@example.com", goodPassword)                                                   // the login sends the user to the consent address, which goes on by itself when the grant covers the request
 	if w = a.do("GET", w.Header().Get("Location"), nil); !strings.Contains(w.Header().Get("Location"), "code=") {
 		t.Fatalf("the grant holds what the client may still carry, yet the page is shown: %d %v", w.Code, w.Header().Get("Location"))
 	}
