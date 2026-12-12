@@ -335,7 +335,7 @@ func (m *Module) storeDocument(ctx context.Context, id string, changed func(pgx.
 			}
 			done = true
 			return store(tx.SQL())
-		})
+		}, z0.RetryFor(startupBudget)) // a batch of 500 deletes takes seconds on a loaded machine, and core's 2 s lets one clash end it: a bound, not a wait
 		switch {
 		case errors.Is(err, z0.ErrNotFound): // z0 logs a refusal; a row that hides the grant from the module is told here
 			slog.Error("identity: the rows of oauth_grant hide a grant from the module, so it was not ended", "module", moduleName, "resource", "oauth_grant", "op", z0.OpDelete)

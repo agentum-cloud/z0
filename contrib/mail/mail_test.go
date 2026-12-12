@@ -387,6 +387,28 @@ func TestTheLastAttemptPanickingWipes(t *testing.T) {
 	}
 }
 
+// M1: a last attempt whose lease is over before it reads the row (a loaded machine, a cancelled ctx) still leaves the row failed, the code wiped,
+// and a row ended already is left as it is.
+func TestTheLastAttemptThatCannotReadTheRowWipes(t *testing.T) {
+	g := newRig(t, rowMail, rowWriter)
+	g.sink.err = errors.New("smtp down")
+	id := g.write(msg("h@example.com"))
+	dead, cancel := context.WithCancel(g.app.Context(context.Background()))
+	cancel()
+	if err := mail.Deliver(dead, g.h, g.sink.send, z0.Event{ID: "e", RecordID: id, Attempt: 20}); err == nil {
+		t.Fatal("a dead ctx read the row")
+	}
+	if s, code, n := g.row(id); s != "failed" || code != "" || n != 20 {
+		t.Fatalf("after the dead lease: %s %q %d", s, code, n)
+	}
+	if err := mail.Deliver(g.app.Context(context.Background()), g.h, g.sink.send, z0.Event{ID: "e", RecordID: id, Attempt: 20}); err != nil {
+		t.Fatalf("a redelivery of an ended row: %v", err)
+	}
+	if s, _, _ := g.row(id); s != "failed" {
+		t.Fatalf("a redelivery changed the ended row to %s", s)
+	}
+}
+
 // Test 5: mail.send.enabled false (the deploy pins it): the row is dropped, nothing is sent, the code is NULL.
 func TestOffDropsAndWipes(t *testing.T) {
 	t.Setenv("Z0_SETTINGS", `{"mail.send.enabled":false}`) //testhygiene:ok the deploy pins it through the process environment, as in production

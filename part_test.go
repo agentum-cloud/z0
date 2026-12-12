@@ -400,7 +400,13 @@ func TestConcurrentLineWritersOfOneFolio(t *testing.T) {
 		for w := range writers {
 			wg.Go(func() {
 				for range each {
-					c, b := hit(fmt.Sprintf("w%d", w), "POST", "/folio_lines", fmt.Sprintf(`{"folio_id":"%s","price":1}`, ids[w%folios]))
+					var c int
+					var b string
+					for range 5 { // the answer to an exhausted retry budget is 409 "try again" (a loaded machine takes seconds for what takes 1 s): a client does
+						if c, b = hit(fmt.Sprintf("w%d", w), "POST", "/folio_lines", fmt.Sprintf(`{"folio_id":"%s","price":1}`, ids[w%folios])); c != http.StatusConflict {
+							break
+						}
+					}
 					if c != 201 {
 						mu.Lock()
 						bad++

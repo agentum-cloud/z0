@@ -101,9 +101,19 @@ func deliver(ctx context.Context, h z0.Handler, send Transport, e z0.Event) erro
 		ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		return z0.Do(ectx, as, func(tx z0.Tx) error {
+			if rec, ok, err := tx.Get("mail", e.RecordID); err != nil || !ok || rec["state"] != queued { // the end of the last attempt may follow a read that failed: a row ended already is left as it is
+				return err
+			}
 			_, err := tx.Patch("mail", e.RecordID, map[string]any{"state": state, "code": nil, "attempts": json.Number(strconv.Itoa(e.Attempt))})
 			return err
-		})
+		}, z0.RetryFor(10*time.Second)) // the budget of ectx: a dead row must lose its code, not lose a race
+	}
+	if e.Attempt >= attempts { // the last try: a dead row keeps no code, whatever happens from here (a read that fails, a Transport that panics)
+		defer func() {
+			if !ended {
+				_ = end(failed)
+			}
+		}()
 	}
 	var m Message
 	var due bool
@@ -126,13 +136,6 @@ func deliver(ctx context.Context, h z0.Handler, send Transport, e z0.Event) erro
 	})
 	if err != nil || !due {
 		return err
-	}
-	if e.Attempt >= attempts { // the last try: a dead row keeps no code, whatever the Transport does (a panic included)
-		defer func() {
-			if !ended {
-				_ = end(failed)
-			}
-		}()
 	}
 	if err := send(ctx, m); err != nil {
 		return fmt.Errorf("send %s: %w", m.ID, err)

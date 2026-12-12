@@ -92,23 +92,25 @@ func TestSerializableKeepsTheStoreRules(t *testing.T) {
 		t.Errorf("at the deadline: %d runs, err %v; want 3 runs and ErrContention", runs, err)
 	}
 
-	// PostgreSQL reports a deadlock only after deadlock_timeout (1 s): two of them (0.3 s, then 1.9 s: 2.2 s in all) outlast the default 2 s, not RetryFor(15s)
+	// PostgreSQL reports a deadlock only after deadlock_timeout (1 s): one that takes 2.2 s (it is the FIRST run that is slow, so a machine that
+	// is late only makes it later) outlasts the default 2 s, not RetryFor(15s)
+	deadlockWait := 2200 * time.Millisecond
 	slow := func(runs *int) func(pgx.Tx) error {
 		return func(pgx.Tx) error {
-			if *runs++; *runs <= 2 {
-				time.Sleep([]time.Duration{300 * time.Millisecond, 1900 * time.Millisecond}[*runs-1]) // it stands for the deadlock_timeout of PostgreSQL (1 s) that an attempt takes before it reports 40P01: the retry budget is wall-clock time
+			if *runs++; *runs == 1 {
+				time.Sleep(deadlockWait) // it stands for the deadlock_timeout of PostgreSQL (1 s) that an attempt takes before it reports 40P01: the retry budget is wall-clock time
 				return &pgconn.PgError{Code: "40P01"}
 			}
 			return nil
 		}
 	}
 	runs = 0
-	if err := Serializable(ctx, pool, slow(&runs)); !errors.Is(err, ErrContention) || runs != 2 {
-		t.Errorf("the default budget: %d runs, err %v; want 2 runs and ErrContention", runs, err)
+	if err := Serializable(ctx, pool, slow(&runs)); !errors.Is(err, ErrContention) || runs != 1 {
+		t.Errorf("the default budget: %d runs, err %v; want 1 run and ErrContention", runs, err)
 	}
 	runs = 0
-	if err := Serializable(ctx, pool, slow(&runs), RetryFor(15*time.Second)); err != nil || runs != 3 {
-		t.Errorf("RetryFor(15s): %d runs, err %v; want 3 runs and no error", runs, err)
+	if err := Serializable(ctx, pool, slow(&runs), RetryFor(15*time.Second)); err != nil || runs != 2 {
+		t.Errorf("RetryFor(15s): %d runs, err %v; want 2 runs and no error", runs, err)
 	}
 }
 

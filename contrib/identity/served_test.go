@@ -6,9 +6,11 @@ package identity
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -74,7 +76,14 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 		opts = []z0.Option{z0.WithSeed([]byte(`[` + keyEntry(moduleKeyRow) + `]`))}
 	}
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-	app, err := z0.New(m.Resources(), append([]z0.Option{m.Plugin()}, append(opts, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)...)
+	var app *z0.App
+	var err error
+	for range 5 { // goroutines that race to make the app of one database lose the first start's writes (the seed, the key) with 40001 until the winner commits
+		all := append([]z0.Option{m.Plugin()}, append(slices.Clone(opts), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
+		if app, err = z0.New(m.Resources(), all...); !errors.Is(err, z0.ErrContention) {
+			break
+		}
+	}
 	if err != nil {
 		panic(err)
 	}

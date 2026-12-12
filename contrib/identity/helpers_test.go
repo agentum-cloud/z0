@@ -69,17 +69,14 @@ func (r *recorder) take() []string {
 	drop := make([]bool, len(all))
 	open := map[*pgx.Conn][]int{} // the indexes of each connection's current transaction
 	flush := func(c *pgx.Conn) {
-		outbox, other := false, false
+		other := false // a statement that is neither on "z0_outbox" nor a bare begin, commit or rollback (the begin of a runner's transaction whose statements fall after take, and its commit that falls before, are no request's)
 		for _, i := range open[c] {
-			switch s := all[i].sql; {
-			case strings.Contains(s, `"z0_outbox"`):
-				outbox = true
-			case !isTxControl(s):
+			if s := all[i].sql; !strings.Contains(s, `"z0_outbox"`) && !isTxControl(s) {
 				other = true
 			}
 		}
 		for _, i := range open[c] {
-			drop[i] = outbox && !other
+			drop[i] = !other
 		}
 		delete(open, c)
 	}
