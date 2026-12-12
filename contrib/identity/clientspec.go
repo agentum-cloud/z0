@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/agentum-cloud/z0"
@@ -36,8 +35,6 @@ type ClientSpec struct {
 	// service ceiling, no redirect address and neither openid nor offline_access among its scopes. It never changes.
 	Actor string
 }
-
-const resourceRule = "a resource is an absolute https address with no fragment, of at most 255 bytes, and only a confidential client has one"
 
 var errNoPKCEReason = errors.New("identity: turning PKCE off for a client needs a reason (a client with pkce_required false does not meet ASVS 5.0 V10.4.6 L2: use it for a conformance client only)")
 
@@ -68,10 +65,6 @@ func clientRecord(s ClientSpec) (id, secret string, rec map[string]any, err erro
 	}
 	if s.NoPKCE && s.Method == authNone {
 		return "", "", nil, errPublicPKCE
-	}
-	s.Resource = normalResource(s.Resource)
-	if s.Resource != "" && (s.Method == authNone || !resourceURI(s.Resource)) {
-		return "", "", nil, errors.New("identity: " + resourceRule)
 	}
 	redirects := make([]any, len(s.RedirectURIs))
 	for i, r := range s.RedirectURIs {
@@ -132,23 +125,6 @@ func createClient(tx z0.Tx, rec map[string]any, secret string) error {
 	// deploy owns this secret; the rows of the app say who makes or regenerates one through the API.
 	_, e = tx.SQL().Exec(tx.Context(), `INSERT INTO oauth_client_secrets (id, version, created_at, updated_at, client, secret) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2)`, made["id"], z0.DigestOf(secret))
 	return e
-}
-
-// checkMachine is the Hook's judgment of a client with an actor (a machine): confidential, an agent or a service, no ID token and no refresh token.
-func checkMachine(rec map[string]any) error {
-	fault := func(field, code, detail string) error {
-		return z0.FieldError{Field: "/" + field, Code: code, Detail: detail}
-	}
-	scopes := strings.Fields(fmt.Sprint(rec["allowed_scopes"]))
-	switch {
-	case rec["token_endpoint_auth_method"] == authNone:
-		return fault("token_endpoint_auth_method", "invalid_client", "a client with an actor is confidential: it signs in with its secret")
-	case z0.ParseKind(fmt.Sprint(rec["kind_ceiling"])) == z0.KindPerson:
-		return fault("kind_ceiling", "invalid_client", "a client with an actor is an agent or a service, never a person")
-	case slices.Contains(scopes, "openid") || slices.Contains(scopes, "offline_access"):
-		return fault("allowed_scopes", "invalid_scope", "a client with an actor gets no ID token and no refresh token: neither openid nor offline_access")
-	}
-	return nil
 }
 
 // WithClients declares the static clients of the deploy (a provider's): at the start the module makes, as itself, each one that no live client

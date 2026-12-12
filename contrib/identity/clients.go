@@ -120,6 +120,12 @@ func (o OAuthClient) Hook() z0.Hook {
 				return z0.FieldError{Field: "/allowed_scopes", Code: "unknown_scope", Detail: "a client's scopes are among the ones the application declares: " + strings.Fields(as)[i] + " is not"}
 			}
 		}
+		if r, _ := rec["resource"].(string); r != "" { // only a confidential client is a resource server (RFC 8707); stored in the one case the provider compares
+			if r = normalResource(r); rec["token_endpoint_auth_method"] == authNone || !resourceURI(r) {
+				return z0.FieldError{Field: "/resource", Code: "invalid_resource", Detail: resourceRule}
+			}
+			rec["resource"] = r
+		}
 		actor, _ := rec["actor"].(string)
 		if actor != "" { // no redirect address: /authorize never matches, the client has the one grant client_credentials
 			if l, ok := rec["redirect_uris"].([]any); !ok || len(l) != 0 {
@@ -139,6 +145,25 @@ func (o OAuthClient) Hook() z0.Hook {
 		}
 		return nil
 	}
+}
+
+const resourceRule = "a resource is an absolute https address with no fragment, of at most 255 bytes, and only a confidential client has one"
+
+// checkMachine is the Hook's judgment of a client with an actor (a machine): confidential, an agent or a service, no ID token and no refresh token.
+func checkMachine(rec map[string]any) error {
+	fault := func(field, code, detail string) error {
+		return z0.FieldError{Field: "/" + field, Code: code, Detail: detail}
+	}
+	scopes := strings.Fields(fmt.Sprint(rec["allowed_scopes"]))
+	switch {
+	case rec["token_endpoint_auth_method"] == authNone:
+		return fault("token_endpoint_auth_method", "invalid_client", "a client with an actor is confidential: it signs in with its secret")
+	case z0.ParseKind(fmt.Sprint(rec["kind_ceiling"])) == z0.KindPerson:
+		return fault("kind_ceiling", "invalid_client", "a client with an actor is an agent or a service, never a person")
+	case slices.Contains(scopes, "openid") || slices.Contains(scopes, "offline_access"):
+		return fault("allowed_scopes", "invalid_scope", "a client with an actor gets no ID token and no refresh token: neither openid nor offline_access")
+	}
+	return nil
 }
 
 // ownerOf is the owner a client is stored with: the requester's id, or none (NULL) when nobody is signed in (a registration).
