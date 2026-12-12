@@ -68,10 +68,10 @@ func TestInitOwnerSub(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "owner: idp|alice-7") || strings.Contains(out, "(created)") {
 		t.Fatalf("init: %d %q %q", code, out, errs)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE status = 'active'`); n != 8 {
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions)`); n != 8 {
 		t.Errorf("active versions: %d, want 7 of core (2 decisions, 5 flows) and the app's own", n)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE status = 'active' AND "table"::text LIKE '%idp|alice-7%'`); n != 7 {
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions) AND "table"::text LIKE '%idp|alice-7%'`); n != 7 {
 		t.Errorf("tables that name the owner: %d, want core's seven", n)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM decisions WHERE resource = 'session'`); n != 0 {
@@ -92,7 +92,7 @@ func TestInitOwnerCreates(t *testing.T) {
 	if code != 0 || got != "alice@example.com" || !strings.Contains(out, "owner: alice@example.com declared") {
 		t.Fatalf("init: %d, resolve of %q, %q %q", code, got, out, errs)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE status = 'active' AND "table"::text LIKE '%3f2c0000-0000-4000-8000-000000000001%'`); n != 7 {
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions) AND "table"::text LIKE '%3f2c0000-0000-4000-8000-000000000001%'`); n != 7 {
 		t.Errorf("tables that name the owner: %d, want 7", n)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM z0_owner WHERE owners = '["alice@example.com"]'`); n != 1 {

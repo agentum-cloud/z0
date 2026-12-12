@@ -76,7 +76,9 @@ func TestFlowResourcesClosed(t *testing.T) {
 			code, _, body := hdo(t, r.method, ts.URL+r.path, r.body, h...)
 			// a road to a record that is not there may answer 404 (no table can have made one), never a record
 			byID := strings.Contains(r.path, id) && r.method != "GET"
-			if code != 403 && (!byID || code != 404) || strings.Contains(body, `"id":"`) {
+			// an immutable version has no road to write it (RT98): the method is not taken
+			noRoad := plural == "flow_versions" && (r.method == "PUT" || r.method == "PATCH") && code == 405
+			if code != 403 && !noRoad && (!byID || code != 404) || strings.Contains(body, `"id":"`) {
 				t.Errorf("%s %s: %d %.200s, want 403", r.method, r.path, code, body)
 			}
 		}

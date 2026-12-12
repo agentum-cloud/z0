@@ -103,8 +103,9 @@ func TestActivatedAtIsTheActivation(t *testing.T) {
 			t.Errorf("activated_at %s, the row's At %s", got, began)
 		}
 		_, f := w.call("GET", "/flows/"+fid, "")
-		if f[fl.ActivatedKey] != f["updated_at"] {
-			t.Errorf("activated_at %v is not the instant of the move %v", f[fl.ActivatedKey], f["updated_at"])
+		// the flow is a record of its own now: its updated_at is the instant of its latest write, which is the activation's or later
+		if upd, err := time.Parse(time.RFC3339Nano, flowStr(f, "updated_at")); err != nil || upd.Before(w.activatedAt(v1)) {
+			t.Errorf("updated_at %v is before activated_at %v (%v)", f["updated_at"], f[fl.ActivatedKey], err)
 		}
 		if code, m := w.call("POST", "/flows", `{"name":"stamped","activated_at":"2020-01-01T00:00:00Z"}`); code != 400 || !strings.Contains(toJSON(m["errors"]), "generated") {
 			t.Fatalf("a flow written with an activated_at: %d %v, want 400 generated", code, m)

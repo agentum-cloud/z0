@@ -17,8 +17,8 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ops) != 12+18+43 || ops[0].ID != "batch" || ops[0].Scope != "" || ops[0].Effect != EffectWrite || !ops[0].Idempotent { // with core's 18 of the decisions and 43 of the flows
-		t.Fatalf("want batch first among 12+18+43 operations, got %d: %+v", len(ops), ops[0])
+	if len(ops) != 12+13+38 || ops[0].ID != "batch" || ops[0].Scope != "" || ops[0].Effect != EffectWrite || !ops[0].Idempotent { // with core's 13 of the decisions and 38 of the flows
+		t.Fatalf("want batch first among 12+13+38 operations, got %d: %+v", len(ops), ops[0])
 	}
 	if !slices.IsSortedFunc(ops, func(a, b Operation) int { return strings.Compare(a.Path+" "+a.Method, b.Path+" "+b.Method) }) {
 		t.Errorf("the operations are not in the order of the OpenAPI paths")
@@ -159,8 +159,7 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 		"restore_decision": {OpRestore, ResultRecord, "decisions:restore"}, "evaluate_decision": {OpPatch, ResultRecord, "decisions:evaluate"},
 		"list_decision_versions": {OpList, ResultPage, "decision_versions:read"}, "get_decision_version": {OpGet, ResultRecord, "decision_versions:read"},
 		"create_decision_version": {OpCreate, ResultRecord, "decision_versions:create"}, "delete_decision_version": {OpDelete, ResultNone, "decision_versions:delete"},
-		"restore_decision_version": {OpRestore, ResultRecord, "decision_versions:restore"},
-		"activate_decision":        {OpPatch, ResultRecord, "decisions:activate"}, // RT98: the pointer moves by the parent's action; a version is immutable, so it has no update, patch or move
+		"activate_decision": {OpPatch, ResultRecord, "decisions:activate"}, // RT98: the pointer moves by the parent's action; a version is immutable, so it has no update, patch, restore or move
 	}
 	// core's five flow resources, in every app: the seven rows of a resource, and the moves of a version and of a run
 	for _, r := range []struct {
@@ -172,10 +171,12 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 	} {
 		want["list_"+r.plural], want["get_"+r.name] = row{OpList, ResultPage, r.plural + ":read"}, row{OpGet, ResultRecord, r.plural + ":read"}
 		want["create_"+r.name], want["delete_"+r.name] = row{OpCreate, ResultRecord, r.plural + ":create"}, row{OpDelete, ResultNone, r.plural + ":delete"}
-		if r.name != "flow_version" { // a version is immutable: no update, no patch
+		if r.name != "flow_version" { // a version is immutable: no update, no patch, no restore
 			want["update_"+r.name], want["patch_"+r.name] = row{OpUpdate, ResultRecord, r.plural + ":update"}, row{OpPatch, ResultRecord, r.plural + ":update"}
 		}
-		want["restore_"+r.name] = row{OpRestore, ResultRecord, r.plural + ":restore"}
+		if r.name != "flow_version" {
+			want["restore_"+r.name] = row{OpRestore, ResultRecord, r.plural + ":restore"}
+		}
 		for _, m := range r.moves {
 			want[m+"_"+r.name] = row{OpPatch, ResultRecord, r.plural + ":" + m}
 		}

@@ -304,7 +304,7 @@ func TestMayCreateAndTheWriteAgreeUnderEachAuthority(t *testing.T) {
 	}
 	activate(t, a, "", decision{}, `[{"key":"owners","when":{"field":"$actor.id","in":["`+tableOwner+`"]},"then":{"effect":"allow"}},`+
 		`{"key":"mod","when":{"all":[{"field":"$request.handler","eq":"app_mod"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]`) // the edge of a version reads its decision
-	activate(t, a, "", DecisionVersion{}, `[{"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","discard","activate"]},`+
+	activate(t, a, "", DecisionVersion{}, `[{"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},`+
 		`{"field":"$actor.id","in":["`+tableOwner+`"]}]},"then":{"effect":"allow"}},`+
 		`{"key":"mod","when":{"field":"$request.handler","eq":"app_mod"},"then":{"effect":"allow"}}]`)
 	for name, c := range map[string]struct {

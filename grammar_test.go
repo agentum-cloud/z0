@@ -406,7 +406,7 @@ func TestARowThatCarriesAGrammarStandsAlone(t *testing.T) {
 			}
 		}
 	}
-	for _, id := range []string{"create_flow_version", "update_flow_version", "create_decision_version", "update_decision_version", "batch"} {
+	for _, id := range []string{"create_flow_version", "create_decision_version", "batch"} {
 		if !withDefs[id] {
 			t.Errorf("%s: no grammar under $defs", id)
 		}

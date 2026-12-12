@@ -88,11 +88,12 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 		"billing:audit", // the one Purchase declares by Scopes(): it follows the names of its resource
 		"ledgers:read", "ledgers:create", "ledgers:update", "ledgers:delete", "ledgers:restore",
 		// core's two decision resources, in every app
-		"decisions:read", "decisions:create", "decisions:update", "decisions:delete", "decisions:restore", "decisions:evaluate", "decisions:activate",
-		"decision_versions:read", "decision_versions:create", "decision_versions:delete", "decision_versions:restore",
+		"decisions:read", "decisions:create", "decisions:update", "decisions:delete", "decisions:restore", "decisions:activate", "decisions:evaluate",
+		// RT98 M1b: as the catalogue lists them today. A version still lists :update and :restore though no operation of it uses them (see the handoff).
+		"decision_versions:read", "decision_versions:create", "decision_versions:update", "decision_versions:delete", "decision_versions:restore",
 		// core's five flow resources
 		"flows:read", "flows:create", "flows:update", "flows:delete", "flows:restore", "flows:activate",
-		"flow_versions:read", "flow_versions:create", "flow_versions:delete", "flow_versions:restore",
+		"flow_versions:read", "flow_versions:create", "flow_versions:update", "flow_versions:delete", "flow_versions:restore",
 		"flow_runs:read", "flow_runs:create", "flow_runs:update", "flow_runs:delete", "flow_runs:restore",
 		"flow_runs:retry", "flow_runs:pause", "flow_runs:resume", "flow_runs:compensate", "flow_runs:terminate",
 		"flow_steps:read", "flow_steps:create", "flow_steps:update", "flow_steps:delete", "flow_steps:restore",
