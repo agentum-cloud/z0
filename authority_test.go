@@ -235,6 +235,55 @@ func TestAllowedDropsACallersMarkAndZ0sOwnQuestionKeepsIt(t *testing.T) {
 	}
 }
 
+// RT94: a question asked inside a Do of AsHandler is never the handler's own, though the ctx of the Do carries the mark: a person and a
+// visitor are refused on the row of $request.handler, and the handler's own create is admitted (the control).
+func TestAQuestionInAHandlersDoIsNotTheHandlers(t *testing.T) {
+	h, opt := plugHandler(Handler{Name: "app_mod"})
+	a, _ := modApp(t, opt)
+	ctx := a.Context(t.Context())
+	err := Do(ctx, AsHandler(h), func(tx Tx) error {
+		gated := Request{Resource: "mod_gated", Op: OpCreate, New: map[string]any{"memo": "x"}}
+		for name, p := range map[string]Principal{"a person": {Actor: "pat", Kind: KindPerson}, "a visitor": {}} {
+			if err := Allowed(tx.Context(), gated, p); !errors.Is(err, ErrForbidden) {
+				t.Errorf("%s asked inside the handler's Do: %v, want ErrForbidden", name, err)
+			}
+		}
+		_, err := tx.Create("mod_gated", gated.New)
+		return err
+	})
+	if err != nil {
+		t.Errorf("the handler's own create: %v, want yes", err)
+	}
+}
+
+// RT94: the masked read of a Hook of a write made by AsHandlerFor(h, p) is p's read, not the handler's: a record whose only get row is
+// $request.handler = h is not found.
+func TestAMaskedReadInAHandlersWriteIsNotTheHandlers(t *testing.T) {
+	h, opt := plugHandler(Handler{Name: "app_mod"})
+	a, _ := modApp(t, opt)
+	ctx := a.Context(t.Context())
+	var id string
+	if err := Do(ctx, AsHandler(h), func(tx Tx) error {
+		rec, err := tx.Create("mod_gated", map[string]any{"memo": "x"})
+		id, _ = rec["id"].(string)
+		return err
+	}); err != nil || id == "" {
+		t.Fatalf("the gated record: %q, %v", id, err)
+	}
+	modSeen.mu.Lock()
+	modSeen.readID, modSeen.readFound = id, true // true unless the Hook ran and found nothing
+	modSeen.mu.Unlock()
+	if err := Do(ctx, AsHandlerFor(h, ann), create("mod_hooked", map[string]any{"body": "readgated"})); err != nil {
+		t.Fatal(err)
+	}
+	modSeen.mu.Lock()
+	found := modSeen.readFound
+	modSeen.mu.Unlock()
+	if found {
+		t.Error("the masked read in the Hook of a handler's write found the record the handler's row admits, want not found")
+	}
+}
+
 // A8 end to end (D209, the lead's ruling of 2b): the create question of a version, asked through the real path (the judge's own Asker, as a
 // Hook asks it), carries the Authority of the write it predicts, so the question and the write agree under each authority. The table of
 // decision_version has a row for $request.handler = app_mod; an AsHandler write has no actor id, and its question must not become a visitor's.

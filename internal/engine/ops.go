@@ -105,7 +105,7 @@ func match(ctx context.Context, tx model.Tx, r model.Resource, h model.OutboxHan
 	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers}}
 	defer hr.done.Store(true)
 	defer func() {
-		if p := recover(); p != nil {
+		if p := recover(); p != nil && hr.rd.dbErr == nil { // a panic after a failed read is the database's error, retried below: no line
 			slog.ErrorContext(ctx, "z0: the Match of a handler panicked", "handler", h.Name, "resource", r.Name, "op", req.Op, "panic_type", fmt.Sprintf("%T", p))
 			tags, err = nil, &MatchFailed{h.Name}
 		}

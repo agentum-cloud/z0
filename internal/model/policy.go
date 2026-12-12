@@ -175,7 +175,7 @@ func (c Cond) holdsUnless() bool {
 func CondUnless(allow, deny Cond) Cond { return Cond{op: Unless, subs: []Cond{allow, deny}} }
 
 // Decision is a rule's answer: a scope or a denial. The zero Decision is a denial, so a rule that returns it by mistake
-// refuses. A rule makes one with Allow, Deny and Refuse; the engine reads and sets the fields (the public z0.Decision names none).
+// refuses. A rule makes one with Allow, Deny and Refuse; the engine reads and sets the fields (no public type names its fields).
 type Decision struct {
 	Allowed bool
 	Conds   []Cond // the scope of an allow
