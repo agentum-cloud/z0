@@ -420,7 +420,8 @@ func TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest(t *testing.T) 
 	if st, out := r.api(ann, "GET", "/oauth_clients/"+rowID(r, id), ""); st != 200 {
 		t.Errorf("the owner reads the client: %d %s", st, out)
 	}
-	if st, out := r.api(bob, "GET", "/oauth_clients/"+rowID(r, id), ""); st == 200 {
+	// the row client-names lets any person get the name, the client id and the source of a client, and nothing else of it
+	if st, out := r.api(bob, "GET", "/oauth_clients/"+rowID(r, id), ""); st != 200 || !strings.Contains(out, `"name"`) || strings.Contains(out, "redirect_uris") || strings.Contains(out, "allowed_scopes") {
 		t.Errorf("another person reads the client: %d %s", st, out)
 	}
 	if st, out := r.api(bob, "PATCH", "/oauth_clients/"+rowID(r, id), `{"name":"mine now"}`); st == 200 {
@@ -601,7 +602,7 @@ func TestAPersonsDeleteOfTheirClientEndsEveryGrantOnlyWithTheRowThatLetsThem(t *
 
 	admin = true
 	r, ann, row, id := setup(nil)
-	if st, out := deleteClient(r, r.login(bobMail), row); st != 404 { // bob may not even get the client of another
+	if st, out := deleteClient(r, r.login(bobMail), row); st != 403 { // bob gets the name of any client (the row client-names) but no row lets him delete it
 		t.Errorf("a person who is not the owner deletes the client: %d %s", st, out)
 	}
 	if c, g, _ := live(r, id); c != 1 || g != 2 {

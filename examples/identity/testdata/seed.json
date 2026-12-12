@@ -177,6 +177,22 @@
           ]}
         },
         {
+          "key": "identity-reads-clients",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "eq": "get"}
+          ]}
+        },
+        {
+          "key": "client-names",
+          "then": {"effect": "allow", "fields": ["name", "client_id", "source"]},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "get"},
+            {"field": "$request.kind", "eq": "person"}
+          ]}
+        },
+        {
           "key": "admin-writes-clients",
           "then": {"effect": "allow"},
           "when": {"all": [

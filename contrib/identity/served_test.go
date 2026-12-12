@@ -97,8 +97,10 @@ const moduleRow = `{"key":"module-ends-grants","when":{"all":[{"field":"$request
 // moduleKeysActions are the actions the module makes on signing_key: the add of the next key, the rotate, the retire the rotate queues and the rewrap.
 const moduleKeysActions = `"create","rotate","retire","rewrap"`
 
-// moduleClientRow is the row the app writes for the module's own delete of a registered client (a registration that makes room, Prune).
-const moduleClientRow = `{"key":"module-deletes-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+// moduleClientRow is the rows the app writes for the module's own delete of a registered client (a registration that makes room, Prune) and
+// for its read of the client a consent names (the edge of the grant, `identity-reads-clients`).
+const moduleClientRow = `{"key":"module-deletes-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}},` +
+	`{"key":"identity-reads-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
 
 // openRegistrationRow is the row an operator writes to open dynamic registration: a visitor (nobody signed in) creates a client.
 const openRegistrationRow = `{"key":"visitors-register","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`

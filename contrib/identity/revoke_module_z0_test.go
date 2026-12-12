@@ -49,7 +49,7 @@ func logInto(t *testing.T) *moduleLogBuf {
 }
 
 // A deny row for the module (put in force after the start, ahead of its allow) makes RevokeGrant return an error that says the grant is still
-// live, matches z0.ErrForbidden and is logged with the module; the grant, its tokens and the outbox stand. The person's own DELETE /apps is another
+// live, matches z0.ErrForbidden and is logged with the module; the grant, its tokens and the outbox stand. The person's own DELETE /oauth_grants is another
 // path: the handler ends the grant for the person (the mark identity too, but the kind person, not the module's own), so a row that names the module
 // by its kind does not meet it, and it still works.
 func TestARevokeGrantTheModuleIsRefusedForIsAnErrorAndTheGrantStaysLive(t *testing.T) {
@@ -83,8 +83,8 @@ func TestARevokeGrantTheModuleIsRefusedForIsAnErrorAndTheGrantStaysLive(t *testi
 		t.Errorf("%d outbox rows of a delete after a refusal", n)
 	}
 	// the person's own path does not meet the module's row: ann ends her own grant
-	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+gid, l.annTok, ""); c != 204 || l.live(t, gid) != 0 {
-		t.Errorf("DELETE /apps with a deny row for the module only: %d, %d tokens live", c, l.live(t, gid))
+	if c := l.del(t, l.annTok, "/oauth_grants/"+gid); c != 204 || l.live(t, gid) != 0 {
+		t.Errorf("DELETE /oauth_grants with a deny row for the module only: %d, %d tokens live", c, l.live(t, gid))
 	}
 }
 
@@ -111,7 +111,7 @@ func TestARevokeGrantTheModuleCannotSeeIsAnErrorAndTheGrantStaysLive(t *testing.
 }
 
 // The rows of a person do not decide RevokeGrant: with rows that let no person read or end a grant, the module's row alone ends it, with the
-// outbox row of the delete (no actor: the module's own write) and the tokens ended in the same commit. The person's own DELETE /apps is 404 with
+// outbox row of the delete (no actor: the module's own write) and the tokens ended in the same commit. The person's own DELETE /oauth_grants is 404 with
 // the same rows (a grant the person may not see is unknown to them): the two paths are not the same.
 func TestARevokeGrantIsNotJudgedByThePersonsRows(t *testing.T) {
 	t.Parallel()
@@ -120,7 +120,7 @@ func TestARevokeGrantIsNotJudgedByThePersonsRows(t *testing.T) {
 	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", `{"key":"no-person","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"deny"}}`, moduleEndsGrants))
 	gid, access, refresh := l.grant(t, l.ann)
 	other, _, _ := l.grant(t, l.bob)
-	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+other, l.bobTok, ""); c != 403 && c != 404 || l.live(t, other) != 2 {
+	if c := l.del(t, l.bobTok, "/oauth_grants/"+other); c != 403 && c != 404 || l.live(t, other) != 2 {
 		t.Fatalf("the person's own path with rows that refuse persons: %d, %d tokens live", c, l.live(t, other))
 	}
 	found, err := l.r.m.RevokeGrant(l.r.app.Context(context.Background()), l.ann, l.client)

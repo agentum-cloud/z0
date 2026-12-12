@@ -6,7 +6,6 @@ package identity
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -51,9 +50,9 @@ func basic(id, secret string) []string {
 	return []string{"Authorization", "Basic " + base64.StdEncoding.EncodeToString([]byte(url.QueryEscape(id)+":"+url.QueryEscape(secret)))}
 }
 
-// personWithdraw is the person's own ending of grants (DELETE /apps, /account/revoke): the person actor, no gate.
-func personWithdraw(ctx context.Context, m *Module, actor, clientID, grantID string) (bool, error) {
-	return m.withdrawIf(ctx, z0.Principal{Actor: actor, Kind: z0.KindPerson}, clientID, grantID, nil)
+// personWithdraw is the person's own ending of a grant (/account/revoke): the person actor.
+func personWithdraw(ctx context.Context, m *Module, actor, grantID string) (bool, error) {
+	return m.withdrawGrant(ctx, z0.Principal{Actor: actor, Kind: z0.KindPerson}, grantID)
 }
 
 // revokeAt is POST /revoke with the form and headers; it answers the recorder.
@@ -487,7 +486,7 @@ func TestAGrantIsEndedByItsOwnerOnly(t *testing.T) {
 	var gid string
 	_ = pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid)
 	ctx := appCtx(m)
-	if found, err := personWithdraw(ctx, m, bob, "", gid); found || err != nil || countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", gid) != 1 {
+	if found, err := personWithdraw(ctx, m, bob, gid); found || err != nil || countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", gid) != 1 {
 		t.Fatalf("another person ends the grant: %v %v", found, err)
 	}
 	if found, err := m.RevokeGrant(ctx, bob, a.id); found || err != nil {
@@ -498,7 +497,7 @@ func TestAGrantIsEndedByItsOwnerOnly(t *testing.T) {
 	if found, err := m.RevokeGrant(ctx, ann, ""); found || err != nil {
 		t.Errorf("RevokeGrant with no client: %v %v", found, err)
 	}
-	if found, err := personWithdraw(ctx, m, ann, "", gid); !found || err != nil || countWhere(t, pool, "identity.token", "grant_id = $1::uuid AND revoked_at IS NULL", gid) != 0 {
+	if found, err := personWithdraw(ctx, m, ann, gid); !found || err != nil || countWhere(t, pool, "identity.token", "grant_id = $1::uuid AND revoked_at IS NULL", gid) != 0 {
 		t.Errorf("the owner: %v %v", found, err)
 	}
 	// RevokeGrant finds the grant by its client
@@ -616,7 +615,7 @@ func TestADenyRowThatReadsTheGrantAnswers404AndIsLogged(t *testing.T) {
 	}
 }
 
-// POST /account/revoke is one z0.Do as the person, as DELETE /apps/{id} is: it leaves ONE outbox row (op delete, the person) that a handler of
+// POST /account/revoke is one z0.Do as the person, as DELETE /oauth_grants/{id} is: it leaves ONE outbox row (op delete, the person) that a handler of
 // oauth_grant hears, in the transaction that ends the tokens, and the row points at the stored grant at the version the delete made.
 func TestAccountRevokeLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *testing.T) {
 	t.Parallel()
@@ -672,7 +671,7 @@ func TestAGrantEndedWhileACodeIsInFlightIssuesNothing_Spec_v21_4_3_1(t *testing.
 	}
 	var gid, ann string
 	_ = pool.QueryRow(context.Background(), `SELECT id::text, actor FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid, &ann)
-	if found, err := personWithdraw(appCtx(m), m, ann, "", gid); !found || err != nil {
+	if found, err := personWithdraw(appCtx(m), m, ann, gid); !found || err != nil {
 		t.Fatalf("withdraw: %v %v", found, err)
 	}
 	if st, out, _ := ag.token(exchange(code, v, a)); st != 400 || out["error"] != "invalid_grant" {
@@ -692,7 +691,7 @@ func TestWithdrawWithNoKeyEndsNothing(t *testing.T) {
 	accB, _ := issuedTo(t, m, b, "ann@example.com")
 	var ann string
 	_ = pool.QueryRow(context.Background(), `SELECT id::text FROM users WHERE email = 'ann@example.com'`).Scan(&ann)
-	if found, err := personWithdraw(appCtx(m), m, ann, "", ""); found || err != nil {
+	if found, err := endGrants(appCtx(m), z0.AsHandler(m.self), ann, ""); found || err != nil {
 		t.Errorf("no key: %v %v", found, err)
 	}
 	if n := countWhere(t, pool, "oauth_grants", "actor::text = $1 AND revoked_at IS NULL", ann); n != 2 || !live(t, m, accA) || !live(t, m, accB) {
@@ -713,13 +712,13 @@ func TestEndGrantsEndsTheTokensOfEveryGrantItMatches(t *testing.T) {
 	_ = pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email = 'ann@example.com'`).Scan(&ann)
 	var n int
 	if err := z0.Do(ctx, z0.As(z0.Principal{Actor: ann, Kind: z0.KindPerson}), func(tx z0.Tx) error {
-		ids, e := liveGrants(ctx, tx.SQL(), ann, "", "")
-		for _, id := range ids {
-			if _, e = tx.Delete("oauth_grant", id); e != nil {
+		recs, e := tx.List("oauth_grant", 10, z0.Eq("actor", ann))
+		for _, g := range recs {
+			if _, e = tx.Delete("oauth_grant", g["id"].(string)); e != nil {
 				break
 			}
 		}
-		n = len(ids)
+		n = len(recs)
 		return e
 	}); err != nil || n != 2 {
 		t.Fatalf("the delete of the grants: %d %v", n, err)
@@ -729,37 +728,6 @@ func TestEndGrantsEndsTheTokensOfEveryGrantItMatches(t *testing.T) {
 	}
 	if !live(t, m, accBob) || countWhere(t, pool, "oauth_grants", "actor::text = $1 AND revoked_at IS NULL", bob) != 1 {
 		t.Error("another person's grant was ended")
-	}
-}
-
-// The check of the caller's own token is made in the transaction that ends the grant: a logout that commits after the check, with a write
-// that makes the transaction conflict, is seen by the run that follows, and nothing is ended (a check in a transaction of its own would not see it).
-func TestAWithdrawRunsItsGateInTheTransactionThatEndsTheGrant(t *testing.T) {
-	t.Parallel()
-	m, pool, a, _, _ := twoClients(t)
-	issuedTo(t, m, a, "ann@example.com")
-	ctx := appCtx(m)
-	var ann, gid, tokenID string
-	_ = pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email = 'ann@example.com'`).Scan(&ann)
-	_ = pool.QueryRow(ctx, `SELECT id::text FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid)
-	lp, err := m.loginPair(ctx, ann, "pwd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = pool.QueryRow(ctx, `SELECT id::text FROM identity.token WHERE digest = $1`, digestOf(lp.access)).Scan(&tokenID)
-	calls := 0
-	gate := func(ctx context.Context, tx pgx.Tx) (bool, error) {
-		_, alive, e := tokenOf(ctx, tx, tokenID, ann)
-		if calls++; calls == 1 && e == nil && alive {
-			if _, e = m.revokeToken(ctx, lp.access, ""); e == nil { // the logout
-				_, e = pool.Exec(ctx, `UPDATE oauth_grants SET updated_at = now() WHERE id = $1::uuid`, gid) // the write the transaction conflicts with
-			}
-		}
-		return alive, e
-	}
-	found, err := m.withdrawIf(ctx, z0.Principal{Actor: ann, Kind: z0.KindPerson}, "", gid, gate)
-	if !errors.Is(err, errTokenGone) || found || calls != 2 || countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", gid) != 1 {
-		t.Errorf("found %v, err %v, gate run %d times, grant live %d", found, err, calls, countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NULL", gid))
 	}
 }
 

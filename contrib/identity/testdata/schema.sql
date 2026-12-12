@@ -181,7 +181,9 @@ CREATE TABLE "oauth_grants" (
   "consent_amr" text NULL,
   "consent_auth_time" timestamptz NULL,
   "revoked_at" timestamptz NULL,
-  PRIMARY KEY ("id")
+  "oauth_client_id" uuid NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "oauth_grants_oauth_client_id_fkey" FOREIGN KEY ("oauth_client_id") REFERENCES "oauth_clients" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
 );
 
 CREATE INDEX "oauth_grants_created_at_id_idx" ON "oauth_grants" ("created_at", "id") WHERE (deleted_at IS NULL);
@@ -191,6 +193,8 @@ CREATE INDEX "oauth_grants_updated_at_id_idx" ON "oauth_grants" ("updated_at", "
 CREATE INDEX "oauth_grants_actor_created_at_id_idx" ON "oauth_grants" ("actor", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "oauth_grants_client_id_created_at_id_idx" ON "oauth_grants" ("client_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_grants_oauth_client_id_created_at_id_idx" ON "oauth_grants" ("oauth_client_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "z0_idempotency" (
   "actor" text NOT NULL,

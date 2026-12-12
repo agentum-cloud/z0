@@ -12,7 +12,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// DELETE /apps/{id} is one z0.Do as the person: the engine's delete of the grant (the Hook, the rows of oauth_grant, the outbox row of the
+// DELETE /oauth_grants/{id} is one z0.Do as the person: the engine's delete of the grant (the Hook, the rows of oauth_grant, the outbox row of the
 // delete) and the trigger that revokes its tokens commit together.
 
 // grantEvents is a handler of the resource oauth_grant: it selects every write and keeps the request its Match was given.
@@ -52,8 +52,8 @@ func TestDeleteAppLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *testi
 	ev := &grantEvents{}
 	l := newLeavingOn(t, append(ownSeed(noteTable, tableOf("oauth_grant", "", ownGrants, moduleEndsGrants)), ev.option()))
 	gid, access, refresh := l.grant(t, l.ann)
-	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+gid, l.annTok, ""); c != 204 {
-		t.Fatalf("DELETE /apps: %d", c)
+	if c := l.del(t, l.annTok, "/oauth_grants/"+gid); c != 204 {
+		t.Fatalf("DELETE /oauth_grants: %d", c)
 	}
 	rows := `SELECT count(*) FROM z0_outbox WHERE resource = 'oauth_grant' AND op = 'delete' AND record_id = '` + gid + `' AND actor = '` + l.ann + `' AND handler = 'grants' AND tags = ARRAY['heard']`
 	if n := l.r.count(t, rows); n != 1 {
@@ -98,7 +98,7 @@ func TestDeleteAppRefusedByARowEndsNothingAndAnotherPersonsIdIsStill404(t *testi
 	deny := `{"key":"no-end","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"deny"}}` // the person's (the handler ends it for them, kind person), not the module's own (kind unknown)
 	l := newLeavingOn(t, append(ownSeed(noteTable, tableOf("oauth_grant", "", deny, ownGrants, moduleEndsGrants)), ev.option()))
 	gid, access, _ := l.grant(t, l.ann)
-	if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+gid, l.annTok, ""); c != 403 {
+	if c := l.del(t, l.annTok, "/oauth_grants/"+gid); c != 403 {
 		t.Errorf("a deny row: %d, want 403", c)
 	}
 	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND revoked_at IS NULL AND deleted_at IS NULL`); n != 1 || l.live(t, gid) != 2 {
@@ -112,7 +112,7 @@ func TestDeleteAppRefusedByARowEndsNothingAndAnotherPersonsIdIsStill404(t *testi
 	}
 	bobs, _, _ := l.grant(t, l.bob)
 	for name, id := range map[string]string{"another person's": bobs, "unknown": "00000000-0000-4000-8000-000000000001"} {
-		if c, _, _ := l.r.do(t, "DELETE", "/auth/apps/"+id, l.annTok, ""); c != 404 {
+		if c := l.del(t, l.annTok, "/oauth_grants/"+id); c != 404 {
 			t.Errorf("%s id: %d, want 404", name, c)
 		}
 	}

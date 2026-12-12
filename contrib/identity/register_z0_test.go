@@ -99,7 +99,7 @@ func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...str
 		more = append(more, tableOf("user", "", moduleWritesUser)) // and for the person's own writes of their user
 	}
 	seed := `[{"name":"registration","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
-		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + row + `,` + moduleDeletesClients + `]}}` + strings.Join(append([]string{""}, more...), ",") + `]`
+		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + row + `,` + moduleDeletesClients + `,` + identityReadsClients + `]}}` + strings.Join(append([]string{""}, more...), ",") + `]`
 	app, err := z0.New(m.Resources(), append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(seed)))...)
 	if err != nil {
 		t.Fatal(err)

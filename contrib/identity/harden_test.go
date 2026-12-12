@@ -146,7 +146,7 @@ func TestEndingAnotherSessionFromThePageNeedsAFreshLogin_Spec_ASVS_7_5_2(t *test
 	if code := end(otherFam); code != 403 || !alive(otherFam) {
 		t.Fatalf("a stale session ends another: %d, alive %v", code, alive(otherFam))
 	}
-	if code := end("00000000-0000-4000-8000-000000000000"); code != 403 {
+	if code := end("00000000-0000-4000-8000-000000000000"); code != 404 { // ownership first (law OwnLists): an id that is nobody's is 404, stale or not
 		t.Errorf("a stale session and an unknown id: %d", code)
 	}
 	if code := end(browser); code != 200 || alive(browser) {

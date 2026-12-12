@@ -12,7 +12,8 @@ import (
 
 // The law of references: a live record names only live targets (INV). Two checks keep it, both inside the write's
 // transaction. A write that makes a record live (create, update, patch, restore) reads each target and refuses one that is not
-// live; a delete reads the live records that name the one deleted and refuses while there is one. Under SERIALIZABLE the two
+// live; a delete reads the live records that name the one deleted, after the writes its Hook asked for, and refuses while there is
+// one. Under SERIALIZABLE the two
 // reads and the writes cannot all happen: PostgreSQL aborts one of a create and a delete that cross, and the retry sees the other.
 // The foreign key of the table is a second line: its violation means these checks were missed.
 

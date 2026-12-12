@@ -1,4 +1,4 @@
-h1:fW2Xro5d2GV0GGyy2NyLmjRz3vt7toV0F4MhZK9nf2Y=
+h1:UHn/HY9ilTIki3G3gs97Y8mvLWo9lGDM8mQIV1D+s4M=
 20261130020426_init.sql h1:g6n3x0fG0vvccMoBEU4qxtjpFpqyfOO6gy+YgqBCFUA=
 20261130100000_identity.sql h1:O10oQjq73mS5eGQ7mSIQxRMdl+eJu/Ahq2sjyn2DnWQ=
 20261130100001_identity_tokens.sql h1:Yvl4ZNoPR/VKz8ciz7CbAPsIabPLq0Yct36UovTUgbk=
@@ -71,3 +71,4 @@ h1:fW2Xro5d2GV0GGyy2NyLmjRz3vt7toV0F4MhZK9nf2Y=
 20270101000001_outbox_kind_via.sql h1:KpclkZ5JvEKpgN+1Z+MCywK1OumBdSspXn/gI9A+BZg=
 20270102000001_mail_plugin.sql h1:KR1LWXTqUNAhU9xZyHY+hcu/PPm5zThFhKWgzbNFCqU=
 20270102000002_client_secret.sql h1:PgfZr5dbrlLLcGJJ5U8j/413YERk8z3ETro2cYi4Ffk=
+20270102000003_identity_grant_client_edge.sql h1:iPK2PfnYe3/ygYgMJceVYL0a0wsYGkkLfD2JcPriPD8=

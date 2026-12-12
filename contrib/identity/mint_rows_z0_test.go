@@ -108,7 +108,7 @@ func TestTheTablesOfTheREADME(t *testing.T) {
 	if c, out, _ := r.do(t, "POST", "/auth/keys", acc, keyBody("agent")); c != 403 || out["row"] != "key-limit" {
 		t.Errorf("a 101st key: %d %v", c, out)
 	}
-	if c, out, _ := r.do(t, "GET", "/auth/apps", acc, ""); c != 200 {
+	if c, out, _ := r.do(t, "GET", "/oauth_grants", acc, ""); c != 200 {
 		t.Errorf("the connected applications: %d %v", c, out)
 	}
 }

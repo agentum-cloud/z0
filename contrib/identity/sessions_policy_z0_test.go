@@ -162,11 +162,11 @@ func TestTheKindOfTheCallerOfTheAppsRoutesIsLeftToThePolicy(t *testing.T) {
 	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET principal_kind = 'agent' WHERE actor = $1::uuid`, id); err != nil {
 		t.Fatal(err)
 	}
-	if c, out, _ := r.do(t, "GET", "/auth/apps", acc, ""); c != 403 || kind.Load() != z0.KindAgent {
-		t.Fatalf("an agent whose rows say no: %d %v, asked for %v", c, out, kind.Load())
+	if c, out, _ := r.do(t, "GET", "/oauth_grants", acc, ""); c != 403 { // the list is core's: the rows judge the kind of the caller, the module asks nothing
+		t.Fatalf("an agent whose rows say no: %d %v", c, out)
 	}
 	r.say(true)
-	if c, out, _ := r.do(t, "GET", "/auth/apps", acc, ""); c != 200 {
+	if c, out, _ := r.do(t, "GET", "/oauth_grants", acc, ""); c != 200 {
 		t.Errorf("an agent whose rows say yes: %d %v", c, out)
 	}
 }

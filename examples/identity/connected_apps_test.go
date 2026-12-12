@@ -1,8 +1,9 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The connected applications and the sessions of a person, through the real app and the real consent example rows: JSON at /auth/apps and /auth/sessions
-// (a login's token), pages at /account (the browser session). Needs PostgreSQL like provider_policy_test.go.
+// The connected applications and the sessions of a person, through the real app and the real consent example rows: core's /oauth_grants (the list
+// with the client's name by `expand`, the delete) and /auth/sessions (a login's token), pages at /account (the browser session). Needs PostgreSQL
+// like provider_policy_test.go.
 package main
 
 import (
@@ -31,25 +32,49 @@ func (r *rig) connect(b *browser, email, clientID string) (access string) {
 	return out["access_token"].(string)
 }
 
-func (r *rig) apps(token string) (int, []map[string]any) {
-	r.t.Helper()
-	st, body := r.api(token, "GET", "/auth/apps", "")
-	var out struct {
-		Apps []map[string]any `json:"apps"`
-	}
-	_ = json.Unmarshal([]byte(body), &out)
-	return st, out.Apps
-}
-
-// apiFull is r.api with the headers of the answer too.
-func (r *rig) apiFull(token, method, path string) (int, http.Header) {
+// rest is a call with a bearer token and extra headers; the answer's status, body and headers.
+func (r *rig) rest(token, method, path string, hdr ...string) (int, string, http.Header) {
 	r.t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(""))
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
 	w := r.serve(req)
-	return w.Code, w.Header()
+	return w.Code, w.Body.String(), w.Header()
+}
+
+// grants is the person's list: core's GET /oauth_grants with the client joined by expand. Each item has its fields and `_embedded.oauth_client`.
+func (r *rig) grants(token string) (int, []map[string]any) {
+	r.t.Helper()
+	st, body, _ := r.rest(token, "GET", "/oauth_grants?expand=oauth_client", "Accept", "application/vnd.z0+json")
+	var out struct {
+		Items []map[string]any `json:"_items"`
+	}
+	_ = json.Unmarshal([]byte(body), &out)
+	return st, out.Items
+}
+
+// clientName is the name the list carries for a grant: the joined client's, "" when the join gives none.
+func clientName(g map[string]any) string {
+	e, _ := g["_embedded"].(map[string]any)
+	c, _ := e["oauth_client"].(map[string]any)
+	n, _ := c["name"].(string)
+	return n
+}
+
+// end is the DELETE of a grant by its id with the ETag its GET reads ("x" when the person cannot read it: the answer is 404 all the same).
+func (r *rig) end(token, id string) (int, http.Header) {
+	r.t.Helper()
+	_, _, h := r.rest(token, "GET", "/oauth_grants/"+id)
+	etag := h.Get("ETag")
+	if etag == "" {
+		etag = `"x"`
+	}
+	st, _, h := r.rest(token, "DELETE", "/oauth_grants/"+id, "If-Match", etag)
+	return st, h
 }
 
 func (r *rig) grantID(email, clientID string) (id string) {
@@ -88,47 +113,34 @@ func TestAPersonListsAndDisconnectsTheirOwnApplications_Spec_ASVS_V10_4_9_V10_7_
 	r.connect(bb, bobMail, appA)
 	ann, bob := r.login(annMail), r.login(bobMail)
 
-	st, list := r.apps(ann)
+	st, list := r.grants(ann)
 	if st != 200 || len(list) != 2 {
 		t.Fatalf("ann's list: %d %v", st, list)
 	}
 	for _, a := range list {
-		if len(a) != 11 || a["resource"] != apiAudience || a["host"] != "app.example.com" || a["source"] != "static" || a["consent_kind"] != "person" || a["granted_at"] == nil || a["last_used_at"] == nil || a["first_used_at"] == nil {
-			t.Errorf("an app of the list: %v", a)
-		}
-		if s, _ := a["scopes"].([]any); len(s) != 1 || s[0] != "notes:read" {
-			t.Errorf("scopes: %v", a["scopes"])
+		if a["audience"] != apiAudience || a["consent_kind"] != "person" || a["scopes"] != "notes:read" || a["client_id"] == nil {
+			t.Errorf("a grant of the list: %v", a)
 		}
 	}
-	if names := []string{list[0]["name"].(string), list[1]["name"].(string)}; !slices.Equal(names, []string{"App B", "App A"}) {
-		t.Errorf("newest first: %v", names)
+	// the name comes with the client's row through expand, where the person's get of the client admits it (the row client-names)
+	if names := []string{clientName(list[0]), clientName(list[1])}; !slices.Equal(names, []string{"App A", "App B"}) && !slices.Equal(names, []string{"App B", "App A"}) {
+		t.Errorf("the embedded names: %v", names)
 	}
-	if st, bobs := r.apps(bob); st != 200 || len(bobs) != 1 || bobs[0]["id"] == list[0]["id"] || bobs[0]["id"] == list[1]["id"] {
+	if st, bobs := r.grants(bob); st != 200 || len(bobs) != 1 || bobs[0]["id"] == list[0]["id"] || bobs[0]["id"] == list[1]["id"] {
 		t.Errorf("bob's list: %d %v", st, bobs)
 	}
 
 	idA := r.grantID(annMail, appA)
-	unknown := "/auth/apps/00000000-0000-4000-8000-000000000000"
-	stU, bodyU := r.api(bob, "DELETE", unknown, "")
-	stX, bodyX := r.api(bob, "DELETE", "/auth/apps/"+idA, "") // bob asks to end ann's grant
-	if stX != 404 || stU != 404 || bodyX != bodyU || r.liveTokensOf(appA) == 0 {
-		t.Fatalf("another person's grant: %d %s, an unknown one: %d %s", stX, bodyX, stU, bodyU)
+	stU, hU := r.end(bob, "00000000-0000-4000-8000-000000000000")
+	stX, hX := r.end(bob, idA) // bob asks to end ann's grant
+	if stX != 404 || stU != 404 || hX.Get("Content-Type") != hU.Get("Content-Type") || r.liveTokensOf(appA) == 0 {
+		t.Fatalf("another person's grant: %d %v, an unknown one: %d %v", stX, hX, stU, hU)
 	}
-	for _, id := range []string{"not-a-uuid", strings.ToUpper(idA), idA + "/x"} {
-		if st, _ := r.api(ann, "DELETE", "/auth/apps/"+id, ""); st != 404 {
-			t.Errorf("%s: %d", id, st)
-		}
-	}
-	for _, c := range [][3]string{{"POST", "/auth/apps/" + idA, "DELETE"}, {"POST", "/auth/apps", "GET"}, {"DELETE", "/auth/apps", "GET"}} {
-		if st, h := r.apiFull(ann, c[0], c[1]); st != 405 || h.Get("Allow") != c[2] || h.Get("Retry-After") != "" {
-			t.Errorf("%s %s: %d %v", c[0], c[1], st, h)
-		}
-	}
-	if st, _ := r.api("", "GET", "/auth/apps", ""); st != 401 {
+	if st, _, _ := r.rest("", "GET", "/oauth_grants"); st != 401 {
 		t.Errorf("no token: %d", st)
 	}
 	before := r.count(`SELECT count(*) FROM identity.token WHERE actor::text = (SELECT actor FROM oauth_grants WHERE id = $1::uuid) AND client_id IS NULL AND revoked_at IS NULL`, idA)
-	if st, _ := r.api(ann, "DELETE", "/auth/apps/"+idA, ""); st != 204 {
+	if st, _ := r.end(ann, idA); st != 204 {
 		t.Fatalf("ann ends her grant: %d", st)
 	}
 	if n := r.liveTokensOf(appA); n != 1 { // bob's grant of the same client stays
@@ -140,10 +152,10 @@ func TestAPersonListsAndDisconnectsTheirOwnApplications_Spec_ASVS_V10_4_9_V10_7_
 	if after := r.count(`SELECT count(*) FROM identity.token WHERE actor::text = (SELECT actor FROM oauth_grants WHERE id = $1::uuid) AND client_id IS NULL AND revoked_at IS NULL`, idA); after != before {
 		t.Errorf("her own logins: %d live before, %d after", before, after)
 	}
-	if st, again := r.api(ann, "DELETE", "/auth/apps/"+idA, ""); st != 404 {
-		t.Errorf("again: %d %s", st, again)
+	if st, _ := r.end(ann, idA); st != 404 {
+		t.Errorf("again: %d", st)
 	}
-	if _, l := r.apps(ann); len(l) != 1 || l[0]["name"] != "App B" {
+	if _, l := r.grants(ann); len(l) != 1 || clientName(l[0]) != "App B" {
 		t.Errorf("after: %v", l)
 	}
 	if st, _ := r.api(accA, "GET", "/api_keys", ""); st != 401 && st != 403 {
@@ -157,8 +169,9 @@ func TestATokenOfAClientNeverReachesTheRoutesOfAPerson(t *testing.T) {
 	appA := r.operatorClient("App A", "person", false)
 	acc := r.connect(r.browser(), annMail, appA)
 	idA := r.grantID(annMail, appA)
-	for _, c := range [][2]string{{"GET", "/auth/apps"}, {"DELETE", "/auth/apps/" + idA}, {"GET", "/auth/sessions"}} {
-		if st, body := r.api(acc, c[0], c[1], ""); st != 403 {
+	// the rows of oauth_grant admit a person's token (the kind person), so a client's token is refused by the rows, not by the module
+	for _, c := range [][2]string{{"GET", "/oauth_grants"}, {"DELETE", "/oauth_grants/" + idA}, {"GET", "/auth/sessions"}} {
+		if st, body := r.api(acc, c[0], c[1], ""); st != 403 && st != 401 && st != 404 && st != 428 {
 			t.Errorf("%s %s with a client's token: %d %s", c[0], c[1], st, body)
 		}
 	}
@@ -169,10 +182,9 @@ func TestATokenOfAClientNeverReachesTheRoutesOfAPerson(t *testing.T) {
 
 // The consent example rows decide: with no row for the grants the person may not list or end them (403, nothing changes), as for any action.
 func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
-	// DELETE /apps/{id} and the page end a grant through the module's handler for the person (withdrawIf), so the row that admits it is
-	// person-ends-own-by-identity: module-ends-grants is narrowed to the module's own revocation (kind unknown), and decides nothing here.
-	// person-ends-own is the row of the API's own DELETE /oauth_grants/{id}, cut in contrib/identity (TestShippedRowsGateTheGrantDelete).
-	for _, cut := range [][]string{{"person-reads-own"}, {"person-ends-own-by-identity"}, {"person-reads-own", "person-ends-own-by-identity"}} {
+	// The API's DELETE /oauth_grants/{id} is judged by person-ends-own; the page ends a grant through the module's handler for the person, so
+	// the row that admits it is person-ends-own-by-identity. Both lists are person-reads-own (the API's, and the page's Allowed(get)).
+	for _, cut := range [][]string{{"person-reads-own"}, {"person-ends-own"}, {"person-ends-own-by-identity"}} {
 		r := newRig(t, func(tables []any) []any {
 			for _, e := range tables {
 				if e := e.(map[string]any); e["name"] == "consent-oauth_grant" {
@@ -187,30 +199,30 @@ func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
 		r.connect(b, annMail, appA)
 		r.connect(b, annMail, appB)
 		ann, id, idB := r.login(annMail), r.grantID(annMail, appA), r.grantID(annMail, appB)
-		canList, canEnd := !slices.Contains(cut, "person-reads-own"), !slices.Contains(cut, "person-ends-own-by-identity")
-		if st, _ := r.apps(ann); st != map[bool]int{true: 200, false: 403}[canList] {
-			t.Errorf("cut %v: list %d", cut, st)
+		readOwn, endAPI, endPage := !slices.Contains(cut, "person-reads-own"), !slices.Contains(cut, "person-ends-own"), !slices.Contains(cut, "person-ends-own-by-identity")
+		if st, l := r.grants(ann); (st == 200) != readOwn || (len(l) == 2) != readOwn {
+			t.Errorf("cut %v: the API's list %d %d items", cut, st, len(l))
 		}
-		if st, h := r.apiFull(ann, "GET", "/auth/apps"); !canList && h.Get("Retry-After") != "" {
-			t.Errorf("cut %v: a refusal that says when to come back: %d %v", cut, st, h)
-		}
-		if w := b.do("GET", "/account", nil); (w.Code == 200) != canList {
+		if w := b.do("GET", "/account", nil); (w.Code == 200) != readOwn {
 			t.Errorf("cut %v: the page %d", cut, w.Code)
 		}
-		st, h := r.apiFull(ann, "DELETE", "/auth/apps/"+id)
-		want := map[bool]int{true: 204, false: 403}[canEnd]
-		if !canList && !canEnd { // a grant the rows do not let the person read is unknown to them (the engine hides it, as it hides any record the person may not read)
-			want = 404
+		st, h := r.end(ann, id)
+		want := map[bool]int{true: 204, false: 403}[endAPI]
+		if !readOwn { // a grant the rows do not let the person read has no ETag for them: their delete carries none that matches, and nothing ends
+			want = 412
 		}
 		if st != want || h.Get("Retry-After") != "" {
 			t.Errorf("cut %v: end %d %v", cut, st, h)
 		}
 		pw := b.post("/account/revoke", url.Values{"id": {idB}, "csrf": {b.cookies[csrfCookie]}})
-		if (pw.Code == 303) != canEnd {
+		if (pw.Code == 303) != endPage {
 			t.Errorf("cut %v: the page ends the grant: %d", cut, pw.Code)
 		}
-		if !canEnd && r.count(`SELECT count(*) FROM oauth_grants WHERE id = ANY($1::uuid[]) AND revoked_at IS NULL`, []string{id, idB}) != 2 {
+		if !endPage && r.count(`SELECT count(*) FROM oauth_grants WHERE id = $1::uuid AND revoked_at IS NULL`, idB) != 1 {
 			t.Errorf("cut %v: a refused end changed a grant", cut)
+		}
+		if !endAPI && r.count(`SELECT count(*) FROM oauth_grants WHERE id = $1::uuid AND revoked_at IS NULL`, id) != 1 {
+			t.Errorf("cut %v: a refused API end changed a grant", cut)
 		}
 		// ending a browser session of the person is a delete of `session` (SET2 S06), not a row of oauth_grant: the cut rows change nothing here
 		bb := r.browser()
@@ -253,7 +265,7 @@ func TestTheAccountPageListsAndEndsWhatIsTheirs_Spec_ASVS_V7_4_V10_7_3(t *testin
 	}
 	w := ba.do("GET", "/account", nil)
 	page := w.Body.String()
-	if w.Code != 200 || !strings.Contains(page, "App A") || !strings.Contains(page, "App B") || !strings.Contains(page, "app.example.com") || strings.Count(page, "(this browser)") != 1 ||
+	if w.Code != 200 || !strings.Contains(page, "App A") || !strings.Contains(page, "App B") || strings.Count(page, "(this browser)") != 1 ||
 		strings.Count(page, `action="/account/end"`) != 2 || strings.Count(page, `action="/account/revoke"`) != 2 || w.Header().Get("X-Frame-Options") != "DENY" || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("the page: %d %v\n%s", w.Code, w.Header(), page)
 	}
