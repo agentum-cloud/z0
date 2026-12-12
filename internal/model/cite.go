@@ -72,9 +72,13 @@ func (c Citation) Bind(req Request) Request {
 }
 
 // OfRecord is req with no citation when it names another record (by its Old or New) than the one the citation was checked for. It is a
-// function and not a method, so that the public Request has no new name.
+// function and not a method, so that the public Request has no new name. A citation of a collection operation (a create: no record) binds
+// no question about a stored record, one that has an Old with an id.
 func OfRecord(req Request) Request {
 	if req.approvalRec == "" {
+		if id, _ := req.Old["id"].(string); id != "" {
+			req.Approval = ""
+		}
 		return req
 	}
 	for _, rec := range []map[string]any{req.Old, req.New} {

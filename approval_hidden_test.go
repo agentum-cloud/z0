@@ -143,6 +143,41 @@ func TestCitationBindsOnlyForItsOwnResourceAndPrincipal(t *testing.T) {
 	mustHave(t, "the cited create", code, b, 201, `"note":"false,false"`)
 }
 
+// Courier's Hook answers, in its note, whether the rules let Bob (the principal of the write) patch the stored courier named in other: a
+// question about another record of the same resource, asked inside a create.
+type Courier struct{ Schema }
+
+func (Courier) Plural() string { return "couriers" }
+func (Courier) Fields() []Field {
+	return []Field{String("other").MaxLen(40).Optional(), String("note").MaxLen(40).Optional()}
+}
+func (Courier) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		other, _ := rec["other"].(string)
+		if req.Op != OpCreate || other == "" {
+			return nil
+		}
+		bob := Principal{Actor: "n-bob", Kind: KindPerson}
+		q := Request{Resource: "courier", Op: OpPatch, Old: map[string]any{"id": other}, New: map[string]any{"note": "x"}}
+		rec["note"] = fmt.Sprintf("%v", Allowed(ctx, q, bob) == nil)
+		return nil
+	}
+}
+
+// Law: ApprovalRequest.never_widens. The citation of a collection operation (a create: no record) binds no question about a stored record of
+// the same resource that a Hook asks inside it, for the same principal: $request.approval_request is NULL there.
+func TestCollectionCitationBindsNoStoredRecord(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, map[string]string{"courier": `{"key":"patch-needs-request","when":{"all":[{"field":"$request.action","in":["patch"]},{"field":"$request.approval_request","eq":null}]},"then":{"effect":"deny"}}`}, nil, Courier{})
+	w := f.make(apBob, "/couriers", `{}`)
+	in := `{"other":"` + w + `"}`
+	code, b := f.request("create_courier", "", in)
+	mustHave(t, "a request for a create of a courier", code, b, 201)
+	r := approvalIDOf(t, b)
+	code, b = f.do(apBob, "POST", "/couriers", in, "Approval-Request", r)
+	mustHave(t, "the cited create", code, b, 201, `"note":"false"`)
+}
+
 // Law: ApprovalRequest.one_account_one_vote. A caller no row lets vote is told the same whatever the request is: one that is not there, one
 // that is open, one that is cancelled.
 func TestVoteAnswersACallerTheTableRefusesTheSameWhateverTheRequestIs(t *testing.T) {
