@@ -139,7 +139,7 @@ func TestWaitDeadlineLiteralPast(t *testing.T) {
 		_ = json.Unmarshal([]byte(body), &v)
 		_, h, _ := hdo(t, "GET", w.base+"/flows/"+fid, "")
 		code, _, body = hdo(t, "POST", w.base+"/flows/"+fid+"/activate", `{"active_version_id":"`+v.ID+`"}`, "If-Match", h.Get("ETag"))
-		refusedAt(t, code, body, "past_deadline", "")
+		refusedAt(t, code, body, "past_deadline", "/active_version_id") // the fault of the version's content, re-rooted at the pointer of the parent's activate
 	})
 }
 

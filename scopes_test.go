@@ -89,11 +89,11 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 		"ledgers:read", "ledgers:create", "ledgers:update", "ledgers:delete", "ledgers:restore",
 		// core's two decision resources, in every app
 		"decisions:read", "decisions:create", "decisions:update", "decisions:delete", "decisions:restore", "decisions:activate", "decisions:evaluate",
-		// RT98 M1b: as the catalogue lists them today. A version still lists :update and :restore though no operation of it uses them (see the handoff).
-		"decision_versions:read", "decision_versions:create", "decision_versions:update", "decision_versions:delete", "decision_versions:restore",
+		// a version is Immutable: no :update and no :restore, as its catalogue has no such row
+		"decision_versions:read", "decision_versions:create", "decision_versions:delete",
 		// core's five flow resources
 		"flows:read", "flows:create", "flows:update", "flows:delete", "flows:restore", "flows:activate",
-		"flow_versions:read", "flow_versions:create", "flow_versions:update", "flow_versions:delete", "flow_versions:restore",
+		"flow_versions:read", "flow_versions:create", "flow_versions:delete",
 		"flow_runs:read", "flow_runs:create", "flow_runs:update", "flow_runs:delete", "flow_runs:restore",
 		"flow_runs:retry", "flow_runs:pause", "flow_runs:resume", "flow_runs:compensate", "flow_runs:terminate",
 		"flow_steps:read", "flow_steps:create", "flow_steps:update", "flow_steps:delete", "flow_steps:restore",
@@ -108,6 +108,45 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 	wrongMoves = []Action{Act("read").Sets("s", "b").From("a")}
 	if _, err := Scopes([]Interface{Wrong{}}); err == nil || !strings.Contains(err.Error(), "the name is one of the operations") {
 		t.Errorf("a move called read: %v", err)
+	}
+}
+
+// Chronicle is Immutable: created, read and deleted, never written.
+type Chronicle struct{ Schema }
+
+func (Chronicle) Fields() []Field { return []Field{String("text").MaxLen(50)} }
+func (Chronicle) Immutable() bool { return true }
+
+// TestAnImmutableResourceListsTheScopesOfItsOperations: the names of Scopes are the scopes of the rows Operations assembles, for every
+// resource (an Immutable one has no :update and no :restore, and no row asks for them).
+func TestAnImmutableResourceListsTheScopesOfItsOperations(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Chronicle{}, Purchase{}}
+	names, err := Scopes(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := Operations(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, res := range []struct{ name, plural string }{{"chronicle", "chronicles"}, {"decision_version", "decision_versions"}, {"flow_version", "flow_versions"}, {"purchase", "purchases"}} {
+		var listed, used []string
+		for _, n := range names {
+			if strings.HasPrefix(n, res.plural+":") {
+				listed = append(listed, n)
+			}
+		}
+		for _, o := range ops {
+			if o.Resource == res.name && !slices.Contains(used, o.Scope) {
+				used = append(used, o.Scope)
+			}
+		}
+		slices.Sort(listed)
+		slices.Sort(used)
+		if !slices.Equal(listed, used) {
+			t.Errorf("%s: Scopes lists %v, its operations ask for %v", res.name, listed, used)
+		}
 	}
 }
 

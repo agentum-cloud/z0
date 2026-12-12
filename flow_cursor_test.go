@@ -104,6 +104,7 @@ func TestActivatedAtIsTheActivation(t *testing.T) {
 		}
 		_, f := w.call("GET", "/flows/"+fid, "")
 		// the flow is a record of its own now: its updated_at is the instant of its latest write, which is the activation's or later
+		// (two clocks, updated_at and activated_at: whether they should be one is W5-C's, so the assertion stays >=)
 		if upd, err := time.Parse(time.RFC3339Nano, flowStr(f, "updated_at")); err != nil || upd.Before(w.activatedAt(v1)) {
 			t.Errorf("updated_at %v is before activated_at %v (%v)", f["updated_at"], f[fl.ActivatedKey], err)
 		}

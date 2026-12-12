@@ -13,9 +13,17 @@ import (
 // #7): no scope implies another, and none reads a Secret (a Secret is cut at every exit, whatever the scope).
 
 // ScopeNames are the scope names of r: "<plural>:read", ":create", ":update", ":delete", ":restore", one for each declared move
-// (":" and its name) and one for each of its Reads, then the names its schema declares (Scopes) that no operation names.
+// (":" and its name) and one for each of its Reads, then the names its schema declares (Scopes) that no operation names. An Immutable
+// resource has no ":update" and no ":restore": no operation of its catalogue needs them (see Changes).
 func (r Resource) ScopeNames() []string {
-	out := []string{r.Plural + ":read", r.Plural + ":create", r.Plural + ":update", r.Plural + ":delete", r.Plural + ":restore"}
+	out := []string{r.Plural + ":read", r.Plural + ":create"}
+	if r.Changes(OpUpdate) {
+		out = append(out, r.Plural+":update")
+	}
+	out = append(out, r.Plural+":delete")
+	if r.Changes(OpRestore) {
+		out = append(out, r.Plural+":restore")
+	}
 	for _, m := range r.Moves {
 		out = append(out, r.Plural+":"+m.Name)
 	}

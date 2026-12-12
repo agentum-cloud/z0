@@ -6,6 +6,8 @@ package versionlife
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -159,5 +161,48 @@ func TestVersionHookCreateOnly(t *testing.T) {
 	}
 	if err := s.VersionHook(inTx(world), model.Request{Op: model.OpCreate}, map[string]any{"decision_id": "none"}); err == nil {
 		t.Errorf("a version of a parent that is not there was created")
+	}
+}
+
+// RT98 P3: a fault about the content of the version (a table that no longer compiles, a deadline that has passed) points into the version,
+// where the write of the parent has no such member; ParentHook re-roots each one at the pointer (code kept, inner pointer in the detail), so
+// the engine can resolve it in the record (a pointer that does not resolve is a 500). Other errors pass as they are.
+func TestParentHookRerootsAFaultOfTheVersion(t *testing.T) {
+	old := map[string]any{"id": "d", "active_version_id": "v1"}
+	inner := model.FieldError{Field: "/table/rows/0/effect", Code: "bad_effect", Detail: "no such effect"}
+	other := model.FieldError{Field: "/table/rows/1", Code: "bad_row", Detail: "no such row"}
+	for name, mod := range map[string]func(*Spec, error){
+		"Check": func(s *Spec, err error) {
+			s.Check = func(context.Context, model.Request, map[string]any, map[string]any) (map[string]any, error) {
+				return nil, err
+			}
+		},
+		"Activating": func(s *Spec, err error) {
+			s.Activating = func(context.Context, map[string]any, map[string]any) error { return err }
+		},
+	} {
+		s := spec
+		mod(&s, fmt.Errorf("saved: %w", errors.Join(inner, other)))
+		rec := map[string]any{"active_version_id": "v2"}
+		fes := model.FieldErrors(activate(s, old, rec))
+		if len(fes) != 2 {
+			t.Fatalf("%s: %d faults, want 2", name, len(fes))
+		}
+		for i, fe := range fes {
+			in := []model.FieldError{inner, other}[i]
+			if fe.Field != "/active_version_id" || fe.Code != in.Code || !strings.Contains(fe.Detail, in.Field) || !strings.Contains(fe.Detail, in.Detail) {
+				t.Errorf("%s: fault %d = %+v, want the pointer, the code %q and the inner %q in the detail", name, i, fe, in.Code, in.Field)
+			}
+			if !model.ResolvePointer(rec, fe.Field) {
+				t.Errorf("%s: the pointer %s does not resolve in the record, so the answer would be a 500", name, fe.Field)
+			}
+		}
+	}
+	s := spec
+	s.Check = func(context.Context, model.Request, map[string]any, map[string]any) (map[string]any, error) {
+		return nil, errors.New("plain")
+	}
+	if err := activate(s, old, map[string]any{"active_version_id": "v2"}); err == nil || err.Error() != "plain" {
+		t.Errorf("an error with no pointer: %v, want it as it is", err)
 	}
 }

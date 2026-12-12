@@ -131,12 +131,12 @@ func (s Spec) ParentHook(ctx context.Context, req model.Request, rec map[string]
 	}
 	if s.Check != nil {
 		if _, err := s.Check(ctx, req, req.Old, v); err != nil {
-			return err
+			return s.reroot(rec, err)
 		}
 	}
 	if s.Activating != nil {
 		if err := s.Activating(ctx, req.Old, v); err != nil {
-			return err
+			return s.reroot(rec, err)
 		}
 	}
 	if s.Activated != "" {
@@ -146,6 +146,23 @@ func (s Spec) ParentHook(ctx context.Context, req model.Request, rec map[string]
 		rec[k] = v[k]
 	}
 	return nil
+}
+
+// reroot turns a fault about the content of the version (its pointers name members of the version, which the write of the parent does
+// not hold) into a fault of the pointer: the code stays, the detail carries the inner pointer. Any other error is returned as it is.
+func (s Spec) reroot(rec map[string]any, err error) error {
+	fes := model.FieldErrors(err)
+	if len(fes) == 0 {
+		return err
+	}
+	if _, ok := rec[s.Pointer]; !ok {
+		rec[s.Pointer] = nil // so that the pointer of the fault names a member of the record
+	}
+	out := make([]error, len(fes))
+	for i, fe := range fes {
+		out[i] = model.FieldError{Field: "/" + s.Pointer, Code: fe.Code, Detail: fe.Field + ": " + fe.Detail}
+	}
+	return errors.Join(out...)
 }
 
 // SameJSON says a and b marshal to the same JSON: the equality of two values of a decoded record.

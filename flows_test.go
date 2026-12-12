@@ -88,11 +88,6 @@ func TestFlowResourcesClosed(t *testing.T) {
 // (RT98: TestVersionLifeShared is gone with the status, the retire and the discard; versions_test.go pins the immutable version and the activate
 // of the parent, for decisions and for flows.)
 
-func jsonEqual(a, b string) bool {
-	var x, y any
-	return json.Unmarshal([]byte(a), &x) == nil && json.Unmarshal([]byte(b), &y) == nil && func() bool { p, _ := json.Marshal(x); q, _ := json.Marshal(y); return string(p) == string(q) }()
-}
-
 // apiReq is one request through the api of a handler; it returns the status, the headers and the body.
 func apiReq(ctx context.Context, api http.Handler, method, path, body string, h ...string) (int, http.Header, string) {
 	req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
