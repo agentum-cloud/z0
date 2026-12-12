@@ -28,17 +28,6 @@ import (
 // /login/mfa, which reads kind mfa only. A first factor that is not the password (a code of a mail) never enrols: 403 password_login_required.
 const prefixEnrol = "z0en_"
 
-// The bodies of the two routes of the enrolment.
-type (
-	enrolBody struct {
-		Challenge string `json:"challenge"`
-	}
-	enrolConfirmBody struct {
-		Challenge string `json:"challenge"`
-		Code      string `json:"code"`
-	}
-)
-
 // enrolRequired is what loginPair returns instead of tokens for a user who must enrol first.
 type enrolRequired struct{ challenge string }
 
@@ -171,7 +160,9 @@ func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) 
 // POST /mfa/totp does (it replaces an unconfirmed one).
 // ponytail: no cap on how often one challenge asks for a secret; the challenge lives pending_ttl and needs the password.
 func (m *Module) loginEnrol(w http.ResponseWriter, r *http.Request) {
-	var b enrolBody
+	var b struct {
+		Challenge string `json:"challenge"`
+	}
 	if !decode(w, r, &b, "challenge") {
 		return
 	}
@@ -273,7 +264,10 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 // loginEnrolConfirm is POST {Prefix}/login/mfa/enrol/confirm: {challenge, code}. The first code of the new authenticator confirms the factor
 // and issues the login (confirmEnrol): the answer is the pair of tokens and the recovery codes.
 func (m *Module) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
-	var b enrolConfirmBody
+	var b struct {
+		Challenge string `json:"challenge"`
+		Code      string `json:"code"`
+	}
 	if !decode(w, r, &b, "challenge and code") {
 		return
 	}

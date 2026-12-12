@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
@@ -329,11 +328,6 @@ func (m *Module) docs() []byte {
 	formOp := func(summary string, ok int, okDesc string, okSchema, reqSchema string, errs ...int) map[string]any {
 		return opOf(summary, "application/x-www-form-urlencoded", reqSchema, "application/json", "identity_oauth_error", ok, okDesc, okSchema, errs...)
 	}
-	bearerOp := func(summary, reqSchema string, ok int, okDesc, okSchema string, errs ...int) map[string]any { // behind WithAuth: a route behind the token
-		o := opOf(summary, "application/json", reqSchema, "application/problem+json", "identity_error", ok, okDesc, okSchema, errs...)
-		o["post"].(map[string]any)["security"] = []any{map[string]any{"bearer": []string{}}}
-		return o
-	}
 	str := map[string]any{"type": "string"}
 	spec := map[string]any{
 		"tags": []any{map[string]any{"name": "identity", "description": "Sign up and log in with an email and a password, ask for a code by mail, refresh and revoke tokens."}},
@@ -348,45 +342,31 @@ func (m *Module) docs() []byte {
 				"identity_enrol_request", "application/problem+json", "identity_error", 201, "The secret and the link", "identity_enrol", 400, 401, 409, 413, 503),
 			m.cfg.Prefix + "/login/mfa/enrol/confirm": opOf("Confirm the new authenticator with its first code: the pair of the login (with the second factor in its methods) and the recovery codes, shown once", "application/json",
 				"identity_enrol_confirm_request", "application/problem+json", "identity_error", 200, "The pair of the login and the recovery codes", "identity_token", 400, 401, 403, 413, 429, 503),
-			m.cfg.Prefix + "/keys":     bearerOp("Make an API key for the caller (a person's fresh access token with identity:keys): the key is in the answer once", "identity_key_request", 201, "The key", "identity_key", 400, 401, 403, 413, 503),
-			m.cfg.Prefix + "/password": bearerOp("Change the caller's password (the current one or a fresh login is needed); the user's other sessions end", "identity_password_request", 204, "Changed", "", 400, 401, 403, 413, 429, 503),
-			m.cfg.Prefix + "/email":    bearerOp("Ask for a change of address: a code goes to the new address, answered the same for a free and a taken one; POST /otp/verify with purpose change completes it", "identity_email_request", 202, "Accepted", "identity_challenge", 400, 401, 403, 413, 429, 503),
 			m.cfg.Prefix + "/token": formOp("Exchange a refresh token for a new access token and a new refresh token (the old one is used up)", 200, "The new pair", "identity_token",
 				"identity_token_request", 400, 503),
 			m.cfg.Prefix + "/revoke": formOp("Revoke a token (RFC 7009): a refresh token ends its family, an access token of a client only itself, a login's access token its family, or a key; a client authenticates as at /token; the answer is 200 for a token that is none or unknown, 400 for an empty one or one issued to another party", 200, "Done", "identity_empty",
 				"identity_revoke_request", 400, 503),
 		},
 		"components": map[string]any{"schemas": map[string]any{
-			"identity_credentials": body[credentials](func(p props) {
-				p["email"], p["password"] = address(), newPassword(passwordRule+" (the floor: identity.password.min_length may raise it for a new password).")
-			}),
-			"identity_password_request": body[passwordBody](func(p props) {
-				p["new"] = newPassword(passwordRule + " (the floor: identity.password.min_length may raise it).")
-			}),
-			"identity_email_request": body[emailBody](func(p props) { p["email"] = address() }),
-			"identity_key_request": body[mintBody](func(p props) {
-				p["kind"].Enum, p["name"].MaxLength = []any{kindAgent, kindService}, jsonschema.Ptr(100)
-				p["scopes"].MinItems, p["scopes"].MaxItems, p["audience"].MinItems, p["audience"].MaxItems = jsonschema.Ptr(1), jsonschema.Ptr(32), jsonschema.Ptr(1), jsonschema.Ptr(8)
-			}),
-			"identity_key": map[string]any{"type": "object", "required": []string{"id", "status", "name", "kind", "scopes", "audience", "created_at"},
-				"properties": map[string]any{"id": str, "status": str, "name": str, "kind": str, "scopes": map[string]any{"type": "array", "items": str}, "audience": map[string]any{"type": "array", "items": str},
-					"expires_at": str, "created_at": str, "key": map[string]any{"type": "string", "description": "The key, shown once; none while the key is pending."}, "prefix": str}},
+			"identity_credentials": map[string]any{"type": "object", "required": []string{"email", "password"}, "additionalProperties": false,
+				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "password": map[string]any{"type": "string", "minLength": minPassword, "maxLength": maxPassword, "description": passwordRule + " (the floor: identity.password.min_length may raise it for a new password)."}}},
 			"identity_challenge": map[string]any{"type": "object", "required": []string{"challenge", "expires_in"}, "properties": map[string]any{
 				"challenge": map[string]any{"type": "string", "description": "256 random bits, base64url: send it back with the code."}, "expires_in": map[string]any{"type": "integer", "description": "Seconds."}}},
-			"identity_otp_verify_request": body[verifyBody](func(p props) {
-				p["email"], p["password"], p["code"].Pattern = address(), newPassword("Required for a reset, refused for the others."), otpPattern
-				p["purpose"].Enum = []any{PurposeVerify, PurposeReset, "change"}
-			}),
-			"identity_otp_request": body[otpBody](func(p props) {
-				p["email"], p["purpose"].Enum = address(), []any{PurposeVerify, PurposeReset}
-			}),
+			"identity_otp_verify_request": map[string]any{"type": "object", "required": []string{"challenge", "email", "purpose", "code"}, "additionalProperties": false,
+				"properties": map[string]any{"challenge": str, "email": map[string]any{"type": "string", "maxLength": 254},
+					"purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset", "change"}}, "code": map[string]any{"type": "string", "pattern": otpPattern},
+					"password": map[string]any{"type": "string", "minLength": minPassword, "maxLength": maxPassword, "description": "Required for a reset, refused for the others."}}},
+			"identity_otp_request": map[string]any{"type": "object", "required": []string{"email", "purpose"}, "additionalProperties": false,
+				"properties": map[string]any{"email": map[string]any{"type": "string", "maxLength": 254}, "purpose": map[string]any{"type": "string", "enum": []string{"verify", "reset"}}}},
 			"identity_token": map[string]any{"type": "object", "required": []string{"access_token", "token_type", "expires_in"},
 				"properties": map[string]any{"access_token": str, "token_type": map[string]any{"type": "string", "enum": []string{"Bearer"}}, "expires_in": map[string]any{"type": "integer"},
 					"refresh_token": str, "scope": map[string]any{"type": "string", "description": "The scopes, separated by spaces."}}},
-			"identity_mfa_request":           body[secondStepBody](func(p props) { p["code"].Pattern = totpPattern }),
-			"identity_enrol_request":         body[enrolBody](nil),
-			"identity_enrol":                 map[string]any{"type": "object", "required": []string{"secret", "uri"}, "properties": map[string]any{"secret": str, "uri": str}},
-			"identity_enrol_confirm_request": body[enrolConfirmBody](func(p props) { p["code"].Pattern = totpPattern }),
+			"identity_mfa_request": map[string]any{"type": "object", "required": []string{"challenge"}, "additionalProperties": false,
+				"properties": map[string]any{"challenge": str, "code": map[string]any{"type": "string", "pattern": "^[0-9]{6}$"}, "recovery_code": str}},
+			"identity_enrol_request": map[string]any{"type": "object", "required": []string{"challenge"}, "additionalProperties": false, "properties": map[string]any{"challenge": str}},
+			"identity_enrol":         map[string]any{"type": "object", "required": []string{"secret", "uri"}, "properties": map[string]any{"secret": str, "uri": str}},
+			"identity_enrol_confirm_request": map[string]any{"type": "object", "required": []string{"challenge", "code"}, "additionalProperties": false,
+				"properties": map[string]any{"challenge": str, "code": map[string]any{"type": "string", "pattern": "^[0-9]{6}$"}}},
 			"identity_token_request": map[string]any{"type": "object", "required": []string{"grant_type", "refresh_token"}, "properties": map[string]any{
 				"grant_type": map[string]any{"type": "string", "enum": []string{"refresh_token"}}, "refresh_token": str,
 				"resource": map[string]any{"type": "string", "description": "One of the audiences of the token (RFC 8707): the new access token names only it."}}},
@@ -406,34 +386,6 @@ func (m *Module) docs() []byte {
 	return b
 }
 
-type props = map[string]*jsonschema.Schema
-
-// body derives the schema of a request body from the struct its route decodes into: the types, the required members (those with no omitempty)
-// and "no other member" come from the struct (jsonschema-go); set writes what a struct cannot say: bounds, a pattern, an enum.
-func body[T any](set func(p props)) *jsonschema.Schema {
-	s, err := jsonschema.For[T](nil)
-	if err != nil {
-		panic(err) // the types are fixed here: any test that reads the document finds it
-	}
-	if set != nil {
-		set(s.Properties)
-	}
-	return s
-}
-
-// totpPattern is the code of an authenticator.
-var totpPattern = "^[0-9]{" + strconv.Itoa(totpDigits) + "}$"
-
-// address is an email address in a body.
-func address() *jsonschema.Schema {
-	return &jsonschema.Schema{Type: "string", MaxLength: jsonschema.Ptr(254)}
-}
-
-// newPassword is a password a body sets: the floor and the ceiling of password.go, desc says the rest.
-func newPassword(desc string) *jsonschema.Schema {
-	return &jsonschema.Schema{Type: "string", MinLength: jsonschema.Ptr(minPassword), MaxLength: jsonschema.Ptr(maxPassword), Description: desc}
-}
-
 // verifyOp is POST {Prefix}/otp/verify: 200 for a verify and a reset, 204 for a change.
 func verifyOp() map[string]any {
 	op := opOf("Prove an address with the code of a mail: verify an address, reset a password (with a new one) or complete a change of address", "application/json",
@@ -447,11 +399,7 @@ func opOf(summary, reqType, reqSchema, errType, errSchema string, ok int, okDesc
 	for _, e := range errs {
 		resp[strconv.Itoa(e)] = map[string]any{"description": http.StatusText(e), "content": map[string]any{errType: map[string]any{"schema": ref(errSchema)}}}
 	}
-	good := map[string]any{"description": okDesc}
-	if okSchema != "" { // none for a 204
-		good["content"] = map[string]any{"application/json": map[string]any{"schema": ref(okSchema)}}
-	}
-	resp[strconv.Itoa(ok)] = good
+	resp[strconv.Itoa(ok)] = map[string]any{"description": okDesc, "content": map[string]any{"application/json": map[string]any{"schema": ref(okSchema)}}}
 	return map[string]any{"post": map[string]any{
 		"summary": summary, "tags": []string{"identity"}, "security": []any{},
 		"requestBody": map[string]any{"required": true, "content": map[string]any{reqType: map[string]any{"schema": ref(reqSchema)}}},
