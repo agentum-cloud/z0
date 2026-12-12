@@ -24,7 +24,7 @@ func (PinVault) Fields() []Field {
 // Notary's Hook answers, in its note, whether the rules let Dave create a decision and a notary: two questions asked inside the write.
 type Notary struct{ Schema }
 
-func (Notary) Plural() string { return "notaries" }
+func (Notary) Plural() string  { return "notaries" }
 func (Notary) Fields() []Field { return []Field{String("note").MaxLen(40).Optional()} }
 func (Notary) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
@@ -168,14 +168,14 @@ func TestVoteAnswersACallerTheTableRefusesTheSameWhateverTheRequestIs(t *testing
 		t.Fatalf("cancel: %d %s", code, b)
 	}
 	code, b = f.do(apDave, "DELETE", "/approvals/"+id, "", "If-Match", `"1.z0"`)
-	mustHave(t, "a withdrawal by Dave of a vote on a cancelled request", code, b, 403)
+	mustHave(t, "a withdrawal by Dave of a vote on a cancelled request (the table hides the vote from Dave)", code, b, 404)
 }
 
 // A get that cites a request binds it only for the record it names and for the principal that made it (actor, via and kind); a list has no
 // record and binds none.
 func TestReadBindingIsOneRecordAndOnePrincipal(t *testing.T) {
 	t.Parallel()
-	f := feApp(t, map[string]string{"decision": `{"key":"bob-reads-citing","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"n-bob"},{"field":"$request.approval_request","eq":null}]},"then":{"effect":"deny"}}`})
+	f := feApp(t, map[string]string{"decision": `{"key":"bob-reads-bound","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"n-bob"},{"field":"$request.approval_request","ne":null}]},"then":{"effect":"deny"}}`})
 	d, v := f.setup()
 	d2 := f.make(apAlice, "/decisions", `{"name":"d2"}`)
 	r := f.voted(d, v)
@@ -183,11 +183,11 @@ func TestReadBindingIsOneRecordAndOnePrincipal(t *testing.T) {
 		name, tok, path, cite string
 		want                  int
 	}{
-		{"Bob citing his request for its record", apBob, "/decisions/" + d, r, 200},
-		{"Bob citing none", apBob, "/decisions/" + d, "", 403},
-		{"Bob's list citing it", apBob, "/decisions", r, 403},
-		{"Bob, for another record", apBob, "/decisions/" + d2, r, 403},
-		{"Bob's agent (the same actor, another kind and via)", apAgentBob, "/decisions/" + d, r, 403},
+		{"Bob citing his request for its record: bound, so the row denies", apBob, "/decisions/" + d, r, 403},
+		{"Bob citing none", apBob, "/decisions/" + d, "", 200},
+		{"Bob's list citing it: no record, binds none", apBob, "/decisions", r, 200},
+		{"Bob, for another record: not bound", apBob, "/decisions/" + d2, r, 200},
+		{"Bob's agent (the same actor, another kind and via): not bound", apAgentBob, "/decisions/" + d, r, 200},
 	} {
 		var hdr []string
 		if c.cite != "" {

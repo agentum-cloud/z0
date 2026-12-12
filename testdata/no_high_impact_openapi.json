@@ -334,7 +334,7 @@
             "type": "string"
           },
           "input": {
-            "description": "The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
+            "description": "The body the run must send, in its prepared form; {} for an operation with no body. A member no answer may hold (a Secret field) shows as true. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
           "operation": {
@@ -360,6 +360,12 @@
             "maxLength": 40,
             "readOnly": true,
             "type": "string"
+          },
+          "secrets": {
+            "description": "The one-way digests of the members of the input that no answer may hold (a Secret field, a hidden setting value): the input shows each as true; stamped by core, in no answer. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "writeOnly": true,
+            "x-z0-kind": "json"
           },
           "status": {
             "default": "open",
@@ -443,7 +449,7 @@
             "type": "string"
           },
           "input": {
-            "description": "The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
+            "description": "The body the run must send, in its prepared form; {} for an operation with no body. A member no answer may hold (a Secret field) shows as true. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
           "operation": {
@@ -469,6 +475,12 @@
             "maxLength": 40,
             "readOnly": true,
             "type": "string"
+          },
+          "secrets": {
+            "description": "The one-way digests of the members of the input that no answer may hold (a Secret field, a hidden setting value): the input shows each as true; stamped by core, in no answer. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "writeOnly": true,
+            "x-z0-kind": "json"
           },
           "status": {
             "default": "open",
@@ -522,7 +534,7 @@
             ]
           },
           "input": {
-            "description": "The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
+            "description": "The body the run must send, in its prepared form; {} for an operation with no body. A member no answer may hold (a Secret field) shows as true. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
           "operation": {
@@ -560,6 +572,12 @@
               "string",
               "null"
             ]
+          },
+          "secrets": {
+            "description": "The one-way digests of the members of the input that no answer may hold (a Secret field, a hidden setting value): the input shows each as true; stamped by core, in no answer. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "writeOnly": true,
+            "x-z0-kind": "json"
           },
           "status": {
             "description": "open; used: the run it names committed, set by core alone; cancelled.",
@@ -623,7 +641,7 @@
             "type": "string"
           },
           "input": {
-            "description": "The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
+            "description": "The body the run must send, in its prepared form; {} for an operation with no body. A member no answer may hold (a Secret field) shows as true. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
           "operation": {
@@ -649,6 +667,12 @@
             "maxLength": 40,
             "readOnly": true,
             "type": "string"
+          },
+          "secrets": {
+            "description": "The one-way digests of the members of the input that no answer may hold (a Secret field, a hidden setting value): the input shows each as true; stamped by core, in no answer. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "writeOnly": true,
+            "x-z0-kind": "json"
           },
           "status": {
             "default": "open",

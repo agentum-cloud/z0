@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -315,11 +317,15 @@ func TestARequestForARedactedSettingHoldsNoValue(t *testing.T) {
 		t.Errorf("the stored request holds the value: %s", stored)
 	}
 	g.mustVote("bob", r)
-	c, b := g.cited("carol", "PATCH", "/settings/"+id, `{"value":"\"a\""}`, r)
-	if c != 409 || !strings.Contains(b, "approval_refused") {
+	_, _, h := g.do("carol", "GET", "/settings/"+id, "")
+	run := func(value string) (int, string) {
+		c, b, _ := g.do("carol", "PATCH", "/settings/"+id, `{"value":"\"`+value+`\""}`, "Approval-Request", r, "If-Match", h.Get("ETag"))
+		return c, b
+	}
+	if c, b := run("a"); c != 409 || !strings.Contains(b, "approval_refused") {
 		t.Errorf("a run of another value: %d %s, want 409", c, b)
 	}
-	if c, b := g.cited("carol", "PATCH", "/settings/"+id, `{"value":"\"`+secret+`\""}`, r); c != 200 {
+	if c, b := run(secret); c != 200 {
 		t.Errorf("the run of the value the request holds: %d %s", c, b)
 	}
 }
