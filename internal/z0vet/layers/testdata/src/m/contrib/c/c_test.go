@@ -1,3 +1,6 @@
 package c
 
-import _ "m/internal/rest" // want `module of contrib/ imports only`
+import (
+	_ "m/contrib/other" // a test may assemble an app with another module
+	_ "m/internal/rest" // want `module of contrib/ imports only`
+)
