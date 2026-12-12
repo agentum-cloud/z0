@@ -709,6 +709,49 @@ func TestListBindsOnlyACollectionRequest(t *testing.T) {
 	mustHave(t, "a list citing a request about the collection", code, b, 403, "list-sees-citation")
 	code, b = f.do(apAlice, "GET", "/bales", "", "Approval-Request", forCollection)
 	mustHave(t, "a list citing another principal's request", code, b, 200)
+
+	// the controls of the listed rows stay unbound: a row's patch needs votes, and a voted collection request unlocks none of them.
+	g := feAppWith(t, apVerify, map[string]string{"bale": patchNeedsApproval}, map[string]string{"bale": votesInput}, Bale{})
+	q := g.make(apAlice, "/bales", `{"weight":1}`)
+	rc := g.make(apBob, "/approval_requests", `{"operation":"create_bale","input":{"weight":5},`+exp+`}`)
+	rr := g.make(apBob, "/approval_requests", `{"operation":"patch_bale","record_id":"`+q+`","input":{"weight":9},`+exp+`}`)
+	for _, r := range []string{rc, rr} {
+		if code, b := g.vote(apAlice, r); code != 201 {
+			t.Fatalf("Alice's vote: %d %s", code, b)
+		}
+	}
+	patchOffered := func(path, cite string) bool {
+		code, b := g.do(apBob, "GET", path, "", "Accept", "application/vnd.z0+json", "Approval-Request", cite)
+		if code != 200 {
+			t.Fatalf("GET %s citing %s: %d %s", path, cite, code, b)
+		}
+		var doc struct {
+			Controls map[string]any `json:"_controls"`
+			Items    []struct {
+				Controls map[string]any `json:"_controls"`
+			} `json:"_items"`
+		}
+		if err := json.Unmarshal([]byte(b), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if path == "/bales" {
+			if len(doc.Items) == 0 {
+				t.Fatalf("the list is empty: %s", b)
+			}
+			_, ok := doc.Items[0].Controls["patch"]
+			return ok
+		}
+		_, ok := doc.Controls["patch"]
+		return ok
+	}
+	if !patchOffered("/bales/"+q, rr) {
+		t.Error("the record citing its voted request lacks patch")
+	}
+	for _, cite := range []string{rc, rr} {
+		if patchOffered("/bales", cite) {
+			t.Errorf("a listed row offers patch with %s cited, want none", cite)
+		}
+	}
 }
 
 // mcpAs is an MCP client of the app at url, signed in as tok.
