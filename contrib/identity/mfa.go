@@ -33,41 +33,6 @@ const (
 // failed_at is no decay (greatest ignores a NULL).
 const decayedFailures = `(failures >> least(31, greatest(0, floor(extract(epoch FROM now() - failed_at) / 3600))::int))`
 
-// mfaRoute serves the routes of the second factor under {Prefix}/mfa; it reports whether path is one of them.
-func (m *Module) mfaRoute(w http.ResponseWriter, r *http.Request) bool {
-	rest, ok := strings.CutPrefix(r.URL.Path, m.cfg.Prefix+"/mfa")
-	if !ok {
-		return false
-	}
-	var allow string
-	var h http.HandlerFunc
-	switch rest {
-	case "":
-		allow = "GET, DELETE"
-		switch r.Method {
-		case http.MethodGet:
-			h = m.mfaState
-		case http.MethodDelete:
-			h = m.mfaRemove
-		}
-	case "/totp":
-		allow, h = "POST", m.mfaEnroll
-	case "/totp/confirm":
-		allow, h = "POST", m.mfaConfirm
-	case "/recovery":
-		allow, h = "POST", m.mfaRegenerate
-	default:
-		return false
-	}
-	if h == nil || allow == "POST" && r.Method != http.MethodPost {
-		w.Header().Set("Allow", allow)
-		problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes "+allow, 0)
-		return true
-	}
-	h(w, r)
-	return true
-}
-
 // factorNo is a refusal a transaction of the second factor decided on; it wrote nothing but the count of a wrong code. tell is the address
 // to tell, after the commit, that this code reached the cap.
 type factorNo struct {

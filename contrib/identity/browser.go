@@ -93,9 +93,14 @@ func (m *Module) newBrowser(r *http.Request) (write func(ctx context.Context, tx
 			d, fam, actor, amr, abs.Seconds(), z0.At(ctx))) // created_at is the instant of the request, the one clock of the marks
 	}
 	set = func(w http.ResponseWriter) {
-		http.SetCookie(w, &http.Cookie{Name: cookieSession, Value: tok, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(abs / time.Second)})
+		http.SetCookie(w, sessionCookie(tok, int(abs/time.Second)))
 	}
 	return write, set
+}
+
+// sessionCookie is the cookie of a browser session with value; a maxAge below 0 deletes it.
+func sessionCookie(value string, maxAge int) *http.Cookie {
+	return &http.Cookie{Name: cookieSession, Value: value, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: maxAge}
 }
 
 // startBrowser makes the session of a login from a first factor and sets its cookie. For a user with a second factor it makes none and

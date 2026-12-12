@@ -13,7 +13,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// getGate is a consentAsker that answers no to the get of one grant and yes to all else.
+// getGate is a grantAsker that answers no to the get of one grant and yes to all else.
 type getGate struct{ hide string }
 
 func (g getGate) MayManage(_ context.Context, _ z0.Principal, op z0.Op, grant map[string]any) (bool, error) {
@@ -69,7 +69,7 @@ func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *tes
 	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE actor = $1 AND audience = $2`, uid, mcp).Scan(&hidden); err != nil {
 		t.Fatal(err)
 	}
-	m.consent = getGate{hide: hidden}
+	m.grantsBy(getGate{hide: hidden})
 	if page = a.do("GET", "/account", nil).Body.String(); strings.Contains(page, hidden) || !strings.Contains(page, apiRes) {
 		t.Errorf("a grant whose get is refused is listed, or the allowed one is not:\n%s", page)
 	}
@@ -77,7 +77,9 @@ func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *tes
 		t.Errorf("the page: %d", w.Code)
 	}
 	// GM3: a deleted client shows no name (the get of the name is without deleted records), and the name is read by the engine's get, never a SQL join.
-	m.consent = getGate{}
+	m.allowed = allowed
+	m.grantsBy(getGate{})
+	allowed = m.allowed
 	m.allowed = func(ctx context.Context, req z0.Request, p z0.Principal) error {
 		if req.Resource == "oauth_client" {
 			return nil
@@ -103,7 +105,6 @@ func TestThePageHasNoClientNameWhenOnlyTheHandlerMayGetIt(t *testing.T) {
 	}
 	m, pool, _ := pm(t)
 	m.allowed = z0.Allowed
-	m.consent = allowedConsent{}
 	servedWith(m, z0.WithSeed(tables)) // first: a seed is taken by the first app over the database, and signed starts one
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, func(o *cOpts) { o.name = "Zebra Tool" })

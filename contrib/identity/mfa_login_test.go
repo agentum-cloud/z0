@@ -113,10 +113,15 @@ func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 func consentSees(t *testing.T, m *Module, a *agent, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 	var seen map[string]any
-	double, spied := m.consent, m.spy.Load()
-	m.consent = seeingConsent{&seen}
+	double, spied := m.allowed, m.spy.Load()
+	m.allowed = func(ctx context.Context, req z0.Request, who z0.Principal) error { // the questions about the grants keep the claims they are put with
+		if req.Resource == "oauth_grant" {
+			seen = who.Claims
+		}
+		return double(ctx, req, who)
+	}
 	m.Spy(func(_ z0.Request, who z0.Principal) { seen = who.Claims }) // the consent's write, whose row is its question
-	defer func() { m.consent = double; m.spy.Store(spied) }()
+	defer func() { m.allowed = double; m.spy.Store(spied) }()
 	asked := func(method, path, body string) *httptest.ResponseRecorder {
 		seen = nil
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -137,14 +142,6 @@ func consentSees(t *testing.T, m *Module, a *agent, form url.Values) *httptest.R
 	w := asked("POST", "/consent", form.Encode())
 	asked("GET", accountPath, "") // the person's own grants are asked with the same claims
 	return w
-}
-
-// seeingConsent is the module's asker that keeps the claims each question is put with.
-type seeingConsent struct{ seen *map[string]any }
-
-func (s seeingConsent) MayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) (bool, error) {
-	*s.seen = who.Claims
-	return allowedConsent{}.MayManage(ctx, who, op, grant)
 }
 
 var mfaPage = regexp.MustCompile(`name="request" value="([^"]+)".*name="challenge" value="(z0mf_[^"]+)"`)

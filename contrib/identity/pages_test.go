@@ -34,7 +34,7 @@ func TestAnApplicationsOwnPagesReplaceTheDefaultOnes(t *testing.T) {
 	})
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithScopes("notes:read", "notes:write"), WithPageHandler(own))
-	m.consent = &asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}}
+	m.grantsBy(&asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}})
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, func(o *cOpts) { o.name = "<b>Notes</b>" })
 	a := newAgent(t, m)

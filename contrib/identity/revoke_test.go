@@ -509,7 +509,6 @@ func TestAGrantIsEndedByItsOwnerOnly(t *testing.T) {
 
 // recording is a consent double that keeps what the policy would be asked about a person's own grants.
 type recording struct {
-	*asker
 	op    atomic.Value
 	grant atomic.Value
 	who   atomic.Value
@@ -745,8 +744,8 @@ func browserFamily(t *testing.T, pool *pgxpool.Pool) (family, user string) {
 func TestTheKindOfABrowserSessionIsLeftToThePolicy(t *testing.T) {
 	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
-	rec := &recording{asker: m.consent.(*asker), say: true}
-	m.consent = rec
+	rec := &recording{say: true}
+	m.grantsBy(rec)
 	ag := signedIn(t, m, a, "ann@example.com")
 	exec(t, pool, `UPDATE identity.token SET principal_kind = 'agent' WHERE kind = 'browser'`)
 	if w := ag.do("GET", "/account", nil); w.Code != 200 {

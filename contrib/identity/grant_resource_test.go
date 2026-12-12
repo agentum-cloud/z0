@@ -163,7 +163,7 @@ func TestConsentAskedOnEveryRun(t *testing.T) {
 func TestConsentAskedWithTheMergedRecord(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
-	m.consent = allowedConsent{}
+	allowIssues(m)
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	signed(t, m, "bob@example.com", goodPassword, true)
 	rows := []string{

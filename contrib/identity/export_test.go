@@ -47,9 +47,15 @@ func (m *Module) variant(seed, start bool) []z0.Option {
 	return []z0.Option{o}
 }
 
-// allowIssues is the double of the question of an issue to the table of session, for a module a unit test calls with no app: it says yes.
+// allowIssues is the double of the questions the module puts to the rows, for a module a unit test calls with no app: it says yes, but for
+// the person's own grants, which go to the engine (z0.Allowed) as they do in an app.
 func allowIssues(m *Module) {
-	m.allowed = func(context.Context, z0.Request, z0.Principal) error { return nil }
+	m.allowed = func(ctx context.Context, req z0.Request, who z0.Principal) error {
+		if req.Resource == "oauth_grant" {
+			return z0.Allowed(ctx, req, who)
+		}
+		return nil
+	}
 }
 
 // FailIssues makes the question of an issue to the table of session fail with err (the rows cannot be read), before the app serves a request.
@@ -58,13 +64,37 @@ func (m *Module) FailIssues(err error) {
 }
 
 // SpyConsent tells f of who asks each question about the grants (the connected applications), then asks the rows as the module does.
-func (m *Module) SpyConsent(f func(z0.Principal)) { m.consent = spyConsent{f} }
+func (m *Module) SpyConsent(f func(z0.Principal)) {
+	next := m.allowed
+	m.allowed = func(ctx context.Context, req z0.Request, who z0.Principal) error {
+		if req.Resource == "oauth_grant" {
+			f(who)
+		}
+		return next(ctx, req, who)
+	}
+}
 
-type spyConsent struct{ f func(z0.Principal) }
+// grantAsker is the double of the question about a person's own grants (MayManage, as the module's consent asker was).
+type grantAsker interface {
+	MayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) (bool, error)
+}
 
-func (s spyConsent) MayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) (bool, error) {
-	s.f(who)
-	return allowedConsent{}.MayManage(ctx, who, op, grant)
+// grantsBy answers the questions about oauth_grant with c (an error is the error, a no is z0.ErrForbidden); the rest goes where it went.
+func (m *Module) grantsBy(c grantAsker) {
+	next := m.allowed
+	m.allowed = func(ctx context.Context, req z0.Request, who z0.Principal) error {
+		if req.Resource != "oauth_grant" {
+			return next(ctx, req, who)
+		}
+		ok, err := c.MayManage(ctx, who, req.Op, req.Old)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return z0.ErrForbidden
+		}
+		return nil
+	}
 }
 
 // SignIDToken signs claims as the module signs an ID token: the active key of the first algorithm, typ JWT.
