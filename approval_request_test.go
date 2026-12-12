@@ -351,6 +351,8 @@ func TestSeedPersonOnlyVote(t *testing.T) {
 	r := f.make(apBob, "/approval_requests", `{"operation":"patch_decision","record_id":"`+d+`","input":{"title":"t"},"expires_at":"`+inAnHour()+`"}`)
 	code, b := f.vote(apAgentAlice, r)
 	mustHave(t, "an agent's vote under the shipped table", code, b, 403, "approve-person-only")
+	code, b = f.vote("n-alice.person.n-client", r) // a person's token that carries a via: a client acting for the person
+	mustHave(t, "a person's vote through a client under the shipped table", code, b, 403, "approve-person-only")
 	// the owner puts a table without that row in force
 	var list struct {
 		Items []struct {

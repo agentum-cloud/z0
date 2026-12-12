@@ -67,9 +67,10 @@ type Request struct {
 	// Approval is the id of the approval_request the request cites (the header Approval-Request): "" for none, and for every write a Hook makes
 	// (only the outer request binds it), so a citation never widens what a Hook's inner write may do.
 	// Law: ApprovalRequest.never_widens
-	Approval string
-	step     bool   // set by MarkStep, read by IsStep
-	plainOf  string // set by PlainAsk, read by PlainOf
+	Approval    string
+	approvalRec string // the record Approval was verified for ("" for none): see Citation.Bind and Request.OfRecord
+	step        bool   // set by MarkStep, read by IsStep
+	plainOf     string // set by PlainAsk, read by PlainOf
 }
 
 // PlainAsk is req as the plain ask of its action: the edits the write makes besides the action, asked as a patch with no action. PlainOf

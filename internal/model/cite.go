@@ -27,16 +27,54 @@ func CitationFrom(ctx context.Context) string {
 
 type verifiedKey struct{}
 
-// Verified is ctx with the approval_request id marked as checked for this request. Only internal/approval sets it (after the check of a
-// write, or the read-only check of a read): the engine binds $request.approval_request from this mark alone, never from the header.
-func Verified(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, verifiedKey{}, id)
+// Citation is an approval_request that internal/approval checked, and what it was checked for: the resource, the record ("" for an
+// operation on a collection) and the principal (actor, via, kind) of the run or the read. A question for another resource or another
+// principal, which a hook may ask in the same context, is none of these, so the request binds nothing there.
+type Citation struct {
+	ID, Resource, Record string
+	Actor, Via           string
+	Kind                 Kind
 }
 
-// VerifiedFrom is the approval_request id ctx carries as checked, "" for none.
-func VerifiedFrom(ctx context.Context) string {
-	id, _ := ctx.Value(verifiedKey{}).(string)
-	return id
+// CitationFor is the citation of the request id for resource and record, for the principal ctx acts as.
+func CitationFor(ctx context.Context, id, resource, record string) Citation {
+	a := ActorFrom(ctx)
+	return Citation{ID: id, Resource: resource, Record: record, Actor: a.ID, Via: a.Via, Kind: a.Kind}
+}
+
+// Verified is ctx with c marked as checked for this request. Only internal/approval sets it (after the check of a write, or the read-only
+// check of a read): the engine binds $request.approval_request from this mark alone, never from the header.
+func Verified(ctx context.Context, c Citation) context.Context {
+	return context.WithValue(ctx, verifiedKey{}, c)
+}
+
+// VerifiedFrom is the citation ctx carries as checked, the zero Citation for none.
+func VerifiedFrom(ctx context.Context) Citation {
+	c, _ := ctx.Value(verifiedKey{}).(Citation)
+	return c
+}
+
+// Bind is req with the request of c bound, only when req is a client's own request (no Outer: a write a Hook makes binds none) for the
+// resource and the principal c was checked for.
+// Law: ApprovalRequest.never_widens
+func (c Citation) Bind(req Request) Request {
+	if c.ID != "" && req.Outer == nil && req.Resource == c.Resource && req.Actor == c.Actor && req.Via == c.Via && req.Kind == c.Kind {
+		req.Approval, req.approvalRec = c.ID, c.Record
+	}
+	return req
+}
+
+// OfRecord is req with no citation when it names another record (by its Old or New) than the one the citation was checked for.
+func (req Request) OfRecord() Request {
+	if req.approvalRec == "" {
+		return req
+	}
+	for _, rec := range []map[string]any{req.Old, req.New} {
+		if id, _ := rec["id"].(string); id != "" && id != req.approvalRec {
+			req.Approval = ""
+		}
+	}
+	return req
 }
 
 // CodeApprovalRefused is the code of the 409 a write that cites a request answers when the request does not allow this run: it is not open or

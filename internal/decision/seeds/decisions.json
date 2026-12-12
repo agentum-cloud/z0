@@ -24,6 +24,6 @@
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","cancel"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}}]}},
  {"name":"approvals-access","resource":"approval","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
-    {"key":"approve-person-only","when":{"all":[{"field":"$request.action","in":["create"]},{"field":"$request.kind","ne":"person"}]},"then":{"effect":"deny"}},
+    {"key":"approve-person-only","when":{"all":[{"field":"$request.action","in":["create"]},{"any":[{"field":"$request.kind","ne":"person"},{"field":"$actor.via","intersects":{"ref":"$actor.via"}}]}]},"then":{"effect":"deny"}},
     {"key":"withdraw-own-only","when":{"all":[{"field":"$request.action","in":["delete"]},{"field":"created_by","ne":{"ref":"$actor.id"}}]},"then":{"effect":"deny"}}]}}
 ]

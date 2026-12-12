@@ -31,15 +31,22 @@ type operation struct {
 	res model.Resource
 }
 
+// Hidden names the members of the body of a write of r, besides the Secret fields of r, whose values no answer may hold (the value of a
+// setting its table hides from some readers): target is the record the write acts on, as stored (nil for a create). Nil names none.
+type Hidden = func(ctx context.Context, r model.Resource, target, body model.Record) []string
+
 // catalogue is the writes of the app by operationId, and its resources by name.
 type catalogue struct {
-	ops map[string]operation
-	res map[string]model.Resource
+	ops     map[string]operation
+	res     map[string]model.Resource
+	allowed func(context.Context, model.Request) error
+	hidden  Hidden
 }
 
-// Hooks is rs with the Hook of each approval resource; every other resource is left as it is. The writes it names are those of rs.
-func Hooks(rs []model.Resource) []model.Resource {
-	c := catalogue{ops: map[string]operation{}, res: map[string]model.Resource{}}
+// Hooks is rs with the Hook of each approval resource; every other resource is left as it is. The writes it names are those of rs. allowed
+// asks the rules of a vote before the Hook reads its request.
+func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, hidden Hidden) []model.Resource {
+	c := catalogue{ops: map[string]operation{}, res: map[string]model.Resource{}, allowed: allowed, hidden: hidden}
 	for _, r := range rs {
 		c.res[r.Name] = r
 		if r.Unstored {
@@ -110,11 +117,12 @@ func (c catalogue) request(ctx context.Context, req model.Request, rec map[strin
 		return fault("/status", model.CodeGenerated, "a request is made open: cancel and the run change it")
 	}
 	rec["resource"] = op.res.Name
-	if err := target(ctx, op, rec); err != nil {
+	cur, err := target(ctx, op, rec)
+	if err != nil {
 		return err
 	}
 	authors := account(req.Actor, req.Via)
-	more, err := c.input(ctx, op, rec)
+	more, err := c.input(ctx, op, rec, cur)
 	if err != nil {
 		return err
 	}
@@ -139,34 +147,37 @@ func (c catalogue) request(ctx context.Context, req model.Request, rec map[strin
 }
 
 // target reads the record the operation acts on as the requester's own get shows it (a record the requester cannot read is answered as
-// one that is not there), and stamps its version, read raw: a mask of the table must not hide it.
-func target(ctx context.Context, op operation, rec map[string]any) error {
+// one that is not there), and stamps its version, read raw: a mask of the table must not hide it. It returns that raw record (nil for an
+// operation on a collection). The id is stored in its canonical form, the one a run's route gives.
+func target(ctx context.Context, op operation, rec map[string]any) (model.Record, error) {
 	if _, ok := rec["record_id"]; !ok {
 		rec["record_id"] = nil // so that the pointer of a fault names a member
 	}
 	id, has := rec["record_id"].(string)
 	if op.On == model.OnCollection {
 		if has {
-			return fault("/record_id", model.CodeNoTarget, op.ID+" acts on a collection: it has no record")
+			return nil, fault("/record_id", model.CodeNoTarget, op.ID+" acts on a collection: it has no record")
 		}
-		return nil
+		return nil, nil
 	}
 	if !has || id == "" {
-		return fault("/record_id", model.CodeRequired, op.ID+" acts on a record: record_id is required")
+		return nil, fault("/record_id", model.CodeRequired, op.ID+" acts on a record: record_id is required")
 	}
 	unknown := fault("/record_id", model.CodeUnknownReference, "no such record")
 	if _, ok := model.UUIDBytes(id); !ok {
-		return unknown
+		return nil, unknown
 	}
+	id = model.CanonicalID(id)
+	rec["record_id"] = id
 	if _, found, err := model.GetterFrom(ctx)(ctx, op.res.Name, id); err != nil || !found {
-		return orElse(err, unknown)
+		return nil, orElse(err, unknown)
 	}
 	cur, found, err := model.ReaderFrom(ctx).Get(op.res.Name, id)
 	if err != nil || !found {
-		return orElse(err, unknown)
+		return nil, orElse(err, unknown)
 	}
 	rec["record_version"] = json.Number(strconv.FormatInt(model.Version(cur), 10))
-	return nil
+	return cur, nil
 }
 
 func orElse(err, fallback error) error {
@@ -176,9 +187,12 @@ func orElse(err, fallback error) error {
 	return fallback
 }
 
-// input prepares the body the run must send the way the engine prepares the body of the operation, and stores that form. It returns the ids
-// of the makers of the records of an Immutable resource that an edge of the input names; a record named that is not stored is refused.
-func (c catalogue) input(ctx context.Context, op operation, rec map[string]any) ([]string, error) {
+// input prepares the body the run must send the way the engine prepares the body of the operation, and stores that form, except for the
+// members no answer may hold (a Secret field of the resource, or what c.hidden names): each is stored as true and its digest in secrets. It
+// returns the ids of the makers of the records of an Immutable resource that an edge of the input names; a record named that is not stored
+// is refused.
+// Law: Secret.outputs_independent_of_secrets
+func (c catalogue) input(ctx context.Context, op operation, rec map[string]any, cur model.Record) ([]string, error) {
 	in, isObject := rec["input"].(map[string]any)
 	if !isObject {
 		return nil, fault("/input", model.CodeWrongType, "input must be an object")
@@ -222,8 +236,40 @@ func (c catalogue) input(ctx context.Context, op operation, rec map[string]any) 
 			makers = append(makers, account(versionlife.Str(row, "created_by"), versionlife.Str(row, "created_via"))...)
 		}
 	}
-	rec["input"] = map[string]any(body)
+	hidden := c.hiddenNames(ctx, op, cur, body)
+	sealed, digests := seal(body, hidden)
+	rec["input"] = sealed
+	if len(digests) > 0 {
+		rec["secrets"] = digests
+	}
 	return makers, nil
+}
+
+// hiddenNames are the members of body no answer may hold: the Secret fields of the resource and what the app's Hidden names.
+func (c catalogue) hiddenNames(ctx context.Context, op operation, cur model.Record, body model.Record) []string {
+	var names []string
+	for _, f := range op.res.Fields {
+		if f.Secret {
+			names = append(names, f.Name)
+		}
+	}
+	if c.hidden != nil {
+		names = append(names, c.hidden(ctx, op.res, cur, body)...)
+	}
+	return names
+}
+
+// seal is body with each member of names that it holds (not null) replaced by true, and the digest of each value that went: the stored form
+// of a request's input and of its secrets. The digest is core's own (model.DigestHex) of the value as JSON.
+func seal(body map[string]any, names []string) (sealed, digests map[string]any) {
+	sealed, digests = maps.Clone(body), map[string]any{}
+	for _, n := range names {
+		if v, has := body[n]; has && v != nil {
+			b, _ := json.Marshal(v) // a decoded value marshals
+			sealed[n], digests[n] = true, model.DigestHex(string(b))
+		}
+	}
+	return sealed, digests
 }
 
 // underInput says each fault of the prepared body under /input; a pointer that names a member the body lacks (a required one) is /input.
@@ -253,6 +299,15 @@ func (c catalogue) vote(ctx context.Context, req model.Request, rec map[string]a
 	switch req.Op {
 	case model.OpCreate, model.OpDelete:
 	default:
+		return nil
+	}
+	// The rules are asked first, so that a caller no row lets vote is told the same whatever the request is (not there, closed, open): a create
+	// is refused as the rule does (ErrAsRule), a delete is left to the rule that follows the Hook.
+	if req.Op == model.OpCreate {
+		if err := versionlife.MayCreate(ctx, c.allowed, req, rec); err != nil {
+			return err
+		}
+	} else if err := c.allowed(ctx, model.Request{Resource: req.Resource, Op: req.Op, Old: maps.Clone(rec), At: req.At, Handler: req.Handler}); errors.Is(err, model.ErrForbidden) {
 		return nil
 	}
 	if _, ok := model.UUIDBytes(id); !ok {
@@ -325,7 +380,7 @@ func Cited(o model.Operation, run Run) Run {
 		if err != nil {
 			return nil, false, err
 		}
-		rec, found, err := run(model.Verified(ctx, rid), tx, r, id, body, by, ifMatch) // the engine binds the request from this mark alone
+		rec, found, err := run(model.Verified(ctx, model.CitationFor(ctx, rid, r.Name, id)), tx, r, id, body, by, ifMatch) // the engine binds the request from this mark alone, for this resource, record and principal
 		if err != nil || !found {
 			return rec, found, err
 		}
@@ -333,18 +388,18 @@ func Cited(o model.Operation, run Run) Run {
 	}
 }
 
-// Readable says whether a read of resource may bind the request rid, which its header cites: rid is open, not past its end, made by actor,
-// for resource, and for the record id when the read has one ("" for a list or an action on the collection). It marks nothing used. A read
-// that fails it goes on citing nothing, and its answer says nothing about rid.
+// Readable says whether a read of the record id of resource may bind the request rid, which its header cites: rid is open, not past its end,
+// and made by this principal (actor, via and kind) for this resource and this record. A list has no record and never binds. It marks nothing
+// used. A read that fails it goes on citing nothing, and its answer says nothing about rid.
 // Law: ApprovalRequest.never_widens
-func Readable(ctx context.Context, tx model.Tx, resource, id, rid, actor string) bool {
+func Readable(ctx context.Context, tx model.Tx, resource, id, rid string, a model.Actor) bool {
 	req, found, err := tx.Get(ResRequest, rid)
-	if err != nil || !found || !model.IsLive(req) || req["status"] != Open || actor == "" {
+	if err != nil || !found || !model.IsLive(req) || req["status"] != Open || a.ID == "" || id == "" {
 		return false
 	}
 	end, err := time.Parse(time.RFC3339Nano, versionlife.Str(req, "expires_at"))
-	return err == nil && end.After(model.AtFrom(ctx)) && versionlife.Str(req, "created_by") == actor &&
-		versionlife.Str(req, "resource") == resource && (id == "" || versionlife.Str(req, "record_id") == id)
+	return err == nil && end.After(model.AtFrom(ctx)) && versionlife.Str(req, "created_by") == a.ID && versionlife.Str(req, "created_via") == a.Via &&
+		versionlife.Str(req, "created_kind") == string(a.Kind) && versionlife.Str(req, "resource") == resource && versionlife.Str(req, "record_id") == id
 }
 
 // check reads the request rid and the record, raw, and says whether the run o of r on id with body, by by, is the one the request holds.
@@ -362,7 +417,7 @@ func check(ctx context.Context, tx model.Tx, o model.Operation, r model.Resource
 	case !found, !model.IsLive(req), req["status"] != Open, perr != nil, !end.After(model.AtFrom(ctx)),
 		versionlife.Str(req, "operation") != o.ID, versionlife.Str(req, "resource") != r.Name, versionlife.Str(req, "record_id") != id,
 		versionlife.Str(req, "created_by") != by.By, versionlife.Str(req, "created_via") != by.Via, versionlife.Str(req, "created_kind") != string(by.Kind),
-		!versionlife.SameJSON(map[string]any(body), req["input"]):
+		!sameBody(map[string]any(body), req):
 		return nil, model.ErrApprovalRefused
 	}
 	if id == "" {
@@ -377,6 +432,17 @@ func check(ctx context.Context, tx model.Tx, o model.Operation, r model.Resource
 		return nil, model.ErrApprovalRefused
 	}
 	return req, nil
+}
+
+// sameBody says the body of a run is the input the request holds: the members the request keeps as digests (its secrets) are compared by
+// the digest of the body's own, the rest as they are.
+func sameBody(body map[string]any, req model.Record) bool {
+	stored, _ := req["secrets"].(map[string]any)
+	if stored == nil {
+		stored = map[string]any{}
+	}
+	sealed, digests := seal(body, slices.Collect(maps.Keys(stored)))
+	return versionlife.SameJSON(sealed, req["input"]) && versionlife.SameJSON(digests, stored)
 }
 
 // use marks the request used: a raw write of core, in the transaction of the run, with its outbox rows.

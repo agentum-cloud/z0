@@ -44,6 +44,29 @@ func (c config) settingsResource(rs []model.Resource) (model.Resource, bool) {
 	return rs[i], true
 }
 
+// hiddenValue names the members of a body that no answer of an approval_request may hold (approval.Hidden): the value of a write of the
+// resource of the overrides whose key is Redacted or no longer declared (fail closed, as the reveal row reads it). It is nil when the app
+// stores no overrides in a resource.
+func (c config) hiddenValue(rs []model.Resource) func(context.Context, model.Resource, model.Record, model.Record) []string {
+	s, ok := c.settingsResource(rs)
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context, r model.Resource, target, body model.Record) []string {
+		if r.Name != s.Name {
+			return nil
+		}
+		key, _ := body["key"].(string) // a create names its key; every other write acts on the stored row, whose key is never changed
+		if target != nil {
+			key, _ = target["key"].(string)
+		}
+		if info, known := LookupSetting(ctx, key); info.Redacted || !known {
+			return []string{"value"}
+		}
+		return nil
+	}
+}
+
 // settingsResFault is why the resource of the overrides is refused, nil when it is fine or the option is not given.
 func (c config) settingsResFault(rs []model.Resource) error {
 	if c.settingsRes == "" {

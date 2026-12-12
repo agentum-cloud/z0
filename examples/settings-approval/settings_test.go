@@ -292,6 +292,38 @@ func TestARequestForARedactedSettingIsNoOracle(t *testing.T) {
 	}
 }
 
+// A request for a Redacted setting holds no value: bob, who lacks settings:reveal and so gets a 404 on the setting, reads the request as it
+// is stored and learns nothing of the value, nor its digest. The run of the value passes; another value is a 409.
+func TestARequestForARedactedSettingHoldsNoValue(t *testing.T) {
+	g := newRig(t)
+	code, m := g.set("carol", "shop.net.hosts", `"a"`)
+	if code != 201 {
+		t.Fatalf("carol stores it: %d %v", code, m)
+	}
+	id := m["id"].(string)
+	r := g.ask("carol", "patch_setting", id, `{"value":"\"`+secret+`\""}`)
+	digest := sha256.Sum256([]byte(`"\"` + secret + `\""`))
+	for _, tok := range []string{"bob", "carol", "alice"} {
+		for _, path := range []string{"/approval_requests/" + r, "/approval_requests"} {
+			c, b, _ := g.do(tok, "GET", path, "")
+			if c != 200 || strings.Contains(b, secret) || strings.Contains(b, hex.EncodeToString(digest[:])) {
+				t.Errorf("%s reads %s: %d %s, want 200 with no value and no digest", tok, path, c, b)
+			}
+		}
+	}
+	if stored := g.scalar(`SELECT input::text || secrets::text FROM approval_requests WHERE id = $1`, r); strings.Contains(stored, secret) {
+		t.Errorf("the stored request holds the value: %s", stored)
+	}
+	g.mustVote("bob", r)
+	c, b := g.cited("carol", "PATCH", "/settings/"+id, `{"value":"\"a\""}`, r)
+	if c != 409 || !strings.Contains(b, "approval_refused") {
+		t.Errorf("a run of another value: %d %s, want 409", c, b)
+	}
+	if c, b := g.cited("carol", "PATCH", "/settings/"+id, `{"value":"\"`+secret+`\""}`, r); c != 200 {
+		t.Errorf("the run of the value the request holds: %d %s", c, b)
+	}
+}
+
 func redactedIsInvisible(t *testing.T, stale bool) {
 	g := newRig(t)
 	code, m := g.set("carol", "shop.net.hosts", `"`+secret+`"`)

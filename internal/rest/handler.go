@@ -412,14 +412,14 @@ func (h resourceHandler) citing(op operation, serve http.HandlerFunc) http.Handl
 			problem(w, http.StatusBadRequest, codeInvalidHeader, headerApproval+" is for a write, a get, a list or a read action: this route takes none")
 			return
 		default:
-			if _, ok := h.r.Peers[approval.ResRequest]; ok {
+			if _, ok := h.r.Peers[approval.ResRequest]; ok && op.Op != model.OpList { // a list has no record: it never binds
 				var bound bool
 				_ = h.store.View(req.Context(), func(tx model.Tx) error {
-					bound = approval.Readable(req.Context(), tx, h.r.Name, h.id(req), rid, model.ActorFrom(req.Context()).ID)
+					bound = approval.Readable(req.Context(), tx, h.r.Name, h.id(req), rid, model.ActorFrom(req.Context()))
 					return nil
 				})
 				if bound {
-					req = req.WithContext(model.Verified(req.Context(), rid))
+					req = req.WithContext(model.Verified(req.Context(), model.CitationFor(req.Context(), rid, h.r.Name, h.id(req))))
 				}
 			}
 		}

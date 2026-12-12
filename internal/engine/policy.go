@@ -35,9 +35,7 @@ func scopeMask(ctx context.Context, tx model.Tx, r model.Resource, req model.Req
 func request(ctx context.Context, r model.Resource, op model.Op) model.Request {
 	a := model.ActorFrom(ctx)
 	req := model.Request{Resource: r.Name, Actor: a.ID, Anonymous: a.Anonymous, Op: op, At: model.AtFrom(ctx), ID: model.RequestIDFrom(ctx), Outer: outerFrom(ctx), Via: a.Via, Kind: a.Kind, Handler: model.InternalFrom(ctx)}
-	if req.Outer == nil { // only a citation that internal/approval verified binds; a write a Hook makes binds none
-		req.Approval = model.VerifiedFrom(ctx)
-	}
+	req = model.VerifiedFrom(ctx).Bind(req) // only a citation that internal/approval verified for this resource and principal binds
 	return model.MarkStep(ctx, req)
 }
 
@@ -61,6 +59,7 @@ func copyOuter(o *model.Request) *model.Request {
 // asked is req as a rule or a hook gets it: copies of Old and New, which they may keep or change, with the set of writers cut out
 // of Old (and of New) and given as Writers.
 func asked(req model.Request) model.Request {
+	req = req.OfRecord() // a rule meets the citation only for the record it was verified for
 	req.Old, req.New = maps.Clone(req.Old), maps.Clone(req.New)
 	req.Writers = slices.Clone(model.WritersOf(req.Old))
 	delete(req.Old, model.WritersField)
