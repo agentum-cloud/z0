@@ -19,8 +19,10 @@ import (
 // when no user field changed (a Part parent's bump: its changes are {}), so the rows of a record are its versions 1, 2, 3 with no gap; an
 // update that changed neither leaves none. The row's time is the one the write stamped on the record (updated_at, or
 // deleted_at for a delete, which leaves updated_at alone), so it is the instant of the request, shared by the event and the record; a write
-// core did not announce has no stamp and takes the transaction's now(), raised above the record's own updated_at (one microsecond after it)
-// so that its row never sorts before the row of the write that stamped the record.
+// core did not announce has no stamp and takes the transaction's now(), raised above the record's own updated_at as it was before the write
+// (one microsecond after it) so that its row never sorts before the row of the write that stamped the record. The raise stops one second
+// past now(), the room for a clock that runs ahead: updated_at is a column a raw writer can set, and the time of its own audit row is not
+// its to choose (a later row of the record is ordered by record_version).
 //
 // The function pins its search_path to pg_catalog, the schema the migration runs in (the one that holds audits) and pg_temp last, so a
 // temporary table of a session named audits cannot take the trail of its writes. The DO block reads that schema when the function is made.
@@ -31,10 +33,11 @@ DECLARE
   o jsonb := CASE WHEN TG_OP = 'UPDATE' THEN to_jsonb(OLD) END;
   n jsonb := to_jsonb(NEW);
   known boolean := w IS NOT NULL AND w->>'resource' = TG_ARGV[0] AND w->>'id' = NEW.id::text;
-  op text; ch jsonb; stamped timestamptz;
+  op text; ch jsonb; stamped timestamptz; ou timestamptz := (o->>'updated_at')::timestamptz;
 BEGIN
   stamped := CASE WHEN known THEN GREATEST(NEW.updated_at, (n->>'deleted_at')::timestamptz)
-    ELSE GREATEST(now(), (o->>'updated_at')::timestamptz + interval '1 microsecond') END;
+    WHEN ou IS NULL THEN now()
+    ELSE GREATEST(now(), LEAST(ou, now() + interval '1 second') + interval '1 microsecond') END;
   op := CASE WHEN known THEN w->>'op' WHEN TG_OP = 'INSERT' THEN 'create'
     WHEN o->>'deleted_at' IS NULL AND n->>'deleted_at' IS NOT NULL THEN 'delete'
     WHEN o->>'deleted_at' IS NOT NULL AND n->>'deleted_at' IS NULL THEN 'restore' ELSE 'update' END;

@@ -55,6 +55,27 @@ func TestAReadThatTimedOutAnswers503Timeout(t *testing.T) {
 	}
 }
 
+// writeTimingOut is a Store whose write ran out the retry budget in its first try (ErrTimeout and ErrContention, as Run gives it).
+type writeTimingOut struct{ model.Store }
+
+func (writeTimingOut) Do(context.Context, func(model.Tx) error) error {
+	return fmt.Errorf("%w: %w", model.ErrTimeout, model.ErrContention)
+}
+
+// W5-RC F1: a write whose first try outlasted the budget is 503 timeout with the Retry-After of a read, never a 409 or a 500, and it is logged.
+func TestAWriteThatTimedOutAnswers503TimeoutWithARetryAfter(t *testing.T) {
+	h := mustHandler(t, writeTimingOut{testdb.NewStore(t, order)})
+	w := do(h, "POST", "/orders", `{"number":"A"}`)
+	var p struct {
+		Status int
+		Code   string
+	}
+	unmarshal(t, w.Body.Bytes(), &p)
+	if w.Code != 503 || p.Code != "timeout" || w.Header().Get("Retry-After") != "30" {
+		t.Errorf("POST /orders: %d %s %v, want 503 timeout with Retry-After 30", w.Code, w.Body, w.Header())
+	}
+}
+
 func TestTheProblemCodesHaveTheirStatuses(t *testing.T) {
 	for _, c := range []struct {
 		err    error

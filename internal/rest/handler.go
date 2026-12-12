@@ -498,6 +498,10 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 			return
 		}
 		h.logRefusal(req, err)
+		if code == codeTimeout { // a write whose first try spent the retry budget (a lock wait, a slow rule): the operator reads the log, the client waits
+			slog.WarnContext(req.Context(), "z0: write timed out", "resource", h.r.Name, "method", req.Method, "path", req.URL.Path)
+			w.Header().Set("Retry-After", retryTimeout)
+		}
 		var extra map[string]any
 		if items := errorItems(err, status, code, detail); items != nil {
 			extra = map[string]any{"errors": items}
@@ -633,7 +637,7 @@ func writeBody(w http.ResponseWriter, code int, ctype string, body []byte) {
 	_, _ = w.Write(body)
 }
 
-// fail answers 500 and logs the error; the client learns nothing of it. A read that timed out is 503 timeout. The log
+// fail answers 500 and logs the error; the client learns nothing of it. A read or an upload that timed out is 503 timeout. The log
 // line has the resource, method and path, never the body or the query string,
 // which may hold personal data.
 // ponytail: the logger is slog.Default; add a Handler option when a caller needs another.
@@ -651,9 +655,9 @@ func (h resourceHandler) fail(w http.ResponseWriter, req *http.Request, err erro
 		return
 	}
 	if errors.Is(err, model.ErrTimeout) { // the database cancelled it: the client may try again, and the operator reads the log
-		slog.WarnContext(req.Context(), "z0: read timed out", "resource", h.r.Name, "method", req.Method, "path", req.URL.Path)
+		slog.WarnContext(req.Context(), "z0: timed out", "resource", h.r.Name, "method", req.Method, "path", req.URL.Path)
 		w.Header().Set("Retry-After", retryTimeout) // a read slow by its data is as slow at once: a later try, not the next second
-		problem(w, http.StatusServiceUnavailable, codeTimeout, "the read took longer than the server allows; ask for less, or try again later")
+		problem(w, http.StatusServiceUnavailable, codeTimeout, "the request took longer than the server allows; ask for less, or try again later")
 		return
 	}
 	if _, ok := errors.AsType[*engine.MatchFailed](err); !ok && !errors.Is(err, context.Canceled) { // a Match failure is logged once, by the engine; a cancel: the client went away, nothing to look into

@@ -85,7 +85,7 @@ var (
 	ErrNotFound = errors.New("z0: no such record")
 	// ErrTimeout is returned by View for a read that the database cancelled at its statement timeout, and by Do (with ErrContention) for
 	// a write whose first try outlasted the retry budget; the API answers 503 timeout.
-	ErrTimeout = errors.New("z0: the read took longer than the timeout")
+	ErrTimeout = errors.New("z0: took longer than the server allows")
 	// ErrReadOnly is returned by a write in a View.
 	ErrReadOnly = errors.New("z0: write in a read-only transaction")
 )

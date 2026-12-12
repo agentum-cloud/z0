@@ -335,23 +335,45 @@ func TestAStaleSecretFlagKeepsNoValue(t *testing.T) {
 	}
 }
 
-// W5-C audit sql.go: a write core did not announce is stamped above the record's own stamp, so its row never sorts before the record's.
+// W5-C audit sql.go: a write core did not announce is stamped above the record's own stamp, so its row never sorts before the record's, but
+// only within a clock skew (W5-RC F1 M1): updated_at is a column a raw writer can set, and the time of its own audit row is not its to
+// choose. A stamp of 2099, of infinity or of the largest timestamp leaves the row within a second of now(), and no later write fails.
 func TestAnUnannouncedWriteIsNeverBeforeTheRecordsStamp(t *testing.T) {
-	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
-	id := g.create("/notes", `{"title":"a"}`)
-	for _, q := range []string{
-		`UPDATE notes SET updated_at = now() + interval '1 hour' WHERE id = $1`, // a record stamped ahead of this clock
-		`UPDATE notes SET body = 'raw' WHERE id = $1`,
-	} {
-		if _, err := g.pool.Exec(t.Context(), q, id); err != nil {
+	g := newRig(t, coreOpen())
+	// last is whether the newest row of the record is after upd (when upd is within the bound) and within a second of now() (always).
+	last := func(table, id string) (after, bounded bool) {
+		t.Helper()
+		err := g.pool.QueryRow(t.Context(), `SELECT a.created_at > r.updated_at, a.created_at <= clock_timestamp() + interval '2 seconds'
+			FROM audits a, `+table+` r WHERE r.id = $1 AND a.record_id = $1::text ORDER BY a.record_version DESC, a.created_at DESC LIMIT 1`, id).Scan(&after, &bounded)
+		if err != nil {
 			t.Fatal(err)
 		}
+		return after, bounded
 	}
-	var after bool
-	err := g.pool.QueryRow(t.Context(), `SELECT a.created_at > n.updated_at FROM audits a, notes n WHERE n.id = $1 AND a.record_id = $1::text
-		ORDER BY a.record_version DESC, a.created_at DESC LIMIT 1`, id).Scan(&after)
-	if err != nil || !after {
-		t.Errorf("the last row of the record is not after the record's updated_at: %v (%v)", after, err)
+	raw := func(q string, args ...any) {
+		t.Helper()
+		if _, err := g.pool.Exec(t.Context(), q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	id := g.create("/notes", `{"title":"a"}`)
+	raw(`UPDATE notes SET updated_at = now() + interval '500 milliseconds' WHERE id = $1`, id) // a record stamped ahead of this clock, inside the skew
+	raw(`UPDATE notes SET body = 'raw' WHERE id = $1`, id)
+	if after, bounded := last("notes", id); !after || !bounded {
+		t.Errorf("a record a little ahead: the last row is after its updated_at %v, within the bound %v", after, bounded)
+	}
+	for _, stamp := range []string{"2099-01-01", "infinity", "294276-12-31 23:59:59.999999+00"} {
+		order := g.made("/orders", `{"title":"o"}`)
+		raw(`UPDATE orders SET updated_at = $2::timestamptz WHERE id = $1`, order.ID, stamp)
+		raw(`UPDATE orders SET title = 'raw' WHERE id = $1`, order.ID)
+		if _, bounded := last("orders", order.ID); !bounded {
+			t.Errorf("updated_at %s: the row of the next raw write is stamped far ahead of now()", stamp)
+		}
+		raw(`UPDATE orders SET title = 'raw again' WHERE id = $1`, order.ID) // a later raw write still succeeds
+		g.made("/lines", `{"title":"a","order_id":"`+order.ID+`"}`)          // and so does the bump a Part child makes in its parent
+		if _, bounded := last("orders", order.ID); !bounded {
+			t.Errorf("updated_at %s: the row of the Part bump is stamped far ahead of now()", stamp)
+		}
 	}
 }
 

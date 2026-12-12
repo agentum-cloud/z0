@@ -42,7 +42,8 @@ func invalidCredentials(w http.ResponseWriter) {
 	problem(w, http.StatusUnauthorized, "invalid_credentials", "the email or the password is wrong", 0)
 }
 
-// busy logs what failed and answers as core answers the same fault of a write: 409 contention when serializable ran out of tries,
+// busy logs what failed and answers as core answers the same fault of a write: 409 contention when serializable ran out of tries (core
+// answers 503 timeout when the first try alone spent the budget; z0 exports no ErrTimeout, so the module cannot tell, and it keeps 409),
 // 503 outcome_unknown (no Retry-After: a blind retry may write twice) when the COMMIT was lost, else 503 unavailable.
 func busy(w http.ResponseWriter, what string, err error) {
 	slog.Error("identity: "+what, "error", err)

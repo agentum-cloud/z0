@@ -27,6 +27,22 @@ func TestAClosedTableHidesEveryField(t *testing.T) {
 	}
 }
 
+// W5-RC F1 L1: a resource with no table in force is closed, so it shows nothing and hides every field the mask may hide.
+func TestNoTableInForceHidesEveryField(t *testing.T) {
+	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "title", Type: model.String}, {Name: "salary", Type: model.Int, Optional: true}}}
+	j := New([]model.Resource{res}, nil, Options{})
+	got, err := j.Hides("w")(t.Context(), noRecords{})
+	if want := []string{"created_by", "salary", "title", "updated_by"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("no table in force hides %v (%v), want %v", got, err, want)
+	}
+}
+
+// noRecords is a Reader of a database with no record.
+type noRecords struct{}
+
+func (noRecords) Get(string, string) (map[string]any, bool, error)          { return nil, false, nil }
+func (noRecords) List(string, int, ...model.Cond) ([]map[string]any, error) { return nil, nil }
+
 // The names an audit row keeps no value of are the fields some allow get or list row with `fields` leaves out, whatever the row's other
 // conditions say: a row for one actor, one that needs a fact, one that reads the record. A row of another action, a deny row and a row with
 // no list leave no name.

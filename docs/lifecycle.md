@@ -54,10 +54,11 @@ See [auth.md](auth.md) "Anonymous reads: the visitor" and [policy.md](policy.md)
 
 Every write runs at SERIALIZABLE. When two writers cannot both succeed, PostgreSQL aborts one, and z0 runs it again on the state
 the other left, with a short pause, for a budget of 2 seconds (never past the request's deadline). Most clashes end there, and
-the client never sees them. Three answers can still reach the client:
+the client never sees them. Four answers can still reach the client:
 
 - **412** the `If-Match` is stale: read the record again and decide.
-- **409 `contention`**: the budget ran out. Send the request again.
+- **409 `contention`**: the budget ran out over several tries. Send the request again.
+- **503 `timeout`**: the first try alone spent the budget (a lock wait, a slow rule), so it is slow, not contended. Send the request again after the `Retry-After`, with the same `Idempotency-Key`.
 - **503 `outcome_unknown`**: the connection was lost while the write was committed, so it may or may not have happened. Read the
   record, or send the request again **with the same `Idempotency-Key`**: a write that did happen answers with its first answer.
 

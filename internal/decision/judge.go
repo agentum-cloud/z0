@@ -185,12 +185,18 @@ func (j *Judge) Rules(resource string) model.Rule {
 }
 
 // Hides is the fields some allow get row of the table in force of resource leaves out, sorted ([model.Resource.Hides]); every field when the
-// table in force is closed (a table core cannot parse shows nothing); none when no table is in force.
+// table in force is closed (a table core cannot parse shows nothing), and every field when none is in force (Rules closes the resource then).
 func (j *Judge) Hides(resource string) func(ctx context.Context, rd model.Reader) ([]string, error) {
 	return func(_ context.Context, rd model.Reader) ([]string, error) {
 		_, p, err := j.inForce(rd, resource)
-		if err != nil || p == nil {
+		if err != nil {
 			return nil, err
+		}
+		if p == nil { // closed, as Rules treats it: it shows nothing, so it hides every field
+			j.mu.Lock()
+			res := j.cat.Resources[resource]
+			j.mu.Unlock()
+			p = &Plan{res: res, Closed: resource + ": no table in force"}
 		}
 		return p.hides(), nil
 	}
