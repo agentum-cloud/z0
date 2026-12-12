@@ -34,7 +34,7 @@ var seed []byte
 
 // schemas are the resources of the app, identity's beside them (audit's come with its plugin).
 func schemas() []z0.Interface {
-	return append(schema.All, identity.APIKey{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthGrant{}, identity.Session{})
+	return append(schema.All, identity.APIKey{}, identity.Invitation{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthGrant{}, identity.Session{})
 }
 
 func main() {

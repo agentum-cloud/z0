@@ -105,7 +105,7 @@ const (
 // is lifted by a second step only when the rows refused (never when none decided: StepUp.lean undetermined_never_challenges), the
 // session was a password login (a mail code never makes mfa) and the same question with the methods `pwd otp mfa` at age 0 is allowed.
 func (m *Module) askCode(ctx context.Context, c client, bs bsession) (v issueVerdict, err error) {
-	a := browserAsk(c, bs, z0.NarrowKind(z0.ParseKind(c.ceiling), bs.kind))
+	a := browserAsk(c, bs, consentKind(c, bs.kind))
 	err = m.serializable(ctx, true, func(tx pgx.Tx) error {
 		v = issueAllowed
 		e := m.askSession(ctx, tx, a)

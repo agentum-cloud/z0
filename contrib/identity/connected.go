@@ -167,13 +167,11 @@ func endGrants(ctx context.Context, auth z0.Authority, actor, clientID string) (
 	return found, err
 }
 
-// mayManage is the question about the person's own grants with the closed reading: a refusal and an error both answer no.
+// mayManage is the question about the person's own grants (the connected applications): may who list them (op list, no grant) or end this one
+// (op delete, the grant as stored)? The rows of oauth_grant answer, with the closed reading: a refusal and an error both answer no. An
+// application with no rule for the grants is closed. It must be asked from the goroutine of the request, whose context is the application's.
 func (m *Module) mayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) bool {
-	ok, err := m.consent.MayManage(ctx, who, op, grant)
-	if err != nil {
-		return false
-	}
-	return ok
+	return m.permits(ctx, z0.Request{Resource: "oauth_grant", Op: op, Old: grant}, who, "a person's grants")
 }
 
 // mayEnd is the question about ending a session of the person: a delete of `session` (the rows of that resource, which also say who may log
@@ -182,9 +180,14 @@ func (m *Module) mayManage(ctx context.Context, who z0.Principal, op z0.Op, gran
 // says whether it exists (z0.Allowed), so the question is the same for every id. The 10-minute fresh login of another session is no row:
 // it stays in the caller, as the key mint's does.
 func (m *Module) mayEnd(ctx context.Context, who z0.Principal) bool {
-	err := m.allowed(ctx, z0.Request{Resource: "session", Op: z0.OpDelete, Old: map[string]any{"user": who.Actor}}, who)
+	return m.permits(ctx, z0.Request{Resource: "session", Op: z0.OpDelete, Old: map[string]any{"user": who.Actor}}, who, "ending a session")
+}
+
+// permits puts req to the rows (m.allowed): true for an allow, false for a refusal and for an error, which is logged.
+func (m *Module) permits(ctx context.Context, req z0.Request, who z0.Principal, what string) bool {
+	err := m.allowed(ctx, req, who)
 	if err != nil && !errors.Is(err, z0.ErrForbidden) {
-		slog.Warn("identity: the question about ending a session failed, so the answer is no", "error", err)
+		slog.Warn("identity: the question about "+what+" failed, so the answer is no", "error", err)
 	}
 	return err == nil
 }
@@ -274,7 +277,7 @@ func (m *Module) accountRevokeApp(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !uuidShape.MatchString(id) {
+	if !uuidShaped(id) {
 		errorPage(w, http.StatusNotFound, "no such application")
 		return
 	}
@@ -318,8 +321,8 @@ func (m *Module) accountEndSession(w http.ResponseWriter, r *http.Request) {
 		errorPage(w, http.StatusForbidden, "the rules of this application do not let you end a session")
 	case no != nil:
 		errorPage(w, no.status, no.detail)
-	case id == family:
-		http.SetCookie(w, &http.Cookie{Name: cookieSession, Value: "", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	case strings.EqualFold(id, family):
+		http.SetCookie(w, sessionCookie("", -1))
 		render(w, http.StatusOK, "signedout", nil)
 	default:
 		redirectSeeOther(w, accountPath)

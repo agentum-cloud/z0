@@ -174,7 +174,7 @@ func TestTheAlgorithmOfAClientAndNeverNoneOrHMAC_Spec_OIDC_Reg_2_6_RFC8725_3_2(t
 	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithSigningAlgorithms("ES256", "RS256"))
-	m.consent = &asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}}
+	m.grantsBy(&asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}})
 	signed(t, m, "ann@example.com", goodPassword, true)
 	plain := oidcClient(t, pool, nil) // registered no algorithm: RS256, although ES256 is the module's first
 	es := oidcClient(t, pool, nil)

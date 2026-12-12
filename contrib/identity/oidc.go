@@ -289,13 +289,11 @@ func (m *Module) signWith(ctx context.Context, alg string, claims []byte, typ st
 	}
 	p, ok := m.opened.Load(kid)
 	if !ok {
-		der, err := m.open(kid, alg, sealed)
+		priv, err := m.private(kid, alg, sealed)
 		if err != nil {
 			return "", err
 		}
-		if p, err = jose.ParsePrivate(der, alg, kid); err != nil {
-			return "", err
-		}
+		p = priv
 		m.opened.Store(kid, p)
 	}
 	return p.(*jose.Private).Sign(claims, typ)

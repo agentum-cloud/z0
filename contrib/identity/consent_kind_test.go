@@ -93,3 +93,22 @@ func TestAConsentSubmitWithNoKindFieldShowsThePageAgain(t *testing.T) {
 		t.Errorf("%d grants after the submit with the kind", n)
 	}
 }
+
+// 18.9 F8 (Q1): the scopes a request is covered for are the ones a code would carry (keptScopes), so a client narrowed after the request
+// started is not asked again for the scope it lost: the grant holds the rest, and the code is issued with no consent page.
+func TestAClientNarrowedAfterTheRequestIsNotAskedAgainForWhatItLost(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	issued(t, m, c, "ann@example.com", "scope", "notes:read") // the grant holds notes:read
+	a := newAgent(t, m)
+	_, chal := pkce()
+	w := a.do("GET", authz(c, chal, "scope", "notes:read notes:write"), nil)
+	id := reqID(w)
+	exec(t, pool, `UPDATE oauth_clients SET allowed_scopes = 'notes:read' WHERE client_id = $1`, c.id) // narrowed while the user signs in
+	w = a.login(id, "ann@example.com", goodPassword)                                                   // the login sends the user to the consent address, which goes on by itself when the grant covers the request
+	if w = a.do("GET", w.Header().Get("Location"), nil); !strings.Contains(w.Header().Get("Location"), "code=") {
+		t.Fatalf("the grant holds what the client may still carry, yet the page is shown: %d %v", w.Code, w.Header().Get("Location"))
+	}
+}

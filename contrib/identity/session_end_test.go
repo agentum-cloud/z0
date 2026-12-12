@@ -53,8 +53,8 @@ func TestEndSessionAsksSession(t *testing.T) {
 	t.Parallel()
 	m, pool, through, first, _ := reuseApp(t, endRows(endAllowed))
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
-	grants := &recording{asker: m.consent.(*asker), say: true}
-	m.consent = grants
+	grants := &recording{say: true}
+	m.grantsBy(grants)
 	var mu sync.Mutex
 	var reqs []z0.Request
 	var whos []z0.Principal
@@ -103,7 +103,7 @@ func TestEndSessionDeniedByRow(t *testing.T) {
 	t.Parallel()
 	m, pool, through, first, _ := reuseApp(t, endRows(endDenied))
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
-	m.consent = &recording{asker: m.consent.(*asker), say: true} // the old question said yes: only the row of session may say no now
+	m.grantsBy(&recording{say: true}) // the old question said yes: only the row of session may say no now
 	ag := loggedIn(t, m, through, first, "ann@example.com")
 	fam := browserFamilies(t, m, ann)[0]
 	if code := endOf(ag, fam); code != 403 || countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam) == 0 {

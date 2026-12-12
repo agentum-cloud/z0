@@ -37,6 +37,31 @@ func TestAClientAuthMethodDoesNotFlip(t *testing.T) {
 	}
 }
 
+// The Hook, which every write of a client passes (the API's too), holds the resource rule: a confidential client has a resource, an absolute
+// https address; a public client, an http address or a fragment are refused, and the scheme and host are stored in lower case.
+func TestTheHookRefusesAResourceThatIsNotAConfidentialHTTPSAddress(t *testing.T) {
+	t.Parallel()
+	hook := OAuthClient{}.Hook()
+	rec := func(method, resource string) map[string]any {
+		return map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": method, "pkce_required": true, "trusted": false, "source": sourceAPI, "resource": resource}
+	}
+	req := z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "x"}
+	for name, r := range map[string]map[string]any{
+		"a public client":   rec(authNone, "https://rs.example.com/api"),
+		"an http address":   rec(authBasic, "http://rs.example.com/api"),
+		"a fragment":        rec(authBasic, "https://rs.example.com/api#x"),
+		"a relative string": rec(authBasic, "rs/api"),
+	} {
+		if err := hook(context.Background(), req, r); err == nil || !strings.Contains(err.Error(), "resource") {
+			t.Errorf("%s was allowed: %v", name, err)
+		}
+	}
+	ok := rec(authBasic, "HTTPS://RS.Example.com/Api")
+	if err := hook(context.Background(), req, ok); err != nil || ok["resource"] != "https://rs.example.com/Api" {
+		t.Errorf("a confidential client's resource: %v %v", err, ok["resource"])
+	}
+}
+
 // TestTheModuleSetsTheElevatingValues: the module's own write (the fixture AddClient) gives the three values the API refuses.
 func TestTheModuleSetsTheElevatingValues(t *testing.T) {
 	t.Parallel()

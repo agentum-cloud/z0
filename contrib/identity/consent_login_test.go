@@ -92,7 +92,7 @@ func TestTheShippedRowsLetAPersonEndTheirConsentInTheirBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, pool, _ := pm(t)
-	m.consent = allowedConsent{}
+	allowIssues(m)
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
 	servedWith(m, z0.WithSeed(tables)) // the app of the agent, the first over this database

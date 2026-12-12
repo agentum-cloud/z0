@@ -77,11 +77,10 @@ type Module struct {
 	fetch     *fetcher                                       // the one fetch of a client metadata document (cimdfetch.go)
 	cimdSlots chan struct{}                                  // the fetches in flight
 	cimdNew   atomic.Int64                                   // of them, the fetches of a document that is not cached: at most cap(cimdSlots) minus the reserved ones
-	consent   consentAsker                                   // the one question of a consent to the policy (the engine, z0.Allowed; a test double stands in for it in unit tests)
 	spy       atomic.Pointer[func(z0.Request, z0.Principal)] // a test's double (export_test.go) told of each question the module puts to the rows; nil in an app
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
 	live      atomic.Bool
-	allowed   func(context.Context, z0.Request, z0.Principal) error // z0.Allowed: the question of an issue to the table of session; a unit test with no app sets a double
+	allowed   func(context.Context, z0.Request, z0.Principal) error // z0.Allowed: the questions the module puts to the rows as the person (an issue and an end of session, their own grants, the get of a client); a unit test with no app sets a double
 	enqueue   func(context.Context, Message)                        // a unit test's double of the mail plugin (the app has none); nil in an app
 	self      z0.Handler                                            // the handle of z0.WithPlugin: the module's writes as itself (z0.AsHandler(m.self)); plug registers it
 	plug      z0.Option
@@ -182,7 +181,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the trigger identity.client_deleted still ends the grants of a deleted client in SQL, which no row of the application judges: apply " + clientDeletedMigration + " of identity.Migrations() (the delete of a client then ends them through the engine)")
 		}
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), consent: allowedConsent{}, allowed: z0.Allowed, hash: newHasher(), leftKeys: 30 * time.Second}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), allowed: z0.Allowed, hash: newHasher(), leftKeys: 30 * time.Second}
 	m.thr = &throttle{m: m}
 	m.self, m.plug = z0.WithPlugin(m.plugin())
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
@@ -217,9 +216,9 @@ func (m *Module) Close() {
 // that embeds [User] instead.
 func (m *Module) Resources() []z0.Interface {
 	if m.provider() {
-		return []z0.Interface{User{}, APIKey{}, Session{}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{overlap: m.prov.secretOverlap}, OAuthGrant{}}
+		return []z0.Interface{User{}, APIKey{}, Session{}, Invitation{ttl: m.acct.inviteTTL}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{}}
 	}
-	return []z0.Interface{User{}, APIKey{}, Session{}}
+	return []z0.Interface{User{}, APIKey{}, Session{}, Invitation{ttl: m.acct.inviteTTL}}
 }
 
 // needs are the writes the module makes as itself, each of which the app must have a row for $request.handler = identity (the start of the
@@ -257,7 +256,7 @@ func (m *Module) Plugin() z0.Option { return m.plug }
 // provider, with the start (the first key of each algorithm, the rewrap and the declared clients, after the app checked the rows of the module, before
 // it serves). A test that runs an app with no table of session, or with no first key, clears them (export_test.go).
 func (m *Module) plugin() z0.Plugin {
-	only := slices.Clone(userOnly)
+	only := slices.Concat(userOnly, inviteOnly)
 	if m.provider() {
 		only = slices.Concat(only, signingOnly, grantOnly)
 	}
@@ -273,7 +272,7 @@ func (m *Module) plugin() z0.Plugin {
 	p := z0.Plugin{
 		Name: moduleName,
 		// Func collects the garbage of an administrator's disable, end_sessions or factor_reset after its commit (useractions.go); Match gives it those three.
-		Handler:             z0.Handler{Needs: m.needs(), Only: only, Confirms: userConfirms, Func: m.collect, Resources: []string{"user"}, Match: matchOffboard},
+		Handler:             z0.Handler{Needs: m.needs(), Only: only, Confirms: slices.Concat(userConfirms, inviteOnly), Func: m.collect, Resources: []string{"user"}, Match: matchOffboard},
 		OwnerKey:            ownerKey,
 		OwnerResolve:        m.resolveOwner,
 		CrossOrigin:         cross,
@@ -285,7 +284,7 @@ func (m *Module) plugin() z0.Plugin {
 		Bearer:              m.bearerRoutes,
 		Settings:            slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all()),
 	}
-	p.Seed = []byte(sessionSeed)
+	p.Seed = identitySeed
 	if m.provider() {
 		p.Start = m.start
 	}
@@ -295,7 +294,7 @@ func (m *Module) plugin() z0.Plugin {
 // PublicPaths are the exact paths of the routes of the module that need no token.
 func (m *Module) PublicPaths() []string {
 	p := m.cfg.Prefix
-	paths := append([]string{p + "/signup", p + "/login", p + "/login/mfa", p + "/login/mfa/enrol", p + "/login/mfa/enrol/confirm", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify"}, m.providerPaths()...)
+	paths := append([]string{p + "/signup", p + "/login", p + "/login/mfa", p + "/login/mfa/enrol", p + "/login/mfa/enrol/confirm", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify", p + "/invitations/accept"}, m.providerPaths()...)
 	if m.provider() {
 		paths = append(paths, authorizePath, loginPath, mfaPath, mfaPath+"/enrol", consentPath, logoutPath, tokenPath, revokePath, registerPath, introspectPath, endSessionPath, accountPath, accountRevoke, accountEnd)
 	}
@@ -314,6 +313,7 @@ func (m *Module) Public() http.Handler {
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/revoke", m.logged("revoke", false, m.revoke))
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp", m.otp)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp/verify", m.otpVerify)
+	mux.HandleFunc("POST "+m.cfg.Prefix+"/invitations/accept", m.inviteAccept)
 	if m.provider() {
 		m.providerRoutes(mux)
 		for _, p := range m.providerPaths() { // public documents: a script of any origin reads them

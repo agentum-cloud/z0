@@ -26,7 +26,8 @@ var (
 	errOutcomeUnknown = z0.ErrOutcomeUnknown
 )
 
-// problem answers with application/problem+json, the shape z0 uses: status, title, code, detail.
+// problem answers with application/problem+json, the shape z0 uses: status, title, code, detail. It is a copy of internal/rest's writer: the
+// module cannot import an internal package (round table ruling: no public z0.Problem).
 func problem(w http.ResponseWriter, status int, code, detail string, retry time.Duration) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("Cache-Control", "no-store")

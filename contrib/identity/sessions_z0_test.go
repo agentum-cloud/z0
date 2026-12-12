@@ -257,6 +257,21 @@ func TestSessionsAuth(t *testing.T) {
 	}
 }
 
+// One uuidShaped (18.37): an upper-case id is the same uuid for PostgreSQL, so the person's own live session of that id ends.
+func TestEndSessionByAnUpperCaseId(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	_, tk := r.user(t, "ann@example.com")
+	access := s(tk, "access_token")
+	id := r.sessions(t, access)[0]["id"].(string)
+	if c, out, _ := r.do(t, "DELETE", "/auth/sessions/"+strings.ToUpper(id), access, ""); c != 204 {
+		t.Errorf("DELETE with the id in upper case: %d %v", c, out)
+	}
+	if c, out, _ := r.do(t, "GET", "/auth/sessions", access, ""); c != 401 {
+		t.Errorf("the session of that id lives: %d %v", c, out)
+	}
+}
+
 // A revoked family and one whose refresh token expired are not listed; 101 live sessions list 100.
 func TestSessionsLiveAndCap(t *testing.T) {
 	t.Parallel()

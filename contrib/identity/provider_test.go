@@ -56,7 +56,7 @@ func pm(t *testing.T) (*Module, *pgxpool.Pool, *asker) {
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithScopes("notes:read", "notes:write"))
 	a := &asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}}
-	m.consent = a
+	m.grantsBy(a)
 	m.Spy(a.heard)
 	return m, pool, a
 }

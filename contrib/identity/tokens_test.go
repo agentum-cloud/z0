@@ -275,7 +275,7 @@ func TestReuseGraceOption(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithScopes("notes:read", "notes:write"), WithReuseGrace(time.Minute))
-	m.consent = &asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}}
+	m.grantsBy(&asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}})
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	cl := confidential(t, pool)
 	ref, _ := seedFamily(t, m, pool, uid, cl)

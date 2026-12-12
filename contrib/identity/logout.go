@@ -193,7 +193,7 @@ func (m *Module) signOut(w http.ResponseWriter, r *http.Request, l logoutReq) {
 				return
 			}
 		}
-		http.SetCookie(w, &http.Cookie{Name: cookieSession, Value: "", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+		http.SetCookie(w, sessionCookie("", -1))
 	}
 	if to != "" {
 		w.Header().Set("Location", to)

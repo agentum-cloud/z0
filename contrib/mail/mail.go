@@ -95,8 +95,12 @@ func New(send Transport) (z0.Handler, z0.Option) {
 // deliver reads the row, sends between two Dos (a Do runs again: it must not send) and ends the row, the code wiped in the patch that sets the state.
 func deliver(ctx context.Context, h z0.Handler, send Transport, e z0.Event) error {
 	as := z0.AsHandler(h)
-	end := func(state string) error {
-		return z0.Do(ctx, as, func(tx z0.Tx) error {
+	ended := false
+	end := func(state string) error { // on a ctx of its own: the lease may be over, and a dead row must still lose its code
+		ended = true
+		ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		return z0.Do(ectx, as, func(tx z0.Tx) error {
 			_, err := tx.Patch("mail", e.RecordID, map[string]any{"state": state, "code": nil, "attempts": json.Number(strconv.Itoa(e.Attempt))})
 			return err
 		})
@@ -123,12 +127,14 @@ func deliver(ctx context.Context, h z0.Handler, send Transport, e z0.Event) erro
 	if err != nil || !due {
 		return err
 	}
-	if err := send(ctx, m); err != nil {
-		if e.Attempt >= attempts { // the last try: a dead row keeps no code
-			if err2 := end(failed); err2 != nil {
-				return err2
+	if e.Attempt >= attempts { // the last try: a dead row keeps no code, whatever the Transport does (a panic included)
+		defer func() {
+			if !ended {
+				_ = end(failed)
 			}
-		}
+		}()
+	}
+	if err := send(ctx, m); err != nil {
 		return fmt.Errorf("send %s: %w", m.ID, err)
 	}
 	return end(sent)
