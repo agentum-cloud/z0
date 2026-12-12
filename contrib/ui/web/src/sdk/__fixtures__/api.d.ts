@@ -1213,11 +1213,8 @@ export interface components {
             readonly deleted_at?: string;
             readonly deleted_by?: string;
             description?: string;
-            /**
-             * Format: uuid
-             * @description optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409
-             */
-            id?: string;
+            /** Format: uuid */
+            readonly id?: string;
             name: string;
             /**
              * @description One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.
