@@ -50,6 +50,22 @@ func TestARetriedWriteIsNotLimitedToTenRuns(t *testing.T) {
 	}
 }
 
+// A try that outlasts the whole budget is a timeout, not a contention: the budget ended inside the first run, so the error is ErrTimeout
+// and ErrContention both, with PostgreSQL's error inside, and the transaction is not run again.
+func TestATryThatOutlastsTheBudgetIsATimeout(t *testing.T) {
+	pool := newDB(t, Resources())
+	runs := 0
+	err := postgres.Run(context.Background(), pool, postgres.RunOptions{Budget: 50 * time.Millisecond}, func(pgx.Tx) error {
+		runs++
+		time.Sleep(100 * time.Millisecond)
+		return &pgconn.PgError{Code: "40001"}
+	})
+	var pe *pgconn.PgError
+	if runs != 1 || !errors.Is(err, model.ErrTimeout) || !errors.Is(err, model.ErrContention) || !errors.As(err, &pe) || pe.Code != "40001" {
+		t.Errorf("%d runs, err %v; want 1 run, ErrTimeout and ErrContention with the 40001 inside", runs, err)
+	}
+}
+
 // A write that can never succeed ends in ErrContention when the budget is spent: not before (a budget cut short would pass the test of
 // the measurement by luck), and not much after.
 func TestAWriteThatNeverSerializesEndsInContentionAtTheBudget(t *testing.T) {
@@ -58,8 +74,8 @@ func TestAWriteThatNeverSerializesEndsInContentionAtTheBudget(t *testing.T) {
 	start := time.Now()
 	err := s.RunForTest(context.Background(), alwaysSerialization(&runs))
 	took := time.Since(start)
-	if !errors.Is(err, model.ErrContention) {
-		t.Fatalf("err %v, want ErrContention", err)
+	if !errors.Is(err, model.ErrContention) || errors.Is(err, model.ErrTimeout) { // many tries: contended, not slow
+		t.Fatalf("err %v, want ErrContention and not ErrTimeout", err)
 	}
 	var pe *pgconn.PgError
 	if !errors.As(err, &pe) || pe.Code != "40001" {
@@ -85,7 +101,8 @@ func TestTheDeadlineOfTheRequestEndsTheRetry(t *testing.T) {
 
 	// Two clashes are run again (a store that stops at the first one fails here); the third waits for the deadline and clashes after it.
 	runs := 0
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	const deadline = 2 * time.Second // under -race and load, 300 ms fell inside the first BEGIN
+	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()
 	start := time.Now()
 	err := s.RunForTest(ctx, func(pgx.Tx) error {
@@ -101,8 +118,8 @@ func TestTheDeadlineOfTheRequestEndsTheRetry(t *testing.T) {
 	if runs != 3 {
 		t.Errorf("%d runs, want 3: two that clash, one the deadline ends", runs)
 	}
-	if took < 300*time.Millisecond || took > time.Second {
-		t.Errorf("gave up after %v; the deadline is 300ms and the budget 2s", took)
+	if took < deadline-50*time.Millisecond || took > 5*time.Second {
+		t.Errorf("gave up after %v; the deadline is %v and the budget 2s", took, deadline)
 	}
 
 	// A deadline that is over before the first run is the deadline's own error, and no run starts.

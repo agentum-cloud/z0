@@ -24,7 +24,8 @@ import (
 )
 
 // RetryBudget is how long a write that PostgreSQL could not serialize (40001, 40P01) is run again, counted from its first run and never
-// past the deadline of the request. It is a time and not a number of runs: on a small table SERIALIZABLE's index read locks cover a page,
+// past the deadline of the request. A write whose first try already outlasts it is a timeout (model.ErrTimeout and ErrContention both), not
+// a contention: the API answers 503 timeout. It is a time and not a number of runs: on a small table SERIALIZABLE's index read locks cover a page,
 // so writers of different records abort each other, and ten runs left 7 to 15% of 20 such writers in contention where 30 left none. The
 // value is tuning. The scan of a date trigger lists the records written since its cursor less this budget: a write that began before the scan and
 // committed after it is stamped inside it.
@@ -262,7 +263,7 @@ type RunOptions struct {
 
 // Run is the one SERIALIZABLE retry rule of z0, for the Store and for a module that writes with its own SQL (z0.Serializable): it runs fn in a
 // transaction at SERIALIZABLE, again after 40001 or 40P01 with a short random pause while the budget lasts (then model.ErrContention, with
-// PostgreSQL's error inside), once after 23505 or 23P01 (the second one is returned as PostgreSQL's own error), and never again when the
+// PostgreSQL's error inside; when the budget ended inside the first try, model.ErrTimeout too), once after 23505 or 23P01 (the second one is returned as PostgreSQL's own error), and never again when the
 // answer to COMMIT was lost (model.ErrOutcomeUnknown). Every BEGIN sets z0.actor from the context's actor. fn can run many times: it must not
 // hash, sleep or call out. An attempt is judged by the latest error PostgreSQL gave that is not 25P02, as seen through Exec, Query and QueryRow, whatever fn did with it: a swallowed 40001 is run again.
 func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.Tx) error) error {
@@ -318,6 +319,9 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 				case <-ctx.Done():
 					return ctx.Err()
 				}
+			}
+			if serial == 1 { // the budget ended inside the first try: it was too slow, not too contended
+				return fmt.Errorf("%w: %w: %w", model.ErrTimeout, model.ErrContention, err)
 			}
 			return fmt.Errorf("%w: %w", model.ErrContention, err)
 		case "23505", "23P01":

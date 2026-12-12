@@ -15,7 +15,8 @@ import (
 
 var (
 	// ErrContention is what [Serializable] returns when PostgreSQL kept refusing to serialize the transaction for the whole time it may be
-	// run again (Experimental). PostgreSQL's own error is inside it.
+	// run again (Experimental). PostgreSQL's own error is inside it. When the time ran out inside the first run, the error is also a
+	// timeout (the API answers 503 timeout), and still an ErrContention.
 	ErrContention = model.ErrContention
 	// ErrOutcomeUnknown is what [Serializable] returns when the answer to COMMIT was lost, so the transaction may or may not have been
 	// written (Experimental). It is never run again: that could write twice.

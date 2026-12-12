@@ -179,7 +179,9 @@ func TestFetchSizeAndTimeLimits_Spec_CIMD39(t *testing.T) {
 			t.Errorf("%d bytes: a document that is too long is a terminal failure", n)
 		}
 	}
-	// the slow-loris: one byte at a time, far inside the size limit
+	// the slow-loris: one byte at a time, far inside the size limit. The fetcher gave up in time when the server never reached its last byte:
+	// that does not depend on how late the machine is, where a bound on the elapsed time does.
+	var finished atomic.Bool
 	slow, su := docServer(t, func(w http.ResponseWriter, r *http.Request) {
 		for range 100 {
 			if _, err := w.Write([]byte("x")); err != nil {
@@ -192,12 +194,12 @@ func TestFetchSizeAndTimeLimits_Spec_CIMD39(t *testing.T) {
 				return
 			}
 		}
+		finished.Store(true)
 	})
 	slow.timeout = 300 * time.Millisecond
-	start := time.Now()
 	_, _, err := slow.get(t.Context(), su)
-	if err == nil || !isTransient(err) || time.Since(start) > 3*time.Second {
-		t.Fatalf("a server that drips: %v after %v", err, time.Since(start))
+	if err == nil || !isTransient(err) || finished.Load() {
+		t.Fatalf("a server that drips: %v (the server sent all its bytes: %v)", err, finished.Load())
 	}
 	// the header of an answer is bounded too
 	big, bu := docServer(t, func(w http.ResponseWriter, _ *http.Request) {

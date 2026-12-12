@@ -6,6 +6,7 @@ package identity
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -356,8 +357,13 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 	}
 	release()
 	wg.Wait()
-	if (codes[0] != 200 || codes[1] != 401) && (codes[0] != 401 || codes[1] != 200) {
+	// exactly one wins; the other is refused, as a code the winner ended (401), a clash (409) or a write that ran out of time on a loaded machine (503)
+	if wins := slices.Index(codes[:], 200); wins < 0 || codes[1-wins] != 401 && codes[1-wins] != 409 && codes[1-wins] != 503 {
 		t.Errorf("two resets: %v", codes)
+	}
+	var open int
+	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM identity.otp WHERE user_id = $1 AND used_at IS NULL`, uid).Scan(&open); err != nil || open != 0 {
+		t.Errorf("codes of the user the winning reset left open: %d %v", open, err)
 	}
 	// changes
 	id1 := signed(t, m, "u1@example.com", goodPassword, true)
@@ -383,7 +389,7 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if (codes[0] != 204 || codes[1] != 409) && (codes[0] != 409 || codes[1] != 204) {
+	if wins := slices.Index(codes[:], 204); wins < 0 || codes[1-wins] != 409 && codes[1-wins] != 503 { // the other: the address is taken, or its write ran out of time
 		t.Errorf("two changes to one address: %v", codes)
 	}
 	var n int

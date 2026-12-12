@@ -222,7 +222,11 @@ func (w *pbWorld) probe(res string, row model.Operation, code string) *httptest.
 	case "outcome_unknown":
 		w.fail = model.ErrOutcomeUnknown
 	case "timeout":
-		w.failRead = model.ErrTimeout
+		if row.Method == "GET" {
+			w.failRead = model.ErrTimeout
+		} else { // a write whose first try outlasted the budget
+			w.fail = fmt.Errorf("%w: %w", model.ErrTimeout, model.ErrContention)
+		}
 	case "too_many_parameters":
 		w.failRead = &model.TooManyParameters{N: model.MaxParameters + 1}
 	case "database_refused":
@@ -310,7 +314,9 @@ func possible(res string, row model.Operation, code string) bool {
 		return row.Idempotent
 	case "contention", "outcome_unknown", "database_refused":
 		return row.Writes
-	case "timeout", "too_many_parameters":
+	case "timeout":
+		return row.Method == "GET" || row.Writes
+	case "too_many_parameters":
 		return row.Method == "GET"
 	case "hook_refused":
 		return row.Hooked
@@ -383,6 +389,10 @@ func TestTheServerAnswersTheCodesOfTheBatchAndOnlyThose(t *testing.T) {
 		},
 		"contention": func(w *pbWorld) (string, map[string]string) {
 			w.fail = model.ErrContention
+			return create("clients", `{"name":"c"}`), nil
+		},
+		"timeout": func(w *pbWorld) (string, map[string]string) {
+			w.fail = fmt.Errorf("%w: %w", model.ErrTimeout, model.ErrContention)
 			return create("clients", `{"name":"c"}`), nil
 		},
 		"outcome_unknown": func(w *pbWorld) (string, map[string]string) {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -105,8 +106,8 @@ func TestSerializableKeepsTheStoreRules(t *testing.T) {
 		}
 	}
 	runs = 0
-	if err := Serializable(ctx, pool, slow(&runs)); !errors.Is(err, ErrContention) || runs != 1 {
-		t.Errorf("the default budget: %d runs, err %v; want 1 run and ErrContention", runs, err)
+	if err := Serializable(ctx, pool, slow(&runs)); !errors.Is(err, ErrContention) || !errors.Is(err, model.ErrTimeout) || runs != 1 { // the first run outlasted the budget: a timeout too
+		t.Errorf("the default budget: %d runs, err %v; want 1 run, ErrContention and ErrTimeout", runs, err)
 	}
 	runs = 0
 	if err := Serializable(ctx, pool, slow(&runs), RetryFor(15*time.Second)); err != nil || runs != 2 {

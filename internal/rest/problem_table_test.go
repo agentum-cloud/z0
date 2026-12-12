@@ -151,7 +151,7 @@ func TestTheRetryOfAProblemIsTrue(t *testing.T) {
 		}
 	}
 
-	for code, err := range map[string]error{"contention": model.ErrContention, "outcome_unknown": model.ErrOutcomeUnknown} {
+	for code, err := range map[string]error{"contention": model.ErrContention, "outcome_unknown": model.ErrOutcomeUnknown, "timeout": fmt.Errorf("%w: %w", model.ErrTimeout, model.ErrContention)} {
 		w := newPbWorld(t)
 		h := map[string]string{"Idempotency-Key": "k-" + code}
 		w.fail = err

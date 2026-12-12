@@ -76,13 +76,15 @@ func (e *TooDeep) Error() string {
 }
 
 var (
-	// ErrContention is returned by Do when PostgreSQL kept refusing to serialize the transaction.
+	// ErrContention is returned by Do when PostgreSQL kept refusing to serialize the transaction. With ErrTimeout inside too, the time
+	// ran out in the first try.
 	ErrContention = errors.New("z0: too many concurrent writes; try again")
 	// ErrOutcomeUnknown is returned by Do when the connection was lost while COMMIT was in flight: the transaction may or may not have been written.
 	ErrOutcomeUnknown = errors.New("z0: the outcome of the write is unknown")
 	// ErrNotFound is returned by Update for a record that is not there.
 	ErrNotFound = errors.New("z0: no such record")
-	// ErrTimeout is returned by View for a read that the database cancelled at its statement timeout; the API answers 503 timeout.
+	// ErrTimeout is returned by View for a read that the database cancelled at its statement timeout, and by Do (with ErrContention) for
+	// a write whose first try outlasted the retry budget; the API answers 503 timeout.
 	ErrTimeout = errors.New("z0: the read took longer than the timeout")
 	// ErrReadOnly is returned by a write in a View.
 	ErrReadOnly = errors.New("z0: write in a read-only transaction")

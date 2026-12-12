@@ -43,7 +43,7 @@ const (
 	codeOutcomeUnknown     = "outcome_unknown"                  // a write whose COMMIT was lost: it may or may not have happened
 	codeTooManyParameters  = "too_many_parameters"              // a read whose statement would bind over 65,535 parameters (a scope and a filter together)
 	codeChainTooDeep       = "chain_too_deep"                   // a write that sets a self edge so that a chain would pass the K steps of a path (z0.policy.path_depth)
-	codeTimeout            = "timeout"                          // a read the database cancelled at its statement timeout (z0.store.list_timeout): narrower, or later
+	codeTimeout            = "timeout"                          // a read the database cancelled at its statement timeout (z0.store.list_timeout): narrower, or later; a write whose first try outlasted the retry budget: later
 	codeKeyReused          = "key_reused"                       // an Idempotency-Key used with a different request
 	codeUnauthorized       = "unauthorized"                     // a request with no token, or one the verifier refused: only with WithAuth
 	codeStepUp             = "insufficient_user_authentication" // a login too weak or too old for the request (RFC 9470): z0.WriteStepUp
@@ -90,7 +90,7 @@ var problemTable = []Problem{
 	{model.CodeApprovalRefused, 409, "no", "Make a new approval request for exactly this run (operation, record, version, body), have it voted, and cite that one."},
 	{codeContention, 409, "same", "Writes clashed: send the same request again, with the same Idempotency-Key."},
 	{codeOutcomeUnknown, 503, "same", "The write may have happened: read the record, or send the same request again with the same Idempotency-Key; if it answers the same again (during a rolling deploy an older version meets an answer a newer one kept), read the record."},
-	{codeTimeout, 503, "later", "The read took longer than the server allows: narrow it (a filter, a smaller limit), or send it again after the Retry-After."},
+	{codeTimeout, 503, "later", "The read or the write took longer than the server allows: narrow a read (a filter, a smaller limit), or send it again later (after the Retry-After, when the answer has one; a write with the same Idempotency-Key)."},
 	{codeTooManyParameters, 422, "no", "The read binds more values than one statement takes: narrow the lists of the filter, the detail names the count."},
 	{codeChainTooDeep, 422, "no", "Put the record higher in the tree, or ask the operator to raise z0.policy.path_depth: the detail names the field."},
 	{codeKeyReused, 422, "no", "Use a new Idempotency-Key for a different request."},
@@ -209,6 +209,8 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 		return http.StatusConflict, codeUniqueConflict, fmt.Sprintf("a record with this %s already exists", ce.What()), true
 	case errors.Is(err, model.ErrApprovalRefused):
 		return http.StatusConflict, model.CodeApprovalRefused, model.TextApprovalRefused, true
+	case errors.Is(err, model.ErrContention) && errors.Is(err, model.ErrTimeout): // the budget ended inside the first try: slow, not contended
+		return http.StatusServiceUnavailable, codeTimeout, "the write took longer than the server allows; send it again later", true
 	case errors.Is(err, model.ErrContention):
 		return http.StatusConflict, codeContention, model.TextBusy, true
 	case errors.Is(err, model.ErrOutcomeUnknown):
