@@ -124,7 +124,7 @@ func liveID(t *testing.T, pool *pgxpool.Pool, email string) string {
 // tablesNaming counts the active versions whose table names id.
 func tablesNaming(t *testing.T, pool *pgxpool.Pool, id string) string {
 	t.Helper()
-	return ownerText(t, pool, `SELECT count(*)::text FROM decision_versions WHERE status = 'active' AND deleted_at IS NULL AND "table"::text LIKE $1`, `%"`+id+`"%`)
+	return ownerText(t, pool, `SELECT count(*)::text FROM decision_versions v JOIN decisions d ON d.active_version_id = v.id WHERE v.deleted_at IS NULL AND v."table"::text LIKE $1`, `%"`+id+`"%`)
 }
 
 // written is what a declaration writes: the owner rows, the versions and the users, counted.

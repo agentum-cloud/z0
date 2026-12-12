@@ -235,19 +235,25 @@ func (f *value) Store(v any) {
 	}
 }
 
-// breakTable points the table of res at a version that is not there: its rows cannot be read.
+// breakTable removes the version in force of res from under its decision (the pointer's foreign key cannot dangle, a soft delete does the same
+// for a reader): its rows cannot be read.
 func breakTable(t *testing.T, pool *pgxpool.Pool, res string) {
 	t.Helper()
-	if _, err := pool.Exec(context.Background(), `UPDATE decisions SET active_version_id = gen_random_uuid()::text WHERE resource = $1`, res); err != nil {
-		t.Fatal(err)
-	}
+	forceVersions(t, pool, res, "now()")
 }
 
-// mendTable points the table of res back at its active version, so that the next version can be activated.
+// mendTable brings the version in force of res back, so that the next version can be activated.
 func mendTable(t *testing.T, pool *pgxpool.Pool, res string) {
 	t.Helper()
-	if _, err := pool.Exec(context.Background(), `UPDATE decisions d SET active_version_id = v.id::text FROM decision_versions v
-		WHERE d.resource = $1 AND v.decision_id = d.id AND v.status = 'active'`, res); err != nil {
+	forceVersions(t, pool, res, "NULL")
+}
+
+// forceVersions sets deleted_at of the version in force of res, past the triggers of the table.
+func forceVersions(t *testing.T, pool *pgxpool.Pool, res, at string) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `ALTER TABLE decision_versions DISABLE TRIGGER USER;
+		UPDATE decision_versions v SET deleted_at = `+at+` FROM decisions d WHERE d.resource = '`+res+`' AND v.id = d.active_version_id;
+		ALTER TABLE decision_versions ENABLE TRIGGER USER`); err != nil {
 		t.Fatal(err)
 	}
 }
