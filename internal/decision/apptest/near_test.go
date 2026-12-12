@@ -126,7 +126,7 @@ func newNearOf(t *testing.T, inputs, rows string) nearWorld {
 	open.Store(true)
 	for _, r := range []struct{ resource, inputs, rows string }{{"bin", "", binRows}, {"sale", inputs, rows}} {
 		d := a.decision(r.resource+"-access", r.resource)
-		a.want(200, "POST", a.draft(d, "seed", permTable(r.inputs, r.rows))+"/activate", "")
+		a.activate(200, a.draft(d, "seed", permTable(r.inputs, r.rows)))
 	}
 	open.Store(false)
 	return nearWorld{a, spy}
@@ -266,7 +266,7 @@ func (w nearWorld) tableOf(resource, rows string) {
 	w.t.Helper()
 	w.open.Store(true)
 	defer w.open.Store(false)
-	w.want(200, "POST", w.draft(w.decision(resource+"-access", resource), "seed", permTable("", rows))+"/activate", "")
+	w.activate(200, w.draft(w.decision(resource+"-access", resource), "seed", permTable("", rows)))
 }
 
 // Pinbox keeps a pin no answer holds (a Secret is cut by z0 from every answer, not by the table's mask).

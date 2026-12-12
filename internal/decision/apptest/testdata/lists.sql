@@ -25,29 +25,9 @@ CREATE INDEX "folders_updated_at_id_idx" ON "folders" ("updated_at", "id") WHERE
 
 CREATE INDEX "folders_parent_id_created_at_id_idx" ON "folders" ("parent_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE INDEX "folders_parent_id_idx" ON "folders" ("parent_id");
+
 CREATE INDEX "folders_name_idx" ON "folders" ("name") WHERE (deleted_at IS NULL);
-
-CREATE TABLE IF NOT EXISTS "z0_idempotency" (
-  "actor" text NOT NULL,
-  "key" text NOT NULL,
-  "fingerprint" bytea NOT NULL,
-  "value" bytea NOT NULL,
-  "created_at" timestamptz NOT NULL,
-  PRIMARY KEY ("actor", "key")
-);
-
-CREATE INDEX IF NOT EXISTS "z0_idempotency_created_at_idx" ON "z0_idempotency" ("created_at");
-
-CREATE TABLE IF NOT EXISTS "z0_owner" (
-  "id" uuid NOT NULL,
-  "owners" text NOT NULL,
-  "owners_key" text NOT NULL,
-  "at" timestamptz NOT NULL,
-  "request_id" text NULL,
-  PRIMARY KEY ("id")
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS "z0_owner_owners_key" ON "z0_owner" ("owners_key");
 
 CREATE TABLE "teams" (
   "id" uuid NOT NULL,
@@ -68,7 +48,7 @@ CREATE INDEX "teams_created_at_id_idx" ON "teams" ("created_at", "id") WHERE (de
 
 CREATE INDEX "teams_updated_at_id_idx" ON "teams" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE TABLE "papers" (
+CREATE TABLE "team_links" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
   "created_at" timestamptz NOT NULL,
@@ -79,21 +59,20 @@ CREATE TABLE "papers" (
   "updated_by" text NULL,
   "deleted_at" timestamptz NULL,
   "deleted_by" text NULL,
-  "title" text NOT NULL,
-  "folder_id" uuid NULL,
-  "team_id" uuid NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "papers_folder_id_fkey" FOREIGN KEY ("folder_id") REFERENCES "folders" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
-  CONSTRAINT "papers_team_id_fkey" FOREIGN KEY ("team_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  "child_id" uuid NOT NULL,
+  "parent_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
 );
 
-CREATE INDEX "papers_created_at_id_idx" ON "papers" ("created_at", "id") WHERE (deleted_at IS NULL);
+CREATE UNIQUE INDEX "team_links_child_id_parent_id_key" ON "team_links" ("child_id", "parent_id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "papers_updated_at_id_idx" ON "papers" ("updated_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "team_links_created_at_id_idx" ON "team_links" ("created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "papers_folder_id_created_at_id_idx" ON "papers" ("folder_id", "created_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "team_links_updated_at_id_idx" ON "team_links" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "papers_team_id_created_at_id_idx" ON "papers" ("team_id", "created_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "team_links_child_id_created_at_id_idx" ON "team_links" ("child_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "team_links_parent_id_created_at_id_idx" ON "team_links" ("parent_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "shares" (
   "id" uuid NOT NULL,
@@ -109,9 +88,7 @@ CREATE TABLE "shares" (
   "who" text NOT NULL,
   "folder_id" uuid NULL,
   "team_id" uuid NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "shares_folder_id_fkey" FOREIGN KEY ("folder_id") REFERENCES "folders" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
-  CONSTRAINT "shares_team_id_fkey" FOREIGN KEY ("team_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  PRIMARY KEY ("id")
 );
 
 CREATE INDEX "shares_created_at_id_idx" ON "shares" ("created_at", "id") WHERE (deleted_at IS NULL);
@@ -122,7 +99,7 @@ CREATE INDEX "shares_folder_id_created_at_id_idx" ON "shares" ("folder_id", "cre
 
 CREATE INDEX "shares_team_id_created_at_id_idx" ON "shares" ("team_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE TABLE "team_links" (
+CREATE TABLE "papers" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
   "created_at" timestamptz NOT NULL,
@@ -133,22 +110,19 @@ CREATE TABLE "team_links" (
   "updated_by" text NULL,
   "deleted_at" timestamptz NULL,
   "deleted_by" text NULL,
-  "child_id" uuid NOT NULL,
-  "parent_id" uuid NOT NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "team_links_child_id_fkey" FOREIGN KEY ("child_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
-  CONSTRAINT "team_links_parent_id_fkey" FOREIGN KEY ("parent_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  "title" text NOT NULL,
+  "folder_id" uuid NULL,
+  "team_id" uuid NULL,
+  PRIMARY KEY ("id")
 );
 
-CREATE INDEX "team_links_created_at_id_idx" ON "team_links" ("created_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "papers_created_at_id_idx" ON "papers" ("created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "team_links_updated_at_id_idx" ON "team_links" ("updated_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "papers_updated_at_id_idx" ON "papers" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "team_links_child_id_created_at_id_idx" ON "team_links" ("child_id", "created_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "papers_folder_id_created_at_id_idx" ON "papers" ("folder_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "team_links_parent_id_created_at_id_idx" ON "team_links" ("parent_id", "created_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE UNIQUE INDEX "team_links_child_id_parent_id_key" ON "team_links" ("child_id", "parent_id") WHERE (deleted_at IS NULL);
+CREATE INDEX "papers_team_id_created_at_id_idx" ON "papers" ("team_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "decisions" (
   "id" uuid NOT NULL,
@@ -165,7 +139,7 @@ CREATE TABLE "decisions" (
   "title" text NULL,
   "description" text NULL,
   "resource" text NULL,
-  "active_version_id" text NULL,
+  "active_version_id" uuid NULL,
   PRIMARY KEY ("id")
 );
 
@@ -177,6 +151,7 @@ CREATE INDEX "decisions_created_at_id_idx" ON "decisions" ("created_at", "id") W
 
 CREATE INDEX "decisions_updated_at_id_idx" ON "decisions" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE INDEX "decisions_active_version_id_created_at_id_idx" ON "decisions" ("active_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "decision_versions" (
   "id" uuid NOT NULL,
@@ -193,46 +168,15 @@ CREATE TABLE "decision_versions" (
   "table" jsonb NOT NULL,
   "reason" text NULL,
   "warnings" jsonb NULL,
-  "status" text NOT NULL,
   "decision_id" uuid NOT NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "decision_versions_decision_id_fkey" FOREIGN KEY ("decision_id") REFERENCES "decisions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  PRIMARY KEY ("id")
 );
 
 CREATE INDEX "decision_versions_created_at_id_idx" ON "decision_versions" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "decision_versions_updated_at_id_idx" ON "decision_versions" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "decision_versions_status_created_at_id_idx" ON "decision_versions" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
-
 CREATE INDEX "decision_versions_decision_id_created_at_id_idx" ON "decision_versions" ("decision_id", "created_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE TABLE "decision_approvals" (
-  "id" uuid NOT NULL,
-  "version" bigint NOT NULL,
-  "created_at" timestamptz NOT NULL,
-  "updated_at" timestamptz NOT NULL,
-  "created_by" text NULL,
-  "created_kind" text NULL,
-  "created_via" text NULL,
-  "updated_by" text NULL,
-  "deleted_at" timestamptz NULL,
-  "deleted_by" text NULL,
-  "record_version" bigint NOT NULL,
-  "reason" text NULL,
-  "decision_version_id" uuid NOT NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "decision_approvals_decision_version_id_fkey" FOREIGN KEY ("decision_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
-);
-
-CREATE UNIQUE INDEX "decision_approvals_decision_version_id_record_version__a9e8b1b8" ON "decision_approvals" ("decision_version_id", "record_version", "created_by") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "decision_approvals_created_at_id_idx" ON "decision_approvals" ("created_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "decision_approvals_updated_at_id_idx" ON "decision_approvals" ("updated_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "decision_approvals_decision_version_id_created_at_id_idx" ON "decision_approvals" ("decision_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
-
 
 CREATE TABLE "flows" (
   "id" uuid NOT NULL,
@@ -248,9 +192,11 @@ CREATE TABLE "flows" (
   "name" text NOT NULL,
   "title" text NULL,
   "description" text NULL,
-  "active_version_id" text NULL,
+  "activated_at" timestamptz NULL,
+  "trigger_type" text NULL,
   "one_run_per_record" boolean NULL,
   "scanned_until" timestamptz NULL,
+  "active_version_id" uuid NULL,
   PRIMARY KEY ("id")
 );
 
@@ -259,6 +205,10 @@ CREATE UNIQUE INDEX "flows_name_key" ON "flows" ("name") WHERE (deleted_at IS NU
 CREATE INDEX "flows_created_at_id_idx" ON "flows" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flows_updated_at_id_idx" ON "flows" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flows_trigger_type_created_at_id_idx" ON "flows" ("trigger_type", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flows_active_version_id_created_at_id_idx" ON "flows" ("active_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "flow_versions" (
   "id" uuid NOT NULL,
@@ -273,11 +223,8 @@ CREATE TABLE "flow_versions" (
   "deleted_by" text NULL,
   "definition" jsonb NOT NULL,
   "trigger_type" text NULL,
-  "status" text NOT NULL,
-  "activated_at" timestamptz NULL,
   "flow_id" uuid NOT NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "flow_versions_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  PRIMARY KEY ("id")
 );
 
 CREATE INDEX "flow_versions_created_at_id_idx" ON "flow_versions" ("created_at", "id") WHERE (deleted_at IS NULL);
@@ -285,8 +232,6 @@ CREATE INDEX "flow_versions_created_at_id_idx" ON "flow_versions" ("created_at",
 CREATE INDEX "flow_versions_updated_at_id_idx" ON "flow_versions" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_versions_trigger_type_created_at_id_idx" ON "flow_versions" ("trigger_type", "created_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "flow_versions_status_created_at_id_idx" ON "flow_versions" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_versions_flow_id_created_at_id_idx" ON "flow_versions" ("flow_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
@@ -318,9 +263,7 @@ CREATE TABLE "flow_runs" (
   "due_at" timestamptz NULL,
   "flow_id" uuid NULL,
   "flow_version_id" uuid NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "flow_runs_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION,
-  CONSTRAINT "flow_runs_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  PRIMARY KEY ("id")
 );
 
 CREATE UNIQUE INDEX "flow_runs_trigger_key_key" ON "flow_runs" ("trigger_key") WHERE (deleted_at IS NULL);
@@ -358,8 +301,7 @@ CREATE TABLE "flow_steps" (
   "outcome" jsonb NULL,
   "if_match" text NULL,
   "flow_run_id" uuid NOT NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  PRIMARY KEY ("id")
 );
 
 CREATE UNIQUE INDEX "flow_steps_flow_run_id_node_try_key" ON "flow_steps" ("flow_run_id", "node", "try") WHERE (deleted_at IS NULL);
@@ -394,8 +336,7 @@ CREATE TABLE "flow_waits" (
   "woken_by" text NULL,
   "ended_code" text NULL,
   "flow_run_id" uuid NOT NULL,
-  PRIMARY KEY ("id"),
-  CONSTRAINT "flow_waits_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION
+  PRIMARY KEY ("id")
 );
 
 CREATE INDEX "flow_waits_waiting_idx" ON "flow_waits" ("resource", "target_id") WHERE (status = 'waiting'::text);
@@ -409,6 +350,17 @@ CREATE INDEX "flow_waits_target_id_created_at_id_idx" ON "flow_waits" ("target_i
 CREATE INDEX "flow_waits_status_created_at_id_idx" ON "flow_waits" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_waits_flow_run_id_created_at_id_idx" ON "flow_waits" ("flow_run_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "z0_idempotency" (
+  "actor" text NOT NULL,
+  "key" text NOT NULL,
+  "fingerprint" bytea NOT NULL,
+  "value" bytea NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  PRIMARY KEY ("actor", "key")
+);
+
+CREATE INDEX "z0_idempotency_created_at_idx" ON "z0_idempotency" ("created_at");
 
 CREATE TABLE "z0_outbox" (
   "id" uuid NOT NULL,
@@ -435,3 +387,48 @@ CREATE TABLE "z0_outbox" (
 );
 
 CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
+
+CREATE TABLE "z0_owner" (
+  "id" uuid NOT NULL,
+  "owners" text NOT NULL,
+  "owners_key" text NOT NULL,
+  "at" timestamptz NOT NULL,
+  "request_id" text NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "z0_owner_owners_key" ON "z0_owner" ("owners_key");
+
+ALTER TABLE "team_links" ADD
+CONSTRAINT "team_links_child_id_fkey" FOREIGN KEY ("child_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "team_links_parent_id_fkey" FOREIGN KEY ("parent_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "shares" ADD
+CONSTRAINT "shares_folder_id_fkey" FOREIGN KEY ("folder_id") REFERENCES "folders" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "shares_team_id_fkey" FOREIGN KEY ("team_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "papers" ADD
+CONSTRAINT "papers_folder_id_fkey" FOREIGN KEY ("folder_id") REFERENCES "folders" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "papers_team_id_fkey" FOREIGN KEY ("team_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "decisions" ADD
+CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "decision_versions" ADD
+CONSTRAINT "decision_versions_decision_id_fkey" FOREIGN KEY ("decision_id") REFERENCES "decisions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flows" ADD
+CONSTRAINT "flows_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_versions" ADD
+CONSTRAINT "flow_versions_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_runs" ADD
+CONSTRAINT "flow_runs_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "flow_runs_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_steps" ADD
+CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_waits" ADD
+CONSTRAINT "flow_waits_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;

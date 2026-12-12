@@ -53,7 +53,7 @@ type fwApp struct {
 func (a *fwApp) call(tok, method, path, body string) (int, map[string]any) {
 	a.t.Helper()
 	var hdr []string
-	if method == "PATCH" || (method == "POST" && strings.Count(path, "/") == 3) {
+	if method == "PATCH" || method == "DELETE" || (method == "POST" && strings.Count(path, "/") == 3) {
 		parts := strings.Split(path, "/")
 		var v int64
 		if err := a.db.QueryRow(context.Background(), `SELECT version FROM `+parts[1]+` WHERE id = $1`, parts[2]).Scan(&v); err != nil {
@@ -88,17 +88,29 @@ func (a *fwApp) draft(flowID string) string {
 	return "/flow_versions/" + m["id"].(string)
 }
 
-// head puts the draft in force in the store, as the activation would have: the version is active and its flow names it. The moves under test
-// are the ones sent over HTTP.
+// head puts the draft in force in the store, as the activation would have: the flow names it. The actions under test are the ones sent over HTTP.
 func (a *fwApp) head(flowID, path string) {
 	a.t.Helper()
-	id := strings.TrimPrefix(path, "/flow_versions/")
-	if _, err := a.db.Exec(context.Background(), `UPDATE flow_versions SET status = 'active' WHERE id = $1`, id); err != nil {
+	if _, err := a.db.Exec(context.Background(), `UPDATE flows SET active_version_id = $2 WHERE id = $1`, flowID, strings.TrimPrefix(path, "/flow_versions/")); err != nil {
 		a.t.Fatal(err)
 	}
-	if _, err := a.db.Exec(context.Background(), `UPDATE flows SET active_version_id = $2 WHERE id = $1`, flowID, id); err != nil {
+}
+
+// activate is tok's activate of the flow, naming the version at path; it answers the status.
+func (a *fwApp) activate(tok, flowID, path string) int {
+	a.t.Helper()
+	code, _ := a.call(tok, "POST", "/flows/"+flowID+"/activate", `{"active_version_id":"`+strings.TrimPrefix(path, "/flow_versions/")+`"}`)
+	return code
+}
+
+// inForce says whether the flow names the version at path.
+func (a *fwApp) inForce(flowID, path string) bool {
+	a.t.Helper()
+	var in bool
+	if err := a.db.QueryRow(context.Background(), `SELECT COALESCE(active_version_id::text = $2, false) FROM flows WHERE id = $1`, flowID, strings.TrimPrefix(path, "/flow_versions/")).Scan(&in); err != nil {
 		a.t.Fatal(err)
 	}
+	return in
 }
 
 func (a *fwApp) status(path string) string {

@@ -129,7 +129,7 @@ func (a ruledApp) put(decision, reason, table string) string {
 	was := a.open.Swap(true)
 	defer a.open.Store(was)
 	v := a.draft(decision, reason, table)
-	a.want(200, "POST", v+"/activate", "")
+	a.activate(200, v)
 	return strings.TrimPrefix(v, "/decision_versions/")
 }
 
@@ -146,7 +146,7 @@ func (a ruledApp) engineTables(versions string) (decisions, tables string) {
 		decisions = a.decision("decision-access", "decision")
 		tables = a.decision("tables-access", "decision_version")
 	})
-	a.put(decisions, "seed", permTable("", row("all", "allow", actionIn(crud))+","+
+	a.put(decisions, "seed", permTable("", row("all", "allow", actionIn(decisionActions))+","+
 		row("evaluators", "allow", `{"all":[`+actionIn(`"evaluate"`)+`,{"field":"$request.kind","eq":"person"}]}`)))
 	a.put(tables, "seed", versions)
 	return decisions, tables
@@ -156,9 +156,8 @@ func (a ruledApp) engineTables(versions string) (decisions, tables string) {
 // get is 404; a deny is 200.
 func TestEvaluateActiveIsRequest(t *testing.T) {
 	a := newJudged(t)
-	versions := permTable("", row("editors", "allow", actionIn(`"get","list","create","discard","activate"`))+","+
-		row("not-twice", "deny", `{"all":[`+actionIn(`"activate"`)+`,{"field":"status","eq":"active"},{"field":"reason","eq":"judged-as-left"}]}`)+","+
-		row("never-the-cursed", "deny", `{"all":[`+actionIn(`"activate"`)+`,{"field":"reason","eq":"cursed"}]}`))
+	versions := permTable("", row("editors", "allow", actionIn(versionActions))+","+
+		row("never-the-cursed", "deny", `{"all":[`+actionIn(`"delete"`)+`,{"field":"reason","eq":"cursed"}]}`))
 	_, tables := a.engineTables(versions)
 	var refunds string
 	a.opened(func() { refunds = a.decision("refunds-access", "refund") })
@@ -224,11 +223,10 @@ func TestEvaluateActiveIsRequest(t *testing.T) {
 		}
 	}
 
-	// a move is judged on the record it leaves, as the request is
+	// a delete is judged on the record it removes, as the request is
 	for _, c := range []struct{ reason, effect, row string }{
 		{"fine", "allow", "editors"},
 		{"cursed", "deny", "never-the-cursed"},
-		{"judged-as-left", "deny", "not-twice"},
 	} {
 		var d string
 		var v string
@@ -236,11 +234,11 @@ func TestEvaluateActiveIsRequest(t *testing.T) {
 			d = a.decision("d-"+c.reason, "")
 			v = a.draft(d, c.reason, `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"rows":[]}`)
 		})
-		status, got := a.evaluated("ann", tables, `{"record_id":"`+strings.TrimPrefix(v, "/decision_versions/")+`","action":"activate"}`)
+		status, got := a.evaluated("ann", tables, `{"record_id":"`+strings.TrimPrefix(v, "/decision_versions/")+`","action":"delete"}`)
 		if status != 200 || got["effect"] != c.effect || got["row"] != c.row {
-			t.Errorf("activate %s: %d %v, want %s %s", c.reason, status, got, c.effect, c.row)
+			t.Errorf("delete %s: %d %v, want %s %s", c.reason, status, got, c.effect, c.row)
 		}
-		a.same(t, "POST", v+"/activate", c.effect, c.row)
+		a.same(t, "DELETE", v, c.effect, c.row)
 	}
 }
 

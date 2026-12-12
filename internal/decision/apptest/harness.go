@@ -448,9 +448,9 @@ func serve(t *testing.T, schemas []z0.Interface, opts ...z0.Option) *World {
 // worldOwner owns the tables of a world: the token "ann" holds the scopes of the decision resources besides those of items.
 const worldOwner = "ann"
 
-// ownerScopes are the scopes the owner of a world's tables holds to put one in force: read the decision, create a version, activate it (which
-// retires the one in force and moves the pointer of the decision: a step is a write, asked for its own scope).
-var ownerScopes = []string{"decisions:read", "decisions:update", "decision_versions:read", "decision_versions:create", "decision_versions:activate", "decision_versions:retire"}
+// ownerScopes are the scopes the owner of a world's tables holds to put one in force: read the decision, create a version, activate it (the
+// action of the decision, which moves its pointer).
+var ownerScopes = []string{"decisions:read", "decisions:update", "decisions:activate", "decision_versions:read", "decision_versions:create"}
 
 // seedAllow is the option that has every request of the resources res allowed when a world starts, and a decision for each, which Put finds.
 func seedAllow(res ...string) z0.Option {
@@ -650,7 +650,8 @@ func (w *World) Put(res, doc string) {
 		w.decisions[res] = id
 	}
 	v, _ := call("POST", "/decision_versions", `{"decision_id":"`+id+`","table":`+doc+`}`, "")["id"].(string)
-	call("POST", "/decision_versions/"+v+"/activate", "", `"1"`)
+	_, _, h := w.Do("ann", "GET", "/decisions/"+id, "")
+	call("POST", "/decisions/"+id+"/activate", `{"active_version_id":"`+v+`"}`, h.Get("ETag"))
 }
 
 // Checked is the table raw of res as the save check reads it; a fault fails the test.

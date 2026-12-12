@@ -34,13 +34,5 @@ func decisions(app []z0.Interface, opts ...tablesOption) ([]z0.Interface, []z0.O
 	for _, d := range seeds {
 		out = append(out, z0.WithSeed(bytes.ReplaceAll(d, []byte(`["@owners"]`), owners)))
 	}
-	return append(app, DecisionApproval{}), out, nil
-}
-
-// withApprovals is the option of a seeded app: [ApprovalsSeed] beside the app's own seed file (nil: none).
-func withApprovals(file []byte) tablesOption {
-	if file = bytes.TrimSpace(file); len(file) > 2 {
-		return withSeed(bytes.Join([][]byte{ApprovalsSeed[:len(ApprovalsSeed)-1], file[1:]}, []byte(",")))
-	}
-	return withSeed(ApprovalsSeed)
+	return app, out, nil
 }

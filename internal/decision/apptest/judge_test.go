@@ -75,11 +75,12 @@ func row(key, effect, when string) string {
 
 func actionIn(actions string) string { return `{"field":"$request.action","in":[` + actions + `]}` }
 
-// The actions of every resource, and those of a version, which has moves besides.
+// The actions of every resource, those of a decision, which activates a version, and those of a version, which is Immutable: no update,
+// patch or restore, and its decision puts it in force.
 const (
 	crud            = `"get","list","create","update","patch","delete","restore"`
-	versionActions  = crud + `,"discard","activate"`
-	approvalActions = `"get","list","create","delete"` // an approval is Immutable: no update, patch or restore
+	decisionActions = crud + `,"activate"`
+	versionActions  = `"get","list","create","delete"`
 )
 
 // draft creates a version of the table and returns its path.
@@ -98,115 +99,100 @@ func (a ruledApp) inForce(decision string) string {
 	return "/decision_versions/" + id
 }
 
-func (a ruledApp) status(version string) string {
+// activate is decisionsAPI's, with the reads of the version and its decision past the tables: only the activation is judged.
+func (a ruledApp) activate(status int, version string, texts ...string) map[string]any {
 	a.t.Helper()
+	if a.open == nil { // a seeded app has no switch: the real judge reads them too
+		return a.decisionsAPI.activate(status, version, texts...)
+	}
 	was := a.open.Swap(true)
-	defer a.open.Store(was)
-	s, _ := a.want(200, "GET", version, "")["status"].(string)
-	return s
+	x := a.activation(version)
+	a.open.Store(was)
+	return a.do(x, status, texts...)
 }
 
-// govern puts in force a table for each of the three resources of the engine: those of decisions and approvals let everything, that of
+// govern puts in force a table for each of the two resources of the engine: that of decisions lets everything (an activation too), that of
 // versions is versions. It returns the decision of versions.
 func (a ruledApp) govern(versions string) string {
 	a.t.Helper()
+	return a.governBy(permTable("", row("all", "allow", actionIn(decisionActions))), versions)
+}
+
+// governBy is govern with the table of decisions given.
+func (a ruledApp) governBy(decisions, versions string) string {
+	a.t.Helper()
 	a.open.Store(true)
 	defer a.open.Store(false)
-	for _, r := range []struct{ name, actions string }{{"decision", crud}, {"decision_approval", approvalActions}} {
-		all := permTable("", row("all", "allow", actionIn(r.actions)))
-		a.want(200, "POST", a.draft(a.decision(r.name+"-access", r.name), "seed", all)+"/activate", "")
-	}
+	a.activate(200, a.draft(a.decision("decision-access", "decision"), "seed", decisions))
 	d := a.decision("tables-access", "decision_version")
-	a.want(200, "POST", a.draft(d, "seed", versions)+"/activate", "")
+	a.activate(200, a.draft(d, "seed", versions))
 	return d
 }
 
-// blessedOnly lets everything but an activation, which it lets for a version whose reason is "blessed".
-var blessedOnly = permTable("", row("editors", "allow", actionIn(`"get","list","create","update","patch","delete","discard"`))+","+
-	row("blessed", "allow", `{"all":[`+actionIn(`"activate"`)+`,{"field":"reason","eq":"blessed"}]}`)+","+
-	row("never-the-cursed", "deny", `{"all":[`+actionIn(`"activate"`)+`,{"field":"reason","eq":"cursed"}]}`))
+// blessedDecisions lets everything but an activation, which it lets for a decision named "blessed".
+var blessedDecisions = permTable("", row("editors", "allow", actionIn(`"get","list","create","update","patch","delete"`))+","+
+	row("blessed", "allow", `{"all":[`+actionIn(`"activate"`)+`,{"field":"name","eq":"blessed"}]}`)+","+
+	row("never-the-cursed", "deny", `{"all":[`+actionIn(`"activate"`)+`,{"field":"name","eq":"cursed"}]}`))
 
-// activate_judged_by_active: an activation is judged by the table in force before it, never by the candidate.
+// activate_judged_by_active: an activation is the action of the decision, judged by the table of decisions in force before it, never by the
+// candidate.
 func TestActivateJudgedByActive(t *testing.T) {
 	a := newJudged(t)
-	tables := a.govern(blessedOnly)
+	tables := a.governBy(blessedDecisions, permTable("", row("all", "allow", actionIn(versionActions))))
 	seed := a.inForce(tables)
 
 	// a draft of the table of versions that allows everything cannot activate itself
 	allowAll := a.draft(tables, "mine", permTable("", row("all", "allow", actionIn(versionActions))))
-	a.want(403, "POST", allowAll+"/activate", "", `"decision":"tables-access"`, `"row":"default"`, `"code":"forbidden"`)
-	a.want(403, "PATCH", allowAll, `{"status":"active"}`, `"decision":"tables-access"`) // the raw patch is the same move
-	cursed := a.draft(tables, "cursed", permTable("", row("all", "allow", actionIn(versionActions))))
-	a.want(403, "POST", cursed+"/activate", "", `"row":"never-the-cursed"`)
-	if got := a.inForce(tables); got != seed || a.status(allowAll) != "draft" {
+	a.activate(403, allowAll, `"decision":"decision-access"`, `"row":"default"`, `"code":"forbidden"`)
+	if got := a.inForce(tables); got != seed {
 		t.Fatalf("a refused activation changed what is in force: %s", got)
 	}
+	cursed := a.draft(a.decision("cursed", ""), "any", levelTable)
+	a.activate(403, cursed, `"row":"never-the-cursed"`)
 
 	// the table of another resource is judged by it too, and then rules that resource
-	refunds := a.decision("refunds-access", "refund")
+	refunds := a.decision("blessed", "refund")
 	a.want(403, "GET", "/refunds", "") // a decision with no version in force is no table
 	first := a.draft(refunds, "plain", permTable("", row("small", "allow", `{"all":[`+actionIn(`"create","get","list"`)+`,{"field":"amount","lte":100}]}`)))
-	a.want(403, "POST", first+"/activate", "")
-	a.want(200, "PATCH", first, `{"reason":"blessed"}`)
-	a.want(200, "POST", first+"/activate", "", `"status":"active"`)
+	a.activate(200, first)
 	if a.inForce(refunds) != first {
 		t.Fatal("the decision does not name the version activated")
 	}
 	a.want(201, "POST", "/refunds", `{"amount":5}`)
 	a.want(403, "POST", "/refunds", `{"amount":500}`)
 
-	// the next one replaces it: the old one is retired, and may be activated again
-	second := a.draft(refunds, "blessed", permTable("", row("none", "allow", actionIn(`"list"`))))
-	a.want(200, "POST", second+"/activate", "")
-	if a.inForce(refunds) != second || a.status(first) != "retired" {
-		t.Fatalf("in force %s, the old one %s", a.inForce(refunds), a.status(first))
+	// the next one replaces it, and the old one may be activated again
+	second := a.draft(refunds, "again", permTable("", row("none", "allow", actionIn(`"list"`))))
+	a.activate(200, second)
+	if a.inForce(refunds) != second {
+		t.Fatalf("in force %s, want %s", a.inForce(refunds), second)
 	}
-	a.want(403, "POST", "/refunds", `{"amount":5}`, `"decision":"refunds-access"`, `"row":"default"`)
-	a.want(200, "POST", first+"/activate", "")
+	a.want(403, "POST", "/refunds", `{"amount":5}`, `"decision":"blessed"`, `"row":"default"`)
+	a.activate(200, first)
 	a.want(201, "POST", "/refunds", `{"amount":5}`)
-	if a.status(second) != "retired" {
-		t.Fatal("not retired")
-	}
-
-	// the steps of an activation are not a client's: neither the pointer nor the retirement
-	a.want(422, "PATCH", "/decisions/"+refunds, `{"active_version_id":"`+strings.TrimPrefix(second, "/decision_versions/")+`"}`, "active_version_id")
-	a.want(422, "POST", first+"/retire", "", "never by itself")
-
-	// a new table of versions is judged by the current one, and rules the next activation only after it is in force
-	next := a.draft(tables, "blessed", permTable("", row("editors", "allow", actionIn(`"get","list","create","patch"`))))
-	a.want(200, "POST", next+"/activate", "")
-	if a.inForce(tables) != next || a.status(seed) != "retired" {
-		t.Fatal("the table of versions was not replaced")
-	}
-	a.want(403, "POST", a.draft(refunds, "blessed", permTable("", anyRow))+"/activate", "")
 }
 
 // A refusal of a write of a stored record names the row that refused, and one that cannot be judged says so.
 func TestRefusedRowOfAStoredRecord(t *testing.T) {
 	a := newJudged(t)
 	tables := a.govern(permTable("", row("all", "allow", actionIn(versionActions))+","+
-		row("frozen", "deny", `{"all":[`+actionIn(`"activate","create","patch","restore"`)+`,{"field":"reason","eq":"frozen"}]}`)))
+		row("frozen", "deny", `{"all":[`+actionIn(`"create","delete"`)+`,{"field":"reason","eq":"frozen"}]}`)))
 	d := a.decision("level", "")
 	a.open.Store(true)
 	frozen := a.draft(d, "frozen", levelTable)
 	a.open.Store(false)
 	logged := captureLog(t)
-	a.want(403, "PATCH", frozen, `{"reason":"thawed"}`, `"row":"frozen"`, `"code":"forbidden"`)
+	a.want(403, "DELETE", frozen, "", `"row":"frozen"`, `"code":"forbidden"`)
 	if v := strings.TrimPrefix(a.inForce(tables), "/decision_versions/"); !strings.Contains(logged.String(), `version_id=`+v) && !strings.Contains(logged.String(), `"version_id":"`+v+`"`) {
 		t.Errorf("the log names no version %s: %s", v, logged)
 	}
-	// refused by core against the scope, and the row is named all the same: a create, a new record, a restore
+	// refused by core against the scope, and the row is named all the same: a create, a new record
 	a.want(403, "POST", "/decision_versions", `{"decision_id":"`+d+`","reason":"frozen","table":`+levelTable+`}`, `"row":"frozen"`, `"decision":"tables-access"`)
-	a.want(403, "PATCH", a.draft(d, "warm", levelTable), `{"reason":"frozen"}`, `"row":"frozen"`)
-	a.want(204, "DELETE", frozen, "")
-	if code, body, _ := send(t, "ann", "POST", a.url+frozen+"/restore", "", "If-Match", `"2"`); code != 403 || !strings.Contains(body, `"row":"frozen"`) {
-		t.Fatalf("a refused restore: %d %s", code, body)
-	}
 	a.want(403, "POST", "/decision_versions", versionOf(d, levelTable), `"row":"frozen"`, `"code":"undetermined"`)
 	a.open.Store(true)
 	none := "/decision_versions/" + a.want(201, "POST", "/decision_versions", versionOf(d, levelTable))["id"].(string)
 	a.open.Store(false)
-	a.want(403, "PATCH", none, `{"reason":"x"}`, `"row":"frozen"`, `"code":"undetermined"`) // the reason is NULL: the deny row cannot be judged
+	a.want(403, "DELETE", none, "", `"row":"frozen"`, `"code":"undetermined"`) // the reason is NULL: the deny row cannot be judged
 }
 
 // A patch whose stored record and new record both fall outside the scope is refused with the row of the NEW record, which the caller sent
@@ -214,14 +200,13 @@ func TestRefusedRowOfAStoredRecord(t *testing.T) {
 func TestRefusedRowOfAPatchWithBothRecordsOutside(t *testing.T) {
 	a := newJudged(t)
 	deny := func(key string) string {
-		return row(key, "deny", `{"all":[`+actionIn(`"activate","create","patch","restore"`)+`,{"field":"reason","eq":"`+key+`"}]}`)
+		return row(key, "deny", `{"all":[`+actionIn(`"patch"`)+`,{"field":"title","eq":"`+key+`"}]}`)
 	}
-	a.govern(permTable("", row("all", "allow", actionIn(versionActions))+","+deny("frozen")+","+deny("locked")))
-	d := a.decision("level", "")
+	a.governBy(permTable("", row("all", "allow", actionIn(decisionActions))+","+deny("frozen")+","+deny("locked")), permTable("", row("all", "allow", actionIn(versionActions))))
 	a.open.Store(true)
-	frozen := a.draft(d, "frozen", levelTable)
+	d := a.want(201, "POST", "/decisions", `{"name":"level","title":"frozen"}`)["id"].(string)
 	a.open.Store(false)
-	a.want(403, "PATCH", frozen, `{"reason":"locked"}`, `"row":"locked"`)
+	a.want(403, "PATCH", "/decisions/"+d, `{"title":"locked"}`, `"row":"locked"`)
 }
 
 // A record that is not stored is core's to judge by the rows, a stored one is judged as stored: what the caller says of it (Old, Writers) is not tested, neither to widen nor to narrow.
@@ -231,7 +216,7 @@ func TestAllowedOfARecordNotStored(t *testing.T) {
 	table := permTable("", row("see", "allow", `{"all":[`+actionIn(`"get","list"`)+`,{"field":"amount","lt":1000}]}`)+","+
 		row("small", "allow", `{"all":[`+actionIn(`"create","update","patch","delete"`)+`,{"field":"amount","lt":100}]}`))
 	a.open.Store(true)
-	a.want(200, "POST", a.draft(a.decision("refund-access", "refund"), "seed", table)+"/activate", "")
+	a.activate(200, a.draft(a.decision("refund-access", "refund"), "seed", table))
 	made := func(amount string) string {
 		return a.want(201, "POST", "/refunds", `{"amount":`+amount+`}`)["id"].(string)
 	}
@@ -306,7 +291,6 @@ func TestNoTableClosed(t *testing.T) {
 	a.want(403, "GET", "/open_to_alls", "")
 	a.want(403, "POST", "/open_to_alls", `{}`)
 	a.want(403, "GET", "/decision_versions", "")
-	a.want(403, "GET", "/decision_approvals", "")
 }
 
 // a decision whose version is in force is not deleted (409): its version names it and is never deleted while in force, so a delete
@@ -315,9 +299,9 @@ func TestActiveDecisionNotDeleted(t *testing.T) {
 	a := newJudged(t)
 	a.govern(permTable("", row("all", "allow", actionIn(versionActions))))
 	refunds := a.decision("refunds-access", "refund")
-	a.want(200, "POST", a.draft(refunds, "one", permTable("", row("all", "allow", actionIn(crud))))+"/activate", "")
+	a.activate(200, a.draft(refunds, "one", permTable("", row("all", "allow", actionIn(crud)))))
 	a.want(409, "DELETE", "/decisions/"+refunds, "", `"code":"referenced"`)
-	a.want(422, "DELETE", a.inForce(refunds), "")
+	a.want(409, "DELETE", a.inForce(refunds), "", `"code":"referenced"`)
 	a.want(200, "GET", "/refunds", "")
 }
 
@@ -348,7 +332,7 @@ func TestStaleReferenceCloses(t *testing.T) {
 	refunds := a.decision("refunds-access", "refund")
 	table := permTable("", row("all", "allow", actionIn(crud))+","+row("large", "deny", `{"field":"amount","gt":100}`))
 	inForce, waiting := a.draft(refunds, "one", table), a.draft(refunds, "two", table)
-	a.want(200, "POST", inForce+"/activate", "")
+	a.activate(200, inForce)
 	a.want(201, "POST", "/refunds", `{"amount":5}`)
 
 	a.deploy("refund", "amount")
@@ -359,8 +343,8 @@ func TestStaleReferenceCloses(t *testing.T) {
 	if n := strings.Count(logs.String(), "closed, no rule: refund"); n != 1 {
 		t.Fatalf("%d lines, want one: %s", n, logs)
 	}
-	a.want(422, "POST", waiting+"/activate", "", "amount")
-	if a.inForce(refunds) != inForce || a.status(waiting) != "draft" {
+	a.activate(422, waiting, "amount")
+	if a.inForce(refunds) != inForce {
 		t.Fatal("a stale version was activated")
 	}
 }
@@ -371,10 +355,13 @@ func TestStaleReferenceClosesAtStart(t *testing.T) {
 	const id, v = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
 	table := permTable("", row("all", "allow", actionIn(versionActions))+","+row("old", "deny", `{"field":"dropped","ne":null}`))
 	ctx := context.Background()
-	if _, err := db.Exec(ctx, `INSERT INTO decisions (id, version, created_at, updated_at, name, resource, active_version_id) VALUES ($1, 1, now(), now(), 'tables-access', 'decision_version', $2)`, id, v); err != nil {
+	if _, err := db.Exec(ctx, `INSERT INTO decisions (id, version, created_at, updated_at, name, resource) VALUES ($1, 1, now(), now(), 'tables-access', 'decision_version')`, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(ctx, `INSERT INTO decision_versions (id, version, created_at, updated_at, "table", status, decision_id) VALUES ($1, 1, now(), now(), $2::jsonb, 'active', $3)`, v, table, id); err != nil {
+	if _, err := db.Exec(ctx, `INSERT INTO decision_versions (id, version, created_at, updated_at, "table", decision_id) VALUES ($1, 1, now(), now(), $2::jsonb, $3)`, v, table, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE decisions SET active_version_id = $2 WHERE id = $1`, id, v); err != nil {
 		t.Fatal(err)
 	}
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}) // an app has a schema of its own

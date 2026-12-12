@@ -62,7 +62,7 @@ func newStepUp(t *testing.T) stepUpApp {
 func (a stepUpApp) rules(rows ...string) {
 	a.t.Helper()
 	v := a.want(201, "POST", "/decision_versions", versionOf(a.refunds, permTable("", strings.Join(rows, ","))))["id"].(string)
-	a.want(200, "POST", "/decision_versions/"+v+"/activate", "")
+	a.activate(200, "/decision_versions/"+v)
 }
 
 // challenged demands the 401 of a step-up for tok, with the row, and the challenge header that asks for acr ("" none) and max_age.

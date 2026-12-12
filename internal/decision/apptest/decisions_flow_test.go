@@ -35,7 +35,8 @@ func newFlowTables(t *testing.T) *fwApp {
 }
 
 // Ported from TestEngineFlowHighImpactActivationNeedsAPersonWhoActsForThemselves. A flow version has no high_impact field now: the row of the
-// example says an activation, which puts a flow in force, is always a person's, acting for themselves; the other moves of a version are not.
+// example says an activation, which puts a flow in force and is the flow's action, is always a person's, acting for themselves; a delete of
+// a version is not.
 func TestFlowRowsActivationNeedsAPersonWhoActsForThemselves(t *testing.T) {
 	a := newFlowTables(t)
 	f := a.flow()
@@ -44,16 +45,16 @@ func TestFlowRowsActivationNeedsAPersonWhoActsForThemselves(t *testing.T) {
 		want int
 	}{{"bot", 403}, {"viaann", 403}, {"viabob", 403}, {"ann", 200}} {
 		path := a.draft(f)
-		if got := a.move(c.tok, path, "activate", `{}`); got != c.want {
+		if got := a.activate(c.tok, f, path); got != c.want {
 			t.Errorf("%s activates: %d, want %d", c.tok, got, c.want)
 		}
-		if want := map[int]string{200: "active", 403: "draft"}[c.want]; a.status(path) != want {
-			t.Errorf("%s activates: the version is %s, want %s", c.tok, a.status(path), want)
+		if in := a.inForce(f, path); in != (c.want == 200) {
+			t.Errorf("%s activates: in force %v", c.tok, in)
 		}
 	}
-	for _, tok := range []string{"bot", "viaann", "ann"} { // a discard is no high-impact move: the rows leave it to a person or an agent
-		if got := a.move(tok, a.draft(a.flow()), "discard", `{}`); got != 200 {
-			t.Errorf("%s discards: %d, want 200", tok, got)
+	for _, tok := range []string{"bot", "viaann", "ann"} { // a delete is no high-impact move: the rows leave it to a person or an agent
+		if got, _ := a.call(tok, "DELETE", a.draft(a.flow()), ""); got != 204 {
+			t.Errorf("%s deletes a draft: %d, want 204", tok, got)
 		}
 	}
 }
@@ -64,14 +65,15 @@ func TestFlowRowsRefuseUnknownSystemAndNoPrincipal(t *testing.T) {
 	f := a.flow()
 	draft := a.draft(f)
 	for _, tok := range []string{"unk", "sys", ""} {
-		for _, m := range []string{"discard", "activate"} {
-			if c := a.move(tok, draft, m, `{}`); c != 401 && c != 403 && c != 404 {
-				t.Errorf("%q makes %s: %d", tok, m, c)
-			}
+		if c := a.activate(tok, f, draft); c != 401 && c != 403 && c != 404 {
+			t.Errorf("%q activates: %d", tok, c)
+		}
+		if c, _ := a.call(tok, "DELETE", draft, ""); c != 401 && c != 403 && c != 404 {
+			t.Errorf("%q deletes: %d", tok, c)
 		}
 	}
-	if a.status(draft) != "draft" {
-		t.Fatalf("a version moved: %s", a.status(draft))
+	if a.inForce(f, draft) {
+		t.Fatal("a version was put in force")
 	}
 }
 
@@ -93,14 +95,13 @@ func TestFlowRowsARunIsMovedByAPersonWhoActsForThemselves(t *testing.T) {
 	}
 }
 
-// Ported from TestEngineFlowAnActivationRetiresThePreviousVersionUnderTheMoveRetire: the table of the example has no row for retire, and the
-// activation retires the version in force all the same: the steps of an activation are not judged again, the move was.
-func TestFlowRowsAnActivationRetiresThePreviousVersion(t *testing.T) {
+// An activation over a head moves the pointer: the example has no row for a version in force, and the flow's row judges it once.
+func TestFlowRowsAnActivationOverAHeadMovesThePointer(t *testing.T) {
 	a := newFlowTables(t)
 	f := a.flow()
 	old, next := a.draft(f), a.draft(f)
 	a.head(f, old)
-	if got := a.move("ann", next, "activate", `{}`); got != 200 || a.status(old) != "retired" || a.status(next) != "active" {
-		t.Errorf("an activation over a head: %d, old %s, next %s", got, a.status(old), a.status(next))
+	if got := a.activate("ann", f, next); got != 200 || a.inForce(f, old) || !a.inForce(f, next) {
+		t.Errorf("an activation over a head: %d, old in force %v, next in force %v", got, a.inForce(f, old), a.inForce(f, next))
 	}
 }

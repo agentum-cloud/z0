@@ -19,13 +19,8 @@ func TestCreateHooksTellAnOutsiderNothing(t *testing.T) {
 	ann := `{"all":[{"field":"$actor.id","eq":"ann"},` + actionIn(versionActions) + `]}`
 	decisions, tables := a.engineTables(permTable("", row("ann", "allow", ann)))
 	a.put(decisions, "ann only", permTable("", row("ann", "allow", `{"all":[{"field":"$actor.id","eq":"ann"},`+actionIn(crud)+`]}`))) // cal may not create a decision
-	var d, version string
-	a.opened(func() {
-		approvals := a.decision("approvals-access", "decision_approval")
-		a.want(200, "POST", a.draft(approvals, "seed", permTable("", row("ann", "allow", `{"all":[{"field":"$actor.id","eq":"ann"},`+actionIn(approvalActions)+`]}`)))+"/activate", "")
-		d = a.decision("level", "")
-		version = strings.TrimPrefix(a.draft(d, "d", levelTable), "/decision_versions/")
-	})
+	var d string
+	a.opened(func() { d = a.decision("level", "") })
 	const absent = "44444444-4444-4444-8444-444444444444"
 	same := func(path string, bodies ...string) {
 		t.Helper()
@@ -43,11 +38,9 @@ func TestCreateHooksTellAnOutsiderNothing(t *testing.T) {
 			t.Errorf("%s: %v is not the plain 403", path, first)
 		}
 	}
-	approval := func(id, v string) string { return `{"decision_version_id":"` + id + `","record_version":` + v + `}` }
-	same("/decision_approvals", approval(absent, "1"), approval(version, "1"), approval(version, "9"))
 	same("/decision_versions", versionOf(absent, levelTable), versionOf(d, levelTable), versionOf(tables, `{"rows":1}`), versionOf(decisions, levelTable))
 	newDecision := func(resource string) string { return `{"name":"x-` + resource + `","resource":"` + resource + `"}` }
-	same("/decisions", newDecision("nope"), newDecision("level"), newDecision("decision_approval")) // 15.7 sec L1: a resource name is not told to who may not create
+	same("/decisions", newDecision("nope"), newDecision("level")) // 15.7 sec L1: a resource name is not told to who may not create
 	a.want(422, "POST", "/decision_versions", versionOf(absent, levelTable), "no such decision")
 }
 

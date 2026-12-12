@@ -89,6 +89,46 @@ func (a decisionsAPI) by(tok string, status int, method, path, body string, text
 	return rec
 }
 
+// activation is the request that puts a version in force: the action of its decision, with the ETag the decision has now.
+type activation struct{ path, body, etag string }
+
+// activation reads the decision of the version at path (as ann, with no judging of the reads in an app that has a judge to open).
+func (a decisionsAPI) activation(version string) activation {
+	a.t.Helper()
+	_, got, _ := send(a.t, "ann", "GET", a.url+version, "")
+	var v struct {
+		DecisionID string `json:"decision_id"`
+	}
+	if err := json.Unmarshal([]byte(got), &v); err != nil || v.DecisionID == "" {
+		a.t.Fatalf("read %s: %s", version, got)
+	}
+	_, _, h := send(a.t, "ann", "GET", a.url+"/decisions/"+v.DecisionID, "")
+	return activation{"/decisions/" + v.DecisionID + "/activate", `{"active_version_id":"` + strings.TrimPrefix(version, "/decision_versions/") + `"}`, h.Get("ETag")}
+}
+
+// do sends the activation as ann and demands the status and each text in the answer.
+func (a decisionsAPI) do(x activation, status int, texts ...string) map[string]any {
+	a.t.Helper()
+	code, got, _ := send(a.t, "ann", "POST", a.url+x.path, x.body, "If-Match", x.etag)
+	if code != status {
+		a.t.Fatalf("POST %s %s: %d, want %d: %s", x.path, x.body, code, status, got)
+	}
+	for _, s := range texts {
+		if !strings.Contains(got, s) {
+			a.t.Fatalf("POST %s %s: no %q in %s", x.path, x.body, s, got)
+		}
+	}
+	var rec map[string]any
+	_ = json.Unmarshal([]byte(got), &rec)
+	return rec
+}
+
+// activate puts the version at path in force, the action of its decision.
+func (a decisionsAPI) activate(status int, version string, texts ...string) map[string]any {
+	a.t.Helper()
+	return a.do(a.activation(version), status, texts...)
+}
+
 func (a decisionsAPI) decision(name, resource string) string {
 	a.t.Helper()
 	body := map[string]string{"name": name}
@@ -125,10 +165,8 @@ func TestDecisionVersionSaveCheck(t *testing.T) {
 	a.want(201, "POST", "/decision_versions", versionOf(refunds, permTable(
 		`[{"name":"approvals","value":{"count":{"resource":"refund_approval","where":{"all":[{"field":"refund_id","eq":{"ref":"$record.id"}},{"field":"refund_version","eq":{"ref":"$old.version"}}]}}}}]`,
 		`{"key":"small","when":{"all":[{"field":"$request.action","eq":"update"},{"field":"amount","lte":500},{"field":"$input.approvals","gte":1}]},"then":{"effect":"allow"}}`)))
-	a.want(201, "POST", "/decision_versions", versionOf(versions, permTable(
-		`[{"name":"others","value":{"count":{"resource":"decision_approval","where":{"all":[{"field":"decision_version_id","eq":{"ref":"$record.id"}},{"field":"record_version","eq":{"ref":"$old.version"}},{"field":"created_by","ne":{"ref":"$record.created_by"}}]}}}}]`,
-		`{"key":"needs-another","when":{"all":[{"field":"$request.action","eq":"activate"},{"field":"$input.others","lt":1}]},"then":{"effect":"deny"}},`+
-			`{"key":"creator-only","when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"created_by","ne":{"ref":"$actor.id"}}]},"then":{"effect":"deny"}}`)))
+	a.want(201, "POST", "/decision_versions", versionOf(versions, permTable("",
+		`{"key":"creator-only","when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"created_by","ne":{"ref":"$actor.id"}}]},"then":{"effect":"deny"}}`)))
 	a.want(201, "POST", "/decision_versions", versionOf(level, levelTable))
 	a.want(201, "POST", "/decision_versions", versionOf(level,
 		`{"hit":"PRIORITY","outputs":[{"name":"level","values":["high","low"]}],"rows":[{"key":"k","when":{"field":"$request.kind","eq":"agent"},"then":{"level":"high"}}]}`))
@@ -245,56 +283,6 @@ func TestOnePermissionTablePerResource(t *testing.T) {
 	value := a.decision("level", "")
 	a.want(400, "PATCH", "/decisions/"+value, `{"resource":"refund_approval"}`)
 	a.want(200, "PATCH", "/decisions/"+id, `{"title":"Refunds"}`)
-}
-
-func TestActiveVersionNeverWrittenByAClient(t *testing.T) {
-	a := newDecisions(t)
-	other := `"00000000-0000-4000-8000-000000000001"`
-	a.want(422, "POST", "/decisions", `{"name":"x","active_version_id":`+other+`}`, "active_version_id")
-	id := a.decision("level", "")
-	a.want(422, "PATCH", "/decisions/"+id, `{"active_version_id":`+other+`}`, "active_version_id")
-}
-
-func TestDraftOnlyEditable(t *testing.T) {
-	a := newDecisions(t)
-	d, other := a.decision("level", ""), a.decision("other", "")
-	v := "/decision_versions/" + a.want(201, "POST", "/decision_versions", versionOf(d, levelTable))["id"].(string)
-	edited := `{"table":` + strings.Replace(levelTable, "10000", "5", 1) + `}`
-	a.want(200, "PATCH", v, edited)
-	a.want(422, "PATCH", v, `{"table":{"hit":"NONE"}}`) // a draft is checked at every save
-	a.want(422, "PATCH", v, `{"status":"active","table":`+levelTable+`}`, "only a draft")
-	a.want(200, "POST", v+"/activate", "")
-	a.want(422, "PATCH", v, `{"table":`+levelTable+`}`, "only a draft")
-	a.want(422, "PATCH", v, `{"reason":"later"}`, "only a draft")
-	a.want(400, "PATCH", v, `{"decision_id":"`+other+`"}`, "immutable") // the parent is an Immutable edge: the engine refuses it, not the version Hook
-	a.want(422, "POST", v+"/retire", "", "never by itself")
-	a.want(422, "DELETE", v, "", "in force")
-	gone := "/decision_versions/" + a.want(201, "POST", "/decision_versions", versionOf(d, levelTable))["id"].(string)
-	a.want(200, "POST", gone+"/discard", "")
-	a.want(422, "PATCH", gone, edited, "only a draft")
-	a.want(204, "DELETE", gone, "")
-}
-
-// An approval is one for each actor and content, never changed, and a withdrawn one never comes back (the version check is a row: TestAnApprovalOfAnotherVersionIsRefusedByTheRow).
-func TestApprovalIsImmutableAndOnce(t *testing.T) {
-	a := newDecisions(t)
-	rec := a.want(201, "POST", "/decision_versions", versionOf(a.decision("level", ""), levelTable))
-	id := rec["id"].(string)
-	approval := func(version string) string {
-		return `{"decision_version_id":"` + id + `","record_version":` + version + `}`
-	}
-	first := "/decision_approvals/" + a.want(201, "POST", "/decision_approvals", approval("1"))["id"].(string)
-	a.want(409, "POST", "/decision_approvals", approval("1"), "unique_conflict")
-	if code, body, _ := send(t, "bot", "POST", a.url+"/decision_approvals", approval("1")); code != 201 {
-		t.Fatalf("another actor approves the same content: %d %s", code, body)
-	}
-	a.want(200, "PATCH", "/decision_versions/"+id, `{"reason":"edited"}`)
-	a.want(201, "POST", "/decision_approvals", approval("2"))                 // this world allows all: the row stale-version is in the seeded one
-	a.want(405, "PATCH", first, `{"reason":"changed"}`, "method_not_allowed") // Immutable: no update, patch or restore
-	a.want(204, "DELETE", first, "")
-	if code, body, _ := send(t, "ann", "POST", a.url+first+"/restore", "", "If-Match", `"2"`); code != 404 || !strings.Contains(body, "no_such_path") {
-		t.Fatalf("a withdrawn approval came back: %d %s", code, body)
-	}
 }
 
 // A decision table in the new format reads the two lists, values and path, in its inputs; they are saved as any input is.

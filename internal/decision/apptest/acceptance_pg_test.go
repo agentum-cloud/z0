@@ -11,10 +11,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -46,7 +44,7 @@ func newSeeded(t *testing.T, owners ...string) seededApp {
 func (a seededApp) start(owners ...string) string {
 	a.t.Helper()
 	a.t.Setenv("Z0_OWNER", strings.Join(owners, ",")) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
-	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withApprovals(nil))
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}})
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -85,19 +83,6 @@ func (a seededApp) version(tok, decision, table string) string {
 	return a.by(tok, 201, "POST", "/decision_versions", versionOf(decision, table))["id"].(string)
 }
 
-// approve is tok's approval of the content of the record they read.
-func (a seededApp) approve(tok string, status int, version string, texts ...string) {
-	a.t.Helper()
-	read := a.by("ann", 200, "GET", "/decision_versions/"+version, "")["version"]
-	a.by(tok, status, "POST", "/decision_approvals", fmt.Sprintf(`{"decision_version_id":%q,"record_version":%v}`, version, read), texts...)
-}
-
-// edit changes the words of tok's draft, which is new content to approve.
-func (a seededApp) edit(tok, version string, status int, texts ...string) {
-	a.t.Helper()
-	a.by(tok, status, "PATCH", "/decision_versions/"+version, `{"reason":"edited"}`, texts...)
-}
-
 // The seed of one owner is enough to run an app (O4 = A): no approval is asked, and nobody else gets anything.
 func TestSeedOneOwnerRunsTheApp(t *testing.T) {
 	logs := captureLog(t)
@@ -105,11 +90,11 @@ func TestSeedOneOwnerRunsTheApp(t *testing.T) {
 	if !strings.Contains(logs.String(), "managed by: ann") {
 		t.Errorf("no operator line: %s", logs)
 	}
-	if got := a.count("decisions") + " " + a.count("decision_versions"); got != "8 8" { // the three decision tables and the five of the flows
-		t.Fatalf("seeded %s, want 8 8", got)
+	if got := a.count("decisions") + " " + a.count("decision_versions"); got != "7 7" { // the two decision tables and the five of the flows
+		t.Fatalf("seeded %s, want 7 7", got)
 	}
 	a.start("ann") // a second start seeds nothing
-	if got := a.count("decisions") + " " + a.count("decision_versions"); got != "8 8" {
+	if got := a.count("decisions") + " " + a.count("decision_versions"); got != "7 7" {
 		t.Fatalf("after a restart: %s", got)
 	}
 	a.by("bob", 403, "GET", "/decisions", "")
@@ -123,7 +108,7 @@ func TestSeedOneOwnerRunsTheApp(t *testing.T) {
 	if status, got := a.evaluated("ann", d, `{"version_id":"`+v+`","action":"create"}`); status != 200 || got["effect"] != "allow" {
 		t.Errorf("evaluate by the owner: %d %v", status, got)
 	}
-	a.want(200, "POST", "/decision_versions/"+v+"/activate", "")
+	a.activate(200, "/decision_versions/"+v)
 	a.want(201, "POST", "/refunds", `{"amount":1}`)
 
 	// a permission table is never deleted; a value table is
@@ -138,148 +123,9 @@ func TestSeedWithoutAnOwnerStaysClosed(t *testing.T) {
 	a := newSeeded(t, "")
 	a.want(403, "GET", "/decisions", "")
 	a.by("", 401, "GET", "/decisions", "")
-	if a.count("decisions") != "1" || !strings.Contains(logs.String(), "no owner (Z0_OWNER, <app> init --owner)") {
+	if a.count("decisions") != "0" ||!strings.Contains(logs.String(), "no owner (Z0_OWNER, <app> init --owner)") {
 		t.Errorf("seeded %s: %s", a.count("decisions"), logs)
 	}
-}
-
-// Who may create or delete an approval is rows; an approval is never updated; only a draft's creator edits it.
-func TestSeedApprovalRows(t *testing.T) {
-	a := newSeeded(t, "ann", "bob", "bot", "svc")
-	d := a.decision("level", "")
-	v := a.version("ann", d, levelTable)
-	a.edit("bob", v, 403, `"row":"only-its-creator-edits"`)
-	a.by("bob", 403, "DELETE", "/decision_versions/"+v, "", `"row":"only-its-creator-edits"`)
-	a.edit("ann", v, 200)
-
-	a.approve("svc", 403, v, `"row":"people-and-agents-approve"`) // the account of a flow
-	a.approve("cal", 403, v)                                      // not an owner
-	a.approve("bot", 201, v)
-	a.approve("bob", 201, v)
-	id := a.text(`SELECT id::text FROM decision_approvals WHERE created_by = 'bob'`)
-	a.by("ann", 403, "DELETE", "/decision_approvals/"+id, "", `"row":"only-its-creator-withdraws"`)
-	a.by("bob", 405, "PATCH", "/decision_approvals/"+id, `{"reason":"changed"}`, "method_not_allowed") // Immutable
-	a.by("bob", 204, "DELETE", "/decision_approvals/"+id, "")
-}
-
-// Two approvals of one content by one actor, sent at once, leave one; two actors both pass.
-func TestApprovalsConcurrent(t *testing.T) {
-	a := newSeeded(t, "ann", "bob", "svc")
-	d := a.decision("level", "")
-	for round := range 5 {
-		v := a.version("svc", d, levelTable)
-		body := `{"decision_version_id":"` + v + `","record_version":1}`
-		var wg sync.WaitGroup
-		codes := make([]int, 8)
-		for i := range codes {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				codes[i], _, _ = send(t, []string{"ann", "bob"}[i%2], "POST", a.url+"/decision_approvals", body)
-			}()
-		}
-		wg.Wait()
-		made := a.text(`SELECT count(*) || ' ' || count(DISTINCT created_by) FROM decision_approvals WHERE decision_version_id::text = $1`, v)
-		ok := 0
-		for _, c := range codes {
-			if c == 201 {
-				ok++
-			} else if c != 409 && c != 403 { // the loser is 409 (the index) or 403 (one-eye-per-account, read again)
-				t.Errorf("round %d: %d", round, c)
-			}
-		}
-		if made != "2 2" || ok != 2 {
-			t.Fatalf("round %d: %s approvals, %d accepted: %v", round, made, ok, codes)
-		}
-	}
-}
-
-// One actor approves one content once: the row one-eye-per-account refuses a second (403), the unique index is the race's last word (409),
-// and eight sent at once by one actor leave one. A withdrawn one holds nothing.
-func TestApprovalOncePerActor(t *testing.T) {
-	a := newSeeded(t, "ann", "bob", "svc")
-	d := a.decision("level", "")
-	v := a.version("svc", d, levelTable)
-	body := `{"decision_version_id":"` + v + `","record_version":1}`
-	first := a.by("bob", 201, "POST", "/decision_approvals", body)["id"].(string)
-	a.by("bob", 403, "POST", "/decision_approvals", body, `"row":"one-eye-per-account"`)
-	a.by("bob", 204, "DELETE", "/decision_approvals/"+first, "")
-	a.by("bob", 201, "POST", "/decision_approvals", body)
-
-	v = a.version("svc", d, levelTable)
-	body = `{"decision_version_id":"` + v + `","record_version":1}`
-	codes := make([]int, 8)
-	var wg sync.WaitGroup
-	for i := range codes {
-		wg.Go(func() { codes[i], _, _ = send(t, "bob", "POST", a.url+"/decision_approvals", body) })
-	}
-	wg.Wait()
-	if slices.Sort(codes); codes[0] != 201 || codes[1] == 201 || codes[len(codes)-1] > 409 {
-		t.Errorf("eight approvals of one content by one actor at once: %v", codes)
-	}
-	if n := a.text(`SELECT count(*)::text FROM decision_approvals WHERE decision_version_id::text = $1`, v); n != "1" {
-		t.Errorf("%s approvals stored, want 1", n)
-	}
-}
-
-// fourEyes puts the documented example in force: the rows of testdata/examples/decisions-four-eyes.json added to the table of versions
-// that is in force, by one owner (the seed asks nobody else).
-func (a seededApp) fourEyes() {
-	a.t.Helper()
-	d := a.decisionOf("decision_version")
-	var table, more map[string]any
-	raw, err := os.ReadFile("testdata/examples/decisions-four-eyes.json")
-	if err == nil {
-		err = json.Unmarshal(raw, &more)
-	}
-	if err == nil {
-		err = json.Unmarshal([]byte(a.text(`SELECT "table"::text FROM decision_versions WHERE decision_id::text = $1 AND status = 'active'`, d)), &table)
-	}
-	if err != nil {
-		a.t.Fatal(err)
-	}
-	table["inputs"] = more["inputs"]
-	table["rows"] = append(table["rows"].([]any), more["rows"].([]any)...)
-	b, _ := json.Marshal(table)
-	a.want(200, "POST", "/decision_versions/"+a.version("ann", d, string(b))+"/activate", "")
-}
-
-// seed_no_self_approval, on the documented example: an activation needs an approval of the current content by another than the creator.
-func TestSeedNoSelfApproval(t *testing.T) {
-	a := newSeeded(t, "ann", "bob", "svc")
-	a.fourEyes()
-	d := a.decision("level", "")
-	const refused = `"row":"another-must-approve"`
-	v := a.version("ann", d, levelTable)
-	activate := func(tok string, status int, texts ...string) {
-		t.Helper()
-		a.by(tok, status, "POST", "/decision_versions/"+v+"/activate", "", texts...)
-	}
-	activate("ann", 403, refused)
-	a.approve("ann", 403, v, `"row":"a-writer-does-not-approve"`) // a writer of the version does not approve it
-	activate("ann", 403, refused)
-	a.approve("viaann", 403, v, `"row":"a-writer-does-not-approve"`) // their agent is the same actor
-	activate("viaann", 403, refused)
-	a.approve("svc", 403, v) // the account of a flow cannot approve
-	a.edit("bob", v, 403, `"row":"only-its-creator-edits"`)
-
-	// an approval is of the content read: an edit leaves it behind, and one of content that is gone is refused
-	a.approve("bob", 201, v)
-	a.edit("ann", v, 200)
-	activate("ann", 403, refused)
-	a.by("bob", 403, "POST", "/decision_approvals", `{"decision_version_id":"`+v+`","record_version":1}`, `"row":"stale-version"`)
-	a.approve("bob", 201, v)
-	activate("ann", 200)
-
-	// a version that was in force needs a new approval
-	first := v
-	v = a.version("ann", d, levelTable)
-	a.approve("bob", 201, v)
-	activate("ann", 200)
-	v = first
-	activate("ann", 403, refused)
-	a.approve("bob", 201, v)
-	activate("ann", 200)
 }
 
 // mcp calls the tool run or open as tok and returns what the AI reads.
@@ -302,11 +148,9 @@ func (a seededApp) mcp(tok, tool, args string) string {
 	return string(out)
 }
 
-// The refund example of the draft §4 and the four journeys of round table 54, under the four-eyes example: the author, the one who waits,
-// the approver and an AI on /mcp.
+// The refund example of the draft §4 and the four journeys of round table 54: the author, the one who waits, the approver and an AI on /mcp.
 func TestRefundJourneys(t *testing.T) {
 	a := newSeeded(t, "ann", "bob")
-	a.fourEyes()
 	count := `[{"name":"approvals","value":{"count":{"resource":"refund_approval","where":{"all":[{"field":"refund_id","eq":{"ref":"$record.id"}},` +
 		`{"field":"refund_version","eq":{"ref":"$old.version"}}]}}}}]`
 	refunds := permTable(count, row("see", "allow", actionIn(`"get","list","create"`))+","+
@@ -320,12 +164,9 @@ func TestRefundJourneys(t *testing.T) {
 	if status, got := a.evaluated("ann", d, `{"version_id":"`+v+`","action":"approve","record":{"amount":100},"old":{"version":1},"inputs":{"approvals":1}}`); status != 200 || got["row"] != "small" {
 		t.Fatalf("evaluate the draft: %d %v", status, got)
 	}
-	a.want(403, "POST", "/decision_versions/"+v+"/activate", "", `"row":"another-must-approve"`)
-	a.approve("bob", 201, v)
-	a.want(200, "POST", "/decision_versions/"+v+"/activate", "")
+	a.activate(200, "/decision_versions/"+v)
 	approvals := a.version("ann", a.decision("refund-approvals-access", "refund_approval"), permTable("", row("all", "allow", actionIn(`"get","list","create"`))))
-	a.approve("bob", 201, approvals)
-	a.want(200, "POST", "/decision_versions/"+approvals+"/activate", "")
+	a.activate(200, "/decision_versions/"+approvals)
 
 	// the one who waits
 	id := a.by("cal", 201, "POST", "/refunds", `{"amount":800}`)["id"].(string)
@@ -367,7 +208,7 @@ func TestSeedFile(t *testing.T) {
 		file = []byte(`[{"name":"refunds","resource":"refund","table":` + permTable("", rows) + `}]`)
 	}
 	write(`{"key":"all","when":{"field":"$actor.id","in":["@nobody"]},"then":{"effect":"maybe"}}`)
-	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withApprovals(file))
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withSeed(file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +269,8 @@ func TestSeedOnePath(t *testing.T) {
 		_, err := j.Start(tx)
 		return err
 	}
-	before := a.text(`SELECT count(*) FILTER (WHERE status = 'active') || ' ' || count(*) FILTER (WHERE status = 'retired') FROM decision_versions`)
+	const inForce = `SELECT count(*) FILTER (WHERE active_version_id IS NOT NULL) || ' ' || (SELECT count(*) FROM decision_versions) FROM decisions`
+	before := a.text(inForce)
 	was := run(start) // the app start above seeded it already
 	if logged != 0 {
 		t.Errorf("postgres: a start after the seed declared %d owners", logged)
@@ -436,8 +278,8 @@ func TestSeedOnePath(t *testing.T) {
 	if now := run(start); now != was {
 		t.Errorf("postgres: a second start changed the tables: %s, was %s", now, was)
 	}
-	if got := a.text(`SELECT count(*) FILTER (WHERE status = 'active') || ' ' || count(*) FILTER (WHERE status = 'retired') FROM decision_versions`); got != before {
-		t.Errorf("postgres: active and retired after a second start: %s, want %s", got, before)
+	if got := a.text(inForce); got != before {
+		t.Errorf("postgres: in force and versions after a second start: %s, want %s", got, before)
 	}
 }
 
@@ -478,7 +320,7 @@ func inForceTables(tx model.Tx) (string, error) {
 func (a seededApp) startSeeded(file []byte, owners ...string) string {
 	a.t.Helper()
 	a.t.Setenv("Z0_OWNER", strings.Join(owners, ",")) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
-	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withApprovals(file))
+	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}, withSeed(file))
 	if err != nil {
 		a.t.Fatal(err)
 	}
