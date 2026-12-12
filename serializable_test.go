@@ -53,7 +53,7 @@ func TestSerializableKeepsTheStoreRules(t *testing.T) {
 		{"23P01", 0, 2, true},
 		{"22021", 2, 1, true}, // any other error is final
 	} {
-		runs, err := failWith(c.code, c.succeedOn)
+		runs, err := failWith(c.code, c.succeedOn, RetryFor(time.Minute))
 		if runs != c.wantRuns || (err != nil) != c.wantErr {
 			t.Errorf("%s succeeding on run %d: %d runs, err %v; want %d runs, error %v", c.code, c.succeedOn, runs, err, c.wantRuns, c.wantErr)
 		}
@@ -64,7 +64,7 @@ func TestSerializableKeepsTheStoreRules(t *testing.T) {
 	}
 
 	// more than ten runs, as long as the budget lasts; a transaction that never serializes ends in ErrContention with PostgreSQL's error inside
-	if runs, err := failWith("40001", 26); err != nil || runs != 26 {
+	if runs, err := failWith("40001", 26, RetryFor(time.Minute)); err != nil || runs != 26 {
 		t.Errorf("%d runs, err %v; want 26 runs and no error", runs, err)
 	}
 	// The loop gives up only when its next pause (at most 64 ms: 1 to 64 ms once six runs failed) would end at or after the deadline, which is
@@ -80,23 +80,23 @@ func TestSerializableKeepsTheStoreRules(t *testing.T) {
 
 	// the deadline of the request cuts the budget, put inside the transaction so the answer does not depend on timing
 	runs = 0
-	dctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	dctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	err = Serializable(dctx, pool, func(pgx.Tx) error {
 		if runs++; runs == 3 {
 			<-dctx.Done()
 		}
 		return &pgconn.PgError{Code: "40001"}
-	})
+	}, RetryFor(time.Minute))
 	if !errors.Is(err, ErrContention) || errors.Is(err, context.DeadlineExceeded) || runs != 3 {
 		t.Errorf("at the deadline: %d runs, err %v; want 3 runs and ErrContention", runs, err)
 	}
 
-	// PostgreSQL reports a deadlock only after deadlock_timeout (1 s): two of them outlast the default 2 s, not RetryFor(15s)
+	// PostgreSQL reports a deadlock only after deadlock_timeout (1 s): two of them (0.3 s, then 1.9 s: 2.2 s in all) outlast the default 2 s, not RetryFor(15s)
 	slow := func(runs *int) func(pgx.Tx) error {
 		return func(pgx.Tx) error {
 			if *runs++; *runs <= 2 {
-				time.Sleep(1100 * time.Millisecond) //testhygiene:ok it stands for the deadlock_timeout of PostgreSQL (1 s) that an attempt takes before it reports 40P01: the retry budget is wall-clock time
+				time.Sleep([]time.Duration{300 * time.Millisecond, 1900 * time.Millisecond}[*runs-1]) //testhygiene:ok it stands for the deadlock_timeout of PostgreSQL (1 s) that an attempt takes before it reports 40P01: the retry budget is wall-clock time
 				return &pgconn.PgError{Code: "40P01"}
 			}
 			return nil

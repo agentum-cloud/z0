@@ -25,7 +25,7 @@ func (i inbox) next(t *testing.T) mail.Message {
 	select {
 	case m := <-i:
 		return m
-	case <-time.After(3 * time.Second):
+	case <-time.After(15 * time.Second): // the mail comes by the outbox and a flow run: a loaded gate takes more than 3 s
 		t.Fatal("no message was sent")
 		return mail.Message{}
 	}
