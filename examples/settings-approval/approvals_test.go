@@ -13,171 +13,85 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// listed makes shop.api.page hold value, by the one way a listed key can: proposed by alice, approved and confirmed by bob.
-func (g *rig) listed(value string) (id string) {
-	g.t.Helper()
-	code, m := g.propose("alice", "shop.api.page", value)
-	if code != 201 {
-		g.t.Fatalf("propose: %d %v", code, m)
-	}
-	id = m["id"].(string)
-	g.mustApprove("bob", id)
-	if c := g.confirm("bob", id, value); c != 200 {
-		g.t.Fatalf("confirm: %d", c)
-	}
-	return id
-}
-
-func (g *rig) value(id string) string {
-	g.t.Helper()
-	_, v := g.state(id)
-	return v
-}
-
-// deletedVersion reads the version of a deleted setting from the database: the API answers no record to read it from.
-func (g *rig) deletedVersion(id string) (v int) {
-	g.t.Helper()
-	c, err := pgx.Connect(context.Background(), g.dsn)
-	if err != nil {
-		g.t.Fatal(err)
-	}
-	defer func() { _ = c.Close(context.Background()) }()
-	if err := c.QueryRow(context.Background(), `SELECT version FROM settings WHERE id = $1`, id).Scan(&v); err != nil {
-		g.t.Fatal(err)
-	}
-	return v
-}
-
-// refused is a write that the row of the policy names must refuse.
-func refused(t *testing.T, what string, code int, body, row string) {
-	t.Helper()
-	if code != 403 || !strings.Contains(body, `"row":"`+row) {
-		t.Errorf("%s: %d %s, want 403 by the row %s", what, code, body, row)
-	}
-}
-
-// A confirm applies the proposed value of the version the counted approval cites, never a value of its body.
-func TestConfirmAppliesApproved(t *testing.T) {
+// A request is made for the version the setting has when it is asked: a change of the record after it leaves it refused.
+func TestARequestOfAnEarlierVersionIsRefused(t *testing.T) {
 	g := newRig(t)
-	code, m := g.propose("alice", "shop.api.page", "30")
-	if code != 201 || m["proposal"] != "set" || m["value"] != nil {
-		t.Fatalf("propose: %d %v", code, m)
+	id := g.listed("30")
+	early := g.ask("alice", "patch_setting", id, `{"value":"50"}`)
+	g.mustVote("bob", early)
+	next := g.ask("alice", "patch_setting", id, `{"value":"40"}`)
+	g.mustVote("bob", next)
+	if c, b := g.cited("alice", "PATCH", "/settings/"+id, `{"value":"40"}`, next); c != 200 {
+		t.Fatalf("the later request: %d %s", c, b)
 	}
-	id := m["id"].(string)
-	if c := g.confirm("bob", id, "30"); c != 403 {
-		t.Errorf("confirm with no approval: %d", c)
+	if c, b := g.cited("alice", "PATCH", "/settings/"+id, `{"value":"50"}`, early); c != 409 || !strings.Contains(b, "approval_refused") {
+		t.Errorf("the run of a request made for the version before: %d %s", c, b)
 	}
-	g.mustApprove("bob", id)
-	if c := g.patch("bob", id, `{"proposal":"none","value":"99"}`); c != 200 {
-		t.Fatalf("confirm: %d", c)
-	}
-	if p, v := g.state(id); p != "none" || v != "30" {
-		t.Errorf("after the confirm: %s %q, want none 30", p, v)
-	}
-}
-
-// Only the version the setting has now can be approved.
-func TestApprovalFutureVersionRefused(t *testing.T) {
-	g := newRig(t)
-	_, m := g.propose("alice", "shop.api.page", "30")
-	id := m["id"].(string)
-	for _, v := range []int{g.version(id) + 1, g.version(id) - 1} {
-		c, b := g.approve("bob", id, v)
-		refused(t, "an approval of another version", c, b, "stale-version")
+	if v := g.value(id); v != "40" || g.status(early) != "open" {
+		t.Errorf("value %q, request %s, want 40 and open", v, g.status(early))
 	}
 }
 
-// A new proposal after the approval leaves the approval counting nothing.
-func TestApprovalStaleAfterEdit(t *testing.T) {
+// A vote is never changed or restored, and one account votes once. Only who made it withdraws it, and a withdrawn vote counts nothing.
+func TestAVoteIsAppendOnlyAndWithdrawn(t *testing.T) {
 	g := newRig(t)
-	_, m := g.propose("alice", "shop.api.page", "30")
-	id := m["id"].(string)
-	g.mustApprove("bob", id)
-	if c := g.patch("alice", id, `{"proposed_value":"50"}`); c != 200 {
-		t.Fatalf("a new proposal: %d", c)
-	}
-	if c := g.confirm("bob", id, "50"); c != 403 {
-		t.Errorf("confirm on the approval of the earlier proposal: %d", c)
-	}
-	if v := g.value(id); v != "" {
-		t.Errorf("value %q", v)
-	}
-	g.mustApprove("bob", id)
-	if c := g.confirm("bob", id, "50"); c != 200 {
-		t.Errorf("confirm after approving again: %d", c)
-	}
-}
-
-// An approval is never changed or restored, and one actor approves one version once. Only who made it withdraws it, and a withdrawn
-// approval counts nothing.
-func TestApprovalAppendOnly(t *testing.T) {
-	g := newRig(t)
-	_, m := g.propose("alice", "shop.api.page", "30")
-	id := m["id"].(string)
-	c, b := g.approve("bob", id, g.version(id))
+	id := g.listed("30")
+	r := g.ask("alice", "patch_setting", id, `{"value":"60"}`)
+	c, b := g.vote("bob", r)
 	var a map[string]any
 	_ = json.Unmarshal([]byte(b), &a)
 	if c != 201 {
-		t.Fatalf("approve: %d %s", c, b)
+		t.Fatalf("vote: %d %s", c, b)
 	}
-	if c, b := g.approve("bob", id, g.version(id)); c != 409 {
-		t.Errorf("a second approval of one version by one actor: %d %s", c, b)
+	if c, b := g.vote("bob", r); c != 422 || !strings.Contains(b, "one_vote") {
+		t.Errorf("a second vote of one account: %d %s", c, b)
 	}
-	path := "/setting_approvals/" + a["id"].(string)
+	path := "/approvals/" + a["id"].(string)
 	_, _, h := g.do("bob", "GET", path, "")
 	if c, b, _ := g.do("bob", "PATCH", path, `{"reason":"x"}`, "If-Match", h.Get("ETag")); c < 400 {
-		t.Errorf("an approval changed: %d %s", c, b)
+		t.Errorf("a vote changed: %d %s", c, b)
 	}
-	if c, b, _ := g.do("alice", "DELETE", path, "", "If-Match", h.Get("ETag")); c < 400 {
-		t.Errorf("another actor withdraws it: %d %s", c, b)
+	if c, b, _ := g.do("alice", "DELETE", path, "", "If-Match", h.Get("ETag")); c != 403 {
+		t.Errorf("another account withdraws it: %d %s", c, b)
 	}
 	if c, b, _ := g.do("bob", "DELETE", path, "", "If-Match", h.Get("ETag")); c != 204 {
 		t.Fatalf("withdraw: %d %s", c, b)
 	}
 	if c, b, _ := g.do("bob", "POST", path+"/restore", ""); c < 400 {
-		t.Errorf("a withdrawn approval restored: %d %s", c, b)
+		t.Errorf("a withdrawn vote restored: %d %s", c, b)
 	}
-	if c := g.confirm("bob", id, "30"); c != 403 {
-		t.Errorf("confirm on a withdrawn approval: %d", c)
-	}
+	c, b = g.cited("alice", "PATCH", "/settings/"+id, `{"value":"60"}`, r)
+	refused(t, "a run on a withdrawn vote", c, b, "needs-approval")
 }
 
-// One actor approves one version once, by the unique index (setting, record_version, created_by), with no read of the Hook: a second
-// approval is the 409 of any unique index, and eight sent at once by one actor leave one.
-func TestApprovalOncePerActor(t *testing.T) {
+// One account votes once on a request, a predicate read in the transaction of the vote: eight votes sent at once by one account leave one.
+func TestAVoteOncePerAccountAtOnce(t *testing.T) {
 	g := newRig(t)
-	_, m := g.propose("alice", "shop.api.page", "30")
-	id := m["id"].(string)
-	g.mustApprove("bob", id)
-	if c, b := g.approve("bob", id, g.version(id)); c != 409 || !strings.Contains(b, "unique_conflict") {
-		t.Errorf("a second approval of one version by one actor: %d %s", c, b)
-	}
-	_, m = g.propose("alice", "shop.api.burst", "9")
-	id = m["id"].(string)
-	v := g.version(id)
+	id := g.listed("30")
+	r := g.ask("alice", "patch_setting", id, `{"value":"60"}`)
 	codes := make([]int, 8)
 	var wg sync.WaitGroup
 	for i := range codes {
 		wg.Go(func() {
-			r, _ := http.NewRequest("POST", g.url+"/setting_approvals", strings.NewReader(fmt.Sprintf(`{"setting_id":%q,"record_version":%d}`, id, v)))
-			r.Header.Set("Content-Type", "application/json")
-			r.Header.Set("Authorization", "Bearer bob")
-			if resp, err := http.DefaultClient.Do(r); err == nil {
+			req, _ := http.NewRequest("POST", g.url+"/approvals", strings.NewReader(fmt.Sprintf(`{"approval_request_id":%q,"verdict":"approve"}`, r)))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer bob")
+			if resp, err := http.DefaultClient.Do(req); err == nil {
 				codes[i] = resp.StatusCode
 				_ = resp.Body.Close()
 			}
 		})
 	}
 	wg.Wait()
-	if slices.Sort(codes); codes[0] != 201 || codes[1] != 409 || codes[len(codes)-1] != 409 {
-		t.Errorf("eight approvals of one version by one actor at once: %v", codes)
+	if slices.Sort(codes); codes[0] != 201 || codes[1] == 201 || codes[len(codes)-1] == 201 {
+		t.Errorf("eight votes on one request by one account at once: %v, want one 201", codes)
 	}
-	if n := g.scalar(`SELECT count(*)::text FROM setting_approvals WHERE setting_id = $1`, id); n != "1" {
-		t.Errorf("%s approvals stored, want 1", n)
+	if n := g.scalar(`SELECT count(*)::text FROM approvals WHERE approval_request_id = $1 AND deleted_at IS NULL`, r); n != "1" {
+		t.Errorf("%s votes stored, want 1", n)
 	}
 }
 
-// A listed key is never written directly: not by a create, a patch or a patch that rides a reject; another key is.
+// A listed key is never written directly: not by a create, a patch or a delete; another key is.
 func TestNeedsApprovalRow(t *testing.T) {
 	g := newRig(t)
 	c, b, _ := g.do("alice", "POST", "/settings", `{"key":"shop.api.burst","value":"9"}`)
@@ -188,91 +102,40 @@ func TestNeedsApprovalRow(t *testing.T) {
 		t.Errorf("a key no row lists: %d %v", code, m)
 	}
 	id := g.listed("30")
-	_, _, h := g.do("alice", "GET", "/settings/"+id, "")
-	c, b, _ = g.do("alice", "PATCH", "/settings/"+id, `{"value":"60"}`, "If-Match", h.Get("ETag"))
+	c, b = g.cited("alice", "PATCH", "/settings/"+id, `{"value":"60"}`, "")
 	refused(t, "a direct patch", c, b, "needs-approval")
-	if c := g.patch("alice", id, `{"proposed_value":"60","proposal":"set"}`); c != 200 {
-		t.Fatalf("propose over a value in force: %d", c)
-	}
-	_, _, h = g.do("alice", "GET", "/settings/"+id, "")
-	c, b, _ = g.do("alice", "PATCH", "/settings/"+id, `{"value":"60"}`, "If-Match", h.Get("ETag"))
-	refused(t, "a direct patch with a proposal pending", c, b, "needs-approval")
+	c, b = g.cited("alice", "DELETE", "/settings/"+id, "", "")
+	refused(t, "a direct delete", c, b, "needs-approval")
 	if v := g.value(id); v != "30" {
 		t.Errorf("value %q, want 30", v)
 	}
 }
 
-// A delete of an override in force resets it, so a listed key takes a proposed reset that is approved and confirmed.
+// A delete of an override in force resets it, so a listed key takes a request for its delete that another person voted on, run once.
 func TestDeleteOfAListedKeyNeedsApproval(t *testing.T) {
 	g := newRig(t)
 	id := g.listed("30")
-	_, _, h := g.do("alice", "GET", "/settings/"+id, "")
-	c, b, _ := g.do("alice", "DELETE", "/settings/"+id, "", "If-Match", h.Get("ETag"))
-	refused(t, "a delete in force", c, b, "needs-approval")
-	if c := g.patch("alice", id, `{"proposal":"reset"}`); c != 200 {
-		t.Fatalf("propose a reset: %d", c)
+	r := g.ask("alice", "delete_setting", id, `{}`)
+	c, b := g.cited("alice", "DELETE", "/settings/"+id, "", r)
+	refused(t, "a delete citing a request nobody voted on", c, b, "needs-approval")
+	g.mustVote("bob", r)
+	if c, b := g.cited("alice", "DELETE", "/settings/"+id, "", r); c != 204 {
+		t.Fatalf("the delete the request holds: %d %s", c, b)
 	}
-	if c := g.patch("bob", id, `{"proposal":"none"}`); c != 403 {
-		t.Errorf("confirm a reset with no approval: %d", c)
-	}
-	g.mustApprove("bob", id)
-	if c := g.patch("bob", id, `{"proposal":"none"}`); c != 200 {
-		t.Fatalf("confirm the reset: %d", c)
-	}
-	if m := g.get("/settings/" + id); m["value"] != nil || m["status"] != "inactive" {
-		t.Errorf("after the reset: %v", m)
+	if g.status(r) != "used" {
+		t.Errorf("the request is %s, want used", g.status(r))
 	}
 }
 
-// A restore brings an override back into force, so a listed key's is refused.
+// A restore brings an override back into force, so a listed key's is refused without a request.
 func TestRestoreOfAListedKeyNeedsApproval(t *testing.T) {
 	g := newRig(t)
-	_, m := g.propose("alice", "shop.api.page", "30")
-	id := m["id"].(string)
-	c, b := g.approve("bob", id, g.version(id))
-	if c != 201 {
-		t.Fatalf("approve: %d %s", c, b)
-	}
-	if c := g.confirm("bob", id, "30"); c != 200 {
-		t.Fatalf("confirm: %d", c)
-	}
+	id := g.listed("30")
 	_, _, h := g.do("alice", "GET", "/settings/"+id, "")
-	// the approvals go first (a record that live records name is not deleted), then the row as the operator's own SQL would: the API refuses it
+	// the row as the operator's own SQL would delete it: the API refuses the delete without a request
 	g.sql(`UPDATE settings SET deleted_at = now() WHERE id = $1`, id)
 	code, body, _ := g.do("alice", "POST", "/settings/"+id+"/restore", "", "If-Match", h.Get("ETag"))
 	refused(t, "a restore of an override in force", code, body, "needs-approval")
-}
-
-// A setting that a live approval names is not deleted. Once the approval is withdrawn it is, and a restore brings the proposal back but
-// not the approval, so nothing confirms it.
-func TestDeleteAndRestoreCarryNoApproval(t *testing.T) {
-	g := newRig(t)
-	_, m := g.propose("alice", "shop.api.burst", "9")
-	id := m["id"].(string)
-	c, b := g.approve("bob", id, g.version(id))
-	var a map[string]any
-	_ = json.Unmarshal([]byte(b), &a)
-	if c != 201 {
-		t.Fatalf("approve: %d %s", c, b)
-	}
-	_, _, h := g.do("alice", "GET", "/settings/"+id, "")
-	if c, b, _ := g.do("alice", "DELETE", "/settings/"+id, "", "If-Match", h.Get("ETag")); c != 409 {
-		t.Fatalf("delete a setting with a live approval: %d %s", c, b)
-	}
-	path := "/setting_approvals/" + a["id"].(string)
-	_, _, ah := g.do("bob", "GET", path, "")
-	if c, b, _ := g.do("bob", "DELETE", path, "", "If-Match", ah.Get("ETag")); c != 204 {
-		t.Fatalf("withdraw: %d %s", c, b)
-	}
-	if c, b, _ := g.do("alice", "DELETE", "/settings/"+id, "", "If-Match", h.Get("ETag")); c != 204 {
-		t.Fatalf("delete a first proposal: %d %s", c, b)
-	}
-	if c, b, _ := g.do("alice", "POST", "/settings/"+id+"/restore", "", "If-Match", fmt.Sprintf(`"%d"`, g.deletedVersion(id))); c != 200 {
-		t.Fatalf("restore it: %d %s", c, b)
-	}
-	if c := g.confirm("bob", id, "9"); c != 403 {
-		t.Errorf("confirm after a delete and a restore: %d", c)
-	}
 }
 
 // scalar is the first column of the first row of q, read from the database outside the API.
@@ -289,32 +152,36 @@ func (g *rig) scalar(q string, args ...any) (v string) {
 	return v
 }
 
-// With no table in force for the settings, nothing of them is judged an allow: confirm, reject, a direct write of a listed key, a delete and
-// a restore are refused whoever asks, and the row stays as it was. The control is the same roads before the table is taken out of force.
+// With no table in force for the settings, nothing of them is judged an allow: a direct write, a delete, a restore and a create are refused
+// whoever asks, a cited request included, and the row stays as it was.
 func TestNoTableInForceForSettingsRefusesEveryRoad(t *testing.T) {
 	g := newRig(t)
-	_, m := g.propose("alice", "shop.api.page", "30")
-	id := m["id"].(string)
-	g.mustApprove("bob", id)
+	id := g.listed("30")
+	r := g.ask("alice", "patch_setting", id, `{"value":"60"}`)
+	g.mustVote("bob", r)
 	_, _, h := g.do("alice", "GET", "/settings/"+id, "")
-	before := g.scalar(`SELECT concat_ws('|', value, proposal, proposed_value, version) FROM settings WHERE id = $1`, id)
+	before := g.scalar(`SELECT concat_ws('|', value, version) FROM settings WHERE id = $1`, id)
 	g.sql(`UPDATE decisions SET active_version_id = NULL WHERE resource = 'setting'`)
 	roads := map[string][3]string{
-		"confirm":    {"PATCH", "/settings/" + id, `{"proposal":"none","proposed_value":"30"}`},
-		"reject":     {"PATCH", "/settings/" + id, `{"proposal":"rejected"}`},
 		"direct set": {"PATCH", "/settings/" + id, `{"value":"60"}`},
 		"delete":     {"DELETE", "/settings/" + id, ""},
 		"restore":    {"POST", "/settings/" + id + "/restore", ""},
 		"create":     {"POST", "/settings", `{"key":"shop.api.burst","value":"9"}`},
 	}
-	for name, r := range roads {
+	for name, road := range roads {
 		for _, tok := range []string{"alice", "bob", "carol"} {
-			if c, b, _ := g.do(tok, r[0], r[1], r[2], "If-Match", h.Get("ETag")); c != 403 && c != 404 {
-				t.Errorf("%s as %s with no table in force: %d %s", name, tok, c, b)
+			for _, cite := range []string{"", r} {
+				hdr := []string{"If-Match", h.Get("ETag")}
+				if cite != "" {
+					hdr = append(hdr, "Approval-Request", cite)
+				}
+				if c, b, _ := g.do(tok, road[0], road[1], road[2], hdr...); c != 403 && c != 404 && c != 409 {
+					t.Errorf("%s as %s citing %q with no table in force: %d %s", name, tok, cite, c, b)
+				}
 			}
 		}
 	}
-	if after := g.scalar(`SELECT concat_ws('|', value, proposal, proposed_value, version) FROM settings WHERE id = $1`, id); after != before {
+	if after := g.scalar(`SELECT concat_ws('|', value, version) FROM settings WHERE id = $1`, id); after != before {
 		t.Errorf("the row changed: %q, was %q", after, before)
 	}
 }

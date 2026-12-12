@@ -80,6 +80,10 @@ type batchHandler struct {
 }
 
 func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
+	if len(req.Header.Values(headerApproval)) > 0 { // a batch cites nothing as a whole: each operation names its own request, so a header here would silently bind none
+		problem(w, http.StatusBadRequest, codeInvalidHeader, headerApproval+" on a batch is not read: name the request in the member approval_request of each operation")
+		return
+	}
 	raw, ok := readObject(w, req)
 	if !ok {
 		return

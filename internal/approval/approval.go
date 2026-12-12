@@ -336,6 +336,7 @@ func Cited(o model.Operation, run Run) Run {
 // Readable says whether a read of resource may bind the request rid, which its header cites: rid is open, not past its end, made by actor,
 // for resource, and for the record id when the read has one ("" for a list or an action on the collection). It marks nothing used. A read
 // that fails it goes on citing nothing, and its answer says nothing about rid.
+// Law: ApprovalRequest.never_widens
 func Readable(ctx context.Context, tx model.Tx, resource, id, rid, actor string) bool {
 	req, found, err := tx.Get(ResRequest, rid)
 	if err != nil || !found || !model.IsLive(req) || req["status"] != Open || actor == "" {

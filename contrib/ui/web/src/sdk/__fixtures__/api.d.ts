@@ -24,6 +24,122 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/approval_requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List approval requests */
+        get: operations["list_approval_requests"];
+        put?: never;
+        /** Create approval request */
+        post: operations["create_approval_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approval_requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Get approval request */
+        get: operations["get_approval_request"];
+        /** Update approval request */
+        put: operations["update_approval_request"];
+        post?: never;
+        /** hide the record; restore brings it back */
+        delete: operations["delete_approval_request"];
+        options?: never;
+        head?: never;
+        /** JSON Merge Patch: a field is set, null removes it, absent is kept */
+        patch: operations["patch_approval_request"];
+        trace?: never;
+    };
+    "/approval_requests/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel approval request */
+        post: operations["cancel_approval_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approval_requests/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** bring a deleted record back */
+        post: operations["restore_approval_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List approvals */
+        get: operations["list_approvals"];
+        put?: never;
+        /** Create approval */
+        post: operations["create_approval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approvals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Get approval */
+        get: operations["get_approval"];
+        put?: never;
+        post?: never;
+        /** hide the record for good */
+        delete: operations["delete_approval"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/batch": {
         parameters: {
             query?: never;
@@ -745,6 +861,261 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        approval: {
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
+            approval_request_id?: string;
+            /** @description The voter's account meets the authors of the request; stamped by core. Set by z0 or the module, never by a client. */
+            readonly by_author?: boolean;
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /** Format: uuid */
+            readonly id: string;
+            reason?: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly updated_by?: string;
+            /** @enum {string} */
+            verdict?: "approve" | "reject";
+            /** Format: int64 */
+            readonly version: number;
+        };
+        approval_create: {
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
+            approval_request_id: string;
+            /** @description The voter's account meets the authors of the request; stamped by core. Set by z0 or the module, never by a client. */
+            readonly by_author?: boolean;
+            /** Format: date-time */
+            readonly created_at?: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /**
+             * Format: uuid
+             * @description optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409
+             */
+            id?: string;
+            reason?: string;
+            /** Format: date-time */
+            readonly updated_at?: string;
+            readonly updated_by?: string;
+            /** @enum {string} */
+            verdict: "approve" | "reject";
+            /** Format: int64 */
+            readonly version?: number;
+        };
+        approval_patch: {
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
+            approval_request_id?: string | null;
+            /** @description The voter's account meets the authors of the request; stamped by core. Set by z0 or the module, never by a client. */
+            readonly by_author?: boolean | null;
+            reason?: string | null;
+            /** @enum {string|null} */
+            verdict?: "approve" | "reject" | null;
+        };
+        approval_replace: {
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
+            approval_request_id: string;
+            /** @description The voter's account meets the authors of the request; stamped by core. Set by z0 or the module, never by a client. */
+            readonly by_author?: boolean;
+            /** Format: date-time */
+            readonly created_at?: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /** Format: uuid */
+            readonly id?: string;
+            reason?: string;
+            /** Format: date-time */
+            readonly updated_at?: string;
+            readonly updated_by?: string;
+            /** @enum {string} */
+            verdict: "approve" | "reject";
+            /** Format: int64 */
+            readonly version?: number;
+        };
+        approval_request: {
+            /** @description The ids of the requester, the agents it acted through and the makers of the records the input names: a vote of one of them counts as by_author; stamped by core. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly authors?: unknown;
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /**
+             * Format: date-time
+             * @description The instant after which the request cannot be voted on or run, by the database's clock. Immutable: set on create, never changed.
+             */
+            expires_at?: string;
+            /** Format: uuid */
+            readonly id: string;
+            /** @description The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
+            input?: unknown;
+            /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
+            operation?: string;
+            /** @description The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed. */
+            record_id?: string;
+            /**
+             * Format: int64
+             * @description The version of the record when the request was made: any write of it after this voids the request; stamped by core. Set by z0 or the module, never by a client.
+             */
+            readonly record_version?: number;
+            /** @description The resource of the operation; stamped by core. Set by z0 or the module, never by a client. */
+            readonly resource?: string;
+            /**
+             * @description open; used: the run it names committed, set by core alone; cancelled.
+             * @default open
+             * @enum {string}
+             */
+            status?: "open" | "used" | "cancelled";
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly updated_by?: string;
+            /** Format: int64 */
+            readonly version: number;
+        };
+        approval_request_create: {
+            /** @description The ids of the requester, the agents it acted through and the makers of the records the input names: a vote of one of them counts as by_author; stamped by core. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly authors?: unknown;
+            /** Format: date-time */
+            readonly created_at?: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /**
+             * Format: date-time
+             * @description The instant after which the request cannot be voted on or run, by the database's clock. Immutable: set on create, never changed.
+             */
+            expires_at: string;
+            /**
+             * Format: uuid
+             * @description optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409
+             */
+            id?: string;
+            /** @description The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
+            input: unknown;
+            /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
+            operation: string;
+            /** @description The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed. */
+            record_id?: string;
+            /**
+             * Format: int64
+             * @description The version of the record when the request was made: any write of it after this voids the request; stamped by core. Set by z0 or the module, never by a client.
+             */
+            readonly record_version?: number;
+            /** @description The resource of the operation; stamped by core. Set by z0 or the module, never by a client. */
+            readonly resource?: string;
+            /**
+             * @description open; used: the run it names committed, set by core alone; cancelled.
+             * @default open
+             * @enum {string}
+             */
+            status?: "open" | "used" | "cancelled";
+            /** Format: date-time */
+            readonly updated_at?: string;
+            readonly updated_by?: string;
+            /** Format: int64 */
+            readonly version?: number;
+        };
+        approval_request_patch: {
+            /** @description The ids of the requester, the agents it acted through and the makers of the records the input names: a vote of one of them counts as by_author; stamped by core. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly authors?: unknown;
+            /**
+             * Format: date-time
+             * @description The instant after which the request cannot be voted on or run, by the database's clock. Immutable: set on create, never changed.
+             */
+            expires_at?: string | null;
+            /** @description The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
+            input?: unknown;
+            /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
+            operation?: string | null;
+            /** @description The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed. */
+            record_id?: string | null;
+            /**
+             * Format: int64
+             * @description The version of the record when the request was made: any write of it after this voids the request; stamped by core. Set by z0 or the module, never by a client.
+             */
+            readonly record_version?: number | null;
+            /** @description The resource of the operation; stamped by core. Set by z0 or the module, never by a client. */
+            readonly resource?: string | null;
+            /**
+             * @description open; used: the run it names committed, set by core alone; cancelled.
+             * @enum {string|null}
+             */
+            status?: "open" | "used" | "cancelled" | null;
+        };
+        approval_request_replace: {
+            /** @description The ids of the requester, the agents it acted through and the makers of the records the input names: a vote of one of them counts as by_author; stamped by core. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly authors?: unknown;
+            /** Format: date-time */
+            readonly created_at?: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /**
+             * Format: date-time
+             * @description The instant after which the request cannot be voted on or run, by the database's clock. Immutable: set on create, never changed.
+             */
+            expires_at: string;
+            /** Format: uuid */
+            readonly id?: string;
+            /** @description The body the run must send, in its prepared form; {} for an operation with no body. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
+            input: unknown;
+            /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
+            operation: string;
+            /** @description The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed. */
+            record_id?: string;
+            /**
+             * Format: int64
+             * @description The version of the record when the request was made: any write of it after this voids the request; stamped by core. Set by z0 or the module, never by a client.
+             */
+            readonly record_version?: number;
+            /** @description The resource of the operation; stamped by core. Set by z0 or the module, never by a client. */
+            readonly resource?: string;
+            /**
+             * @description open; used: the run it names committed, set by core alone; cancelled.
+             * @default open
+             * @enum {string}
+             */
+            status?: "open" | "used" | "cancelled";
+            /** Format: date-time */
+            readonly updated_at?: string;
+            readonly updated_by?: string;
+            /** Format: int64 */
+            readonly version?: number;
+        };
         customer: {
             /** Format: date-time */
             readonly created_at: string;
@@ -2023,7 +2394,7 @@ export interface components {
              * @description which failure; stable, for a client to branch on
              * @enum {string}
              */
-            code: "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
+            code: "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "approval_refused" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
             /** @description with the code forbidden or undetermined, when a decision table refused: the name of the decision table that refused */
             decision?: string;
             detail?: string;
@@ -2033,7 +2404,7 @@ export interface components {
                  * @description the fault of a field, or the problem code of the operation
                  * @enum {string}
                  */
-                code: "required" | "wrong_type" | "unknown_field" | "too_short" | "too_long" | "not_in_enum" | "too_small" | "too_large" | "forbidden_character" | "invalid_id" | "immutable" | "generated" | "too_deep" | "action_refused" | "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
+                code: "required" | "wrong_type" | "unknown_field" | "too_short" | "too_long" | "not_in_enum" | "too_small" | "too_large" | "forbidden_character" | "invalid_id" | "immutable" | "generated" | "too_deep" | "action_refused" | "unknown_operation" | "no_target" | "no_input" | "in_past" | "request_closed" | "one_vote" | "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "approval_refused" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
                 detail: string;
                 /** @description a JSON Pointer (RFC 6901) to the member at fault */
                 field?: string;
@@ -2366,7 +2737,10 @@ export interface components {
             };
         };
     };
-    parameters: never;
+    parameters: {
+        /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+        ApprovalRequest: string;
+    };
     requestBodies: never;
     headers: never;
     pathItems: never;
@@ -2412,6 +2786,1190 @@ export interface operations {
             };
         };
     };
+    list_approval_requests: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description the next value of the previous page; it belongs to the sort that made it */
+                cursor?: string;
+                /** @description a - in front sorts downwards; the record id breaks ties */
+                sort?: "created_at" | "-created_at" | "updated_at" | "-updated_at";
+                /** @description also list the deleted records */
+                include_deleted?: boolean;
+                /** @description id equal to one of the values */
+                id_in?: string[];
+                /** @description created_at greater than the value */
+                created_at_gt?: string;
+                /** @description created_at greater than or equal to the value */
+                created_at_gte?: string;
+                /** @description created_at less than the value */
+                created_at_lt?: string;
+                /** @description created_at less than or equal to the value */
+                created_at_lte?: string;
+                /** @description updated_at greater than the value */
+                updated_at_gt?: string;
+                /** @description updated_at greater than or equal to the value */
+                updated_at_gte?: string;
+                /** @description updated_at less than the value */
+                updated_at_lt?: string;
+                /** @description updated_at less than or equal to the value */
+                updated_at_lte?: string;
+                /** @description operation equal to the value */
+                operation?: string;
+                /** @description resource equal to the value */
+                resource?: string;
+                /** @description record_id equal to the value */
+                record_id?: string;
+                /** @description status equal to the value */
+                status?: "open" | "used" | "cancelled";
+                /** @description status equal to one of the values */
+                status_in?: ("open" | "used" | "cancelled")[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description a page of approval_requests */
+            200: {
+                headers: {
+                    /** @description the first and the next page (RFC 8288): <href>; rel="first", <href>; rel="next" */
+                    Link?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["approval_request"][];
+                        /** @description cursor of the next page; absent on the last page */
+                        next?: string;
+                    };
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    create_approval_request: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["approval_request_create"];
+            };
+        };
+        responses: {
+            /** @description created */
+            201: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    /** @description the URL of the new record */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["approval_request"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the body is larger than 4,259,840 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Content-Type is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    get_approval_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description approval_request */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["approval_request"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    update_approval_request: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["approval_request_replace"];
+            };
+        };
+        responses: {
+            /** @description updated */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["approval_request"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the body is larger than 4,259,840 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Content-Type is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    delete_approval_request: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description z0 Hypermedia only (Accept: application/vnd.z0+json): deleted, and the record as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the If-Match header cannot be used */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description a live record still names it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    patch_approval_request: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["approval_request_patch"];
+                "application/merge-patch+json": components["schemas"]["approval_request_patch"];
+            };
+        };
+        responses: {
+            /** @description patched */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["approval_request"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record kept changing; try again */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the body is larger than 4,259,840 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Content-Type is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    cancel_approval_request: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description cancel */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["approval_request"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record kept changing; try again */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    restore_approval_request: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description restored */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["approval_request"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description the If-Match header cannot be used */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    list_approvals: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description the next value of the previous page; it belongs to the sort that made it */
+                cursor?: string;
+                /** @description a - in front sorts downwards; the record id breaks ties */
+                sort?: "created_at" | "-created_at" | "updated_at" | "-updated_at";
+                /** @description also list the deleted records */
+                include_deleted?: boolean;
+                /** @description z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it */
+                expand?: "approval_request"[];
+                /** @description id equal to one of the values */
+                id_in?: string[];
+                /** @description created_at greater than the value */
+                created_at_gt?: string;
+                /** @description created_at greater than or equal to the value */
+                created_at_gte?: string;
+                /** @description created_at less than the value */
+                created_at_lt?: string;
+                /** @description created_at less than or equal to the value */
+                created_at_lte?: string;
+                /** @description updated_at greater than the value */
+                updated_at_gt?: string;
+                /** @description updated_at greater than or equal to the value */
+                updated_at_gte?: string;
+                /** @description updated_at less than the value */
+                updated_at_lt?: string;
+                /** @description updated_at less than or equal to the value */
+                updated_at_lte?: string;
+                /** @description approval_request_id equal to the value */
+                approval_request_id?: string;
+                /** @description approval_request_id equal to one of the values */
+                approval_request_id_in?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description a page of approvals */
+            200: {
+                headers: {
+                    /** @description the first and the next page (RFC 8288): <href>; rel="first", <href>; rel="next" */
+                    Link?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["approval"][];
+                        /** @description cursor of the next page; absent on the last page */
+                        next?: string;
+                    };
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    create_approval: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["approval_create"];
+            };
+        };
+        responses: {
+            /** @description created */
+            201: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    /** @description the URL of the new record */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["approval"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the body is larger than 4,259,840 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Content-Type is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    get_approval: {
+        parameters: {
+            query?: {
+                /** @description z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it */
+                expand?: "approval_request"[];
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description approval */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["approval"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    delete_approval: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description z0 Hypermedia only (Accept: application/vnd.z0+json): deleted, and the record as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the If-Match header cannot be used */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
     batch: {
         parameters: {
             query?: never;
@@ -2431,12 +3989,22 @@ export interface operations {
                      */
                     dry_run?: boolean;
                     operations: ({
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["customer_create"];
                         /** @constant */
                         op: "create";
                         /** @constant */
                         resource: "customers";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["customer_replace"];
                         /** Format: uuid */
                         id: string;
@@ -2447,6 +4015,11 @@ export interface operations {
                         /** @constant */
                         resource: "customers";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["customer_patch"];
                         /** Format: uuid */
                         id: string;
@@ -2457,6 +4030,11 @@ export interface operations {
                         /** @constant */
                         resource: "customers";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2466,6 +4044,11 @@ export interface operations {
                         /** @constant */
                         resource: "customers";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2475,12 +4058,22 @@ export interface operations {
                         /** @constant */
                         resource: "customers";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["order_create"];
                         /** @constant */
                         op: "create";
                         /** @constant */
                         resource: "orders";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["order_replace"];
                         /** Format: uuid */
                         id: string;
@@ -2491,6 +4084,11 @@ export interface operations {
                         /** @constant */
                         resource: "orders";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["order_patch"];
                         /** Format: uuid */
                         id: string;
@@ -2501,6 +4099,11 @@ export interface operations {
                         /** @constant */
                         resource: "orders";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2510,6 +4113,11 @@ export interface operations {
                         /** @constant */
                         resource: "orders";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2519,12 +4127,22 @@ export interface operations {
                         /** @constant */
                         resource: "orders";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["product_create"];
                         /** @constant */
                         op: "create";
                         /** @constant */
                         resource: "products";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["product_replace"];
                         /** Format: uuid */
                         id: string;
@@ -2535,6 +4153,11 @@ export interface operations {
                         /** @constant */
                         resource: "products";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["product_patch"];
                         /** Format: uuid */
                         id: string;
@@ -2545,6 +4168,11 @@ export interface operations {
                         /** @constant */
                         resource: "products";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2554,6 +4182,11 @@ export interface operations {
                         /** @constant */
                         resource: "products";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2563,12 +4196,22 @@ export interface operations {
                         /** @constant */
                         resource: "products";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["decision_create"];
                         /** @constant */
                         op: "create";
                         /** @constant */
                         resource: "decisions";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["decision_replace"];
                         /** Format: uuid */
                         id: string;
@@ -2579,6 +4222,11 @@ export interface operations {
                         /** @constant */
                         resource: "decisions";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["decision_patch"];
                         /** Format: uuid */
                         id: string;
@@ -2589,6 +4237,11 @@ export interface operations {
                         /** @constant */
                         resource: "decisions";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2598,6 +4251,11 @@ export interface operations {
                         /** @constant */
                         resource: "decisions";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2607,6 +4265,11 @@ export interface operations {
                         /** @constant */
                         resource: "decisions";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: {
                             /**
                              * Format: uuid
@@ -2631,12 +4294,22 @@ export interface operations {
                         /** @constant */
                         resource: "decisions";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["decision_version_create"];
                         /** @constant */
                         op: "create";
                         /** @constant */
                         resource: "decision_versions";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2646,12 +4319,22 @@ export interface operations {
                         /** @constant */
                         resource: "decision_versions";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["flow_create"];
                         /** @constant */
                         op: "create";
                         /** @constant */
                         resource: "flows";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["flow_replace"];
                         /** Format: uuid */
                         id: string;
@@ -2662,6 +4345,11 @@ export interface operations {
                         /** @constant */
                         resource: "flows";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["flow_patch"];
                         /** Format: uuid */
                         id: string;
@@ -2672,6 +4360,11 @@ export interface operations {
                         /** @constant */
                         resource: "flows";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2681,6 +4374,11 @@ export interface operations {
                         /** @constant */
                         resource: "flows";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2690,6 +4388,11 @@ export interface operations {
                         /** @constant */
                         resource: "flows";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: {
                             /**
                              * Format: uuid
@@ -2706,12 +4409,22 @@ export interface operations {
                         /** @constant */
                         resource: "flows";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["flow_version_create"];
                         /** @constant */
                         op: "create";
                         /** @constant */
                         resource: "flow_versions";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2721,12 +4434,22 @@ export interface operations {
                         /** @constant */
                         resource: "flow_versions";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["flow_run_create"];
                         /** @constant */
                         op: "create";
                         /** @constant */
                         resource: "flow_runs";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["flow_run_replace"];
                         /** Format: uuid */
                         id: string;
@@ -2737,6 +4460,11 @@ export interface operations {
                         /** @constant */
                         resource: "flow_runs";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["flow_run_patch"];
                         /** Format: uuid */
                         id: string;
@@ -2747,6 +4475,11 @@ export interface operations {
                         /** @constant */
                         resource: "flow_runs";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2756,6 +4489,11 @@ export interface operations {
                         /** @constant */
                         resource: "flow_runs";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2765,6 +4503,11 @@ export interface operations {
                         /** @constant */
                         resource: "flow_runs";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2774,6 +4517,11 @@ export interface operations {
                         /** @constant */
                         resource: "flow_runs";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2783,6 +4531,11 @@ export interface operations {
                         /** @constant */
                         resource: "flow_runs";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2792,6 +4545,11 @@ export interface operations {
                         /** @constant */
                         resource: "flow_runs";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2801,6 +4559,11 @@ export interface operations {
                         /** @constant */
                         resource: "flow_runs";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2810,12 +4573,22 @@ export interface operations {
                         /** @constant */
                         resource: "flow_runs";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["flow_step_create"];
                         /** @constant */
                         op: "create";
                         /** @constant */
                         resource: "flow_steps";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["flow_step_replace"];
                         /** Format: uuid */
                         id: string;
@@ -2826,6 +4599,11 @@ export interface operations {
                         /** @constant */
                         resource: "flow_steps";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["flow_step_patch"];
                         /** Format: uuid */
                         id: string;
@@ -2836,6 +4614,11 @@ export interface operations {
                         /** @constant */
                         resource: "flow_steps";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2845,6 +4628,11 @@ export interface operations {
                         /** @constant */
                         resource: "flow_steps";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2854,12 +4642,22 @@ export interface operations {
                         /** @constant */
                         resource: "flow_steps";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["flow_wait_create"];
                         /** @constant */
                         op: "create";
                         /** @constant */
                         resource: "flow_waits";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["flow_wait_replace"];
                         /** Format: uuid */
                         id: string;
@@ -2870,6 +4668,11 @@ export interface operations {
                         /** @constant */
                         resource: "flow_waits";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["flow_wait_patch"];
                         /** Format: uuid */
                         id: string;
@@ -2880,6 +4683,11 @@ export interface operations {
                         /** @constant */
                         resource: "flow_waits";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2889,6 +4697,11 @@ export interface operations {
                         /** @constant */
                         resource: "flow_waits";
                     } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
@@ -2897,6 +4710,114 @@ export interface operations {
                         op: "restore";
                         /** @constant */
                         resource: "flow_waits";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        body: components["schemas"]["approval_request_create"];
+                        /** @constant */
+                        op: "create";
+                        /** @constant */
+                        resource: "approval_requests";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        body: components["schemas"]["approval_request_replace"];
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "update";
+                        /** @constant */
+                        resource: "approval_requests";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        body: components["schemas"]["approval_request_patch"];
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "patch";
+                        /** @constant */
+                        resource: "approval_requests";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "delete";
+                        /** @constant */
+                        resource: "approval_requests";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "restore";
+                        /** @constant */
+                        resource: "approval_requests";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "cancel";
+                        /** @constant */
+                        resource: "approval_requests";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        body: components["schemas"]["approval_create"];
+                        /** @constant */
+                        op: "create";
+                        /** @constant */
+                        resource: "approvals";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "delete";
+                        /** @constant */
+                        resource: "approvals";
                     })[];
                 };
             };
@@ -2915,8 +4836,8 @@ export interface operations {
                         dry_run?: boolean;
                         results: {
                             /** @enum {string} */
-                            op: "activate" | "compensate" | "create" | "delete" | "evaluate" | "patch" | "pause" | "restore" | "resume" | "retry" | "terminate" | "update";
-                            record?: components["schemas"]["customer"] | components["schemas"]["order"] | components["schemas"]["product"] | components["schemas"]["decision"] | components["schemas"]["decision_evaluation"] | components["schemas"]["decision_version"] | components["schemas"]["flow"] | components["schemas"]["flow_version"] | components["schemas"]["flow_run"] | components["schemas"]["flow_step"] | components["schemas"]["flow_wait"];
+                            op: "activate" | "cancel" | "compensate" | "create" | "delete" | "evaluate" | "patch" | "pause" | "restore" | "resume" | "retry" | "terminate" | "update";
+                            record?: components["schemas"]["customer"] | components["schemas"]["order"] | components["schemas"]["product"] | components["schemas"]["decision"] | components["schemas"]["decision_evaluation"] | components["schemas"]["decision_version"] | components["schemas"]["flow"] | components["schemas"]["flow_version"] | components["schemas"]["flow_run"] | components["schemas"]["flow_step"] | components["schemas"]["flow_wait"] | components["schemas"]["approval_request"] | components["schemas"]["approval"];
                             /** @description the status the same operation alone would answer with */
                             status: number;
                         }[];
@@ -3098,6 +5019,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -3255,6 +5178,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -3375,6 +5300,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -3484,6 +5411,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -3614,6 +5543,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -3799,6 +5730,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -3968,6 +5901,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -4168,6 +6103,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -4337,6 +6274,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -4466,6 +6405,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -4575,6 +6516,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -4705,6 +6648,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -4932,6 +6877,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -5146,6 +7093,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -5315,6 +7264,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -5444,6 +7395,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -5553,6 +7506,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -5683,6 +7638,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -5790,6 +7747,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -5897,6 +7856,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -6004,6 +7965,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -6111,6 +8074,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -6218,6 +8183,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -6416,6 +8383,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -6585,6 +8554,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -6714,6 +8685,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -6814,6 +8787,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -6944,6 +8919,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -7140,6 +9117,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -7309,6 +9288,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -7511,6 +9492,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -7680,6 +9663,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -7800,6 +9785,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -7900,6 +9887,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -8030,6 +10019,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -8219,6 +10210,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -8388,6 +10381,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -8517,6 +10512,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -8626,6 +10623,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -8756,6 +10755,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -8891,6 +10892,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -9113,6 +11116,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -9282,6 +11287,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -9411,6 +11418,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -9511,6 +11520,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -9641,6 +11652,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -9833,6 +11846,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -9990,6 +12005,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -10119,6 +12136,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -10219,6 +12238,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };
@@ -10349,6 +12370,8 @@ export interface operations {
             header: {
                 /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
                 "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
                 /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
                 "Idempotency-Key"?: string;
             };

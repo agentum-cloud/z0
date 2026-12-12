@@ -4,617 +4,90 @@
   "resource": "setting",
   "table": {
    "hit": "PRIORITY",
-   "outputs": [
-    {
-     "name": "effect",
-     "values": [
-      "deny",
-      "allow"
-     ]
-    }
-   ],
-   "default": {
-    "effect": "deny"
-   },
-   "rows": [
-    {
-     "key": "hide",
-     "then": {
-      "effect": "deny"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "redacted",
-        "eq": true
-       },
-       {
-        "field": "$request.scopes",
-        "lacks": "settings:reveal"
-       }
-      ]
-     }
-    },
-    {
-     "key": "needs-approval-create",
-     "then": {
-      "effect": "deny"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "create"
-        ]
-       },
-       {
-        "any": [
-         {
-          "field": "base",
-          "eq": "shop.api.page"
-         },
-         {
-          "field": "base",
-          "eq": "shop.api.burst"
-         }
-        ]
-       },
-       {
-        "field": "$new.value",
-        "ne": null
-       }
-      ]
-     }
-    },
-    {
-     "key": "needs-approval-delete",
-     "then": {
-      "effect": "deny"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "delete",
-         "restore"
-        ]
-       },
-       {
-        "any": [
-         {
-          "field": "base",
-          "eq": "shop.api.page"
-         },
-         {
-          "field": "base",
-          "eq": "shop.api.burst"
-         }
-        ]
-       },
-       {
-        "field": "status",
-        "eq": "active"
-       }
-      ]
-     }
-    },
-    {
-     "key": "needs-approval",
-     "then": {
-      "effect": "deny"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "update",
-         "patch"
-        ]
-       },
-       {
-        "any": [
-         {
-          "field": "base",
-          "eq": "shop.api.page"
-         },
-         {
-          "field": "base",
-          "eq": "shop.api.burst"
-         }
-        ]
-       },
-       {
-        "field": "$new.value",
-        "ne": null
-       },
-       {
-        "any": [
-         {
-          "field": "$old.value",
-          "eq": null
-         },
-         {
-          "field": "$new.value",
-          "ne": {
-           "ref": "$old.value"
-          }
-         }
-        ]
-       },
-       {
-        "any": [
-         {
-          "field": "$new.proposal",
-          "ne": "none"
-         },
-         {
-          "field": "$old.proposal",
-          "in": [
-           "none",
-           "rejected"
-          ]
-         }
-        ]
-       }
-      ]
-     }
-    },
-    {
-     "key": "pending-delete",
-     "then": {
-      "effect": "deny"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "delete"
-        ]
-       },
-       {
-        "field": "$old.proposal",
-        "in": [
-         "set",
-         "reset"
-        ]
-       },
-       {
-        "any": [
-         {
-          "field": "$request.kind",
-          "ne": "person"
-         },
-         {"field": "$actor.via", "intersects": {"ref": "$actor.via"}},
-         {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}
-        ]
-       },
-       {
-        "field": "$old.proposed_by",
-        "ne": {
-         "ref": "$actor.id"
-        }
-       }
-      ]
-     }
-    },
-    {
-     "key": "approvals-missing",
-     "then": {
-      "effect": "deny"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "confirm"
-        ]
-       },
-       {
-        "field": "$input.approvals",
-        "lt": 1
-       }
-      ]
-     }
-    },
-    {
-     "key": "own-proposal",
-     "then": {
-      "effect": "deny"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "confirm"
-        ]
-       },
-       {
-        "field": "$old.proposed_by",
-        "eq": {
-         "ref": "$actor.id"
-        }
-       }
-      ]
-     }
-    },
-    {
-     "key": "own-proposal-via",
-     "then": {
-      "effect": "deny"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "confirm"
-        ]
-       },
-       {
-        "field": "$old.proposed_via",
-        "ne": null
-       },
-       {
-        "field": "$old.proposed_via",
-        "intersects": {
-         "set": [
-          {"ref": "$actor.id"},
-          {"ref": "$actor.via"}
-         ]
-        }
-       }
-      ]
-     }
-    },
-    {
-     "key": "read",
-     "then": {
-      "effect": "allow"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "get",
-         "list"
-        ]
-       },
-       {
-        "field": "$request.scopes",
-        "has": "settings:read"
-       }
-      ]
-     }
-    },
-    {
-     "key": "write",
-     "then": {
-      "effect": "allow"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "create",
-         "update",
-         "patch",
-         "delete",
-         "restore"
-        ]
-       },
-       {
-        "field": "$request.scopes",
-        "has": "settings:update"
-       }
-      ]
-     }
-    },
-    {
-     "key": "person-decides",
-     "then": {
-      "effect": "allow"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "confirm",
-         "reject"
-        ]
-       },
-       {
-        "field": "$request.kind",
-        "eq": "person"
-       },
-       {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]}
-      ]
-     }
-    },
-    {
-     "key": "proposer-withdraws",
-     "then": {
-      "effect": "allow"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "reject"
-        ]
-       },
-       {
-        "field": "$old.proposed_by",
-        "eq": {
-         "ref": "$actor.id"
-        }
-       }
-      ]
-     }
-    }
-   ],
+   "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+   "default": {"effect": "deny"},
    "inputs": [
-    {
-     "name": "approvals",
-     "value": {
-      "count": {
-       "resource": "setting_approval",
-       "where": {
-        "all": [
-         {
-          "field": "setting_id",
-          "eq": {
-           "ref": "$record.id"
-          }
-         },
-         {
-          "field": "record_version",
-          "eq": {
-           "ref": "$old.version"
-          }
-         }
-        ]
-       }
-      }
-     }
-    }
+    {"name": "votes", "value": {"count": {"resource": "approval", "where": {"all": [
+     {"field": "approval_request_id", "eq": {"ref": "$request.approval_request"}},
+     {"field": "verdict", "eq": "approve"},
+     {"field": "by_author", "eq": false}
+    ]}}}}
+   ],
+   "rows": [
+    {"key": "hide", "then": {"effect": "deny"}, "when": {"all": [
+     {"field": "redacted", "eq": true},
+     {"field": "$request.scopes", "lacks": "settings:reveal"}
+    ]}},
+    {"key": "needs-approval", "then": {"effect": "deny"}, "when": {"all": [
+     {"field": "$request.action", "in": ["create", "update", "patch", "delete", "restore"]},
+     {"field": "base", "in": ["shop.api.page", "shop.api.burst"]},
+     {"any": [
+      {"field": "$request.approval_request", "eq": null},
+      {"field": "$input.votes", "lt": 1}
+     ]}
+    ]}},
+    {"key": "read", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["get", "list"]},
+     {"field": "$request.scopes", "has": "settings:read"}
+    ]}},
+    {"key": "write", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["create", "update", "patch", "delete", "restore"]},
+     {"field": "$request.scopes", "has": "settings:update"}
+    ]}}
    ]
   }
  },
  {
-  "name": "setting-approvals-access",
-  "resource": "setting_approval",
+  "name": "approval-requests-access",
+  "resource": "approval_request",
   "table": {
    "hit": "PRIORITY",
-   "outputs": [
-    {
-     "name": "effect",
-     "values": [
-      "deny",
-      "allow"
-     ]
-    }
-   ],
-   "default": {
-    "effect": "deny"
-   },
+   "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+   "default": {"effect": "deny"},
    "rows": [
-    {
-     "key": "stale-version",
-     "then": {
-      "effect": "deny"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "create"
-        ]
-       },
-       {
-        "field": "$input.current",
-        "ne": 1
-       }
-      ]
-     }
-    },
-    {
-     "key": "own-proposal",
-     "then": {
-      "effect": "deny"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "create"
-        ]
-       },
-       {
-        "field": "$input.proposed",
-        "gte": 1
-       }
-      ]
-     }
-    },
-    {
-     "key": "read",
-     "then": {
-      "effect": "allow"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "get",
-         "list"
-        ]
-       },
-       {
-        "field": "$request.scopes",
-        "has": "settings:read"
-       }
-      ]
-     }
-    },
-    {
-     "key": "approve",
-     "then": {
-      "effect": "allow"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "create"
-        ]
-       },
-       {
-        "all": [
-         {
-          "field": "$request.kind",
-          "eq": "person"
-         },
-         {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]}
-        ]
-       },
-       {
-        "field": "$request.scopes",
-        "has": "settings:update"
-       }
-      ]
-     }
-    },
-    {
-     "key": "withdraw",
-     "then": {
-      "effect": "allow"
-     },
-     "when": {
-      "all": [
-       {
-        "field": "$request.action",
-        "in": [
-         "delete"
-        ]
-       },
-       {
-        "field": "created_by",
-        "eq": {
-         "ref": "$actor.id"
-        }
-       }
-      ]
-     }
-    }
-   ],
-   "inputs": [
-    {
-     "name": "current",
-     "value": {
-      "count": {
-       "resource": "setting",
-       "where": {
-        "all": [
-         {
-          "field": "id",
-          "eq": {
-           "ref": "$new.setting_id"
-          }
-         },
-         {
-          "field": "version",
-          "eq": {
-           "ref": "$new.record_version"
-          }
-         },
-         {
-          "any": [
-           {
-            "field": "redacted",
-            "eq": false
-           },
-           {
-            "field": "$request.scopes",
-            "has": "settings:reveal"
-           }
-          ]
-         }
-        ]
-       }
-      }
-     }
-    },
-    {
-     "name": "proposed",
-     "value": {
-      "count": {
-       "resource": "setting",
-       "where": {
-        "all": [
-         {
-          "field": "id",
-          "eq": {
-           "ref": "$new.setting_id"
-          }
-         },
-         {
-          "any": [
-           {
-            "all": [
-             {
-              "field": "proposed_by",
-              "ne": null
-             },
-             {
-              "field": "proposed_by",
-              "eq": {
-               "ref": "$actor.id"
-              }
-             }
-            ]
-           },
-           {
-            "all": [
-             {
-              "field": "proposed_via",
-              "ne": null
-             },
-             {
-              "field": "proposed_via",
-              "intersects": {
-               "set": [
-                {
-                 "ref": "$actor.id"
-                },
-                {
-                 "ref": "$actor.via"
-                }
-               ]
-              }
-             }
-            ]
-           }
-          ]
-         }
-        ]
-       }
-      }
-     }
-    }
+    {"key": "read", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["get", "list"]},
+     {"field": "$request.scopes", "has": "approval_requests:read"}
+    ]}},
+    {"key": "ask", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["create"]},
+     {"field": "$request.scopes", "has": "approval_requests:create"}
+    ]}},
+    {"key": "cancel-own", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["cancel"]},
+     {"field": "created_by", "eq": {"ref": "$actor.id"}}
+    ]}}
+   ]
+  }
+ },
+ {
+  "name": "approvals-access",
+  "resource": "approval",
+  "table": {
+   "hit": "PRIORITY",
+   "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+   "default": {"effect": "deny"},
+   "rows": [
+    {"key": "approve-person-only", "then": {"effect": "deny"}, "when": {"all": [
+     {"field": "$request.action", "in": ["create"]},
+     {"any": [
+      {"field": "$request.kind", "ne": "person"},
+      {"field": "$actor.via", "intersects": {"ref": "$actor.via"}},
+      {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}
+     ]}
+    ]}},
+    {"key": "read", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["get", "list"]},
+     {"field": "$request.scopes", "has": "approvals:read"}
+    ]}},
+    {"key": "vote", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["create"]},
+     {"field": "$request.scopes", "has": "approvals:create"}
+    ]}},
+    {"key": "withdraw-own-only", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["delete"]},
+     {"field": "created_by", "eq": {"ref": "$actor.id"}}
+    ]}}
    ]
   }
  }

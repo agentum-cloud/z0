@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -85,15 +86,6 @@ func (g *rig) set(tok, key, value string) (int, map[string]any) {
 	return code, m
 }
 
-// propose has tok propose value for key and answers the status and the record.
-func (g *rig) propose(tok, key, value string) (int, map[string]any) {
-	g.t.Helper()
-	code, body, _ := g.do(tok, "POST", "/settings", fmt.Sprintf(`{"key":%q,"proposal":"set","proposed_value":%q}`, key, value))
-	var m map[string]any
-	_ = json.Unmarshal([]byte(body), &m)
-	return code, m
-}
-
 // get is the record at path as alice reads it.
 func (g *rig) get(path string) map[string]any {
 	g.t.Helper()
@@ -103,26 +95,11 @@ func (g *rig) get(path string) map[string]any {
 	return m
 }
 
-// version is the version of the setting id now.
-func (g *rig) version(id string) int {
+// value is the stored value of the setting id.
+func (g *rig) value(id string) string {
 	g.t.Helper()
-	v, _ := g.get("/settings/" + id)["version"].(float64)
-	return int(v)
-}
-
-// approve has tok approve version v of the setting id.
-func (g *rig) approve(tok, id string, v int) (int, string) {
-	g.t.Helper()
-	code, body, _ := g.do(tok, "POST", "/setting_approvals", fmt.Sprintf(`{"setting_id":%q,"record_version":%d}`, id, v))
-	return code, body
-}
-
-// mustApprove is an approval of the version in force that has to be accepted.
-func (g *rig) mustApprove(tok, id string) {
-	g.t.Helper()
-	if c, b := g.approve(tok, id, g.version(id)); c != 201 {
-		g.t.Fatalf("%s approves: %d %s", tok, c, b)
-	}
+	v, _ := g.get("/settings/" + id)["value"].(string)
+	return v
 }
 
 // patch is a write to a record with the ETag it has.
@@ -133,92 +110,150 @@ func (g *rig) patch(tok, id, body string) int {
 	return code
 }
 
-func (g *rig) confirm(tok, id, v string) int {
-	return g.patch(tok, id, `{"proposal":"none","proposed_value":"`+v+`"}`)
-}
-
-func (g *rig) state(id string) (proposal, value string) {
+// ask has tok make an approval_request to run the operation op (an operationId) on the record, "" for a create, with input as its body,
+// and answers its id. The request ends in an hour.
+func (g *rig) ask(tok, op, record, input string) string {
 	g.t.Helper()
-	_, body, _ := g.do("alice", "GET", "/settings/"+id, "")
+	rec := ""
+	if record != "" {
+		rec = fmt.Sprintf(`"record_id":%q,`, record)
+	}
+	code, body, _ := g.do(tok, "POST", "/approval_requests", fmt.Sprintf(`{"operation":%q,%s"input":%s,"expires_at":%q}`, op, rec, input, time.Now().Add(time.Hour).UTC().Format(time.RFC3339)))
 	var m map[string]any
 	_ = json.Unmarshal([]byte(body), &m)
-	proposal, _ = m["proposal"].(string)
-	value, _ = m["value"].(string)
-	return
+	id, _ := m["id"].(string)
+	if code != 201 || id == "" {
+		g.t.Fatalf("%s asks to run %s: %d %s", tok, op, code, body)
+	}
+	return id
 }
 
-// A key no row lists applies at once; a listed key is a proposal that a person other than who proposed it approves and confirms (the rows
-// of the seed say four eyes, and only a person).
-func TestAHighImpactProposalIsConfirmedByASecondPerson(t *testing.T) {
-	g := newRig(t)
-	if code, m := g.set("alice", "shop.api.max", "100"); code != 201 || m["proposal"] != "none" || m["status"] != "active" {
-		t.Fatalf("a key that is not high impact: %d %v", code, m)
-	}
-	code, m := g.propose("alice", "shop.api.page", "30")
-	if code != 201 || m["proposal"] != "set" || m["status"] == "active" {
-		t.Fatalf("a high-impact key: %d %v", code, m)
-	}
-	id := m["id"].(string)
-	if c := g.confirm("alice", id, "30"); c != 403 {
-		t.Errorf("the proposer confirms her own change: %d", c)
-	}
-	if c := g.confirm("viewer", id, "30"); c != 403 {
-		t.Errorf("a reader confirms: %d", c)
-	}
-	if p, v := g.state(id); p != "set" || v == "30" {
-		t.Fatalf("applied before it was confirmed: %s %q", p, v)
-	}
-	g.mustApprove("bob", id)
-	if c := g.confirm("bob", id, "30"); c != 200 {
-		t.Fatalf("a second person confirms: %d", c)
-	}
-	if p, v := g.state(id); p != "none" || v != "30" {
-		t.Errorf("after the confirm: %s %q", p, v)
+// vote has tok vote to approve the request r.
+func (g *rig) vote(tok, r string) (int, string) {
+	g.t.Helper()
+	code, body, _ := g.do(tok, "POST", "/approvals", fmt.Sprintf(`{"approval_request_id":%q,"verdict":"approve"}`, r))
+	return code, body
+}
+
+// mustVote is a vote that has to be accepted.
+func (g *rig) mustVote(tok, r string) {
+	g.t.Helper()
+	if c, b := g.vote(tok, r); c != 201 {
+		g.t.Fatalf("%s votes: %d %s", tok, c, b)
 	}
 }
 
-// eq_misses_middle, agg_row_fires: a proposal made through a chain that holds bob is bob's own: bob, in the middle of the chain, does not
-// approve it (the old `proposed_via eq $actor.id` missed him), and a stranger does.
-func TestAMiddleOfChainProposerCannotApprove(t *testing.T) {
-	g := newRig(t)
-	code, m := g.propose("viabot", "shop.api.page", "40")
+// cited is a write of tok that cites the request r ("" cites none). A patch, a put and a delete carry the ETag the record has now.
+func (g *rig) cited(tok, method, path, body, r string) (int, string) {
+	g.t.Helper()
+	var hdr []string
+	if r != "" {
+		hdr = append(hdr, "Approval-Request", r)
+	}
+	if method != "POST" {
+		_, _, h := g.do("alice", "GET", path, "")
+		hdr = append(hdr, "If-Match", h.Get("ETag"))
+	}
+	code, b, _ := g.do(tok, method, path, body, hdr...)
+	return code, b
+}
+
+// status is the status of the approval_request r.
+func (g *rig) status(r string) string {
+	g.t.Helper()
+	s, _ := g.get("/approval_requests/" + r)["status"].(string)
+	return s
+}
+
+// listed makes shop.api.page hold value, by the one way a listed key can: alice asks to create it, bob votes, alice creates it citing the
+// request.
+func (g *rig) listed(value string) (id string) {
+	g.t.Helper()
+	body := fmt.Sprintf(`{"key":"shop.api.page","value":%q}`, value)
+	r := g.ask("alice", "create_setting", "", body)
+	g.mustVote("bob", r)
+	code, b := g.cited("alice", "POST", "/settings", body, r)
+	var m map[string]any
+	_ = json.Unmarshal([]byte(b), &m)
 	if code != 201 {
-		t.Fatalf("propose: %d %v", code, m)
+		g.t.Fatalf("create the listed key: %d %s", code, b)
 	}
-	id := m["id"].(string)
-	// a verifier cannot name a chain of two (the separator is refused), a flow's run makes one: stored as it would be, bob in the middle
-	g.sql(`UPDATE settings SET proposed_via = 'x' || chr(30) || 'bob' || chr(30) || 'y' WHERE id = $1`, id)
-	c, b := g.approve("bob", id, g.version(id))
-	refused(t, "an approval by the middle of the chain", c, b, "own-proposal")
-	if c, b := g.approve("carol", id, g.version(id)); c != 201 {
-		t.Errorf("a stranger approves: %d %s", c, b)
+	return m["id"].(string)
+}
+
+// refused is a write that the row of the policy names must refuse.
+func refused(t *testing.T, what string, code int, body, row string) {
+	t.Helper()
+	if code != 403 || !strings.Contains(body, `"row":"`+row) {
+		t.Errorf("%s: %d %s, want 403 by the row %s", what, code, body, row)
 	}
 }
 
-// An AI proposes and a person confirms; the agent never confirms or rejects, alone or through a person's name, and the person who stands behind it
-// does not count as a second one.
-func TestAnAgentProposesAndAPersonConfirms(t *testing.T) {
+// A key no row lists applies at once; a listed key changes only by a request that cites an approval_request another person voted on (the
+// rows of the seed say four eyes, and only a person votes).
+func TestAListedKeyChangesOnlyByARequestAnotherPersonVotedOn(t *testing.T) {
 	g := newRig(t)
-	code, m := g.propose("bot", "shop.api.page", "40")
-	if code != 201 || m["proposal"] != "set" {
-		t.Fatalf("the agent proposes: %d %v", code, m)
+	if code, m := g.set("alice", "shop.api.max", "100"); code != 201 || m["status"] != "active" {
+		t.Fatalf("a key that is not listed: %d %v", code, m)
 	}
-	id := m["id"].(string)
-	if c := g.confirm("bot", id, "40"); c != 403 {
-		t.Errorf("an agent confirms: %d", c)
+	id := g.listed("30")
+	body := `{"value":"60"}`
+	r := g.ask("alice", "patch_setting", id, body)
+	c, b := g.cited("alice", "PATCH", "/settings/"+id, body, "")
+	refused(t, "a patch citing no request", c, b, "needs-approval")
+	c, b = g.cited("alice", "PATCH", "/settings/"+id, body, r)
+	refused(t, "a patch citing a request nobody voted on", c, b, "needs-approval")
+	g.mustVote("alice", r) // the requester is an author of it: the vote counts nothing
+	c, b = g.cited("alice", "PATCH", "/settings/"+id, body, r)
+	refused(t, "a patch citing a request only its requester voted on", c, b, "needs-approval")
+	if c, b := g.vote("viewer", r); c != 403 {
+		t.Errorf("a reader votes: %d %s", c, b)
 	}
-	if c := g.confirm("viabot", id, "40"); c != 403 { // alice through the agent that proposed is not a second party
-		t.Errorf("a person through the agent that proposed confirms: %d", c)
+	g.mustVote("bob", r)
+	if v := g.value(id); v != "30" {
+		t.Fatalf("applied before it was approved: %q", v)
 	}
-	if c, b := g.approve("bot", id, g.version(id)); c != 403 {
-		t.Errorf("an agent approves: %d %s", c, b)
+	if c, b := g.cited("alice", "PATCH", "/settings/"+id, `{"value":"99"}`, r); c != 409 || !strings.Contains(b, "approval_refused") {
+		t.Errorf("the run of another body than the request holds: %d %s", c, b)
 	}
-	g.mustApprove("alice", id)
-	if c := g.confirm("alice", id, "40"); c != 200 {
-		t.Fatalf("a person confirms: %d", c)
+	if c, b := g.cited("alice", "PATCH", "/settings/"+id, body, r); c != 200 {
+		t.Fatalf("the run the request holds: %d %s", c, b)
 	}
-	if _, v := g.state(id); v != "40" {
+	if v := g.value(id); v != "60" || g.status(r) != "used" {
+		t.Errorf("after the run: value %q, request %s, want 60 and used", v, g.status(r))
+	}
+	if c, b := g.cited("alice", "PATCH", "/settings/"+id, body, r); c != 409 {
+		t.Errorf("a second run of one request: %d %s", c, b)
+	}
+}
+
+// An AI asks and a person votes; the agent never votes, alone or through a person's name, and the person who stands behind it does not
+// count as a second one: the authors of a request are the actor and the agents it acts through.
+func TestAnAgentAsksAndAPersonVotes(t *testing.T) {
+	g := newRig(t)
+	id := g.listed("30")
+	r := g.ask("bot", "patch_setting", id, `{"value":"40"}`)
+	if c, b := g.vote("bot", r); c != 403 || !strings.Contains(b, "approve-person-only") {
+		t.Errorf("an agent votes: %d %s", c, b)
+	}
+	if c, b := g.vote("viabot", r); c != 403 || !strings.Contains(b, "approve-person-only") {
+		t.Errorf("a person through an agent votes: %d %s", c, b)
+	}
+	g.mustVote("alice", r) // she made no part of the agent's request
+	if c, b := g.cited("bot", "PATCH", "/settings/"+id, `{"value":"40"}`, r); c != 200 {
+		t.Fatalf("the agent runs the approved request: %d %s", c, b)
+	}
+	if v := g.value(id); v != "40" {
 		t.Errorf("value %q", v)
+	}
+	// alice through bot: both are authors of what she asks, so her own vote counts nothing
+	r2 := g.ask("viabot", "patch_setting", id, `{"value":"41"}`)
+	g.mustVote("alice", r2)
+	c, b := g.cited("viabot", "PATCH", "/settings/"+id, `{"value":"41"}`, r2)
+	refused(t, "a person through the agent that asked", c, b, "needs-approval")
+	g.mustVote("bob", r2)
+	if c, b := g.cited("viabot", "PATCH", "/settings/"+id, `{"value":"41"}`, r2); c != 200 {
+		t.Errorf("a second person's vote: %d %s", c, b)
 	}
 }
 
@@ -231,27 +266,29 @@ func TestARedactedValueIsInvisibleWithoutTheRevealScope(t *testing.T) { redacted
 // declaration (it can only hide more), and the value is no filter or sort key.
 func TestAStaleRedactedFlagHidesNothingLess(t *testing.T) { redactedIsInvisible(t, true) }
 
-// A caller who may not read a setting cannot tell by an approval whether it exists: the approval of a Redacted setting's current version, by a
-// caller without settings:reveal, is refused as the approval of an id that is not there is (the same row), and carol, who may read it, makes it.
-func TestAnApprovalOfARedactedSettingIsNoOracle(t *testing.T) {
+// A caller who may not read a setting cannot tell by a request whether it exists: a request to change a Redacted setting, by a caller
+// without settings:reveal, is refused as the request for an id that is not there is, and carol, who may read it, makes it.
+func TestARequestForARedactedSettingIsNoOracle(t *testing.T) {
 	g := newRig(t)
 	code, m := g.set("carol", "shop.net.hosts", `"`+secret+`"`)
 	if code != 201 {
 		t.Fatalf("carol stores it: %d %v", code, m)
 	}
 	id := m["id"].(string)
-	body := func(setting string, v int) (int, string) {
-		c, b, _ := g.do("bob", "POST", "/setting_approvals", fmt.Sprintf(`{"setting_id":%q,"record_version":%d}`, setting, v))
+	ask := func(tok, record string) (int, string) {
+		c, b, _ := g.do(tok, "POST", "/approval_requests", fmt.Sprintf(`{"operation":"patch_setting","record_id":%q,"input":{"value":"\"a\""},"expires_at":%q}`,
+			record, time.Now().Add(time.Hour).UTC().Format(time.RFC3339)))
 		return c, b
 	}
-	cu, bu := body("00000000-0000-4000-8000-000000000000", 1)
-	refused(t, "an approval of an id that is not there", cu, bu, "stale-version")
-	for _, v := range []int{1, 2} { // the stored version is 1: alice cannot read it, so g.version would not tell
-		c, b := body(id, v)
-		refused(t, "an approval of a setting the caller cannot read", c, b, "stale-version")
+	cu, bu := ask("bob", "00000000-0000-4000-8000-000000000000")
+	if cu != 422 || !strings.Contains(bu, "unknown_reference") {
+		t.Fatalf("a request for an id that is not there: %d %s", cu, bu)
 	}
-	if c, b := g.approve("carol", id, 1); c != 201 {
-		t.Errorf("carol, who may read it, approves it: %d %s", c, b)
+	if c, b := ask("bob", id); c != cu || !strings.Contains(b, "unknown_reference") || strings.Contains(b, secret) {
+		t.Errorf("a request for a setting the caller cannot read: %d %s, want the answer for an id that is not there", c, b)
+	}
+	if c, b := ask("carol", id); c != 201 {
+		t.Errorf("carol, who may read it, asks: %d %s", c, b)
 	}
 }
 

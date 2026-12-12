@@ -1,5 +1,5 @@
-// Command settings-approval serves the settings module under the policy engine: who writes, proposes, approves, confirms and reads a
-// setting is data (policy/seed.json, the decision tables put in force at the first start), and so is the list of the keys that need approval.
+// Command settings-approval serves the settings module under the policy engine: who reads and writes a setting, who asks for an approval and
+// who votes is data (policy/seed.json, the decision tables put in force at the first start), and so is the list of the keys that need approval.
 package main
 
 import (
@@ -11,7 +11,7 @@ import (
 )
 
 // The settings of the app. Which of them a client may not write directly is the row "needs-approval" of policy/seed.json: shop.api.page and
-// shop.api.burst. Their value changes only by a proposal that a confirm applies once an approval of the version confirmed is counted.
+// shop.api.burst. A write of them is an ordinary request that cites an approval_request (the header Approval-Request) which another person voted on.
 var (
 	page  = &z0.Setting[int]{Key: "shop.api.page", Default: 20, Min: 1, Max: 100, Live: true}
 	burst = &z0.Setting[int]{Key: "shop.api.burst", Default: 5, Min: 1, Max: 50, Live: true}
@@ -29,7 +29,7 @@ func engineFrom(seed string) ([]z0.Interface, []z0.Option, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return nil, []z0.Option{z0.WithSeed(tables)}, nil // M1 moves the example onto approval_request
+	return nil, []z0.Option{z0.WithSeed(tables)}, nil
 }
 
 func main() {

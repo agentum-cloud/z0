@@ -28,6 +28,20 @@ func TestUploadCitingARequestIsRefused(t *testing.T) {
 	}
 }
 
+// A batch is no write that cites: the header on /batch answers 400 (it would silently bind nothing), and the member of an item is the road.
+func TestBatchHeaderCitingARequestIsRefused(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	d, v := f.setup()
+	r := f.voted(d, v)
+	item := `{"resource":"decisions","op":"activate","id":"` + d + `","if_match":1,"body":{"active_version_id":"` + v + `"}}`
+	code, b := f.do(apBob, "POST", "/batch", `{"operations":[`+item+`]}`, "Approval-Request", r)
+	mustHave(t, "a batch whose header cites an approved request", code, b, 400, "invalid_header")
+	if f.status(r) != "open" {
+		t.Errorf("the request is %v, want open", f.status(r))
+	}
+}
+
 // A write of another operation that cites an approved request is refused by the check, before its table is asked: the votes are never seen.
 func TestAnotherOperationCitingARequestIsRefused(t *testing.T) {
 	t.Parallel()

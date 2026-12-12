@@ -146,7 +146,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		"servers": []obj{{"url": cfg.basePath + "/"}}, // the paths are relative to where the handler is mounted; WithBasePath says where when the handler cannot see it
 		"info":    info(),
 		"paths":   paths,
-		"components": obj{"schemas": schemas, "parameters": obj{approvalParam: obj{"name": headerApproval, "in": "header", "description": "the id of an approval_request this write is the one run of: it must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A batch names it in the member approval_request of an operation, and the header on a batch is ignored",
+		"components": obj{"schemas": schemas, "parameters": obj{approvalParam: obj{"name": headerApproval, "in": "header", "description": "the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400",
 			"schema": obj{"type": "string", "format": "uuid"}}}},
 	}
 	if cfg.bearer {

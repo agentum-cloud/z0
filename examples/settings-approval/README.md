@@ -1,17 +1,20 @@
 # examples/settings-approval: the settings module under permission tables
 
-An application of `contrib/settings` whose policy is data: who writes, proposes, approves, confirms and reads a setting is `policy/seed.json`,
-the decision tables put in force at the first start (`z0.WithSeed`). A module of its own, like `examples/orders`.
+An application of `contrib/settings` whose policy is data: who reads and writes a setting, who asks for an approval and who votes is
+`policy/seed.json`, the decision tables put in force at the first start (`z0.WithSeed`). A module of its own, like `examples/orders`.
 
-- A client writes a setting directly, or proposes (`proposal: set` with `proposed_value`, or `proposal: reset`). A confirm applies the stored
-  proposal, never a value of its body. The rows decide which keys may be written directly.
-- `shop.api.page` and `shop.api.burst` are listed by the deny rows `needs-approval*`: a create, a patch, a delete or a restore that would change
-  the value in force is refused. They change by a proposal that another person approves (`POST /setting_approvals`, naming the `record_version`
-  they read) and confirms. The row `approvals-missing` counts the approvals of the version the confirm applies, so an edit after the approval
-  leaves it counting nothing; `stale-version` refuses an approval of any other version, and of a Redacted setting by a caller without `settings:reveal` (the same answer as for an id that is not there: an approval tells nothing of a setting the caller cannot read); `own-proposal*` keep the proposer from approving or confirming.
-- Only a person acting for themselves approves, confirms or rejects; the row `proposer-withdraws` lets the proposer withdraw their own proposal, an agent included. A DELETE of a pending proposal ends it, so the row `pending-delete` refuses it as it refuses the reject.
-- A reset of a listed key goes by a proposal (`proposal: reset`, approved, confirmed): the setting is then inactive and its approvals stay readable. A DELETE of an override that approvals name is 409 `referenced`.
-- `shop.net.hosts` is Redacted: a deny row hides it from a token without `settings:reveal`.
+- `shop.api.page` and `shop.api.burst` are listed by the deny row `needs-approval` of `setting`: a create, an update, a patch, a delete or a
+  restore of one is refused (403, the row's key) unless the request cites an `approval_request` that has a vote of `approve` by an account
+  that is no author of it. The other keys apply at once.
+- The change is an ordinary request. The requester makes the `approval_request` (`POST /approval_requests` with `operation` such as
+  `patch_setting`, the `record_id`, the `input` the run will send and `expires_at`), another person votes (`POST /approvals`), and the
+  requester runs the change with the header `Approval-Request: <id>`. The request is for that operation, record, version of the record
+  and body only, runs once, and a vote of an account that made it (the requester, or an agent they act through) counts nothing: the table
+  counts the votes with `by_author` false.
+- Only a person acting for themselves votes: the row `approve-person-only` refuses an agent and a person acting through one. An agent may ask,
+  and a person approves. A vote is withdrawn only by who made it (`withdraw-own-only`); the requester cancels a request (`cancel-own`).
+- `shop.net.hosts` is Redacted: a deny row hides it from a token without `settings:reveal`, and a request to change it by such a token is
+  answered as one for an id that is not there.
 - `shop.api.max` is an ordinary setting: it applies at once.
 
 The login of `login.go` is a trial: the bearer token names the caller (alice and bob are persons, carol may also reveal, viewer only reads, bot is
