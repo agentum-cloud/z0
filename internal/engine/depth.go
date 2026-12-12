@@ -9,7 +9,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The depth of a self edge at write (Z0laws Path.reparent_keeps_depth). A path walks at most K steps (z0.policy.path_depth), so a write
+// The depth of a self edge at write. A path walks at most K steps (z0.policy.path_depth), so a write
 // that sets a self edge of a record is refused when the walk from the deepest record of the subtree it moves would pass K: U + 1 + H > K,
 // with U the steps above the new parent and H the height of the subtree below the record (0 for a create), both read before the write,
 // in its transaction. Checking only U + 1 would let a leaf under the moved record pass K (reparent_parent_only_breaks). A write that leaves
@@ -22,6 +22,7 @@ import (
 // (an event such as transfers(from, to)) is checked at read only: the rule that a walked join resource declares one is the save's (15.7).
 
 // checkDepth refuses with *model.TooDeep the write of rec (old is the stored record, nil for a create) that would pass K.
+// Law: Path.reparent_keeps_depth
 func checkDepth(ctx context.Context, tx model.Tx, r model.Resource, old, rec model.Record) error {
 	k := model.DefaultPathDepth
 	if r.PathDepth != nil {

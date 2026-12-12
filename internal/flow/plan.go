@@ -28,7 +28,8 @@ func PlanOf(run map[string]any) []string {
 // transaction of this write, from the rows of the steps as they are in it, and refuses (step_unknown) while a step has been sent and has no answer:
 // an effect that may be there is never left out of the plan, and an unknown step is never undone, it is sent again under its own key first (a forward
 // key is taken while the run compensates and has no plan). The plan is the completed call steps that have a `compensate` call, last first; a wait is
-// never in it, and a step that was refused or skipped has nothing to undo. The plan is a subset of undoTargets (Lean `plan_has_target`).
+// never in it, and a step that was refused or skipped has nothing to undo. The plan is a subset of undoTargets.
+// Law: FlowMoves.plan_has_target
 func planning(ctx context.Context, req model.Request, rec map[string]any) error {
 	if versionlife.Str(req.Old, "status") != RunCompensating || versionlife.Str(rec, "status") != RunCompensating {
 		return model.FieldError{Field: "/planned", Code: "not_compensating", Detail: "a plan is made for a run that compensates"}
@@ -151,7 +152,8 @@ func sentRow(r map[string]any) bool {
 	return false
 }
 
-// nothingToUndo refuses `compensate` of a run with no target (Lean `compensate_needs_a_target`): the run stays as it was.
+// nothingToUndo refuses `compensate` of a run with no target: the run stays as it was.
+// Law: FlowMoves.compensate_needs_a_target
 func nothingToUndo(ctx context.Context, run map[string]any) error {
 	steps, rows, err := stepsAndRows(ctx, run)
 	if err != nil || len(undoTargets(steps, rows)) > 0 {

@@ -107,10 +107,10 @@ func checkMoves(ctx context.Context, r model.Resource, old, rec model.Record) er
 	return onlyFault(ctx, r, old, rec)
 }
 
-// onlyFault is the fault of a write that makes the effect of an action r.Only gives to another handler than the request's (Lean L4b,
-// OnlyEffect): for such a request the action's Enum field is Strict (its edges are derived and refused by ruleScope's key check), with
+// onlyFault is the fault of a write that makes the effect of an action r.Only gives to another handler than the request's: for such a request the action's Enum field is Strict (its edges are derived and refused by ruleScope's key check), with
 // no stale step to the Default when the Default is the action's To, and its Input is Immutable, which a create leaves empty (absent or
 // null, never the zero value) or at its Default. The owner's writes are not asked here. It runs on the record after the Hook.
+// Law: OnlyEffect.only_effect_by_handler
 func onlyFault(ctx context.Context, r model.Resource, old, rec model.Record) error {
 	if len(r.Only) == 0 {
 		return nil

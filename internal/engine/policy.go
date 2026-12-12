@@ -68,7 +68,7 @@ func asked(req model.Request) model.Request {
 // scopeWith is scope with the reader the rule reads through (the probe gives one that memoizes), for one request or for the several
 // asks of one write; the filters of all of them are ANDed. Every rule is asked before any check of the token (a denial stays a
 // denial), and then one refusal names every scope: the rules' in ask order, then the built-in ones the token lacks, so that one
-// step-up is enough (Lean L116). A union that [model.ScopesOf] cannot send (more than model.MaxScopes) is a plain refusal, never cut
+// step-up is enough. A union that [model.ScopesOf] cannot send (more than model.MaxScopes) is a plain refusal, never cut
 // short: a cut challenge would be challenged again.
 func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.Request) ([]model.Where, error) {
 	var (
@@ -180,7 +180,7 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 			return nil, &model.Refusal{Resource: r.Name}
 		}
 	}
-	if confirmsFact(ctx, r, req) { // after the guards above, before any row: a fact its handler checked itself (Lean ConfirmFact fact_then_rows)
+	if confirmsFact(ctx, r, req) { // after the guards above, before any row: a fact its handler checked itself
 		return nil, nil
 	}
 	if r.Policy == nil { // z0 gives the engine no resource without a rule (the assembly closes them): this is the engine's own test fixtures

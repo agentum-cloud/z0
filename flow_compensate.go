@@ -59,7 +59,7 @@ func (r *flowRunner) undo(run map[string]any, tag string, steps []fl.Step, rows 
 		}
 		return bookkeeping(code)
 	}
-	if len(fl.PlanOf(run)) == 0 { // Lean `empty_plan_is_incident`: a plan of nothing is never `compensated`
+	if len(fl.PlanOf(run)) == 0 { // a plan of nothing is never `compensated`
 		return false, r.incident(tag, fl.WhyNothing, "")
 	}
 	for _, id := range fl.PlanOf(run) {

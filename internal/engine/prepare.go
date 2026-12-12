@@ -174,7 +174,7 @@ func checkGenerated(r model.Resource, old, body model.Record) error {
 // back, nor is a HookSet field, which the client cannot write; OpUpdate keeps the stored value. A Secret sent as null is removed
 // (refused when required); a HookSet field sent with another value than the stored one is refused by checkGenerated. No Default goes
 // into a HookSet field the body leaves out or sends as null: checkGenerated judges the client's body, as in PrepareCreate, and an omitted
-// one keeps the stored value, never its Default (Lean L4c, H2).
+// one keeps the stored value, never its Default.
 func PrepareReplace(r model.Resource, rec model.Record) error {
 	empty := map[string]bool{} // the HookSet members the body leaves out (false) or sends as null (true)
 	for _, f := range r.Fields {

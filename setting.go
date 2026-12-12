@@ -61,7 +61,8 @@ var listTimeout = &Setting[time.Duration]{
 }
 
 // pathDepth is K, the most steps a path of a condition walks. Not Live: a walk over the deepest chain of a table is read at
-// the start, and a lower K makes a list that is computed today not computable (Z0laws Path.pathK).
+// the start, and a lower K makes a list that is computed today not computable.
+// Law: Path.pathK_exact
 var pathDepth = &Setting[int]{
 	Key: "z0.policy.path_depth", Default: model.DefaultPathDepth, Min: 1, Max: 1024,
 	Doc: "The most steps a path of a condition walks from its start. A chain longer than this makes the list not computable: a deny row refuses and an allow row grants nothing.",
