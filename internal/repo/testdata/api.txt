@@ -89,11 +89,11 @@ func Decimal(name string, precision, scale int) *FieldBuilder
 
 type DecisionVersion struct{ Schema }
 
-func (DecisionVersion) Actions() []Action
-
 func (DecisionVersion) Edges() []Edge
 
 func (DecisionVersion) Fields() []Field
+
+func (DecisionVersion) Immutable() bool
 
 func (DecisionVersion) Writers() bool
 

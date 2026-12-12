@@ -14,14 +14,14 @@ person; a run can be paused, resumed, retried, terminated and compensated.
 
 | Resource | What it is |
 |---|---|
-| `flows` | a name (unique), a title, `active_version_id` (written by an activation only) and `one_run_per_record` (default true) |
-| `flow_versions` | the definition as JSON, `status` `draft` `active` `retired` `discarded`; a draft is edited; actions `activate` and `discard` |
+| `flows` | a name (unique), a title, `active_version_id` (the version in force; written by the action `activate` alone), `activated_at` (the instant of the last activation) and `trigger_type` (the trigger type of the version in force, copied at the activation; both are written by the engine), and `one_run_per_record` (default true) |
+| `flow_versions` | the definition as JSON and its `flow_id`; immutable, with no status: a version is created, read and deleted, never changed |
 | `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node`, `why`; `paused_at` while paused; `node` and `why` are the step an incident stopped at and its code, written by the engine |
 | `flow_steps` | one try of one step of a run, with its `outcome`; written by the engine, read by people |
 | `flow_waits` | the wait of a run for a record, with its absolute `deadline` and its `status`; written by the engine, read by people |
 
 Like every resource they are **closed** until a permission table opens them. The first tables of an app that has owners
-([policy.md](policy.md), "The first policy") open them: an owner reads, authors and activates flows and versions, starts a run by hand and reads
+([policy.md](policy.md), "The first policy") open them: an owner reads and authors flows and versions, activates flows, starts a run by hand and reads
 runs, steps and waits; nobody writes a step or a wait, and **no row opens an action of a run**: who may `pause`, `resume`, `retry`, `terminate` or
 `compensate` a run is a row an app adds to the table of `flow_runs` ("Who may move a run" below). The same tables let
 the engine's own requests through (`$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
@@ -33,6 +33,13 @@ schedule needs no such row: it keeps no cursor.
 (`$actor.id`). Make the flow, then write the rows; a flow made again under the same name has none. A run acts as the flow's account, whoever
 published the version it runs, so **whoever may create and activate a version of a flow wields every grant that names that flow's id**. With the
 first tables only owners can; a table that opens `flow_versions` to more people opens those grants to them.
+
+**Versions and activation.** A version is in force when `flows.active_version_id` names it. `POST /flows/{id}/activate` with `If-Match` (the revision of the flow) and
+`{"active_version_id": "<version>"}` puts a version in force; it is the only way the pointer moves (a PATCH or PUT of it is 400 `immutable`; no `If-Match` is 428, a
+stale one 412, so of two activations of one revision exactly one succeeds). The version must be a version of that flow and not the one in force (422). The check of its
+definition is made again at the activation (`past_deadline` is a 422 at `/active_version_id`), the activation stamps `activated_at` on the flow and copies the version's
+`trigger_type` to it. A rollback is the activation of an older version. A version in force is not deleted (409 `referenced`), and neither is a version that a run names
+(its `flow_runs.flow_version_id`). No version is edited: a change of a definition is a new version.
 
 ## The definition
 
@@ -96,7 +103,7 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 
 A write that matches the trigger of a version in force makes one run of it (the key is the event and the version, so a second delivery makes
 none). `POST /flow_runs` with `{"flow_id" or "flow_version_id", "record_id"}` starts one by hand: exactly one of the first two (neither or both is a
-422 `one_of`), `flow_id` meaning the version in force of that flow, and the run made has both. The starter
+422 `one_of`), `flow_id` meaning the version in force of that flow, and the run made has both. A `flow_version_id` that is not the version in force of its flow is 422 `not_active`. The starter
 must be able to read the record, and the run's input holds only the fields that both the starter's get and the get of the flow's own account show
 (a field hidden from either is absent from the input, from the answer and from every later read, and a criterion on it is undetermined, so its
 value tells nothing); a record the starter cannot read answers as one that is not there, and one the flow's own account may not read is 422
@@ -104,7 +111,7 @@ value tells nothing); a record the starter cannot read answers as one that is no
 When a write triggers a run, the engine first reads the record as the flow's account with the chain the run will have. That run does not exist yet, so
 the read has no token kind (`$request.token` is empty, so [the direct row](policy.md#the-direct-row) fails) and carries the claim `trigger_key`: a table that admits the flow's
 reads only on `$request.token eq run` refuses it, and the trigger then makes no run (one line in the log). A step's `call` is sent as the run, whose token is `run` (`$request.token eq run`), and never passes [the direct row](policy.md#the-direct-row). A run copies the flow's `one_run_per_record` in the transaction that makes it, whatever the engine's request says. While it is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
-trigger makes none. A run keeps the version it started with, though another is activated or its own is retired.
+trigger makes none. A run keeps the version it started with, though another is activated.
 
 Each call is one request with the key `Idempotency-Key` = run, step, try: an answer that is lost is sent again under the same key, so the
 effect is made once. A refused call is an incident, with the steps already done kept on their rows; a call that no rule allows is never sent.
@@ -149,9 +156,9 @@ effect is made once. A refused call is an incident, with the steps already done 
   resolved once: renaming the flow moves nothing, and a flow deleted and made again under its name is another account the table does not
   name. A flow's name never has the shape of an id. A seed table (`WithSeed`) writes the name of a flow the same seed makes, or an id.
 - **A seed makes flows.** `z0.WithSeed` takes `{"name", "definition"}` entries beside tables ([policy.md](policy.md), "Seed flows"): the flow
-  is made once at the first install and goes in force only when every resource it calls has a table of that start, else it is a draft. A
-  later seed that changes the definition is a new draft of the same flow (found by its name, so a flow an owner renamed is made again, as a
-  draft); the version in force never changes, and a draft the owners discarded is not offered again until the seed changes.
+  is made once at the first install and is activated only when every resource it calls has a table of that start, else its version is not in force. A
+  later seed that changes the definition is a new version of the same flow, not in force (found by its name, so a flow an owner renamed is made again, with a
+  version that is not in force); the version in force never changes.
 
 ## Schedules
 
@@ -172,8 +179,8 @@ effect is made once. A refused call is an incident, with the steps already done 
   the create of a run of the flow refuses, in its own transaction, an instant that a run of the flow already has or is before (422 `due_passed`), so a create that
   reads after another delivery committed a later instant makes no run; two creates that overlap may both commit, and then both runs are made, in the
   serial order of their instants, as two deliveries in a row make them. A version never fires an instant before its own activation, whatever an earlier version left in the cursor of a
-  date trigger (dates before a schedule, a schedule before dates, a version with neither between two), and a version retired and activated again never
-  fires what fell due while it was retired: every activation stamps the version (`activated_at`, the At of the row it leaves; no client writes it), the
+  date trigger (dates before a schedule, a schedule before dates, a version with neither between two), and a version put back in force by a rollback never
+  fires what fell due while it was out of force: every activation stamps the flow (`activated_at`, the instant of the activate; no client writes it), the
   create of a run refuses a due instant before it (422 `before_activation`), and the row of an earlier activation, delivered late, ends. **A window that was missed** (the engine was down, or a
   version was activated late) holds several due instants and makes **one** run, for the last of them. The row ends when its version is no longer in force.
 - A run that is still live does not stop the next instant from making its run. **A schedule run has no starter**: `started_by` is empty and its chain

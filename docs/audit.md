@@ -7,13 +7,14 @@ h, plugin := audit.New() // keep h if a retention job acts as the handler
 z0.Run(schema.All, append([]z0.Option{plugin}, myOptions...)...)
 ```
 
-`audit.SQL(schema.All, off...)` prints the migration file: the function `z0_audit()` and one `AFTER INSERT OR UPDATE` row trigger for each stored resource, but `audit` itself and the names in `off`. Copy it into the migration directory and run `migrate hash`, as for any hand-written file ([schema.md](schema.md), "Migrations and the check at start"). The statements are idempotent: print it again when a resource is added and keep the new file. `audit.Audit` is the resource `audit`, whose table is `audits`: the declaration (`z0 ddl`) makes it.
+`audit.SQL(schema.All, off...)` prints the migration file: the function `z0_audit()` and one `AFTER INSERT OR UPDATE` row trigger for each stored resource of the list, but `audit` itself and the names in `off`, and the triggers of core's `decision` and `flow` (the other resources of core have none; add them to the list to keep their trail). Copy it into the migration directory and run `migrate hash`, as for any hand-written file ([schema.md](schema.md), "Migrations and the check at start"). The statements are idempotent: print it again when a resource is added and keep the new file. `audit.Audit` is the resource `audit`, whose table is `audits`: the declaration (`z0 ddl`) makes it.
 
 ## What a row holds
 
 | Member | Holds |
 |---|---|
 | `resource`, `record_id` | the record written |
+| `record_version` | the `version` the record has after the write; the rows of one record are its versions 1, 2, 3 with no gap (a filter field) |
 | `op` | `create`, `update`, `patch`, `delete` or `restore` |
 | `action` | the name of the declared action, when the write was one |
 | `handler` | the handler the write was made as (`z0.AsHandler`, a delivery, a Hook's write inside it), when one |
@@ -21,6 +22,8 @@ z0.Run(schema.All, append([]z0.Option{plugin}, myOptions...)...)
 | `created_by`, `created_kind`, `created_via` | who wrote, as which kind, and through which agent: the settings `z0.actor`, `z0.kind` and `z0.via` ([schema.md](schema.md), "The actor in the database"); none for a handler's write that has no actor |
 | `created_at` | the instant the write stamped on the record (`updated_at`, and `deleted_at` for a delete, which leaves `updated_at` as it was), so a row of the trail and its event carry the instant of the request; a write core did not announce has no stamp and takes the `now()` of the transaction |
 | `changes` | a create: each field with its value; an update, patch or action: each field that changed, as `[old, new]`; a delete and a restore: `{}` |
+
+**The history of a decision and of a flow** is its rows. A version of either is immutable, so what changed over time is the parent: an activation leaves a row with `action` `activate` and `changes` `{"active_version_id": [old, new]}`, and the `record_version` is the revision the activation produced. A write that moves the version of a record and no user field of it (the bump a `Part` child makes in its parent) leaves a row with `changes` `{}`, so no revision is missing. A write that changes neither leaves none. Core's `decision` and `flow` hold no Secret field, and a test pins it.
 
 The outbox event carries the same `Kind` and `Via` ([outbox.md](outbox.md)).
 
@@ -44,7 +47,7 @@ opens the reads (put a condition on the actor or a scope in it as you would for 
 
 ## What it does not record
 
-- A write that skips core's commit is not announced: a decision table put in force, the redaction stamp and the purge. The trigger sees an update of the table and writes a row of names only; a row removed from the table leaves none (there is no `DELETE` trigger). A decision table's own history is its versions.
+- A write that skips core's commit is not announced: the redaction stamp and the purge. The trigger sees an update of the table and writes a row of names only; a row removed from the table leaves none (there is no `DELETE` trigger). A decision table's own history is its versions and the activations of its decision.
 - A column a trigger of yours adds is not in `changes`: the fields are the resource's declared ones. A resource switched off with `off`, an Unstored resource and `audit` have no trigger.
 - The function pins its `search_path` (`pg_catalog`, the schema the migration ran in, `pg_temp` last), so a temporary table named `audits` takes nothing.
 - It is not a security boundary: any session that may write the table may write a row. The trail is made to say who did a thing; it is held by the grants of the database role as much as by the policy.
