@@ -88,7 +88,7 @@ The lifetimes (`WithAccessTTL`, `WithRefreshTTL`, `WithReuseGrace`) are the defa
 `identity.token.absolute_ttl` and `identity.token.reuse_grace` (whole milliseconds), which `Plugin()` declares: with `contrib/settings` wired, a stored value
 changes them live and wins over the option; without it the options are the values. The account settings are declared the same way:
 `identity.signup.open`, `identity.login.allow_unverified`, `identity.otp.ttl`, `identity.otp.attempts`, `identity.otp.digits`, `identity.otp.send_rate`,
-`identity.password.min_length`, `identity.mfa.pending_ttl`, `identity.mfa.pending_attempts`, `identity.mfa.confirm_ttl` and `identity.api_key.max_ttl`
+`identity.password.min_length`, `identity.mfa.pending_ttl`, `identity.mfa.pending_attempts`, `identity.mfa.confirm_ttl`, `identity.invite.ttl` and `identity.api_key.max_ttl`
 (defaults and bounds: docs/identity.md, "Account settings").
 
 **Verify** (`id.Verify`, a `z0.Verifier`) takes an access token or a key. A refresh token and a token with another prefix are refused before
@@ -236,7 +236,9 @@ proves. So the proof of an address that was not verified, by any code except the
 it, revokes every token and key and ends the open codes. The sign-up's own challenge (held only by whoever signed up, who set the
 password) keeps the password: that is the honest path. A reset replaces the password anyway.
 
-**Not built:** login by code, invitations, roles, just-in-time user creation, rate limiting in front of the module.
+**Invitations:** `Invitation{}` (in `Resources()`) and the mail plugin; the inviter creates a record, the seed flow `identity_invite` mails the token and expires an unanswered invitation, and `POST {Prefix}/invitations/accept {token}` makes the verified user (204, no session, no role). The app adds the row `mail` create for `{"flow":"identity_invite"}` and its own rows for who creates, reads and revokes: docs/identity.md, "Invitations".
+
+**Not built:** login by code, roles, just-in-time user creation, rate limiting in front of the module.
 
 ## The second factor
 

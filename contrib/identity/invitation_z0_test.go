@@ -387,6 +387,23 @@ func TestInviteLateAcceptRefused(t *testing.T) {
 	}
 }
 
+// Law: Invite.invite_once. The lookup asks for the pending state itself: a digest left on a final record (the Hook clears it, so only a write
+// outside the API leaves one) is no token.
+func TestInviteDigestOnAFinalRecordIsNoToken(t *testing.T) {
+	t.Parallel()
+	r := newInviteRig(t, true)
+	id, token := r.invite(t, "left@example.com")
+	if _, err := r.pool.Exec(context.Background(), `UPDATE invitations SET state = 'revoked' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if c, _, _ := r.accept(token); c != 401 {
+		t.Errorf("a revoked record still holding its digest: %d", c)
+	}
+	if r.users(t, "left@example.com") != 0 {
+		t.Error("a user was made")
+	}
+}
+
 // Law: Invite.accept_refusal_uniform. A disabled user's address is refused with nothing written: the invitation stays pending with its digest,
 // the user's row is the same version.
 func TestInviteDisabledUserRefusedWritesNothing(t *testing.T) {
