@@ -332,11 +332,11 @@ func (m *Module) docs() []byte {
 	spec := map[string]any{
 		"tags": []any{map[string]any{"name": "identity", "description": "Sign up and log in with an email and a password, ask for a code by mail, refresh and revoke tokens."}},
 		"paths": map[string]any{
-			m.cfg.Prefix + "/signup":     op("Sign up (when the application allows it); the answer is the same for a new and a known address", 202, "Accepted", "identity_challenge", 400, 404, 413, 429, 503),
-			m.cfg.Prefix + "/otp":        opOf("Ask for a code by mail (identity.otp.digits digits, 8 by default), to verify an address or to reset a password; the answer is the same for every address", "application/json", "identity_otp_request", "application/problem+json", "identity_error", 202, "Accepted", "identity_challenge", 400, 413, 429, 503),
-			m.cfg.Prefix + "/otp/verify": verifyOp(),
+			m.cfg.Prefix + "/signup":             op("Sign up (when the application allows it); the answer is the same for a new and a known address", 202, "Accepted", "identity_challenge", 400, 404, 413, 429, 503),
+			m.cfg.Prefix + "/otp":                opOf("Ask for a code by mail (identity.otp.digits digits, 8 by default), to verify an address or to reset a password; the answer is the same for every address", "application/json", "identity_otp_request", "application/problem+json", "identity_error", 202, "Accepted", "identity_challenge", 400, 413, 429, 503),
+			m.cfg.Prefix + "/otp/verify":         verifyOp(),
 			m.cfg.Prefix + "/invitations/accept": acceptOp(),
-			m.cfg.Prefix + "/login":      op("Log in with an email and a password; a user with a second factor is answered 401 mfa_required with a challenge", 200, "The access token", "identity_token", 400, 401, 413, 429, 503),
+			m.cfg.Prefix + "/login":              op("Log in with an email and a password; a user with a second factor is answered 401 mfa_required with a challenge", 200, "The access token", "identity_token", 400, 401, 413, 429, 503),
 			m.cfg.Prefix + "/login/mfa": opOf("The second step of a login: the challenge with a code of the authenticator or with a recovery code", "application/json",
 				"identity_mfa_request", "application/problem+json", "identity_error", 200, "The pair of the login", "identity_token", 400, 401, 409, 413, 429, 503),
 			m.cfg.Prefix + "/login/mfa/enrol": opOf("Set up the second factor a login is refused for (the challenge of a 401 mfa_enrollment_required): the secret of a new authenticator and its otpauth link", "application/json",
