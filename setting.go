@@ -26,9 +26,9 @@ import (
 )
 
 // Setting is a choice of the product that an administrator may change, declared once, in Go, by whoever owns it: its type, its
-// bounds, its default, whether a change applies at once or at the next start, the scope that may change it and whether a change is
-// of high impact (Experimental). Fields may be added: build it with field names, keep it in a package variable and give its address
-// to [WithPlugin].
+// bounds, its default and whether a change applies at once or at the next start. Who may change it is a row of the policy on the field
+// base of the settings resource, not a member of the declaration. Fields may be added: build it with field names, keep it in a package
+// variable and give its address to [WithPlugin].
 //
 // T is an integer, a time.Duration (an integer too), a bool or a string; there is no float (money is never a float). A number needs
 // Min and Max, with Min < Max and Min <= Default <= Max; a time.Duration holds whole milliseconds. A string needs OneOf, the values
@@ -49,8 +49,7 @@ type Setting[T ~int | ~int64 | ~bool | ~string] struct {
 	Min, Max T   // numbers: both required
 	OneOf    []T // strings: required
 	Live     bool
-	Scope    string // the scope that may change it; empty: the update scope of the settings resource
-	Redacted bool   // an address, a host list or the like: no listing, error text or log line of z0 holds its value, default or allowed values; core keeps it from them, the settings module answers set or not set and checks the reveal scope for the value itself
+	Redacted bool // an address, a host list or the like: no listing, error text or log line of z0 holds its value, default or allowed values; core keeps it from them, and the settings module hides the row from the readers a row of the policy on redacted names
 	Doc      string
 }
 
@@ -105,15 +104,15 @@ type AnySetting interface{ decl() settingDecl }
 
 // settingDecl is what the registry keeps of a *Setting[T], without its type.
 type settingDecl struct {
-	key        string
-	scope, doc string
-	live       bool
-	redacted   bool
-	id         any                                // the *Setting itself: a Get of another Setting with the same key is not registered
-	fault      error                              // why the declaration is refused, nil when it holds
-	check      func(json.RawMessage) error        // nil when a stored value decodes and is within the bounds declared now
-	decode     func(json.RawMessage) (any, error) // the value as its T (boxed), once, when the snapshot is built
-	entry      map[string]any                     // what x-z0-settings says of it
+	key      string
+	doc      string
+	live     bool
+	redacted bool
+	id       any                                // the *Setting itself: a Get of another Setting with the same key is not registered
+	fault    error                              // why the declaration is refused, nil when it holds
+	check    func(json.RawMessage) error        // nil when a stored value decodes and is within the bounds declared now
+	decode   func(json.RawMessage) (any, error) // the value as its T (boxed), once, when the snapshot is built
+	entry    map[string]any                     // what x-z0-settings says of it
 }
 
 var (
@@ -147,7 +146,7 @@ func (s *Setting[T]) show(v T) string {
 }
 
 func (s *Setting[T]) decl() settingDecl {
-	return settingDecl{key: s.Key, scope: s.Scope, doc: s.Doc, live: s.Live, redacted: s.Redacted, id: s, fault: s.declFault(),
+	return settingDecl{key: s.Key, doc: s.Doc, live: s.Live, redacted: s.Redacted, id: s, fault: s.declFault(),
 		check:  func(raw json.RawMessage) error { _, err := s.parse(raw); return err },
 		decode: func(raw json.RawMessage) (any, error) { return s.parse(raw) }, entry: s.entry()}
 }
@@ -155,10 +154,6 @@ func (s *Setting[T]) decl() settingDecl {
 // entry is the member of x-z0-settings for s: the JSON Schema of its value (a duration is an integer of milliseconds) with its default
 // and the rest of its declaration.
 func (s *Setting[T]) entry() map[string]any {
-	scope := s.Scope
-	if scope == "" {
-		scope = "settings:update" // the scope contrib/settings asks for when a declaration names none
-	}
 	var schema map[string]any
 	var def any
 	switch s.kind() {
@@ -186,7 +181,7 @@ func (s *Setting[T]) entry() map[string]any {
 			delete(schema, "maximum")
 		}
 	}
-	e := map[string]any{"schema": schema, "live": s.Live, "redacted": s.Redacted, "scope": scope, "description": s.Doc}
+	e := map[string]any{"schema": schema, "live": s.Live, "redacted": s.Redacted, "description": s.Doc}
 	if !s.Redacted {
 		e["default"] = def
 	}
@@ -619,12 +614,11 @@ func settingsFrom(ctx context.Context) *settingSnap {
 	return n
 }
 
-// SettingInfo is what a module that stores settings needs of a declaration: the scope that may change the key, and whether it applies at once.
+// SettingInfo is what a module that stores settings needs of a declaration: whether it applies at once, and whether its value is for every reader.
 type SettingInfo struct {
 	Key      string // the declared key, without a qualifier
-	Scope    string // "" when the declaration names none
 	Live     bool
-	Redacted bool // its value is not for every reader: a module that stores it hides it from a reader without the reveal scope
+	Redacted bool // its value is not for every reader: a module that stores it stamps the row, and a row of the policy hides it from the readers it names
 	Pinned   bool // the deploy pinned it (Z0_SETTINGS): a module that stores overrides refuses every write of its row, qualified rows too
 }
 
@@ -638,7 +632,7 @@ func LookupSetting(ctx context.Context, key string) (SettingInfo, bool) {
 	base, _, _ := strings.Cut(key, "@")
 	d, ok := snap.decls[base]
 	_, pinned := snap.pin[base]
-	return SettingInfo{Key: d.key, Scope: d.scope, Live: d.live, Redacted: d.redacted, Pinned: pinned}, ok
+	return SettingInfo{Key: d.key, Live: d.live, Redacted: d.redacted, Pinned: pinned}, ok
 }
 
 // IsStartupSetting says whether key is of the startup tier, z0.http. and z0.db.: read from the process at the start, never stored.
@@ -656,7 +650,7 @@ func DeclaredSettings(ctx context.Context) []SettingInfo {
 	out := make([]SettingInfo, 0, len(snap.decls))
 	for _, d := range snap.decls {
 		_, pinned := snap.pin[d.key]
-		out = append(out, SettingInfo{Key: d.key, Scope: d.scope, Live: d.live, Redacted: d.redacted, Pinned: pinned})
+		out = append(out, SettingInfo{Key: d.key, Live: d.live, Redacted: d.redacted, Pinned: pinned})
 	}
 	return out
 }

@@ -123,12 +123,12 @@ func TestTwoInstancesOnePostgreSQL(t *testing.T) {
 	}
 }
 
-// revealRows is a table of the policy of settings: the Q4 row (a get or a list of a redacted row needs settings:reveal), then every request
-// allowed.
+// revealRows is a table of the policy of settings: the Q4 row (a get or a list of a redacted row is refused to every actor but the two the
+// owner names, "reveal" and "admin"), then every request allowed.
 var revealRows = []byte(`[{"name":"settings","resource":"setting","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
 	`"default":{"effect":"deny"},"rows":[` +
-	`{"key":"redacted-needs-reveal","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"redacted","eq":true},{"field":"$request.scopes","lacks":"settings:reveal"}]},"then":{"effect":"deny"}},` +
-	`{"key":"everyone","when":{"all":[{"field":"$request.action","in":["get","list","create","update","delete","restore"]}]},"then":{"effect":"allow"}}]}}]`)
+	`{"key":"redacted-needs-reveal","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"redacted","eq":true},{"field":"$actor.id","not_in":["reveal","admin"]}]},"then":{"effect":"deny"}},` +
+	`{"key":"everyone","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore"]}]},"then":{"effect":"allow"}}]}}]`)
 
 // releaseHosts is an App of a release that declares the setting shop.net.hosts as mode says: "open", "redacted", or "" (not declared), under
 // revealRows.
@@ -163,11 +163,11 @@ func TestAStoredRowFollowsTheDeclarationNow(t *testing.T) {
 	for mode, now := range map[string]string{"redacted": releaseHosts(t, db, "redacted"), "undeclared": releaseHosts(t, db, "")} {
 		for _, p := range []string{"/settings", "/settings?base=shop.net.hosts", "/settings?key=shop.net.hosts@eu&expand=value"} {
 			if code, body := do(t, now, "reader", "GET", p, ""); code == 200 && (strings.Contains(body, secret) || strings.Contains(body, "shop.net.hosts")) {
-				t.Errorf("%s: a settings:list holder reads %s: %d %s", mode, p, code, body)
+				t.Errorf("%s: a reader reads %s: %d %s", mode, p, code, body)
 			}
 		}
 		if code, body := do(t, now, "reveal", "GET", "/settings", ""); code != 200 || !strings.Contains(body, secret) {
-			t.Errorf("%s: a holder of settings:reveal does not see the row: %d %s", mode, code, body)
+			t.Errorf("%s: the revealer does not see the row: %d %s", mode, code, body)
 		}
 	}
 	gone := releaseHosts(t, db, "")

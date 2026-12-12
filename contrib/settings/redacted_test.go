@@ -6,6 +6,7 @@ package settings_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -25,8 +26,8 @@ var scopes = map[string][]string{
 	"reader":  {"settings:read", "settings:list"},
 	"updater": {"settings:update", "settings:patch"},
 	"upread":  writeScopes,
-	"reveal":  {"settings:read", "settings:list", "settings:reveal"},
-	"admin":   append(slices.Clone(writeScopes), "settings:reveal"),
+	"reveal":  {"settings:read", "settings:list"}, // the actor "reveal" is the one a table may name (pg_test.go: revealRows)
+	"admin":   slices.Clone(writeScopes),
 }
 
 func verifyAll(_ context.Context, tok string) (z0.Principal, error) {
@@ -116,6 +117,44 @@ func TestTheChangeEventCarriesNoValue(t *testing.T) {
 		if b, _ := json.Marshal(<-g.events); strings.Contains(string(b), secret) {
 			t.Errorf("event %s", b)
 		}
+	}
+}
+
+// Who reads a Redacted value is one deny row on redacted and the actor, which the owner chooses: ann reveals, bob gets the 404 of an absent id
+// and no entry in a list, and a create of such a key by bob is refused whatever its value.
+func TestRevealIsARowOnTheActor(t *testing.T) {
+	h := scoped(t, table(
+		`{"key":"hide","when":{"all":[{"field":"redacted","eq":true},{"field":"$actor.id","ne":"ann"}]},"then":{"effect":"deny"}}`,
+		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`), maxPage, hosts)
+	const sc = "|settings:read,settings:create,settings:update,settings:delete,settings:restore"
+	ann, bob := "ann"+sc, "bob"+sc
+	sid := str(h.must(201, ann, "POST", "/settings", `{"key":"shop.net.hosts","value":"\"`+secret+`\""}`), "id")
+	oid := str(h.must(201, bob, "POST", "/settings", `{"key":"shop.api.max_page","value":"7"}`), "id")
+	if v := str(h.must(200, ann, "GET", "/settings/"+sid, ""), "value"); !strings.Contains(v, secret) {
+		t.Errorf("ann does not read the value: %q", v)
+	}
+	h.must(404, bob, "GET", "/settings/"+sid, "")
+	if c, m := h.call(bob, "POST", "/settings", `{"key":"shop.net.hosts@eu","value":"\"a\""}`); c != 403 && c != 404 {
+		t.Errorf("bob creates a Redacted key: %d %v", c, m)
+	}
+	for tok, want := range map[string]int{ann: 2, bob: 1} {
+		items, _ := h.must(200, tok, "GET", "/settings", "")["items"].([]any)
+		if len(items) != want || strings.Contains(fmt.Sprint(items), secret) != (want == 2) {
+			t.Errorf("%s lists %d entries, want %d: %v", strings.SplitN(tok, "|", 2)[0], len(items), want, items)
+		}
+	}
+	h.must(200, bob, "GET", "/settings/"+oid, "")
+}
+
+// A table that names settings:reveal, which the module no longer declares, is refused at the start: no row of a policy reads a scope the
+// catalogue lacks, so a table left over from before cannot silently stop hiding a value.
+func TestATableNamingSettingsRevealIsRefusedAtStart(t *testing.T) {
+	_, err := z0.New([]z0.Interface{}, append(table(
+		`{"key":"hide","when":{"all":[{"field":"redacted","eq":true},{"field":"$request.scopes","lacks":"settings:reveal"}]},"then":{"effect":"deny"}}`,
+		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`),
+		newPG(t).opt, withSettings(hosts), z0.WithAuth(aud, verifyAll, "https://idp.test"))...)
+	if err == nil || !strings.Contains(err.Error(), "settings:reveal") {
+		t.Fatalf("a table naming settings:reveal starts: %v", err)
 	}
 }
 

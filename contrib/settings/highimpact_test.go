@@ -23,8 +23,8 @@ import (
 var (
 	rate  = &z0.Setting[int]{Key: "shop.api.rate", Default: 10, Min: 1, Max: 100, Live: true}
 	fixed = &z0.Setting[int]{Key: "shop.api.fixed", Default: 5, Min: 1, Max: 100}
-	// limit names its own scope: a token that has only settings:update may not write it.
-	limit = &z0.Setting[int]{Key: "shop.bill.limit", Default: 1, Min: 1, Max: 100, Live: true, Scope: "billing:admin"}
+	// limit is a key of its own: a row on base lets the biller write it (scope_test.go).
+	limit = &z0.Setting[int]{Key: "shop.bill.limit", Default: 1, Min: 1, Max: 100, Live: true}
 	// marker is written to see a reload: the probe answers it at "/probe?marker".
 	marker    = &z0.Setting[int]{Key: "shop.api.marker", Default: 0, Min: 0, Max: 1 << 30, Live: true}
 	markerSeq atomic.Int64
@@ -49,9 +49,6 @@ func verifyHI(_ context.Context, tok string) (z0.Principal, error) {
 		kind = z0.KindPerson
 	}
 	aud := []string{aud, aud + "/mcp"}
-	if tok == "biller" { // may write the keys that name billing:admin, and no other
-		return z0.Principal{Actor: "biller", Kind: kind, Scopes: []string{"settings:read", "settings:list", "settings:create", "settings:update", "settings:patch", "settings:delete", "billing:admin"}, Audience: aud}, nil
-	}
 	return z0.Principal{Actor: w[0], Via: w[1], Kind: kind, Scopes: writeScopes, Audience: aud}, nil
 }
 
