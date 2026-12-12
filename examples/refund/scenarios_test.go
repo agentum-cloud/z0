@@ -36,7 +36,7 @@ func (w *world) valueTable(name, table string) {
 	w.t.Helper()
 	d := w.make("admin", "/decisions", `{"name":"`+name+`"}`)
 	v := w.make("admin", "/decision_versions", `{"decision_id":"`+d+`","table":`+table+`}`)
-	if c := w.move("admin", "/decision_versions/"+v, "activate"); c != 200 {
+	if c := w.activateOn("decisions", d, v); c != 200 {
 		w.t.Fatalf("activate the table %s: %d", name, c)
 	}
 }
@@ -45,7 +45,7 @@ func (w *world) valueTable(name, table string) {
 func (w *world) letFlowEvaluate(fids ...string) {
 	w.t.Helper()
 	ids := `"` + strings.Join(fids, `","`) + `"`
-	w.put("decision", tableJSON(`{"key":"owners","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","evaluate"]},{"field":"$actor.id","in":["admin"]}]}},`+
+	w.put("decision", tableJSON(`{"key":"owners","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","evaluate","activate"]},{"field":"$actor.id","in":["admin"]}]}},`+
 		`{"key":"keep-the-permission-tables","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"resource","ne":null}]}},`+
 		`{"key":"flows-evaluate","then":{"effect":"allow"},"when":{"all":[{"field":"$actor.id","in":[`+ids+`]},{"field":"$request.action","in":["get","evaluate"]}]}}`))
 }

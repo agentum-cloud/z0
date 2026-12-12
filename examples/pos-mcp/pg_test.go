@@ -184,10 +184,11 @@ func (p *pos) create(path string, body any) map[string]any {
 	return doc
 }
 
-// activate puts a version in force: the etag it needs is the one open answers.
-func (p *pos) activate(path string) {
+// activate puts the version vid in force on its parent (path: "/decisions/<id>", "/flows/<id>"): the etag it needs is the one open answers
+// for the parent. A version is immutable (RT98): the parent's own activate moves the pointer.
+func (p *pos) activate(path, vid string) {
 	p.t.Helper()
-	p.tool("run", map[string]any{"href": path, "control": "activate", "version": p.tool("open", map[string]any{"href": path})["etag"]})
+	p.tool("run", map[string]any{"href": path, "control": "activate", "input": map[string]any{"active_version_id": vid}, "version": p.tool("open", map[string]any{"href": path})["etag"]})
 }
 
 // install creates and activates the seven policy tables of inputs/policies.json (the flow's identity is the one id they name) and the flow.
@@ -206,10 +207,10 @@ func (p *pos) install() {
 	for _, r := range resources {
 		d := p.create("/decisions", map[string]any{"name": "pos-" + r, "resource": r})
 		v := p.create("/decision_versions", map[string]any{"decision_id": d["id"], "table": tables[r]})
-		p.activate("/decision_versions/" + v["id"].(string))
+		p.activate("/decisions/"+d["id"].(string), v["id"].(string))
 	}
 	v := p.create("/flow_versions", map[string]any{"flow_id": p.flow, "definition": json.RawMessage(checkoutJSON)})
-	p.activate("/flow_versions/" + v["id"].(string))
+	p.activate("/flows/"+p.flow, v["id"].(string))
 }
 
 // post is one request of the cashier (no actor) and answers the status and the decoded answer.

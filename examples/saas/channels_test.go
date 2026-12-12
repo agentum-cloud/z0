@@ -196,7 +196,7 @@ func (f *fx) addRow(check, resource string, inputs []string, rows ...string) {
 	_, out = f.do("owner", "GET", "/decision_versions?decision_id="+d, "")
 	var table map[string]any
 	for _, v := range items(out) {
-		if v["status"] == "active" {
+		if v["id"] == ds[0]["active_version_id"] { // the version in force is the one the decision names (RT98)
 			table, _ = v["table"].(map[string]any)
 		}
 	}
@@ -220,7 +220,7 @@ func (f *fx) addRow(check, resource string, inputs []string, rows ...string) {
 	}
 	b, _ := json.Marshal(table)
 	v := f.create(check, "owner", "/decision_versions", fmt.Sprintf(`{"decision_id":%q,"table":%s}`, d, b))
-	code, out := f.do("owner", "POST", "/decision_versions/"+v+"/activate", "{}")
+	code, out := f.do("owner", "POST", "/decisions/"+d+"/activate", fmt.Sprintf(`{"active_version_id":%q}`, v))
 	f.ok(check, code == 200, "activate the table of %s: %d %.300s", resource, code, out)
 }
 
@@ -229,7 +229,7 @@ func asList(v any) []any { l, _ := v.([]any); return l }
 // flow makes a flow and puts its first version in force.
 func (f *fx) flow(check, name, definition, fid string) {
 	v := f.create(check, "owner", "/flow_versions", fmt.Sprintf(`{"flow_id":%q,"definition":%s}`, fid, definition))
-	code, out := f.do("owner", "POST", "/flow_versions/"+v+"/activate", "{}")
+	code, out := f.do("owner", "POST", "/flows/"+fid+"/activate", fmt.Sprintf(`{"active_version_id":%q}`, v))
 	f.ok(check, code == 200, "activate the version of %s: %d %.300s", name, code, out)
 }
 
@@ -356,7 +356,7 @@ func TestF6ByFlow(t *testing.T) {
 		code, out := f.do("owner", "POST", "/flow_versions", fmt.Sprintf(`{"flow_id":%q,"definition":%s}`, fid, def))
 		f.notes = append(f.notes, fmt.Sprintf("f6: the step with %s: %d %.160s", p, code, out))
 		if code == 201 {
-			code, out = f.do("owner", "POST", "/flow_versions/"+field(out, "id")+"/activate", "{}")
+			code, out = f.do("owner", "POST", "/flows/"+fid+"/activate", fmt.Sprintf(`{"active_version_id":%q}`, field(out, "id")))
 			f.ok("f6", code == 200, "activate: %d %.200s", code, out)
 			break
 		}

@@ -225,6 +225,15 @@ func (w *world) move(tok, path, name string) int {
 	return code
 }
 
+// activateOn puts the version vid in force on its parent (a decision or a flow, in plural: "decisions", "flows") as admin, with the version of the parent
+// now; it answers the status. A version is immutable (RT98): the parent's own activate moves the pointer.
+func (w *world) activateOn(plural, pid, vid string) int {
+	w.t.Helper()
+	_, _, h := w.do("admin", "GET", "/"+plural+"/"+pid, "")
+	code, _, _ := w.do("admin", "POST", "/"+plural+"/"+pid+"/activate", `{"active_version_id":"`+vid+`"}`, "If-Match", h.Get("ETag"))
+	return code
+}
+
 // patch merges body into the record as tok and answers the status.
 func (w *world) patch(tok, path, body string) int {
 	w.t.Helper()
@@ -272,7 +281,7 @@ func (w *world) put(resource, table string) {
 	}
 	d, _ := ds[0].(map[string]any)["id"].(string)
 	v := w.make("admin", "/decision_versions", `{"decision_id":"`+d+`","table":`+table+`}`)
-	if code := w.move("admin", "/decision_versions/"+v, "activate"); code != 200 {
+	if code := w.activateOn("decisions", d, v); code != 200 {
 		w.t.Fatalf("activate the table of %s: %d", resource, code)
 	}
 }
@@ -280,7 +289,8 @@ func (w *world) put(resource, table string) {
 // activate puts the version of a flow in force: its trigger now starts runs.
 func (w *world) activate(vid string) {
 	w.t.Helper()
-	if code := w.move("admin", "/flow_versions/"+vid, "activate"); code != 200 {
+	fid, _ := w.get("admin", "/flow_versions/"+vid)["flow_id"].(string)
+	if code := w.activateOn("flows", fid, vid); code != 200 {
 		w.t.Fatalf("activate the version: %d", code)
 	}
 }

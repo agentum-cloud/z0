@@ -146,9 +146,9 @@ func TestTheTrialPeopleCanChangeThePolicy(t *testing.T) {
 		t.Fatalf("draft: %d %s", c, out)
 	}
 	move := func(who, name string) int {
-		_, _, etag := a.do(here, who, "GET", "/decision_versions/"+v.ID, "")
-		body := `{}`
-		c, out, _ := a.do(here, who, "POST", "/decision_versions/"+v.ID+"/"+name, body, "If-Match", etag)
+		_, _, etag := a.do(here, who, "GET", "/decisions/"+found.Items[0].ID, "")
+		body := `{"active_version_id":"` + v.ID + `"}`
+		c, out, _ := a.do(here, who, "POST", "/decisions/"+found.Items[0].ID+"/"+name, body, "If-Match", etag)
 		if c != 200 {
 			t.Logf("%s: %s", name, out)
 		}

@@ -146,15 +146,15 @@ func TestTheTestPeopleCanChangeThePolicy(t *testing.T) {
 		t.Fatalf("draft: %d %s", c, out)
 	}
 	move := func(who, name string) int {
-		r, _ := http.NewRequest("GET", base+"/decision_versions/"+v.ID, nil)
+		r, _ := http.NewRequest("GET", base+"/decisions/"+found.Items[0].ID, nil)
 		r.Header.Set("Authorization", "Bearer "+who)
 		resp, err := http.DefaultClient.Do(r)
 		if err != nil {
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
-		body := `{}`
-		req, _ := http.NewRequest("POST", base+"/decision_versions/"+v.ID+"/"+name, strings.NewReader(body))
+		body := `{"active_version_id":"` + v.ID + `"}`
+		req, _ := http.NewRequest("POST", base+"/decisions/"+found.Items[0].ID+"/"+name, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+who)
 		req.Header.Set("If-Match", resp.Header.Get("ETag"))

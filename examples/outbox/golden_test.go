@@ -26,8 +26,8 @@ func verify(_ context.Context, tok string) (z0.Principal, error) {
 			scopes = append(scopes, r+":"+a)
 		}
 	}
-	scopes = append(scopes, "decisions:read", "decision_versions:read", "decision_versions:create", "decision_versions:activate", "decision_approvals:create",
-		"decisions:update", "decision_versions:retire") // an activation also moves the pointer of the decision and retires the version in force
+	scopes = append(scopes, "decisions:read", "decision_versions:read", "decision_versions:create", "decision_approvals:create",
+		"decisions:update", "decisions:activate") // an activation is the decision's own action (RT98): it moves the pointer
 	p := z0.Principal{Actor: tok, Scopes: scopes, Audience: []string{aud}}
 	switch tok {
 	case "ann", "bob":
