@@ -137,13 +137,13 @@ func TestStartProbeDecidesBeforeAnythingIsBound(t *testing.T) {
 	off := "0.0.0.0:" + port
 
 	code, out, errs := serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", "127.0.0.1:0"), schemas)
-	want := "z0: warning: " + p + " let a request with no user in (rule of probe_open: get, list, create, update, patch, delete, restore); fine on this machine, refused outside it\n"
+	want := "z0: warning: " + p + " let a request with no user in (rule of probe_open: get, list, create, update, patch, delete, restore, erase); fine on this machine, refused outside it\n"
 	if code != 0 || !strings.Contains(out, "serving on") || errs != want {
 		t.Errorf("loopback: %d %q %q", code, out, errs)
 	}
 
 	code, out, errs = serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", off), schemas)
-	refusal, _ := noSignIn([]openResource{{plural: p, name: "probe_open", ops: []string{"get", "list", "create", "update", "patch", "delete", "restore"}}}, off, "")
+	refusal, _ := noSignIn([]openResource{{plural: p, name: "probe_open", ops: []string{"get", "list", "create", "update", "patch", "delete", "restore", "erase"}}}, off, "")
 	if code != 2 || out != "" || errs != refusal {
 		t.Errorf("outside loopback: %d %q %q", code, out, errs)
 	}

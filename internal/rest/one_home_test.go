@@ -104,7 +104,7 @@ func TestBatchCoversWrites(t *testing.T) {
 			t.Errorf("the write operation %q of the table has no run", row.Name)
 		}
 	}
-	if got := batchNames(operations(ticket)); !slices.Equal(got, []string{"create", "update", "patch", "delete", "restore"}) {
+	if got := batchNames(operations(ticket)); !slices.Equal(got, []string{"create", "update", "patch", "delete", "restore", "erase"}) {
 		t.Errorf("the batch holds %v", got)
 	}
 }

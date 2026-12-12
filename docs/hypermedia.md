@@ -85,7 +85,7 @@ has a value. The record at the other end has one link back, named for the plural
 (`orders`), to the list of those records: `/orders?customer_id=<id>`. `_fields` is the same for every record
 of the resource (§5) and is there whatever controls are offered.
 
-A **deleted** record has `deleted_at` and only the control `restore`; it has its `self` like any record, and in this type
+A **deleted** record has `deleted_at` and only the controls `restore` and `erase`; it has its `self` like any record, and in this type
 that address answers it (in plain JSON it answers 404). It is seen at its `self`, in a list with `include_deleted=true`,
 and as the answer of `delete` (§6).
 
@@ -193,6 +193,7 @@ In a query string a value is its JSON form as text, as above.
 | `patch` | PATCH | live record | changes the fields named; `null` removes one (not a `required` one) | any of the fields | 200, the record |
 | `delete` | DELETE | live record | hides it, so it can be restored | none | 200, the deleted record |
 | `restore` | POST | deleted record | brings it back | none | 200, the record |
+| `erase` | POST | deleted record | removes it for good; its files are released and its history keeps the field names, who and when | none | 204 |
 | `search` | GET | collection | lists records | none; the values are the query string | 200, a collection |
 | `batch` | POST | the entry | makes up to 100 changes to any resources in one transaction (§6.2) | `{"operations": [...]}` | 200, `{"results": [...]}` |
 
@@ -216,8 +217,8 @@ filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int`, `time`, `da
 ### 6.2 Batch
 
 The entry's `batch` takes `{"operations": [...]}`, one to 100 operations, plain JSON. An operation has
-`resource` (the plural, as the entry lists it: `/orders` is `orders`), `op` (`create`, `update`, `patch`, `delete` or `restore`),
-`body` (all but `delete` and `restore`) and, for all but `create`, the `id` of the record and `if_match`, its version. Each
+`resource` (the plural, as the entry lists it: `/orders` is `orders`), `op` (`create`, `update`, `patch`, `delete`, `restore` or `erase`),
+`body` (all but `delete`, `restore` and `erase`) and, for all but `create`, the `id` of the record and `if_match`, its version. Each
 operation does what the control of the same name does, in order, so one may name a record an earlier one made (a customer
 and the order that names it, in that order; the other way round is `unknown_reference`). The answer is
 `{"results": [{"op", "status", "record"}]}`, one per operation, with the status the operation would answer with alone.
@@ -244,7 +245,7 @@ Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `m
 query parameter that is unknown, repeated or has a value no record can have: not of the form of its type, not one of the
 `options` of its field, or a `cursor` that `next` did not give; no `errors`), `invalid_header`, `unsupported_media`,
 `body_too_large` (413), `not_acceptable` (406), `invalid_body`, `invalid_record`, `invalid_batch`, `invalid_operation`,
-`not_found`, `forbidden` (403: a policy refused the request, [policy.md](policy.md)), `undetermined` (403/422), `precondition_failed` (412), `precondition_required` (428), `unique_conflict` (409), `referenced` (409: a live record still names the one deleted), `contention` (409), `outcome_unknown` (503: the commit was lost, the write may have
+`not_found`, `forbidden` (403: a policy refused the request, [policy.md](policy.md)), `undetermined` (403/422), `precondition_failed` (412), `precondition_required` (428), `unique_conflict` (409), `referenced` (409: a live record still names the one deleted, or, for an `erase`, any record does), `in_use` (409: an `erase` of a record a flow run that has not ended works on), `contention` (409), `outcome_unknown` (503: the commit was lost, the write may have
 happened; read the record, or resend with the same `Idempotency-Key`; a key kept by a newer version answers the same until that version reads it or the key expires), `timeout` (503: a read or write ran past its limit; `Retry-After`), `too_many_parameters` (422), `chain_too_deep` (422), `key_reused` (422), `hook_refused` (422: the hook refused the record), `approval_refused` (409), `database_refused` (422: a trigger or CHECK refused the write), `invalid_host` (403: a Host that is not an IP address, `localhost` or a name
 the deployment lists), `invalid_origin` (403: a browser write from another origin), `unauthorized` (401: only with `WithAuth`, see [auth.md](auth.md); it carries `WWW-Authenticate`), `insufficient_scope` (403: a scope is missing; [auth.md](auth.md)), `insufficient_user_authentication` (401: a login too weak or old, RFC 9470) and `internal_error`. A client branches on `code`.
 

@@ -62,7 +62,7 @@ func TestImmutableHasNoChange(t *testing.T) {
 			names = append(names, o.Name)
 		}
 	}
-	if b, _ := json.Marshal(names); string(b) != `["list","create","delete","get"]` {
+	if b, _ := json.Marshal(names); string(b) != `["list","create","delete","get","erase"]` {
 		t.Errorf("the operations of an approval: %s", b)
 	}
 }

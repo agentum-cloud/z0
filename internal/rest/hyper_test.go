@@ -172,8 +172,8 @@ func TestDeleteAndRestoreInHypermedia(t *testing.T) {
 	if links := d["_links"].(map[string]any); links["self"] == nil || links["collection"] == nil {
 		t.Errorf("a deleted record has its self and collection: %v", links)
 	}
-	if !reflect.DeepEqual(controlNames(restore), []string{"restore"}) || d["_fields"] == nil {
-		t.Fatalf("a deleted record offers restore only, and keeps its fields: %s", w.Body)
+	if !reflect.DeepEqual(controlNames(restore), []string{"erase", "restore"}) || d["_fields"] == nil {
+		t.Fatalf("a deleted record offers restore and erase only, and keeps its fields: %s", w.Body)
 	}
 	c := restore["restore"]
 	if c["method"] != "POST" || c["href"] != "/tickets/"+id+"/restore" || c["type"] != nil {
@@ -411,7 +411,7 @@ func TestACollectionInHypermedia(t *testing.T) {
 			gone = it.(map[string]any)
 		}
 	}
-	if gone == nil || gone["_links"].(map[string]any)["self"] == nil || !reflect.DeepEqual(controlNames(controlsOf(gone)), []string{"restore"}) {
+	if gone == nil || gone["_links"].(map[string]any)["self"] == nil || !reflect.DeepEqual(controlNames(controlsOf(gone)), []string{"erase", "restore"}) {
 		t.Errorf("a deleted record in a list: %v", gone)
 	}
 }
@@ -537,7 +537,7 @@ func TestADeletedRecordIsADocumentAtItsSelf(t *testing.T) {
 	d := doc(t, w)
 	if w.Code != 200 || d["deleted_at"] == nil || d["version"] != 2.0 || w.Header().Get("ETag") != `"2.z0"` ||
 		d["_links"].(map[string]any)["self"].(map[string]any)["href"] != "/tickets/"+id ||
-		!reflect.DeepEqual(controlNames(controlsOf(d)), []string{"restore"}) || d["_fields"] == nil {
+		!reflect.DeepEqual(controlNames(controlsOf(d)), []string{"erase", "restore"}) || d["_fields"] == nil {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	if w := call(h, "GET", "/tickets/"+id, "", nil); w.Code != 404 {

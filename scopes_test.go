@@ -84,23 +84,23 @@ func wantScope(t *testing.T, what string, code int, h http.Header, body, scope s
 func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 	got, err := Scopes([]Interface{Purchase{}, Ledger{}})
 	want := []string{
-		"purchases:list", "purchases:create", "purchases:read", "purchases:update", "purchases:patch", "purchases:delete", "purchases:restore", "purchases:pay", "purchases:ship", "purchases:cancel", "purchases:reopen",
+		"purchases:list", "purchases:create", "purchases:read", "purchases:update", "purchases:patch", "purchases:delete", "purchases:restore", "purchases:erase", "purchases:pay", "purchases:ship", "purchases:cancel", "purchases:reopen",
 		"billing:audit", // the one Purchase declares by Scopes(): it follows the names of its resource
-		"ledgers:list", "ledgers:create", "ledgers:read", "ledgers:update", "ledgers:patch", "ledgers:delete", "ledgers:restore",
+		"ledgers:list", "ledgers:create", "ledgers:read", "ledgers:update", "ledgers:patch", "ledgers:delete", "ledgers:restore", "ledgers:erase",
 		// core's two decision resources, in every app
-		"decisions:list", "decisions:create", "decisions:read", "decisions:update", "decisions:patch", "decisions:delete", "decisions:restore", "decisions:activate", "decisions:evaluate",
+		"decisions:list", "decisions:create", "decisions:read", "decisions:update", "decisions:patch", "decisions:delete", "decisions:restore", "decisions:erase", "decisions:activate", "decisions:evaluate",
 		// a version is Immutable: no :update and no :restore, as its catalogue has no such row
-		"decision_versions:list", "decision_versions:create", "decision_versions:read", "decision_versions:delete",
+		"decision_versions:list", "decision_versions:create", "decision_versions:read", "decision_versions:delete", "decision_versions:erase",
 		// core's five flow resources
-		"flows:list", "flows:create", "flows:read", "flows:update", "flows:patch", "flows:delete", "flows:restore", "flows:activate",
-		"flow_versions:list", "flow_versions:create", "flow_versions:read", "flow_versions:delete",
-		"flow_runs:list", "flow_runs:create", "flow_runs:read", "flow_runs:update", "flow_runs:patch", "flow_runs:delete", "flow_runs:restore",
+		"flows:list", "flows:create", "flows:read", "flows:update", "flows:patch", "flows:delete", "flows:restore", "flows:erase", "flows:activate",
+		"flow_versions:list", "flow_versions:create", "flow_versions:read", "flow_versions:delete", "flow_versions:erase",
+		"flow_runs:list", "flow_runs:create", "flow_runs:read", "flow_runs:update", "flow_runs:patch", "flow_runs:delete", "flow_runs:restore", "flow_runs:erase",
 		"flow_runs:retry", "flow_runs:pause", "flow_runs:resume", "flow_runs:compensate", "flow_runs:terminate",
-		"flow_steps:list", "flow_steps:create", "flow_steps:read", "flow_steps:update", "flow_steps:patch", "flow_steps:delete", "flow_steps:restore",
-		"flow_waits:list", "flow_waits:create", "flow_waits:read", "flow_waits:update", "flow_waits:patch", "flow_waits:delete", "flow_waits:restore",
+		"flow_steps:list", "flow_steps:create", "flow_steps:read", "flow_steps:update", "flow_steps:patch", "flow_steps:delete", "flow_steps:restore", "flow_steps:erase",
+		"flow_waits:list", "flow_waits:create", "flow_waits:read", "flow_waits:update", "flow_waits:patch", "flow_waits:delete", "flow_waits:restore", "flow_waits:erase",
 		// core's two approval resources; an approval is Immutable: no :update and no :restore
-		"approval_requests:list", "approval_requests:create", "approval_requests:read", "approval_requests:update", "approval_requests:patch", "approval_requests:delete", "approval_requests:restore", "approval_requests:cancel",
-		"approvals:list", "approvals:create", "approvals:read", "approvals:delete",
+		"approval_requests:list", "approval_requests:create", "approval_requests:read", "approval_requests:update", "approval_requests:patch", "approval_requests:delete", "approval_requests:restore", "approval_requests:erase", "approval_requests:cancel",
+		"approvals:list", "approvals:create", "approvals:read", "approvals:delete", "approvals:erase",
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("the scopes: %v, %v; want %v", got, err, want)

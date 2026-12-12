@@ -4,6 +4,7 @@
 package rest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // The table of problem codes is what the server answers: every code is made to answer (a probe of an operation, or one request of the
@@ -28,6 +30,33 @@ func problemObserved(r *httptest.ResponseRecorder) (code string, status int) {
 	}
 	_ = json.Unmarshal(r.Body.Bytes(), &p)
 	return p.Code, r.Code
+}
+
+// inUse is the answer to an erase of a deleted note that a run of the flow engine (a resource named flow_run, running) still names; the world
+// of the probes has no flow_run, so the check is skipped there.
+func inUse(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
+	allow := func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
+	rs := []model.Resource{
+		{Name: "note", Plural: "notes", Policy: allow, Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 20}}},
+		{Name: "flow_run", Plural: "flow_runs", Policy: allow, Fields: []model.Field{{Name: "record_id", Type: model.String, MaxLength: 40}, {Name: "status", Type: model.String, MaxLength: 20}}},
+	}
+	h, err := Handler(rs, testdb.NewStore(t, rs...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := call(h, "POST", "/notes", `{"text":"a"}`, nil)
+	var rec struct{ ID string }
+	if err := json.Unmarshal(r.Body.Bytes(), &rec); err != nil || r.Code != 201 {
+		t.Fatalf("setup: %d %s", r.Code, r.Body)
+	}
+	if r := call(h, "DELETE", "/notes/"+rec.ID, "", map[string]string{"If-Match": `"1"`}); r.Code != 204 {
+		t.Fatalf("setup delete: %d %s", r.Code, r.Body)
+	}
+	if r := call(h, "POST", "/flow_runs", fmt.Sprintf(`{"record_id":%q,"status":%q}`, rec.ID, model.LiveRun[0]), nil); r.Code != 201 {
+		t.Fatalf("setup run: %d %s", r.Code, r.Body)
+	}
+	return call(h, "POST", "/notes/"+rec.ID+"/erase", "", map[string]string{"If-Match": `"2"`})
 }
 
 func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
@@ -73,7 +102,8 @@ func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
 	w.scope.Store(true)
 	note("a delete that needs a scope", w.serve("DELETE", "/deals/"+w.ids["deal"][0], "", hdr), "insufficient_scope")
 	w.scope.Store(false)
-	note("an empty batch", w.serve("POST", "/batch", `{"operations":[]}`, nil), "invalid_batch")
+	note("an erase under a live flow run", inUse(t), "in_use")
+	note("an empty batch",w.serve("POST", "/batch", `{"operations":[]}`, nil), "invalid_batch")
 	// invalid_operation is never the top-level code: it is the item of the errors of an invalid_batch, with its own status.
 	r := w.serve("POST", "/batch", `{"operations":[{"resource":"nothing","op":"create","body":{}}]}`, nil)
 	var batch struct {

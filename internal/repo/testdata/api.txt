@@ -394,6 +394,7 @@ const (
 	OpPatch   = model.OpPatch
 	OpDelete  = model.OpDelete
 	OpRestore = model.OpRestore
+	OpErase   = model.OpErase
 )
 
 type Operation struct {

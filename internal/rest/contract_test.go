@@ -173,7 +173,7 @@ func TestTheOpenAPINamesOfOneResource(t *testing.T) {
 		}
 	}
 	slices.Sort(ids)
-	const want = "delete /orders/{id} delete_order|get / entry|get /orders list_orders|get /orders/{id} get_order|patch /orders/{id} patch_order|post /batch batch|post /orders create_order|post /orders/{id}/restore restore_order|put /orders/{id} update_order"
+	const want = "delete /orders/{id} delete_order|get / entry|get /orders list_orders|get /orders/{id} get_order|patch /orders/{id} patch_order|post /batch batch|post /orders create_order|post /orders/{id}/erase erase_order|post /orders/{id}/restore restore_order|put /orders/{id} update_order"
 	if got := strings.Join(ids, "|"); got != want {
 		t.Errorf("the operations:\n%s\nwant\n%s", got, want)
 	}

@@ -238,6 +238,14 @@ func (w *pbWorld) probe(res string, row model.Operation, code string) *httptest.
 	case "invalid_query":
 		q.path += map[string]string{"list": "?limit=zzz", "get": "?expand=zzz"}[row.Name]
 	case "referenced":
+		if row.Name == "erase" { // a deleted client that a deleted deal still names
+			c := w.make("client", `{"name":"named"}`)
+			d := w.make("deal", fmt.Sprintf(`{"client_id":%q,"note":"x"}`, c))
+			w.serve("DELETE", "/deals/"+d, "", map[string]string{"If-Match": `"1"`})
+			w.serve("DELETE", "/clients/"+c, "", map[string]string{"If-Match": `"1"`})
+			q.path, q.id = "/clients/"+c+"/erase", c
+			break
+		}
 		q.path = "/clients/" + w.ids["client"][0]
 	case "invalid_record":
 		if row.Move != nil && row.Body == model.BodyNone { // the second step from the same state
@@ -325,7 +333,7 @@ func possible(res string, row model.Operation, code string) bool {
 	case "invalid_query":
 		return row.Name == "list" || row.Name == "get"
 	case "referenced":
-		return row.Name == "delete" && res == "client"
+		return (row.Name == "delete" || row.Name == "erase") && res == "client"
 	case "invalid_record":
 		return row.Body != model.BodyNone || row.Move != nil
 	case "unknown_reference":

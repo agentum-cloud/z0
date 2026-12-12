@@ -622,10 +622,10 @@ func apiHypermedia(t *testing.T, h http.Handler) {
 	if s := hy("PATCH", path, `{"total":7}`, "If-Match", `"1.z0"`); s.code != 412 {
 		t.Errorf("a stale tag: %d %s", s.code, s.body)
 	}
-	if del := hy("DELETE", path, "", "If-Match", `"2.z0"`); del.code != 200 || strings.Join(names(del), " ") != "restore" || del.rec["deleted_at"] == nil {
+	if del := hy("DELETE", path, "", "If-Match", `"2.z0"`); del.code != 200 || strings.Join(names(del), " ") != "erase restore" || del.rec["deleted_at"] == nil {
 		t.Fatalf("delete as a document: %d %s", del.code, del.body)
 	}
-	if g := hy("GET", path, ""); g.code != 200 || g.rec["deleted_at"] == nil || g.hdr.Get("ETag") != `"3.z0"` || strings.Join(names(g), " ") != "restore" {
+	if g := hy("GET", path, ""); g.code != 200 || g.rec["deleted_at"] == nil || g.hdr.Get("ETag") != `"3.z0"` || strings.Join(names(g), " ") != "erase restore" {
 		t.Errorf("a deleted record at its address: %d %s", g.code, g.body)
 	}
 	if p := call(h, "GET", path, ""); p.code != 404 {

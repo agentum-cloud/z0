@@ -251,7 +251,7 @@ func knowsOnlyTheEntry(t *testing.T, dbURL string) {
 	if isErr || gone.Status != 200 || gone.Document["deleted_at"] == nil || hrefOf(gone.Document, "self") != self {
 		t.Fatalf("delete: %d %v", gone.Status, gone.Document)
 	}
-	if c := controls(gone.Document); len(c) != 1 || c["restore"] == nil {
+	if c := controls(gone.Document); len(c) != 2 || c["restore"] == nil || c["erase"] == nil {
 		t.Errorf("a deleted record offers %v", c)
 	}
 	deleted := a.open(self)

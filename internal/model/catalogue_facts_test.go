@@ -43,7 +43,7 @@ func TestTheScopeOfARowIsWhatTheCheckAsksFor(t *testing.T) {
 func TestTheEffectAndTheMoveFactsOfARow(t *testing.T) {
 	r := catalogueResource()
 	want := map[string]Effect{"list": EffectRead, "get": EffectRead, "create": EffectWrite, "update": EffectWrite, "patch": EffectWrite,
-		"delete": EffectWrite, "restore": EffectWrite, "pay": EffectWrite, "cancel": EffectHighImpact, "reopen": EffectWrite}
+		"delete": EffectWrite, "restore": EffectWrite, "erase": EffectWrite, "pay": EffectWrite, "cancel": EffectHighImpact, "reopen": EffectWrite}
 	rows := Catalogue(r)
 	if len(rows) != len(want) {
 		t.Fatalf("%d rows, want %d", len(rows), len(want))

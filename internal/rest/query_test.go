@@ -320,7 +320,7 @@ func TestSpecDocuments409OnlyWhereUniqueExists(t *testing.T) {
 	}
 	for op, got := range has409(order) { // PATCH can still give up after repeated clashes
 		// a create can answer 409 for a taken id; these can give up after repeated clashes
-		if got && op != "post /orders" && op != "patch /orders/{id}" && op != "post /batch" {
+		if got && op != "post /orders" && op != "patch /orders/{id}" && op != "post /batch" && op != "post /orders/{id}/erase" { // an erase can answer in_use
 			t.Errorf("order has no Unique field, yet %s documents 409", op)
 		}
 	}

@@ -184,13 +184,13 @@ func runProbeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 			t.Errorf("own create: %d %s", r.code, controlsOf(r.rec))
 		}
 		del := call(as(h, "own"), "DELETE", "/docs/"+r.rec["id"].(string), "", "If-Match", `"1.z0"`, "Accept", hyperType)
-		if del.code != 200 || controlsOf(del.rec) != "restore" {
+		if del.code != 200 || controlsOf(del.rec) != "erase restore" {
 			t.Errorf("own delete: %d %s", del.code, controlsOf(del.rec))
 		}
 		if got := controlsOf(hy("viewer", "/docs/"+r.rec["id"].(string)+"").rec); got != "" {
 			t.Errorf("a deleted record under a rule that denies the restore offers %q", got)
 		}
-		if got := controlsOf(hy("own", "/docs/"+r.rec["id"].(string)).rec); got != "restore" {
+		if got := controlsOf(hy("own", "/docs/"+r.rec["id"].(string)).rec); got != "erase restore" {
 			t.Errorf("a deleted record by get offers %q", got)
 		}
 	})
@@ -536,7 +536,7 @@ func runProbeCut(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 func runProbeSecret(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	vault := model.Resource{Name: "vault", Plural: "vaults", Fields: []model.Field{{Name: "pin", Type: model.String, MaxLength: 20, Optional: true, Secret: true}},
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
-			if req.Op == model.OpDelete && req.Old["pin"] == "locked" || req.Op == model.OpRestore && req.Old["pin"] == "nore" {
+			if req.Op == model.OpDelete && req.Old["pin"] == "locked" || (req.Op == model.OpRestore || req.Op == model.OpErase) && req.Old["pin"] == "nore" {
 				return model.Deny(), nil
 			}
 			return model.Allow(), nil

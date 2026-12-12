@@ -19,8 +19,8 @@ func TestOperationsTableIsConsistent(t *testing.T) {
 	for _, r := range []model.Resource{order, product, {Name: "thing", Plural: "things"}} {
 		names, ids, routes := map[string]bool{}, map[string]bool{}, map[string]bool{}
 		ops := operations(r)
-		if len(ops) != 7 {
-			t.Errorf("%s has %d operations, want 7", r.Name, len(ops))
+		if len(ops) != 8 {
+			t.Errorf("%s has %d operations, want 8", r.Name, len(ops))
 		}
 		for _, op := range ops {
 			route := op.Method + " " + op.Path
@@ -60,7 +60,7 @@ func TestTheTableSaysWhatEachOperationNeeds(t *testing.T) {
 	}{
 		"list": {model.StateAny, false, false}, "create": {model.StateAny, false, true}, "get": {model.StateLive, false, false},
 		"update": {model.StateLive, true, true}, "patch": {model.StateLive, true, true}, "delete": {model.StateLive, true, true},
-		"restore": {model.StateDeleted, true, true},
+		"restore": {model.StateDeleted, true, true}, "erase": {model.StateDeleted, true, true},
 	}
 	for _, op := range operations(order) {
 		w, ok := want[op.Name]
