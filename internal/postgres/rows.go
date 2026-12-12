@@ -216,6 +216,36 @@ func (tx *pgTx) Update(resource string, rec model.Record) error {
 	return t.store(tx, t.update, rec)
 }
 
+// Erase deletes the row of id with its announcement. An edge's foreign key (NO ACTION, checked at the end of the statement) refuses it while
+// any record names it: model.ErrStillNamed. A record that names itself goes with it.
+func (tx *pgTx) Erase(resource, id string) error {
+	if !tx.write {
+		return model.ErrReadOnly
+	}
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return err
+	}
+	u, ok := model.UUIDBytes(id)
+	if !ok {
+		return model.ErrNotFound
+	}
+	rows, err := tx.writer().Query(tx.ctx, "DELETE FROM "+t.name+` WHERE "id" = $1 RETURNING "id"`, u)
+	if err != nil {
+		return stillNamed(err)
+	}
+	defer rows.Close()
+	gone := rows.Next()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return stillNamed(err)
+	}
+	if !gone {
+		return model.ErrNotFound
+	}
+	return nil
+}
+
 // store runs a write that returns the row the database stored and leaves rec as that row: a value a trigger or a generated column
 // gave is in the answer, its ETag and its outbox message. No row is the record gone (ErrNotFound; an INSERT always has one).
 func (t *table) store(tx *pgTx, sql string, rec model.Record) error {

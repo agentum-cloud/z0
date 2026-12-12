@@ -100,7 +100,7 @@ const (
 )
 
 // LiveRun are the statuses of a run that still counts against the one live run of a flow and a record.
-var LiveRun = []string{RunRunning, RunPaused, RunIncident, RunCompensating}
+var LiveRun = model.LiveRun // the one list: the engine's erase reads it too (it cannot import this package)
 
 // The statuses of a step.
 const (

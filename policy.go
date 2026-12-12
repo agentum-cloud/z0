@@ -38,6 +38,7 @@ const (
 	OpPatch   = model.OpPatch
 	OpDelete  = model.OpDelete
 	OpRestore = model.OpRestore
+	OpErase   = model.OpErase
 )
 
 // Filter is a condition of the read of a [Reader], made by [Eq], [Gt], [Gte], [Any] or [All].

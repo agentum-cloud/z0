@@ -42,7 +42,7 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 	}
 	old := req.Old
 	// the record is judged as stored, its writers included, whatever the caller says of it; a real request about a deleted record is not
-	// found: only a restore and a get of the deleted ones see it. Nothing stored (a create, an id not there, an unstored resource): the
+	// found: only a restore, an erase and a get of the deleted ones see it. Nothing stored (a create, an id not there, an unstored resource): the
 	// record given is judged, with the writers given.
 	id, _ := old["id"].(string)
 	found := false
@@ -52,7 +52,7 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 			rd.fail(err)
 			return err
 		}
-		if ok && !model.IsLive(rec) && req.Op != model.OpRestore && !req.IncludeDeleted {
+		if ok && !model.IsLive(rec) && req.Op != model.OpRestore && req.Op != model.OpErase && !req.IncludeDeleted {
 			return &model.Refusal{Resource: r.Name}
 		}
 		if ok {
@@ -78,7 +78,7 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 	return err
 }
 
-// shaped says req is one a real request of its operation can be: a get, a delete and a restore name the stored record (Old) and carry no New;
+// shaped says req is one a real request of its operation can be: a get, a delete, a restore and an erase name the stored record (Old) and carry no New;
 // an update and a patch carry both; a create carries New only; a list neither; the writers belong to a stored record; a move belongs to a
 // patch or an update; the deleted ones are asked of a get and a list; no chain of outer requests is taken from the caller (the mark is z0's
 // own: z0.Allowed clears it); an id in Old is text (any other type, a named string or 16 bytes, would name a record the store is never asked for, and
@@ -91,7 +91,7 @@ func shaped(req model.Request) bool {
 		return false
 	}
 	switch req.Op {
-	case model.OpGet, model.OpDelete, model.OpRestore:
+	case model.OpGet, model.OpDelete, model.OpRestore, model.OpErase:
 		return req.Old != nil && req.New == nil
 	case model.OpUpdate, model.OpPatch:
 		return req.Old != nil && req.New != nil

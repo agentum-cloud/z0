@@ -299,7 +299,7 @@ func (r Resource) checkMoves() (ps []*Problem) {
 func moveIDProblems(rs []Resource) (ps []*Problem) {
 	taken := map[string]bool{"batch": true, "entry": true}
 	for _, r := range rs {
-		for _, p := range []string{"create_", "get_", "update_", "patch_", "delete_", "restore_"} {
+		for _, p := range []string{"create_", "get_", "update_", "patch_", "delete_", "restore_", "erase_"} {
 			taken[p+r.Name] = true
 		}
 		taken["list_"+r.Plural] = true

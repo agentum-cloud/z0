@@ -104,6 +104,10 @@ func attach(o model.Operation) operation {
 		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 			return engine.OpRestore(ctx, tx, r, id, by, ifMatch)
 		}
+	case model.OpErase:
+		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+			return engine.OpErase(ctx, tx, r, id, by, ifMatch)
+		}
 	}
 	return op
 }

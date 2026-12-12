@@ -83,6 +83,8 @@ var (
 	ErrOutcomeUnknown = errors.New("z0: the outcome of the write is unknown")
 	// ErrNotFound is returned by Update for a record that is not there.
 	ErrNotFound = errors.New("z0: no such record")
+	// ErrStillNamed is returned by Erase for a record that another record, deleted or not, still names (the foreign key of an edge, SQLSTATE 23503).
+	ErrStillNamed = errors.New("z0: a record still names this one")
 	// ErrTimeout is returned by View for a read that the database cancelled at its statement timeout, and by Do (with ErrContention) for
 	// a write whose first try outlasted the retry budget; the API answers 503 timeout.
 	ErrTimeout = errors.New("z0: took longer than the server allows")
@@ -100,6 +102,9 @@ type DatabaseRefusal struct {
 
 func (e *DatabaseRefusal) Error() string { return "z0: the database refused the write: " + e.Msg }
 func (e *DatabaseRefusal) Unwrap() error { return e.Err }
+
+// LiveRun are the statuses of a flow run that has not ended; an erase of a record a run of these names is refused (in_use). flow.LiveRun is this list.
+var LiveRun = []string{"running", "paused", "incident", "compensating"}
 
 // ErrPreconditionFailed means an If-Match did not name the version of the record.
 var ErrPreconditionFailed = errors.New("z0: precondition failed")
@@ -145,6 +150,9 @@ type Tx interface {
 	// Update replaces the record that has rec's id, with the same Unique rule. It
 	// returns ErrNotFound when there is no such record.
 	Update(resource string, rec Record) error
+	// Erase deletes the row of the record id for good (DELETE, with the announcement of the transaction's next write). It returns
+	// ErrNotFound when there is no such record and ErrStillNamed when another record still names it.
+	Erase(resource, id string) error
 	// InsertIfAbsent inserts rec, or finds the live record that holds the unique key, in one statement: stored is the record that is
 	// there, made says it is rec's.
 	InsertIfAbsent(resource string, rec Record, key UniqueIndex) (stored Record, made bool, err error)

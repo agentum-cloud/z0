@@ -13,9 +13,9 @@ import (
 // #7): no scope implies another, and none reads a Secret (a Secret is cut at every exit, whatever the scope).
 
 // ScopeNames are the scope names of r: the Scope column of its Catalogue (one name for each operation: "<plural>:read", ":list",
-// ":create", ":update", ":patch", ":delete", ":restore", the name of each move and Read, the Digest's activate and regenerate, the upload,
+// ":create", ":update", ":patch", ":delete", ":restore", ":erase", the name of each move and Read, the Digest's activate and regenerate, the upload,
 // download and open of each File field), then the names its schema declares (Scopes) that no operation names. An Immutable resource has
-// no ":update", ":patch" or ":restore": no operation of its catalogue needs them (see Changes).
+// no ":update", ":patch" or ":restore": no operation of its catalogue needs them (see Changes); it is erased too.
 func (r Resource) ScopeNames() []string {
 	var out []string
 	for _, o := range Catalogue(r) {

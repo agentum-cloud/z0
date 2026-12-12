@@ -38,7 +38,8 @@ const (
 	codePreconditionFailed = "precondition_failed"              // an If-Match that is not the version of the record
 	codePreconditionNeeded = "precondition_required"            // a write with no If-Match, or with *
 	codeUniqueConflict     = "unique_conflict"                  // a value that a Unique field already has
-	codeReferenced         = "referenced"                       // a delete of a record that a live record names
+	codeReferenced         = "referenced"                       // a delete of a record that a live record names, an erase of one that any record names
+	codeInUse              = "in_use"                           // an erase of a record that a flow run still going works on
 	codeContention         = "contention"                       // writes that kept clashing; try again
 	codeOutcomeUnknown     = "outcome_unknown"                  // a write whose COMMIT was lost: it may or may not have happened
 	codeTooManyParameters  = "too_many_parameters"              // a read whose statement would bind over 65,535 parameters (a scope and a filter together)
@@ -86,7 +87,8 @@ var problemTable = []Problem{
 	{codePreconditionFailed, 412, "after_read", "Read the record for its current version, check the change still makes sense, then send with the new If-Match."},
 	{codePreconditionNeeded, 428, "no", "Send an If-Match with the version of the record, read first; * is not accepted."},
 	{codeUniqueConflict, 409, "no", "Choose a value that no other record has for the field the errors member names."},
-	{codeReferenced, 409, "no", "Delete or change the records that name this one first."},
+	{codeReferenced, 409, "no", "Delete or change the records that name this one first (to erase it, erase those first)."},
+	{codeInUse, 409, "no", "Wait until the flow run that works on the record ends, then erase it."},
 	{model.CodeApprovalRefused, 409, "no", "Make a new approval request for exactly this run (operation, record, version, body), have it voted, and cite that one."},
 	{codeContention, 409, "same", "Writes clashed: send the same request again, with the same Idempotency-Key."},
 	{codeOutcomeUnknown, 503, "same", "The write may have happened: read the record, or send the same request again with the same Idempotency-Key; if it answers the same again (during a rolling deploy an older version meets an answer a newer one kept), read the record."},
@@ -194,6 +196,7 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	var inv *engine.Invalid
 	var ce *model.ConflictError
 	var ref *engine.Referenced
+	var inUse *engine.InUse
 	var hr *engine.HookRefusal
 	var dr *model.DatabaseRefusal
 	var deep *model.TooDeep
@@ -221,6 +224,10 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 		return http.StatusNotFound, codeNotFound, model.TextNotFound, true
 	case errors.As(err, &ref):
 		return http.StatusConflict, codeReferenced, ref.Error(), true
+	case errors.Is(err, model.ErrStillNamed):
+		return http.StatusConflict, codeReferenced, "a record, deleted or not, still names this one: erase or change the records that name it first", true
+	case errors.As(err, &inUse):
+		return http.StatusConflict, codeInUse, inUse.Error(), true
 	case errors.As(err, &hr):
 		return http.StatusUnprocessableEntity, codeHookRefused, hr.Msg, true
 	case errors.As(err, &dr):

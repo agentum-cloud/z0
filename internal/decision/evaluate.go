@@ -277,7 +277,7 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 
 // evaluable says a permission table of res can be asked about action; the version in force has no stored record for list, create and restore.
 func evaluable(res model.Resource, action string, inForce bool) bool {
-	return action != "read" && slices.Contains(actions(res), action) && (!inForce || !slices.Contains([]string{"list", "create", "restore"}, action))
+	return action != "read" && slices.Contains(actions(res), action) && (!inForce || !slices.Contains([]string{"list", "create", "restore", "erase"}, action))
 }
 
 // asks sets what the request of the rows asks: the action of a permission table, as core would name it (an operation, or a move).
@@ -293,7 +293,7 @@ func (e *Evaluator) asks(ev *Evaluation, resource string, inForce bool) bool {
 		return false
 	}
 	switch op := model.Op(action); op {
-	case model.OpGet, model.OpList, model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore:
+	case model.OpGet, model.OpList, model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore, model.OpErase:
 		e.req.Op, e.req.Action = op, ""
 	default:
 		e.req.Action = action
@@ -312,7 +312,7 @@ func (j *Judge) stored(e *Evaluator, ev *Evaluation, resource string) []map[stri
 	switch e.req.Op {
 	case model.OpGet:
 		return []map[string]any{rec}
-	case model.OpDelete:
+	case model.OpDelete, model.OpErase:
 		e.req.Old = rec
 		return []map[string]any{rec}
 	}

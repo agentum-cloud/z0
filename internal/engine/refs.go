@@ -33,6 +33,34 @@ func (e *Referenced) Error() string {
 	return fmt.Sprintf("a live record of %s still names this one in %s", e.Resource, e.Field)
 }
 
+// InUse is an erase of a record that a flow run still going works on.
+type InUse struct{}
+
+func (e *InUse) Error() string { return "a flow run that is still going works on this record" }
+
+// checkNotInUse refuses an erase of record id of r while a flow run of a live status names it (record_id). A wait needs no check: it ends
+// wait_record_gone. An app with no flow runs has none to meet.
+func checkNotInUse(tx model.Tx, r model.Resource, id string) error {
+	if _, ok := r.Peers[flowRun]; !ok {
+		return nil
+	}
+	live := make([]any, len(model.LiveRun))
+	for i, s := range model.LiveRun {
+		live[i] = s
+	}
+	runs, err := (&reader{tx: tx, peers: r.Peers}).List(flowRun, 1, model.CondEq("record_id", id), model.CondIn("status", live...))
+	if err != nil {
+		return err
+	}
+	if len(runs) > 0 {
+		return &InUse{}
+	}
+	return nil
+}
+
+// flowRun is the resource of the runs of the flow engine (flow.ResRun, which this layer cannot import).
+const flowRun = "flow_run"
+
 // checkTargets (check A) refuses a record that names a target the actor cannot get: one that is not live, or that the get scope of
 // its own resource hides (it is refused as if absent). A record that names itself is skipped (it counts as live), so one that
 // does so can be restored. A record that is deleted names nothing that matters, but its targets are checked all the same:

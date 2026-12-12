@@ -323,7 +323,7 @@ func (p *Plan) answerNaming(rd model.Reader, in source, req model.Request, cr Cr
 		return d, nil
 	}
 	var holds func(model.Cond) (bool, error)
-	if req.Op != model.OpRestore { // the Reader lists live records only
+	if req.Op != model.OpRestore && req.Op != model.OpErase { // the Reader lists live records only
 		if id := versionlife.Str(req.Old, "id"); id != "" {
 			holds = onStored(rd, req.Resource, id)
 		}

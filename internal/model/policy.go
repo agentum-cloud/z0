@@ -25,11 +25,13 @@ const (
 	OpPatch   Op = "patch"
 	OpDelete  Op = "delete"
 	OpRestore Op = "restore"
+	// OpErase removes a deleted record for good: a Rule gets the stored record as Old and no New, as for a delete; no Hook is asked.
+	OpErase Op = "erase"
 )
 
 // Ops lists every Op: a move may not take any of these names (ReservedMoves), and TestEveryOpIsReservedForMoves fails when
 // a constant above is added and not listed here.
-var Ops = []Op{OpGet, OpList, OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore}
+var Ops = []Op{OpGet, OpList, OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore, OpErase}
 
 // Request is what a Rule is asked: who (Actor is "" when anonymous), what and on which resource. IncludeDeleted is set for
 // a get or a list that asks for deleted records too. A write has the record before it (Old, as stored; nil for a create) and

@@ -132,6 +132,8 @@ const (
 	TextTaken      = "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
 	TextBusy       = "the record kept changing; try again"
 	TextReferenced = "a live record still names it"
+	TextStillNamed = "a record, deleted or not, still names it"
+	TextInUse      = "a flow run that is still going works on it"
 	TextBadHeader  = "the If-Match header cannot be used"
 )
 
@@ -309,6 +311,11 @@ func table(r Resource) []Operation {
 			Summary: "bring a deleted record back",
 			Needs:   StateDeleted, Writes: true, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: "restored", Version: true, Idempotent: true,
 			Outcomes: []Outcome{{400, TextBadHeader, Always, "invalid_header"}, notFound, {409, TextClash, IfUnique, "unique_conflict"}},
+		}),
+		op("erase", "erase_"+r.Name, "POST", "/{id}/erase", Operation{
+			Summary: "remove a deleted record for good; its files are released and its history keeps the field names, who and when",
+			Needs:   StateDeleted, Writes: true, Result: ResultNone, Success: 204, SuccessMsg: "erased", Version: true, Idempotent: true,
+			Outcomes: []Outcome{{400, TextBadHeader, Always, "invalid_header"}, notFound, {409, TextStillNamed, IfReferenced, "referenced"}, {409, TextInUse, Always, "in_use"}},
 		}),
 	}
 	if !r.Changes(OpRestore) { // an Immutable resource: list, create, get and delete; a deleted record never comes back

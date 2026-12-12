@@ -68,7 +68,7 @@ func messages(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, m
 	id, _ := rec["id"].(string)
 	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Action: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.InternalFrom(ctx), Kind: by.Kind, Via: by.Via, Version: model.Version(rec), Actor: by.By, At: by.At}
 	req.Action, req.Old, req.New = move, old, rec
-	if op == model.OpDelete {
+	if op == model.OpDelete || op == model.OpErase {
 		req.New = nil
 	}
 	var out []model.Message
@@ -313,12 +313,12 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 // asked of the get scope, a deleted one of the get scope with IncludeDeleted. The rule is not asked about an absent id.
 // The rule is asked through rd, which keeps the field mask of its decision.
 func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, mk func(model.Record) (model.Record, error), rd *reader) (old, rec model.Record, ok bool, err error) {
-	if op == model.OpRestore {
+	if op == model.OpRestore || op == model.OpErase {
 		old, ok, err = tx.Get(r.Name, id)
 	} else {
 		old, ok, err = GetLive(tx, r.Name, id)
 	}
-	if err != nil || !ok {
+	if err != nil || !ok || op == model.OpErase && model.IsLive(old) { // a live record is not erased: it is not there for an erase
 		return nil, nil, false, err
 	}
 	req := request(ctx, r, op)
@@ -355,7 +355,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		}
 		return hide(err)
 	}
-	if mk == nil && (op != model.OpRestore || !model.IsLive(old)) { // a delete, and a restore that changes something: the hook may refuse
+	if mk == nil && op != model.OpErase && (op != model.OpRestore || !model.IsLive(old)) { // a delete, and a restore that changes something: the hook may refuse (an erase asks none)
 		if err := refuseHook(ctx, tx, r, req, old); err != nil {
 			return nil, nil, false, fault(err)
 		}
@@ -508,6 +508,36 @@ func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by
 			return out, err == nil, err
 		}
 		return done(commit(ctx, tx, r, model.OpRestore, old, model.StampRestore(old, by), by, shown))
+	})
+}
+
+// OpErase removes the deleted record id for good, in one transaction: the rows judge it as they judge a restore (the record stays out of the
+// scope of a live one; a live record is not found), no Hook is asked, and then, in order, a flow run still going refuses it (InUse), each File
+// field is released, the write is announced to the audit trigger, the row is deleted (a record that still names it is model.ErrStillNamed: the
+// foreign key of every edge) and the event, with no values, is enqueued. The answer holds the id alone.
+// Law: Reference.erase_preserves
+func OpErase(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	ctx = begin(ctx, by)
+	return finish(ctx, tx, r, model.OpErase, id, ifMatch, nil, func(old, _ model.Record, _ map[string]model.Cond) (model.Record, bool, error) {
+		if err := checkNotInUse(tx, r, id); err != nil {
+			return nil, false, err
+		}
+		// Law: Files.erase_releases
+		for _, f := range r.FileFields() {
+			if file, _ := old[f.Name].(string); file != "" {
+				if err := tx.ReleaseFile(file, r.Name, id, f.Name, by.At); err != nil {
+					return nil, false, err
+				}
+			}
+		}
+		tx.Announce(r.Name, id, model.OpErase, "", nil) // the audit trigger scrubs the trail of the record on this DELETE (Audit.erase_scrubs)
+		if err := tx.Erase(r.Name, id); err != nil {
+			return nil, false, err
+		}
+		if err := Emit(ctx, tx, r, model.OpErase, "", old, old, by); err != nil {
+			return nil, false, err
+		}
+		return model.Record{"id": id}, true, nil
 	})
 }
 
