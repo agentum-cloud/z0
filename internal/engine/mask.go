@@ -163,6 +163,7 @@ func maskQuery(r model.Resource, q *model.Query, shown map[string]model.Cond) {
 }
 
 // Mask is the record rec of r without the fields shown hides on it (see mask): what an idempotent replay shows.
+// Law: Mask.mask_noninterference
 func Mask(tx model.Tx, r model.Resource, rec model.Record, shown map[string]model.Cond) (model.Record, error) {
 	one := []model.Record{rec}
 	err := mask(tx, r, one, shown)

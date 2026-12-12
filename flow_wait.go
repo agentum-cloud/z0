@@ -39,6 +39,7 @@ func principalOf(run map[string]any) Principal {
 
 // readAsRun reads a record as a client's get shows it to the caller of the hook it is called in (run is nil), or to the account the run acts as:
 // masked by the `fields` of the rows, and not found when the rows refuse it. The context is the one z0.Allowed asks in.
+// Law: FlowMask.hidden_never_steers_start
 func readAsRun(ctx context.Context, resource, id string, run map[string]any) (map[string]any, bool, error) {
 	get := model.GetterFrom(ctx)
 	if get == nil {

@@ -7,6 +7,7 @@ import "maps"
 
 // Hide is rec without the Secret fields of r and without its set of writers: what every answer is made from. It returns rec itself
 // when r has none to cut, else a copy (a stored record is never changed in place).
+// Law: Secret.outputs_independent_of_secrets
 func Hide(r Resource, rec Record) Record {
 	var out Record
 	for _, f := range r.Fields {

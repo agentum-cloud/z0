@@ -113,6 +113,15 @@ func (ModHooked) Hook() Hook {
 			return err
 		case "refuse":
 			return errors.New("this hook refuses")
+		case "readgated": // the masked read of a Hook, as the actor of this write, of the gated record modSeen.readID names
+			modSeen.mu.Lock()
+			id := modSeen.readID
+			modSeen.mu.Unlock()
+			_, found, err := readAsRun(ctx, "mod_gated", id, nil)
+			modSeen.mu.Lock()
+			modSeen.readFound = found
+			modSeen.mu.Unlock()
+			return err
 		}
 		return nil
 	}
@@ -140,6 +149,9 @@ type modSeenT struct {
 	lines  []Request         // what the Hook of a line was given
 	asked  []Request         // what the rule of ModRowed was asked
 	askers []bool            // and whether a Principal was in its context
+
+	readID    string // the gated record the "readgated" Hook of a ModHooked reads as the actor of its write
+	readFound bool   // whether that masked read found it
 }
 
 var modSeen modSeenT
@@ -178,6 +190,7 @@ func modNew(t *testing.T, opts ...Option) (*App, *pgxpool.Pool, error) {
 	}
 	modSeen.mu.Lock()
 	modSeen.keys, modSeen.lines, modSeen.asked, modSeen.askers, modSeen.gated = nil, nil, nil, nil, nil
+	modSeen.readID, modSeen.readFound = "", false
 	modSeen.mu.Unlock()
 	u := scratch(t)
 	schemas := []Interface{ModNote{}, ModLine{}, ModBox{}, ModRowed{}, ModBare{}, ModDeny{}, ModInternal{}, ModHooked{}, ModGated{}, ModClosed{}}

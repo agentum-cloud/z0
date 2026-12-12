@@ -14,6 +14,7 @@ import (
 // "The run's token"). It reads the row of the run FOR SHARE, so a stop that commits meanwhile waits for the write, or makes the database abort one
 // of the two and the retry sees the stop; the call takes effect only while its run is in a status that takes that kind of key. The refusal is
 // model.ErrRunNotRunning, which the write turns into an answer that is never kept under its Idempotency-Key. A run that is not there refuses too.
+// Law: FlowTry.inv_answer
 func TokenGuard(run, key, node string) model.TxGuard {
 	return func(tx model.Tx) error {
 		r, found, err := tx.GetForShare(ResRun, run)

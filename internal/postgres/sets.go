@@ -1,11 +1,12 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The SQL of sets, as Z0laws.Intersects and SetTheory give them. A set is a text[] that is NULL or holds no NULL member (a NULL operand
+// The SQL of sets, the twin of the Go meaning in internal/model/set.go. A set is a text[] that is NULL or holds no NULL member (a NULL operand
 // makes the whole value NULL, as in internal/model/set.go), so every operator below sees a set or a NULL and nothing else. A bare `&&`, `||`,
 // INTERSECT or EXCEPT would turn a NULL into FALSE or into the other operand (`ARRAY['a'] || NULL::text[]` is {a}): each is behind a CASE
 // that returns NULL first. Each operand is bound ONCE, by a one-row subselect, so a nested value is written once and the text grows with
 // its size, not with 2^depth (L5).
+// Law: Intersects.intersects_twin
 
 package postgres
 

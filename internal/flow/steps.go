@@ -230,6 +230,7 @@ func (o Ops) Find(id string) (model.Operation, model.Resource, bool) {
 
 // stepHook lets the engine write a step: a new one starts active with no answer, and an answer is written once, for the step of the run and
 // the node it was made for; a delay is over when the database's clock says so, whichever clock the engine reads.
+// Law: FlowSteps.decided_in_order
 func stepHook(mayCreate hook) hook {
 	refuse := engineOnly(mayCreate)
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {

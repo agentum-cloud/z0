@@ -1,10 +1,11 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Sets, as Z0laws Intersects and SetTheory give them: a set is a []any of texts in the Record form; nil is the NULL set, and so is a set
+// Sets: a set is a []any of texts in the Record form; nil is the NULL set, and so is a set
 // with a NULL member (L5: a NULL poisons the whole value, as it does the SQL twin in internal/postgres/expr.go). The empty set is a non-nil
 // []any{}. Order and repeats never count. Both the Go meaning of a Where with a set side (evalExpr) and the binder's fold of two closed sets
 // (internal/condition) call these, so there is one meaning in Go.
+// Law: Intersects.intersects_twin
 
 package model
 

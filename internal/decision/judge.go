@@ -331,7 +331,7 @@ const mfaACR = "http://schemas.openid.net/pape/policies/2007/06/multi-factor"
 // stepped is the amr of a login with a second factor, what the re-ask tries.
 var stepped = []string{"pwd", "otp", "mfa"}
 
-// refuse is the refusal of req (the row and the code, [Plan.refusal]), and the re-ask of Z0laws StepUp: a refusal `forbidden` of a token
+// refuse is the refusal of req (the row and the code, [Plan.refusal]), and the re-ask: a refusal `forbidden` of a token
 // whose amr is not empty (a key's is NULL, a client_credentials token's empty) is asked again of the same table, on the same record,
 // with one fact changed at a time: amr `pwd otp mfa`, then a login of age 0, then both. The first that allows makes the refusal the 401
 // challenge that asks for it; none: the plain 403. The re-ask only reads. A plain 403 by the allow rows is given to name, which says where

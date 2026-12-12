@@ -68,7 +68,7 @@ func asked(req model.Request) model.Request {
 // scopeWith is scope with the reader the rule reads through (the probe gives one that memoizes), for one request or for the several
 // asks of one write; the filters of all of them are ANDed. Every rule is asked before any check of the token (a denial stays a
 // denial), and then one refusal names every scope: the rules' in ask order, then the built-in ones the token lacks, so that one
-// step-up is enough (Lean L116). A union that [model.ScopesOf] cannot send (more than model.MaxScopes) is a plain refusal, never cut
+// step-up is enough. A union that [model.ScopesOf] cannot send (more than model.MaxScopes) is a plain refusal, never cut
 // short: a cut challenge would be challenged again.
 func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.Request) ([]model.Where, error) {
 	var (
@@ -180,7 +180,7 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 			return nil, &model.Refusal{Resource: r.Name}
 		}
 	}
-	if confirmsFact(ctx, r, req) { // after the guards above, before any row: a fact its handler checked itself (Lean ConfirmFact fact_then_rows)
+	if confirmsFact(ctx, r, req) { // after the guards above, before any row: a fact its handler checked itself
 		return nil, nil
 	}
 	if r.Policy == nil { // z0 gives the engine no resource without a rule (the assembly closes them): this is the engine's own test fixtures
@@ -206,11 +206,12 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 }
 
 // confirmsFact says req is the write of an action its handler declared as confirming a fact (r.Confirms), made by that handler's own mark with
-// nobody behind it: then no row is asked. Every condition is one the Lean law fact (ConfirmFact) holds: a PATCH (the action route or a Move; a PUT that
+// nobody behind it: then no row is asked. Every condition is one the law holds: a PATCH (the action route or a Move; a PUT that
 // derives the action goes to the rows), the action owned by name (r.Only) by the request's handler, no actor, no visitor (a Principal that is none
 // fails closed: Anonymous), the kind unknown, no agent, no parent (a Hook's inner write goes to the rows), and no effect of another action in
 // the record (effectFault with only this action as its own). The guards (the key check above, the 404, the version, the effect check and the
 // token check) all still run.
+// Law: ConfirmFact.fact_then_rows
 func confirmsFact(ctx context.Context, r model.Resource, req model.Request) bool {
 	a := req.Action
 	return req.Op == model.OpPatch && r.Confirms[a] && req.Old != nil && req.New != nil && req.Handler != "" && r.Only[a] == req.Handler && req.Actor == "" && !req.Anonymous &&

@@ -102,8 +102,9 @@ type authConfig struct {
 	names    map[string]bool // the catalogue: every scope name z0 derives, plus the ones WithDecisionTables names; set once by assemble
 }
 
-// checks is THE trigger of the automatic check of scopes (ScopeCheck.lean `checked`): the verifier asked for it (CheckScopes), or the token
+// checks is THE trigger of the automatic check of scopes: the verifier asked for it (CheckScopes), or the token
 // holds at least one name of the catalogue. It reads the Principal's CheckScopes and Scopes only: no verifier, audience or token kind.
+// Law: ScopeCheck.checked_exact
 func (a authConfig) checks(p Principal) bool {
 	return p.CheckScopes || slices.ContainsFunc(p.Scopes, func(s string) bool { return a.names[s] })
 }

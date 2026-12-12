@@ -90,7 +90,7 @@ func (s *Store) conds(t *table, alias string, root *table, fs []model.Where, arg
 				out = append(out, "("+strings.Join(parts, sep)+")")
 			}
 			continue
-		case model.Not: // Kleene's NOT: a NULL stays NULL, and a set operator has no complement atom (Lean L4)
+		case model.Not: // Kleene's NOT: a NULL stays NULL, and a set operator has no complement atom
 			if len(f.Sub) != 1 {
 				return nil, fmt.Errorf("postgres: a Not has %d conditions, want 1", len(f.Sub))
 			}

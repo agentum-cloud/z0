@@ -1,9 +1,10 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The built-in functions of a value (Lean Z0laws.Builtins): the grammar {"round": [x, 2]} and its binder. The functions of model.Call have a
+// The built-in functions of a value: the grammar {"round": [x, 2]} and its binder. The functions of model.Call have a
 // SQL twin and may stand over a field of the record; fold and date have none (the app's fold and the zone database are Go's alone), so they
 // are computed at bind and refused over a term that is open.
+// Law: Builtins.compile_faithful
 
 package condition
 

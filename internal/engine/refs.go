@@ -30,6 +30,7 @@ func (e *Referenced) Error() string {
 // the only writes that reach here make it live. It reads every target of the record, also one a patch did not change: that
 // catches a row a migration left without a live target.
 // ponytail: a patch of one field reads every Ref of the record; read only the changed ones when a hot path shows it.
+// Law: Reference.step_preserves
 func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record) error {
 	var errs []FieldError
 	type view struct { // what the actor can get of a target resource: the records that satisfy fs, none when !can

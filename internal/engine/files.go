@@ -16,6 +16,7 @@ import (
 // refused write leaves no claim. A claim that does not change a row is one answer, whatever the reason (the file is another's, held,
 // pending, doomed or absent): the client cannot tell them apart. It runs after the Rule and the Hook accepted the record. A delete keeps
 // the claim (a restore brings the file back) and a restore changes no field.
+// Law: Files.one_owner
 func claimFiles(ctx context.Context, tx model.Tx, r model.Resource, old, rec model.Record, by model.Stamp) error {
 	fields := r.FileFields()
 	if len(fields) == 0 {

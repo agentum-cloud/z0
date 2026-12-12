@@ -24,6 +24,7 @@ func AllowedIn(ctx context.Context, tx model.Tx, peers map[string]model.Resource
 // test of every write, decides. nil is yes. A refusal carries the scopes a step-up asks for and
 // nothing else (no rule text, no row); an error of the database is returned as it is, for the transaction to run again. It never executes anything.
 // A resource with no rule, one that is not there and a rule that cannot answer all refuse.
+// Law: Policy.deny_by_default
 func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, req model.Request) error {
 	ctx = model.WithScopeNotes(withoutChain(ctx), nil) // the question is no part of the write it was asked in
 	r, ok := peers[req.Resource]

@@ -91,6 +91,7 @@ func (r *Runner) Run(ctx context.Context) {
 
 // Step claims one due message and delivers it; worked is false when there was none. Every transaction here is one call of
 // Store.Do, which already asks again while PostgreSQL refuses to serialize: a runner adds no loop of its own (a failed Done costs one more delivery after the lease).
+// Law: Runner.lease_exclusive_per_handler
 func (r *Runner) Step(ctx context.Context) (worked bool, err error) {
 	now := r.Now()
 	var m model.Message

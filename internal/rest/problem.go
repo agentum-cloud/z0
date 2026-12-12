@@ -328,7 +328,7 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 			code = model.CodeUndetermined
 		}
 		extra = map[string]any{"decision": ref.Why.Decision, "row": ref.Why.Row}
-		if ref.Why.StepUp { // the same table allows it with a stronger login (Z0laws StepUp): the 401 challenge, with the row
+		if ref.Why.StepUp { // the same table allows it with a stronger login: the 401 challenge, with the row
 			status, code, detail = http.StatusUnauthorized, codeStepUp, textStepUp
 			maps.Copy(extra, stepUpLogin(w, req, ref.Why.AcrValues, ref.Why.MaxAge))
 		} else if n := ref.Why.Near; n != nil { // 18.41: the allow row nearest, by the pointers into its version only (no value)

@@ -200,7 +200,7 @@ func (c config) handlerFault(rs []model.Resource) error {
 			}
 		}
 	}
-	for _, r := range rs { // an Only action's effect is its handler's alone (Lean L4b, wfRes): no action of another handler, or of none, makes it
+	for _, r := range rs { // an Only action's effect is its handler's alone: no action of another handler, or of none, makes it
 		draft := model.Resource{Name: r.Name, Only: map[string]string{}} // r's Only as the assembly will give it: the owner method reads it
 		for k, o := range owner {
 			if k.Resource == r.Name {
@@ -272,7 +272,7 @@ type onlyClaim struct {
 }
 
 // onlyClaims are the Only entries of the app, the one list handlerFault checks and the assembly gives the engine: core owns the activate
-// of every Digest resource (only the write its route makes gives a key its value, Lean L5 activate_is_only), then each handler's entries.
+// of every Digest resource (only the write its route makes gives a key its value), then each handler's entries.
 // A PUT and a PATCH both modify the record: an update entry is a patch entry here, so the one claim is one entry.
 func (c config) onlyClaims(rs []model.Resource) []onlyClaim {
 	var out []onlyClaim

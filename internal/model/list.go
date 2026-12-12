@@ -128,6 +128,7 @@ func FilterParams(r Resource) []Param {
 }
 
 // PrefixParam is the name of the filter parameter that finds a record by the first letters of the Search field name.
+// Law: Prefix.prefix_noninterference
 func PrefixParam(name string) string { return name + "_prefix" }
 
 // TitleSearch is the Title field of r and the prefix parameter that finds a record of r by its first letters: "" for both when r has no

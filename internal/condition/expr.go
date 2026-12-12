@@ -1,7 +1,8 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Expressions, named inputs and aggregates: a value that is computed, and the atoms that read one (Lean Z0laws.Cond3).
+// Expressions, named inputs and aggregates: a value that is computed, and the atoms that read one.
+// Law: Cond3.compileE_faithful
 
 package condition
 

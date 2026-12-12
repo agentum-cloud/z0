@@ -1,10 +1,11 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The SQL of an expression, as Z0laws.Cond3 compiles it (compileE and okS): its value, NULL when it cannot be computed, and the
+// The SQL of an expression: its value, NULL when it cannot be computed, and the
 // condition that it can be. The CASE are what keeps a list equal to the Go check: an aggregate has no record whose where is NULL
 // (where_unknown_breaks), one other than count meets no NULL value and at least one row (skip_null_breaks), and is_null of what cannot
 // be computed is NULL (is_null_breaks, div_zero_breaks).
+// Law: Cond3.compileE_faithful
 
 package postgres
 
@@ -282,9 +283,10 @@ func (s *Store) row(e *model.Expr, n *laterals) (v, ok string, err error) {
 	return col, "TRUE", nil
 }
 
-// call is the twin of model.Call (Z0laws.Builtins prim1, prim2, prim3), written as that file's header gives it: each domain is in ok and
+// call is the twin of model.Call, written as that file's header gives it: each domain is in ok and
 // each guarded argument in a CASE, so a twin never raises; a NULL in gives NULL. A text literal PostgreSQL cannot hold (U+0000, invalid
 // UTF-8) is an argument that cannot be computed, as in Go (review M1).
+// Law: Builtins.compile_faithful
 func (s *Store) call(e *model.Expr, root *table, arg func(any) string, n *laterals) (v, ok string, err error) {
 	x, ok := make([]string, len(e.Args)), "TRUE"
 	for i, a := range e.Args {

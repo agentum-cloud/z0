@@ -65,6 +65,7 @@ func (m Move) Makes(old, new any) bool {
 // A move with no Field is never derived: a route that names one is that move, and makes no other with it. A want r does not declare is
 // none. The error is the fault of a write that makes the moves of two fields, or that the route's move does not allow; the engine holds it
 // until the rule has answered.
+// Law: Actions.engine_legal
 func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 	var made []Move
 	for _, m := range r.Moves {
@@ -103,7 +104,7 @@ func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 // StrictFault says where, and why, a write of old to rec (old nil for a create) breaks a Strict field: it must start at the Default,
 // and then change only by a legal step: the value kept, an edge of a declared move, or, from a value that is no longer in Values, the
 // Default. closed names the fields (nil: none) whose stale step to the Default is refused too: those whose Default is the To of an
-// action the writer does not own (Lean OnlyEffect strictOk, the st parameter). field is "" when the write is fine.
+// action the writer does not own. field is "" when the write is fine.
 func (r Resource) StrictFault(old, rec map[string]any, closed []string) (field, why string) {
 	for _, f := range r.Fields {
 		if !f.Strict {
@@ -129,9 +130,10 @@ func (r Resource) StrictFault(old, rec map[string]any, closed []string) (field, 
 }
 
 // Edits are the fields a write of old to rec changes besides the move m it is (Move{} for none): the one changed set the engine (an
-// action's plain ask) and a row that lists fields both read (Lean L4c HookSetEdit, L5 p10_reads). It leaves out m's field and Input (the
+// action's plain ask) and a row that lists fields both read. It leaves out m's field and Input (the
 // action's own, asked as the action), a HookSet field (no body writes one: its change is the Hook's), the system fields and the writers.
 // A changed key r does not declare is kept: no row lists it, so a row that lists fields refuses it (closed). Sorted.
+// Law: HookSetEdit.p10_reads
 func (r Resource) Edits(m Move, old, rec map[string]any) []string {
 	var out []string
 	own := func(name string) bool { return name == m.Field || slices.Contains(m.Input, name) }

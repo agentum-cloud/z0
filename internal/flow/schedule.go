@@ -77,6 +77,7 @@ func (s Schedule) Next(t time.Time) (time.Time, bool) {
 }
 
 // Latest is the last due instant in (after, now]: a window that holds several (an outage) has one answer, its last.
+// Law: Schedule.one_run_per_due
 func (s Schedule) Latest(after, now time.Time) (time.Time, bool) {
 	if !now.After(after) {
 		return time.Time{}, false

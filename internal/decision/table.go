@@ -89,6 +89,8 @@ func readWhen(f *faults, o *obj, keys map[string]bool) Row {
 	return r
 }
 
+// readRow reads one row of a decision table: its cells and its Unless.
+// Law: Tables.cells_exact
 func readRow(f *faults, v condition.JSON, ptr string, keys map[string]bool, fieldsOutput bool) (r Row) {
 	o := object(f, v, ptr)
 	if o == nil {

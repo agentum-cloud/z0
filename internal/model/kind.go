@@ -29,6 +29,7 @@ func (k Kind) rank() int {
 
 // NarrowKind is k, or ceiling when ceiling ranks lower: z0 only ever lowers a kind. A word that is not person, agent or service is
 // unknown.
+// Law: Kinds.kind_narrowing_only
 func NarrowKind(k, ceiling Kind) Kind {
 	if k.rank() < 0 || ceiling.rank() < 0 { // a ceiling that is no token's kind (a stray word) gives unknown, never k
 		return KindUnknown

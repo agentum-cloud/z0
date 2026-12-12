@@ -33,6 +33,7 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 //
 // read reads a record as a get of the starter or of the account of a run shows it (the input of a manual start, the wait's read of its record), and
 // timeout is the setting z0.flow.wait_timeout in force.
+// Law: FlowAuthority.step_judged_once
 func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, read ReadAs, timeout func(context.Context) time.Duration) []model.Resource {
 	spec := Spec(rs, allowed)
 	ops := NewOps(rs)

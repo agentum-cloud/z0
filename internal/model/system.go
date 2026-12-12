@@ -142,7 +142,7 @@ func WritersOf(rec Record) []Author {
 // WritersName is how a rule names the set of writers of a resource that keeps them, in the where of an aggregate only.
 const WritersName = "writers"
 
-// WriterIDs is the writers of rec as a set of ids (Z0laws.Intersects, writers): each actor and each id of each chain, an empty id dropped;
+// WriterIDs is the writers of rec as a set of ids: each actor and each id of each chain, an empty id dropped;
 // nil, the NULL set, when rec keeps none. The SQL twin is postgres rowWriters.
 func WriterIDs(rec Record) []any {
 	ws := WritersOf(rec)

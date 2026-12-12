@@ -47,7 +47,7 @@ func OwnerSet(ids []string) []string {
 	return slices.Compact(out)
 }
 
-// Declare is the owner declaration of the start, all of it in tx (the law L3, D1 to D9): owners is the set as [OwnerSet] gives it, peers the
+// Declare is the owner declaration of the start, all of it in tx (D1 to D9): owners is the set as [OwnerSet] gives it, peers the
 // resources as the engine serves them (their outbox handlers get an event for each write of the seed). An empty set declares nothing: on a
 // store that never had a decision the app's own tables ([z0.WithSeed]) go in force, with a warning. A set is written once: a set already
 // declared writes nothing (no version, no event) and last says whether it is still the newest. A new set acts, in this order: its row, the

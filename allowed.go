@@ -49,8 +49,8 @@ var ErrUndetermined = model.ErrUndetermined
 // the answer is never yes by default: the errors are an error that matches [ErrForbidden] (the rules say no, or the question cannot be asked
 // as a real request), the database's error (the transaction may be run again by the Store) and the error of a Hook's context that has
 // returned; only nil is a yes, and the caller treats every other error as "not allowed", ErrForbidden being the only one that says the rules refused ([ErrUndetermined] says, besides, that no row decided: a deny row's refusal does not match it). The rule meets p in a context made for the question: marked, so that no request, handler api or
-// mcp command runs from it as p, and with no Reader and no Writer of a hook; req's Internal and Handler are dropped, so the question is
-// never a handler's own. A refusal holds no rule text and no row. Inside a [Hook] it reads through the transaction of the
+// mcp command runs from it as p, and with no Reader and no Writer of a hook; req's Handler and the handler mark of ctx (a question asked inside a
+// [Do] of [AsHandler]) are dropped, so the question is never a handler's own. A refusal holds no rule text and no row. Inside a [Hook] it reads through the transaction of the
 // write (a rule's Exists sees the rows the write sees) and writes nothing; anywhere else it reads in a snapshot of its own.
 //
 //	if err := z0.Allowed(ctx, z0.Request{Resource: "order", Op: z0.OpCreate, New: rec}, who); err != nil {
@@ -75,6 +75,8 @@ func allowedAs(ctx context.Context, req Request, p Principal) error {
 // questionAs is the context a rule meets p in (and the one a masked read of p is made in: [readAsRun]): marked, so no request runs from it as
 // p, and with no Reader and no Writer of a hook. A visitor (the zero Principal) is no actor, no token, $request.anonymous true. It is false when
 // the question cannot be asked: one inside a question, an empty Actor with anything else set, an Actor or Via that is not text.
+// The actor keeps ctx's handler mark ([asPrincipal]'s into serves AsHandlerFor too); the engine clears it where every question and masked
+// read enters (withoutChain).
 func questionAs(ctx context.Context, p Principal) (context.Context, bool) {
 	if model.IsQuestion(ctx) {
 		return nil, false
