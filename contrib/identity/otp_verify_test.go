@@ -149,6 +149,8 @@ func TestVerifyConcurrentGuesses(t *testing.T) {
 	m, b := mailedModule(t, nil)
 	ctx := context.Background()
 	signed(t, m, "ann@example.com", goodPassword, true)
+	// make the app once here: the 40 goroutines then find it made and no z0.New runs concurrently
+	served(m)
 	for round, right := range []func(int) bool{ // how many send the right code: half, a fifth, the last one only, all; however many, only one may win
 		func(i int) bool { return i%2 == 0 }, func(i int) bool { return i%5 == 0 }, func(i int) bool { return i == 39 }, func(int) bool { return true }} {
 		ch, code := askOTP(t, m, b, fmt.Sprintf("192.0.2.%d:1", round+1), "ann@example.com", "reset")
