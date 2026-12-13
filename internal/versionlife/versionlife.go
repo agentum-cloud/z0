@@ -13,9 +13,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -194,9 +195,9 @@ func sameValue(a, b any) bool {
 		if !ok {
 			return false
 		}
-		rx, okx := new(big.Rat).SetString(x.String())
-		ry, oky := new(big.Rat).SetString(y.String())
-		return okx && oky && rx.Cmp(ry) == 0
+		cx, okx := canonNumber(x.String())
+		cy, oky := canonNumber(y.String())
+		return okx && oky && cx == cy
 	case []any:
 		y, ok := b.([]any)
 		return ok && slices.EqualFunc(x, y, sameValue)
@@ -215,7 +216,35 @@ func sameValue(a, b any) bool {
 	return a == b
 }
 
-var idShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+// canonNumber is the canonical decimal form of a JSON number: the sign, the mantissa digits without leading and trailing zeros and the
+// adjusted exponent (the exponent of the first digit). It never expands the exponent, so a 1e999999999 costs the length of its text. A zero
+// has no sign. An exponent that does not fit 56 bits is refused (ok false): no stored number has one.
+func canonNumber(s string) (canon string, ok bool) {
+	neg := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	mant, exps, _ := strings.Cut(strings.ToLower(s), "e")
+	exp := int64(0)
+	if exps != "" {
+		var err error
+		if exp, err = strconv.ParseInt(strings.TrimPrefix(exps, "+"), 10, 56); err != nil {
+			return "", false
+		}
+	}
+	whole, frac, _ := strings.Cut(mant, ".")
+	digits := whole + frac
+	lead := len(digits) - len(strings.TrimLeft(digits, "0"))
+	digits = strings.TrimRight(digits[lead:], "0")
+	if digits == "" {
+		return "0", true
+	}
+	adj := exp + int64(len(whole)-lead-1) // the length of a body bounds len(whole), far below 2^55
+	if neg {
+		digits = "-" + digits
+	}
+	return digits + "e" + strconv.FormatInt(adj, 10), true
+}
+
+var idShape =regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // IDShaped says s has the shape of a record id (a UUID in lower case). A parent is named by its name or by its id and a value of this shape
 // is an id only, so the name of a parent never has it: the two spaces do not overlap.

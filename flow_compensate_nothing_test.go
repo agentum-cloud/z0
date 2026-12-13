@@ -81,6 +81,26 @@ func TestCompensateKnownRefusedIsNoTarget(t *testing.T) {
 	})
 }
 
+// TestCompensateCompletedStepWithNoUndoIsNoTarget (F14): a step that completed and declares no compensate is no target: compensate is 422
+// nothing_to_undo, the run as it was. Mutant: the `s.Undo == nil` guard of undoTargets (internal/flow/plan.go) removed makes `mk` a target, and the
+// move is 200.
+func TestCompensateCompletedStepWithNoUndoIsNoTarget(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		run := w.incidentAfter(mkStep)
+		if rows := w.stepRows(run, "mk"); len(rows) != 1 || rows[0]["status"] != fl.StepCompleted {
+			t.Fatalf("the step mk: %v, want one completed", rows)
+		}
+		was, n := w.runKeys(run), w.stepCount(run)
+		if code, b := w.compensate(run); code != 422 || !strings.Contains(b, `"code":"nothing_to_undo"`) {
+			t.Fatalf("compensate: %d %s", code, b)
+		}
+		if got := w.runKeys(run); !reflect.DeepEqual(got, was) || w.stepCount(run) != n {
+			t.Errorf("the refused move changed the run: %v, it was %v", got, was)
+		}
+	})
+}
+
 // TestCompensateRefusedToAStranger: the table is asked before the Hook tells the state of the run: a caller the table refuses is answered 403, with nothing of
 // the run's steps; a caller it allows is told nothing_to_undo, for the same run.
 func TestCompensateRefusedToAStranger(t *testing.T) {

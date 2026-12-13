@@ -58,6 +58,34 @@ func TestWaitTimeoutExpectedGoesOn(t *testing.T) {
 	})
 }
 
+// eqTimeoutDef (F9) is a wait that expects wait_timeout and a step that runs when its code is equal to "wait_timeout": a refund of 43.
+func eqTimeoutDef(timeout string) string {
+	return `{"trigger":{"type":"refund.patch"},"steps":[{"stepId":"approval","expect":["wait_timeout"],"wait":{"record":{"resource":"refund","id":"$input.id"},"until":` +
+		paidUntil + `,"timeout":"` + timeout + `"}},` +
+		`{"stepId":"lateEq","when":{"field":"$steps.approval.code","eq":"wait_timeout"},"operationId":"create_refund","requestBody":{"amount":43}}]}`
+}
+
+// TestWaitCodeEqualsWaitTimeout (F9): after a timeout the step with `eq "wait_timeout"` runs; after a matched wait (no code) it is skipped.
+func TestWaitCodeEqualsWaitTimeout(t *testing.T) {
+	for _, matched := range []bool{false, true} {
+		t.Run(map[bool]string{false: "timeout", true: "matched"}[matched], func(t *testing.T) {
+			onPostgres(t, func(t *testing.T, mk appMaker) {
+				quickPoll(t)
+				w := newFlowWorld(t, mk)
+				rec, timeout, want, amounts := w.refund(`{"amount":100}`), "1s", fl.StepCompleted, []float64{43, 100}
+				if matched {
+					w.pay(rec)
+					timeout, want, amounts = "1h", fl.StepSkipped, []float64{100}
+				}
+				_, run := w.waitOn(eqTimeoutDef(timeout), rec)
+				if got := w.ends(run); got != fl.RunDone || w.steps(run)["lateEq"]["status"] != want || !slices.Equal(w.amounts(), amounts) {
+					t.Errorf("the run is %s, the step lateEq %v, the refunds %v: want %s and %v", got, w.steps(run)["lateEq"]["status"], w.amounts(), want, amounts)
+				}
+			})
+		})
+	}
+}
+
 // TestWaitMatchedKeepsNoCode (Lean wait_matched_no_code): a matched wait that lists expect has no code: the eq null step runs, the ne null step
 // is skipped.
 func TestWaitMatchedKeepsNoCode(t *testing.T) {

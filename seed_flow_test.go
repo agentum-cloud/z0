@@ -6,8 +6,12 @@ package z0
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // 18.60 (parts A to D): a seed document carries flows beside tables. A flow is made once at the first install, its definition is saved as a
@@ -52,6 +56,28 @@ func startSeededOf(t *testing.T, schemas []Interface, u, owners string, opts ...
 		return fmt.Errorf("%w %s", err, e.String())
 	}
 	return nil
+}
+
+// serveSeeded starts the app of seedFlowSchemas over the database u as startSeeded does and serves it, every request made by the person owner.
+func serveSeeded(t *testing.T, u, owner string, opts ...Option) *httptest.Server {
+	t.Helper()
+	rs, err := resources(seedFlowSchemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	as := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{ID: owner, Kind: KindPerson})))
+		})
+	})
+	var e syncBuffer
+	a, err := newApp(t.Context(), rs, envOf("DATABASE_URL", u, "Z0_OWNER", owner), &e, newConfig(append(opts, as)))
+	if err != nil {
+		t.Fatalf("%v %s", err, e.String())
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	return ts
 }
 
 func seedFlowDB(t *testing.T) string {
@@ -174,6 +200,46 @@ func TestALaterSeedIsADraftOfTheSameFlow(t *testing.T) {
 		if n := countOf(t, u, `SELECT count(*) FROM flow_versions`); n != 2 {
 			t.Errorf("after the start of %s: %d flow versions, want 2", owners, n)
 		}
+	}
+	// F23: the draft is a version like any other. An owner activates it on the flow (RT98: the flow's pointer, one write) and a record its trigger
+	// watches starts a run of it, which ends done.
+	ts := serveSeeded(t, u, "carol")
+	draft := oneText(t, u, `SELECT v.id::text FROM flow_versions v JOIN flows f ON f.id = v.flow_id WHERE f.active_version_id::text IS DISTINCT FROM v.id::text`)
+	_, h, _ := hdo(t, "GET", ts.URL+"/flows/"+id, "")
+	if code, _, b := hdo(t, "POST", ts.URL+"/flows/"+id+"/activate", `{"active_version_id":"`+draft+`"}`, "If-Match", h.Get("ETag")); code != 200 {
+		t.Fatalf("activate the draft: %d %s", code, b)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM flows WHERE id::text = $1 AND active_version_id::text = $2`, id, draft); n != 1 {
+		t.Fatalf("the flow does not point at the draft")
+	}
+	if code, _, b := hdo(t, "POST", ts.URL+"/alphas", `{"n":"x"}`); code != 201 {
+		t.Fatalf("create an alpha: %d %s", code, b)
+	}
+	eventually(t, "a run of the activated draft is done", func() bool {
+		return countOf(t, u, `SELECT count(*) FROM flow_runs WHERE flow_version_id::text = $1 AND status = 'done'`, draft) == 1
+	})
+}
+
+// F22: a start with no owner, after the first one, offers a changed seed as a draft of the table in force (the no-owner branch of Declare calls
+// patchSeed; the mutant that skips it leaves no draft), once: the same seed again adds none.
+func TestALaterStartWithNoOwnerOffersTheChangedSeed(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	extra := `{"key":"one","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}}`
+	if err := startSeeded(t, u, "", seedOf(alphaTableEntry())); err != nil {
+		t.Fatal(err)
+	}
+	active := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = 'alpha'`)
+	for range 2 {
+		if err := startSeeded(t, u, "", seedOf(alphaTableEntry(extra))); err != nil {
+			t.Fatal(err)
+		}
+		if n, all := versionsOfAlpha(t, u, "draft"), versionsOfAlpha(t, u, ""); n != 1 || all != 2 {
+			t.Fatalf("a later start with no owner: %d drafts, %d versions, want 1 and 2", n, all)
+		}
+	}
+	if now := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = 'alpha'`); now != active {
+		t.Errorf("the version in force changed: %s, was %s", now, active)
 	}
 }
 

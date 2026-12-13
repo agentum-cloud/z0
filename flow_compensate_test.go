@@ -268,6 +268,11 @@ func TestRefusedUndoIsIncident(t *testing.T) {
 			t.Fatalf("compensate again: %d", code)
 		}
 		w.until(run, fl.RunCompensated)
+		// F11: compensate clears the incident's node and why (mutant X: the `rec["node"], rec["why"] = nil, nil` of MoveCompensate removed in
+		// internal/flow/hooks.go moveRun, which leaves "b" and "undo" on the run it compensated)
+		if r := w.run(run); r["node"] != nil || r["why"] != nil {
+			t.Errorf("the compensated run still says %v at %v", r["why"], r["node"])
+		}
 		var keys []string
 		for _, c := range calls() {
 			keys = append(keys, c.key)
@@ -280,6 +285,41 @@ func TestRefusedUndoIsIncident(t *testing.T) {
 		}
 		if w.liveRefunds(1)+w.liveRefunds(2) != 0 {
 			t.Errorf("refunds are left: %v", w.refunds())
+		}
+	})
+}
+
+// TestUndoTheRulesRefuseIsARefusedRowAndAnIncident (F13): the rules say no to the undo of a step (a deny row on the flow's delete of a refund): the
+// undo is refused before it is sent (no DELETE reaches the api), its row `undo:a` is failed with not_allowed, the run is an incident whose why is
+// WhyUndo at the step a, and what the step made is still there.
+func TestUndoTheRulesRefuseIsARefusedRowAndAnIncident(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		calls, _ := tapDeletes(t, false)
+		w := newFlowWorld(t, mk)
+		paid := w.paidRefund()
+		fid, vid := w.flow("undo-denied", defOf(reserve("a", 1), refused(paid)))
+		deny := `{"key":"no-undo","when":{"all":[{"field":"$actor.id","eq":"` + fid + `"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"deny"}}`
+		activate(t, w.app, "", Refund{}, strings.Replace(refundRows(fid), "[", "["+deny+",", 1))
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		eventually(t, "the refused undo is the incident", func() bool {
+			r := w.run(run)
+			return r["status"] == fl.RunIncident && r["why"] == fl.WhyUndo
+		})
+		rows := w.stepRows(run, "undo:a")
+		if len(rows) != 1 || rows[0]["status"] != fl.StepFailed || codeOf(rows[0]) != fl.CallNotAllowed {
+			t.Errorf("the row of the undo: %v, want one failed with not_allowed", rows)
+		}
+		if r := w.run(run); r["node"] != "a" {
+			t.Errorf("the incident is at %v, want a", r["node"])
+		}
+		if got := calls(); len(got) != 0 || w.liveRefunds(1) != 1 {
+			t.Errorf("a DELETE was sent %v, or the refund is gone: %v", got, w.refunds())
 		}
 	})
 }

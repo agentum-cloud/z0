@@ -246,3 +246,39 @@ func TestSameJSONComparesNumbersByValue(t *testing.T) {
 		}
 	}
 }
+
+// F21 (ruling): numbers compare by canonical decimal form, never by expanding the exponent.
+func TestSameJSONNumbersByCanonicalForm(t *testing.T) {
+	num := func(s string) any { return json.Number(s) }
+	for _, c := range []struct {
+		a, b string
+		same bool
+	}{
+		{"1", "1.0", true}, {"1", "10e-1", true}, {"1", "0.1e1", true}, {"10e-1", "0.1e1", true},
+		{"300", "3E2", true}, {"0.05", "5e-2", true}, {"-1.50", "-15e-1", true}, {"0", "-0.0e5", true},
+		{"1", "-1", false}, {"1", "10", false}, {"0.1", "0.01", false}, {"1e999999999", "1", false},
+		{"1e999999999", "10e999999998", true}, {"1e-999999999", "1e999999999", false},
+		{"1e99999999999999999999", "1", false}, // an exponent past 56 bits is refused, never expanded
+	} {
+		if got := SameJSON(num(c.a), num(c.b)); got != c.same {
+			t.Errorf("SameJSON(%s, %s) = %v, want %v", c.a, c.b, got, c.same)
+		}
+	}
+}
+
+// A huge exponent compares at once: the mutant (big.Rat.SetString on the number) needs memory and time without bound.
+func TestSameJSONHugeExponentReturnsAtOnce(t *testing.T) {
+	done := make(chan bool, 1)
+	go func() {
+		done <- SameJSON(json.Number("1e999999999"), json.Number("1")) ||
+			!SameJSON(map[string]any{"a": json.Number("2e999999999")}, map[string]any{"a": json.Number("20e999999998")})
+	}()
+	select {
+	case bad := <-done:
+		if bad {
+			t.Error("1e999999999 equals 1, or 2e999999999 differs from 20e999999998")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("comparing 1e999999999 with 1 did not return within 2s: the exponent is expanded")
+	}
+}

@@ -245,6 +245,10 @@ func TestSeedIsOneWithSeedPerFileInPathOrder(t *testing.T) {
 	files["app/stock/seed/c.json"] = `[{"name":"stock-rows"}]`
 	files["app/sales/seed/b.json"] = "[\"b\"]"
 	files["app/sales/seed/a.json"] = "[\"a\"]"
+	// siblings `a` and `a-b` (F26): the walk visits `a` first, the path order puts `a-b/seed/..` before `a/seed/..` ('-' sorts before '/'),
+	// so only the sort of the paths gives this order; the mutant without slices.Sort(seeds) lists `a` first.
+	files["app/a/seed/s.json"] = "[\"s\"]"
+	files["app/a-b/seed/s.json"] = "[\"s\"]"
 	out := plan(t, files, "app/...")
 	var seen []string
 	for _, l := range strings.Split(out, "\n") {
@@ -252,10 +256,10 @@ func TestSeedIsOneWithSeedPerFileInPathOrder(t *testing.T) {
 			seen = append(seen, strings.Trim(f, `"`))
 		}
 	}
-	if got := strings.Join(seen, " "); got != "sales/seed/a.json sales/seed/b.json stock/seed/c.json" {
+	if got := strings.Join(seen, " "); got != "a-b/seed/s.json a/seed/s.json sales/seed/a.json sales/seed/b.json stock/seed/c.json" {
 		t.Fatalf("comments: %q\n%s", got, out)
 	}
-	if !strings.Contains(out, "var Seed = []z0.Option{") || strings.Count(out, "z0.WithSeed(") != 3 || !strings.Contains(out, "stock-rows") {
+	if !strings.Contains(out, "var Seed = []z0.Option{") || strings.Count(out, "z0.WithSeed(") != 5 || !strings.Contains(out, "stock-rows") {
 		t.Fatalf("got:\n%s", out)
 	}
 }

@@ -5,6 +5,7 @@ package z0
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -303,6 +304,80 @@ func TestEachTwoDeliveriesOneEffectPerItemSub(t *testing.T) {
 			if r["status"] != "paid" {
 				t.Errorf("refund %v is not paid", r)
 			}
+		}
+	})
+}
+
+// TestEachCancelledDeliveryThenRestartOneEffectPerItem (F4): the lease of a delivery ends in the middle of the loop (its context is cancelled when the
+// refund of item 1 has landed, so the answer may be lost); the next delivery goes on from the rows: every item has one refund, paid, and a send
+// repeated is under the key of its first (the stored answer), never a new one.
+func TestEachCancelledDeliveryThenRestartOneEffectPerItem(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var keys []string
+		var cancelIt func()
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(rw, r)
+			if r.Method != "POST" || r.URL.Path != "/refunds" {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			keys = append(keys, r.Header.Get("Idempotency-Key"))
+			if len(keys) == 2 && cancelIt != nil { // the effect of item 1 has landed
+				cancelIt()
+			}
+		})
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20, 30)
+		flowStopped.Store(true)
+		t.Cleanup(func() { flowStopped.Store(false) })
+		run := w.eachRun(eachDef("b", itemMk+","+itemPay), "k1")
+		lease, cancel := context.WithCancel(w.app.carry(t.Context()))
+		defer cancel()
+		mu.Lock()
+		cancelIt = cancel
+		mu.Unlock()
+		_ = (&flowRunner{e: w.app.flow, ctx: lease, api: w.app.engineAPI, id: run}).drive()
+		if got := w.run(run)["status"]; got != fl.RunRunning {
+			t.Fatalf("the cancelled delivery left the run %v, want running: %v", got, w.steps(run))
+		}
+		if err := (&flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}).drive(); err != nil {
+			t.Fatalf("the next delivery: %v", err)
+		}
+		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 3 {
+			t.Fatalf("%s: %d refunds, rows %v", got, len(w.refunds()), w.steps(run))
+		}
+		for _, r := range w.refunds() {
+			if r["status"] != "paid" {
+				t.Errorf("refund %v is not paid", r)
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if distinct := slices.Compact(slices.Sorted(slices.Values(keys))); len(distinct) != 3 {
+			t.Errorf("the sends went under %v: three keys, one per item", keys)
+		}
+	})
+}
+
+// TestEachBodyWhenSkipsAnItem (F4): a body step with a `when` on the item is judged at each item: amounts 10, 20, 30 and `when $item.amount > 15`
+// skip item 0 (its row is skipped) and make two refunds; the run is done.
+func TestEachBodyWhenSkipsAnItem(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20, 30)
+		mkBig := `{"stepId":"mk","when":{"field":"$item.amount","gt":15},"operationId":"create_refund","requestBody":{"amount":"$item.amount","note":"$item.note"}}`
+		run := w.eachRun(eachDef("b", mkBig), "k1")
+		if got := w.ends(run); got != fl.RunDone {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		small := slices.Index(snapAmounts(w, run), 10)
+		if st := w.steps(run)[fmt.Sprintf("e:%d:mk", small)]; small < 0 || st["status"] != fl.StepSkipped {
+			t.Errorf("the item of 10 (position %d): %v, want skipped", small, st)
+		}
+		if got := w.amounts(); !slices.Equal(got, []float64{20, 30}) {
+			t.Errorf("the refunds: %v, want 20 and 30", got)
 		}
 	})
 }
