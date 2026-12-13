@@ -40,60 +40,62 @@ func TestAHookStepUpComesAfterTheRows(t *testing.T) {
 	}
 	live, gone := seed(false), seed(true)
 	by := model.Stamp{}
-	// each operation returns whether the record was found and the error
-	ops := map[model.Op]func(ctx context.Context, tx model.Tx) (bool, error){
-		model.OpCreate: func(ctx context.Context, tx model.Tx) (bool, error) {
+	ops := map[model.Op]func(ctx context.Context, tx model.Tx) error{
+		model.OpCreate: func(ctx context.Context, tx model.Tx) error {
 			_, err := engine.OpCreate(ctx, tx, rs[0], model.Record{"title": "n"}, by)
-			return true, err
+			return err
 		},
-		model.OpPatch: func(ctx context.Context, tx model.Tx) (bool, error) {
-			_, ok, err := engine.OpPatch(ctx, tx, rs[0], live, model.Record{"title": "p"}, by, 0)
-			return ok, err
+		model.OpPatch: func(ctx context.Context, tx model.Tx) error {
+			_, _, err := engine.OpPatch(ctx, tx, rs[0], live, model.Record{"title": "p"}, by, 0)
+			return err
 		},
-		model.OpUpdate: func(ctx context.Context, tx model.Tx) (bool, error) {
-			_, ok, err := engine.OpUpdate(ctx, tx, rs[0], live, model.Record{"title": "u"}, by, 0)
-			return ok, err
+		model.OpUpdate: func(ctx context.Context, tx model.Tx) error {
+			_, _, err := engine.OpUpdate(ctx, tx, rs[0], live, model.Record{"title": "u"}, by, 0)
+			return err
 		},
-		model.OpDelete: func(ctx context.Context, tx model.Tx) (bool, error) {
-			_, ok, err := engine.OpDelete(ctx, tx, rs[0], live, by, 0)
-			return ok, err
+		model.OpDelete: func(ctx context.Context, tx model.Tx) error {
+			_, _, err := engine.OpDelete(ctx, tx, rs[0], live, by, 0)
+			return err
 		},
-		model.OpRestore: func(ctx context.Context, tx model.Tx) (bool, error) {
-			_, ok, err := engine.OpRestore(ctx, tx, rs[0], gone, by, 0)
-			return ok, err
+		model.OpRestore: func(ctx context.Context, tx model.Tx) error {
+			_, _, err := engine.OpRestore(ctx, tx, rs[0], gone, by, 0)
+			return err
 		},
 	}
+	const (
+		none  = iota // no error: the record is absent for the actor (the 404)
+		plain        // a refusal with no step-up (the 403)
+		step         // the step-up (the 401 with max_age)
+	)
 	for op, run := range ops {
+		create := op == model.OpCreate
 		for name, c := range map[string]struct {
-			allow    map[model.Op]bool
-			found    bool // the record is there for the actor (a create always)
-			stepUp   bool // the answer is the step-up
-			refusal  bool // a refusal, the 403
-			maxAge   int
-			describe string
+			allow map[model.Op]bool
+			want  int
 		}{
-			"the rows allow":                {allow: map[model.Op]bool{op: true, model.OpGet: true}, found: true, stepUp: true, refusal: true, maxAge: 600},
-			"a row refuses the write":       {allow: map[model.Op]bool{model.OpGet: true}, found: true, refusal: true},
-			"the actor cannot get a record": {allow: map[model.Op]bool{op: true}, found: op == model.OpCreate, stepUp: op == model.OpCreate, refusal: op == model.OpCreate, maxAge: 600},
-			"nothing is allowed":            {allow: map[model.Op]bool{}, found: op == model.OpCreate, refusal: op == model.OpCreate},
+			"the rows allow":                {map[model.Op]bool{op: true, model.OpGet: true}, step},
+			"a row refuses the write":       {map[model.Op]bool{model.OpGet: true}, plain},
+			"the actor cannot get a record": {map[model.Op]bool{op: true}, map[bool]int{true: step, false: none}[create]},
+			"nothing is allowed":            {map[model.Op]bool{}, map[bool]int{true: plain, false: none}[create]},
 		} {
 			t.Run(string(op)+"/"+name, func(t *testing.T) {
 				allow = c.allow
-				var found bool
-				err := store.Do(t.Context(), func(tx model.Tx) (err error) {
-					found, err = run(t.Context(), tx)
-					return err
-				})
+				err := store.Do(t.Context(), func(tx model.Tx) error { return run(t.Context(), tx) })
 				ref, refused := errors.AsType[*model.Refusal](err)
-				switch {
-				case c.refusal != refused || found != c.found:
-					t.Fatalf("found %v, error %v; want found %v, a refusal %v", found, err, c.found, c.refusal)
-				case !refused:
-					return // a record the actor cannot get: 404, no error
-				case c.stepUp != (ref.Why != nil && ref.Why.StepUp):
-					t.Fatalf("the refusal is %+v, want the step-up %v", ref.Why, c.stepUp)
-				case c.stepUp && (ref.Why.MaxAge != c.maxAge || ref.Why.Row != "" || ref.Cause != nil):
-					t.Errorf("the step-up is %+v (cause %v), want max_age %d and no row", ref.Why, ref.Cause, c.maxAge)
+				if c.want == none {
+					if err != nil {
+						t.Fatalf("error %v, want none (not found)", err)
+					}
+					return
+				}
+				if !refused {
+					t.Fatalf("error %v, want a refusal", err)
+				}
+				if got := ref.Why != nil && ref.Why.StepUp; got != (c.want == step) {
+					t.Fatalf("the refusal is %+v, want the step-up %v", ref.Why, c.want == step)
+				}
+				if c.want == step && (ref.Why.MaxAge != 600 || ref.Why.Row != "" || ref.Cause != nil) {
+					t.Errorf("the step-up is %+v (cause %v), want max_age 600 and no row", ref.Why, ref.Cause)
 				}
 			})
 		}

@@ -97,17 +97,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 					item["parameters"] = []obj{{"name": "id", "in": "path", "required": true, "schema": obj{"type": "string"}}}
 				}
 			}
-			item[strings.ToLower(op.Method)] = specOperation(r, op)
-			if ov, ok := cfg.overrides[op.ID]; ok { // a row a module serves itself is described by the module's operation, under the row's id
-				spec := maps.Clone(ov.doc)
-				spec["operationId"] = op.ID
-				responses, _ := spec["responses"].(obj)
-				spec["responses"] = maps.Clone(responses) // a copy: the bearer scheme adds its 401 to it
-				if responses == nil {
-					spec["responses"] = obj{}
-				}
-				item[strings.ToLower(op.Method)] = spec
-			}
+			item[strings.ToLower(op.Method)] = cfg.overrides.describe(op.ID, specOperation(r, op))
 		}
 	}
 	batch := specOperation(model.Resource{}, batchOperation(rs))

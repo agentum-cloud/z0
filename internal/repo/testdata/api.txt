@@ -235,6 +235,8 @@ func (b *FieldBuilder) NotEdge() *FieldBuilder
 
 func (b *FieldBuilder) Optional() *FieldBuilder
 
+func (b *FieldBuilder) Pattern(re string) *FieldBuilder
+
 func (b *FieldBuilder) PreviousOf(digest string, window *Setting[time.Duration]) *FieldBuilder
 
 func (b *FieldBuilder) Search() *FieldBuilder
@@ -581,6 +583,8 @@ type Slot struct {
 	Rec     map[string]any
 	Skipped bool
 }
+
+func StepUp(maxAge int) error
 
 type Storage interface {
 	Put(ctx context.Context, id string, r io.Reader) (size int64, sum string, err error)

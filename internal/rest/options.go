@@ -5,6 +5,7 @@ package rest
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"strings"
@@ -22,7 +23,26 @@ type options struct {
 	trustID  bool              // WithRequestIDHeader: a valid X-Request-Id is the id of the request
 	links    map[string]string // WithLink: relation to path, linked from the entry with no route of its own
 
-	overrides map[string]override // WithOverride: by operationId, the handler that serves a row of the table, and its OpenAPI operation
+	overrides overrides // WithOverride: by operationId, the handler that serves a row of the table, and its OpenAPI operation
+}
+
+type overrides map[string]override
+
+// describe is the OpenAPI operation of the row id: the module's own when it serves the row (under the row's id, with a copy of its
+// responses, to which the bearer scheme adds its 401), else spec.
+func (m overrides) describe(id string, spec obj) obj {
+	ov, ok := m[id]
+	if !ok {
+		return spec
+	}
+	out := maps.Clone(ov.doc)
+	out["operationId"] = id
+	responses, _ := out["responses"].(obj)
+	out["responses"] = obj{}
+	if responses != nil {
+		out["responses"] = maps.Clone(responses)
+	}
+	return out
 }
 
 // override is what serves a row of the table in place of its run: a module's handler, and the operation object of the document.
