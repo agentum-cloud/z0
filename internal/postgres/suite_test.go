@@ -211,6 +211,7 @@ func Run(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 		"RowDivBreaks":        rowDivBreaks,
 		"NotinFalseInert":     notinFalseInert,
 		"GuardNarrowed":       guardNarrowed,
+		"WhereOrderAfterList": whereOrderAfterAValuesList,
 		"UnknownOp":           unknownOp,
 		"Unique":              unique,
 		"UniqueTuple":         uniqueTuple,

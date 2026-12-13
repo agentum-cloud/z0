@@ -44,13 +44,15 @@ func TestEvaluateDraftAnswersAsBefore(t *testing.T) {
 	for _, c := range []struct {
 		name, table, body, effect, row string
 		status                         int
+		detail                         string // a part of the detail the answer carries
 	}{
-		{"a NULL allow row alone gives a changed field", "nullAllow", `{"version_id":"v1","action":"patch",` + rec + `,"old":{"amount":50,"status":"pending"},"new":{"amount":100,"status":"approved"}}`, "deny", "default", 200},
-		{"a body with no record", "token", `{"version_id":"v1","action":"get"}`, "", "tok", 422},
-		{"a decimal given as its string", "sum", `{"version_id":"v1","action":"get",` + rec + `,"inputs":{"total":"12.50","vers":[]}}`, "allow", "sum", 200},
-		{"a decimal given as a number", "sum", `{"version_id":"v1","action":"get",` + rec + `,"inputs":{"total":12.5,"vers":[]}}`, "allow", "sum", 200},
-		{"a list with a NULL member and a hit", "vers", `{"version_id":"v1","action":"get",` + rec + `,"inputs":{"total":1,"vers":["` + id + `",null]}}`, "", "", 400},
-		{"a list with a NULL member", "vers", `{"version_id":"v1","action":"get",` + rec + `,"inputs":{"total":1,"vers":["` + other + `",null]}}`, "", "", 400},
+		{"a NULL allow row alone gives a changed field", "nullAllow", `{"version_id":"v1","action":"patch",` + rec + `,"old":{"amount":50,"status":"pending"},"new":{"amount":100,"status":"approved"}}`, "deny", "default", 200, ""},
+		{"a body with no record", "token", `{"version_id":"v1","action":"get"}`, "", "tok", 422, ""},
+		{"a decimal given as its string", "sum", `{"version_id":"v1","action":"get",` + rec + `,"inputs":{"total":"12.50","vers":[]}}`, "allow", "sum", 200, ""},
+		{"a decimal given as a number", "sum", `{"version_id":"v1","action":"get",` + rec + `,"inputs":{"total":12.5,"vers":[]}}`, "allow", "sum", 200, ""},
+		{"a list with a NULL member and a hit", "vers", `{"version_id":"v1","action":"get",` + rec + `,"inputs":{"total":1,"vers":["` + id + `",null]}}`, "", "", 400, ""},
+		{"a list with a NULL member", "vers", `{"version_id":"v1","action":"get",` + rec + `,"inputs":{"total":1,"vers":["` + other + `",null]}}`, "", "", 400, ""},
+		{"a member that is no id names the input", "vers", `{"version_id":"v1","action":"get",` + rec + `,"inputs":{"total":1,"vers":["not-an-id"]}}`, "", "", 400, "$input.vers"},
 	} {
 		var doc any
 		if err := json.Unmarshal([]byte(tables[c.table]), &doc); err != nil {
@@ -70,8 +72,8 @@ func TestEvaluateDraftAnswersAsBefore(t *testing.T) {
 		}
 		effect, _ := got["effect"].(string)
 		r, _ := got["row"].(string)
-		if status != c.status || effect != c.effect || r != c.row {
-			t.Errorf("%s: %d %v, want %d %q %q", c.name, status, got, c.status, c.effect, c.row)
+		if detail, _ := got["detail"].(string); status != c.status || effect != c.effect || r != c.row || !strings.Contains(detail, c.detail) {
+			t.Errorf("%s: %d %v, want %d %q %q, a detail with %q", c.name, status, got, c.status, c.effect, c.row, c.detail)
 		}
 	}
 }

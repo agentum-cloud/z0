@@ -91,19 +91,21 @@ type Warning struct {
 }
 
 // checkReads finds the reads of the inputs (an aggregate or values; a path is narrowed by its walk) that no index narrows, by
-// [model.Resource.Narrowed], the function the store narrows the read by: a correlated one is a fault, another a warning.
-func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning) {
+// [model.Resource.Narrowed], the function the store narrows the read by: a correlated one is a fault, another a warning. It also
+// returns the inputs a List binds (RT89 Q1): a values or a path that names no record judged.
+func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning, lists map[string]bool) {
 	if raw == nil {
-		return nil
+		return nil, nil
 	}
 	inputs, err := ParseInputs(raw)
 	if err != nil {
-		return nil // reported by checkTable
+		return nil, nil // reported by checkTable
 	}
-	correlated := map[string]bool{}
+	correlated, lists := map[string]bool{}, map[string]bool{}
 	for i, in := range inputs {
 		v := in.Value
 		correlated[in.Name] = reads(v, correlated)
+		lists[in.Name] = !correlated[in.Name] && (v.Kind == condition.Values || v.Kind == condition.Path)
 		v.Each(func(x *condition.Value) {
 			if x.Kind == condition.Path && x.Key != "" && !joinPair(cat.Resources[x.Resource], x.Key, x.Field) {
 				edge := func(s string) string { return strings.TrimSuffix(s, "_id") }
@@ -128,18 +130,7 @@ func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning) {
 		}
 		warns = append(warns, Warning{FaultUnindexedRead, p, detail + "; it reads no record judged, so it runs once a request"})
 	}
-	return warns
-}
-
-// listInputs names the inputs a List binds (RT89 Q1): a values or a path that names no record judged.
-func listInputs(raw []byte) map[string]bool {
-	inputs, _ := ParseInputs(raw) // a fault is reported by checkTable
-	correlated, lists := map[string]bool{}, map[string]bool{}
-	for _, in := range inputs {
-		correlated[in.Name] = reads(in.Value, correlated)
-		lists[in.Name] = !correlated[in.Name] && (in.Value.Kind == condition.Values || in.Value.Kind == condition.Path)
-	}
-	return lists
+	return warns, lists
 }
 
 // FaultNullUnguarded is a comparison of a field that can be empty that nothing beside it decides for NULL. It is never refused (a NULL
@@ -229,10 +220,9 @@ const (
 // action whose when names kind person and no $request.token (a delegation or a run of that person passes it too); handler_alone, an allow
 // row that names $request.handler and no $request.action (every Hook of the resources the handler writes runs with it); handler_unknown, a
 // $request.handler value of any row that no handler of the app registers (with cat.Handlers nil, a catalogue built for a test, none); and
-// unindexed_read, an allow row of a get or a list that tests `F in` a list input (listInputs) where F leads no index: a List binds the
+// unindexed_read, an allow row of a get or a list that tests `F in` a list input (lists, from [checkReads]) where F leads no index: a List binds the
 // members, PostgreSQL answers each branch of an OR of such rows by its own index, so that branch reads the table (RT89 Q1).
-func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
-	lists := listInputs(t.Inputs)
+func checkRows(cat App, res model.Resource, t Table, lists map[string]bool) (warns []Warning) {
 	for j, r := range t.Rows {
 		c, err := condition.ParseNode(r.When)
 		if r.When == nil || err != nil {

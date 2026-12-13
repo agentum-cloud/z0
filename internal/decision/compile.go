@@ -42,8 +42,8 @@ func (p *Plan) on(rec map[string]any, inputs []condition.Input) *Plan {
 
 // planRow is a row as parsed once: its condition (none: every request) and the inputs of its table.
 type planRow struct {
-	key       string
-	then      Then
+	key  string
+	then Then
 	// anonymous says the allow row is marked to admit a visitor.
 	// Law: Audience.visitor_needs_anonymous_row
 	anonymous bool

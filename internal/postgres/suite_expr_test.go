@@ -297,6 +297,9 @@ func exprMatchesStore(t *testing.T, s model.Store) {
 	var cond func(k, depth int) string
 	cond = func(k, depth int) string {
 		if depth < 2 && rng.IntN(4) == 0 {
+			if rng.IntN(3) == 0 { // a not wraps one condition: UNKNOWN stays UNKNOWN
+				return fmt.Sprintf(`{"not":%s}`, cond(k, depth+1))
+			}
 			return fmt.Sprintf(`{%q:[%s,%s]}`, one("any", "all"), cond(k, depth+1), cond(k, depth+1))
 		}
 		switch rng.IntN(11) {
@@ -607,6 +610,15 @@ func guardNarrowed(t *testing.T, s model.Store) {
 func notinFalseInert(t *testing.T, s model.Store) {
 	w := `{"field":"$input.one","not_in":[1,{"ref":"$input.bad"}]}`
 	exprCases(t, s, []exprCase{countIs(countAll(isA, w), 0)}, `{"name":"one","value":1}`, `{"name":"bad","value":{"/":[1,0]}}`)
+}
+
+// whereOrderAfterAValuesList holds a where that reads a values list before an atom of the record it tests (a chain column): the read
+// compiles a record of its own, and the atom after it still finds the record of the where (the n.row restore of records).
+func whereOrderAfterAValuesList(t *testing.T, s model.Store) {
+	mine := `{"name":"mine","value":{"values":{"resource":"specimen","field":"id","where":{"field":"v_int","eq":4}}}}`
+	inMine := `{"field":"id","in":{"ref":"$input.mine"}}`
+	viaZ := `{"field":"created_via","intersects":{"set":["z"]}}` // a direct write is the empty chain: FALSE
+	exprCases(t, s, []exprCase{countIs(countAll(inMine, viaZ), 0)}, mine)
 }
 
 // peerExists is the condition that a live record of resource, whose ref field holds the id of the record judged, satisfies every c: the

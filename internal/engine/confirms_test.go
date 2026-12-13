@@ -44,7 +44,8 @@ func TestConfirmsFactAdmitsOnlyTheOwnersOwnFact(t *testing.T) {
 		"a kind behind it":                 {func(q *model.Request) { q.Kind = model.KindPerson }, false},
 		"an agent behind it":               {func(q *model.Request) { q.Via = "bot" }, false},
 		"a Hook's inner write":             {func(q *model.Request) { q.Outer = &model.Request{Resource: "x"} }, false},
-		"a create":                         {func(q *model.Request) { q.Old = nil }, false},
+		"a create":                         {func(q *model.Request) { q.Old, q.New = nil, model.Record{"id": "1", "state": "new"} }, false}, // New at the Default: Old alone refuses it
+		"no record left":                   {func(q *model.Request) { q.New = nil }, false},                                                 // New alone refuses it
 		"another action's Input too (M1)":  {func(q *model.Request) { q.New = model.Record{"id": "1", "state": "proved", "ref": "y"} }, false},
 		"its own Input and another's (M1)": {func(q *model.Request) { q.New = model.Record{"id": "1", "state": "proved", "note": "x", "ref": "y"} }, false},
 	} {
@@ -56,6 +57,14 @@ func TestConfirmsFactAdmitsOnlyTheOwnersOwnFact(t *testing.T) {
 				t.Errorf("confirmsFact = %v, want %v", got, c.want)
 			}
 		})
+	}
+	// an owner "" would equal the empty mark: the empty mark alone refuses it
+	unowned := r
+	unowned.Only = map[string]string{"prove": ""}
+	q := base
+	q.Handler = ""
+	if confirmsFact(t.Context(), unowned, q) {
+		t.Error("confirmsFact with no mark: true, want false (the owner \"\" must not admit it)")
 	}
 	bare := r
 	bare.Confirms = nil

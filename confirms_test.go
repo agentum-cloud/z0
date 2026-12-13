@@ -273,6 +273,44 @@ func TestAConfirmingWriteThatHoldsAnotherActionsInputIsJudgedByTheRows(t *testin
 	}
 }
 
+// (fact_skips_no_guard, Derive) The stage asks the action the request names, which the state decides: prove of a record that is locked is no
+// edge of prove (From new), so the rows judge it and, under deny-all, refuse it.
+func TestAConfirmingActionFromAStateOutsideItsFromIsJudgedByTheRows(t *testing.T) {
+	t.Parallel()
+	w, keeper, _ := attestWorld(t, nil)
+	id := w.attest(keeper)
+	w.setRows(allowAllRows)
+	if err := w.act(AsHandler(keeper), id, "lock", nil); err != nil {
+		t.Fatalf("the keeper's lock: %v", err)
+	}
+	w.setRows(denyActionRows)
+	if err := w.act(AsHandler(keeper), id, "prove", nil); err == nil || w.stateOf(id) != "locked" {
+		t.Errorf("the keeper's prove of a locked attest under deny-all: %v, state %q, want a refusal and locked", err, w.stateOf(id))
+	}
+}
+
+// (fact_skips_no_guard, the version) The stage keeps the If-Match check: a write-back of prove with a stale version is 412 under deny-all.
+func TestAConfirmingWriteBackWithAStaleVersionIsRefused(t *testing.T) {
+	quickPoll(t)
+	got := make(chan int, 4)
+	w, keeper, _ := attestWorld(t, func(ctx context.Context, api http.Handler, e Event) error {
+		if e.Op != OpCreate {
+			return nil
+		}
+		code, _, _ := apiReq(ctx, api, "POST", "/attests/"+e.RecordID+"/prove", `{"note":"wb"}`, "If-Match", `"7"`)
+		got <- code
+		return nil
+	})
+	w.setRows(denyActionRows)
+	id := w.attest(keeper)
+	if code := <-got; code != 412 {
+		t.Errorf("the write-back's prove with a stale version: %d, want 412", code)
+	}
+	if w.stateOf(id) != "new" {
+		t.Errorf("state %q, want new", w.stateOf(id))
+	}
+}
+
 // (8) New refuses a Confirms entry that is not an Only action of its own handler, and a write operation.
 func TestWithHandlerRefusesABadConfirms(t *testing.T) {
 	t.Parallel()
