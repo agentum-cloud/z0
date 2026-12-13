@@ -176,6 +176,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err != nil {
 		return nil, err
 	}
+	ctx = startCtx(ctx) // every write below, to the end of the start, has the start's budget
 	api, err := newHandler(ers, store, c)
 	if err != nil {
 		closeStore()

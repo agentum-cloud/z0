@@ -470,7 +470,7 @@ func initCommand(ctx context.Context, args []string, getenv func(string) string,
 	for _, m := range c.marks {
 		a.marks[m.Name] = m
 	}
-	inserted, _, err := declare(ctx, a, c, owners, stderr)
+	inserted, _, err := declare(startCtx(ctx), a, c, owners, stderr)
 	if err != nil {
 		return fail(1, err)
 	}

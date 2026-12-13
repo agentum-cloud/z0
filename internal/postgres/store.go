@@ -261,6 +261,14 @@ type RunOptions struct {
 	Budget time.Duration
 }
 
+type budgetKey struct{}
+
+// WithBudget is ctx with a retry budget: every [Run] under it that is given no RunOptions.Budget runs again for d, not RetryBudget. The
+// start of an app gives its context one, so that every write the start makes (its own and a module's) has it, and none can forget it.
+func WithBudget(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, budgetKey{}, d)
+}
+
 // Run is the one SERIALIZABLE retry rule of z0, for the Store and for a module that writes with its own SQL (z0.Serializable): it runs fn in a
 // transaction at SERIALIZABLE, again after 40001 or 40P01 with a short random pause while the budget lasts (then model.ErrContention, with
 // PostgreSQL's error inside; when the budget ended inside the first try, model.ErrTimeout too), once after 23505 or 23P01 (the second one is returned as PostgreSQL's own error), and never again when the
@@ -269,6 +277,9 @@ type RunOptions struct {
 func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.Tx) error) error {
 	serial, unique := 0, 0
 	budget := RetryBudget
+	if b, ok := ctx.Value(budgetKey{}).(time.Duration); ok && b > 0 {
+		budget = b
+	}
 	if o.Budget > 0 {
 		budget = o.Budget
 	}

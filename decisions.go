@@ -142,7 +142,7 @@ func ownerKeys(c config, ids []string) ([]string, error) {
 func declare(ctx context.Context, a *App, c config, owners []string, stderr io.Writer) (inserted bool, closed []string, err error) {
 	ctx = model.WithRequestID(model.WithAt(a.carry(ctx)), model.NewID())
 	var last bool
-	err = a.store.(*postgres.Store).DoRaw(ctx, postgres.RunOptions{Budget: startBudget}, func(raw pgx.Tx, tx model.Tx) (err error) {
+	err = a.store.(*postgres.Store).DoRaw(ctx, postgres.RunOptions{}, func(raw pgx.Tx, tx model.Tx) (err error) {
 		var resolve func(context.Context, string) (string, error)
 		if l := c.ownerLookup; l != nil {
 			if _, ok := AsHandler(l.h).ctx(ctx); !ok {

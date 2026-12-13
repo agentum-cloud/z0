@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
 // handlerMark is what a registered [Handler] is: its Name, which is $request.handler of its writes, and the writes it needs rows for. It
@@ -69,12 +70,16 @@ func plugStart(f func(ctx context.Context) error) Option {
 // and [Allowed] (Experimental). It carries no actor and no Principal.
 func (a *App) Context(ctx context.Context) context.Context { return a.carry(ctx) }
 
-// startBudget is how long a write of the start (the declaration of the owners, the check of the rows) is run again after PostgreSQL could not
-// serialize it. A request's budget (two seconds) is for a client that waits and is told 503 when it is spent; the start has no client, and a
-// replica that gave up there would end the process for a conflict the next run does not have: on a loaded machine one first run of the
-// declaration alone takes longer than two seconds, and the replica that lost the race to a second one then found "too slow" in place of the
-// winner's row. The deadline of ctx still cuts it.
+// startBudget is how long a write of the start is run again after PostgreSQL could not serialize it. A request's budget (two seconds) is for
+// a client that waits and is told 503 when it is spent; the start has no client, and a replica that gave up there would end the process for
+// a conflict the next run does not have: on a loaded machine one first run of the declaration alone takes longer than two seconds, and the
+// replica that lost the race to a second one then found "too slow" in place of the winner's row. It is carried by the start's context
+// ([startCtx]), so that every write made under it has it: the declaration, the check of the rows, the stamp of the settings, a module's Start.
+// The deadline of ctx still cuts it.
 const startBudget = time.Minute
+
+// startCtx is ctx for the writes of the start (assemble, and the init command's declaration): see startBudget.
+func startCtx(ctx context.Context) context.Context { return postgres.WithBudget(ctx, startBudget) }
 
 // start runs what the options ask of the start: the declaration of owners, then the check of the rows of each handler's Needs, then the
 // WithStart functions. ctx is the app's. The declaration is the first committed step: a start refused after it keeps the row and the
@@ -115,7 +120,7 @@ func (a *App) checkRows(ctx context.Context, m *handlerMark) error {
 		var err error
 		missing, err = unadmitted(m, "", tx.d.Admitted) // fn runs again after a serialization failure: missing is set anew
 		return err
-	}, RetryFor(startBudget))
+	})
 	return errors.Join(append(missing, err)...)
 }
 
