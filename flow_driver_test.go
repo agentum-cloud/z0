@@ -83,10 +83,14 @@ func worldOf(t *testing.T, mk appMaker, schemas []Interface, opts ...Option) *fl
 // world at rest, not of one that has not got to it yet. A test that waits for a retry due later than two polls waits on its condition or drives the clock.
 func (w *flowWorld) quiet() {
 	w.t.Helper()
-	window := 2 * flowPoll.Get().Seconds()
+	window := 2 * flowPoll.Get()
+	if p := flowWaitPollTest.Get(); p > 0 && p/2 < window { // a waiting run's own row is due every P (quickPoll): that look is rest, a retry is due in one poll
+		window = p / 2
+	}
+	secs := window.Seconds()
 	eventually(w.t, "the outbox has no row due or claimed", func() bool {
 		var n int
-		err := w.pool.QueryRow(w.t.Context(), `SELECT count(*) FROM z0_outbox WHERE status = 'claimed' OR (status = 'pending' AND due_at <= now() + make_interval(secs => $1))`, window).Scan(&n)
+		err := w.pool.QueryRow(w.t.Context(), `SELECT count(*) FROM z0_outbox WHERE status = 'claimed' OR (status = 'pending' AND due_at <= now() + make_interval(secs => $1))`, secs).Scan(&n)
 		return err == nil && n == 0
 	})
 }
