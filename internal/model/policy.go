@@ -458,12 +458,12 @@ func (r Resource) ScopeCount(conds []Cond) (nodes, aggs int, err error) {
 // scopeSize is what a tree has used of its bounds.
 type scopeSize struct {
 	nodes, aggs int
-	root        *Resource             // the record judged, which an ExprOuter reads at any depth
-	deny        bool                  // inside the deny side of an Unless, which reads no data and does not nest
-	inWhere     bool                  // inside the where of an aggregate or of values, whose ExprRow reads the row of that read
-	seen        map[string]bool       // the Canon of every aggregate and list counted
-	read        map[*Expr]checkedRead // by the read as the rule states it
-	span        map[*Expr]int         // by a checked read: its nodes with the reads inside it written out
+	root        *Resource               // the record judged, which an ExprOuter reads at any depth
+	deny        bool                    // inside the deny side of an Unless, which reads no data and does not nest
+	inWhere     bool                    // inside the where of an aggregate or of values, whose ExprRow reads the row of that read
+	seen        map[string]bool         // the Canon of every aggregate and list counted
+	read        map[readKey]checkedRead // by the read as the rule states it, and whether it is met inside a where
+	span        map[*Expr]int           // by a checked read: its nodes with the reads inside it written out
 }
 
 // add counts nodes conditions and aggs aggregates of the tree against its bounds.
@@ -485,9 +485,10 @@ func (size *scopeSize) add(nodes, aggs int) error {
 // bound of the tree is refused, before its Canon is taken.
 func (size *scopeSize) once(e *Expr, build func(*scopeSize) (*Expr, error)) (*Expr, error) {
 	if size.seen == nil {
-		size.seen, size.read, size.span = map[string]bool{}, map[*Expr]checkedRead{}, map[*Expr]int{}
+		size.seen, size.read, size.span = map[string]bool{}, map[readKey]checkedRead{}, map[*Expr]int{}
 	}
-	if c, ok := size.read[e]; ok {
+	rk := readKey{e, size.inWhere} // a read shared by pointer is checked once in each place: ExprRow is allowed in a where only
+	if c, ok := size.read[rk]; ok {
 		if c.shared {
 			return c.out, nil
 		}
@@ -512,7 +513,7 @@ func (size *scopeSize) once(e *Expr, build func(*scopeSize) (*Expr, error)) (*Ex
 	size.span[out] = n
 	key := out.Canon()
 	if key != "" && size.seen[key] {
-		size.read[e] = checkedRead{out: out, shared: true}
+		size.read[rk] = checkedRead{out: out, shared: true}
 		return out, nil
 	}
 	if key != "" {
@@ -521,8 +522,14 @@ func (size *scopeSize) once(e *Expr, build func(*scopeSize) (*Expr, error)) (*Ex
 	if out.Correlated() { // a read of nothing but the actor and the request is one InitPlan a statement: its nodes count, it is not one of the 16
 		own.aggs++
 	}
-	size.read[e] = checkedRead{out: out, nodes: own.nodes, aggs: own.aggs, shared: key != ""}
+	size.read[rk] = checkedRead{out: out, nodes: own.nodes, aggs: own.aggs, shared: key != ""}
 	return out, size.add(own.nodes, own.aggs)
+}
+
+// readKey is a read by its pointer and by whether it is met inside a where.
+type readKey struct {
+	e       *Expr
+	inWhere bool
 }
 
 // checkedRead is what the first check of a read gave: the checked read, what it added to the count, and whether its Canon is shared.
