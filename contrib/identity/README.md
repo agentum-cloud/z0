@@ -80,7 +80,7 @@ second answers 503. An unknown email, a user with no password and a disabled use
 Three kinds, told apart by the prefix: `z0at_` access (1 hour), `z0rt_` refresh (30 days unused, 90 days from the login) and `z0k_` key (a
 token a user makes for a script or an MCP client), each followed by 32 random bytes in base64url. Only `sha256` of the whole token is stored.
 `POST /login` answers `{"access_token","token_type":"Bearer","expires_in","refresh_token","scope"}`; the token names `Config.Resource`
-and `Config.Resource/mcp` in its audience, and carries every scope of the module: `identity:keys` and the ones of `WithScopes(...)`. They
+and `Config.Resource/mcp` in its audience, and carries every scope of the module: the ones of `WithScopes(...)` (an app that passes none has a login with no scope to give, so no key can be made). They
 become `Principal.Scopes` as they are, so a row reads them as `$request.scopes` and z0 never checks them for you. The row also keeps
 `auth_time` (the login) and `amr` (how it was proven: `["pwd"]`, `["email"]`, `["pwd","otp","mfa"]`, `["email","otp"]`), in `Claims["auth_time"]` (Unix seconds) and `Claims["amr"]`.
 
@@ -124,29 +124,29 @@ the provider on, core's `GET /oauth_grants?expand=oauth_client` and `DELETE /oau
 The revoke route is public (no `Authorization`), described in `/openapi.json` (with a token, like every path under `WithAuth`),
 and its body is at most 16 KiB; the query string is never read.
 
-`POST {Prefix}/keys` `{"name","kind":"agent"|"service","scopes":[...],"audience":[...],"expires_at"?}`: 201 `{"id","key","prefix","kind",...}`; **the key is in this answer only**. `kind` is required (a missing one,
-`person` or another word is a 400 `invalid_record` at `/kind`): the person who mints says whether the key is for an AI agent or a machine service. It
-needs an **access** token with the scope `identity:keys` (a key of any kind, a refresh token or an IdP token cannot make one: 403). Its
+A key is made by core's create, `POST /api_keys` `{"name","kind":"agent"|"service","scopes":"a b","audience":"x y","expires_at"?}` (`scopes` and `audience` are strings, the names separated by spaces), and a pending one is
+activated by `POST /api_keys/{id}/activate`: 201 `{"id","digest","prefix","kind","status",...}`; **the key is in the member `digest` of this answer only**. `kind` is required (a missing one is a 422 naming `/kind`, `person` or
+another word a 400): the person who mints says whether the key is for an AI agent or a machine service. The Hook of `APIKey` wants an **access** token of a person's own login (a key of
+any kind, a connector's token, a refresh token, an IdP token or a `z0.Do` of a module cannot make one: 403, after the rows). Its
 login must be of the last 10 minutes whatever the table says (a row `login-required` below, on `$request.auth_age`, may only tighten it): an
 older session, **a refreshed one included** (a refresh copies `auth_time` and never renews it), gets the 401 step-up
-`insufficient_user_authentication`, so a stolen session cannot mint a key that outlives it. The key's user is the
-caller's: the body has no owner, and a member the route does not know is a 400. Its scopes and audiences are within the caller's (403 for more,
-400 `invalid_record` for a scope the module does not have: `WithScopes`). `WithMaxKeyTTL(d)` (the default of the live setting `identity.api_key.max_ttl`: 90 days; `0` is no cap, and then a key may never expire) caps the life: a key
-with no `expires_at` gets `now + d` (and the rows judge it with that end), one that asks for later is a 400 `invalid_record`. The route reads the caller's token inside its own transaction, so a revoke or a reset
+`insufficient_user_authentication`, held until the rows allow, so a stolen session cannot mint a key that outlives it. The key's user is the
+caller's (the Hook sets `actor`): a body that names it is a 400 `generated`. Its scopes and audiences are within the caller's token: the trigger `api_keys_minter_check` refuses more in the write's transaction (422), and so it does a minter whose token is gone. `WithMaxKeyTTL(d)` (the default of the live setting `identity.api_key.max_ttl`: 90 days; `0` is no cap, and then a key may never expire) caps the life: a key
+with no `expires_at` gets `now + d` (and the rows judge it with that end), one that asks for later is a 422. The trigger reads the caller's token inside the write's transaction, so a revoke or a reset
 that committed first stops it. The claims `token_kind` and `token_id` are trusted only because the row they name has the actor of the
-Principal: a Principal of another verifier (an identity provider copies every claim of its JWT) that carries them is a 401. How many live keys a user may hold is the row `key-limit`. It is a route behind `WithAuth` (z0.WithMiddleware), so `/openapi.json`
-does not list it. The row records `minted_by_family`, the family of the token that made it: **informational**; revoking that family (a
+Principal (the trigger): a Principal of another verifier (an identity provider copies every claim of its JWT) that carries them gets no key. How many live keys a user may hold is the row `key-limit`. The create and the activate are
+core's routes, so `/openapi.json` lists them with the scopes `api_keys:create` and `api_keys:activate`. The row records `minted_by_family`, the family of the token that made it: **informational**; revoking that family (a
 logout, a reuse alarm) does **not** revoke the key. Delete the key to stop it.
 
-The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): under the usual rows of `api_key` a user reads and lists their **own**, and renames (`name`) and deletes them with a token that has the scope `identity:keys` (a key with only `notes:read` cannot change its owner's keys: 403); with no policy the resource is closed; the
-API creates none, changes nothing else and restores none, so a deleted key stays deleted. `scopes` and `audience` are lists separated by
+The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): under the usual rows of `api_key` a user reads and lists their **own**, and renames (`name`) and deletes them with a token that holds `api_keys:update` or `api_keys:delete` (a key with only `notes:read` cannot change its owner's keys: 403, core's check); with no policy the resource is closed; the
+API changes nothing else of a key and restores none, so a deleted key stays deleted. `scopes` and `audience` are lists separated by
 spaces. The key itself is in no column of it (the column `digest` is its hex SHA-256).
 
 **The tables an app writes** (given with `z0.WithSeed`; with none, `user`, `api_key` and `oauth_grant` are closed). `testdata/tables.json`
 is a whole example, started by a test: `user` `own-record` (a user reads their own record); `api_key` with the input `keys` (a count of the
 key's actor's live keys) and the rows `key-limit` (a create when that actor has 100 keys: deny), `login-required` (an example of tightening the module's 10 minutes: a create from a login
 older than the row's seconds, `$request.auth_age`, or with no `auth_time`: deny), `person-mints` (a person's own access token,
-acting directly), `own-read` and `own-change` (with `identity:keys`); `oauth_grant` `identity-writes-grant` (the handler `identity` makes a person's consent of their own, a create, and widens one, the action `widen`:
+acting directly), `own-read` and `own-change` (`own-change-key` for a token that names its scopes); `oauth_grant` `identity-writes-grant` (the handler `identity` makes a person's consent of their own, a create, and widens one, the action `widen`:
 both are the handler's alone, `Only`; the kind asked is the session's lowered to the client's ceiling, and this example names the kind person) and `own-grants`, `own-grants-end` (a person lists their own, and ends them acting directly, never with a token issued to a client: `DELETE /oauth_grants`) and `own-grants-end-by-identity` (the same end through the account page, which the handler makes for the person: no direct row, the mark `handler eq identity`).
 The rows judge; the code keeps the limits above (the kind, the scopes and audiences within the caller's, the end).
 

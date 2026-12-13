@@ -7,7 +7,7 @@ A z0 app with users, through `contrib/identity` ([docs/identity.md](../../docs/i
   Each operation has its own scope (`notes:read`, `notes:list`, `notes:create`, `notes:update`, `notes:patch`, `notes:delete`), `z0.Scopes(resources())` lists
   them and `identity.WithScopes` takes that list; z0 holds a key or a client's token to the scope of the operation, so no row asks for it.
 - `identity.New`, then `z0.Run` with the module's `Options()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
-  `/auth/otp`, `/auth/otp/verify`, `/auth/token`, `/auth/revoke`, `/auth/keys`, `/auth/password` and `/auth/email` are the module's routes.
+  `/auth/otp`, `/auth/otp/verify`, `/auth/token`, `/auth/revoke`, `/auth/password` and `/auth/email` are the module's routes; a key is core's `POST /api_keys`.
 - The `mail` plugin (`contrib/mail`) with a transport function that sends the mail with `net/smtp` to a local Mailpit, so you read the codes in a web inbox with no account anywhere (`Z0_SMTP_ADDR=print` prints them to the terminal instead). A real server needs `smtp.PlainAuth` and TLS from your own configuration: the comment above `sender` says so.
 
 It is a module of its own (`replace` lines point at this checkout), so z0 itself imports no password library. There is no `.env`, and no secret in
@@ -46,8 +46,8 @@ curl -s $B/notes -H "Authorization: Bearer $TOKEN"
 curl -si $B/notes | head -1                                # no token: 401
 
 # 4. an API key for a script or an AI agent: read-only, for the API and for /mcp
-KEY=$(curl -s -X POST $B/auth/keys -H "Authorization: Bearer $TOKEN" -H "$J" \
-  -d '{"name":"agent","kind":"agent","scopes":["notes:read","notes:list"],"audience":["http://localhost:8080","http://localhost:8080/mcp"]}' | j key)
+KEY=$(curl -s -X POST $B/api_keys -H "Authorization: Bearer $TOKEN" -H "$J" \
+  -d '{"name":"agent","kind":"agent","scopes":"notes:read notes:list","audience":"http://localhost:8080 http://localhost:8080/mcp"}' | j digest)
 curl -s $B/notes -H "Authorization: Bearer $KEY"           # 200
 curl -s -o /dev/null -w '%{http_code}\n' -X POST $B/notes -H "Authorization: Bearer $KEY" -H "$J" -d '{"text":"x"}'   # 403: no notes:create
 
@@ -70,7 +70,7 @@ Stop it with Ctrl-C and `docker compose -p z0-identity-example down -v`.
 `go test -tags e2e -count=1 -v .` builds the app, starts it on a database of its own (`Z0_TEST_PG`, default `postgres://z0:z0@127.0.0.1:5464/postgres`,
 needs a PostgreSQL where it may make and drop a database; the one of `compose.yaml` is `Z0_TEST_PG=postgres://z0:z0@127.0.0.1:5480/postgres`),
 applies `z0/migrations` the way the commands above do, reads the mail from the app's stdout (`Z0_SMTP_ADDR=print`) and checks 78 steps: sign up, the code, the proof, login,
-a protected resource, a key on the API and on `/mcp` (initialize, `tools/list`, `open`), a key that lacks a scope or the audience of `/mcp`, a key that holds `identity:keys` and still cannot make a key, refresh rotation,
+a protected resource, a key on the API and on `/mcp` (initialize, `tools/list`, `open`), a key that lacks a scope or the audience of `/mcp`, a key that holds `api_keys:create` and still cannot make a key, refresh rotation,
 revoke, a forgotten password (a live session, its refresh token and the key die), a change of password with a stale session and with a fresh one, a change of address, a second user who sees none of the first one's notes. `TestMail` is the same sign up, verify, login and reset with the codes read from Mailpit's API (`Z0_TEST_SMTP`, default `127.0.0.1:1025`, and `Z0_TEST_MAILPIT`, default `http://127.0.0.1:8025`; `docker compose -p z0-identity-example up -d mailpit`), and checks that no code is in the app's log; it is skipped when no Mailpit answers, and `bin/check` (which sets `Z0_REQUIRE_MAIL`) fails instead. The first step that fails stops
 the run with a non-zero exit. `bin/check` runs it too (about 3 s; it fails when no PostgreSQL answers) and fails when a migration of the module copied here differs from the module's file.
 

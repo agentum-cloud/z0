@@ -1,0 +1,223 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// G3 P2b: a key is core's create and activate (POST /api_keys, POST /api_keys/{id}/activate), judged by the rows and by the Hook of APIKey.
+// These tests ask the assembled App only; the older ones of the same story (engine_z0, activate_gate_z0, reauth_rows_z0, digest_keys_z0) turned
+// to the new routes and keep holding the rest: the minter killed between the Verify and the write, the audience of an activate, the forged claims.
+
+// denyKeyMakers is a row that refuses the create and the activate of a key, and nothing else.
+const denyKeyMakers = `{"key":"deny-keys","when":{"field":"$request.action","in":["create","activate"]},"then":{"effect":"deny"}}`
+
+// pendingRig is an app whose table of api_key lets a person make a key and no row lets them activate it: every key stays pending.
+func pendingRig(t *testing.T) *tokRig {
+	t.Helper()
+	return newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable))
+}
+
+// A login older than 10 minutes gets the 401 step-up of RFC 9470 on the create and on the activate of a key, whatever the rows allow, and only
+// where the rows allow: a deny row is the 403 of the row first (L7), stale or fresh. No key is made and no value shown by a refused request.
+func TestAStaleLoginGetsTheStepUpOnCreateAndActivateButTheRowsAreFirst(t *testing.T) {
+	t.Parallel()
+	r := pendingRig(t)
+	annID, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	pending := s(r.mint(t, acc, keyBody("agent"), 201), "id")
+	create := func() (int, map[string]any, string) {
+		c, out, h := r.do(t, "POST", "/api_keys", acc, keyBody("agent"))
+		return c, out, h.Get("WWW-Authenticate")
+	}
+	activate := func() (int, map[string]any, string) {
+		_, _, h := r.do(t, "GET", "/api_keys/"+pending, acc, "")
+		c, out, h := r.do(t, "POST", "/api_keys/"+pending+"/activate", acc, "{}", "If-Match", h.Get("ETag"))
+		return c, out, h.Get("WWW-Authenticate")
+	}
+	setTable(t, r.srv.URL, "api_key", rowsTable("", allowAllRow))
+	r.stale(t, annID)
+	for name, ask := range map[string]func() (int, map[string]any, string){"create": create, "activate": activate} {
+		if c, out, www := ask(); c != 401 || s(out, "code") != "insufficient_user_authentication" || !strings.Contains(www, `max_age="600"`) || s(out, "digest") != "" {
+			t.Errorf("a stale %s: %d %v %q, want the 401 step-up and no key", name, c, out, www)
+		}
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 1 {
+		t.Errorf("%d keys after two refused requests, want the 1 pending one", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+pending+`' AND status = 'pending' AND digest IS NULL`); n != 1 {
+		t.Error("the key is not pending with no digest")
+	}
+	setTable(t, r.srv.URL, "api_key", rowsTable("", denyKeyMakers, allowAllRow)) // the rows come first: 403, never the step-up
+	for name, ask := range map[string]func() (int, map[string]any, string){"create": create, "activate": activate} {
+		if c, out, _ := ask(); c != 403 || out["row"] != "deny-keys" {
+			t.Errorf("a stale %s under a deny row: %d %v, want the 403 of the row", name, c, out)
+		}
+	}
+	setTable(t, r.srv.URL, "api_key", rowsTable("", allowAllRow)) // the control: a fresh login is judged by the rows alone
+	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now() WHERE actor = $1`, annID); err != nil {
+		t.Fatal(err)
+	}
+	if c, out, _ := create(); c != 201 || !strings.HasPrefix(s(out, "digest"), "z0k_") {
+		t.Errorf("a fresh create: %d %v", c, out)
+	}
+	if c, out, _ := activate(); c != 200 || !strings.HasPrefix(s(out, "digest"), "z0k_") {
+		t.Errorf("a fresh activate: %d %v", c, out)
+	}
+}
+
+// The trigger holds a key within its minter's token, in the write's transaction: a create whose audience is not the token's, whose scope the
+// token lacks, or that names identity:keys (a scope that no longer exists, whoever holds it) is a 422 and makes no key; the activate by SQL
+// meets the same function. The Hook has no copy of the bound.
+func TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r := newAppRig(t, nil, nil, mintSeed("", ""))
+	annID, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	post := func(scopes, audience string) int {
+		c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"k","kind":"agent","scopes":"`+scopes+`","audience":"`+audience+`"}`)
+		return c
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := r.pool.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c := post("notes:read", resource+" https://other.example"); c != 422 {
+		t.Errorf("an audience the token is not for: %d", c)
+	}
+	// a narrowed login (checked, so it names the scopes of the create) holds notes:list only
+	exec(`UPDATE identity.token SET scopes = '{notes:list,api_keys:create,api_keys:activate}' WHERE actor = $1 AND kind = 'access'`, annID)
+	if c := post("notes:read", resource); c != 422 {
+		t.Errorf("a scope the token lacks: %d", c)
+	}
+	// even a token that holds identity:keys makes no key with it
+	exec(`UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate,identity:keys}' WHERE actor = $1 AND kind = 'access'`, annID)
+	if c := post("notes:read identity:keys", resource); c != 422 {
+		t.Errorf("identity:keys in a key: %d", c)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 0 {
+		t.Fatalf("%d keys made by refused requests", n)
+	}
+	if c := post("notes:read", resource); c != 201 { // the control: within the token, and no old scope
+		t.Errorf("a key within its minter: %d", c)
+	}
+	// the same function on the update that activates a pending key, by SQL (the app's own); the answer of the database is the refusal
+	pr := pendingRig(t)
+	pid, ptk := pr.user(t, "bob@example.com")
+	key := s(pr.mint(t, s(ptk, "access_token"), keyBody("agent"), 201), "id")
+	var token string
+	if err := pr.pool.QueryRow(ctx, `SELECT id::text FROM identity.token WHERE actor = $1 AND kind = 'access'`, pid).Scan(&token); err != nil {
+		t.Fatal(err)
+	}
+	const activate = `UPDATE api_keys SET status = 'active', digest = 'd1', minted_by_token = $1, `
+	if _, err := pr.pool.Exec(ctx, `UPDATE identity.token SET scopes = array_append(scopes, 'identity:keys') WHERE id = $1::uuid`, token); err != nil {
+		t.Fatal(err)
+	}
+	for name, set := range map[string]string{
+		"a wider audience":        `audience = 'http://localhost https://other.example'`,
+		"a scope the token lacks": `scopes = 'notes:read notes:purge'`,
+		"identity:keys":           `scopes = 'notes:read identity:keys'`,
+	} {
+		if _, err := pr.pool.Exec(ctx, activate+set+` WHERE id = $2`, token, key); err == nil || !strings.Contains(err.Error(), "no longer valid") {
+			t.Errorf("the activate with %s: %v, want the trigger's refusal", name, err)
+		}
+	}
+	if n := pr.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+key+`' AND status = 'pending' AND digest IS NULL`); n != 1 {
+		t.Error("a refused activate changed the key")
+	}
+	if _, err := pr.pool.Exec(ctx, activate+`name = name WHERE id = $2`, token, key); err != nil {
+		t.Errorf("the control: the activate within the token: %v", err)
+	}
+}
+
+// A key made by a person ends active and its value is in that one answer when the table lets them activate it, and pending, with no value, when
+// it does not; the kind of the key is the body's (agent or service) and the actor is the person's whatever the body says.
+func TestAPersonsKeyEndsActiveAndShownOnceOrStaysPendingByTheTable(t *testing.T) {
+	t.Parallel()
+	r := pendingRig(t)
+	annID, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	for _, kind := range []string{"agent", "service"} {
+		out := r.mint(t, acc, keyBody(kind), 201)
+		if _, shown := out["digest"]; shown || out["status"] != "pending" || out["kind"] != kind || out["actor"] != annID {
+			t.Errorf("a %s key the table does not let the person activate: %v", kind, out)
+		}
+	}
+	setTable(t, r.srv.URL, "api_key", rowsTable("", ownKeyReads, ownKeyWrites, personMints, personActivates, moduleEndsKeys))
+	for _, kind := range []string{"agent", "service"} {
+		out := r.mint(t, acc, keyBody(kind), 201)
+		key := s(out, "key")
+		if !strings.HasPrefix(key, "z0k_") || out["status"] != "active" || out["kind"] != kind || out["actor"] != annID || s(out, "prefix") != key[:10] {
+			t.Errorf("a %s key the table lets the person activate: %v", kind, out)
+		}
+		_, got, _ := r.do(t, "GET", "/api_keys/"+s(out, "id"), acc, "")
+		if _, shown := got["digest"]; shown || strings.Contains(toJSON(got), key) {
+			t.Errorf("a read of the key shows it again: %v", got)
+		}
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE status = 'active' AND digest ~ '^[0-9a-f]{64}$'`); n != 2 {
+		t.Errorf("%d active keys with a digest, want 2", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE status = 'pending' AND digest IS NULL`); n != 2 {
+		t.Errorf("%d pending keys with no digest, want 2", n)
+	}
+}
+
+// Only a login's own request makes or activates a key: a z0.Do of any handler (the module's own, for a person or for no one, or another module's)
+// is refused, though the rows (here: every action allowed) let it: for a person it is the Hook's 403 (z0.ErrForbidden), for a handler with no
+// caller core's own refusal of a key with no one to show it to; nothing is stored. The same body by the person over HTTP is made.
+func TestAModuleDoMakesNoKey(t *testing.T) {
+	t.Parallel()
+	other, option := z0.WithPlugin(z0.Plugin{Name: "other", Handler: z0.Handler{Name: "other"}})
+	r := newAppRig(t, nil, nil, append(mintSeed("", ""), option))
+	annID, tk := r.user(t, "ann@example.com")
+	body := map[string]any{"name": "k", "kind": "agent", "scopes": "notes:read", "audience": resource}
+	ctx := r.app.Context(context.Background())
+	person := z0.Principal{Actor: annID, Kind: z0.KindPerson}
+	for name, c := range map[string]struct {
+		as        z0.Authority
+		forbidden bool // the Hook's refusal; a handler with no caller is stopped before it, by core: a key is shown to a signed-in caller only
+	}{
+		"the module's handler":        {z0.AsHandler(r.m.Self()), false},
+		"the module for the person":   {z0.AsHandlerFor(r.m.Self(), person), true},
+		"another module's handler":    {z0.AsHandler(other), false},
+		"another module for a person": {z0.AsHandlerFor(other, person), true},
+	} {
+		err := z0.Do(ctx, c.as, func(tx z0.Tx) error { _, e := tx.Create("api_key", body); return e })
+		if err == nil || c.forbidden && !errors.Is(err, z0.ErrForbidden) {
+			t.Errorf("%s made a key: %v (want a refusal, z0.ErrForbidden %v)", name, err, c.forbidden)
+		}
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 0 {
+		t.Fatalf("%d keys made by a Do", n)
+	}
+	r.mint(t, s(tk, "access_token"), keyBody("agent", "notes:read"), 201)
+}
+
+// identity:keys is in no scope list: not in the scope a login answers or its token row holds, not in the document of the API, and a login's
+// answer names the scopes of the keys by core's own names.
+func TestTheScopeIdentityKeysIsInNoList(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	_, tk := r.user(t, "ann@example.com")
+	if sc := s(tk, "scope"); strings.Contains(sc, "identity:keys") {
+		t.Errorf("the scope of a login: %q", sc)
+	}
+	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE 'identity:keys' = ANY (scopes)`); n != 0 {
+		t.Errorf("%d tokens hold identity:keys", n)
+	}
+	c, doc, _ := r.do(t, "GET", "/openapi.json", s(tk, "access_token"), "")
+	if raw := toJSON(doc); c != 200 || strings.Contains(raw, "identity:keys") || !strings.Contains(raw, "api_keys:create") {
+		t.Errorf("the OpenAPI document: %d, holds identity:keys %v, holds api_keys:create %v", c, strings.Contains(raw, "identity:keys"), strings.Contains(raw, "api_keys:create"))
+	}
+}
