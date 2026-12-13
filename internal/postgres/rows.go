@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -241,6 +242,65 @@ func (tx *pgTx) Erase(resource, id string) error {
 		return stillNamed(err)
 	}
 	if !gone {
+		return model.ErrNotFound
+	}
+	return nil
+}
+
+// EraseSet deletes the rows of every id of every resource of set in one statement: WITH d0 AS (DELETE FROM t0 ...), ... SELECT the counts. NO
+// ACTION foreign keys are checked at the end of the statement, so a set closed under its edges, a cycle across two tables included, goes
+// whole, and 23503 means a record outside it still names a member (model.ErrStillNamed). Each table's AFTER DELETE triggers run inside it.
+// Law: Reference.erase_set_of_one
+func (tx *pgTx) EraseSet(set map[string][]string) error {
+	if !tx.write {
+		return model.ErrReadOnly
+	}
+	var ctes, counts []string
+	var args []any
+	want := 0
+	for i, resource := range slices.Sorted(maps.Keys(set)) {
+		t, err := tx.s.table(resource)
+		if err != nil {
+			return err
+		}
+		marks := make([]string, 0, len(set[resource]))
+		for _, id := range set[resource] {
+			u, ok := model.UUIDBytes(id)
+			if !ok {
+				return model.ErrNotFound
+			}
+			args = append(args, u)
+			marks = append(marks, fmt.Sprintf("$%d", len(args)))
+		}
+		if len(marks) == 0 {
+			continue
+		}
+		want += len(marks)
+		ctes = append(ctes, fmt.Sprintf(`d%d AS (DELETE FROM %s WHERE "id" IN (%s) RETURNING 1)`, i, t.name, strings.Join(marks, ", ")))
+		counts = append(counts, fmt.Sprintf("(SELECT count(*) FROM d%d)", i))
+	}
+	if want == 0 {
+		return nil
+	}
+	if err := tooMany(args); err != nil {
+		return err
+	}
+	rows, err := tx.writer().Query(tx.ctx, "WITH "+strings.Join(ctes, ", ")+" SELECT "+strings.Join(counts, " + "), args...)
+	if err != nil {
+		return stillNamed(err)
+	}
+	defer rows.Close()
+	var got int64
+	if rows.Next() {
+		if err := rows.Scan(&got); err != nil {
+			return err
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return stillNamed(err)
+	}
+	if got != int64(want) {
 		return model.ErrNotFound
 	}
 	return nil

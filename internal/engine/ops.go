@@ -522,13 +522,8 @@ func OpErase(ctx context.Context, tx model.Tx, r model.Resource, id string, by m
 		if err := checkNotInUse(tx, r, id); err != nil {
 			return nil, false, err
 		}
-		// Law: Files.erase_releases
-		for _, f := range r.FileFields() {
-			if file, _ := old[f.Name].(string); file != "" {
-				if err := tx.ReleaseFile(file, r.Name, id, f.Name, by.At); err != nil {
-					return nil, false, err
-				}
-			}
+		if err := releaseFiles(tx, r, id, old, by); err != nil {
+			return nil, false, err
 		}
 		tx.Announce(r.Name, id, model.OpErase, "", nil) // the audit trigger scrubs the trail of the record on this DELETE (Audit.erase_scrubs)
 		if err := tx.Erase(r.Name, id); err != nil {
@@ -539,6 +534,19 @@ func OpErase(ctx context.Context, tx model.Tx, r model.Resource, id string, by m
 		}
 		return model.Record{"id": id}, true, nil
 	})
+}
+
+// releaseFiles lets go of every File field of the record id of r that an erase removes: the sweep may then delete the bytes.
+// Law: Files.erase_releases
+func releaseFiles(tx model.Tx, r model.Resource, id string, old model.Record, by model.Stamp) error {
+	for _, f := range r.FileFields() {
+		if file, _ := old[f.Name].(string); file != "" {
+			if err := tx.ReleaseFile(file, r.Name, id, f.Name, by.At); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // MergePatch applies the JSON Merge Patch of RFC 7396 to target and returns the

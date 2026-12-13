@@ -26,16 +26,48 @@ import (
 //
 // The function pins its search_path to pg_catalog, the schema the migration runs in (the one that holds audits) and pg_temp last, so a
 // temporary table of a session named audits cannot take the trail of its writes. The DO block reads that schema when the function is made.
+//
+// A DELETE is an erase (Core's erase, or a raw DELETE): in its own transaction, in this order, the function (a) masks the input of the
+// approval_requests and flow_runs rows that name the record (its resource and id, or its id anywhere in the input) to the names of its members,
+// (b) masks to names the changes of every row of the record (its resource AND id), (c) masks the input key of the rows of the trail of each
+// approval_request of (a), and (d) writes one row, op erase, with no changes: who and when are kept, no value is. The rows of the other
+// records are left as they are. A reused id restarts at version 1, so the rows of a record from its last erase row on are its incarnation's.
 // Law: Audit.audit_row_of_commit
+// Law: Audit.erase_scrubs
 const function = `DO $z0$ BEGIN EXECUTE format($f$CREATE OR REPLACE FUNCTION z0_audit() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, %I, pg_temp AS $$
 DECLARE
   w jsonb := NULLIF(current_setting('z0.write', true), '')::jsonb;
-  o jsonb := CASE WHEN TG_OP = 'UPDATE' THEN to_jsonb(OLD) END;
-  n jsonb := to_jsonb(NEW);
-  known boolean := w IS NOT NULL AND w->>'resource' = TG_ARGV[0] AND w->>'id' = NEW.id::text;
-  op text; ch jsonb; stamped timestamptz; ou timestamptz := (o->>'updated_at')::timestamptz;
+  o jsonb := CASE WHEN TG_OP <> 'INSERT' THEN to_jsonb(OLD) END;
+  n jsonb := CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) END;
+  known boolean := n IS NOT NULL AND w IS NOT NULL AND w->>'resource' = TG_ARGV[0] AND w->>'id' = n->>'id';
+  op text; ch jsonb; stamped timestamptz; ou timestamptz := (o->>'updated_at')::timestamptz; rid text; ids text[];
 BEGIN
-  stamped := CASE WHEN known THEN GREATEST(NEW.updated_at, (n->>'deleted_at')::timestamptz)
+  IF TG_OP = 'DELETE' THEN
+    rid := o->>'id';
+    IF to_regclass('approval_requests') IS NOT NULL THEN
+      WITH hit AS (UPDATE approval_requests SET input = CASE WHEN jsonb_typeof(input) = 'object'
+          THEN (SELECT COALESCE(jsonb_object_agg(k, '{"changed":true}'::jsonb), '{}') FROM jsonb_object_keys(input) k) ELSE '{}'::jsonb END
+        WHERE input IS NOT NULL AND ((resource = TG_ARGV[0] AND record_id = rid) OR strpos(input::text, '"' || rid || '"') > 0) RETURNING id)
+      SELECT COALESCE(array_agg(id::text), '{}') INTO ids FROM hit;
+    END IF;
+    IF to_regclass('flow_runs') IS NOT NULL THEN
+      UPDATE flow_runs SET input = CASE WHEN jsonb_typeof(input) = 'object'
+          THEN (SELECT COALESCE(jsonb_object_agg(k, '{"changed":true}'::jsonb), '{}') FROM jsonb_object_keys(input) k) ELSE '{}'::jsonb END
+        WHERE input IS NOT NULL AND (record_id = rid OR strpos(input::text, '"' || rid || '"') > 0);
+    END IF;
+    UPDATE audits SET changes = CASE WHEN jsonb_typeof(changes) = 'object'
+        THEN (SELECT COALESCE(jsonb_object_agg(k, '{"changed":true}'::jsonb), '{}') FROM jsonb_object_keys(changes) k) ELSE '{}'::jsonb END
+      WHERE resource = TG_ARGV[0] AND record_id = rid;
+    IF cardinality(ids) > 0 THEN
+      UPDATE audits SET changes = changes || '{"input":{"changed":true}}'::jsonb WHERE resource = 'approval_request' AND record_id = ANY(ids) AND changes ? 'input';
+    END IF;
+    INSERT INTO audits (id, version, created_at, updated_at, created_by, created_kind, created_via, resource, record_id, record_version, op, action, handler, request_id, changes)
+    VALUES (gen_random_uuid(), 1, now(), now(), NULLIF(current_setting('z0.actor', true), ''),
+      NULLIF(current_setting('z0.kind', true), ''), NULLIF(current_setting('z0.via', true), ''), TG_ARGV[0], rid, (o->>'version')::bigint + 1, 'erase',
+      NULL, NULLIF(current_setting('z0.handler', true), ''), NULLIF(current_setting('z0.request_id', true), ''), '{}');
+    RETURN NULL;
+  END IF;
+  stamped := CASE WHEN known THEN GREATEST((n->>'updated_at')::timestamptz, (n->>'deleted_at')::timestamptz)
     WHEN ou IS NULL THEN now()
     ELSE GREATEST(now(), LEAST(ou, now() + interval '1 second') + interval '1 microsecond') END;
   op := CASE WHEN known THEN w->>'op' WHEN TG_OP = 'INSERT' THEN 'create'
@@ -50,7 +82,7 @@ BEGIN
   IF NOT known AND op = 'update' AND ch = '{}' AND o->>'version' = n->>'version' THEN RETURN NULL; END IF;
   INSERT INTO audits (id, version, created_at, updated_at, created_by, created_kind, created_via, resource, record_id, record_version, op, action, handler, request_id, changes)
   VALUES (gen_random_uuid(), 1, stamped, stamped, NULLIF(current_setting('z0.actor', true), ''),
-    NULLIF(current_setting('z0.kind', true), ''), NULLIF(current_setting('z0.via', true), ''), TG_ARGV[0], NEW.id::text, (n->>'version')::bigint, op,
+    NULLIF(current_setting('z0.kind', true), ''), NULLIF(current_setting('z0.via', true), ''), TG_ARGV[0], n->>'id', (n->>'version')::bigint, op,
     CASE WHEN known THEN NULLIF(w->>'action', '') END, NULLIF(current_setting('z0.handler', true), ''),
     NULLIF(current_setting('z0.request_id', true), ''), ch);
   RETURN NULL;
@@ -63,7 +95,7 @@ $f$, current_schema()); END $z0$;
 var coreAudited = []string{"decision", "flow"}
 
 // SQL is the migration file of the trail: the function, and for each stored resource of rs, and for core's decision and flow, the trigger
-// that calls it after every insert and update. It skips a resource that has no table, the resource audit and the names in off. The statements
+// that calls it after every insert, update and delete. It skips a resource that has no table, the resource audit and the names in off. The statements
 // are idempotent: run it again, after a resource is added, as a new migration file. The user fields come from the schema (a field of the
 // table z0 keeps itself is none of them), so a column a trigger of yours adds is not in the trail.
 func SQL(rs []z0.Interface, off ...string) (string, error) {
@@ -87,7 +119,7 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 		}
 		j, _ := json.Marshal(user) // a map of strings to booleans always marshals
 		table := strings.ReplaceAll(strings.TrimPrefix(ops[i].Path, "/"), "-", "_")
-		fmt.Fprintf(&b, "\nCREATE OR REPLACE TRIGGER %q AFTER INSERT OR UPDATE ON %q FOR EACH ROW EXECUTE FUNCTION z0_audit('%s', '%s');\n",
+		fmt.Fprintf(&b, "\nCREATE OR REPLACE TRIGGER %q AFTER INSERT OR UPDATE OR DELETE ON %q FOR EACH ROW EXECUTE FUNCTION z0_audit('%s', '%s');\n",
 			table+"_audit", table, name, strings.ReplaceAll(string(j), "'", "''"))
 	}
 	for _, s := range rs {

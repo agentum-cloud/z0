@@ -83,7 +83,10 @@ func (Setting) Hook() z0.Hook {
 		}
 		switch {
 		case req.Op == z0.OpDelete: // a reset; a stale override of a key this release no longer declares may be deleted too
-			return nil
+			if !known {
+				return nil
+			}
+			return z0.CheckSetting(ctx, key, nil) // a reset is held to the rules between settings (retention windows) alone
 		case req.Op == z0.OpRestore: // an override comes back: held to the bounds of this release
 			if str(rec, "status") != "active" {
 				return nil

@@ -153,6 +153,10 @@ type Tx interface {
 	// Erase deletes the row of the record id for good (DELETE, with the announcement of the transaction's next write). It returns
 	// ErrNotFound when there is no such record and ErrStillNamed when another record still names it.
 	Erase(resource, id string) error
+	// EraseSet deletes the rows of a closed set of records, ids by resource, in ONE statement over every table (a data-modifying CTE): the
+	// foreign keys are checked at its end, so members may name each other, a cycle across two tables included (two separate deletes would fail
+	// on the first). It returns ErrNotFound when a member is not there and ErrStillNamed when a record outside the set still names one.
+	EraseSet(set map[string][]string) error
 	// InsertIfAbsent inserts rec, or finds the live record that holds the unique key, in one statement: stored is the record that is
 	// there, made says it is rec's.
 	InsertIfAbsent(resource string, rec Record, key UniqueIndex) (stored Record, made bool, err error)

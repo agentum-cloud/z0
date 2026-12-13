@@ -309,6 +309,8 @@ func newConfig(opts []Option) config {
 	c.flow = &flowEngine{}                                         // the driver of the runs is a handler of the app, the last one
 	_, register := registerHandler(c.flow.handler(), true)
 	register(&c)
+	_, retain := registerHandler(Handler{Name: retentionHandler}, true) // the pass of retention.go: an authority only, no outbox
+	retain(&c)
 	return c
 }
 

@@ -87,6 +87,23 @@ var flowEachMax = &Setting[int]{
 	Doc: "The most records an each step of a flow runs over. A list with more records makes the run an incident (each_too_many) and no item runs; the ceiling of the setting is 10000.",
 }
 
+// eraseAfter and keepFor are the two settings of retention (docs/audit.md, docs/schema.md "Erase"). Each is read only as <key>@<resource>, a stored
+// resource of the app; the bare key is refused (CheckSetting), so no fallback names a resource that has no row. 0 is never, and the default:
+// a record is kept for ever until its owner says otherwise. The pass z0_retention (retention.go) reads them.
+//
+// eraseAfter@r: a deleted record of r is erased once deleted_at is past the window (and past the outbox floor, retention.go). Along an edge the
+// windows are monotone, a referrer's no longer than its target's (retentionRule).
+var eraseAfter = &Setting[time.Duration]{
+	Key: "z0.data.erase_after", Default: 0, Min: 0, Max: 36500 * 24 * time.Hour, Live: true,
+	Doc: "How long a deleted record is kept before it is erased for good; read as z0.data.erase_after@<resource>. 0 keeps it for ever. A record that names another has a window no longer than the one it names.",
+}
+
+// keepFor@r: a live record of r is deleted (soft) once created_at is past the window; refused while any edge names r.
+var keepFor = &Setting[time.Duration]{
+	Key: "z0.data.keep_for", Default: 0, Min: 0, Max: 36500 * 24 * time.Hour, Live: true,
+	Doc: "How long a record is kept before it is deleted; read as z0.data.keep_for@<resource>, a resource no other resource names. 0 keeps it for ever.",
+}
+
 // withPathDepth is rs with K of the setting asked by every resource, for the check of a write that sets a self edge.
 func withPathDepth(rs []model.Resource) []model.Resource {
 	out := slices.Clone(rs)
@@ -97,7 +114,7 @@ func withPathDepth(rs []model.Resource) []model.Resource {
 }
 
 // coreSettings are the settings of core itself, which an app that registers any has listed and settable with its own.
-var coreSettings = []AnySetting{listTimeout, pathDepth, flowWaitTimeout, flowWaitPoll, flowEachMax}
+var coreSettings = []AnySetting{listTimeout, pathDepth, flowWaitTimeout, flowWaitPoll, flowEachMax, eraseAfter, keepFor}
 
 // AnySetting is a [Setting] of any type; only *Setting[T] implements it. [WithPlugin] takes it.
 type AnySetting interface{ decl() settingDecl }
@@ -336,7 +353,11 @@ func (s *Setting[T]) Get(ctx context.Context) T {
 // reads what this write writes. Elsewhere it reads the one row of the key in a read-only transaction of its own (REPEATABLE READ):
 // the value committed at that instant, which another transaction may change right after. A source that is not the settings resource is
 // read whole, once.
-func (s *Setting[T]) Committed(ctx context.Context) (T, error) {
+func (s *Setting[T]) Committed(ctx context.Context) (T, error) { return s.committedAt(ctx, s.Key) }
+
+// committedAt is Committed for the row of key, which is s.Key or s.Key with a qualifier ("module.area.name@q"): core reads the retention
+// windows of a resource through it. The rest is Committed's, in the transaction it names.
+func (s *Setting[T]) committedAt(ctx context.Context, key string) (T, error) {
 	snap := settingsFrom(ctx)
 	if snap == nil || snap.src == nil {
 		return s.Get(ctx), nil
@@ -346,7 +367,7 @@ func (s *Setting[T]) Committed(ctx context.Context) (T, error) {
 		return s.Get(ctx), nil
 	}
 	var raw json.RawMessage
-	rows, err := ReaderFrom(ctx).List(snap.res, 1, Eq("key", s.Key), Eq("status", "active"))
+	rows, err := ReaderFrom(ctx).List(snap.res, 1, Eq("key", key), Eq("status", "active"))
 	switch {
 	case snap.res != "" && err == nil:
 		if len(rows) == 1 {
@@ -354,7 +375,7 @@ func (s *Setting[T]) Committed(ctx context.Context) (T, error) {
 		}
 	case snap.res != "" && errors.Is(err, model.ErrNoReader):
 		if r, ok := snap.src.(resSource); ok {
-			if raw, err = r.one(ctx, s.Key); err != nil {
+			if raw, err = r.one(ctx, key); err != nil {
 				return s.Default, err
 			}
 		}
@@ -363,7 +384,7 @@ func (s *Setting[T]) Committed(ctx context.Context) (T, error) {
 		if err != nil {
 			return s.Default, err
 		}
-		raw = m[s.Key]
+		raw = m[key]
 	default:
 		return s.Default, err
 	}
@@ -400,8 +421,71 @@ func CheckSetting(ctx context.Context, key string, raw json.RawMessage) error {
 	if _, pinned := snap.pin[base]; pinned {
 		return &settingFault{"/value", fmt.Sprintf("%q is pinned by the deploy (Z0_SETTINGS) and cannot be changed", key)}
 	}
-	if err := d.check(raw); err != nil {
-		return &settingFault{"/value", err.Error()}
+	if raw != nil { // nil is a reset: the value goes, so only the rules between settings apply
+		if err := d.check(raw); err != nil {
+			return &settingFault{"/value", err.Error()}
+		}
+	}
+	return retentionRule(ctx, snap, base, q, qualified, raw)
+}
+
+// retentionRule is the rules of the two retention settings (eraseAfter, keepFor) for a write of base@q whose value is raw (nil: the reset), inside
+// the Hook's transaction: each key names a stored resource of the app, and 0 counts as never. A record is erased only when no stored record names
+// it, so the windows are monotone along an edge: erase_after@r is no longer than the window of each resource r names, and no shorter than the
+// window of each resource that names r (a self edge goes with its row). keep_for@r is refused while an edge names r, since a deleted record that
+// is named could not be deleted. The windows are read where the write sees them, so two writes that cross abort one (40001) and the retry sees
+// the other.
+// Law: Reference.due_referrers_due
+func retentionRule(ctx context.Context, snap *settingSnap, base, q string, qualified bool, raw json.RawMessage) error {
+	if base != eraseAfter.Key && base != keepFor.Key {
+		return nil
+	}
+	fault := func(format string, a ...any) error { return &settingFault{"/key", fmt.Sprintf(format, a...)} }
+	r, ok := snap.peers[q]
+	if raw == nil && (!qualified || !ok || r.Unstored) { // a stale row of a resource this release no longer has may be reset
+		return nil
+	}
+	switch {
+	case !qualified:
+		return fault("%q is read only as %s@<resource>: the bare key is refused", base, base)
+	case !ok || r.Unstored:
+		return fault("%q is no stored resource of the app", q)
+	}
+	var w time.Duration
+	if raw != nil {
+		w, _ = eraseAfter.parse(raw) // d.check has held it to the bounds: both settings are a Duration of the same bounds
+	}
+	if base == keepFor.Key {
+		if w > 0 && len(r.Inbound) > 0 {
+			return fault("keep_for@%s is refused: another record names %s (%s), so a deleted one could stay named for ever; use erase_after", q, q, r.Inbound[0].From)
+		}
+		return nil
+	}
+	le := func(a, b time.Duration) bool { return b == 0 || a != 0 && a <= b } // a <= b, 0 read as never
+	window := func(res string) (time.Duration, error) { return eraseAfter.committedAt(ctx, eraseAfter.Key+"@"+res) }
+	for _, f := range r.Fields {
+		if t := snap.peers[f.Target]; f.Type != model.Ref || f.Target == q || t.Unstored {
+			continue
+		}
+		wt, err := window(f.Target)
+		if err != nil {
+			return err
+		}
+		if !le(w, wt) {
+			return fault("erase_after@%s is longer than the window of %s, which %s names in %s: a record is erased before the ones that name it", q, f.Target, q, f.Name)
+		}
+	}
+	for _, in := range r.Inbound {
+		if in.From == q || snap.peers[in.From].Unstored {
+			continue
+		}
+		ws, err := window(in.From)
+		if err != nil {
+			return err
+		}
+		if !le(ws, w) {
+			return fault("erase_after@%s is shorter than the window of %s, which names %s in %s: %s would be erased while it is still named", q, in.From, q, in.Field, q)
+		}
 	}
 	return nil
 }
@@ -447,7 +531,7 @@ func settingsOf(ctx context.Context, c config, st model.Store, rs []model.Resour
 	}
 	snap, err := pinnedSettingSnap(ctx, decls, src, c.pins)
 	if snap != nil {
-		snap.res = res
+		snap.res, snap.peers = res, peersOf(rs)
 	}
 	return snap, src, err
 }
@@ -497,6 +581,7 @@ type settingSnap struct {
 	vals  atomic.Pointer[map[string]any]
 	src   settingSource // where the values are read from (nil: none); [Setting.Committed] reads it
 	res   string        // the resource of the overrides, "" when src is another source
+	peers map[string]model.Resource // the resources of the app by name: the rules of the retention settings read their edges
 	pin   pinSet        // Z0_SETTINGS: laid over the stored values at every swap, never stored; nil when none
 
 	mu     sync.Mutex        // guards the two sets below: one entry per key at most, so they do not grow with the values stored
