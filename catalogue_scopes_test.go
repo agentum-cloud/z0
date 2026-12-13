@@ -77,8 +77,8 @@ var rowBodies = map[string][3]string{
 }
 
 // rowRequest makes the record the operation o needs, as ann with no token to check, and answers the request that is o on it: a valid one in the
-// state it needs, so that nothing but the scope of the token can refuse it. A restore's record is deleted, and its If-Match is the stale one of
-// the live record (the version is tested after the scope).
+// state it needs, so that nothing but the scope of the token can refuse it. A restore's and an erase's record is deleted, and its If-Match is the
+// stale one of the live record (the version is tested after the scope).
 func (w *flowWorld) rowRequest(o Operation) (method, path, body string, h []string) {
 	const png = "\x89PNG\r\n\x1a\n"
 	plural := strings.Split(o.Path, "/")[1]
@@ -115,7 +115,7 @@ func (w *flowWorld) rowRequest(o Operation) (method, path, body string, h []stri
 	if o.IfMatch {
 		h = []string{"If-Match", w.etag(rec)}
 	}
-	if o.Name == "restore" {
+	if o.Name == "restore" || o.Name == "erase" { // both act on a deleted record
 		step("DELETE", rec, "the delete")
 	}
 	switch o.Name {
@@ -169,7 +169,7 @@ func TestEveryRowIsCheckedThroughItsRoute(t *testing.T) {
 			}
 			method, path, body, h := w.rowRequest(o)
 			code, b := w.scoped(o.Scope, method, path, body, h...)
-			if got, _ := problemOf(b); got == "insufficient_scope" || code >= 300 && o.Name != "restore" {
+			if got, _ := problemOf(b); got == "insufficient_scope" || code >= 300 && o.Name != "restore" && o.Name != "erase" {
 				t.Errorf("%s: a token that holds only %q: %d %s", o.ID, o.Scope, code, b)
 			}
 			method, path, body, h = w.rowRequest(o)

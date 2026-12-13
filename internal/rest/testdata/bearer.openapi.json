@@ -405,6 +405,7 @@
               "precondition_failed",
               "precondition_required",
               "unique_conflict",
+              "in_use",
               "approval_refused",
               "contention",
               "outcome_unknown",
@@ -468,6 +469,7 @@
                     "precondition_failed",
                     "precondition_required",
                     "unique_conflict",
+                    "in_use",
                     "approval_refused",
                     "contention",
                     "outcome_unknown",
@@ -576,7 +578,7 @@
     },
     "securitySchemes": {
       "bearer": {
-        "description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. The scope names the schema derives, which the service checks for a token that asks for it (one scope for each operation, none implies another): orders:list orders:create orders:read orders:update orders:patch orders:delete orders:restore",
+        "description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. The scope names the schema derives, which the service checks for a token that asks for it (one scope for each operation, none implies another): orders:list orders:create orders:read orders:update orders:patch orders:delete orders:restore orders:erase",
         "scheme": "bearer",
         "type": "http"
       }
@@ -819,6 +821,38 @@
                             "if_match"
                           ],
                           "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "erase"
+                            },
+                            "resource": {
+                              "const": "orders"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match"
+                          ],
+                          "type": "object"
                         }
                       ]
                     },
@@ -853,6 +887,7 @@
                             "enum": [
                               "create",
                               "delete",
+                              "erase",
                               "patch",
                               "restore",
                               "update"
@@ -2054,6 +2089,142 @@
           }
         },
         "summary": "Update order"
+      }
+    },
+    "/orders/{id}/erase": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "erase_order",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "erased"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the If-Match header cannot be used"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a flow run that is still going works on it"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "remove a deleted record for good; its files are released and its history keeps the field names, who and when"
       }
     },
     "/orders/{id}/restore": {

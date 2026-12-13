@@ -15,7 +15,7 @@ import (
 )
 
 // fullScopes is the suffix of a token that holds every scope of the settings resource.
-const fullScopes = ".read.create.update.delete.restore"
+const fullScopes = ".read.list.create.update.patch.delete.restore"
 
 // verifyScopes: a token is "actor.read.update": the actor and exactly the scopes it names, each as the word after "settings:".
 func verifyScopes(_ context.Context, tok string) (z0.Principal, error) {
@@ -46,14 +46,14 @@ func table(rows ...string) []z0.Option {
 		`"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}]`))}
 }
 
-// Each write of the settings resource needs the one scope the Catalogue names for its operation (a patch is an update), and nothing else:
-// with that scope alone it passes, without it the answer is the 403 that names it. The Hook asks no other scope of its own.
+// Each write of the settings resource needs the one scope the Catalogue names for its operation (a patch is a patch, not an update), and
+// nothing else: with that scope alone it passes, without it the answer is the 403 that names it. The Hook asks no other scope of its own.
 func TestEachSettingsWriteNeedsItsOneScope(t *testing.T) {
 	h := scoped(t, ungovernedOptions(), rate)
-	tok := func(sc string) string { return "ann.read." + sc }
-	all := []string{"create", "update", "delete", "restore"}
-	without := func(scope string) string { // read and every write scope but one
-		return "ann.read." + strings.Join(slices.DeleteFunc(slices.Clone(all), func(s string) bool { return s == scope }), ".")
+	tok := func(sc string) string { return "ann.read.list." + sc }
+	all := []string{"create", "update", "patch", "delete", "restore"}
+	without := func(scope string) string { // read, list and every write scope but one
+		return "ann.read.list." + strings.Join(slices.DeleteFunc(slices.Clone(all), func(s string) bool { return s == scope }), ".")
 	}
 	refused := func(scope, method, path, body string, match ...string) {
 		t.Helper()
@@ -66,9 +66,9 @@ func TestEachSettingsWriteNeedsItsOneScope(t *testing.T) {
 	id := str(h.must(201, tok("create"), "POST", "/settings", `{"key":"shop.api.rate","value":"5"}`), "id")
 	path := "/settings/" + id
 	refused("update", "PUT", path, `{"key":"shop.api.rate","value":"6"}`)
-	refused("update", "PATCH", path, `{"value":"6"}`)
+	refused("patch", "PATCH", path, `{"value":"6"}`)
 	h.must(200, tok("update"), "PUT", path, `{"key":"shop.api.rate","value":"6"}`)
-	h.must(200, tok("update"), "PATCH", path, `{"value":"7"}`)
+	h.must(200, tok("patch"), "PATCH", path, `{"value":"7"}`)
 	refused("delete", "DELETE", path, ``)
 	h.must(204, tok("delete"), "DELETE", path, ``)
 	refused("restore", "POST", path+"/restore", ``, `"4.z0"`) // created at 1, put 2, patched 3, deleted 4
