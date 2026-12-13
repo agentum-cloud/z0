@@ -97,7 +97,7 @@ func TestEnrolChallengeOpensOnlyEnrol(t *testing.T) {
 	r.setSession(t, needsMFARow, issueRow)
 	ch := r.forced(t, enrolPW)
 
-	for _, path := range []string{"/auth/mfa/totp", "/auth/mfa/totp/confirm", "/auth/mfa", "/auth/sessions", "/auth/keys"} {
+	for _, path := range []string{"/auth/mfa/totp", "/auth/mfa/totp/confirm", "/auth/mfa", "/auth/sessions", "/sessions", "/auth/keys"} {
 		if c, out, _ := r.do(t, "POST", path, ch, `{}`); c != 401 && c != 404 && c != 405 {
 			t.Errorf("the challenge as a Bearer at %s: %d %v", path, c, out)
 		}
@@ -296,7 +296,7 @@ func TestEnrolConfirmRowReadsFactorJustWritten(t *testing.T) {
 	secret := r.secretOf(t, ch)
 	input := `{"name":"factor","value":{"count":{"resource":"user","where":{"all":[{"field":"id","eq":{"ref":"$actor.id"}},{"field":"mfa_confirmed_at","ne":null}]}}}}`
 	needs := `{"key":"needs-factor","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.factor","eq":0}]},"then":{"effect":"deny"}}`
-	setTable(t, r.srv.URL, "session", rowsTable(input, needsMFARow, needs, issueRow))
+	setTable(t, r.srv.URL, "session", rowsTable(input, moduleWritesSession, needsMFARow, needs, issueRow))
 	out := r.confirmWith(t, ch, r.code(t, secret, 0), 200, "")
 	if s(out, "access_token") == "" {
 		t.Errorf("the confirm: %v", out)

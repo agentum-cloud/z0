@@ -29,7 +29,7 @@ func (r *regRig) machine(t *testing.T) url.Values {
 
 func (r *regRig) setSession(t *testing.T, rows ...string) {
 	t.Helper()
-	setTable(t, r.srv.URL, "session", rowsTable("", rows...))
+	setTable(t, r.srv.URL, "session", rowsTable("", append([]string{moduleWritesSession}, rows...)...))
 }
 
 func (r *regRig) token(t *testing.T, form url.Values) (int, map[string]any) {

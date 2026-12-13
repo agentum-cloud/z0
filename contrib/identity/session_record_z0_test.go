@@ -79,7 +79,7 @@ func TestEachIssueMakesOneSessionRecord(t *testing.T) {
 		t.Errorf("bob sees %v", got)
 	}
 	// a refusing row makes no record and no token
-	setTable(t, r.srv.URL, "session", rowsTable("", `{"key":"no-person","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"deny"}}`, seedIssue))
+	setTable(t, r.srv.URL, "session", rowsTable("", moduleWritesSession, `{"key":"no-person","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"deny"}}`, seedIssue))
 	before := r.count(t, `SELECT count(*) FROM sessions`)
 	tokens := r.count(t, `SELECT count(*) FROM identity.token`)
 	if c, out, _ := r.do(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"correct horse battery"}`); c == 200 {

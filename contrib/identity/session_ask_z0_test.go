@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -30,15 +29,20 @@ func denyActorRow(id string) string {
 	return `{"key":"no-` + id + `","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
 }
 
-// setSession puts a new table of session in force through the API, as the owner of the tables does.
+// moduleWritesSession is the row the module's own record of a login needs (its Need): the create of the module as handler, before any deny row.
+// The question of an issue is another request (no handler), so a deny row still refuses a login before the record is written.
+const moduleWritesSession = `{"key":"identity-writes-session","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+
+// setSession puts a new table of session in force through the API, as the owner of the tables does: the module's row first, then rows.
 func (r *tokRig) setSession(t *testing.T, rows ...string) {
 	t.Helper()
-	setTable(t, r.srv.URL, "session", rowsTable("", rows...))
+	setTable(t, r.srv.URL, "session", rowsTable("", append([]string{moduleWritesSession}, rows...)...))
 }
 
 func (r *tokRig) tokens(t *testing.T) int { return r.count(t, `SELECT count(*) FROM identity.token`) }
 
-// With no table of session in force the resource is closed: nobody logs in, and nothing is written.
+// With no table of session in force the module's own record of a login has no row (its Need): the app refuses to start, naming the missing one,
+// so no login is ever asked of a closed resource and nothing is written.
 func TestSessionNoTableRefusesLogin(t *testing.T) {
 	t.Parallel()
 	pool := identity.NewDB(t, nil)
@@ -48,22 +52,12 @@ func TestSessionNoTableRefusesLogin(t *testing.T) {
 	}
 	t.Cleanup(m.Close)
 	app, err := z0.New(m.Resources(), append(m.OptionsWithoutSeed(), z0.WithPool(pool), z0.WithSeed([]byte(`[`+tableOf("api_key", "", moduleEndsKeys)+`,`+tableOf("user", "", moduleWritesUser)+`]`)), z0.WithAuth(resource, verify, "https://idp.example"))...)
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		app.Close()
+		t.Fatal("the app started with no row that lets the module make the record of a login")
 	}
-	t.Cleanup(app.Close)
-	srv := httptest.NewServer(app)
-	t.Cleanup(srv.Close)
-	r := &tokRig{pool: pool, m: m, srv: srv}
-	if c, b, _ := r.do(t, "POST", "/auth/signup", "", `{"email":"ann@example.com","password":"correct horse battery"}`); c != 202 {
-		t.Fatal(c, b)
-	}
-	r.sql(t, `UPDATE users SET email_verified_at = now()`)
-	if c, out := r.login(t, "ann@example.com", "correct horse battery"); c != 403 || s(out, "code") != "access_denied" || out["access_token"] != nil {
-		t.Errorf("a login with no table of session: %d %v", c, out)
-	}
-	if n := r.tokens(t); n != 0 {
-		t.Errorf("%d token rows after a refused login", n)
+	if !strings.Contains(err.Error(), "session") || !strings.Contains(err.Error(), "create") {
+		t.Errorf("the refusal does not name the missing row (session, create): %v", err)
 	}
 }
 
@@ -224,6 +218,9 @@ func TestSessionAskedInsideTheIssuingTx(t *testing.T) {
 	r.sql(t, `DELETE FROM identity.attempt`)
 	var once sync.Once
 	inside, hold := make(chan int), make(chan struct{})
+	var release sync.Once
+	free := func() { release.Do(func() { close(hold) }) }
+	t.Cleanup(free) // a failed step must not leave the login held: the server's Close would wait for it
 	r.m.Spy(func(q z0.Request, _ z0.Principal) {
 		if q.Resource != "session" {
 			return
@@ -247,7 +244,7 @@ func TestSessionAskedInsideTheIssuingTx(t *testing.T) {
 		t.Fatal("no question was put")
 	}
 	r.setSession(t, denyAllRow) // commits while the transaction of the login is open
-	close(hold)
+	free()
 	if c := <-done; c != 200 {
 		t.Errorf("a table activated while the login's transaction was open changed its answer: %d", c)
 	}
@@ -290,6 +287,9 @@ func TestSessionAskedAgainOnEachRetry(t *testing.T) {
 	var mu sync.Mutex
 	asks := 0
 	retry, hold := make(chan struct{}), make(chan struct{})
+	var release sync.Once
+	free := func() { release.Do(func() { close(hold) }) }
+	t.Cleanup(free) // a failed step must not leave the login held: the server's Close would wait for it
 	r.m.Spy(func(q z0.Request, _ z0.Principal) {
 		if q.Resource != "session" {
 			return
@@ -312,7 +312,7 @@ func TestSessionAskedAgainOnEachRetry(t *testing.T) {
 		t.Fatal("no first question")
 	}
 	r.setSession(t, denyAllRow)
-	close(hold)
+	free()
 	if c := <-done; c != 403 {
 		t.Errorf("the retry was answered %d, want 403: the question was not put again against the table now in force", c)
 	}

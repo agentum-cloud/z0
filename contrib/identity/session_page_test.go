@@ -13,6 +13,10 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
+// internalWritesSession is the first row of every table of session these tests put in force: the module's own record of a login (its Need), before
+// any deny row. The question of an issue has no handler, so the deny rows still refuse it.
+const internalWritesSession = `{"key":"identity-writes-session","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+
 // SET2 S03, the pages of the provider: a row of session that denies a person refuses the login page and the second-step page (a session
 // of the browser is the issue there), writes no browser session and leaves the pending row of the second step unspent.
 func TestSessionDenyRowRefusesThePage(t *testing.T) {
@@ -26,7 +30,7 @@ func TestSessionDenyRowRefusesThePage(t *testing.T) {
 	deny := func(id string) string {
 		return `{"key":"no-` + id + `","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
 	}
-	table := `[{"name":"session","resource":"session","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
+	table := `[{"name":"session","resource":"session","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + internalWritesSession + `,` +
 		deny(x) + `,` + deny(z) + `,{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]}}]`
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
 	app, err := z0.New(m.Resources(), append(m.optionsWithStart(), z0.WithSeed([]byte(table)), z0.WithSeed([]byte(grantSeed)), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)

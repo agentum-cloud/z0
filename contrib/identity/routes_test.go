@@ -22,16 +22,16 @@ func TestBearerRoutesMux(t *testing.T) {
 		header             [2]string // a response header and its value ("" when none to see)
 	}{
 		// the stdlib's redirect to the clean path: a 307 for every method (the toolchain's, not the 301 of older ones)
-		{"an unclean path to a route is redirected", "GET", "/auth//sessions", 307, [2]string{"Location", "/auth/sessions"}},
-		{"an unclean path to a delete keeps its method", "DELETE", "/auth//sessions/abc", 307, [2]string{"Location", "/auth/sessions/abc"}},
+		{"an unclean path to a route is redirected", "GET", "/auth//mfa", 307, [2]string{"Location", "/auth/mfa"}},
+		{"an unclean path to a delete keeps its method", "DELETE", "/auth//sessions", 307, [2]string{"Location", "/auth/sessions"}},
 		{"an unclean path to an activate is redirected too", "POST", "/api_keys//x/activate", 307, [2]string{"Location", "/api_keys/x/activate"}},
+		{"a session of an id is core's route, next's here", "DELETE", "/auth/sessions/abc", 299, [2]string{}},
 		{"an empty id passes to next", "DELETE", "/auth/sessions/", 299, [2]string{}},
 		{"an id with a slash passes to next", "DELETE", "/auth/sessions/a/b", 299, [2]string{}},
 		{"a path of no route passes to next, unclean or not", "GET", "/notes", 299, [2]string{}},
 		{"an unclean path of no route passes to next", "GET", "//notes", 299, [2]string{}},
 		{"an activate takes POST only: any other method is next's", "GET", "/api_keys/x/activate", 299, [2]string{}},
-		{"the sessions path, other method", "POST", "/auth/sessions", 405, [2]string{"Allow", "GET, DELETE"}},
-		{"a session, other method", "GET", "/auth/sessions/abc", 405, [2]string{"Allow", "DELETE"}},
+		{"the sessions path, other method: only the end of the others is a route here", "GET", "/auth/sessions", 405, [2]string{"Allow", "DELETE"}},
 		{"the mfa path, other method", "PUT", "/auth/mfa", 405, [2]string{"Allow", "GET, DELETE"}},
 		{"an mfa step, other method", "GET", "/auth/mfa/totp/confirm", 405, [2]string{"Allow", "POST"}},
 		{"keys, other method", "GET", "/auth/keys", 405, [2]string{"Allow", "POST"}},
@@ -48,13 +48,13 @@ func TestBearerRoutesMux(t *testing.T) {
 	}
 }
 
-// A method pattern GET matches HEAD (RFC 9110 9.3.2): HEAD on GET /sessions and GET /mfa reaches the handler and answers as GET does (here 401, no
-// token), not a 405 and not next.
+// A method pattern GET matches HEAD (RFC 9110 9.3.2): HEAD on GET /mfa reaches the handler and answers as GET does (here 401, no
+// token), not a 405 and not next. (GET /sessions is core's list since G3, no route here.)
 func TestHeadAnswersLikeGet(t *testing.T) {
 	t.Parallel()
 	m := &Module{cfg: Config{Prefix: "/auth"}}
 	h := m.bearerRoutes(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(299) }))
-	for _, path := range []string{"/auth/sessions", "/auth/mfa"} {
+	for _, path := range []string{"/auth/mfa"} {
 		get, head := httptest.NewRecorder(), httptest.NewRecorder()
 		h.ServeHTTP(get, httptest.NewRequest("GET", path, nil))
 		h.ServeHTTP(head, httptest.NewRequest("HEAD", path, nil))

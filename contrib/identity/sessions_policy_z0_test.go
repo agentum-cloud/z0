@@ -31,8 +31,9 @@ func policyRig(t *testing.T, say *atomic.Bool, kind *atomic.Value) *tokRig {
 	return r
 }
 
-// Ending a browser session at DELETE {Prefix}/sessions/{id} is asked of the rows of `session` (a delete), with the kind of the caller, never a
-// refusal of the code; ending an API login (not a browser session) is not asked, as before.
+// Ending a session at DELETE /sessions/{id} (core's delete of the record) is asked of the rows of `session` (a delete), with the kind of the
+// caller, never a refusal of the code. Since G3 an API login is a record like a browser session, so it is asked too (before, only a browser
+// session was): the same rows judge both, and a no ends nothing.
 func TestEndingABrowserSessionByTheAPIIsAskedOfThePolicy(t *testing.T) {
 	t.Parallel()
 	var say atomic.Bool
@@ -41,46 +42,47 @@ func TestEndingABrowserSessionByTheAPIIsAskedOfThePolicy(t *testing.T) {
 	id, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	ctx := context.Background()
+	// a browser session of the person: its tokens, and its record made as the module makes it (the id is the family)
 	var fam string
 	if err := r.pool.QueryRow(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind)
 		VALUES (sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), 'browser', gen_random_uuid(), $1::uuid, '{}', '{}', now(), '{pwd}', now() + interval '1 hour', 'person')
 		RETURNING family::text`, id).Scan(&fam); err != nil {
 		t.Fatal(err)
 	}
-	liveOf := func() (n int) {
-		_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM identity.token WHERE family = $1::uuid AND revoked_at IS NULL`, fam).Scan(&n)
+	r.exec(t, `INSERT INTO sessions (id, version, created_at, updated_at, "user", kind) VALUES ($1, 1, now(), now(), $2, 'browser')`, fam, id)
+	liveOf := func(f string) (n int) {
+		_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM identity.token WHERE family = $1::uuid AND revoked_at IS NULL`, f).Scan(&n)
 		return n
 	}
 	// the rows of session: a login is issued; a delete is allowed (for a person only) or not
-	issue := `{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}`
 	endPerson := `{"key":"end-person","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
+	read := `{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}` // a record the caller cannot get is a 404, not the rows' no
 	sessionSays := func(yes bool) {
 		if yes {
-			setTable(t, r.srv.URL, "session", rowsTable("", issue, endPerson))
+			r.setSession(t, seedIssue, read, endPerson)
 		} else {
-			setTable(t, r.srv.URL, "session", rowsTable("", issue))
+			r.setSession(t, seedIssue, read)
 		}
 	}
 	sessionSays(false)
-	if c, out, _ := r.do(t, "DELETE", "/auth/sessions/"+fam, acc, ""); c != 403 || liveOf() != 1 {
-		t.Fatalf("a no from the rules: %d %v, live %d", c, out, liveOf())
+	if c, out, _ := r.do(t, "DELETE", "/sessions/"+fam, acc, ""); c != 403 || liveOf(fam) != 1 {
+		t.Fatalf("a no from the rules: %d %v, live %d", c, out, liveOf(fam))
 	}
 	sessionSays(true)
-	if c, out, _ := r.do(t, "DELETE", "/auth/sessions/"+fam, acc, ""); c != 204 || liveOf() != 0 {
-		t.Errorf("a yes from the rules, for a person: %d %v, live %d", c, out, liveOf())
+	if c, out, _ := r.do(t, "DELETE", "/sessions/"+fam, acc, ""); c != 204 || liveOf(fam) != 0 {
+		t.Errorf("a yes from the rules, for a person: %d %v, live %d", c, out, liveOf(fam))
 	}
 
-	// an API login is not a browser session: no question, whatever the rules say
+	// an API login is a record too: the rules saying no end nothing, and saying yes end its family
 	sessionSays(false)
 	_, second := r.do2(t, "ann@example.com")
-	var other string
-	for _, x := range r.sessions(t, second) {
-		if x["current"] != true {
-			other, _ = x["id"].(string)
-		}
-	}
-	if c, out, _ := r.do(t, "DELETE", "/auth/sessions/"+other, second, ""); c != 204 {
+	other := r.family(t, second)
+	if c, out, _ := r.do(t, "DELETE", "/sessions/"+other, acc, ""); c != 403 || liveOf(other) == 0 {
 		t.Errorf("an API login, the rules saying no: %d %v", c, out)
+	}
+	sessionSays(true)
+	if c, out, _ := r.do(t, "DELETE", "/sessions/"+other, acc, ""); c != 204 || liveOf(other) != 0 {
+		t.Errorf("an API login, the rules saying yes: %d %v", c, out)
 	}
 }
 
@@ -132,7 +134,7 @@ func TestAClosedSessionTableStillEndsTheOtherAPILoginsWhenNoBrowserSessionLives(
 	var say atomic.Bool
 	var kind atomic.Value
 	r := policyRig(t, &say, &kind)
-	r.user(t, "ann@example.com")
+	id, _ := r.user(t, "ann@example.com")
 	_, second := r.do2(t, "ann@example.com")
 	_, third := r.do2(t, "ann@example.com")
 	issue := `{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}`
@@ -142,10 +144,10 @@ func TestAClosedSessionTableStillEndsTheOtherAPILoginsWhenNoBrowserSessionLives(
 	if c != 200 || out["ended"] != float64(2) {
 		t.Fatalf("a deny of every delete, no browser session live: %d %v, want 200 and the 2 other logins ended", c, out)
 	}
-	if c, _, _ := r.do(t, "GET", "/auth/sessions", second, ""); c != 401 {
+	if c, _, _ := r.do(t, "GET", "/users/"+id, second, ""); c != 401 {
 		t.Errorf("an API login left live after DELETE /sessions: %d", c)
 	}
-	if c, _, _ := r.do(t, "GET", "/auth/sessions", third, ""); c != 200 {
+	if c, _, _ := r.do(t, "GET", "/users/"+id, third, ""); c != 200 {
 		t.Errorf("the caller's own login after DELETE /sessions: %d", c)
 	}
 }

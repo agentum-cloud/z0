@@ -22,7 +22,7 @@ func TestCodeRedeemAsked(t *testing.T) {
 	m, pool, _ := pm(t)
 	m.allowed = z0.Allowed // the real question, put through an assembled app
 	signed(t, m, "ann@example.com", goodPassword, true)
-	table := `[{"name":"session","resource":"session","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
+	table := `[{"name":"session","resource":"session","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + internalWritesSession + `,` +
 		`{"key":"login-required","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}},` +
 		`{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]}}]`
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }

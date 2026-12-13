@@ -27,8 +27,8 @@ func TestAnOAuthClientTokenIsRefusedOnEveryAccountRoute(t *testing.T) {
 		t.Fatalf("the login lists %d sessions: a client's family is not one of them", len(got))
 	}
 	for _, rt := range []struct{ method, path, body string }{
-		{"GET", "/auth/sessions", ""},
-		{"DELETE", "/auth/sessions/00000000-0000-4000-8000-000000000000", ""},
+		{"GET", "/sessions", ""},
+		{"DELETE", "/sessions/00000000-0000-4000-8000-000000000000", ""},
 		{"POST", "/auth/password", `{"current":"correct horse battery","new":"another long passphrase"}`},
 		{"POST", "/auth/email", `{"email":"new@example.com","current":"correct horse battery"}`},
 		{"POST", "/auth/keys", `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]}`},
@@ -38,7 +38,7 @@ func TestAnOAuthClientTokenIsRefusedOnEveryAccountRoute(t *testing.T) {
 		}
 	}
 	// the cookie names no one at the API
-	if c, _, _ := r.do(t, "GET", "/auth/sessions", "", "", "Cookie", "__Host-z0_session=z0bs_"+strings.Repeat("A", 43)); c != 401 {
+	if c, _, _ := r.do(t, "GET", "/sessions", "", "", "Cookie", "__Host-z0_session=z0bs_"+strings.Repeat("A", 43)); c != 401 {
 		t.Errorf("a request with only the cookie: %d", c)
 	}
 	// the password is still the user's: the refused change changed nothing

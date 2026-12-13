@@ -377,7 +377,7 @@ func TestSuccessIsNotCounted(t *testing.T) {
 			if firstOther < 0 {
 				firstOther = i
 			}
-			if strings.Contains(l, "attempt") {
+			if strings.Contains(strings.ReplaceAll(l, "attempts", ""), "attempt") { // the outbox column attempts of the session record's event is not the throttle
 				t.Errorf("a statement of the success path names the throttle: %s", s)
 			}
 		}

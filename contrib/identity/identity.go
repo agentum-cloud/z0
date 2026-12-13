@@ -105,7 +105,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	// One probe: the index of the newest migration of the module, valid (the earlier ones come before it, and the table users and api_keys,
 	// which its first file references, with them), the key trigger of 20261216000000 where the key table has one (the publication wait
 	// lives only there) and the column kind of the resource APIKey, which the app generates.
-	var migrated, keyKind, keyDigest, credentials, failedAt, marks bool
+	var migrated, keyKind, keyDigest, credentials, failedAt, marks, sessions bool
 	if err := pool.QueryRow(ctx, `SELECT
 		EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_expires') AND indisvalid)
 		  AND to_regclass('identity.recovery') IS NOT NULL
@@ -121,7 +121,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'failed_at'),
 		(SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name IN ('sessions_valid_after', 'factors_reset_at')) = 2
 		  AND to_regproc('identity.issued_max') IS NOT NULL
-		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.users') AND tgname = 'users_marks' AND NOT tgisinternal)`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks); err != nil {
+		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.users') AND tgname = 'users_marks' AND NOT tgisinternal),
+		to_regclass('public.sessions') IS NOT NULL AND to_regproc('identity.session_deleted') IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.sessions') AND tgname = 'sessions_deleted' AND NOT tgisinternal)`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	if !migrated {
@@ -141,6 +143,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	if !marks {
 		return nil, errors.New("identity: the columns public.users.sessions_valid_after and factors_reset_at, the function identity.issued_max or the trigger users_marks do not exist: apply " + marksMigration + " of identity.Migrations() (every verifier reads the marks the administrator's disable, end_sessions and factor_reset write)")
+	}
+	if !sessions {
+		return nil, errors.New("identity: the table public.sessions, the function identity.session_deleted or the trigger sessions_deleted do not exist: apply " + sessionsMigration + " of identity.Migrations() (a session is a stored record, and its delete ends the family)")
 	}
 	if len(opt.clients) > 0 && cfg.Issuer == "" {
 		return nil, errors.New("identity: WithClients needs Config.Issuer: the clients are the provider's")

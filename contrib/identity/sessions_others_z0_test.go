@@ -11,13 +11,25 @@ import (
 )
 
 // insertToken adds a token of kind to the family of a token (digest of access) or, with access empty, to a new family of actor.
+// A browser token of a new family is a session, so it gets the record the module makes with it (id = family); the half-done steps get none.
 func (r *tokRig) insertToken(t *testing.T, actor, kind, access string, amr ...string) {
 	t.Helper()
-	if _, err := r.pool.Exec(context.Background(), `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, created_at)
+	var fam string
+	if err := r.pool.QueryRow(context.Background(), `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, created_at)
 		SELECT sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), $2, coalesce((SELECT family FROM identity.token WHERE digest = sha256($3::bytea)), gen_random_uuid()),
-		$1::uuid, '{}', '{}', now(), $4::text[], now() + interval '1 day', now() + interval '1 second'`, actor, kind, []byte(access), amr); err != nil {
+		$1::uuid, '{}', '{}', now(), $4::text[], now() + interval '1 day', now() + interval '1 second' RETURNING family::text`, actor, kind, []byte(access), amr).Scan(&fam); err != nil {
 		t.Fatal(err)
 	}
+	if kind == "browser" && access == "" {
+		r.exec(t, `INSERT INTO sessions (id, version, created_at, updated_at, "user", kind) VALUES ($1, 1, now(), now(), $2, 'browser')`, fam, actor)
+	}
+}
+
+// liveRecords counts the records of user whose family has not ended: expires_at is in the future (the trigger lowers it when the last live token
+// of the family is revoked).
+func (r *tokRig) liveRecords(t *testing.T, user string) int {
+	t.Helper()
+	return r.count(t, `SELECT count(*) FROM sessions WHERE "user" = '`+user+`' AND expires_at > now()`)
 }
 
 // DELETE /sessions ends every session of the caller but the current one, in one answer that counts them; another person's sessions, the
@@ -51,8 +63,9 @@ func TestEndOtherSessions(t *testing.T) {
 	if c, _, _ := r.do(t, "GET", "/users/"+id, a1, ""); c != 200 {
 		t.Errorf("the current session ended: %d", c)
 	}
-	if l := r.sessions(t, a1); len(l) != 1 || l[0]["current"] != true {
-		t.Errorf("after the end: %v", l)
+	// the other records stay listed (the end here is the tokens' until the override of P2a deletes them) but their families are over
+	if n := r.liveRecords(t, id); n != 1 {
+		t.Errorf("after the end %d records of ann have a live family, want the current one", n)
 	}
 	for _, tok := range []string{s(bob, "access_token"), bob2} {
 		if c, _, _ := r.do(t, "GET", "/users/"+bobID, tok, ""); c != 200 {
@@ -78,7 +91,7 @@ func TestEndOtherSessions(t *testing.T) {
 func TestEndOtherSessionsLeavesOne(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
-	_, first := r.user(t, "ann@example.com")
+	id, first := r.user(t, "ann@example.com")
 	a1 := s(first, "access_token")
 	for range 6 {
 		r.do2(t, "ann@example.com")
@@ -86,8 +99,8 @@ func TestEndOtherSessionsLeavesOne(t *testing.T) {
 	if c, out, _ := r.do(t, "DELETE", "/auth/sessions", a1, ""); c != 200 || out["ended"] != float64(6) {
 		t.Fatalf("seven sessions: %d %v", c, out)
 	}
-	if l := r.sessions(t, a1); len(l) != 1 {
-		t.Errorf("one session stays: %v", l)
+	if n := r.liveRecords(t, id); n != 1 {
+		t.Errorf("one session stays live: %d", n)
 	}
 }
 
@@ -107,7 +120,8 @@ func TestEndOtherSessionsNeedsAFreshLogin_Spec_ASVS_7_5_2(t *testing.T) {
 	}
 }
 
-// A step-up inside one session gives its later tokens other methods: the list still has one row for the session, with the newest methods.
+// A step-up inside one session gives its later tokens other methods: the list still has one row for the session; the record keeps the methods
+// of the login that made it (it is immutable: a later token does not rewrite it).
 func TestASessionListedOnceAfterAStepUp(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
@@ -120,7 +134,7 @@ func TestASessionListedOnceAfterAStepUp(t *testing.T) {
 	if len(list) != 1 || len(slices.Compact(got)) != len(got) {
 		t.Fatalf("one session listed %d times: %v", len(list), list)
 	}
-	if fmt.Sprint(list[0]["amr"]) != "[pwd otp]" {
-		t.Errorf("the methods of the newest token: %v", list[0]["amr"])
+	if fmt.Sprint(list[0]["amr"]) != "pwd" {
+		t.Errorf("the methods of the login that made the record: %v", list[0]["amr"])
 	}
 }
