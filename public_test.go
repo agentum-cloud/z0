@@ -125,7 +125,6 @@ func TestWithPublicRefusesWhatIsNotRight(t *testing.T) {
 		"twice":             {plugPublic(ok, "/a"), plugPublic(ok, "/a")},
 		"twice at once":     {plugPublic(ok, "/a", "/a")},
 		"nil":               {plugPublic(nil, "/a")},
-		"no path":           {plugPublic(ok)},
 		"query":             {plugPublic(ok, "/auth?x")},
 		"fragment":          {plugPublic(ok, "/auth#x")},
 		"escape":            {plugPublic(ok, "/auth/%74oken")},
@@ -133,7 +132,7 @@ func TestWithPublicRefusesWhatIsNotRight(t *testing.T) {
 		"dot dot":           {plugPublic(ok, "/auth/../healthz")},
 	} {
 		_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
-		if err == nil || !strings.Contains(err.Error(), "WithPublic") || exitCode(err) != 2 {
+		if err == nil || !strings.Contains(err.Error(), "route") || exitCode(err) != 2 {
 			t.Errorf("%s: New: %v", name, err)
 		}
 		for _, cmd := range []string{"serve", "mcp"} {
@@ -426,7 +425,7 @@ func TestWithPublicAuthorizationGivesTheHeaderToThatHandlerOnly(t *testing.T) {
 		return Principal{Actor: "u1", Audience: []string{"http://127.0.0.1"}}, nil
 	}
 	_, ts := postgresApp(t, []Interface{Order{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), mw,
-		plugPublic(h, "/token", "/other"), plugPublicAuthorization("/token"))
+		plugRoutes("t", []Route{{Method: "POST", Path: "/token", ID: "token", Public: true, Authorization: true, Handler: h}, {Method: "POST", Path: "/other", ID: "other", Public: true, Handler: h}}))
 	for path, want := range map[string]string{"/token": "Basic Y2xpZW50OnNlY3JldA==", "/other": ""} {
 		if code, body := send(t, "POST", ts.URL+path, "", "", "Authorization", "Basic Y2xpZW50OnNlY3JldA=="); code != 204 {
 			t.Fatalf("%s: %d %s", path, code, body)
@@ -465,7 +464,7 @@ func TestWithPublicAuthorizationGivesTheHeaderToThatHandlerOnly(t *testing.T) {
 			t.Errorf("%s rewritten to %s: %d %s, reached %v, saw %q", from, to, code, body, reached, got)
 		}
 	}
-	if _, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), plugPublic(h, "/token"), plugPublicAuthorization("/orders"))...); err == nil || !strings.Contains(err.Error(), "WithPublicAuthorization") {
+	if _, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), plugRoutes("t", []Route{{Method: "POST", Path: "/token", ID: "token", Authorization: true, Handler: h}}))...); err == nil || !strings.Contains(err.Error(), "Authorization needs Public") {
 		t.Errorf("a path that is not public: %v", err)
 	}
 }

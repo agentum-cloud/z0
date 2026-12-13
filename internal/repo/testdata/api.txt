@@ -465,16 +465,7 @@ type Plugin struct {
 
 	LoginMethods []string
 
-	Public      http.Handler
-	PublicPaths []string
-
-	PublicAuthorization []string
-
-	CrossOrigin []string
-
 	Bearer func(http.Handler) http.Handler
-
-	Docs []byte
 
 	Pages       func(api http.Handler) http.Handler
 	PagesPrefix string

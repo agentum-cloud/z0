@@ -1,8 +1,7 @@
 # Plugins
 
 A plugin is how a module gives an app its resources, routes, settings and handler. `z0.WithPlugin(z0.Plugin{...})` is the one option for it: the
-options a module used to be given one by one (`WithHandler`, `WithPublic`, `WithPublicAuthorization`, `WithCrossOrigin`, `WithDocs`,
-`WithStart`, `WithPages`, `WithStorage`, `WithSettings`, `WithSettingsResource`, `WithLoginMethods`, `WithOwnerLookup`) are fields of `Plugin`
+options a module used to be given one by one (`WithHandler`, `WithStart`, `WithPages`, `WithStorage`, `WithSettings`, `WithSettingsResource`, `WithLoginMethods`, `WithOwnerLookup`) are fields of `Plugin`
 and are no longer exported, so an app cannot wire half of a module. The options of the app itself (`WithAuth`, `WithPool`, `WithSeed`,
 `WithMiddleware`, `WithBasePath` and the others) stay.
 
@@ -23,10 +22,9 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   `CrossOrigin` route itself and no handler sees a preflight. A `Form` route's `Body.Read` reads an `application/x-www-form-urlencoded` form
   (each member once, text only) and runs the same check as a JSON body. `Body` and `Answer` are `z0.Body` values: the fields, written with the schema builders, give
   the check, the size bound of the read and the OpenAPI schema. The start refuses a route with no or a bad ID, an ID or a (method, path) given
-  twice, a core path, an unknown `Calls` entry, a bad body and an override of an action the plugin does not own. The six fields below stay
+  twice, a core path, an unknown `Calls` entry, a bad body and an override of an action the plugin does not own. `Bearer` below stays
   until every module has moved to `Routes`.
-- `Handler`, `Seed`, `Settings`, `SettingsResource`, `LoginMethods`, `Public` with `PublicPaths`, `PublicAuthorization`, `CrossOrigin`, `Bearer`,
-  `Docs`, `Pages` with `PagesPrefix` and `Session`, `OwnerKey` with `OwnerResolve`, `Storage` and `Start`: the argument of the option of the same
+- `Handler`, `Seed`, `Settings`, `SettingsResource`, `LoginMethods`, `Bearer`, `Pages` with `PagesPrefix` and `Session`, `OwnerKey` with `OwnerResolve`, `Storage` and `Start`: the argument of the option of the same
   name that a module used to be given; the rules and the texts of the faults are the same.
 
 `WithPlugin` returns the plugin's `Handler` and the `Option`. The `Handler` is the handle of `z0.AsHandler`: the capability to write as the
@@ -42,7 +40,7 @@ A plugin that writes as itself keeps the handle and builds the option once:
 ```go
 func New(...) (*Module, error) {
 	m := &Module{}
-	m.self, m.plug = z0.WithPlugin(z0.Plugin{Name: "identity", Handler: z0.Handler{Needs: needs}, Settings: settings, Public: m.routes(), PublicPaths: paths})
+	m.self, m.plug = z0.WithPlugin(z0.Plugin{Name: "identity", Handler: z0.Handler{Needs: needs}, Settings: settings, Routes: m.routes()})
 	return m, nil
 }
 

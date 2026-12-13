@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -35,15 +34,9 @@ type config struct {
 	auths          int                               // how many WithAuth options were given: more than one is refused
 	resScopes      []string                          // WithResourceScopes; checked by config.check
 	resScopesGiven int
-	public         map[string]http.Handler // Plugin.Public: exact path to handler, for any method
-	routes         []routeDecl             // Plugin.Routes, in the order given: checked by routeFault, served by publicSet, bearerTable and the overrides
-	ownAuth        map[string]bool         // Plugin.PublicAuthorization: the public paths whose handler sees the Authorization header
-	cross          map[string]bool         // Plugin.CrossOrigin: exact paths
-	publicErr      error                   // a WithPublic handler or path that is refused, reported by newApp
-	docs           []rest.Docs             // WithDocs: fragments of the OpenAPI document
-	docsErrs       []error                 // a WithDocs fragment that is refused
-	anon           bool                    // WithAnonymous
-	pages          *pagesConfig            // WithPages; checked by config.check
+	routes         []routeDecl  // Plugin.Routes, in the order given: checked by routeFault, served by publicSet, bearerTable and the overrides
+	anon           bool         // WithAnonymous
+	pages          *pagesConfig // WithPages; checked by config.check
 	pagesGiven     int
 	settings       []AnySetting                  // WithSettings; checked by config.check
 	settingSrc     settingSource                 // where the stored values come from: none until a module gives one
@@ -171,7 +164,7 @@ func registerHandler(h Handler, ours bool) (Handler, Option) {
 
 // WithMiddleware wraps every path of the service (the API, /openapi.json, the explorer, /mcp and /healthz) in mw, after the 30 second
 // deadline and the Host and Origin check, so a request of a foreign Host never reaches it. Given several, the first given is the
-// outermost. The routes of [plugPublic] are wrapped too, by the same functions, and a middleware there sees no Authorization header
+// outermost. The public [Route]s are wrapped too, by the same functions, and a middleware there sees no Authorization header
 // and no [Principal] (an actor a handler in front of the App set is still there). The in-process hop of /mcp to the API does
 // not run it again; the actor it set with [WithActor] still arrives.
 // A Cache-Control it sets before the answer of a record is kept: z0 sets its own ("private, no-cache") only when there is none.
@@ -179,92 +172,27 @@ func WithMiddleware(mw func(http.Handler) http.Handler) Option {
 	return func(c *config) { c.mw = append(c.mw, mw) }
 }
 
-// plugPublic: see Plugin.Public.
-func plugPublic(h http.Handler, paths ...string) Option {
-	return func(c *config) {
-		if c.public == nil {
-			c.public = map[string]http.Handler{}
-		}
-		if h == nil || len(paths) == 0 {
-			c.publicErr = errors.Join(c.publicErr, errors.New("WithPublic needs a handler and at least one path"))
-		}
-		for _, p := range paths {
-			if _, twice := c.public[p]; twice {
-				c.publicErr = errors.Join(c.publicErr, fmt.Errorf("WithPublic: %q is given twice", p))
-			}
-			c.public[p] = h
-		}
-	}
-}
-
-// plugPublicAuthorization: see Plugin.PublicAuthorization.
-func plugPublicAuthorization(paths ...string) Option {
-	return func(c *config) {
-		if c.ownAuth == nil {
-			c.ownAuth = map[string]bool{}
-		}
-		for _, p := range paths {
-			c.ownAuth[p] = true
-		}
-	}
-}
-
-// plugCrossOrigin: see Plugin.CrossOrigin.
-func plugCrossOrigin(paths ...string) Option {
-	return func(c *config) {
-		if c.cross == nil {
-			c.cross = map[string]bool{}
-		}
-		for _, p := range paths {
-			c.cross[p] = true
-		}
-	}
-}
-
-// plugDocs: see Plugin.Docs.
-func plugDocs(fragment []byte) Option {
-	return func(c *config) {
-		d, err := rest.ParseDocs(fragment)
-		if err != nil {
-			c.docsErrs = append(c.docsErrs, err)
-			return
-		}
-		c.docs = append(c.docs, d)
-	}
-}
-
-// docsFault is the declaration error of the WithDocs fragments against the WithPublic paths and the document of rs, nil when none.
+// docsFault is the declaration error of the routes' entries in the OpenAPI document of rs: the document is built once, nil when it builds.
 func (c config) docsFault(rs []model.Resource) error {
-	if len(c.docs) == 0 && len(c.docsErrs) == 0 {
+	if len(c.routes) == 0 {
 		return nil
 	}
-	errs := slices.Clone(c.docsErrs)
-	for _, d := range c.docs {
-		errs = append(errs, d.PathFaults(func(p string) bool { _, ok := c.public[p]; return ok })...)
-	}
-	if len(errs) == 0 {
-		var err error
-		if len(c.handlers) > 0 {
-			if rs, err = model.EnableOutbox(rs, c.outboxHandlers()); err != nil {
-				return err
-			}
+	var err error
+	if len(c.handlers) > 0 {
+		if rs, err = model.EnableOutbox(rs, c.outboxHandlers()); err != nil {
+			return err
 		}
-		_, err = rest.OpenAPI(rs, c.specOptions(rs)...)
-		return err
 	}
-	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
-	return errors.Join(errs...)
+	_, err = rest.OpenAPI(rs, c.specOptions(rs)...)
+	return err
 }
 
-// specOptions are the options of the OpenAPI document of the service over the resources rs: the fragments, the routes' entries and the
+// specOptions are the options of the OpenAPI document of the service over the resources rs: the routes' entries and the
 // operations of the actions that a route serves.
 func (c config) specOptions(rs []model.Resource) []rest.Option {
 	o := []rest.Option{rest.WithBasePath(c.basePath)}
 	if c.auth != nil {
 		o = append(o, rest.WithBearer(scopesOf(c.routeOperations(rs))...))
-	}
-	for _, d := range c.docs {
-		o = append(o, rest.WithDocs(d))
 	}
 	if d, ok := c.routeDocs(rs); ok {
 		o = append(o, rest.WithDocs(d))
@@ -274,59 +202,6 @@ func (c config) specOptions(rs []model.Resource) []rest.Option {
 		o = append(o, rest.WithDocs(d))
 	}
 	return o
-}
-
-// publicFault is the declaration error of the WithPublic paths against the resources rs, nil when there is none.
-func (c config) publicFault(rs []model.Resource) error {
-	taken := takenNames(rs)
-	err := c.publicErr
-	check := func(option, p string) {
-		if pathFault(taken, p) {
-			err = errors.Join(err, fmt.Errorf("%s: %q is not a path a module may take: it must start with /, be a clean path with no ?, # or %%, and not be / or begin with a resource or a name of z0", option, p))
-		}
-	}
-	for _, p := range slices.Sorted(maps.Keys(c.public)) {
-		check("WithPublic", p)
-	}
-	for _, p := range slices.Sorted(maps.Keys(c.cross)) {
-		check("WithCrossOrigin", p)
-	}
-	for _, p := range slices.Sorted(maps.Keys(c.ownAuth)) {
-		if _, ok := c.public[p]; !ok {
-			err = errors.Join(err, fmt.Errorf("WithPublicAuthorization: %q is not a path given to WithPublic", p))
-		}
-	}
-	return errors.Join(err, c.pathOwnerFault())
-}
-
-// pluginPaths is what one plugin names of the exact paths: the paths it serves and the two lists that tie to them.
-type pluginPaths struct {
-	name                string
-	public, auth, cross []string
-}
-
-// pathOwnerFault is the plugin that names, in PublicAuthorization or CrossOrigin, the public path of another plugin: the other's handler
-// would see the Authorization header, or take the requests of another origin, on the strength of a declaration it did not make.
-func (c config) pathOwnerFault() (err error) {
-	owner := map[string]string{}
-	for _, pp := range c.pluginPaths {
-		for _, p := range pp.public {
-			owner[p] = pp.name
-		}
-	}
-	for _, pp := range c.pluginPaths {
-		for _, p := range pp.auth {
-			if o, ok := owner[p]; ok && o != pp.name {
-				err = errors.Join(err, fmt.Errorf("WithPlugin %q: the PublicAuthorization %q is a PublicPaths of %q, not of its own", pp.name, p, o))
-			}
-		}
-		for _, p := range pp.cross {
-			if o, ok := owner[p]; ok && o != pp.name {
-				err = errors.Join(err, fmt.Errorf("WithPlugin %q: the CrossOrigin %q is a PublicPaths of %q: only its plugin leaves its requests of another origin", pp.name, p, o))
-			}
-		}
-	}
-	return err
 }
 
 func newConfig(opts []Option) config {
@@ -425,7 +300,6 @@ func (c config) check(rs []model.Resource) error {
 			return nil
 		},
 		c.anonErr,
-		func() error { return c.publicFault(rs) },
 		func() error { return c.routeFault(rs) },
 		func() error { return c.pagesFault(rs) },
 		func() error { return c.docsFault(rs) },

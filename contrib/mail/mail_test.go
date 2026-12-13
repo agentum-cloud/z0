@@ -212,13 +212,13 @@ func TestTheSettingsReachTheSendSites(t *testing.T) {
 		t.Fatal("the app's ctx has no settings")
 	}
 	seen := make(chan [2]bool, 1)
-	probe := z0.Plugin{Name: "probe", PublicPaths: []string{"/probe"}, Public: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	probe := z0.Plugin{Name: "probe", Routes: []z0.Route{{Method: "GET", Path: "/probe", ID: "probe", Public: true, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, inReq := z0.LookupSetting(r.Context(), "mail.send.enabled")
 		go func(ctx context.Context) {
 			_, after := z0.LookupSetting(context.WithoutCancel(ctx), "mail.send.enabled")
 			seen <- [2]bool{inReq, after}
 		}(r.Context())
-	})}
+	})}}}
 	_, popt := z0.WithPlugin(probe)
 	h, mopt := mail.New(g.sink.send)
 	_ = h

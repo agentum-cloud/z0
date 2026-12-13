@@ -35,21 +35,6 @@ func TestThePreflightAllowsTheHeadersCoreReadsAndReflectsNone(t *testing.T) {
 	}
 }
 
-// A path served by a legacy Plugin.Public handler that is not opened to another origin gets no preflight into its handler (rg3a3-2: the
-// guard of serveRoute): a 405, with the handler not called; the request itself still reaches it.
-func TestALegacyPublicHandlerNeverSeesAPreflight(t *testing.T) {
-	t.Parallel()
-	var ran atomic.Int32
-	legacy := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { ran.Add(1); w.WriteHeader(http.StatusNoContent) })
-	_, ts := postgresApp(t, []Interface{Mailbag{}}, plugPublic(legacy, "/legacy"))
-	if r := preflightOf(t, ts.URL+"/legacy", "POST"); r.StatusCode != 405 || ran.Load() != 0 {
-		t.Errorf("the preflight of a legacy public path: %d, handler ran %d times, want 405 and 0", r.StatusCode, ran.Load())
-	}
-	if code, _ := send(t, "POST", ts.URL+"/legacy", `{}`, ""); code != 204 || ran.Load() != 1 {
-		t.Errorf("the request itself: %d, handler ran %d times, want 204 and 1", code, ran.Load())
-	}
-}
-
 // preflightOf sends an OPTIONS with Access-Control-Request-Method asked, from another origin, with the headers h (key, value pairs).
 func preflightOf(t *testing.T, url, asked string, h ...string) *http.Response {
 	t.Helper()

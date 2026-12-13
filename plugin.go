@@ -58,8 +58,8 @@ type Plugin struct {
 	// name of an action the resource declares.
 	Handler Handler
 	// Routes are the routes the plugin serves itself, each declared with its operationId, its way of authenticating and its OpenAPI entry
-	// (Experimental): the one way to mount an http.Handler (see [Route]). The six fields Public, PublicPaths, PublicAuthorization,
-	// CrossOrigin, Bearer and Docs below do the same for a module not yet moved to Routes, and go when the last one is.
+	// (Experimental): the one way to mount an http.Handler (see [Route]). Bearer below does the same for the routes behind the token of
+	// a module not yet moved to Routes, and goes when the last one is.
 	Routes []Route
 	// Settings register the plugin's settings (Experimental); every key begins with Name and a dot. A bad declaration or a key given twice, by
 	// one plugin or two, is refused by [New] and by [Run] (exit 2). Without a settings module every [Setting.Get] answers its default.
@@ -76,49 +76,8 @@ type Plugin struct {
 	// Given by several plugins the names are the union. While no plugin declares any, the cell is an open string: an app whose tokens come
 	// from an outside issuer alone (contrib/oidc) has methods of that issuer's own. A name is one word of at most 255 bytes.
 	LoginMethods []string
-	// Public is served at each of PublicPaths, exactly (no prefix, no cleaning: "/auth/token/" and "//auth/token" are other paths) and with
-	// no token, so a plugin can offer the routes that are called before there is a token, such as a login. The request runs inside the Host
-	// and Origin check and the 30 second deadline and inside the [WithMiddleware] functions, but outside [WithAuth]: the middleware and
-	// Public see no Authorization header (Public of a PublicAuthorization path does) and no [Principal] (z0 removes an Authorization header
-	// and an actor a middleware adds, before Public), as at /healthz. Without WithAuth it is a mounted route. A path must start with "/",
-	// must not be "/", must be clean (path.Clean leaves it as it is, and no ?, # or %, so it can match) and must not begin with a
-	// resource's plural or a name of z0 (openapi.json, catalogue.json, mcp, batch, healthz, _explorer) or, under /.well-known, with the
-	// paths z0 serves there for RFC 9728 (/.well-known/oauth-protected-resource and what follows it); other exact paths under /.well-known,
-	// such as /.well-known/jwks.json, are allowed; a path given twice, a nil Public or no path is refused by [New], [Run] and the mcp
-	// command (exit 2). z0 puts no limit on the size of the body of a public request (only the 30 second deadline bounds the read): Public
-	// should use [http.MaxBytesReader].
-	Public      http.Handler
-	PublicPaths []string
-	// PublicAuthorization gives the Public handler of these exact paths the Authorization header as the client sent it, for a route that
-	// checks credentials of its own, such as an OAuth token endpoint with client_secret_basic. Only that handler sees it: the
-	// [WithMiddleware] functions do not, and z0 makes no [Principal] and no actor from it. A browser can send Basic credentials by itself, so
-	// Public must never take them as the proof of which person asks. A path that is not in PublicPaths is refused by [New], [Run] and the
-	// mcp command (exit 2).
-	PublicAuthorization []string
-	// CrossOrigin leaves the requests that a browser sends from another origin to these exact paths to what serves them: such a write is not
-	// refused with 403 invalid_origin. z0 answers the preflight (OPTIONS with Access-Control-Request-Method) of such a path itself, before
-	// the token, the [WithMiddleware] chain and the handler: 204, any origin, the method asked, the request headers z0 reads,
-	// never credentials; no handler or middleware sees a preflight. The handler of the request itself sends the CORS headers of its
-	// answer and decides what it takes from another origin. NEVER list a path whose handler takes a cookie, or
-	// anything else a browser sends by itself, as the proof of who asks: any page could then act as its visitor. The Host check stays. A path
-	// follows the rules of PublicPaths; it needs not be one of them, but it may not be a public path of another plugin.
-	CrossOrigin []string
-	// Bearer wraps EVERY path of the app (the API, /mcp, other plugins' routes, a Public route too), as [WithMiddleware] does, and sees
-	// every Principal the request carries: on a Public route it sees no Authorization header and no Principal.
+	// Bearer wraps the routes the plugin serves behind the token, as [WithMiddleware] does.
 	Bearer func(http.Handler) http.Handler
-	// Docs describes in /openapi.json the routes the plugin serves itself, so a client generated from the document and an AI agent see them.
-	// It is OpenAPI 3.1 JSON, {"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}, every member optional and no other allowed;
-	// z0 merges it into the document it makes, and the document without any fragment does not change. A path is either exactly one of
-	// PublicPaths, whose operations state security: [] (z0 adds it when absent, so the route does not inherit the bearer requirement of the
-	// document; any other requirement is refused), or a route behind the token that Bearer serves, every operation of which states
-	// security: [{"bearer": []}], with no scope name (a fragment names none: the scope of a [Route] is derived from its ID, and the fragment
-	// gives the 401; with no [WithAuth] z0 states []). A plugin cannot redefine a path of z0. Only
-	// the document says this: z0 does not check that the route exists or asks a token. The only $ref allowed are
-	// #/components/schemas/<name>, of a schema of the fragment or one z0 generates. A path or a schema name that z0 generates or that is
-	// given twice, a fragment that is not valid JSON or has another member, and a path that is neither a public path nor behind the token are
-	// refused by [New], [Run] and the mcp command (exit 2), with a text that does not depend on the order of the options. The entry document
-	// and /mcp are not changed: an agent follows the links of the resources.
-	Docs []byte
 	// Pages serves the pages of a user interface under PagesPrefix, such as "/app", as the people of [WithAuth] (Experimental). It adds one
 	// way to carry an identity: under the prefix, and only there, a request with no Authorization header is read by its session cookie
 	// (Session), which goes through the same admission as a bearer token (the audience of the service, the kind of the principal lowered to a
@@ -184,15 +143,9 @@ func WithPlugin(p Plugin) (Handler, Option) {
 				c.pluginErrs = errors.Join(c.pluginErrs, fmt.Errorf("WithPlugin %q: the setting %q must begin with %q", p.Name, key, p.Name+"."))
 			}
 		}
-		opts := []Option{WithSeed(p.Seed), plugSettings(p.Settings...), plugLoginMethods(p.LoginMethods...), plugPublicAuthorization(p.PublicAuthorization...), plugCrossOrigin(p.CrossOrigin...), plugRoutes(p.Name, p.Routes)}
-		if p.Public != nil || len(p.PublicPaths) > 0 {
-			opts = append(opts, plugPublic(p.Public, p.PublicPaths...))
-		}
+		opts := []Option{WithSeed(p.Seed), plugSettings(p.Settings...), plugLoginMethods(p.LoginMethods...), plugRoutes(p.Name, p.Routes)}
 		if p.Bearer != nil {
 			opts = append(opts, WithMiddleware(p.Bearer))
-		}
-		if p.Docs != nil {
-			opts = append(opts, plugDocs(p.Docs))
 		}
 		if p.Pages != nil || p.PagesPrefix != "" {
 			opts = append(opts, plugPages(p.PagesPrefix, p.Pages, p.Session))

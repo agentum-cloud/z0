@@ -13,22 +13,9 @@ import (
 // A fragment may not take a path z0 makes: a resource, /batch or the entry.
 func TestWithDocsRefusesAPathOfZ0(t *testing.T) {
 	for _, p := range []string{"/orders", "/orders/{id}", "/batch", "/"} {
-		d, err := ParseDocs([]byte(`{"paths": {"` + p + `": {"get": {"responses": {}}}}}`))
-		if err != nil {
-			t.Fatal(err)
-		}
+		d := Docs{Paths: map[string]obj{p: {"get": obj{"responses": obj{}}}}}
 		if _, err := OpenAPI([]model.Resource{order}, WithDocs(d)); err == nil || !strings.Contains(err.Error(), `path "`+p+`"`) {
 			t.Errorf("%s: %v", p, err)
-		}
-	}
-}
-
-// A legacy fragment states bearer: [] only: a scope it names is one nothing checks (rg3a2-4); the scope of a route comes from its row.
-func TestWithDocsRefusesABearerScope(t *testing.T) {
-	for sec, ok := range map[string]bool{`[{"bearer": []}]`: true, `[{"bearer": ["x"]}]`: false} {
-		_, err := ParseDocs([]byte(`{"paths": {"/me": {"get": {"security": ` + sec + `, "responses": {}}}}}`))
-		if ok != (err == nil) || !ok && !strings.Contains(err.Error(), "states bearer scopes") {
-			t.Errorf("%s: %v", sec, err)
 		}
 	}
 }

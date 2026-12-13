@@ -206,18 +206,6 @@ func TestStartRefusesABadRoute(t *testing.T) {
 	if err := checkOf(other); err == nil || !strings.Contains(err.Error(), "not in the Only of the plugin's Handler") {
 		t.Errorf("an override without Only: %v", err)
 	}
-	// a legacy Public, PublicPaths or CrossOrigin path is a public path too: a bearer route may not share it
-	for name, p := range map[string]Plugin{
-		"legacy public":     {Name: "old", Public: ok, PublicPaths: []string{"/dup"}, Routes: []Route{{Method: "GET", Path: "/dup", ID: "dup_get", Handler: ok}}},
-		"legacy cross":      {Name: "old", CrossOrigin: []string{"/dup"}, Routes: []Route{{Method: "GET", Path: "/dup", ID: "dup_get", Handler: ok}}},
-		"public with route": {Name: "old", Public: ok, PublicPaths: []string{"/dup"}, Routes: []Route{{Method: "POST", Path: "/dup", ID: "dup_post", Public: true, Handler: ok}}},
-	} {
-		_, o := WithPlugin(p)
-		err := checkOf(o)
-		if want := name != "public with route"; want != (err != nil && strings.Contains(err.Error(), "public or behind the token, never both")) {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
 	// a route that serves the action's row rightly is no fault
 	if err := checkOf(routedPlugin(Route{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Handler: ok})); err != nil {
 		t.Errorf("a right override: %v", err)

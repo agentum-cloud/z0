@@ -84,8 +84,8 @@ func New(schemas []Interface, opts ...Option) (*App, error) {
 	return newApp(context.Background(), rs, os.Getenv, os.Stderr, c)
 }
 
-// publicMark is in the context of a request to a WithPublic path while it runs through the middleware functions. Its value is the
-// Authorization header the client sent, kept for the handler of a WithPublicAuthorization path and empty for every other.
+// publicMark is in the context of a request to a public Route while it runs through the middleware functions. Its value is the
+// Authorization header the client sent, kept for the handler of a Route with Authorization and empty for every other.
 type publicMark struct{}
 
 func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*App, error) {
@@ -344,7 +344,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(a.carry(model.Unmarked(r.Context())), a.timeout) // a mark a kept context carries is not the network's
 	defer cancel()
-	defer func() { // a WithPublic handler and a middleware run outside the recover of the API: net/http would log the value of their panic, which may be a credential
+	defer func() { // a public Route's handler and a middleware run outside the recover of the API: net/http would log the value of their panic, which may be a credential
 		if p := recover(); p != nil {
 			if e, _ := p.(error); !errors.Is(e, http.ErrAbortHandler) {
 				slog.Error("panic in a public handler or a middleware", "type", fmt.Sprintf("%T", p)) // the type, never the value

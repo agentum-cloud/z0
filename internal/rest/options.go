@@ -20,7 +20,7 @@ type options struct {
 	// routeScopes are the scopes of the routes behind the token, which the bearer scheme lists too
 	routeScopes []string
 	pages       map[string]extra  // pages served at a fixed path, by pattern: "GET /_explorer"
-	docs        []Docs            // WithDocs: fragments merged into the OpenAPI document
+	docs        []Docs            // WithDocs: the routes' entries merged into the OpenAPI document
 	files       *files            // WithFiles
 	trustID     bool              // WithRequestIDHeader: a valid X-Request-Id is the id of the request
 	links       map[string]string // WithLink: relation to path, linked from the entry with no route of its own
@@ -113,7 +113,7 @@ func WithBearer(scopes ...string) Option {
 	return func(o *options) { o.bearer, o.routeScopes = true, append(o.routeScopes, scopes...) }
 }
 
-// WithDocs merges the fragment d, of the routes a module serves itself, into the document OpenAPI makes (the handler is not changed).
+// WithDocs merges d, the entries of the routes a module serves itself, into the document OpenAPI makes (the handler is not changed).
 func WithDocs(d Docs) Option { return func(o *options) { o.docs = append(o.docs, d) } }
 
 // WithPage makes the handler serve h at pattern ("GET /_explorer"), beside the routes of the resources, and link it from the

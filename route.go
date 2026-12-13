@@ -131,8 +131,8 @@ func (c config) overrideOptions(rs []model.Resource) []rest.Option {
 	return o
 }
 
-// publicSet is the public routes of the service: exact paths with a handler for each method ("" is any method, what Plugin.Public is), and
-// the tails (the prefix of a {name...} route, with its slash).
+// publicSet is the public routes of the service: exact paths with a handler for each method, and the tails (the prefix of a {name...}
+// route, with its slash).
 type publicSet struct {
 	exact map[string]map[string]http.Handler
 	tails map[string]http.Handler
@@ -140,9 +140,6 @@ type publicSet struct {
 
 func (c config) publicSet() publicSet {
 	s := publicSet{exact: map[string]map[string]http.Handler{}, tails: map[string]http.Handler{}}
-	for p, h := range c.public {
-		s.exact[p] = map[string]http.Handler{"": h}
-	}
 	for _, d := range c.routes {
 		if !d.Public || d.Handler == nil {
 			continue
@@ -242,12 +239,9 @@ func (c config) bearerTable(rs []model.Resource) map[string]map[string]http.Hand
 }
 
 // crossSet is the operations a browser may write from another origin, by [rest.CrossKey]: the routes' with CrossOrigin by their method and
-// path, never by the path alone, and Plugin.CrossOrigin's paths (the legacy one, which names no method) for any method.
+// path, never by the path alone.
 func (c config) crossSet() map[string]bool {
 	m := map[string]bool{}
-	for p := range c.cross {
-		m[rest.CrossKey("", p)] = true
-	}
 	for _, d := range c.routes {
 		if d.CrossOrigin {
 			m[rest.CrossKey(d.Method, d.Path)] = true
@@ -257,12 +251,9 @@ func (c config) crossSet() map[string]bool {
 }
 
 // ownAuthSet is the public operations whose handler sees the Authorization header, by [rest.CrossKey]: a route's by its method and path,
-// never by the path alone (the other method of the path gets none), and Plugin.PublicAuthorization's paths (the legacy one) for any method.
+// never by the path alone (the other method of the path gets none).
 func (c config) ownAuthSet() map[string]bool {
 	m := map[string]bool{}
-	for p := range c.ownAuth {
-		m[rest.CrossKey("", p)] = true
-	}
 	for _, d := range c.routes {
 		if d.Authorization {
 			m[rest.CrossKey(d.Method, d.Path)] = true
@@ -277,11 +268,11 @@ func ownsAuth(own map[string]bool, r *http.Request) bool {
 	if method == http.MethodHead {
 		method = http.MethodGet
 	}
-	return own[rest.CrossKey(method, r.URL.Path)] || own[rest.CrossKey("", r.URL.Path)]
+	return own[rest.CrossKey(method, r.URL.Path)]
 }
 
-// overlaps is the routes behind the token whose path a public handler serves too (an exact public path, a clean path under a public tail,
-// a Plugin.Public or Plugin.CrossOrigin path): the public side would answer every method, so the declared route would never be served.
+// overlaps is the routes behind the token whose path a public route serves too (an exact public path, a clean path under a public tail):
+// a path is public or behind the token, never both.
 // Two tails may not share a prefix or nest either: one owner for a path.
 func (c config) overlaps(rows map[string]catalogueRow) (out []string) {
 	pub := c.publicSet()
@@ -297,9 +288,7 @@ func (c config) overlaps(rows map[string]catalogueRow) (out []string) {
 			tails = append(tails, d)
 		}
 		if _, public := pub.at(d.Path); public && !d.Public {
-			out = append(out, label(d)+"the path is also served by a public route or WithPublic: a path is public or behind the token, never both")
-		} else if c.cross[d.Path] && !d.Public {
-			out = append(out, label(d)+"the path is also a WithCrossOrigin path: a path is public or behind the token, never both")
+			out = append(out, label(d)+"the path is also served by a public route: a path is public or behind the token, never both")
 		}
 	}
 	for _, d := range tails {
@@ -326,8 +315,7 @@ func (c config) routePaths() []string {
 	return ps
 }
 
-// pick is the handler of method among ms, nil when none serves it: HEAD is served by the GET handler, the any-method handler ("") serves what
-// no method names.
+// pick is the handler of method among ms, nil when none serves it: HEAD is served by the GET handler.
 func pick(ms map[string]http.Handler, method string) http.Handler {
 	if h, ok := ms[method]; ok {
 		return h
@@ -335,7 +323,7 @@ func pick(ms map[string]http.Handler, method string) http.Handler {
 	if h, ok := ms[http.MethodGet]; ok && method == http.MethodHead {
 		return h
 	}
-	return ms[""]
+	return nil
 }
 
 // allowOf is the Allow header of the 405 on ms.
@@ -375,8 +363,7 @@ func answerPreflight(h http.Handler, cross map[string]bool) http.Handler {
 }
 
 // serveRoute serves r by the handler of ms for its method, or answers 405 with Allow. A preflight is never served by a handler: core
-// answered the ones of an opened method (answerPreflight), and any other is a 405, whatever the path serves, a legacy Plugin.Public
-// any-method handler included.
+// answered the ones of an opened method (answerPreflight), and any other is a 405, whatever the path serves.
 func serveRoute(w http.ResponseWriter, r *http.Request, ms map[string]http.Handler) {
 	h := pick(ms, r.Method)
 	if isPreflight(r) {

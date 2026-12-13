@@ -12,13 +12,13 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// FuzzPublicFault: a path that publicFault accepts is a path a module may take, whatever the bytes: it starts with /, is not /, is clean,
+// FuzzPublicFault: a path that routeFault accepts for a public route is a path a module may take, whatever the bytes: it starts with /, is not /, is clean,
 // holds no ?, # or %, names no resource and no name of z0, and is not one z0 serves under /.well-known; and the verdict is the same twice.
 func FuzzPublicFault(f *testing.F) {
 	rs := []model.Resource{{Plural: "orders"}}
 	f.Fuzz(func(t *testing.T, p string) {
-		err := newConfig([]Option{plugPublic(http.NotFoundHandler(), p)}).publicFault(rs)
-		if again := newConfig([]Option{plugPublic(http.NotFoundHandler(), p)}).publicFault(rs); (err == nil) != (again == nil) {
+		err := newConfig([]Option{plugPublic(http.NotFoundHandler(), p)}).routeFault(rs)
+		if again := newConfig([]Option{plugPublic(http.NotFoundHandler(), p)}).routeFault(rs); (err == nil) != (again == nil) {
 			t.Fatalf("%q: not deterministic", p)
 		}
 		if err != nil {

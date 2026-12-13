@@ -7,11 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/url"
 	"path"
-	"slices"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -65,8 +63,6 @@ func (c config) pagesFault(rs []model.Resource) error {
 	for _, r := range rs {
 		reserved = append(reserved, "/"+r.Plural)
 	}
-	reserved = slices.AppendSeq(reserved, maps.Keys(c.public))
-	reserved = slices.AppendSeq(reserved, maps.Keys(c.cross))
 	reserved = append(reserved, c.routePaths()...)
 	for _, r := range reserved {
 		if r == p.prefix || strings.HasPrefix(r, p.prefix+"/") || strings.HasPrefix(p.prefix, r+"/") {
@@ -74,7 +70,7 @@ func (c config) pagesFault(rs []model.Resource) error {
 		}
 	}
 	if _, ok := c.publicSet().at(p.session.Login); !ok {
-		return fmt.Errorf("WithPages: the Login %q is not a path given to WithPublic", p.session.Login)
+		return fmt.Errorf("WithPages: the Login %q is not a public Route", p.session.Login)
 	}
 	return nil
 }

@@ -22,7 +22,7 @@ var appOptions = map[string]bool{
 }
 
 // TestNoModuleOptionIsExported holds that the root exports no option a module could be given beside z0.WithPlugin: the twelve that a plugin
-// carries (WithHandler, WithPublic, WithSettings ...) are unexported, so a module that is given to an app is one Plugin() and an app cannot
+// carries (WithHandler, WithSettings ...) are unexported, so a module that is given to an app is one Plugin() and an app cannot
 // wire half of one. A new exported option is added to appOptions on purpose, as the app's and not a module's.
 func TestNoModuleOptionIsExported(t *testing.T) {
 	files, err := filepath.Glob("../../*.go")

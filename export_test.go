@@ -6,8 +6,32 @@ package z0
 import (
 	"context"
 	"fmt"
+	"hash/crc32"
+	"net/http"
+	"strings"
 	"testing"
 )
+
+// plugPublic is the one test shim of the legacy Plugin.Public: h served at each of paths for every method, as public Routes (the IDs are
+// made from the method and the path, so two paths never share one). A path that is no path of a module is the route fault of that path.
+func plugPublic(h http.Handler, paths ...string) Option {
+	var rs []Route
+	for _, p := range paths {
+		for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+			rs = append(rs, Route{Method: m, Path: p, ID: fmt.Sprintf("pub_%08x_%s", crc32.ChecksumIEEE([]byte(p)), strings.ToLower(m)), Public: true, Handler: h})
+		}
+	}
+	return plugRoutes("shim", rs)
+}
+
+// plugCrossOrigin is the shim of the legacy Plugin.CrossOrigin: a public POST route at each path that answers nothing, open to another origin.
+func plugCrossOrigin(paths ...string) Option {
+	var rs []Route
+	for _, p := range paths {
+		rs = append(rs, Route{Method: http.MethodPost, Path: p, ID: fmt.Sprintf("cross_%08x", crc32.ChecksumIEEE([]byte(p))), Public: true, CrossOrigin: true, Handler: http.NotFoundHandler()})
+	}
+	return plugRoutes("shim", rs)
+}
 
 // exampleT is the testing.TB an Example has none of: what the scratch database needs of one.
 type exampleT struct {

@@ -5,6 +5,7 @@ package settings_test
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -21,8 +22,14 @@ func withSettings(s ...z0.AnySetting) z0.Option {
 	return o
 }
 
-// withPublic is the Option of a plugin that serves h at the paths with no token.
+// withPublic is the Option of a plugin that serves h at the paths with no token, for GET and POST.
 func withPublic(h http.Handler, paths ...string) z0.Option {
-	_, o := z0.WithPlugin(z0.Plugin{Name: "public", Public: h, PublicPaths: paths})
+	var rs []z0.Route
+	for _, p := range paths {
+		for _, m := range []string{http.MethodGet, http.MethodPost} {
+			rs = append(rs, z0.Route{Method: m, Path: p, ID: "pub_" + strings.ToLower(m) + strings.ReplaceAll(p, "/", "_"), Public: true, Handler: h})
+		}
+	}
+	_, o := z0.WithPlugin(z0.Plugin{Name: "public", Routes: rs})
 	return o
 }

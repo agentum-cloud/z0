@@ -97,7 +97,7 @@ A row that needs a person says so itself:
 
 ## Routes a script of another origin may call
 
-`Plugin.CrossOrigin: "/token"` takes exact paths, by the rules of `Plugin.Public`, and leaves a browser request of another origin to what serves them: the `Host` check stays, a cross-origin write is not refused with 403 `invalid_origin`, and z0 answers its preflight (`OPTIONS` with `Access-Control-Request-Method`) itself, before the token, the `WithMiddleware` functions and the handler: 204, `Access-Control-Allow-Origin: *`, the method asked, the request headers z0 reads (`Authorization`, `Content-Type`, `If-Match`, `Idempotency-Key`, `MCP-Protocol-Version` and the others of docs/stability.md; never what the preflight asks for), never credentials. No handler or middleware sees a preflight; the handler of the request sends the CORS headers of its answer. A path listed here must never take a cookie, or anything else a browser sends by itself, as the proof of who asks.
+`CrossOrigin: true` on a public `z0.Route` (for its method and exact path, by the rules of a public route) leaves a browser request of another origin to its handler: the `Host` check stays, a cross-origin write is not refused with 403 `invalid_origin`, and z0 answers its preflight (`OPTIONS` with `Access-Control-Request-Method`) itself, before the token, the `WithMiddleware` functions and the handler: 204, `Access-Control-Allow-Origin: *`, the method asked, the request headers z0 reads (`Authorization`, `Content-Type`, `If-Match`, `Idempotency-Key`, `MCP-Protocol-Version` and the others of docs/stability.md; never what the preflight asks for), never credentials. No handler or middleware sees a preflight; the handler of the request sends the CORS headers of its answer. A route marked so must never take a cookie, or anything else a browser sends by itself, as the proof of who asks.
 
 ## Pages: a session cookie under one prefix
 
@@ -105,8 +105,8 @@ A row that needs a person says so itself:
 interface at `/app` as the people of `WithAuth`. It adds one way to carry an identity, and only under the prefix: a request with no
 `Authorization` header is read by its session cookie, which `Verify` turns into a `Principal` through the admission of a bearer (the
 audience, the kind lowered to a person at most). `Verify` must accept only a token made for a browser session, never an access token or an
-API key. The API, `/mcp` and every path outside the prefix take a bearer token only and never read the cookie; the handler there sees none. The one exception is a `Plugin.Public` path, which
-no credential reaches and which gets the request as the browser sent it: a login and a logout need the cookie. A `Plugin.CrossOrigin` preflight
+API key. The API, `/mcp` and every path outside the prefix take a bearer token only and never read the cookie; the handler there sees none. The one exception is a public `Route`, which
+no credential reaches and which gets the request as the browser sent it: a login and a logout need the cookie. The preflight of a `CrossOrigin` route
 reaches the `WithMiddleware` functions without the session cookie too.
 
 - The cookie is read only for a request from the same origin (`Sec-Fetch-Site` is `same-origin` or `none`) or a top-level navigating `GET` or
@@ -124,25 +124,25 @@ reaches the `WithMiddleware` functions without the session cookie too.
   handler. It refuses `/mcp`, and every call that is not a read when the page was reached by `GET` or `HEAD`, so a link from another site
   never makes a page write. The page runs inside the `WithMiddleware` chain, and every answer under the prefix is `Cache-Control: no-store` with
   `Vary: Cookie, Authorization`.
-- `New` and `Run` refuse (exit 2) a prefix that is equal to, under or over a resource, a name of z0 or a `Plugin.Public` or `Plugin.CrossOrigin`
-  path, a cookie that does not start with `__Host-`, and a `Login` that is not a `Plugin.Public` path.
+- `New` and `Run` refuse (exit 2) a prefix that is equal to, under or over a resource, a name of z0 or the path of a `Route`,
+  a cookie that does not start with `__Host-`, and a `Login` that is not a public `Route`'s path.
 
 ## Public routes of a module
 
-`z0.Plugin{Public: h, PublicPaths: []string{"/auth/login", "/auth/token"}}` serves `h` at those exact paths with no token: a module's login and token endpoints are
+A `z0.Route{Method: "POST", Path: "/auth/login", ID: "login", Public: true, Handler: h}` of `Plugin.Routes` serves `h` at that exact path and method with no token: a module's login and token endpoints are
 called before the client has one. The paths are exact (`/auth/token/`, `//auth/token`, a prefix and another case are paths like any other,
 so 401 with `WithAuth`, 404 without). The request runs inside the Host and Origin check (a foreign Host is 403, so is a cross-site browser
 write) and the 30 second deadline, outside `WithAuth` and inside every `WithMiddleware` (the first given is the outermost, as for the
 other paths): a rate limiter, an access log or a request id covers the login too. A middleware sees the request with no `Authorization`
 header and no actor from z0, so one that needs a `Principal` must let a public path through (below); one that adds an `Authorization`
 header or sets an actor with `WithActor` is not heard, z0 removes both before `h`, which gets no actor or principal either, as `/healthz`
-does, and checks what it needs itself. The one exception: `Plugin.PublicAuthorization: "/auth/token"` gives `h` at those public paths, and
-only `h`, the `Authorization` header as the client sent it, for a route that checks credentials of its own (an OAuth token endpoint with
+does, and checks what it needs itself. The one exception: `Authorization: true` on a public route gives its handler, and
+only it, the `Authorization` header as the client sent it, for a route that checks credentials of its own (an OAuth token endpoint with
 `client_secret_basic`). z0 makes no principal and no actor from it, and the API still takes `Bearer` only. A browser can send Basic
-credentials by itself, so `h` never takes them as the proof of which person asks. A path that is not public is refused. A middleware that answers early (a 429, a 503) is honoured: `h` is not reached. The same
+credentials by itself, so `h` never takes them as the proof of which person asks. `Authorization` on a route that is not public is refused. A middleware that answers early (a 429, a 503) is honoured: `h` is not reached. The same
 function serves the API and the public routes, so a constructor runs once. Without `WithAuth` it is a mounted route. `New` and
 `Run` (exit 2) refuse a path without a leading `/`, `/`, a path that begins with a resource's plural or a name of z0 (`openapi.json`,
-`catalogue.json`, `mcp`, `batch`, `healthz`, `_explorer`), `/.well-known` itself and the paths z0 serves under it for RFC 9728 (`/.well-known/oauth-protected-resource` and anything after it; another exact path there, such as `/.well-known/jwks.json` or `/.well-known/oauth-authorization-server`, is allowed), a path given twice, and a nil handler. z0 puts no limit on the size of the body of a public request (only the 30 second deadline bounds the read), so `h` should wrap it in
+`catalogue.json`, `mcp`, `batch`, `healthz`, `_explorer`), `/.well-known` itself and the paths z0 serves under it for RFC 9728 (`/.well-known/oauth-protected-resource` and anything after it; another exact path there, such as `/.well-known/jwks.json` or `/.well-known/oauth-authorization-server`, is allowed), a path given twice, and a nil handler. z0 puts no limit on the size of the body of a public request (only the 30 second deadline bounds the read), so the handler should wrap it in
 `http.MaxBytesReader`. A route that needs the token goes in a `WithMiddleware`, which sees `PrincipalFrom`.
 A middleware that requires a principal lets the public paths through, as it lets `/healthz` through:
 
@@ -150,14 +150,7 @@ A middleware that requires a principal lets the public paths through, as it lets
 if _, ok := z0.PrincipalFrom(r.Context()); !ok && !slices.Contains([]string{"/healthz", "/_explorer", "/auth/login", "/auth/token"}, r.URL.Path) { /* refuse */ }
 ```
 
-`Plugin{Docs: fragment}` puts those routes in `/openapi.json`, so a client generated from the document and an AI agent see them. The fragment is
-OpenAPI 3.1 JSON, `{"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}`, every member optional, and z0 merges it into the document;
-without one the document does not change. Every path must be one given to `Plugin.Public` (a module describes its public routes, never a resource or
-a protected route). An operation says `security: []`, so it does not inherit the bearer requirement of the document: z0 adds it when absent and refuses
-any other requirement. A `$ref` may point only at `#/components/schemas/<name>`, of the fragment or of a schema z0 generates (such as `problem`).
-`New`, `Run` and the mcp command (exit 2) refuse bad JSON, another member, a path that is not public, a path or schema name of z0's or given
-twice, and a `$ref` to a schema that is nowhere or that is not a string, a schema name outside letters, digits, `.`, `-` and `_`, a path item member that is no lower case method, `summary`, `description`, `parameters`, `servers` or `x-` member; the text names each offender and does not depend on the order of the options. The entry document
-and `/mcp` do not change: agents follow the links of the resources, and a login belongs to the client.
+Each `Route` puts its own entry in `/openapi.json` (its `ID` as operationId, `Summary`, `Body`, `Answer`, `Status`), and a public one states `security: []`, so a client generated from the document and an AI agent see it. The entry document and `/mcp` do not change: agents follow the links of the resources, and a login belongs to the client.
 
 ## Anonymous reads: the visitor
 
