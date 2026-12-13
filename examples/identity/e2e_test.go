@@ -292,7 +292,7 @@ func TestE2E(t *testing.T) {
 	is("a key that holds api_keys:create is made", c, 201, b)
 	c, b, _ = do("POST", "/api_keys", str(b, "digest"), "", fmt.Sprintf(`{"name":"k3","kind":"agent","scopes":"api_keys:create","audience":%q}`, base))
 	is("a key with api_keys:create still cannot make a key: 403 forbidden (a key is not a login)", c, 403, b)
-	has("forbidden", b, `"forbidden"`)
+	has("the row login-required refused it", b, `"login-required"`)
 	c, b, _ = do("POST", "/auth/password", key, "", fmt.Sprintf(`{"new":%q}`, "never used password"))
 	is("a key cannot change a password: 403", c, 403, b)
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "0"}, nil).Connect(ctx,
