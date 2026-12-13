@@ -343,7 +343,7 @@
             "type": "string"
           },
           "record_id": {
-            "description": "The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed.",
+            "description": "The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed.",
             "maxLength": 36,
             "type": "string"
           },
@@ -458,7 +458,7 @@
             "type": "string"
           },
           "record_id": {
-            "description": "The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed.",
+            "description": "The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed.",
             "maxLength": 36,
             "type": "string"
           },
@@ -546,7 +546,7 @@
             ]
           },
           "record_id": {
-            "description": "The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed.",
+            "description": "The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed.",
             "maxLength": 36,
             "type": [
               "string",
@@ -650,7 +650,7 @@
             "type": "string"
           },
           "record_id": {
-            "description": "The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed.",
+            "description": "The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed.",
             "maxLength": 36,
             "type": "string"
           },
@@ -1771,7 +1771,7 @@
             "type": "boolean"
           },
           "record_id": {
-            "description": "The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed.",
+            "description": "The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed.",
             "maxLength": 36,
             "type": "string"
           },
@@ -1928,7 +1928,7 @@
             "type": "boolean"
           },
           "record_id": {
-            "description": "The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed.",
+            "description": "The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed.",
             "maxLength": 36,
             "type": "string"
           },
@@ -2066,7 +2066,7 @@
             ]
           },
           "record_id": {
-            "description": "The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed.",
+            "description": "The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed.",
             "maxLength": 36,
             "type": [
               "string",
@@ -2219,7 +2219,7 @@
             "type": "boolean"
           },
           "record_id": {
-            "description": "The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed.",
+            "description": "The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed.",
             "maxLength": 36,
             "type": "string"
           },
@@ -2952,7 +2952,7 @@
             "type": "string"
           },
           "target_id": {
-            "description": "The record waited for.",
+            "description": "The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete.",
             "maxLength": 36,
             "type": "string"
           },
@@ -3074,7 +3074,7 @@
             "type": "string"
           },
           "target_id": {
-            "description": "The record waited for.",
+            "description": "The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete.",
             "maxLength": 36,
             "type": "string"
           },
@@ -3190,7 +3190,7 @@
             ]
           },
           "target_id": {
-            "description": "The record waited for.",
+            "description": "The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete.",
             "maxLength": 36,
             "type": [
               "string",
@@ -3298,7 +3298,7 @@
             "type": "string"
           },
           "target_id": {
-            "description": "The record waited for.",
+            "description": "The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete.",
             "maxLength": 36,
             "type": "string"
           },

@@ -979,7 +979,7 @@ export interface components {
             input?: unknown;
             /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
             operation?: string;
-            /** @description The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed. */
+            /** @description The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
             /**
              * Format: int64
@@ -1027,7 +1027,7 @@ export interface components {
             input: unknown;
             /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
             operation: string;
-            /** @description The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed. */
+            /** @description The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
             /**
              * Format: int64
@@ -1062,7 +1062,7 @@ export interface components {
             input?: unknown;
             /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
             operation?: string | null;
-            /** @description The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed. */
+            /** @description The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string | null;
             /**
              * Format: int64
@@ -1101,7 +1101,7 @@ export interface components {
             input: unknown;
             /** @description The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed. */
             operation: string;
-            /** @description The record the operation acts on; none for an operation on a collection. Immutable: set on create, never changed. */
+            /** @description The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
             /**
              * Format: int64
@@ -1622,7 +1622,7 @@ export interface components {
              * @default false
              */
             planned?: boolean;
-            /** @description The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed. */
+            /** @description The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
             /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string;
@@ -1704,7 +1704,7 @@ export interface components {
              * @default false
              */
             planned?: boolean;
-            /** @description The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed. */
+            /** @description The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
             /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string;
@@ -1767,7 +1767,7 @@ export interface components {
             readonly plan?: unknown;
             /** @description True once the undo plan of a compensation is made; written by the engine. */
             planned?: boolean | null;
-            /** @description The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed. */
+            /** @description The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string | null;
             /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string | null;
@@ -1834,7 +1834,7 @@ export interface components {
              * @default false
              */
             planned?: boolean;
-            /** @description The record that started the run, empty for a schedule; written by the engine. Immutable: set on create, never changed. */
+            /** @description The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
             /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string;
@@ -2112,7 +2112,7 @@ export interface components {
              * @enum {string}
              */
             status?: "waiting" | "matched" | "timeout" | "cancelled" | "gone";
-            /** @description The record waited for. */
+            /** @description The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete. */
             target_id?: string;
             /** Format: int64 */
             try?: number;
@@ -2162,7 +2162,7 @@ export interface components {
              * @enum {string}
              */
             status?: "waiting" | "matched" | "timeout" | "cancelled" | "gone";
-            /** @description The record waited for. */
+            /** @description The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete. */
             target_id: string;
             /** Format: int64 */
             try: number;
@@ -2196,7 +2196,7 @@ export interface components {
             resource?: string | null;
             /** @enum {string|null} */
             status?: "waiting" | "matched" | "timeout" | "cancelled" | "gone" | null;
-            /** @description The record waited for. */
+            /** @description The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete. */
             target_id?: string | null;
             /** Format: int64 */
             try?: number | null;
@@ -2238,7 +2238,7 @@ export interface components {
              * @enum {string}
              */
             status?: "waiting" | "matched" | "timeout" | "cancelled" | "gone";
-            /** @description The record waited for. */
+            /** @description The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete. */
             target_id: string;
             /** Format: int64 */
             try: number;
