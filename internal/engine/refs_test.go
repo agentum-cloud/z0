@@ -700,6 +700,39 @@ func TestAChildWhoseHookRefusesItsDeleteIsReferencedAndTheReasonIsLogged(t *test
 	liveAll(t, s, true, [2]string{"team", team}, [2]string{"lock", lock})
 }
 
+// Law Reference.cascade_is_chain (a Hook's fault is not a refusal, lead ruling on the r3 findings of G5-C): a child whose Hook panics on its
+// delete did not answer: the delete of the parent fails with the Hook's own fault (a *HookRefusal marked fault, the server's 500 to a
+// client of the API), not 409 referenced, and nothing is deleted.
+func TestAChildWhoseHookPanicsOnItsDeleteIsNotReferenced(t *testing.T) {
+	rs := model.Link([]model.Resource{
+		{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}},
+		{Name: "lock", Plural: "locks",
+			Hook: func(_ context.Context, req model.Request, _ map[string]any) error {
+				if req.Op == model.OpDelete {
+					panic("the lock broke")
+				}
+				return nil
+			},
+			Fields: []model.Field{{Name: "team_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true}}},
+	})
+	s := testdb.NewStore(t, rs...)
+	var team, lock string
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		team = created(t, tx, rs, "team", model.Record{})
+		lock = created(t, tx, rs, "lock", model.Record{"team_id": team})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := deleteIn(t, t.Context(), s, rs, "team", team)
+	_, referenced := errors.AsType[*engine.Referenced](err)
+	hook, hooked := errors.AsType[*engine.HookRefusal](err)
+	if err == nil || referenced || !hooked || hook.Msg != "the hook failed" {
+		t.Fatalf("a delete of a team whose lock's Hook panics: %v, want the Hook's own fault, not 409 referenced", err)
+	}
+	liveAll(t, s, true, [2]string{"team", team}, [2]string{"lock", lock})
+}
+
 // rereadTx fails the Get of a member that follows the delete of a task, as PostgreSQL does with a 40001: the re-read of a record whose own
 // queue ran (a member with a cascade below it).
 type rereadTx struct {

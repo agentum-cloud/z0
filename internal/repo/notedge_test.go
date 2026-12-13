@@ -29,7 +29,9 @@ import (
 // The import of z0 is a stub with the builder type and the string builders (imports are not loaded: each package is checked on its own
 // files, which is fast and enough to type a call). The known ceiling: a name that is no constant (a variable, a call's result) and a
 // constant of another package are not read; a wrapper that returns a builder it got from a non-string builder (z0.Int) is not typed; a
-// field named by meaning (actor, user, client) has no _id to see.
+// wrapper declared in another package (its call is no call of z0's builder to a package checked on its own files) and a wrapper that
+// returns a z0.Field (the builder already ended) are not seen: the review of a new field builder covers them (lead ruling, G5-C r3);
+// a field named by meaning (actor, user, client) has no _id to see.
 
 const z0Path = "github.com/agentum-cloud/z0"
 

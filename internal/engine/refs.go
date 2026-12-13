@@ -181,6 +181,8 @@ func queueCascade(ctx context.Context, tx model.Tx, r model.Resource, id string)
 				_, found, err := OpDelete(ctx, tx, kind, kidID, q.by, 0)
 				_, denied := errors.AsType[*model.Refusal](err)
 				hook, hooked := errors.AsType[*HookRefusal](err)
+				// a Hook that panicked or whose Writer failed did not answer: its fault reaches the caller as it is, never hidden as a conflict
+				hooked = hooked && !hook.fault
 				if hooked { // the reason is the kid's own: the parent's actor may not read it, the log does
 					slog.ErrorContext(ctx, "z0: the Hook of a child refused its delete, so the delete of its parent is refused", "resource", in.From, "field", in.Field, "reason", hook.Msg)
 				}
