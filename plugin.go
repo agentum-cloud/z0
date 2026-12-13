@@ -96,9 +96,10 @@ type Plugin struct {
 	// mcp command (exit 2).
 	PublicAuthorization []string
 	// CrossOrigin leaves the requests that a browser sends from another origin to these exact paths to what serves them: such a write is not
-	// refused with 403 invalid_origin, and with [WithAuth] a preflight (OPTIONS with Access-Control-Request-Method) reaches the
-	// [WithMiddleware] chain with no token and no principal (a Public path gets it anyway). z0 adds no CORS header: the handler or the
-	// middleware of the path sends them and decides what it takes from another origin. NEVER list a path whose handler takes a cookie, or
+	// refused with 403 invalid_origin. z0 answers the preflight (OPTIONS with Access-Control-Request-Method) of such a path itself, before
+	// the token, the [WithMiddleware] chain and the handler: 204, any origin, the method asked, the headers Authorization and Content-Type,
+	// never credentials; no handler or middleware sees a preflight. The handler of the request itself sends the CORS headers of its
+	// answer and decides what it takes from another origin. NEVER list a path whose handler takes a cookie, or
 	// anything else a browser sends by itself, as the proof of who asks: any page could then act as its visitor. The Host check stays. A path
 	// follows the rules of PublicPaths; it needs not be one of them, but it may not be a public path of another plugin.
 	CrossOrigin []string
@@ -110,7 +111,8 @@ type Plugin struct {
 	// z0 merges it into the document it makes, and the document without any fragment does not change. A path is either exactly one of
 	// PublicPaths, whose operations state security: [] (z0 adds it when absent, so the route does not inherit the bearer requirement of the
 	// document; any other requirement is refused), or a route behind the token that Bearer serves, every operation of which states
-	// security: [{"bearer": []}] (the fragment gives its 401; with no [WithAuth] z0 states []). A plugin cannot redefine a path of z0. Only
+	// security: [{"bearer": []}], with no scope name (a fragment names none: the scope of a [Route] is derived from its ID, and the fragment
+	// gives the 401; with no [WithAuth] z0 states []). A plugin cannot redefine a path of z0. Only
 	// the document says this: z0 does not check that the route exists or asks a token. The only $ref allowed are
 	// #/components/schemas/<name>, of a schema of the fragment or one z0 generates. A path or a schema name that z0 generates or that is
 	// given twice, a fragment that is not valid JSON or has another member, and a path that is neither a public path nor behind the token are

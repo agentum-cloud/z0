@@ -40,8 +40,9 @@ type Route struct {
 	Summary string
 	// Public serves the route with no token. Authorization gives its handler the Authorization header as the client sent it (a route that
 	// checks credentials of its own, such as an OAuth token endpoint), and needs Public. CrossOrigin leaves the requests a browser sends from
-	// another origin to the handler: its OPTIONS preflight is the handler's too, and the handler sends the CORS headers. NEVER set it on a
-	// route whose handler takes a cookie as the proof of who asks. Form says the body is application/x-www-form-urlencoded, in the document.
+	// another origin to the handler, which sends the CORS headers of its answer; core answers the OPTIONS preflight itself (204, any origin, the
+	// method asked, the headers Authorization and Content-Type, no credentials) and no handler ever sees one. NEVER set it on a route whose
+	// handler takes a cookie as the proof of who asks. Form says the body is application/x-www-form-urlencoded, in the document.
 	Public, Authorization, CrossOrigin, Form bool
 	// Body is the request body and Answer the answer, as the document states them; Status is the status of the answer (200 when 0).
 	Body, Answer Body
@@ -198,11 +199,13 @@ func scopesOf(ops []Operation) (out []string) {
 	return out
 }
 
-// needScope runs h for a request whose token holds scope, or is not checked; else it refuses as a row's missing scope is refused (403
-// insufficient_scope naming it, with the challenge), before h.
+// needScope runs h for a request whose token holds scope; else it refuses as a row's missing scope is refused (403 insufficient_scope naming
+// it, with the challenge), before h. Every token needs it, one that z0 does not check against the names of the schema too (a token of
+// "openid profile"): a route has no permission table behind it, so its scope is its only gate. A request with no token at all (an app with
+// no [WithAuth], whose middleware judged who asks) is the middleware's.
 func needScope(scope string, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if held, checked := model.ActorFrom(r.Context()).CheckedScopes(); checked && !slices.Contains(held, scope) {
+		if tok := model.ActorFrom(r.Context()).Token; tok != nil && !slices.Contains(tok.Scopes, scope) {
 			rest.InsufficientScope(w, r, []string{scope})
 			return
 		}
@@ -318,34 +321,63 @@ func (c config) routePaths() []string {
 	return ps
 }
 
-// pick is the handler of method among ms, or the Allow header of the 405: HEAD is served by the GET handler, the any-method handler ("")
-// serves what no method names.
-func pick(ms map[string]http.Handler, method string) (http.Handler, string) {
+// pick is the handler of method among ms, nil when none serves it: HEAD is served by the GET handler, the any-method handler ("") serves what
+// no method names.
+func pick(ms map[string]http.Handler, method string) http.Handler {
 	if h, ok := ms[method]; ok {
-		return h, ""
+		return h
 	}
 	if h, ok := ms[http.MethodGet]; ok && method == http.MethodHead {
-		return h, ""
+		return h
 	}
-	if h, ok := ms[""]; ok {
-		return h, ""
-	}
+	return ms[""]
+}
+
+// allowOf is the Allow header of the 405 on ms.
+func allowOf(ms map[string]http.Handler) string {
 	methods := slices.Sorted(maps.Keys(ms))
 	if _, ok := ms[http.MethodGet]; ok {
 		methods = append(methods, http.MethodHead)
 	}
-	return nil, strings.Join(methods, ", ")
+	return strings.Join(methods, ", ")
 }
 
-// serveRoute serves r by the handler of ms for its method, or answers 405 with Allow. The preflight of a CrossOrigin operation (cross, by
-// method and path) is served by the handler of the method it asks for; the preflight of another method is a 405.
-func serveRoute(w http.ResponseWriter, r *http.Request, ms map[string]http.Handler, cross map[string]bool) {
-	method := r.Method
-	if asked := r.Header.Get("Access-Control-Request-Method"); method == http.MethodOptions && asked != "" && rest.Crossed(cross, r) {
-		method = asked
+// isPreflight says r is a CORS preflight: an OPTIONS with an Access-Control-Request-Method.
+func isPreflight(r *http.Request) bool {
+	return r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != ""
+}
+
+// answerPreflight answers the preflight of every operation in cross (by method and path) itself, before anything else of z0 or of a plugin
+// sees it: a preflight carries no credentials (Fetch), so no handler, middleware or token check is its to run, and none can be tricked into
+// running a route's handler for it. The answer is 204 with the CORS headers of a bearer client: any origin, the method asked, the headers
+// Authorization and Content-Type, and never Access-Control-Allow-Credentials (a bearer token is no ambient credential). The response to the
+// request itself carries the headers its handler sets.
+func answerPreflight(h http.Handler, cross map[string]bool) http.Handler {
+	if len(cross) == 0 {
+		return h
 	}
-	h, allow := pick(ms, method)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isPreflight(r) && rest.Crossed(cross, r) {
+			hd := w.Header()
+			hd.Set("Access-Control-Allow-Origin", "*")
+			hd.Set("Access-Control-Allow-Methods", r.Header.Get("Access-Control-Request-Method"))
+			hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// serveRoute serves r by the handler of ms for its method, or answers 405 with Allow. A preflight is never served by a handler: core
+// answered the ones of an opened method (answerPreflight), and any other is a 405.
+func serveRoute(w http.ResponseWriter, r *http.Request, ms map[string]http.Handler) {
+	var h http.Handler
+	if !isPreflight(r) {
+		h = pick(ms, r.Method)
+	}
 	if h == nil {
+		allow := allowOf(ms)
 		w.Header().Set("Allow", allow)
 		rest.Authentication(w, http.StatusMethodNotAllowed, "this path is served for "+allow+" only")
 		return

@@ -248,19 +248,20 @@ func TestPagesTheCookieIsReadOnlyUnderThePrefix(t *testing.T) {
 	if len(f.seen.logout) != 1 || f.seen.logout[0] != sidCookie+"=sess" {
 		t.Errorf("the public /logout saw %q", f.seen.logout)
 	}
-	// the paths z0 itself serves, and the preflight of a WithCrossOrigin path, reach the middleware without the session cookie
+	// the paths z0 itself serve reach the middleware without the session cookie; the preflight of a WithCrossOrigin path is core's own answer
+	// (204), and reaches neither the middleware nor the session
 	before := len(f.seen.outside)
 	cookies := []string{"Cookie", sidCookie + "=sess; theme=dark"}
 	f.do("GET", "/healthz", hdrs(cookies, fetchSame)...)
 	f.do("GET", "/_explorer", hdrs(cookies, fetchSame)...)
-	f.do("OPTIONS", "/hook", hdrs(cookies, []string{"Origin", "https://evil.example", "Access-Control-Request-Method", "POST"})...)
+	pre := f.do("OPTIONS", "/hook", hdrs(cookies, []string{"Origin", "https://evil.example", "Access-Control-Request-Method", "POST"})...)
 	seen := f.seen.outside[before:]
-	if len(seen) != 3 {
-		t.Fatalf("/healthz, /_explorer and the preflight of /hook reached the middleware %d times, want 3", len(seen))
+	if len(seen) != 2 || pre.Code != 204 || pre.Header().Get("Access-Control-Allow-Methods") != "POST" || f.sess.Load() != 0 {
+		t.Fatalf("/healthz and /_explorer reached the middleware %d times, want 2; the preflight of /hook: %d %v (session calls %d), want core's 204", len(seen), pre.Code, pre.Header(), f.sess.Load())
 	}
 	for i, c := range seen {
 		if c != "theme=dark" {
-			t.Errorf("request %d of /healthz, /_explorer, /hook: the middleware saw the cookies %q, want only theme=dark", i, c)
+			t.Errorf("request %d of /healthz, /_explorer: the middleware saw the cookies %q, want only theme=dark", i, c)
 		}
 	}
 	// a visitor (WithAnonymous) outside the prefix carries no session cookie either

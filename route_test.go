@@ -22,6 +22,12 @@ func (Mailbag) Actions() []Action { return []Action{Act("seal")} }
 
 func init() { rowsOf[reflect.TypeOf(Mailbag{})] = "[" + allowRow + "]" }
 
+// A Pinged declares the scope routes:ping, which is the scope of a route behind the token whose ID is ping (rg3a2-3).
+type Pinged struct{ Schema }
+
+func (Pinged) Fields() []Field  { return []Field{String("label").MaxLen(20).Default("")} }
+func (Pinged) Scopes() []string { return []string{"routes:ping"} }
+
 var sealOnly = []Need{{"mailbag", "seal"}}
 
 // routedPlugin is the plugin "post", which owns the action seal of a mailbag, with the routes rs.
@@ -36,7 +42,7 @@ func text(s string) http.Handler {
 
 // checkOf is the start check of the options over the mailbags, with no store: the error New would refuse with.
 func checkOf(opts ...Option) error {
-	rs, err := resources([]Interface{Mailbag{}, Key{}})
+	rs, err := resources([]Interface{Mailbag{}, Key{}, Pinged{}})
 	if err != nil {
 		return err
 	}
@@ -49,7 +55,8 @@ func TestMountedRoutesAreTheDeclarations(t *testing.T) {
 	verify := func(_ context.Context, tok string) (Principal, error) {
 		p := Principal{Actor: "u1", Audience: []string{"http://127.0.0.1"}}
 		switch tok {
-		case "good":
+		case "good": // the scopes of the route echo and of the override seal: a route behind the token needs its own
+			p.Scopes = []string{"routes:echo", "mailbags:seal"}
 			return p, nil
 		case "noscope":
 			p.CheckScopes, p.Scopes = true, []string{"mailbags:list"}
@@ -122,7 +129,7 @@ func TestMountedRoutesAreTheDeclarations(t *testing.T) {
 }
 
 // CrossOrigin is the operation's, method and path: a GET marked CrossOrigin opens the GET of its path, never the POST of the same path
-// (a cross-origin POST is a 403, and the preflight of a POST is a 405), and the preflight of the GET is the GET handler's.
+// (a cross-origin POST is a 403, and the preflight of a POST is a 405), and the preflight of the GET is core's (204), never the handler's.
 func TestCrossOriginIsKeyedByMethodAndPath(t *testing.T) {
 	t.Parallel()
 	_, ts := postgresApp(t, []Interface{Mailbag{}}, routedPlugin(
@@ -142,7 +149,7 @@ func TestCrossOriginIsKeyedByMethodAndPath(t *testing.T) {
 		{"GET", site, 200, "get GET /open"},
 		{"POST", site, 403, ""},
 		{"POST", nil, 200, "post POST /open"},
-		{"OPTIONS", preflight("GET"), 200, "get OPTIONS /open"},
+		{"OPTIONS", preflight("GET"), 204, ""},
 		{"OPTIONS", preflight("POST"), 405, ""},
 	} {
 		code, body := send(t, c.method, ts.URL+"/open", "", "", c.h...)
@@ -184,6 +191,7 @@ func TestStartRefusesABadRoute(t *testing.T) {
 		"tail prefix brace":      {[]Route{pub("a", "/a/{b}/{c...}")}, "only an override of an action and a public GET tail"},
 		"public and bearer":      {[]Route{{Method: "POST", Path: "/mix", ID: "mix_post", Public: true, Handler: ok}, {Method: "GET", Path: "/mix", ID: "mix_get", Handler: ok}}, "public or behind the token, never both"},
 		"bearer under a tail":    {[]Route{pub("t", "/t/{f...}"), {Method: "GET", Path: "/t/in", ID: "t_in", Handler: ok}}, "public or behind the token, never both"},
+		"scope of a resource":    {[]Route{{Method: "GET", Path: "/p", ID: "ping", Handler: ok}}, `the scope "routes:ping" is also the scope of an operation of a resource`},
 		"nested tails":           {[]Route{pub("a", "/a/{f...}"), pub("b", "/a/b/{g...}")}, "a path has one owner"},
 		"tails of one prefix":    {[]Route{pub("a", "/a/{f...}"), pub("b", "/a/{g...}")}, "a path has one owner"},
 	}
@@ -242,7 +250,7 @@ func echoAuth(label string) http.Handler {
 
 func tokenVerifier(_ context.Context, tok string) (Principal, error) {
 	if tok == "good" {
-		return Principal{Actor: "u1", Audience: []string{"http://127.0.0.1"}}, nil
+		return Principal{Actor: "u1", Audience: []string{"http://127.0.0.1"}, Scopes: []string{"routes:me"}}, nil // a route behind the token needs its scope
 	}
 	return Principal{}, ErrInvalidToken
 }

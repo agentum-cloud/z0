@@ -15,8 +15,8 @@ import (
 	"testing"
 )
 
-// A route behind the token that overrides no action needs the scope derived from its ID, "routes:<ID>" (rg3a-12): a checked token without
-// it is refused as a row's missing scope is (403 insufficient_scope) and the handler does not run; z0.Scopes and the OpenAPI document list it.
+// A route behind the token that overrides no action needs the scope derived from its ID, "routes:<ID>" (rg3a-12, rg3a2-5): a token without it,
+// checked or not ("openid profile" too), is refused as a row's missing scope is (403 insufficient_scope) and the handler does not run; z0.Scopes and the OpenAPI document list it.
 func TestABearerRouteNeedsItsDerivedScope(t *testing.T) {
 	t.Parallel()
 	var ran atomic.Int32
@@ -29,6 +29,8 @@ func TestABearerRouteNeedsItsDerivedScope(t *testing.T) {
 		case "with":
 			p.CheckScopes, p.Scopes = true, []string{"routes:ping"}
 		case "plain": // no name of the catalogue and no CheckScopes: judged by the rows alone, as any token of an IdP with its own names
+		case "openid": // protocol scopes only (rg3a2-5)
+			p.Scopes = []string{"openid", "profile"}
 		default:
 			return Principal{}, ErrInvalidToken
 		}
@@ -44,14 +46,14 @@ func TestABearerRouteNeedsItsDerivedScope(t *testing.T) {
 		tok  string
 		code int
 		want string
-	}{{"none", 403, "insufficient_scope"}, {"with", 200, "pong"}, {"plain", 200, "pong"}} {
+	}{{"none", 403, "insufficient_scope"}, {"with", 200, "pong"}, {"plain", 403, "insufficient_scope"}, {"openid", 403, "insufficient_scope"}} {
 		code, body := send(t, "GET", ts.URL+"/ping", "", "", "Authorization", "Bearer "+c.tok)
 		if code != c.code || !strings.Contains(body, c.want) || c.code == 403 && !strings.Contains(body, "routes:ping") {
 			t.Errorf("token %s: %d %q, want %d with %q", c.tok, code, body, c.code, c.want)
 		}
 	}
-	if ran.Load() != 2 {
-		t.Errorf("the handler ran %d times, want 2 (the token without the scope never reaches it)", ran.Load())
+	if ran.Load() != 1 {
+		t.Errorf("the handler ran %d times, want 1 (a token without the scope, checked or not, never reaches it: a route has no table behind it)", ran.Load())
 	}
 	got, err := Scopes([]Interface{Mailbag{}}, plugin)
 	if err != nil || !slices.Contains(got, "routes:ping") || slices.Contains(got, "routes:hello") || slices.Contains(got, "routes:seal_mailbag") {

@@ -23,6 +23,16 @@ func TestWithDocsRefusesAPathOfZ0(t *testing.T) {
 	}
 }
 
+// A legacy fragment states bearer: [] only: a scope it names is one nothing checks (rg3a2-4); the scope of a route comes from its row.
+func TestWithDocsRefusesABearerScope(t *testing.T) {
+	for sec, ok := range map[string]bool{`[{"bearer": []}]`: true, `[{"bearer": ["x"]}]`: false} {
+		_, err := ParseDocs([]byte(`{"paths": {"/me": {"get": {"security": ` + sec + `, "responses": {}}}}}`))
+		if ok != (err == nil) || !ok && !strings.Contains(err.Error(), "states bearer scopes") {
+			t.Errorf("%s: %v", sec, err)
+		}
+	}
+}
+
 // With no fragment the document is the golden one: an empty Docs changes nothing.
 func TestWithDocsEmptyChangesNothing(t *testing.T) {
 	a, _ := OpenAPI([]model.Resource{order})

@@ -72,6 +72,13 @@ func ParseDocs(raw []byte) (Docs, error) {
 			errs = append(errs, errors.New("WithDocs: a tag has no name"))
 		}
 	}
+	for _, p := range slices.Sorted(maps.Keys(d.Paths)) { // a scope list is written only from a route row of Operations, never by a fragment
+		for _, m := range httpMethods {
+			if op, ok := d.Paths[p][m].(obj); ok && scoped(op["security"]) {
+				errs = append(errs, fmt.Errorf("WithDocs: %s %q states bearer scopes: a fragment states bearer: [] (the scope of a route is derived from its ID)", m, p))
+			}
+		}
+	}
 	return d, errors.Join(errs...)
 }
 
@@ -189,6 +196,15 @@ func isBearer(v any) bool {
 	o, ok := l[0].(obj)
 	_, names := o["bearer"].([]any)
 	return ok && len(o) == 1 && names
+}
+
+// scoped says v is the requirement of the bearer token with scope names: [{"bearer": ["x"]}].
+func scoped(v any) bool {
+	if !isBearer(v) {
+		return false
+	}
+	names, _ := v.([]any)[0].(obj)["bearer"].([]any)
+	return len(names) > 0
 }
 
 func has(m obj, k string) bool { _, ok := m[k]; return ok }

@@ -110,16 +110,6 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		h = authenticate(h, ac, !c.noMCP)
 	}
 	cross, own, public := c.crossSet(), c.ownAuthSet(), c.publicSet()
-	if c.auth != nil && len(cross) > 0 { // a preflight carries no token: it passes, with no principal, to what serves the path
-		inner := h
-		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" && rest.Crossed(cross, r) {
-				mw.ServeHTTP(w, ac.pass(r, model.WithActor(r.Context(), model.Actor{}), false))
-				return
-			}
-			inner.ServeHTTP(w, r)
-		})
-	}
 	if len(public.exact) > 0 || len(public.tails) > 0 { // outside authenticate: exact path, no token, no actor, like /healthz; inside the one middleware chain
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -134,6 +124,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 			inner.ServeHTTP(w, r)
 		})
 	}
+	h = answerPreflight(h, cross) // a preflight carries no token and reaches no handler, middleware or token check: core answers it
 	a.h = rest.RequestID(rest.Guard(h, hosts, cross, origins...), c.requestID)
 	return a, nil
 }
@@ -193,7 +184,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		return nil, err
 	}
 	h := api
-	cross, own, public := c.crossSet(), c.ownAuthSet(), c.publicSet()
+	own, public := c.ownAuthSet(), c.publicSet()
 	if bearer := c.bearerTable(ers); len(bearer) > 0 { // the routes behind the token, after the token is checked and the middleware has run
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if ms, ok := bearer[r.URL.Path]; ok {
@@ -201,7 +192,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 					rest.Unauthenticated(w, r)
 					return
 				}
-				serveRoute(w, r, ms, cross)
+				serveRoute(w, r, ms)
 				return
 			}
 			api.ServeHTTP(w, r)
@@ -217,7 +208,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 				if ownsAuth(own, r) && len(authorization) > 0 { // what the client sent, never what a middleware added
 					pr.Header["Authorization"] = slices.Clone(authorization)
 				}
-				serveRoute(w, pr, ms, cross)
+				serveRoute(w, pr, ms)
 			} else {
 				http.NotFound(w, r)
 			}
