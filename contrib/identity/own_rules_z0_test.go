@@ -21,15 +21,15 @@ import (
 )
 
 // The rows of these tests. ownRows are what an app seeds so that a user reads their own record, reads and lists their own keys, renames or
-// deletes one of them with the scope identity:keys, and a person's access token makes a key directly.
+// deletes one of them (core holds a key to api_keys:update and api_keys:delete), and a person's access token makes a key directly.
 const (
 	allowAllRow = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
 	ownUserRow  = `{"key":"own-user","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	ownKeyReads = `{"key":"own-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
-	// ownKeyWrites are two rows: a login (a direct person, which carries no scope names) and a token that holds the scope identity:keys
+	// ownKeyWrites are two rows: a login (a direct person, which carries no scope names) and a token that holds api_keys:update or api_keys:delete (core's check)
 	ownKeyWrites = `{"key":"own-writes-login","when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},` +
 		`{"field":"$request.kind","eq":"person"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
-		`{"key":"own-writes","when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"field":"$request.scopes","has":"identity:keys"},` +
+		`{"key":"own-writes","when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},` +
 		`{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	personMints = `{"key":"person-mints","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},` +
 		`{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$request.token","eq":"access"}]},"then":{"effect":"allow"}}`

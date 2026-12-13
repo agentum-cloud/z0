@@ -35,8 +35,8 @@ func TestMintIsJudgedByTheTable(t *testing.T) {
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	out := r.mint(t, acc, keyBody("agent"), 201)
-	if _, ok := out["digest"]; ok {
-		t.Errorf("the answer holds the digest: %v", out)
+	if d := s(out, "digest"); !strings.HasPrefix(d, "z0k_") { // core shows the key once, in the member of its Digest field; the column holds its hash
+		t.Errorf("the answer does not hold the key: %v", out)
 	}
 	if c, _, _ := r.do(t, "GET", "/notes", s(out, "key"), ""); c != 200 {
 		t.Errorf("the key reads: %d", c)
@@ -58,7 +58,7 @@ func TestMintLimitsUnderAnAllowAllTable(t *testing.T) {
 	r := newAppRig(t, nil, nil, mintSeed("", ""))
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	key := s(r.mint(t, acc, keyBody("agent", "notes:read", "identity:keys"), 201), "key")
+	key := s(r.mint(t, acc, keyBody("agent", "notes:read"), 201), "key")
 	r.mint(t, acc, keyBody("person"), 400) // never a person
 	r.mint(t, key, keyBody("agent"), 403)  // a key never makes a key
 	for _, p := range []struct {
@@ -69,19 +69,13 @@ func TestMintLimitsUnderAnAllowAllTable(t *testing.T) {
 		r.mint(t, acc, keyBody("service"), 403)
 	}
 	r.edit.Store(func(q z0.Principal) z0.Principal { return q })
-	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/other"]}`, 403) // an audience the token lacks
-	_, _ = r.pool.Exec(t.Context(), `UPDATE identity.token SET scopes = '{identity:keys,notes:read}' WHERE kind = 'access'`)
-	for scope, body := range map[string]string{"notes:write": keyBody("agent", "notes:write")} {
-		c, got, hdr := r.do(t, "POST", "/api_keys", acc, body)
-		if c != 403 || got["code"] != "insufficient_scope" || !strings.Contains(hdr.Get("WWW-Authenticate"), `scope="`+scope+`"`) ||
-			!strings.Contains(hdr.Get("WWW-Authenticate"), "resource_metadata=") {
-			t.Errorf("a wider key: %d %v %v", c, got, hdr)
-		}
-	}
+	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/other"]}`, 422) // an audience the token lacks: the trigger
+	_, _ = r.pool.Exec(t.Context(), `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate}' WHERE kind = 'access'`)
+	r.mint(t, acc, keyBody("agent", "notes:write"), 422) // a wider key: the trigger
 	_, _ = r.pool.Exec(t.Context(), `UPDATE identity.token SET scopes = '{notes:read}' WHERE kind = 'access'`)
 	if c, got, hdr := r.do(t, "POST", "/api_keys", acc, keyBody("agent")); c != 403 || got["code"] != "insufficient_scope" ||
-		!strings.Contains(hdr.Get("WWW-Authenticate"), `scope="identity:keys"`) || !strings.Contains(hdr.Get("WWW-Authenticate"), "resource_metadata=") {
-		t.Errorf("no identity:keys: %d %v %v", c, got, hdr)
+		!strings.Contains(hdr.Get("WWW-Authenticate"), `scope="api_keys:create"`) || !strings.Contains(hdr.Get("WWW-Authenticate"), "resource_metadata=") {
+		t.Errorf("no api_keys:create: %d %v %v", c, got, hdr)
 	}
 	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 1 {
 		t.Errorf("%d keys", n)

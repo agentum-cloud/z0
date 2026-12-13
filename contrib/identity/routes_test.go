@@ -24,7 +24,6 @@ func TestBearerRoutesMux(t *testing.T) {
 		// the stdlib's redirect to the clean path: a 307 for every method (the toolchain's, not the 301 of older ones)
 		{"an unclean path to a route is redirected", "GET", "/auth//mfa", 307, [2]string{"Location", "/auth/mfa"}},
 		{"an unclean path to a delete keeps its method", "DELETE", "/auth//mfa", 307, [2]string{"Location", "/auth/mfa"}},
-		{"an unclean path to an activate is redirected too", "POST", "/api_keys//x/activate", 307, [2]string{"Location", "/api_keys/x/activate"}},
 		{"a session of an id is core's route, next's here", "DELETE", "/auth/sessions/abc", 299, [2]string{}},
 		{"an empty id passes to next", "DELETE", "/auth/sessions/", 299, [2]string{}},
 		{"an id with a slash passes to next", "DELETE", "/auth/sessions/a/b", 299, [2]string{}},
@@ -34,7 +33,8 @@ func TestBearerRoutesMux(t *testing.T) {
 		{"the sessions path is no route here: the end of the others is core's override", "GET", "/auth/sessions", 299, [2]string{}},
 		{"the mfa path, other method", "PUT", "/auth/mfa", 405, [2]string{"Allow", "GET, DELETE"}},
 		{"an mfa step, other method", "GET", "/auth/mfa/totp/confirm", 405, [2]string{"Allow", "POST"}},
-		{"keys, other method", "GET", "/api_keys", 405, [2]string{"Allow", "POST"}},
+		{"the keys are core's: no route here", "GET", "/api_keys", 299, [2]string{}},
+		{"the create of a key is core's: no route here", "POST", "/api_keys", 299, [2]string{}},
 		{"an unknown path under a route's prefix is next's", "GET", "/auth/mfa/other", 299, [2]string{}},
 	} {
 		w := httptest.NewRecorder()

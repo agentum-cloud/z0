@@ -16,7 +16,7 @@ import (
 )
 
 // The activate of a pending key has the gate of the mint in code, whatever the rows of the table say (here: a table that lets anyone
-// activate anything). A client's token, a delegated or an agent's token, a token without identity:keys, a stale login, and another person's
+// activate anything). A client's token, a delegated or an agent's token, a narrowed login without api_keys:activate, a stale login, and another person's
 // token each fail, the key stays pending and no value is shown; the same person with a fresh login activates it, and the value is shown once.
 func TestTheActivateOfAKeyHasTheGateOfTheMint(t *testing.T) {
 	t.Parallel()
@@ -68,9 +68,9 @@ func TestTheActivateOfAKeyHasTheGateOfTheMint(t *testing.T) {
 	as(func(q *z0.Principal) { q.Kind = z0.KindAgent })
 	refused("an agent's token", acc, 403)
 	as(func(*z0.Principal) {})
-	exec(`UPDATE identity.token SET scopes = array_remove(scopes, 'identity:keys') WHERE actor = $1`, annID)
-	refused("a token without identity:keys", acc, 403)
-	exec(`UPDATE identity.token SET scopes = array_append(scopes, 'identity:keys') WHERE actor = $1`, annID)
+	exec(`UPDATE identity.token SET scopes = array_remove(scopes, 'notes:read') WHERE actor = $1`, annID) // a narrowed login is checked, and it lacks api_keys:activate
+	refused("a narrowed login without api_keys:activate", acc, 403)
+	exec(`UPDATE identity.token SET scopes = array_append(scopes, 'notes:read') WHERE actor = $1`, annID)
 	exec(`UPDATE identity.token SET auth_time = now() - interval '11 minutes' WHERE actor = $1`, annID)
 	refused("a stale login", acc, 401)
 	exec(`UPDATE identity.token SET auth_time = now() WHERE actor = $1`, annID)
@@ -101,8 +101,8 @@ func TestTheActivateOfAKeyForAnotherAudienceIsRefused(t *testing.T) {
 	}
 	_, _, h := r.do(t, "GET", "/api_keys/"+id, acc, "")
 	c, got, _ := r.do(t, "POST", "/api_keys/"+id+"/activate", acc, "{}", "If-Match", h.Get("ETag"))
-	if c != 403 || s(got, "digest") != "" {
-		t.Errorf("the activate of a key for an audience the token is not for: %d %v, want 403 and no key", c, got)
+	if c != 422 || s(got, "digest") != "" { // the trigger holds the audience within the token's: P0001, 422 database_refused
+		t.Errorf("the activate of a key for an audience the token is not for: %d %v, want 422 and no key", c, got)
 	}
 	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+id+`' AND status = 'pending' AND digest IS NULL`); n != 1 {
 		t.Error("the key is not pending with no digest")

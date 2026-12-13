@@ -90,11 +90,15 @@ func TestKindOfAToken(t *testing.T) {
 	}
 
 	// a key says its kind: never person, never missing, never another word; the body names the member
-	for _, k := range []string{"person", "system", "-", "robot", ""} {
+	for _, k := range []string{"person", "system", "robot", ""} { // the Enum of the field: 400 before the rows
 		out := r.mint(t, acc, mintBodyOf(k), 400)
-		if out["code"] != "invalid_record" || !strings.Contains(s(out, "detail"), "/kind") {
+		if out["code"] != "invalid_record" || !strings.Contains(s(out, "detail"), "kind") {
 			t.Errorf("kind %q: %v", k, out)
 		}
+	}
+	// no kind at all (Optional for old rows): the Hook refuses a create with none, 422 naming /kind
+	if out := r.mint(t, acc, mintBodyOf("-"), 422); out["code"] != "hook_refused" || !strings.Contains(s(out, "detail"), "kind") {
+		t.Errorf("no kind: %v", out)
 	}
 	// only a person mints: an agent key, a service key and an old key all get 403, and no key row is made
 	var before int

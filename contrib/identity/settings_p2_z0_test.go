@@ -113,7 +113,7 @@ func TestAPIKeyMaxTTLIsASetting(t *testing.T) {
 	if n := within(24 * time.Hour); n != 1 {
 		t.Fatalf("a mint with no end gets the stored day: %d", n)
 	}
-	r.mint(t, acc, pre+`,"expires_at":"`+dbIn(t, r.tokRig)(48*time.Hour)+`"}`, 400)
+	r.mint(t, acc, pre+`,"expires_at":"`+dbIn(t, r.tokRig)(48*time.Hour)+`"}`, 422)
 
 	r.set(t, "identity.api_key.max_ttl", "0")
 	settle()

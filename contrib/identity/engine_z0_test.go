@@ -8,12 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
+	"time"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
@@ -28,8 +26,6 @@ type keyRules struct {
 	allowWrites           flag // the rows allow every update and patch of the actor's own key and user record (the shape of the owner-only row: no fields)
 	allowAll              flag // the rows allow every action but a create on the actor's own key (the owner-only row: delete and restore too)
 	allowMint             flag // the rows allow every create of a key, whoever asks (a loose row: the code alone limits the minter)
-	asked                 atomic.Int32
-	onJudge               atomic.Pointer[func()] // runs once, when a create is asked of the rows: the world changes between the dry run and the write
 }
 
 // tables are the tables of user and api_key the flags say.
@@ -51,7 +47,7 @@ func (k *keyRules) tables() (user, key string) {
 	case k.allowMint.Load():
 		keys = append(keys, row("any-mint", "allow", create), row("any-activate", "allow", activate))
 	default:
-		keys = append(keys, row("no-person-key", "deny", create, `{"field":"kind","eq":"person"}`), row("no-via", "deny", create, `{"any":[{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$request.token","not_in":["session","access","key","oauth"]}]}`),
+		keys = append(keys, row("no-via", "deny", create, `{"any":[{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$request.token","not_in":["session","access","key","oauth"]}]}`),
 			row("login-mints", "allow", create, `{"field":"$request.kind","eq":"person"}`, `{"field":"$request.token","eq":"access"}`),
 			row("login-activates", "allow", activate, `{"field":"$request.kind","eq":"person"}`, `{"field":"$request.token","eq":"access"}`))
 		if k.denyAll.Load() {
@@ -86,19 +82,11 @@ func (k *keyRules) seed(t *testing.T, r **tokRig, extra ...string) []z0.Option {
 // rows the module needs (the app does not start without them). A nil list gets ownSeed.
 var noRules = seedOf(tableOf("api_key", "", moduleEndsKeys), tableOf("user", "", moduleWritesUser))
 
-// keyRig is newAppRig on the tables of k; the rig counts the creates of a key asked of the rows (k.asked) and runs k.onJudge at the next one.
+// keyRig is newAppRig on the tables of k. The module asks no question for a key now: core makes it and the rows judge it.
 func keyRig(t *testing.T, k *keyRules, send mail.Transport, appOpts ...z0.Option) *tokRig {
 	t.Helper()
 	var r *tokRig
 	r = newAppRig(t, nil, send, append(k.seed(t, &r, noteTable), appOpts...))
-	r.m.Spy(func(req z0.Request, _ z0.Principal) {
-		if req.Resource == "api_key" {
-			k.asked.Add(1)
-			if f := k.onJudge.Swap(nil); f != nil {
-				(*f)()
-			}
-		}
-	})
 	return r
 }
 
@@ -114,8 +102,8 @@ func keyBody(kind string, scopes ...string) string {
 	return `{"name":"k","kind":"` + kind + `","scopes":"` + strings.Join(scopes, " ") + `","audience":"` + resource + `"}`
 }
 
-// The mint asks the rows: a key is made when they say yes, with the declared kind in its column; the dry run leaves no key, no stored
-// answer (and takes no Idempotency-Key); a key never makes a key, whatever the rows say; the rows cannot widen what the code limits.
+// The create asks the rows: a key is made when they say yes, with the declared kind in its column; a body that is not a kind is a 400 before the
+// rows are asked; a key never makes a key, whatever the rows say; the trigger holds the scopes within the minter's.
 func TestEngineJudgesTheMint(t *testing.T) {
 	t.Parallel()
 	k := &keyRules{}
@@ -124,12 +112,12 @@ func TestEngineJudgesTheMint(t *testing.T) {
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	post := func(token, body string) (int, map[string]any) {
-		c, out, _ := r.do(t, "POST", "/api_keys", token, body, "Idempotency-Key", "same-for-both")
+		c, out, _ := r.do(t, "POST", "/api_keys", token, body)
 		return c, out
 	}
 	var ids []string
 	for _, kind := range []string{"agent", "service"} {
-		c, out := post(acc, keyBody(kind, "notes:read", "identity:keys"))
+		c, out := post(acc, keyBody(kind, "notes:read"))
 		if c != 201 {
 			t.Fatalf("mint %s: %d %v", kind, c, out)
 		}
@@ -137,23 +125,15 @@ func TestEngineJudgesTheMint(t *testing.T) {
 		if err := r.pool.QueryRow(ctx, `SELECT kind FROM api_keys WHERE id = $1`, s(out, "id")).Scan(&got); err != nil || got != kind {
 			t.Errorf("the column kind of a %s key: %q %v", kind, got, err)
 		}
-		ids = append(ids, s(out, "key"))
+		ids = append(ids, s(out, "digest"))
 	}
-	if n := k.asked.Load(); n != 2 {
-		t.Errorf("the rows were asked %d times for 2 mints", n)
-	}
-	for q, want := range map[string]int{`SELECT count(*) FROM api_keys`: 2, `SELECT count(*) FROM api_keys WHERE prefix = 'z0k_dryrun'`: 0, `SELECT count(*) FROM z0_idempotency`: 0} {
-		if n := r.count(t, q); n != want {
-			t.Errorf("%s: %d, want %d", q, n, want)
-		}
+	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 2 {
+		t.Errorf("%d keys for 2 mints", n)
 	}
 	for _, kind := range []string{"", "person", "system"} { // the body decides the kind, and only agent or service: 400 before the rows are asked
 		if c, out := post(acc, keyBody(kind)); c != 400 {
 			t.Errorf("kind %q: %d %v", kind, c, out)
 		}
-	}
-	if n := k.asked.Load(); n != 2 {
-		t.Errorf("a refused body asked the rows: %d", n)
 	}
 	// a key makes no key: the rows deny a service, and let an agent through, and the code still says no
 	for _, agents := range []bool{false, true} {
@@ -167,9 +147,9 @@ func TestEngineJudgesTheMint(t *testing.T) {
 	if k.agents.Store(false); r.count(t, `SELECT count(*) FROM api_keys`) != 2 {
 		t.Error("a key made a key")
 	}
-	// the rows allow, and the code keeps its attenuation: no scope the minter's token lacks
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:read,api_keys:create}' WHERE kind = 'access'`) // narrowed, so held to it: it names the scope of the mint's route
-	if c, out := post(acc, keyBody("agent", "notes:write")); c != 403 {
+	// the rows allow, and the trigger keeps its bound: no scope the minter's token lacks (a narrowed login is checked, so it names the scopes of the create)
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate}' WHERE kind = 'access'`)
+	if c, out := post(acc, keyBody("agent", "notes:write")); c != 422 {
 		t.Errorf("a wider key: %d %v", c, out)
 	}
 	if c, out := post(acc, keyBody("agent", "notes:read")); c != 201 {
@@ -177,7 +157,7 @@ func TestEngineJudgesTheMint(t *testing.T) {
 	}
 }
 
-// The rows deny: no key, by the mint, by the resource, or by a /batch of the client with or without dry_run.
+// The rows deny: no key, by the create or by a /batch of the client with or without dry_run; a body that names the members the Hook sets is a 400.
 func TestEngineDenyRefusesEveryRoad(t *testing.T) {
 	t.Parallel()
 	k := &keyRules{}
@@ -186,62 +166,41 @@ func TestEngineDenyRefusesEveryRoad(t *testing.T) {
 	id, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	r.mint(t, acc, keyBody("agent"), 403)
-	rec := `{"name":"n","actor":"` + id + `","scopes":"notes:read","audience":"` + resource + `","kind":"agent"}`
-	if c, out, _ := r.do(t, "POST", "/api_keys", acc, rec); c != 422 {
-		t.Errorf("a key made through the resource under the engine: %d %v", c, out)
-	}
-	k.denyAll.Store(false) // the Hook refuses a create that is not the mint's even when the rows would allow it
-	if c, out, _ := r.do(t, "POST", "/api_keys", acc, rec); c != 422 {
-		t.Errorf("a key made through the resource, rows allow: %d %v", c, out)
-	}
-	for _, dry := range []string{"true", "false"} { // a client's own batch cannot pass for the mint's dry run
-		batch := `{"dry_run":` + dry + `,"operations":[{"resource":"api_keys","op":"create","body":` + rec + `}]}`
-		if c, out, _ := r.do(t, "POST", "/batch", acc, batch); c < 400 {
-			t.Errorf("batch dry_run %s: %d %v", dry, c, out)
-		}
+	for _, dry := range []string{"true", "false"} {
+		batch := `{"dry_run":` + dry + `,"operations":[{"resource":"api_keys","op":"create","body":` + keyBody("agent") + `}]}`
+		_, _, _ = r.do(t, "POST", "/batch", acc, batch)
 	}
 	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 0 {
+		t.Errorf("%d keys under a deny", n)
+	}
+	k.denyAll.Store(false)
+	named := `{"name":"n","actor":"` + id + `","scopes":"notes:read","audience":"` + resource + `","kind":"agent"}`
+	if c, out, _ := r.do(t, "POST", "/api_keys", acc, named); c != 400 { // the actor is the Hook's (HookSet)
+		t.Errorf("a body that names the actor: %d %v", c, out)
+	}
+	r.mint(t, acc, keyBody("agent"), 201)
+	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 1 {
 		t.Errorf("%d keys", n)
 	}
 }
 
-// The mint is a route outside the pipeline: it asks the rows under a base path a proxy removes, and when the rows cannot be read it makes
-// no key (403, closed) and writes no token to a log.
-func TestEngineMintUnderABasePathAndWhenTheRowsFail(t *testing.T) {
+// When the rows cannot be read the create makes no key (403, closed), a deny makes none, and no token is written to a log. (The base path and the
+// Location of the answer are core's now: its own tests hold them.)
+func TestEngineWhenTheRowsFailOrDenyNoKeyIsMade(t *testing.T) {
 	k := &keyRules{} // not parallel: it swaps the default logger
-	r := engineRig(t, k, z0.WithBasePath("/api"))
+	r := engineRig(t, k)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	var logs bytes.Buffer
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
-	proxy := httptest.NewServer(http.StripPrefix("/api", r.srv.Config.Handler))
-	t.Cleanup(proxy.Close)
-	send := func(body string) int {
-		req, _ := http.NewRequest("POST", proxy.URL+"/api/auth/keys", strings.NewReader(body))
-		req.Host = "localhost"
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+acc)
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = res.Body.Close()
-		return res.StatusCode
-	}
-	if c := send(keyBody("agent")); c != 201 || k.asked.Load() != 1 {
-		t.Errorf("under /api: %d, asked %d", c, k.asked.Load())
-	}
+	r.mint(t, acc, keyBody("agent"), 201)
 	k.fail.Store(true)
-	if c := send(keyBody("agent")); c != 403 { // the engine of the core answers a Rule that fails as a refusal: closed
-		t.Errorf("the rows fail: %d", c)
-	}
+	r.mint(t, acc, keyBody("agent"), 403) // the engine of the core answers a Rule that fails as a refusal: closed
 	k.fail.Store(false)
 	k.denyAll.Store(true)
-	if c := send(keyBody("agent")); c != 403 {
-		t.Errorf("the rows deny: %d", c)
-	}
+	r.mint(t, acc, keyBody("agent"), 403)
 	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 1 {
 		t.Errorf("%d keys", n)
 	}
@@ -250,8 +209,9 @@ func TestEngineMintUnderABasePathAndWhenTheRowsFail(t *testing.T) {
 	}
 }
 
-// The world changes after the rows said yes and before the write: the write reads the minter again, under SERIALIZABLE, and makes no key.
-func TestEngineTheMinterChangesBetweenTheDryRunAndTheWrite(t *testing.T) {
+// The world changes after the Verify and before the write: the trigger reads the minter again, in the write's transaction, and no key is made.
+// r.edit runs after the verifier, so the kill runs once between the two.
+func TestEngineTheMinterChangesBetweenTheVerifyAndTheWrite(t *testing.T) {
 	t.Parallel()
 	k := &keyRules{}
 	r := engineRig(t, k)
@@ -263,10 +223,14 @@ func TestEngineTheMinterChangesBetweenTheDryRunAndTheWrite(t *testing.T) {
 		`UPDATE identity.token SET scopes = '{notes:read}'`,
 	} {
 		_, tk := r.user(t, "u"+string(rune('a'+i))+"@example.com")
-		f := func() { _, _ = r.pool.Exec(context.Background(), kill) }
-		k.onJudge.Store(&f)
+		var once sync.Once
+		r.edit.Store(func(p z0.Principal) z0.Principal {
+			once.Do(func() { _, _ = r.pool.Exec(context.Background(), kill) })
+			return p
+		})
 		c, out, _ := r.do(t, "POST", "/api_keys", s(tk, "access_token"), keyBody("agent"))
-		if c != 401 && c != 403 {
+		r.edit.Store(func(p z0.Principal) z0.Principal { return p })
+		if c != 422 {
 			t.Errorf("%s: %d %v", kill, c, out)
 		}
 		if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 0 {
@@ -284,8 +248,8 @@ func TestEngineForgedClaimsAndConcurrentMints(t *testing.T) {
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	for want, claims := range map[int]map[string]any{
-		401: {"token_kind": "access", "token_id": "00000000-0000-4000-8000-000000000001"}, // the row it names is not there
-		403: {"token_kind": "access"},                                                     // no token id
+		422: {"token_kind": "access", "token_id": "00000000-0000-4000-8000-000000000001", "auth_time": time.Now().Unix()}, // the row it names is not there: the trigger
+		403: {"token_kind": "access", "auth_time": time.Now().Unix()},                                                      // no token id
 	} {
 		r.edit.Store(func(p z0.Principal) z0.Principal { p.Claims = claims; return p })
 		r.mint(t, acc, keyBody("agent"), want)
@@ -318,7 +282,7 @@ func TestWithNoPolicyTheKeysAndTheUsersAreClosed(t *testing.T) {
 	r := newAppRig(t, nil, nil, noRules)
 	ann, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	c, out, _ := r.do(t, "POST", "/api_keys", acc, keyBody("agent", "notes:read", "identity:keys"))
+	c, out, _ := r.do(t, "POST", "/api_keys", acc, keyBody("agent", "notes:read"))
 	if c != 403 || out["code"] != "forbidden" {
 		t.Errorf("mint with no policy: %d %v", c, out)
 	}
@@ -327,8 +291,8 @@ func TestWithNoPolicyTheKeysAndTheUsersAreClosed(t *testing.T) {
 			t.Errorf("GET %s with no policy: %d", path, c)
 		}
 	}
-	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"k","actor":"`+ann+`","scopes":"notes:read","audience":"x"}`); c != 422 {
-		t.Errorf("a key created through the API with no policy: %d, want the hook's 422", c)
+	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"k","actor":"`+ann+`","scopes":"notes:read","audience":"x"}`); c != 400 {
+		t.Errorf("a key created through the API with no policy: %d, want 400 (the actor is the Hook's)", c)
 	}
 	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 0 {
 		t.Errorf("%d keys", n)
@@ -346,7 +310,7 @@ func TestEngineFrozenMembersOfAKey(t *testing.T) {
 	_, tk := r.user(t, "ann@example.com")
 	bobID, _ := r.user(t, "bob@example.com")
 	acc := s(tk, "access_token")
-	out := r.mint(t, acc, keyBody("agent", "notes:read", "identity:keys"), 201)
+	out := r.mint(t, acc, keyBody("agent", "notes:read"), 201)
 	url := "/api_keys/" + s(out, "id")
 	etag := func() string { _, _, h := r.do(t, "GET", url, acc, ""); return h.Get("ETag") }
 	var scopes, actor, kind string
@@ -357,7 +321,7 @@ func TestEngineFrozenMembersOfAKey(t *testing.T) {
 		return scopes, actor, kind
 	}
 	scopes0, actor0, kind0 := snapshot()
-	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write identity:keys"}`, "audience": `{"audience":"x"}`, "actor": `{"actor":"` + bobID + `"}`,
+	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write"}`, "audience": `{"audience":"x"}`, "actor": `{"actor":"` + bobID + `"}`,
 		"kind": `{"kind":"person"}`, "expires_at": `{"expires_at":"2099-01-01T00:00:00Z"}`, "all at once": `{"scopes":"notes:write","expires_at":null,"kind":"person"}`,
 		"prefix": `{"prefix":"z0k_zzzzzz"}`, "minted_by_family": `{"minted_by_family":"x"}`} {
 		// the members the verifier reads change by no write; the hint is core's: a body that names it is refused as `generated`
@@ -396,7 +360,7 @@ func TestDeletedKeyIsNotRestored(t *testing.T) {
 			r := engineRig(t, k)
 			_, tk := r.user(t, "ann@example.com")
 			acc := s(tk, "access_token")
-			out := r.mint(t, acc, keyBody("agent", "notes:read", "notes:list", "identity:keys"), 201)
+			out := r.mint(t, acc, keyBody("agent", "notes:read", "notes:list"), 201)
 			if c, _, _ := r.do(t, "GET", "/notes", s(out, "key"), ""); c != 200 {
 				t.Fatalf("the new key reads notes: %d", c)
 			}
@@ -456,8 +420,9 @@ func TestEngineVerificationIsTheModulesOwn(t *testing.T) {
 	}
 }
 
-// Whatever the rows allow, the minter is limited by the code: a person's own access token makes a key of either kind; a minter that is not a
-// person makes a key of its own kind and no other; a minter reached through an agent makes none.
+// Whatever the rows allow, the minter is limited by the Hook: a person's own fresh access token makes a key of either kind; a minter that is not a
+// person makes a key of its own kind and no other, and is then asked for a fresh login of a person (401), which it cannot give (one rule, L8:
+// freshLogin), so it makes none; a minter reached through an agent makes none.
 func TestEngineMinterAttenuationIsCodeWhateverTheRowsAllow(t *testing.T) {
 	t.Parallel()
 	k := &keyRules{}
@@ -469,32 +434,28 @@ func TestEngineMinterAttenuationIsCodeWhateverTheRowsAllow(t *testing.T) {
 		r.edit.Store(func(p z0.Principal) z0.Principal { p.Kind, p.Via = kind, via; return p })
 	}
 	for name, c := range map[string]struct {
-		kind  z0.Kind
-		via   string
-		body  string
-		allow bool
+		kind z0.Kind
+		via  string
+		body string
+		want int
 	}{
-		"a person makes an agent key":                  {z0.KindPerson, "", "agent", true},
-		"a person makes a service key":                 {z0.KindPerson, "", "service", true},
-		"an agent makes an agent key":                  {z0.KindAgent, "", "agent", true},
-		"an agent makes a service key":                 {z0.KindAgent, "", "service", false},
-		"a service makes an agent key":                 {z0.KindService, "", "agent", false},
-		"a service makes a service key":                {z0.KindService, "", "service", true},
-		"a minter of no known kind makes an agent key": {z0.KindUnknown, "", "agent", false},
-		"a person through an agent makes an agent key": {z0.KindPerson, "an-agent", "agent", false},
-		"an agent through an agent makes an agent key": {z0.KindAgent, "an-agent", "agent", false},
+		"a person makes an agent key":                  {z0.KindPerson, "", "agent", 201},
+		"a person makes a service key":                 {z0.KindPerson, "", "service", 201},
+		"an agent makes an agent key":                  {z0.KindAgent, "", "agent", 401}, // its own kind passes the first gate, and the login must be a person's: the step-up
+		"an agent makes a service key":                 {z0.KindAgent, "", "service", 403},
+		"a service makes an agent key":                 {z0.KindService, "", "agent", 403},
+		"a service makes a service key":                {z0.KindService, "", "service", 401},
+		"a minter of no known kind makes an agent key": {z0.KindUnknown, "", "agent", 403},
+		"a person through an agent makes an agent key": {z0.KindPerson, "an-agent", "agent", 403},
+		"an agent through an agent makes an agent key": {z0.KindAgent, "an-agent", "agent", 403},
 	} {
 		as(c.kind, c.via)
-		want := 403
-		if c.allow {
-			want = 201
-		}
 		t.Log(name)
-		r.mint(t, acc, keyBody(c.body), want)
+		r.mint(t, acc, keyBody(c.body), c.want)
 	}
 	as(z0.KindPerson, "")
-	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 4 {
-		t.Fatalf("%d keys, want the 4 that were allowed", n)
+	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 2 {
+		t.Fatalf("%d keys, want the 2 a person made", n)
 	}
 }
 

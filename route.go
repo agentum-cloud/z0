@@ -62,13 +62,18 @@ type routeDecl struct {
 func plugRoutes(plugin string, routes []Route) Option {
 	return func(c *config) {
 		for _, r := range routes {
-			if r.Form && r.Handler != nil { // Body.Read reads the form
-				h := r.Handler
-				r.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { h.ServeHTTP(w, rest.AsForm(req)) })
-			}
 			c.routes = append(c.routes, routeDecl{r, plugin})
 		}
 	}
+}
+
+// served is the handler a request reaches: for a Form route the declared one, with the request marked as a form (Body.Read reads it). The
+// declared Route is never changed.
+func (d routeDecl) served() http.Handler {
+	if !d.Form || d.Handler == nil {
+		return d.Handler
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { d.Handler.ServeHTTP(w, rest.AsForm(req)) })
 }
 
 var routeID = regexp.MustCompile(`^[a-z][a-z0-9_]{0,99}$`)
@@ -120,7 +125,7 @@ func (c config) overrideOptions(rs []model.Resource) []rest.Option {
 	var o []rest.Option
 	for _, d := range c.overrides(rs) {
 		if d.Handler != nil {
-			o = append(o, rest.WithOverride(d.ID, d.Handler, d.operation(true)))
+			o = append(o, rest.WithOverride(d.ID, d.served(), d.operation(true)))
 		}
 	}
 	return o
@@ -143,13 +148,13 @@ func (c config) publicSet() publicSet {
 			continue
 		}
 		if prefix, ok := tailOf(d.Path); ok {
-			s.tails[prefix] = d.Handler
+			s.tails[prefix] = d.served()
 			continue
 		}
 		if s.exact[d.Path] == nil {
 			s.exact[d.Path] = map[string]http.Handler{}
 		}
-		s.exact[d.Path][d.Method] = d.Handler
+		s.exact[d.Path][d.Method] = d.served()
 	}
 	return s
 }
@@ -231,7 +236,7 @@ func (c config) bearerTable(rs []model.Resource) map[string]map[string]http.Hand
 		if t[d.Path] == nil {
 			t[d.Path] = map[string]http.Handler{}
 		}
-		t[d.Path][d.Method] = needScope(d.row().Scope, d.Handler)
+		t[d.Path][d.Method] = needScope(d.row().Scope, d.served())
 	}
 	return t
 }

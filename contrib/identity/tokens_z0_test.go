@@ -277,8 +277,8 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 	}
 	// a key as the minter: refused; a refresh token as Bearer: refused
 	r.mint(t, key, `{"name":"x","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 403)
-	// even a key that holds the scope identity:keys makes no key
-	powerful := s(r.mint(t, acc, `{"name":"p","kind":"agent","scopes":["identity:keys","notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	// even a key that holds every scope of the keys makes no key
+	powerful := s(r.mint(t, acc, `{"name":"p","kind":"agent","scopes":["api_keys:read","api_keys:list","api_keys:update","api_keys:patch","api_keys:delete"],"audience":["`+resource+`"]}`, 201), "key")
 	r.mint(t, powerful, `{"name":"x","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 403)
 	var n int
 	if _ = r.pool.QueryRow(ctx, `SELECT count(*) FROM api_keys WHERE name = 'x'`).Scan(&n); n != 0 {
@@ -333,8 +333,8 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 			t.Errorf("patch of %s: %d %v, want 400 invalid_record (generated)", name, c, out)
 		}
 	}
-	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"n","actor":"`+id+`","scopes":"notes:write","audience":"`+resource+`"}`); c != 422 {
-		t.Errorf("a key made through the resource: %d, want the hook's 422", c)
+	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"n","actor":"`+id+`","scopes":"notes:write","audience":"`+resource+`"}`); c != 400 {
+		t.Errorf("a key that names its actor: %d, want 400 (the actor is the Hook's)", c)
 	}
 	if c, _, _ := r.do(t, "DELETE", "/api_keys/"+s(api, "id"), acc, "", "If-Match", etag()); c != 204 {
 		t.Fatalf("delete: %d", c)
@@ -416,14 +416,14 @@ func TestMintEscalation(t *testing.T) {
 		"actor in the body":      {`{` + ok + `,"actor":"` + bid + `"}`, 400},
 		"two documents":          {`{` + ok + `}{}`, 400},
 		"not json":               {`name=x`, 400},
-		"unknown scope":          {`{"name":"k","kind":"agent","scopes":["admin"],"audience":["` + resource + `"]}`, 400},
-		"scope with a space":     {`{"name":"k","kind":"agent","scopes":["notes:read notes:write"],"audience":["` + resource + `"]}`, 400},
+		"unknown scope":          {`{"name":"k","kind":"agent","scopes":["admin"],"audience":["` + resource + `"]}`, 422}, // the trigger: a scope the minter's login lacks
+		"the old scope of keys":  {`{"name":"k","kind":"agent","scopes":["identity:keys"],"audience":["` + resource + `"]}`, 422},
 		"no scope":               {`{"name":"k","scopes":[],"audience":["` + resource + `"]}`, 400},
 		"no audience":            {`{"name":"k","kind":"agent","scopes":["notes:read"],"audience":[]}`, 400},
 		"no name":                {`{"name":"","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]}`, 400},
-		"expiry in the past":     {`{` + ok + `,"expires_at":"2020-01-01T00:00:00Z"}`, 400},
-		"another audience":       {`{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["https://evil.example"]}`, 403},
-		"all that the login has": {`{"name":"k","kind":"agent","scopes":["notes:read","notes:write","identity:keys"],"audience":["` + resource + `","` + resource + `/mcp"]}`, 201},
+		"expiry in the past":     {`{` + ok + `,"expires_at":"2020-01-01T00:00:00Z"}`, 422},
+		"another audience":       {`{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["https://evil.example"]}`, 422},
+		"all that the login has": {`{"name":"k","kind":"agent","scopes":["notes:read","notes:write"],"audience":["` + resource + `","` + resource + `/mcp"]}`, 201},
 	} {
 		before := keys()
 		out := r.mint(t, acc, c.body, c.want)
@@ -439,41 +439,41 @@ func TestMintEscalation(t *testing.T) {
 		}
 	}
 	// a caller with fewer scopes and audiences than the module has
-	// (a login whose list was narrowed is held to it, so the list names api_keys:create, the scope of the mint's route)
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:read,api_keys:create}', audience = ARRAY[$1] WHERE kind = 'access'`, resource)
+	// (a login whose list was narrowed is held to it, so the list names api_keys:create, the scope of the create, and api_keys:activate, the one a
+	// person's create is judged by too: core's check)
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate}', audience = ARRAY[$1] WHERE kind = 'access'`, resource)
 	n := keys()
-	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:write"],"audience":["`+resource+`"]}`, 403)
-	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/mcp"]}`, 403)
-	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read","notes:write"],"audience":["`+resource+`"]}`, 403)
-	c, out, hdr := r.do(t, "POST", "/api_keys", acc, `{"name":"k","kind":"agent","scopes":["notes:write"],"audience":["`+resource+`"]}`)
+	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:write"],"audience":["`+resource+`"]}`, 422)
+	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/mcp"]}`, 422)
+	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read","notes:write"],"audience":["`+resource+`"]}`, 422)
+	r.mint(t, acc, `{`+ok+`}`, 201) // a subset is fine
+	// a key copies only the scopes its minter holds exactly: notes:write does not let it mint notes:read
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:write,api_keys:create,api_keys:activate}' WHERE kind = 'access'`)
+	r.mint(t, acc, `{`+ok+`}`, 422)
+	// a narrowed login without api_keys:create is refused by core, before the rows and the Hook
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read}' WHERE kind = 'access'`)
+	c, out, hdr := r.do(t, "POST", "/api_keys", acc, oldKeyBody(`{`+ok+`}`))
 	if c != 403 || !strings.Contains(hdr.Get("WWW-Authenticate"), "insufficient_scope") || out["code"] != "insufficient_scope" {
 		t.Errorf("%d %v %v", c, out, hdr)
 	}
-	r.mint(t, acc, `{`+ok+`}`, 201) // a subset is fine
-	// a key copies only the scopes its minter holds exactly: notes:write does not let it mint notes:read
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys,notes:write,api_keys:create}' WHERE kind = 'access'`)
-	r.mint(t, acc, `{`+ok+`}`, 403)
-	// no identity:keys
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read,api_keys:create}' WHERE kind = 'access'`)
-	r.mint(t, acc, `{`+ok+`}`, 403)
 	if keys() != n+1 {
 		t.Errorf("keys: %d, want %d", keys(), n+1)
 	}
-	// no token, a refresh token, a method
+	// no token, a refresh token (a method is core's: GET /api_keys is the list, so the 405 of the module's route is gone)
 	r.mint(t, "", `{`+ok+`}`, 401)
 	r.mint(t, s(tk, "refresh_token"), `{`+ok+`}`, 401)
-	if c, _, _ := r.do(t, "GET", "/api_keys", acc, ""); c != 405 {
-		t.Errorf("GET /auth/keys: %d", c)
-	}
 }
 
-// A token revoked after the Verifier accepted it and before the route wrote: the route reads the minter in its own transaction and
-// makes no key.
+// A token revoked after the Verifier accepted it and before the write: the trigger reads the minter in the write's transaction and makes no key.
 func TestMintReadsTheMinterInItsTransaction(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
+	var whole []string // the list of a login: the module's, which the kills below change and the reset restores
+	if err := r.pool.QueryRow(context.Background(), `SELECT scopes FROM identity.token WHERE kind = 'access'`).Scan(&whole); err != nil {
+		t.Fatal(err)
+	}
 	for name, kill := range map[string]string{
 		"revoked":  `UPDATE identity.token SET revoked_at = now()`,
 		"disabled": `UPDATE users SET disabled_at = now()`,
@@ -481,9 +481,9 @@ func TestMintReadsTheMinterInItsTransaction(t *testing.T) {
 		"scope":    `UPDATE identity.token SET scopes = '{notes:read}'`,
 	} {
 		r.hook.Store(func() { _, _ = r.pool.Exec(context.Background(), kill) })
-		c, out, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
+		c, out, _ := r.do(t, "POST", "/api_keys", acc, oldKeyBody(`{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`))
 		r.hook.Store(func() {})
-		if c != 401 && c != 403 {
+		if c != 422 {
 			t.Errorf("%s: %d %v", name, c, out)
 		}
 		var n int
@@ -491,7 +491,8 @@ func TestMintReadsTheMinterInItsTransaction(t *testing.T) {
 		if n != 0 {
 			t.Fatalf("%s: a key was made for a token that was revoked", name)
 		}
-		_, _ = r.pool.Exec(context.Background(), `UPDATE identity.token SET revoked_at = NULL, expires_at = now() + interval '1 hour', scopes = '{identity:keys,notes:read,notes:write}'; UPDATE users SET disabled_at = NULL`)
+		_, _ = r.pool.Exec(context.Background(), `UPDATE identity.token SET revoked_at = NULL, expires_at = now() + interval '1 hour', scopes = $1`, whole)
+		_, _ = r.pool.Exec(context.Background(), `UPDATE users SET disabled_at = NULL`)
 	}
 }
 
@@ -566,7 +567,7 @@ func TestMaxKeyTTL(t *testing.T) {
 			if out := r.mint(t, acc, pre+`}`, 201); out["expires_at"] == nil {
 				t.Errorf("no expires_at in the answer: %v", out)
 			}
-			r.mint(t, acc, pre+`,"expires_at":"`+at(c.life+time.Minute)+`"}`, 400)
+			r.mint(t, acc, pre+`,"expires_at":"`+at(c.life+time.Minute)+`"}`, 422)
 			r.mint(t, acc, pre+`,"expires_at":"`+at(c.life-time.Minute)+`"}`, 201)
 			r.mint(t, acc, pre+`,"expires_at":"`+at(time.Hour)+`"}`, 201)
 			within := func(d time.Duration) int {
@@ -593,8 +594,9 @@ func TestMaxKeyTTL(t *testing.T) {
 	})
 }
 
-// The policy judges the key that is stored: a POST /keys without expires_at shows the rows the default end, so a row that refuses a
-// key without an end lets it through, and with no cap it does not.
+// The policy judges the key that is stored: a POST /api_keys without expires_at shows the rows the default end (the Hook sets it before the rows),
+// so a row that refuses a key without an end lets it through, and with no cap it does not. (The old test read the end by the module's Spy; the
+// module asks no question now, so the outcome is the proof: 201 only if the rows saw an end, and the stored end is set.)
 func TestRowsSeeTheDefaultEndOfAKey(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -603,26 +605,15 @@ func TestRowsSeeTheDefaultEndOfAKey(t *testing.T) {
 	}{"default": {nil, 201}, "no cap": {[]identity.Option{identity.WithMaxKeyTTL(0)}, 403}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			var seen atomic.Pointer[string]
 			noEnd := `{"key":"no-end","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"expires_at","eq":null}]},"then":{"effect":"deny"}}`
 			r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, noEnd, moduleEndsKeys), noteTable), c.opts...)
-			r.m.Spy(func(req z0.Request, _ z0.Principal) {
-				if req.Resource == "api_key" && req.New["expires_at"] != nil {
-					b, _ := json.Marshal(req.New["expires_at"])
-					v := strings.Trim(string(b), `"`)
-					seen.Store(&v)
-				}
-			})
 			_, tk := r.user(t, "ann@example.com")
 			r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, c.want)
 			if c.want != 201 {
 				return
 			}
-			if seen.Load() == nil {
-				t.Fatal("the rows saw no expires_at")
-			}
-			if n := r.count(t, `SELECT count(*) FROM api_keys WHERE abs(extract(epoch FROM expires_at - '`+*seen.Load()+`'::timestamptz)) < 0.001`); n != 1 {
-				t.Errorf("the rows saw the end %s, not the one stored", *seen.Load())
+			if n := r.count(t, `SELECT count(*) FROM api_keys WHERE expires_at IS NOT NULL`); n != 1 {
+				t.Errorf("the stored end is not set: %d", n)
 			}
 		})
 	}
@@ -740,8 +731,8 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 		if identity.Owns(tok) {
 			return r.m.Verify(ctx, tok)
 		}
-		return z0.Principal{Actor: "idp:mallory", Scopes: []string{"identity:keys"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person, so the claim check is what refuses it
-			Claims: map[string]any{"token_kind": "access", "token_id": tokID}}, nil
+		return z0.Principal{Actor: "idp:mallory", Scopes: []string{"api_keys:create", "api_keys:activate"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person, so the trigger's claim check is what refuses it
+			Claims: map[string]any{"token_kind": "access", "token_id": tokID, "auth_time": time.Now().Unix()}}, nil
 	}
 	app, err := z0.New(append(r.m.Resources(), Note{}), append(append([]z0.Option{r.m.Plugin()}, z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")), seedFor(r.m, noteTable)...)...)
 	if err != nil {
@@ -751,8 +742,8 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 	srv := httptest.NewServer(app)
 	t.Cleanup(srv.Close)
 	r.srv = srv
-	c, out, _ := r.do(t, "POST", "/api_keys", "idp-jwt", `{"name":"pwn","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
-	if c != 401 || out["code"] != "invalid_token" {
+	c, out, _ := r.do(t, "POST", "/api_keys", "idp-jwt", oldKeyBody(`{"name":"pwn","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`))
+	if c != 422 || out["code"] != "database_refused" { // the trigger finds the token's actor is not the key's
 		t.Errorf("a foreign principal with the claims of ann's token: %d %v", c, out)
 	}
 	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 0 {
@@ -760,15 +751,16 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 	}
 }
 
-// Rename and delete of a key need the scope identity:keys: a key with only notes:read lists and reads its owner's keys and changes none.
-func TestKeysResourceChangesNeedTheKeysScope(t *testing.T) {
+// Rename and delete of a key need the scopes of the operation (core's check, one operation one scope): a key with only api_keys:read and
+// api_keys:list lists and reads its owner's keys and changes none; one with api_keys:update and api_keys:patch renames and does not delete.
+func TestAKeyWithoutTheUpdateScopeIsRefusedAChange(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	target := r.mint(t, acc, `{"name":"target","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201)
-	weak := s(r.mint(t, acc, `{"name":"weak","kind":"agent","scopes":["api_keys:read","api_keys:list","api_keys:update","api_keys:patch","api_keys:delete"],"audience":["`+resource+`"]}`, 201), "key")
-	strong := s(r.mint(t, acc, `{"name":"strong","kind":"agent","scopes":["identity:keys","api_keys:read","api_keys:list","api_keys:update","api_keys:patch","api_keys:delete"],"audience":["`+resource+`"]}`, 201), "key")
+	weak := s(r.mint(t, acc, `{"name":"weak","kind":"agent","scopes":["api_keys:read","api_keys:list"],"audience":["`+resource+`"]}`, 201), "key")
+	strong := s(r.mint(t, acc, `{"name":"strong","kind":"agent","scopes":["api_keys:read","api_keys:list","api_keys:update","api_keys:patch","api_keys:delete"],"audience":["`+resource+`"]}`, 201), "key")
 	onlyNotes := s(r.mint(t, acc, `{"name":"notes","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
 	url := "/api_keys/" + s(target, "id")
 	etag := func(tok string) string { _, _, h := r.do(t, "GET", url, tok, ""); return h.Get("ETag") }
@@ -779,11 +771,11 @@ func TestKeysResourceChangesNeedTheKeysScope(t *testing.T) {
 		t.Errorf("a weak key reads: %d", c)
 	}
 	c, out, hdr := r.do(t, "PATCH", url, weak, `{"name":"renamed"}`, "If-Match", etag(weak))
-	if c != 403 || out["code"] != "forbidden" { // the scopes of the catalogue hold; the rows then want identity:keys of a key
+	if c != 403 || out["code"] != "insufficient_scope" { // core's check of the operation's own scope, before the rows
 		t.Errorf("a weak key renames: %d %v %v", c, out, hdr)
 	}
-	// a key that reads keys but holds no api_keys:delete is refused the delete (the rows want identity:keys, and the catalogue's check api_keys:delete)
-	noDelete := s(r.mint(t, acc, `{"name":"nodelete","kind":"agent","scopes":["api_keys:read"],"audience":["`+resource+`"]}`, 201), "key")
+	// a key that reads keys but holds no api_keys:delete is refused the delete (the catalogue's check api_keys:delete)
+	noDelete := s(r.mint(t, acc, `{"name":"nodelete","kind":"agent","scopes":["api_keys:read","api_keys:update","api_keys:patch"],"audience":["`+resource+`"]}`, 201), "key")
 	if c, out, _ := r.do(t, "DELETE", url, noDelete, "", "If-Match", etag(weak)); c != 403 {
 		t.Errorf("a key without api_keys:delete deletes a key: %d %v", c, out)
 	}
@@ -798,62 +790,12 @@ func TestKeysResourceChangesNeedTheKeysScope(t *testing.T) {
 		t.Errorf("a weak key changed a key: %d", n)
 	}
 	if c, _, _ := r.do(t, "PATCH", url, strong, `{"name":"renamed"}`, "If-Match", etag(strong)); c != 200 {
-		t.Errorf("a key with identity:keys renames: %d", c)
+		t.Errorf("a key with api_keys:update renames: %d", c)
 	}
 	if c, _, _ := r.do(t, "DELETE", url, strong, "", "If-Match", etag(strong)); c != 204 {
-		t.Errorf("a key with identity:keys deletes: %d", c)
+		t.Errorf("a key with api_keys:delete deletes: %d", c)
 	}
 }
 
-// POST /keys reads at most 16 KiB.
-func TestMintBodyCap(t *testing.T) {
-	t.Parallel()
-	r := newTokRig(t)
-	_, tk := r.user(t, "ann@example.com")
-	c, out, _ := r.do(t, "POST", "/api_keys", s(tk, "access_token"), `{"name":"`+strings.Repeat("a", 1<<20)+`","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
-	if c != 413 || out["code"] != "body_too_large" {
-		t.Errorf("a 1 MiB body: %d %v", c, out)
-	}
-}
-
-// The Location of a new key is a reference relative to the request URL, so it is right whatever the path in front of the module is: here
-// a proxy that removes /api (the module cannot see it), where the absolute "/api_keys/<id>" it used to send was a 404.
-func TestMintLocationFollowsTheBasePath(t *testing.T) {
-	t.Parallel()
-	r := newTokRig(t)
-	_, tk := r.user(t, "ann@example.com")
-	acc := s(tk, "access_token")
-	proxy := httptest.NewServer(http.StripPrefix("/api", r.srv.Config.Handler))
-	t.Cleanup(proxy.Close)
-	send := func(method, url, body string) *http.Response {
-		req, _ := http.NewRequest(method, url, strings.NewReader(body))
-		req.Host = "localhost"
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+acc)
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = res.Body.Close() })
-		return res
-	}
-	minted := proxy.URL + "/api/auth/keys"
-	res := send("POST", minted, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
-	if res.StatusCode != 201 {
-		t.Fatalf("mint: %d", res.StatusCode)
-	}
-	at, err := res.Request.URL.Parse(res.Header.Get("Location"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var id string
-	var rec map[string]any
-	_ = json.NewDecoder(res.Body).Decode(&rec)
-	id, _ = rec["id"].(string)
-	if want := proxy.URL + "/api/api_keys/" + id; id == "" || at.String() != want {
-		t.Fatalf("Location %q resolves to %s, want %s", res.Header.Get("Location"), at, want)
-	}
-	if got := send("GET", at.String(), ""); got.StatusCode != 200 {
-		t.Errorf("GET %s: %d", at, got.StatusCode)
-	}
-}
+// (The 16 KiB cap of the body and the Location of the answer under a base path are core's now, with core's own tests; the two tests of the
+// module's route, TestMintBodyCap and TestMintLocationFollowsTheBasePath, are deleted with the route.)

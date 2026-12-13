@@ -60,7 +60,7 @@ func TestUserAndKeyTakeNoChosenID(t *testing.T) {
 			return err
 		},
 		"api_key Create": func(tx z0.Tx) error {
-			_, err := tx.Create("api_key", map[string]any{"id": chosen, "name": "k", "actor": id, "scopes": "x", "audience": "y"})
+			_, err := tx.Create("api_key", map[string]any{"id": chosen, "name": "k", "scopes": "x", "audience": "y"}) // the actor is the Hook's (HookSet): a record that names it is refused for that too
 			return err
 		},
 	} {

@@ -157,7 +157,7 @@ func newOptions(opts []Option) (options, error) {
 		return o, errors.New("identity: the reuse grace is at most 60 seconds")
 	}
 	seen := map[string]bool{}
-	var scopes []string
+	scopes := []string{} // never nil: a login with no WithScopes stores '{}', and the column is NOT NULL
 	for _, s := range o.scopes {
 		if !validScope(s) {
 			return o, fmt.Errorf("identity: %q is not a scope (printable ASCII without a space, a quote or a backslash)", s)

@@ -118,7 +118,6 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.action", "in": ["update", "patch", "delete"]},
-            {"field": "$request.scopes", "has": "identity:keys"},
             {"field": "actor", "eq": {"ref": "$actor.id"}}
           ]}
         },

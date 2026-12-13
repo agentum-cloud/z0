@@ -103,7 +103,7 @@ func TestLifecycle(t *testing.T) {
 	m := tokModule(t, pool)
 	ctx := context.Background()
 	id, tk := loginAs(t, m, "ann@example.com")
-	if tk["token_type"] != "Bearer" || tk["expires_in"] != float64(3600) || tk["scope"] != "identity:keys notes:read notes:write" {
+	if tk["token_type"] != "Bearer" || tk["expires_in"] != float64(3600) || tk["scope"] != "notes:read notes:write" {
 		t.Fatalf("login answer: %v", tk)
 	}
 	acc, ref := str(tk, "access_token"), str(tk, "refresh_token")
@@ -114,7 +114,7 @@ func TestLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Actor != id || len(p.Scopes) != 0 || p.CheckScopes || tk["scope"] != "identity:keys notes:read notes:write" || strings.Join(p.Audience, " ") != tokResource+" "+tokResource+"/mcp" ||
+	if p.Actor != id || len(p.Scopes) != 0 || p.CheckScopes || tk["scope"] != "notes:read notes:write" || strings.Join(p.Audience, " ") != tokResource+" "+tokResource+"/mcp" ||
 		p.Claims["token_kind"] != "access" || p.Claims["token_id"] == "" || p.Claims["auth_time"].(int64) < time.Now().Add(-time.Minute).Unix() ||
 		strings.Join(p.Claims["amr"].([]string), ",") != "pwd" {
 		t.Errorf("principal: %+v", p)
