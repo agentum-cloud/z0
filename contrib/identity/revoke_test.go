@@ -432,7 +432,7 @@ func TestARevokeByTheClientRacingARefreshLeavesNothingLive_Spec_RFC7009_2_1_RFC9
 func TestAKeyIsNotRevokedByAClient_Spec_RFC7009_2_1(t *testing.T) {
 	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
-	ctx := context.Background()
+	ctx := appCtx(m)
 	var uid, tokenID string
 	_ = pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email = 'ann@example.com'`).Scan(&uid)
 	lp, err := m.loginPair(ctx, uid, "pwd")

@@ -298,7 +298,7 @@ func TestSessionAskedAgainOnEachRetry(t *testing.T) {
 		asks++
 		n := asks
 		mu.Unlock()
-		if n == 2 { // the retry has begun and is about to ask: the table is replaced now, as if it had been committed between the tries
+		if n == 1 { // the first run is open and has asked: the table is replaced now, before the forced 40001 sends the run to a fresh snapshot
 			close(retry)
 			<-hold
 		}
@@ -307,9 +307,9 @@ func TestSessionAskedAgainOnEachRetry(t *testing.T) {
 	select {
 	case <-retry:
 	case c := <-done:
-		t.Fatalf("the login ended (%d) with one question: the first run failed with 40001, the question was not put again", c)
+		t.Fatalf("the login ended (%d) before its first question", c)
 	case <-time.After(20 * time.Second):
-		t.Fatal("no second question")
+		t.Fatal("no first question")
 	}
 	r.setSession(t, denyAllRow)
 	close(hold)

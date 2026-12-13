@@ -162,6 +162,7 @@ func TestThrottleStoppedPool(t *testing.T) {
 	t.Parallel()
 	m, tok := newCounting(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
+	served(m) // the app is made while the pool answers
 	m.pool.Close()
 	c, _, _ := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword))
 	if c != 503 || tok.Load() != 0 {
@@ -229,6 +230,7 @@ func TestBlockedAttemptCostsNoHash(t *testing.T) {
 	for i := 0; i < hashSlots; i++ {
 		_ = m.hash.acquire(context.Background())
 	}
+	served(m) // the app is made before the clock starts
 	start := time.Now()
 	c, body, hdr := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword))
 	if c != http.StatusTooManyRequests || !strings.Contains(body, "too_many_attempts") || hdr.Get("Retry-After") == "" {
