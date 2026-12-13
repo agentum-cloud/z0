@@ -102,7 +102,7 @@ and as the answer of `delete` (§6).
 
 `first` is `self` without a cursor; `next` is absent on the last page and its cursor is opaque (valid only for the same filters and sort). A page holds `limit`
 records at most, fewer over 8 MiB together (at least one); `next` says there are more. The same `first` and
-`next` are in the `Link` header (RFC 8288) of the plain JSON answer too; the query keeps its parameters in alphabetical order. Every `_items` entry
+`next` are in the `Link` header (RFC 8288, `rel="next"`) of the plain JSON answer too; the query keeps its parameters in alphabetical order. Every `_items` entry
 is a record (§3.2) without `_fields`. An entry is a copy: its `self` is authoritative.
 
 ### 3.4 Expand

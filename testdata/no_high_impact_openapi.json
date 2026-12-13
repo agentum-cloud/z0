@@ -20668,7 +20668,7 @@
   "x-z0-settings": {
     "z0.data.erase_after": {
       "default": 0,
-      "description": "How long a deleted record is kept before it is erased for good; read as z0.data.erase_after@\u003cresource\u003e. 0 keeps it for ever. A record that names another has a window no longer than the one it names.",
+      "description": "How long a deleted record is kept before it is erased for good; read as z0.data.erase_after@\u003cresource\u003e. 0 keeps it for ever. A record that names another has a window no longer than the one it names. A change is as strong as an erase: hold it with an approval row.",
       "live": true,
       "redacted": false,
       "schema": {
@@ -20691,7 +20691,7 @@
     },
     "z0.data.keep_for": {
       "default": 0,
-      "description": "How long a record is kept before it is deleted; read as z0.data.keep_for@\u003cresource\u003e, a resource no other resource names. 0 keeps it for ever.",
+      "description": "How long a record is kept before it is deleted; read as z0.data.keep_for@\u003cresource\u003e, a resource no other resource names. 0 keeps it for ever. A change is as strong as a delete: hold it with an approval row.",
       "live": true,
       "redacted": false,
       "schema": {
