@@ -244,7 +244,7 @@ func canonNumber(s string) (canon string, ok bool) {
 	return digits + "e" + strconv.FormatInt(adj, 10), true
 }
 
-var idShape =regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var idShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // IDShaped says s has the shape of a record id (a UUID in lower case). A parent is named by its name or by its id and a value of this shape
 // is an id only, so the name of a parent never has it: the two spaces do not overlap.
