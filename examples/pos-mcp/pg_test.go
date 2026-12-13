@@ -367,6 +367,10 @@ func TestStockTooLowRollsTheBatchBack(t *testing.T) {
 	before := p.counts()
 	_, code, m := p.checkout(s, []line{{s.coffee, 1}, {s.bread, 2}}, 750, 60, 260, 8)
 	p.refused(code, m, 2, before)
+	// the paired control: the same cart with one bread (the one in stock) is answered 200
+	if _, code, m := p.checkout(s, []line{{s.coffee, 1}, {s.bread, 1}}, 625, 50, 230, 6); code != 200 {
+		t.Errorf("the same cart with bread 1: %d %v, want 200", code, m)
+	}
 }
 
 // A tax of 0 on 500: the sale policy refuses the sale (its tax is not 8% half-up), and nothing is written.
@@ -376,4 +380,8 @@ func TestForgedTaxIsRefused(t *testing.T) {
 	before := p.counts()
 	_, code, m := p.checkout(s, []line{{s.coffee, 1}}, 500, 0, 200, 5)
 	p.refused(code, m, 2, before)
+	// the paired control: the same cart with the tax of 8% (40) is answered 200
+	if _, code, m := p.checkout(s, []line{{s.coffee, 1}}, 500, 40, 200, 5); code != 200 {
+		t.Errorf("the same cart with tax 40: %d %v, want 200", code, m)
+	}
 }

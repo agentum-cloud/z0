@@ -179,7 +179,7 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 		q := req.URL.Query()
 		name := q.Get("resource")
 		_, byView := q["view"]
-		if len(q["resource"]) > 1 || len(q["view"]) > 1 || len(q) != len(q["resource"])+len(q["view"]) || byView && q.Get("view") != "compact" {
+		if len(q) != len(q["resource"])+len(q["view"]) || byView && q.Get("view") != "compact" { // a repeated parameter makes the sum larger
 			problem(w, http.StatusBadRequest, codeInvalidQuery, "the parameters of the catalogue are resource and view=compact, each once")
 			return
 		}

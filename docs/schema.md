@@ -635,7 +635,7 @@ Without `WithAuth` there is no authentication and `/mcp` is as open as the API; 
 
 - A middleware that wraps the `http.ResponseWriter` should give it an `Unwrap() http.ResponseWriter` method, so `http.NewResponseController` reaches `Flush` and the answer of `/mcp` is not held back.
 - A `Cache-Control` that a middleware sets before the answer of a record is kept; z0 sets `private, no-cache` only when there is none.
-- A panic inside z0's own handler (the API, with the rule, hook or `WithPlugin` function it calls) answers 500 `internal_error`, and the log has one line with the type of the value, never the value. A middleware outside z0 and a `Plugin.Public` handler are `net/http`'s: a panic there drops the connection, and z0 logs the type only.
+- A panic inside z0's own handler (the API, with the rule or the `WithPlugin` function it calls) answers 500 `internal_error`, and the log has one line with the type of the value, never the value. A panic in a hook answers 422 `hook_refused` (section on hooks). The `Func` of a `WithHandler` or a plugin's `Handler` runs from the outbox, not in a request: its panic goes back to the message as an error, kept in `last_error` ([outbox.md](outbox.md)), and no HTTP answer carries it. A middleware outside z0 and a `Plugin.Public` handler are `net/http`'s: a panic there drops the connection, and z0 logs the type only.
 - An authentication middleware also guards `/healthz`: let that path through, or the probe of the orchestrator fails; so are the `Plugin.Public` paths, which carry no token.
 
 ```

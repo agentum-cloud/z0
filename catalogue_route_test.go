@@ -166,7 +166,7 @@ func TestTheCompactCatalogueListsEveryOperationWithNoSchema(t *testing.T) {
 			t.Errorf("row %d: %+v, want the row of %s", i, r, o.ID)
 		}
 	}
-	for _, no := range []string{"input_schema", "output_schema", `"problems"`, `"fields"`, `"errors"`} {
+	for _, no := range []string{"input_schema", "output_schema", `"problems"`, `"fields"`, `"errors"`, `"input":null`, `"from":null`} { // an empty member is absent or [], never null
 		if strings.Contains(body, no) {
 			t.Errorf("the compact page has %s", no)
 		}
@@ -237,6 +237,12 @@ func TestTheEntryLinksTheCompactCatalogue(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if !strings.Contains(w.Body.String(), `"catalogue":{"href":"/api/catalogue.json?view=compact"}`) {
 		t.Errorf("under a base path: %.400s", w.Body)
+	}
+	r = httptest.NewRequest("GET", "/catalogue.json?view=compact", nil) // WithBasePath only prefixes the links; the routes are served at the root
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), `"href":"/api/catalogue.json?resource=docket"`) {
+		t.Errorf("the resource href under a base path: %.300s", w.Body)
 	}
 
 	mux := http.NewServeMux()

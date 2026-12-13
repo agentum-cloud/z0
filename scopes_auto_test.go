@@ -6,7 +6,7 @@ package z0
 import "testing"
 
 // The automatic scope check (story 18.2d-2 phase 3, ScopeCheck.lean `go_cases`): z0 checks a token's scopes whenever the token holds a name of
-// the catalogue (the names the schemas derive and the ones WithDecisionTables names), or its Principal sets CheckScopes. In scopeToken an actor that
+// the catalogue (the names the schemas derive and the ones they declare with Scopes()), or its Principal sets CheckScopes. In scopeToken an actor that
 // starts with "n-" does not set CheckScopes, so only the catalogue can trigger the check for it.
 
 // TestAScopeOfTheCatalogueChecksTheToken: `purchases:read` cannot create under a table that allows the person (403 insufficient_scope naming

@@ -27,7 +27,7 @@ import (
 // a person, Actor is the person and Via names the agent: a resource that keeps its writers records both (Experimental). Scopes are the scopes
 // of the token, which z0 carries: a row of a permission table reads them as $request.scopes and denies when the scope it needs is missing, and z0
 // checks them itself against the names of the schema ([Scopes]) whenever the token holds at least one name of the catalogue (the names the
-// schemas derive and the ones given to [WithDecisionTables]) or CheckScopes is true (Experimental), after the table and only for a
+// schemas derive and the ones they declare with Scopes()) or CheckScopes is true (Experimental), after the table and only for a
 // request that has a Principal: such a token was issued for this API, so notes:read never deletes. A token whose names are all outside the
 // catalogue (an outside IdP's openid, profile) is judged by the table alone. A name is derived by this release of this app: a verifier whose
 // tokens outlive a schema change, or whose tokens must always be held to their scopes (as the identity module's keys are), sets CheckScopes

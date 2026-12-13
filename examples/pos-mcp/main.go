@@ -1,4 +1,5 @@
-// Command pos-mcp serves the resource schema. Policies and workflows are installed through MCP.
+// Command pos-mcp serves the resource schema. Policies and workflows are installed through MCP. The cashier rows the demo policies install
+// are open to anyone on loopback (no WithAuth), as the README says: this setup is for a local trial.
 package main
 
 import "github.com/agentum-cloud/z0"

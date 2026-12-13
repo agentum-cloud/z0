@@ -21,4 +21,6 @@ type Storage interface {
 }
 
 // plugStorage: see Plugin.Storage.
-func plugStorage(s Storage) Option { return func(c *config) { c.storage = s } }
+func plugStorage(s Storage) Option {
+	return func(c *config) { c.storage, c.storages = s, c.storages+1 }
+}

@@ -98,3 +98,36 @@ func TestAPluginSettingIsUnderItsName(t *testing.T) {
 		t.Errorf("a key under another name: exit %d %q, want 2 naming the key and the plugin", code, e)
 	}
 }
+
+// A plugin field that would be ignored is refused at New, exit 2 (18.58 F1, F4): half an owner pair, a Session with no Pages, a second Storage.
+func TestAPluginFieldThatWouldBeIgnoredIsRefused(t *testing.T) {
+	t.Parallel()
+	verify := func(context.Context, string) (Principal, error) { return Principal{}, ErrInvalidToken }
+	key := func(o string) (string, error) { return o, nil }
+	resolve := func(Tx, string) (string, error) { return "", nil }
+	st := func() Plugin { return Plugin{Name: "st", Storage: &fakeStorage{}} }
+	second := st()
+	second.Name = "st2"
+	for name, tc := range map[string]struct {
+		opts []Option
+		want string
+	}{
+		"OwnerKey alone":     {[]Option{plugOpt(Plugin{Name: "mod", OwnerKey: key})}, "OwnerKey and OwnerResolve"},
+		"OwnerResolve alone": {[]Option{plugOpt(Plugin{Name: "mod", OwnerResolve: resolve})}, "OwnerKey and OwnerResolve"},
+		"Session, no Pages":  {[]Option{plugOpt(Plugin{Name: "mod", Session: Session{Verify: verify}})}, "Session is given with no Pages"},
+		"a second Storage":   {[]Option{plugOpt(st()), plugOpt(second)}, "Storage"},
+	} {
+		if code, _, e := ddlOf([]Interface{Scrap{}}, tc.opts...); code != 2 || !strings.Contains(e, tc.want) {
+			t.Errorf("%s: ddl exits %d: %q, want 2 naming %q", name, code, e, tc.want)
+		}
+	}
+	if code, _, e := ddlOf([]Interface{Scrap{}}, plugOpt(Plugin{Name: "mod", OwnerKey: key, OwnerResolve: resolve}), plugOpt(st())); code != 0 {
+		t.Errorf("the pair, and one Storage: exit %d %q, want 0", code, e)
+	}
+}
+
+// plugOpt is the Option of WithPlugin.
+func plugOpt(p Plugin) Option { _, o := WithPlugin(p); return o }
+
+// fakeStorage is a Storage that keeps nothing.
+type fakeStorage struct{ Storage }

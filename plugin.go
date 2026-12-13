@@ -23,7 +23,7 @@ type Plugin struct {
 	// every key of Settings.
 	Name string
 	// Schemas are the plugin's resources. They join the app's list, after the app's own and before core's, so the app lists only its own. An
-	// app type that embeds one of them (a User that embeds the plugin's) replaces it.
+	// app type of any name that embeds one of them replaces it.
 	Schemas []Interface
 	// Seed is the first permission tables of the plugin, as [WithSeed] takes them.
 	Seed []byte
@@ -98,7 +98,7 @@ type Plugin struct {
 	// anything else a browser sends by itself, as the proof of who asks: any page could then act as its visitor. The Host check stays. A path
 	// follows the rules of PublicPaths; it needs not be one of them, but it may not be a public path of another plugin.
 	CrossOrigin []string
-	// Bearer wraps the routes the plugin serves behind the token, as [WithMiddleware] does.
+	// Bearer wraps EVERY path of the app (the API, /mcp, other plugins' routes), as [WithMiddleware] does, and sees every Principal.
 	Bearer func(http.Handler) http.Handler
 	// Docs describes in /openapi.json the routes the plugin serves itself, so a client generated from the document and an AI agent see them.
 	// It is OpenAPI 3.1 JSON, {"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}, every member optional and no other allowed;
@@ -159,7 +159,8 @@ type Plugin struct {
 
 // WithPlugin adds a plugin to the app (Experimental). It registers the plugin's Handler under its Name as [Plugin].Handler says and returns it
 // too: the handle of [AsHandler], to keep in the package that writes as the plugin. A plugin is the one way for a module to give an app
-// its resources, routes, settings and handler; the app writes z0.Run(schema.All, x.Plugin()).
+// its resources, routes, settings and handler; the app writes z0.Run(schema.All, x.Plugin()). Give a Plugin to one app: its handle acts in
+// every app it is given to.
 func WithPlugin(p Plugin) (Handler, Option) {
 	p.Handler.Name = p.Name
 	h, register := registerHandler(p.Handler, false)
@@ -187,12 +188,18 @@ func WithPlugin(p Plugin) (Handler, Option) {
 		}
 		if p.Pages != nil || p.PagesPrefix != "" {
 			opts = append(opts, plugPages(p.PagesPrefix, p.Pages, p.Session))
+		} else if p.Session.Verify != nil {
+			c.pluginErrs = errors.Join(c.pluginErrs, fmt.Errorf("WithPlugin %q: Session is given with no Pages and no PagesPrefix: it would be ignored", p.Name))
 		}
 		if p.SettingsResource != "" {
 			opts = append(opts, plugSettingsResource(p.SettingsResource))
 		}
 		if p.OwnerKey != nil || p.OwnerResolve != nil {
-			opts = append(opts, plugOwnerLookup(h, p.OwnerKey, p.OwnerResolve))
+			if p.OwnerKey == nil || p.OwnerResolve == nil {
+				c.pluginErrs = errors.Join(c.pluginErrs, fmt.Errorf("WithPlugin %q: OwnerKey and OwnerResolve are given together or not at all", p.Name))
+			} else {
+				opts = append(opts, plugOwnerLookup(h, p.OwnerKey, p.OwnerResolve))
+			}
 		}
 		if p.Storage != nil {
 			opts = append(opts, plugStorage(p.Storage))

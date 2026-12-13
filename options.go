@@ -49,7 +49,8 @@ type config struct {
 	settingSrc     settingSource                 // where the stored values come from: none until a module gives one
 	settingsRes    string                        // WithSettingsResource: the resource that holds the overrides
 	pins           pinSet                        // Z0_SETTINGS, read and checked by assemble
-	storage        Storage                       // WithStorage; nil for the default of the store
+	storage        Storage                       // Plugin.Storage; nil for the default of the store
+	storages       int                           // how many plugins gave one (a second is refused)
 	decisions      dec.Options                   // WithSeed, WithLoginMethods
 	judge          *dec.Judge                    // core's judge, set at assembly
 	flow           *flowEngine                   // the driver of the runs, set by newConfig; its catalogue is set at assembly
@@ -417,6 +418,12 @@ func (c config) check(rs []model.Resource) error {
 		func() error {
 			if c.ownerLookups > 1 {
 				return errors.New("WithOwnerLookup is given more than once: one module turns the owner of init into an id")
+			}
+			return nil
+		},
+		func() error {
+			if c.storages > 1 {
+				return errors.New("Plugin.Storage is given by more than one plugin: the bytes of the files have one place")
 			}
 			return nil
 		},

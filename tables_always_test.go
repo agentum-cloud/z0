@@ -55,6 +55,10 @@ func TestEveryAppHasTables(t *testing.T) {
 	if n := countOf(t, u, `SELECT count(*) FROM z0_owner WHERE owners = '["ann"]'`); n != 1 {
 		t.Errorf("the declaration of ann: %d rows, want 1", n)
 	}
+	// the table is in the ddl of an app given no option (the database above may hold it from a seed)
+	if code, out, e := ddlOf([]Interface{Scrap{}}); code != 0 || !strings.Contains(out, `"z0_owner"`) {
+		t.Errorf("ddl of an app with no option: exit %d %q, want z0_owner in the output", code, e)
+	}
 }
 
 // A `$request.scopes` cell names a scope a schema declares (tidbits:write): the version saves when the schema declares the name, and is the
