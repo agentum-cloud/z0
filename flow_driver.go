@@ -258,7 +258,18 @@ func (r *flowRunner) trigger(ev Event, vid, via string) error {
 	key := ev.ID + ":" + vid
 	as := WithAuthority(context.WithoutCancel(r.ctx), As(Principal{Actor: fid, Via: model.Chain(via, ev.Actor), Kind: KindService,
 		Claims: map[string]any{"trigger_key": key}}))
-	code, rec, _ := r.do(as, "GET", "/"+res.Plural+"/"+url.PathEscape(ev.RecordID), nil)
+	// A delete trigger's record is a deleted one: the get a client makes of it is the z0 Hypermedia one (the table asked as for a live record, then
+	// with IncludeDeleted; policy.md), whose document is the record and its _links, _controls and _fields, which the input does not take.
+	var hdr []string
+	if ev.Op == OpDelete {
+		hdr = []string{"Accept", "application/vnd.z0+json"}
+	}
+	code, rec, _ := r.do(as, "GET", "/"+res.Plural+"/"+url.PathEscape(ev.RecordID), nil, hdr...)
+	for k := range rec {
+		if hdr != nil && strings.HasPrefix(k, "_") {
+			delete(rec, k)
+		}
+	}
 	switch {
 	case code == 200:
 	case code >= 400 && code < 500 && code != 408 && code != 429: // the flow may not read it, or it is gone: no run

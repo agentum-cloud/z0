@@ -33,7 +33,13 @@ func seedOf(entries ...string) Option {
 // startSeeded starts the app of seedFlowSchemas over the database u with the owners given and the options; the error says what the start wrote.
 func startSeeded(t *testing.T, u, owners string, opts ...Option) error {
 	t.Helper()
-	rs, err := resources(seedFlowSchemas)
+	return startSeededOf(t, seedFlowSchemas, u, owners, opts...)
+}
+
+// startSeededOf is startSeeded for the schemas given.
+func startSeededOf(t *testing.T, schemas []Interface, u, owners string, opts ...Option) error {
+	t.Helper()
+	rs, err := resources(schemas)
 	if err != nil {
 		t.Fatal(err)
 	}

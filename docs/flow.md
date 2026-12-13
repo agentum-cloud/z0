@@ -57,7 +57,7 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 
 - **trigger**: `type` is `<resource>.<operation or action>`; `criteria` reads the record as `$input`, which is also `$new`
   (the row the write left; not on a `delete`), and the row the write replaced as `$old` (not on a `create`); `fields` (for `update` and `patch`)
-  starts only when one of them changed. A start by hand and a date follow no write, so `$old` is undetermined there (and a date trigger refuses `$old` at save, `unknown_path`): a flow whose criteria need it
+  starts only when one of them changed. A `delete` trigger's run starts from the deleted record, which the flow's account reads as a client's get of a deleted record does (the table asked as for a live record, then with `IncludeDeleted`): a table that refuses it makes no run, as for an update whose record the flow cannot read. A start by hand and a date follow no write, so `$old` is undetermined there (and a date trigger refuses `$old` at save, `unknown_path`): a flow whose criteria need it
   is refused 422 `criteria_not_met`. A flow that starts when an amount crosses a level reads both rows ("A threshold" below). With no trigger only a person starts it. A trigger has exactly one of `type`, `schedule` and `at`: the
   last two are "Schedules" and "Dates" below.
 - **a call**: `operationId`, `parameters`, `requestBody` (literals, `$input.<field>`, `$steps.<step>.<output>`), `outputs` (the only thing a step

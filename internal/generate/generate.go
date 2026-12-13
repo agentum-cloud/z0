@@ -155,7 +155,10 @@ func seedFiles(dir string) ([]string, error) {
 
 // scanDir reads the package in dir (none: "" and no types) and lists its schema types.
 func scanDir(fset *token.FileSet, dir string) (pkg string, types []string, err error) {
-	es, err := os.ReadDir(dir) // by name: a directory named `ap[p]` is no pattern
+	es, err := os.ReadDir(dir)          // by name: a directory named `ap[p]` is no pattern
+	if errors.Is(err, fs.ErrNotExist) { // no directory: no type
+		return "", nil, nil
+	}
 	if err != nil {
 		return "", nil, err
 	}
