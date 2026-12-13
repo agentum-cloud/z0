@@ -145,15 +145,37 @@ func TestAManualStartNamesTheVersionInForce(t *testing.T) {
 	})
 }
 
-// TestAScheduledFlowRunsTheVersionInForce: the activation that changes the pointer leaves the row of the new version's schedule, which makes the
-// run of the last due instant of the new version; the row of the version it replaced ends and makes none, and so does the older row of a
-// version put in force again; the create of the run of a due instant refuses a version not in force and an instant before the activation.
+// scheduleRows counts the rows of the outbox that the activations of the version left for its schedule (handler z0_flow, tag schedule:<vid>).
+func (w *flowWorld) scheduleRows(vid string) (n int) {
+	w.t.Helper()
+	if err := w.pool.QueryRow(w.t.Context(), `SELECT count(*) FROM z0_outbox WHERE handler = $1 AND $2 = ANY(tags)`, fl.HandlerName, flowScheduleTag+":"+vid).Scan(&n); err != nil {
+		w.t.Fatal(err)
+	}
+	return n
+}
+
+// driverRuns lets the runner of the app deliver the rows of the version's schedule under the engine's clock, and waits until the flow has n runs: a
+// row that was delivered under the earlier clock waits for the next real hour, so each pass makes the pending ones due now. It never calls fire.
+func (w *flowWorld) driverRuns(fid, vid string, n int) (runs []map[string]any) {
+	w.t.Helper()
+	eventually(w.t, "the runner makes the run of the schedule row", func() bool {
+		_, err := w.pool.Exec(w.t.Context(), `UPDATE z0_outbox SET due_at = now() WHERE handler = $1 AND status = 'pending' AND due_at > now() AND $2 = ANY(tags)`, fl.HandlerName, flowScheduleTag+":"+vid)
+		runs = w.runsOf(fid, 0)
+		return err == nil && len(runs) >= n
+	})
+	return runs
+}
+
+// TestAScheduledFlowRunsTheVersionInForce: the activation that changes the pointer leaves the row of the new version's schedule, which the runner
+// delivers and which makes the run of the last due instant of the new version; the row of the version it replaced ends and makes none, and so does
+// the older row of a version put in force again; the create of the run of a due instant refuses a version not in force and an instant before the
+// activation. The versions differ in their schedule (v1 every hour, v2 every two).
 func TestAScheduledFlowRunsTheVersionInForce(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		w.setNow(time.Now().Add(-time.Hour)) // the rows the first activation leaves deliver at once and make no run
 		fid, v1 := w.flow("nightly", hourly)
-		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+strings.Replace(hourly, `"1h"}]`, `"2h"}]`, 1)+`}`)
+		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+strings.Replace(hourly, `"every":"1h"`, `"every":"2h"`, 1)+`}`)
 		w.rows(fid)
 		w.point(fid, v1)
 		act1 := w.stampOf(fid)
@@ -161,13 +183,15 @@ func TestAScheduledFlowRunsTheVersionInForce(t *testing.T) {
 
 		// The pointer moves BEFORE the clock: the row v1 left waits for its next due instant on the real clock, so an hour boundary may fall due
 		// between the two steps, and a v1 row delivered under the advanced clock while v1 is in force makes a (correct) run of v1. Moved first, v2
-		// is in force whenever that row is delivered and it ends. The row of v2 is then delivered by hand under the new clock (the outbox may have
-		// made the run first: the run is the same, one key).
+		// is in force whenever that row is delivered and it ends. The activation of v2 left its own row (tagged by Match); the runner delivers it
+		// under the new clock, and its first delivery under the old clock made no run.
 		w.point(fid, v2)
+		if n := w.scheduleRows(v2); n != 1 {
+			t.Fatalf("the activation of v2 left %d schedule rows, want 1", n)
+		}
 		act2 := w.stampOf(fid)
-		w.setNow(time.Now().Add(3*time.Hour + time.Minute)) // three due instants are past: the row of the new version makes the run of the last
-		w.fired(v2)
-		if runs := w.waitRuns(fid, 1); runs[0]["flow_version_id"] != v2 {
+		w.setNow(time.Now().Add(3*time.Hour + time.Minute)) // one or two due instants of v2 are past: its row makes the run of the last
+		if runs := w.driverRuns(fid, v2, 1); runs[0]["flow_version_id"] != v2 {
 			t.Fatalf("the run of the new version: %v", runs)
 		}
 		w.quiet()
@@ -190,9 +214,11 @@ func TestAScheduledFlowRunsTheVersionInForce(t *testing.T) {
 		}
 
 		w.point(fid, v1) // v1 over v2: the rollback, before the clock for the reason above (v2's row may fall due on the real clock in between)
+		if n := w.scheduleRows(v1); n != 2 {
+			t.Fatalf("the two activations of v1 left %d schedule rows, want 2", n)
+		}
 		w.setNow(time.Now().Add(5*time.Hour + time.Minute))
-		w.fired(v1)
-		runs := w.waitRuns(fid, 2)
+		runs := w.driverRuns(fid, v1, 2) // the older row of v1 is made due too: its activation is not the latest, so it ends
 		w.quiet()
 		if got := versionsOf(runs); len(runs) != 2 || flowStr(runs[0], "flow_version_id") == flowStr(runs[1], "flow_version_id") {
 			t.Fatalf("runs %v, want one of v2 and one of v1", got)
