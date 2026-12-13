@@ -51,6 +51,9 @@ func TestEraseScrubsTheTrail(t *testing.T) {
 	if len(rs) != 4 {
 		t.Fatalf("rows of the erased record: %d, want create, patch, delete, erase: %+v", len(rs), rs)
 	}
+	if rs[0].Op != "create" || rs[2].Op != "delete" || rs[3].Op != "erase" { // the last row is the erase, named so
+		t.Errorf("the ops of the trail are %q %q %q %q, want create, ?, delete, erase", rs[0].Op, rs[1].Op, rs[2].Op, rs[3].Op)
+	}
 	for _, r := range rs {
 		if r.By != "alice" {
 			t.Errorf("who is not kept in %s: %+v", r.Op, r)

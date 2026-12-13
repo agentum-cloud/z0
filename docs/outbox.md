@@ -228,6 +228,7 @@ COMMIT;
 - The tags of a row are those of its own write: `Match` is called with that write's request, in its transaction, never at delivery.
 - Only a write through z0 leaves rows. A cascade of the database or SQL of your own leaves none, and no handler hears of it.
 - The forgetting of old rows is for each row: it deletes the delivered rows older than a week, one by one, so the delivered row of one handler goes while a pending or dead row of another stays. A dead row is never forgotten.
+- An erase ([schema](schema.md), "Erase") removes the record, not its rows: the retention pass waits 8 days after the delete, a day past the week a delivered row is kept, but a pending or dead row can outlive it, and a handler that then reads the record finds it gone (404). Treat a missing record as done.
 - A runner claims one row at a time: there is no claim of a batch.
 - Only a handler that exists claims: a removed or renamed one leaves its rows (see above).
 - Every statement of a runner names the row, `(id, handler)`, and each one that ends a claim (but a success) names the runner that holds it too, so the end of one handler's delivery never changes the row of another or of a runner that took the message after a lease.

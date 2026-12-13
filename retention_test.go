@@ -324,6 +324,37 @@ func TestARefusedMemberKeepsWhatItNames(t *testing.T) {
 	}
 }
 
+// G4 F6 (d): a referrer the closure adds that is deleted but not yet past its own window stays, and the dept it names with it: the pass erases a
+// due dept together with the due records that name it, never with one that is not due.
+func TestAReferrerNotYetDueKeepsWhatItNames(t *testing.T) {
+	t.Parallel()
+	w := map[string]string{"z0.data.erase_after@dept": day1, "z0.data.erase_after@transfer": day1}
+	a, ts, pool := retWorld(t, []Interface{Dept{}, Transfer{}}, w)
+	dept := func(name string) string {
+		_, _, b := hdo(t, "POST", ts.URL+"/depts", `{"name":"`+name+`"}`)
+		return idOf(t, b)
+	}
+	named, other, free := dept("named"), dept("other"), dept("free")
+	_, _, b := hdo(t, "POST", ts.URL+"/transfers", `{"from_id":"`+named+`","to_id":"`+other+`"}`)
+	young := idOf(t, b) // deleted 2 days ago: past no floor, so not due
+	for _, s := range []string{
+		`UPDATE transfers SET deleted_at = now() - interval '2 days' WHERE id = '` + young + `'`,
+		`UPDATE depts SET deleted_at = now() - interval '9 days' WHERE id IN ('` + named + `', '` + free + `')`,
+	} {
+		if _, err := pool.Exec(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var log bytes.Buffer
+	a.retain(t.Context(), &log)
+	if rowCount(t, pool, "depts", named) != 1 || rowCount(t, pool, "transfers", young) != 1 {
+		t.Errorf("a referrer not yet due was erased with the dept it names: %s", log.String())
+	}
+	if rowCount(t, pool, "depts", free) != 0 {
+		t.Errorf("the dept nobody names stayed: %s", log.String())
+	}
+}
+
 // Husk is a resource whose rows refuse the delete of the retention pass and admit everything else, its erase too.
 type Husk struct{ Schema }
 

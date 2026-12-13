@@ -3,7 +3,9 @@
 Media type `application/vnd.z0+json`, not registered; this file says what z0 answers.
 
 A z0 service answers in this type when a client asks for it. A client that knows the entry URL and this document can
-find every resource, read a record, see which actions that record allows now and what each takes, and do them.
+find every resource, read a record, see which actions that record allows now and what each takes, and do them. It builds
+no URL and needs no other description of the service.
+
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119 and RFC 8174.
 
 ## 1. Negotiation
@@ -100,7 +102,7 @@ and as the answer of `delete` (§6).
 
 `first` is `self` without a cursor; `next` is absent on the last page and its cursor is opaque (valid only for the same filters and sort). A page holds `limit`
 records at most, fewer over 8 MiB together (at least one); `next` says there are more. The same `first` and
-`next` are in the `Link` header (RFC 8288), `<href>; rel="first"` and `<href>; rel="next"`, of the plain JSON answer too; the query keeps its parameters in alphabetical order. Every `_items` entry
+`next` are in the `Link` header (RFC 8288) of the plain JSON answer too; the query keeps its parameters in alphabetical order. Every `_items` entry
 is a record (§3.2) without `_fields`. An entry is a copy: its `self` is authoritative.
 
 ### 3.4 Expand
@@ -149,7 +151,7 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `description` | a sentence for people and agents that says what the field is; absent when its author wrote none |
 | `immutable` | present and true for an `Immutable` field: only a create, or a control whose `fields` hold it, sets it; absent means false |
 | `minimum`, `maximum` | bounds of an `int` |
-| `strict` | true for a `Strict` field: only the actions that name it (`sets`, §6) change it (way back: schema.md, Strict) |
+| `strict` | true for a `Strict` field: only the actions that name it (`sets`, §6) change it |
 | `precision`, `scale` | of a `decimal`, always there: digits in all, after the point (0 allowed) |
 | `accept`, `maxSize` | of a `file`, always there: the media types it takes, the most bytes |
 | `label` | words for people; absent when none |
@@ -191,7 +193,7 @@ In a query string a value is its JSON form as text, as above.
 | `patch` | PATCH | live record | changes the fields named; `null` removes one (not a `required` one) | any of the fields | 200, the record |
 | `delete` | DELETE | live record | hides it, so it can be restored | none | 200, the deleted record |
 | `restore` | POST | deleted record | brings it back | none | 200, the record |
-| `erase` | POST | deleted record | removes it for good | none | 204 |
+| `erase` | POST | deleted record | removes it for good; its files are released and its history keeps the field names, who and when | none | 204 |
 | `search` | GET | collection | lists records | none; the values are the query string | 200, a collection |
 | `batch` | POST | the entry | makes up to 100 changes to any resources in one transaction (§6.2) | `{"operations": [...]}` | 200, `{"results": [...]}` |
 
@@ -211,6 +213,7 @@ of its field, `sort` (its `options` are the sort keys and the same with `-` in f
 filterable, with ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int`, `time`, `date` or `decimal`, and for `created_at` and `updated_at`. A Ref or an Enum filter also has `name_in` (and every resource `id_in`), a field with `list` true, `minItems` 1 and `maxItems` 200: its value is a comma list. `Search()` adds `name_prefix`: the field starts with the text, case and accents aside
 (at most 256 bytes); it is absent for an actor whose rows hide the field. The `options` of a Ref filter (`customer_id`, `customer_id_in`) are
 `{"href", "value", "search"}`: the target's list, the member to send, and the `_prefix` parameter of its `title` field (none: page the list). They are absent where the person cannot list the target; `search`, where the title shows on no record. The client builds the query string from the values it holds as `application/x-www-form-urlencoded`, leaves out a field with none, and sends no name twice.
+
 ### 6.2 Batch
 
 The entry's `batch` takes `{"operations": [...]}`, one to 100 operations, plain JSON. An operation has
@@ -220,7 +223,7 @@ operation does what the control of the same name does, in order, so one may name
 and the order that names it, in that order; the other way round is `unknown_reference`). The answer is
 `{"results": [{"op", "status", "record"}]}`, one per operation, with the status the operation would answer with alone.
 All the operations are done or none: a fault is one problem with the status of the first operation at fault and, in
-`errors`, one item for each, with its `index`. The batch takes an `Idempotency-Key` as a create does (§2.3).
+`errors`, one item for each, with its `index`. A create may carry its `id` (§4) here too. The batch takes an `Idempotency-Key` as a create does (§2.3).
 
 ## 7. Errors
 
@@ -235,14 +238,14 @@ A refused request is a problem (RFC 9457) with `status`, `title`, `code`, `detai
 `code` is stable; `detail` is for a person. An item of `errors` has `code` and `detail`, a `field` (a JSON Pointer,
 RFC 6901) when a field is at fault, and `index` and `status` when it is about one operation of a batch. The codes of a
 field are `required`, `wrong_type`, `unknown_field`, `too_short`, `too_long`, `not_in_enum`, `too_small`,
-`too_large`, `too_deep` (a JSON value), `immutable` (a change to an `Immutable` field), `generated` (a `Generated` field changed), `file_unavailable`, `unknown_operation`, `no_target`, `no_input`, `in_past`, `request_closed` and `one_vote` (approvals), `action_refused`, `invalid_id` (a create's `id` is not a lower-case UUID version 4), `unknown_reference` (a `ref` that names no live record) and `forbidden_character` (a control character other than TAB, LF and CR in a `string`, or a
-bidirectional override or isolate; its `detail` names the code point); a value that is not of the form of its type (an email or a time that is not one) is `wrong_type`; a taken
+`too_large`, `too_deep` (a JSON value), `immutable` (a change to an `Immutable` field), `generated` (a `Generated` field changed), `file_unavailable`, `unknown_operation`, `no_target`, `no_input`, `in_past`, `request_closed` and `one_vote` (approvals), `action_refused`, `invalid_id`, `unknown_reference` (a `ref` that names no live record) and `forbidden_character` (a control character other than TAB, LF and CR in a `string`, or a
+bidirectional override or isolate; its `detail` names the code point); a value that is not of the form of its type (an email or a time that is not one) is `wrong_type`, and its `detail` says the form; a taken
 Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `method_not_allowed`, `invalid_query` (a
 query parameter that is unknown, repeated or has a value no record can have: not of the form of its type, not one of the
 `options` of its field, or a `cursor` that `next` did not give; no `errors`), `invalid_header`, `unsupported_media`,
 `body_too_large` (413), `not_acceptable` (406), `invalid_body`, `invalid_record`, `invalid_batch`, `invalid_operation`,
 `not_found`, `forbidden` (403: a policy refused the request, [policy.md](policy.md)), `undetermined` (403/422), `precondition_failed` (412), `precondition_required` (428), `unique_conflict` (409), `referenced` (409: a live record still names the one deleted, or, for an `erase`, any record does), `in_use` (409: a flow run still works on the record to erase), `contention` (409), `outcome_unknown` (503: the commit was lost, the write may have
-happened; read the record, or resend with the same `Idempotency-Key`; a key kept by a newer version answers the same until that version reads it or the key expires), `timeout` (503: a read or write ran past its limit; `Retry-After`), `too_many_parameters` (422), `chain_too_deep` (422), `key_reused` (422), `hook_refused` (422: the hook refused the record), `approval_refused` (409), `database_refused` (422: a trigger or CHECK refused the write), `invalid_host` (403: a Host that is not an IP address, `localhost` or a name
+happened; read the record, or resend with the same `Idempotency-Key`; a key kept by a newer version answers the same until that version reads it or the key expires), `timeout` (503: a read or write ran past its limit; `Retry-After`), `too_many_parameters` (422), `chain_too_deep` (422), `key_reused` (422), `hook_refused` (422), `approval_refused` (409), `database_refused` (422: a trigger or CHECK refused the write), `invalid_host` (403: a Host that is not an IP address, `localhost` or a name
 the deployment lists), `invalid_origin` (403: a browser write from another origin), `unauthorized` (401: only with `WithAuth`, see [auth.md](auth.md); it carries `WWW-Authenticate`), `insufficient_scope` (403: a scope is missing; [auth.md](auth.md)), `insufficient_user_authentication` (401: a login too weak or old, RFC 9470) and `internal_error`. A client branches on `code`.
 
 A body is I-JSON (RFC 7493): valid UTF-8, no lone surrogate escape, no member name twice in one object. A body that breaks
@@ -251,8 +254,8 @@ a rule is `invalid_body` (400), and its `detail` names the rule and, as a JSON P
 ## 8. Security
 
 The document comes from the server the client asked. A client MUST NOT
-follow a link to another origin with credentials. A control absent for lack of rights is not an authorization: the
-server checks every request. A client learns that a service needs a token from the `WWW-Authenticate` of a 401.
+follow a link to another origin with credentials. A client learns that a service needs a token from the `WWW-Authenticate` of a 401.
+
 ## 9. Versioning
 
 Members and control names MAY be added to this type. Nothing is removed and no meaning changes within

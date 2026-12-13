@@ -198,3 +198,49 @@ func TestASerializationFailureAfterTheFirstRowOfTheBatchIsRunAgain(t *testing.T)
 		t.Errorf("err %v after %d runs, %d records (%v); want nil after 2 and 1", err, runs, count, e)
 	}
 }
+
+// G4 F6 (c): keepLatest watches a statement of the transaction itself, not only a batch: a 40001 that fn swallows after a QueryRow's Scan, or
+// after the Next and Close of the rows of a Query, is run again. (A batch notes its own results too, so these are the paths that no batch covers.)
+func TestASerializationFailureOfARowOrRowsIsRunAgain(t *testing.T) {
+	direct, rs := noteApp(t)
+	for _, q := range []string{
+		`CREATE SEQUENCE row_seq`, `CREATE SEQUENCE rows_seq`,
+		`CREATE FUNCTION row_fails() RETURNS int LANGUAGE plpgsql AS $$ BEGIN
+			IF nextval('row_seq') = 1 THEN RAISE EXCEPTION 'serialize' USING ERRCODE = '40001'; END IF; RETURN 1; END $$`,
+		`CREATE FUNCTION rows_fails() RETURNS SETOF int LANGUAGE plpgsql AS $$ BEGIN
+			IF nextval('rows_seq') = 1 THEN RAISE EXCEPTION 'serialize' USING ERRCODE = '40001'; END IF; RETURN NEXT 1; END $$`,
+	} {
+		if _, err := direct.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := postgres.New(t.Context(), direct, rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, run := range map[string]func(raw pgx.Tx){
+		"a row": func(raw pgx.Tx) {
+			var n int
+			_ = raw.QueryRow(t.Context(), `SELECT row_fails()`).Scan(&n) // swallowed
+		},
+		"rows": func(raw pgx.Tx) {
+			rows, err := raw.Query(t.Context(), `SELECT rows_fails()`)
+			if err != nil {
+				return // noted by Query itself: the case is then not about Next and Close
+			}
+			for rows.Next() { // swallowed: the error is Err()'s
+			}
+			rows.Close()
+		},
+	} {
+		runs := 0
+		err := s.DoRaw(t.Context(), postgres.RunOptions{}, func(raw pgx.Tx, _ model.Tx) error {
+			runs++
+			run(raw)
+			return nil
+		})
+		if err != nil || runs != 2 {
+			t.Errorf("%s: err %v after %d runs, want nil after 2", name, err, runs)
+		}
+	}
+}

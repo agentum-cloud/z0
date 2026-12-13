@@ -45,6 +45,7 @@ func TestTheRowWarnings(t *testing.T) {
 		"person on a delete":              {"allow", `{"all":[` + person + `,` + del + `]}`, WarnPersonNotDirect},
 		"person on every action":          {"allow", person, WarnPersonNotDirect},
 		"person in a list on a delete":    {"allow", `{"all":[{"field":"$request.kind","in":["agent","person"]},` + del + `]}`, WarnPersonNotDirect},
+		"person on an erase":              {"allow", `{"all":[` + person + `,{"field":"$request.action","eq":"erase"}]}`, WarnPersonNotDirect},
 		"person direct on a delete":       {"allow", `{"all":[` + person + `,` + direct + `,` + del + `]}`, ""},
 		"person on a create":              {"allow", `{"all":[` + person + `,{"field":"$request.action","eq":"create"}]}`, ""},
 		"a deny row on a person":          {"deny", `{"all":[` + person + `,` + del + `]}`, ""},
