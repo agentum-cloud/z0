@@ -27,9 +27,10 @@ func TestADeleteTriggerStartsOneRunOnTheDeletedRow(t *testing.T) {
 		big := w.make("/refunds", `{"amount":12,"note":"bye"}`)
 		w.remove(small) // $old.amount is 5: no run
 		w.remove(big)
-		runs := w.waitRuns(fid, 1)
+		w.waitRuns(fid, 1)
 		w.quiet()
-		if runs = w.runsOf(fid, 0); len(runs) != 1 || runs[0]["record_id"] != big {
+		runs := w.runsOf(fid, 0)
+		if len(runs) != 1 || runs[0]["record_id"] != big {
 			t.Fatalf("runs %v, want one, for the record that was deleted with amount over 10", runs)
 		}
 		in, _ := runs[0]["input"].(map[string]any)
