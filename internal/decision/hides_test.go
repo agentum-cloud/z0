@@ -81,6 +81,7 @@ func TestAWriteJudgedByAPlanNotInForceCarriesNoHides(t *testing.T) {
 		}
 	}
 }
+
 // The names an audit row keeps no value of are the fields some allow get or list row with `fields` leaves out, whatever the row's other
 // conditions say: a row for one actor, one that needs a fact, one that reads the record. A row of another action, a deny row and a row with
 // no list leave no name.
