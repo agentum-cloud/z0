@@ -483,6 +483,17 @@
             {"field": "$request.handler", "eq": "identity"},
             {"field": "$request.action", "eq": "delete"}
           ]}
+        },
+        {
+          "key": "admin-activates-keys",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "activate"]},
+            {"field": "$request.kind", "eq": "person"},
+            {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}},
+            {"field": "$request.token", "eq": "access"},
+            {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}
+          ]}
         }
       ]
     }

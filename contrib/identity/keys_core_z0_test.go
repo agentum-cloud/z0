@@ -176,50 +176,79 @@ func TestAPersonsKeyEndsActiveAndShownOnceOrStaysPendingByTheTable(t *testing.T)
 // agentMints lets an agent's token create a key (the rows are the app's; the Hook keeps the kind to the minter's own).
 const agentMints = `{"key":"agent-mints","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"agent"}]},"then":{"effect":"allow"}}`
 
+// anyPersonReadsKeys lets any person read a key, so that a person with no activate row meets the 403 of the activate and not the 404 of a record
+// no row lets them read.
+const anyPersonReadsKeys = `{"key":"person-reads-keys","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
+
+// activatesKeys is the row an app writes to let one person activate a key of another actor (an agent's): it names which person, and the Hook
+// asks only that the caller is a person with a fresh login. Without it every row of the table says no to it.
+func activatesKeys(person string) string {
+	return `{"key":"admin-activates-keys","when":{"all":[{"field":"$request.action","eq":"activate"},{"field":"$request.kind","eq":"person"},` +
+		`{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","eq":"access"},{"field":"$actor.id","eq":"` + person + `"}]},"then":{"effect":"allow"}}`
+}
+
 // An agent can act: its create of an agent key is made (201), pending, with no key shown and no step-up (it has no login to be fresh); its own
-// activate of it is 403 whatever the rows say (an activate is a person's); a person's stale login is the 401 step-up on the activate and no
-// key is shown; a person's fresh activate shows the key once. (The agent here is the person's token with its kind set to agent, so that both
-// are the key's actor.)
+// activate of it is 403, with the rows' yes or without it (an activate is a person's); a person the rows give no activate is 403; a person the
+// rows name, with a stale login, is the 401 step-up and no key is shown; the same person with a fresh login is shown the key once. The agent and
+// the persons are three actors: the key's actor is the agent's, and no rule of the Hook ties the activator to it.
 func TestAnAgentsKeyStaysPendingAndOnlyAPersonsFreshActivateMakesItWork(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, moduleEndsKeys), noteTable))
-	annID, tk := r.user(t, "ann@example.com")
-	acc := s(tk, "access_token")
-	as := func(kind z0.Kind) {
-		r.edit.Store(func(p z0.Principal) z0.Principal { p.Kind = kind; return p })
-	}
-	r.stale(t, annID) // the agent is asked for no fresh login
-	as(z0.KindAgent)
-	out := r.mint(t, acc, keyBody("agent"), 201)
+	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, anyPersonReadsKeys, moduleEndsKeys), noteTable))
+	botID, bot := r.user(t, "bot@example.com")
+	catID, cat := r.user(t, "cat@example.com") // a person no row names
+	annID, ann := r.user(t, "ann@example.com") // the person the row names
+	r.edit.Store(func(p z0.Principal) z0.Principal {
+		if p.Actor == botID {
+			p.Kind = z0.KindAgent
+		}
+		return p
+	})
+	r.stale(t, botID) // the agent is asked for no fresh login
+	out := r.mint(t, s(bot, "access_token"), keyBody("agent"), 201)
 	id := s(out, "id")
-	if _, shown := out["digest"]; shown || s(out, "key") != "" || out["status"] != "pending" || out["kind"] != "agent" {
-		t.Fatalf("an agent's create: %v, want pending and no key", out)
+	if _, shown := out["digest"]; shown || s(out, "key") != "" || out["status"] != "pending" || out["kind"] != "agent" || out["actor"] != botID {
+		t.Fatalf("an agent's create: %v, want pending, no key, and the agent as actor", out)
 	}
-	setTable(t, r.srv.URL, "api_key", rowsTable("", allowAllRow)) // the rows say yes to everyone: the refusals below are the code's
-	activate := func() (int, map[string]any) {
-		_, _, h := r.do(t, "GET", "/api_keys/"+id, acc, "")
-		c, got, _ := r.do(t, "POST", "/api_keys/"+id+"/activate", acc, "{}", "If-Match", h.Get("ETag"))
+	_, _, h := r.do(t, "GET", "/api_keys/"+id, s(bot, "access_token"), "") // the agent reads its own key
+	etag := h.Get("ETag")
+	activate := func(token string) (int, map[string]any) {
+		c, got, _ := r.do(t, "POST", "/api_keys/"+id+"/activate", token, "{}", "If-Match", etag)
 		return c, got
 	}
-	if c, got := activate(); c != 403 || s(got, "digest") != "" {
-		t.Errorf("the agent's own activate: %d %v, want 403", c, got)
+	pending := func(what string) {
+		t.Helper()
+		if n := r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+id+`' AND status = 'pending' AND digest IS NULL`); n != 1 {
+			t.Errorf("%s changed the key", what)
+		}
 	}
-	as(z0.KindPerson)
-	if c, got := activate(); c != 401 || s(got, "code") != "insufficient_user_authentication" || s(got, "digest") != "" {
-		t.Errorf("a person's stale activate: %d %v, want the 401 step-up", c, got)
+	for name, token := range map[string]string{"the agent's own": s(bot, "access_token"), "a person's with no row": s(cat, "access_token")} {
+		if c, got := activate(token); c != 403 || s(got, "digest") != "" {
+			t.Errorf("%s activate, no row: %d %v, want 403", name, c, got)
+		}
 	}
-	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+id+`' AND status = 'pending' AND digest IS NULL`); n != 1 {
-		t.Error("a refused activate changed the key")
+	setTable(t, r.srv.URL, "api_key", rowsTable("", allowAllRow)) // the rows say yes to everyone: the agent's refusal is the code's
+	if c, got := activate(s(bot, "access_token")); c != 403 || s(got, "digest") != "" {
+		t.Errorf("the agent's own activate under an allow-all table: %d %v, want 403", c, got)
 	}
+	pending("a refused activate")
+	setTable(t, r.srv.URL, "api_key", rowsTable("", ownKeyReads, ownKeyWrites, personMints, agentMints, anyPersonReadsKeys, activatesKeys(annID), moduleEndsKeys))
+	if c, got := activate(s(cat, "access_token")); c != 403 || s(got, "digest") != "" {
+		t.Errorf("a person the row does not name (%s): %d %v, want 403", catID, c, got)
+	}
+	r.stale(t, annID)
+	if c, got := activate(s(ann, "access_token")); c != 401 || s(got, "code") != "insufficient_user_authentication" || s(got, "digest") != "" {
+		t.Errorf("the named person's stale activate: %d %v, want the 401 step-up", c, got)
+	}
+	pending("a stale activate")
 	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now() WHERE actor = $1`, annID); err != nil {
 		t.Fatal(err)
 	}
-	c, got := activate()
+	c, got := activate(s(ann, "access_token"))
 	key := s(got, "digest")
 	if c != 200 || !strings.HasPrefix(key, "z0k_") || got["status"] != "active" {
-		t.Fatalf("a person's fresh activate: %d %v, want the key once", c, got)
+		t.Fatalf("the named person's fresh activate: %d %v, want the key once", c, got)
 	}
-	_, again, _ := r.do(t, "GET", "/api_keys/"+id, acc, "")
+	_, again, _ := r.do(t, "GET", "/api_keys/"+id, s(bot, "access_token"), "")
 	if _, shown := again["digest"]; shown || strings.Contains(toJSON(again), key) {
 		t.Errorf("a read shows the key again: %v", again)
 	}
