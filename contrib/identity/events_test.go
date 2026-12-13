@@ -98,8 +98,8 @@ func TestEveryOtherSecurityEventIsLogged_Spec_ASVS_16_3(t *testing.T) {
 	code, _ := a.code(c, "ann@example.com", chal, "scope", "notes:read")
 	a.token(exchange(code, v, c))
 	a.token(exchange(code, v, c))
-	// /auth/token, /auth/revoke and /introspect, refused
-	for _, path := range []string{"/auth/token", "/auth/revoke"} {
+	// /token, /revoke (a provider's pair is at the root) and /introspect, refused
+	for _, path := range []string{"/token", "/revoke"} {
 		req := httptest.NewRequest("POST", path, strings.NewReader("grant_type=refresh_token&refresh_token=junk&client_id=nobody&token=junk"))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		publicApp(m).ServeHTTP(httptest.NewRecorder(), req)
@@ -128,8 +128,8 @@ func TestEveryOtherSecurityEventIsLogged_Spec_ASVS_16_3(t *testing.T) {
 	log := buf.String()
 	for _, want := range [][]string{
 		{"event=code_reuse", "family=", "client_id=" + c.id, "level=WARN"},
-		{"event=token ", "outcome=refused", "path=/auth/token"},
-		{"event=revoke ", "outcome=refused", "path=/auth/revoke"},
+		{"event=token ", "outcome=refused", "path=/token"},
+		{"event=revoke ", "outcome=refused", "path=/revoke"},
 		{"event=introspect ", "outcome=refused", "status=401", "client_id=" + api.id},
 		{"event=mfa_locked", "user=" + uid},
 		{"event=otp ", "outcome=refused", "purpose=reset"},

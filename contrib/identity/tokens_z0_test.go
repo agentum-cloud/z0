@@ -702,14 +702,14 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 				t.Fatal(err)
 			}
 			form := "grant_type=refresh_token&refresh_token=" + rt + "&client_id=" + cid + "&client_secret=" + secret
-			c, next, _ := r.do(t, "POST", "/auth/token", "", form)
+			c, next, _ := r.do(t, "POST", "/token", "", form)
 			if c != 200 {
 				t.Fatalf("refresh: %d %v", c, next)
 			}
 			if _, err := r.pool.Exec(ctx, `UPDATE identity.token SET used_at = now() - interval '40 seconds' WHERE used_at IS NOT NULL`); err != nil {
 				t.Fatal(err)
 			}
-			if c, out, _ := r.do(t, "POST", "/auth/token", "", form); c != 400 {
+			if c, out, _ := r.do(t, "POST", "/token", "", form); c != 400 {
 				t.Errorf("reuse: %d %v", c, out)
 			}
 			_, err = r.m.Verify(ctx, s(next, "access_token"))

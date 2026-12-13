@@ -75,7 +75,7 @@ func TestAnIssuedTokenWithNoNameOfTheOperationIsRefusedOnEveryPath(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, out := l.form(t, "/auth/token", url.Values{"grant_type": {"client_credentials"}, "client_id": {cid}, "client_secret": {secret}}, "", "")
+	c, out := l.form(t, "/token", url.Values{"grant_type": {"client_credentials"}, "client_id": {cid}, "client_secret": {secret}}, "", "")
 	if c != 200 {
 		t.Fatalf("client credentials: %d %v", c, out)
 	}

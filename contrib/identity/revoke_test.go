@@ -397,10 +397,10 @@ func TestRevokeIsAPostOfAFormAndNoOneElses_Spec_RFC7009_2(t *testing.T) {
 			t.Fatalf("%s revoked the token", name)
 		}
 	}
-	// the same endpoint under the prefix is the one of the logins: a client there authenticates the same way
-	w := newAgent(t, m).do("POST", "/auth/revoke", url.Values{"token": {ref}, "client_id": {a.id}})
+	// a provider mounts the pair at the root only (no route under the prefix, routes_declared_test.go): a client authenticates there the same way
+	w := newAgent(t, m).do("POST", "/revoke", url.Values{"token": {ref}, "client_id": {a.id}})
 	if w.Code != 200 || canRefresh(t, m, a, ref) {
-		t.Errorf("%s: %d", "/auth/revoke", w.Code)
+		t.Errorf("%s: %d", "/revoke", w.Code)
 	}
 }
 

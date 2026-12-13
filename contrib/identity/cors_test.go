@@ -180,7 +180,9 @@ func TestCORSOfUserinfoIsTheClientsOwnOrigins_Spec_OIDC_Core_5_3_4(t *testing.T)
 	if w = browser(h, "GET", "/userinfo", foreign, nil, "Authorization", tok); len(corsHeaders(w)) != 0 {
 		t.Errorf("a stranger reads: %v", w.Header())
 	}
-	if w = browser(h, "GET", "/userinfo", spa, nil, "Authorization", token("notes:read")); w.Code != 403 || w.Header().Get("Access-Control-Allow-Origin") != spa {
+	// no scope openid: core refuses it at the route's scope (Verify gives routes:userinfo to a token that holds openid) before the handler,
+	// so the answer carries the scope named and no CORS header: the script of the client sees a network error, not the 403
+	if w = browser(h, "GET", "/userinfo", spa, nil, "Authorization", token("notes:read")); w.Code != 403 || !strings.Contains(w.Header().Get("WWW-Authenticate"), `scope="routes:userinfo"`) || len(corsHeaders(w)) != 0 {
 		t.Errorf("no scope openid: %d %v", w.Code, w.Header())
 	}
 	if w = browser(h, "GET", "/userinfo", spa, nil); w.Code != 401 || len(corsHeaders(w)) != 0 { // no token names no client

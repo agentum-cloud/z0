@@ -276,7 +276,7 @@ func TestClientSecretBasicThroughTheApp_Spec_RFC6749_2_3_1(t *testing.T) {
 	}
 	access, refresh := str(out, "access_token"), str(out, "refresh_token")
 
-	for _, path := range []string{"/token", "/revoke", "/auth/token", "/auth/revoke"} {
+	for _, path := range []string{"/token", "/revoke"} { // a provider mounts the pair at the root only: /auth/token is no route (routes_declared_test.go)
 		for name, h := range map[string]string{
 			"a wrong secret": basic(c.id, "x")[1], "not base64": "Basic !!", "no colon": "Basic eHl6", "nothing": "Basic", "no client": basic("", "")[1],
 			"an id not form-encoded": raw("%zz:x"), "a secret not form-encoded": raw(c.id + ":%zz"),

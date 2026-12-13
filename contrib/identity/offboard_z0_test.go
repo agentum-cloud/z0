@@ -609,7 +609,7 @@ func TestWhatTheMarkCutPresentsIssuesNothing(t *testing.T) {
 		return code
 	}
 	redeem := func(code string) (int, map[string]any) {
-		return o.form(t, "/auth/token", url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"http://127.0.0.1:8765/cb"}, "code_verifier": {verifier}, "client_id": {o.client}}, "", "")
+		return o.form(t, "/token", url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"http://127.0.0.1:8765/cb"}, "code_verifier": {verifier}, "client_id": {o.client}}, "", "")
 	}
 	before, after := code(), code()
 	if c, out := redeem(before); c != 200 {

@@ -668,11 +668,11 @@ func TestUserinfo_Spec_OIDC_Core_5_3(t *testing.T) {
 	v, chal = pkce()
 	code, _ = b3.code(c2, "ann@example.com", chal, "scope", "notes:read")
 	_, o4, _ := b3.token(exchange(code, v, c2))
-	if w := callUserinfo(h, "GET", o4["access_token"].(string), ""); w.Code != 403 || !strings.Contains(w.Header().Get("WWW-Authenticate"), `scope="openid"`) {
+	if w := callUserinfo(h, "GET", o4["access_token"].(string), ""); w.Code != 403 || !strings.Contains(w.Header().Get("WWW-Authenticate"), `scope="routes:userinfo"`) { // the route's scope, which Verify gives to a token that holds openid
 		t.Errorf("a token with no openid: %d %v", w.Code, w.Header())
 	}
 	o5, _ := oidcFlow(t, m, c, "ann@example.com")
-	if w := callUserinfo(h, "PUT", o5["access_token"].(string), ""); w.Code != 405 || w.Header().Get("Allow") != "GET, POST" {
+	if w := callUserinfo(h, "PUT", o5["access_token"].(string), ""); w.Code != 405 || w.Header().Get("Allow") != "GET, POST, HEAD" {
 		t.Errorf("PUT: %d %v", w.Code, w.Header())
 	}
 	exec(t, pool, `UPDATE users SET email_verified_at = NULL WHERE id = $1::uuid`, uid)

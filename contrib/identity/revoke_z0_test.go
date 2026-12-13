@@ -152,7 +152,7 @@ func (l *leaving) form(t *testing.T, path string, f url.Values, user, pass strin
 }
 
 func (l *leaving) refresh(t *testing.T, rt string) (int, map[string]any) {
-	return l.form(t, "/auth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {l.client}}, "", "")
+	return l.form(t, "/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {l.client}}, "", "")
 }
 
 // active is what the resource server's introspection says of the token.

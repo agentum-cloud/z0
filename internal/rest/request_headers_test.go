@@ -72,8 +72,12 @@ func TestEveryRequestHeaderZ0ReadsIsListedOrNamed(t *testing.T) {
 	for _, n := range strings.Split(RequestHeaders, ", ") {
 		listed[http.CanonicalHeaderKey(n)] = true
 	}
+	named := map[string]bool{}
+	for name := range notListed {
+		named[http.CanonicalHeaderKey(name)] = true
+	}
 	for name := range found {
-		if _, named := notListed[name]; !listed[name] && !named {
+		if !listed[name] && !named[name] {
 			t.Errorf("the code reads the request header %s: add it to RequestHeaders, or to notListed with the reason", name)
 		}
 	}
