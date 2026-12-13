@@ -213,6 +213,10 @@ func TestAScheduledFlowRunsTheVersionInForce(t *testing.T) {
 			t.Fatalf("runs %v after the late row and the refused creates, want the one of v2", got)
 		}
 
+		// The clock goes back first, as in phase 1: the clock is still at +3h1m, so the fresh row of v1's second activation would be due at once, and
+		// a runner that delivered it before the clock moves on would make a run of v1 at an instant that is not v2's. At now-1h that row has no instant
+		// (its activation is after the clock) and waits.
+		w.setNow(time.Now().Add(-time.Hour))
 		w.point(fid, v1) // v1 over v2: the rollback, before the clock for the reason above (v2's row may fall due on the real clock in between)
 		if n := w.scheduleRows(v1); n != 2 {
 			t.Fatalf("the two activations of v1 left %d schedule rows, want 2", n)
