@@ -23,6 +23,7 @@ func TestSignupDoesNotTellWhoIsKnown(t *testing.T) {
 	var bodies [2]string
 	var stmts [2][]string
 	var took [2]time.Duration
+	served(m) // the app first: making it is not part of the first answer's time
 	for i, email := range []string{"taken@example.com", "fresh@example.com"} {
 		rec.take()
 		start := time.Now()

@@ -401,6 +401,7 @@ func TestLoginWhenHashesAreBusy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	served(m) // the app first: making it is not part of the wait that is timed
 	start := time.Now()
 	c, body, hdr := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword))
 	if c != 503 || !strings.Contains(body, "unavailable") || hdr.Get("Retry-After") == "" {
