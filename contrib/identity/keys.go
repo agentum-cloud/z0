@@ -118,9 +118,11 @@ const (
 )
 
 // Hook is the gate of the mint, for a create and for the activate of a key (the route's, or the person's create that ends active), kept in code
-// whatever the rows say. The caller is the access token of a login of a person: no module Do (req.Handler), no key, no client's token and no
-// agent behind it (ErrAsRule: 403, after the rows); an activate is its key's actor's alone. A login older than reauthWindow is the 401 step-up
-// (z0.StepUp, held until the rows allow). A create gets the actor, the minter's token and family from the caller, and the end of its life from
+// whatever the rows say. The caller is an access token: no module Do (req.Handler), no key, no client's token and no agent behind it (ErrAsRule:
+// 403, after the rows). A create is a person's, or a minter's own kind (an agent's key for an agent, a service's for a service): a person's
+// login older than reauthWindow is the 401 step-up (z0.StepUp, held until the rows allow); a non-person has no login to be fresh and is asked
+// for none, and its key ends pending, with no key shown. An activate is a person's alone (any other kind: ErrAsRule), is its key's actor's, and
+// is asked for the same fresh login. A create gets the actor, the minter's token and family from the caller, and the end of its life from
 // the setting; the trigger api_keys_minter_check keeps the scopes and the audience within the token's, in the write's transaction. Hook
 // never sees the key: core makes it after. A restore is refused whoever rules the keys: a deleted key stays revoked.
 func (k APIKey) Hook() z0.Hook {
@@ -136,16 +138,17 @@ func (k APIKey) Hook() z0.Hook {
 		if req.Handler != "" || !ok || p.Claims["token_kind"] != "access" || tokenID == "" || fromClient(p) || p.Via != "" {
 			return z0.ErrAsRule
 		}
-		if req.Op != z0.OpCreate {
-			if actor, _ := req.Old["actor"].(string); actor == "" || actor != p.Actor {
+		person := p.Kind == z0.KindPerson
+		if req.Op != z0.OpCreate { // an activate is a person's alone, and its key's actor's
+			if actor, _ := req.Old["actor"].(string); !person || actor == "" || actor != p.Actor {
 				return z0.ErrAsRule
 			}
 		}
 		kind, _ := rec["kind"].(string)
-		if req.Op == z0.OpCreate && p.Kind != z0.KindPerson && kind != string(p.Kind) {
-			return z0.ErrAsRule // a minter that is not a person makes a key of its own kind only
+		if req.Op == z0.OpCreate && !person && kind != string(p.Kind) {
+			return z0.ErrAsRule // a minter that is not a person makes a key of its own kind only, and it ends pending
 		}
-		if !freshLogin(p, req.At) {
+		if person && !freshLogin(p, req.At) { // a non-person has no login to be fresh: its key waits for a person's fresh activate
 			return z0.StepUp(int(reauthWindow.Seconds()))
 		}
 		rec["minted_by_token"] = tokenID // the trigger finds the token live in this write

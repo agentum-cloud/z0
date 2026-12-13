@@ -425,8 +425,8 @@ func TestEngineVerificationIsTheModulesOwn(t *testing.T) {
 }
 
 // Whatever the rows allow, the minter is limited by the Hook: a person's own fresh access token makes a key of either kind; a minter that is not a
-// person makes a key of its own kind and no other, and is then asked for a fresh login of a person (401), which it cannot give (one rule, L8:
-// freshLogin), so it makes none; a minter reached through an agent makes none.
+// person makes a key of its own kind and no other, and it ends pending (a non-person has no login to be asked to refresh: the person's fresh
+// activate makes it work); a minter reached through an agent makes none.
 func TestEngineMinterAttenuationIsCodeWhateverTheRowsAllow(t *testing.T) {
 	t.Parallel()
 	k := &keyRules{}
@@ -445,10 +445,10 @@ func TestEngineMinterAttenuationIsCodeWhateverTheRowsAllow(t *testing.T) {
 	}{
 		"a person makes an agent key":                  {z0.KindPerson, "", "agent", 201},
 		"a person makes a service key":                 {z0.KindPerson, "", "service", 201},
-		"an agent makes an agent key":                  {z0.KindAgent, "", "agent", 401}, // its own kind passes the first gate, and the login must be a person's: the step-up
+		"an agent makes an agent key":                  {z0.KindAgent, "", "agent", 201}, // its own kind: made, pending
 		"an agent makes a service key":                 {z0.KindAgent, "", "service", 403},
 		"a service makes an agent key":                 {z0.KindService, "", "agent", 403},
-		"a service makes a service key":                {z0.KindService, "", "service", 401},
+		"a service makes a service key":                {z0.KindService, "", "service", 201},
 		"a minter of no known kind makes an agent key": {z0.KindUnknown, "", "agent", 403},
 		"a person through an agent makes an agent key": {z0.KindPerson, "an-agent", "agent", 403},
 		"an agent through an agent makes an agent key": {z0.KindAgent, "an-agent", "agent", 403},
@@ -458,8 +458,11 @@ func TestEngineMinterAttenuationIsCodeWhateverTheRowsAllow(t *testing.T) {
 		r.mint(t, acc, keyBody(c.body), c.want)
 	}
 	as(z0.KindPerson, "")
-	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 2 {
-		t.Fatalf("%d keys, want the 2 a person made", n)
+	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 4 {
+		t.Fatalf("%d keys, want the 2 a person made and the 2 a minter of its own kind made", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE status = 'pending' AND digest IS NULL`); n != 2 {
+		t.Errorf("%d pending keys with no digest, want the 2 of the agent and the service", n)
 	}
 }
 
