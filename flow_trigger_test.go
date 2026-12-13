@@ -216,7 +216,8 @@ func TestOneLiveRunPerRecord(t *testing.T) {
 		w.waitRuns(a, 1)
 		w.waitRuns(b, 1)
 		w.edit("PATCH", rec, `{"amount":9}`) // while both live; edit ends the test on any answer but 200
-		w.quiet() // a row not yet due by the database's clock, or a delivery waiting for its retry, is within two polls
+		// a row not yet due by the database's clock, or a delivery waiting for its retry, is within two polls
+		w.quiet()
 		if runs := w.runsOf(a, 0); len(runs) != 1 || len(w.runsOf(b, 0)) != 1 {
 			t.Fatalf("a second event made a run: %v", runs)
 		}
