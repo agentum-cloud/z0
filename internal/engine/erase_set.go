@@ -117,23 +117,8 @@ func (h *Handle) EraseDue(seeds []Member, owner func(resource string) string, du
 		}
 		slog.ErrorContext(h.ctx, "z0: the closure of a record to erase passes the cap of the set, so it stays; raise z0.data.erase_set_max or erase its referrers first", "resource", s.Resource, "id", s.ID, "cap", limit)
 	}
-	for _, m := range order { // the rows judge each member, as the erase of one record does; no side effect yet
-		if m.Hold {
-			continue
-		}
-		r := h.peers[m.Resource]
-		ctx := begin(model.WithActor(h.ctx, model.Actor{Handler: m.Handler}), h.by)
-		_, ok, err := finish(ctx, h.tx, r, model.OpErase, m.ID, 0, nil, func(_, _ model.Record, _ *reader) (model.Record, bool, error) {
-			return nil, true, checkNotInUse(h.tx, r, m.ID)
-		})
-		_, refused := errors.AsType[*model.Refusal](err)
-		_, inUse := errors.AsType[*InUse](err)
-		switch {
-		case refused || inUse || err == nil && !ok:
-			m.Hold = true
-		case err != nil:
-			return nil, nil, err
-		}
+	if err := h.judgeMembers(order); err != nil {
+		return nil, nil, err
 	}
 	// a member that stays keeps every member it names: dropping it alone would leave the set open (Reference.drop_refused_closed)
 	for stay := true; stay; {
@@ -176,4 +161,28 @@ func (h *Handle) EraseDue(seeds []Member, owner func(resource string) string, du
 		}
 	}
 	return erased, left, nil
+}
+
+// judgeMembers has the rows judge each member of a set erase, as the erase of one record does, with no side effect yet: a member the rows
+// refuse, that a record outside names (InUse) or that a handler's answer drops gets Hold.
+func (h *Handle) judgeMembers(order []*member) error {
+	for _, m := range order {
+		if m.Hold {
+			continue
+		}
+		r := h.peers[m.Resource]
+		ctx := begin(model.WithActor(h.ctx, model.Actor{Handler: m.Handler}), h.by)
+		_, ok, err := finish(ctx, h.tx, r, model.OpErase, m.ID, 0, nil, func(_, _ model.Record, _ *reader) (model.Record, bool, error) {
+			return nil, true, checkNotInUse(h.tx, r, m.ID)
+		})
+		_, refused := errors.AsType[*model.Refusal](err)
+		_, inUse := errors.AsType[*InUse](err)
+		switch {
+		case refused || inUse || err == nil && !ok:
+			m.Hold = true
+		case err != nil:
+			return err
+		}
+	}
+	return nil
 }
