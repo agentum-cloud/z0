@@ -159,12 +159,13 @@ func Scopes(schemas []Interface, opts ...Option) ([]string, error) {
 		return nil, err
 	}
 	var out []string
-	for _, r := range dec.New(rs, nil, dec.Options{}).Hooks(rs) { // with core's Reads (evaluate), as the app serves them; no seam, no flow
+	hooked := dec.New(rs, nil, dec.Options{}).Hooks(rs) // with core's Reads (evaluate), as the app serves them; no seam, no flow
+	for _, r := range hooked {
 		out = append(out, r.ScopeNames()...)
 	}
 	var c config
 	for _, o := range opts {
 		o(&c)
 	}
-	return append(out, c.routeScopes(rs)...), nil
+	return append(out, scopesOf(c.routeOperations(hooked))...), nil
 }

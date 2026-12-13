@@ -166,9 +166,37 @@ func (s publicSet) at(p string) (map[string]http.Handler, bool) {
 	return nil, false
 }
 
-// routeScope is the scope a token needs for the route with operationId id, a route behind the token that overrides no action: "routes:<id>",
-// the shape of a resource's "<plural>:<name>" (policy.md "Scopes"), derived and never declared.
-func routeScope(id string) string { return "routes:" + id }
+// row is the row of [Operations] for a route behind the token that overrides no action. Its Scope, "routes:<ID>", is the shape of a
+// resource's "<plural>:<name>" (policy.md "Scopes"), derived and never declared, and the one place the scope of a route is written: [Scopes], the
+// automatic scope check, the OpenAPI document and needScope all read it here.
+func (d Route) row() Operation {
+	effect, result := EffectWrite, ResultNone
+	if d.Method == http.MethodGet {
+		effect = EffectRead
+	}
+	if len(d.Answer) > 0 {
+		result = ResultRecord
+	}
+	return Operation{Name: d.ID, ID: d.ID, Method: d.Method, Path: openAPIPath(d.Path), Effect: effect, Result: result, Scope: "routes:" + d.ID,
+		Errors: []string{}, Label: d.Summary, Outputs: []string{"ok", "error"}, Route: true}
+}
+
+// routeOperations are the rows of the routes behind the token that no action's row serves, in the order of the routes: what [Operations] adds
+// to the resources' rows.
+func (c config) routeOperations(rs []model.Resource) (out []Operation) {
+	for _, d := range c.bearerRoutes(rs) {
+		out = append(out, d.row())
+	}
+	return out
+}
+
+// scopesOf are the Scope column of ops, in their order.
+func scopesOf(ops []Operation) (out []string) {
+	for _, o := range ops {
+		out = append(out, o.Scope)
+	}
+	return out
+}
 
 // needScope runs h for a request whose token holds scope, or is not checked; else it refuses as a row's missing scope is refused (403
 // insufficient_scope naming it, with the challenge), before h.
@@ -193,15 +221,6 @@ func (c config) bearerRoutes(rs []model.Resource) (out []routeDecl) {
 	return out
 }
 
-// routeScopes are the scopes of the bearer routes, in the order of the routes: listed with the names of the schemas, so a token that holds
-// one is checked, and the OpenAPI scheme names them.
-func (c config) routeScopes(rs []model.Resource) (out []string) {
-	for _, d := range c.bearerRoutes(rs) {
-		out = append(out, routeScope(d.ID))
-	}
-	return out
-}
-
 // bearerTable is the routes behind the token that no action's row serves, each behind its scope: path to method to handler.
 func (c config) bearerTable(rs []model.Resource) map[string]map[string]http.Handler {
 	t := map[string]map[string]http.Handler{}
@@ -209,7 +228,7 @@ func (c config) bearerTable(rs []model.Resource) map[string]map[string]http.Hand
 		if t[d.Path] == nil {
 			t[d.Path] = map[string]http.Handler{}
 		}
-		t[d.Path][d.Method] = needScope(routeScope(d.ID), d.Handler)
+		t[d.Path][d.Method] = needScope(d.row().Scope, d.Handler)
 	}
 	return t
 }
@@ -377,8 +396,8 @@ func (c config) routeFault(rs []model.Resource) error {
 		}
 	}
 	for _, d := range c.bearerRoutes(rs) { // one operation, one scope: a resource of the plural "routes" may not take a route's
-		if mine[routeScope(d.ID)] {
-			faults = append(faults, fmt.Sprintf("Plugin %q: route %s %s (ID %q): the scope %q is also the scope of an operation of a resource", d.plugin, d.Method, d.Path, d.ID, routeScope(d.ID)))
+		if scope := d.row().Scope; mine[scope] {
+			faults = append(faults, fmt.Sprintf("Plugin %q: route %s %s (ID %q): the scope %q is also the scope of an operation of a resource", d.plugin, d.Method, d.Path, d.ID, scope))
 		}
 	}
 	extra := map[string]string{}
@@ -553,7 +572,7 @@ func (d Route) operation(override bool) map[string]any {
 		op["x-z0-calls"] = slices.Sorted(slices.Values(d.Calls))
 	}
 	if !override && !d.Public {
-		op["security"] = []any{map[string]any{"bearer": []any{routeScope(d.ID)}}}
+		op["security"] = []any{map[string]any{"bearer": []any{d.row().Scope}}}
 	}
 	return op
 }

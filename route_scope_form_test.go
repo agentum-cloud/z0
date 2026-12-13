@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -79,6 +80,51 @@ func TestABearerRouteNeedsItsDerivedScope(t *testing.T) {
 	}
 	if !strings.Contains(spec.Components.SecuritySchemes["bearer"].Description, "routes:ping") {
 		t.Error("the bearer scheme does not list routes:ping")
+	}
+}
+
+// The scope of a route is a row of Operations, the one source: the row is marked Route, carries "routes:<ID>", and Scopes is the set of the
+// Scope column (RT96 L2: no Scope field; the founding rule: one action, one operationId, one scope). A public route and an override have no row.
+func TestARouteScopeIsARowOfOperations(t *testing.T) {
+	t.Parallel()
+	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	plugin := routedPlugin(
+		Route{Method: "GET", Path: "/ping", ID: "ping", Summary: "ping", Handler: h},
+		Route{Method: "GET", Path: "/hello", ID: "hello", Public: true, Handler: h},
+		Route{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Handler: h},
+	)
+	schemas := []Interface{Mailbag{}}
+	ops, err := Operations(schemas, plugin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var routes []Operation
+	column := map[string]bool{}
+	for _, o := range ops {
+		if o.Route {
+			routes = append(routes, o)
+		}
+		if o.Scope != "" {
+			column[o.Scope] = true
+		}
+	}
+	if len(routes) != 1 || routes[0].ID != "ping" || routes[0].Scope != "routes:ping" || routes[0].Method != "GET" || routes[0].Path != "/ping" || routes[0].Resource != "" {
+		t.Errorf("the route rows are %+v, want one: GET /ping, ID ping, scope routes:ping, no resource", routes)
+	}
+	plain, err := Operations(schemas)
+	if err != nil || slices.ContainsFunc(plain, func(o Operation) bool { return o.Route }) {
+		t.Errorf("Operations without the plugin lists a route row (%v)", err)
+	}
+	scopes, err := Scopes(schemas, plugin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, s := range scopes {
+		got[s] = true
+	}
+	if !maps.Equal(got, column) {
+		t.Errorf("Scopes %v is not the set of the Scope column %v", scopes, column)
 	}
 }
 

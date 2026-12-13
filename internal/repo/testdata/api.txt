@@ -433,9 +433,10 @@ type Operation struct {
 	InputSchema  json.RawMessage `json:"input_schema,omitempty"`
 	OutputSchema json.RawMessage `json:"output_schema,omitempty"`
 	Outputs      []string        `json:"outputs"`
+	Route        bool            `json:"route,omitempty"`
 }
 
-func Operations(schemas []Interface) ([]Operation, error)
+func Operations(schemas []Interface, opts ...Option) ([]Operation, error)
 
 type Option func(*config)
 

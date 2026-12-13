@@ -79,6 +79,7 @@ type Operation struct {
 	InputSchema  json.RawMessage `json:"input_schema,omitempty"`  // the JSON Schema of the body, nil when the operation takes none; every $ref inlined, but the recursive entries of a grammar, which are its own $defs
 	OutputSchema json.RawMessage `json:"output_schema,omitempty"` // the JSON Schema of a success answer (the record, a page, the batch answer), nil for none; every $ref inlined
 	Outputs      []string        `json:"outputs"`                 // the ports of the node: always "ok" and "error"; error carries the problem document, its code one of Errors
+	Route        bool            `json:"route,omitempty"`         // the row of a plugin's route behind the token that overrides no action (its Scope is "routes:<ID>"), given by Operations when the options name the plugin; it is no resource's operation: Resource is "", and the catalogue leaves it out
 }
 
 // FormField is one field of the form of an [Operation]: an entry of the _fields of the hypermedia documents, with the same JSON names.
@@ -111,16 +112,31 @@ type FormField struct {
 }
 
 // Operations lists every operation of schemas, the batch included, ordered by path and method as the OpenAPI description lists
-// them. The schemas are checked as [New] checks them, with the same errors.
+// them. The schemas are checked as [New] checks them, with the same errors. The options are those of the app, [WithPlugin] chiefly: they add a
+// row (Route true, Scope "routes:<ID>") for each route behind the token that overrides no action, the one source of a route's scope.
 //
 // Experimental: see docs/stability.md.
-func Operations(schemas []Interface) ([]Operation, error) {
+func Operations(schemas []Interface, opts ...Option) ([]Operation, error) {
 	rs, err := resources(schemas)
 	if err != nil {
 		return nil, err
 	}
-	return operationsOf(new(config).judged(rs)) // with core's hooks, as the app serves them
+	rs = new(config).judged(rs) // with core's hooks, as the app serves them
+	out, err := operationsOf(rs)
+	if err != nil {
+		return nil, err
+	}
+	var c config
+	for _, o := range opts {
+		o(&c)
+	}
+	out = append(out, c.routeOperations(rs)...)
+	slices.SortStableFunc(out, byPath)
+	return out, nil
 }
+
+// byPath orders operations by path and method, as the OpenAPI description lists them.
+func byPath(a, b Operation) int { return strings.Compare(a.Path+" "+a.Method, b.Path+" "+b.Method) }
 
 // operationsOf is Operations of the linked resources rs.
 func operationsOf(rs []model.Resource) ([]Operation, error) {
@@ -139,9 +155,7 @@ func operationsOf(rs []model.Resource) ([]Operation, error) {
 	}
 	b := model.BatchOperation(rs)
 	out = append(out, publicOperation(nil, "/batch", b, nodes[b.ID]))
-	slices.SortStableFunc(out, func(a, b Operation) int {
-		return strings.Compare(a.Path+" "+a.Method, b.Path+" "+b.Method)
-	})
+	slices.SortStableFunc(out, byPath)
 	return out, nil
 }
 
