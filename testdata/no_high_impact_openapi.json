@@ -20678,6 +20678,17 @@
         "x-z0-unit": "ms"
       }
     },
+    "z0.data.erase_set_max": {
+      "default": 5000,
+      "description": "The most records one round of the erase pass deletes in one transaction: the due records and all that name them. A due record whose closure is larger than this is skipped, with a line at Error, until the setting is raised or its referrers are erased first.",
+      "live": true,
+      "redacted": false,
+      "schema": {
+        "maximum": 50000,
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
     "z0.data.keep_for": {
       "default": 0,
       "description": "How long a record is kept before it is deleted; read as z0.data.keep_for@\u003cresource\u003e, a resource no other resource names. 0 keeps it for ever.",

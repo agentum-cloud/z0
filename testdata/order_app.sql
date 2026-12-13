@@ -181,6 +181,10 @@ CREATE UNIQUE INDEX "flow_runs_trigger_key_key" ON "flow_runs" ("trigger_key") W
 
 CREATE UNIQUE INDEX "flow_runs_one_live_key" ON "flow_runs" ("flow_id", "record_id") WHERE ((deleted_at IS NULL) AND one_per_record AND (status = ANY (ARRAY['running'::text, 'paused'::text, 'incident'::text, 'compensating'::text])));
 
+CREATE INDEX "flow_runs_record_id_all_idx" ON "flow_runs" ("record_id");
+
+CREATE INDEX "flow_runs_input_contains_idx" ON "flow_runs" USING GIN ("input" jsonb_path_ops);
+
 CREATE INDEX "flow_runs_created_at_id_idx" ON "flow_runs" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_runs_updated_at_id_idx" ON "flow_runs" ("updated_at", "id") WHERE (deleted_at IS NULL);
@@ -284,6 +288,10 @@ CREATE TABLE "approval_requests" (
   "status" text NOT NULL,
   PRIMARY KEY ("id")
 );
+
+CREATE INDEX "approval_requests_record_id_all_idx" ON "approval_requests" ("record_id");
+
+CREATE INDEX "approval_requests_input_contains_idx" ON "approval_requests" USING GIN ("input" jsonb_path_ops);
 
 CREATE INDEX "approval_requests_created_at_id_idx" ON "approval_requests" ("created_at", "id") WHERE (deleted_at IS NULL);
 

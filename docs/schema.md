@@ -569,6 +569,12 @@ An action may say what it is for: `z0.Act(...).Sets(...).Comment("Mark the order
 
 How the status, the actions, the controls, anonymous reads, the retry and the outbox fit together is told in [lifecycle.md](lifecycle.md).
 
+### Erase
+
+`POST /{plural}/{id}/erase` (`If-Match` at the deleted version) removes a deleted record for good: the row is gone, and so is every value of it in the places core keeps one. It is judged by the table as a delete is (`$request.action` is `erase`), and it is high impact wherever the delete is. A record that another record still names, a deleted one too, is 409 `referenced`; a record that a flow run still going names is 409 `in_use` (the run's `record_id`, or a member of its input that the schema declares a reference to the record). An erase masks, in its own transaction and with or without `contrib/audit`, the `input` of every approval request and flow run that names the record, to the names of its members (`{"note": {"changed": true}}`): the rows whose resource and `record_id` are the record's, and those whose input holds the record's id in a member that is a reference to its resource (`{"from_id": "<id>"}`). A value that merely looks like the id, in a member that is no reference, is not a match. Both searches read an index (a GIN `jsonb_path_ops` index on `input`, a full index on `record_id`), never the whole table.
+
+The hourly pass of core (`z0_retention`) erases the deleted records past `z0.data.erase_after@<resource>` (and at least 8 days) together with the records that name them, to a fixpoint, in one transaction per round. A round takes at most `z0.data.erase_set_max` records ([settings](settings.md), "The settings of core"): a due record whose closure alone is larger is skipped, with a line at Error that names it, and the pass goes on; the others wait for the next round. `z0.data.keep_for@<resource>` deletes the records older than it, so a writer of these two keys has the strength of a delete and an erase on the resource.
+
 ## 3. Run
 
 `z0.Run(schema.All, options...)` is the whole program: it reads `os.Args`, runs a command and exits.
