@@ -322,6 +322,22 @@ func TestAWriteReadsItsTargetUnderItsOwnScope(t *testing.T) {
 				t.Errorf("%s without %s or :read: %d %s", w.method, w.scope, c, b)
 			}
 		}
+		// a token that holds EVERY scope the write asks is told what the rows say, without :read: the rows deny the write and let the get through,
+		// so the answer is their 403 naming the refusing row, never the 404 of a read that is checked
+		activate(t, f.app, ownerBearer, Purchase{}, `[`+denyRow("patch")+`,`+denyRow("delete")+`,`+allowRow+`]`)
+		for _, w := range writes[:2] { // delete, patch
+			if c, _, b := do("u|"+w.scope, w.method, fresh(), w.body); c != 403 || !strings.Contains(b, "deny-"+strings.TrimPrefix(w.scope, "purchases:")) {
+				t.Errorf("%s alone, the rows deny it and allow the get: %d %s, want the 403 naming its row", w.scope, c, b)
+			}
+		}
+		// the first ask only is not enough: a move with another edit asks purchases:pay and purchases:patch; a token that holds the first and
+		// not the second, and no :read, is told nothing (404), though the rows would let it get the record
+		activate(t, f.app, ownerBearer, Purchase{}, `[`+allowRow+`]`)
+		for tok, want := range map[string]int{"u|purchases:pay": 404, "u|purchases:patch": 404, "u|purchases:pay purchases:patch": 200} {
+			if c, _, b := do(tok, "PATCH", fresh(), `{"status":"paid","note":"n"}`); c != want {
+				t.Errorf("a move and an edit with %q: %d %s, want %d", tok, c, b, want)
+			}
+		}
 		// the rows hide the record from a get and refuse the write: not found, whatever the token holds
 		activate(t, f.app, ownerBearer, Purchase{}, `[`+denyRow("get")+`,`+denyRow("delete")+`,`+denyRow("patch")+`,`+denyRow("update")+`,`+allowRow+`]`)
 		for _, w := range writes {

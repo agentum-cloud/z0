@@ -51,6 +51,9 @@ func TestEvaluateScope(t *testing.T) {
 		"no scope of decisions":        {"ann~refunds.read", stored, "not_found", 404}, // the token holds no scope of the decision: it is told nothing of it, as of an absent id
 		"the rule denies, not a scope": {"bot~decisions.read~refunds.read", stored, "forbidden", 403},
 		"evaluate, no record scope":    {"ann~decisions.evaluate", stored, "not_found", 404},
+		// the read a refused evaluate makes is checked only for a token that lacks an ask: with every ask held the rule's 403 shows, without :read
+		"the rule denies, evaluate held":  {"bot~decisions.evaluate~refunds.read", stored, "forbidden", 403},
+		"the rule denies, evaluate lacks": {"bot~refunds.read", stored, "not_found", 404},
 	} {
 		status, text, h := send(t, c.tok, "POST", a.url+"/decisions/"+refunds+"/evaluate", c.body)
 		if status != c.status || c.code != "" && !strings.Contains(text, `"code":"`+c.code+`"`) {
