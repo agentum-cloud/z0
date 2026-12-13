@@ -255,7 +255,86 @@ func TestEraseIsAsHighImpactAsDelete(t *testing.T) {
 	if code, b = run("erase", "2", del); code != 409 {
 		t.Errorf("an erase citing the used request of the delete: %d %s, want 409 approval_refused", code, b)
 	}
-	// ponytail: the pass with a voted request of its own is not tested: an approval_request cannot name a deleted record yet (HANDOFF-w5-g4-p2c, question).
+	// the request names the deleted record (Needs StateDeleted), is voted, and lifts the hold of the erase, once
+	er := ask("erase")
+	code, b = run("erase", "2", er)
+	mustHave(t, "the erase citing its voted request", code, b, 204)
+	if s := f.status(er); s != "used" {
+		t.Errorf("the request of the erase is %v after its run, want used", s)
+	}
+}
+
+// holdsDeedRestore holds the restore of a deed as holdsDeed holds its delete and erase.
+const holdsDeedRestore = `{"key":"deed-restore-needs-approval","when":{"all":[{"field":"$request.action","eq":"restore"},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}}`
+
+// Ruling of G4 P2d: an approval request names a record in the state its operation needs, so a restore and an erase held by approval are
+// lifted by a voted request of a deleted record. The requester's rows judge the deleted record as their own call would (unknown_reference
+// where they do not let them read it), and the version of the deleted record binds the citation (the snapshot law, whatever the state).
+func TestApprovalNamesADeletedRecord(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, map[string]string{"deed": holdsDeed + "," + holdsDeedRestore + "," + daveReadsNone}, map[string]string{"deed": votesInput}, Deed{})
+	// voted is Bob's request for op on the deed id, which Alice approved
+	voted := func(op, id string) string {
+		r := f.make(apBob, "/approval_requests", `{"operation":"`+op+`_deed","record_id":"`+id+`","input":{},"expires_at":"`+inAnHour()+`"}`)
+		if code, b := f.vote(apAlice, r); code != 201 {
+			t.Fatalf("Alice's vote for the %s: %d %s", op, code, b)
+		}
+		return r
+	}
+	// step does op ("delete", "restore" or "erase") on the deed id at version v, citing r, as Bob
+	step := func(op, id, v, r string) (int, string) {
+		method, path := "POST", "/deeds/"+id+"/"+op
+		if op == "delete" {
+			method, path = "DELETE", "/deeds/"+id
+		}
+		return f.do(apBob, method, path, "", "If-Match", `"`+v+`.z0"`, "Approval-Request", r)
+	}
+	deleted := func() string { // a deed made and deleted (version 2), the delete passed by its voted request
+		id := f.make(apAlice, "/deeds", `{}`)
+		if code, b := step("delete", id, "1", voted("delete", id)); code != 204 {
+			t.Fatalf("delete: %d %s", code, b)
+		}
+		return id
+	}
+
+	// a restore: held by its row, lifted by a voted request that names the deleted record, which is then used
+	d := deleted()
+	code, b := f.do(apBob, "POST", "/deeds/"+d+"/restore", "", "If-Match", `"2.z0"`)
+	mustHave(t, "an uncited restore", code, b, 403, "deed-restore-needs-approval")
+	r := voted("restore", d)
+	code, b = step("restore", d, "2", r)
+	mustHave(t, "the restore citing its voted request", code, b, 200)
+	if s := f.status(r); s != "used" {
+		t.Errorf("the request of the restore is %v after its run, want used", s)
+	}
+	if v := f.get(apAlice, "/deeds/"+d)["version"]; v != float64(3) {
+		t.Errorf("the restored deed is at version %v, want 3", v)
+	}
+
+	// a deleted record the requester cannot read is answered as one that is not there
+	e := deleted()
+	body := func(id string) string {
+		return `{"operation":"erase_deed","record_id":"` + id + `","input":{},"expires_at":"` + inAnHour() + `"}`
+	}
+	code, unread := f.do(apDave, "POST", "/approval_requests", body(e))
+	_, gone := f.do(apDave, "POST", "/approval_requests", body("0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8"))
+	if code != 422 || !strings.Contains(unread, "unknown_reference") || !strings.Contains(gone, "unknown_reference") {
+		t.Errorf("a deleted deed Dave cannot read: %d %s; a missing one: %s: want the same answer", code, unread, gone)
+	}
+
+	// a request for the erase, then a restore and a delete again: the version of the deleted record moved, so the citation is refused and stays open
+	stale := voted("erase", e)
+	if code, b := step("restore", e, "2", voted("restore", e)); code != 200 {
+		t.Fatalf("restore: %d %s", code, b)
+	}
+	if code, b := step("delete", e, "3", voted("delete", e)); code != 204 {
+		t.Fatalf("delete again: %d %s", code, b)
+	}
+	code, b = step("erase", e, "4", stale)
+	mustHave(t, "an erase citing a request of version 2", code, b, 409, "approval_refused")
+	if s := f.status(stale); s != "open" {
+		t.Errorf("the refused request is %v, want open", s)
+	}
 }
 
 // The catalogue has the erase row on every stored resource, an Immutable one too: the same path, scope, If-Match and Idempotency-Key, and its

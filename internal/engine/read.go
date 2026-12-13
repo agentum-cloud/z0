@@ -83,6 +83,24 @@ func getAs(ctx context.Context, rd *reader, resource, id string) (map[string]any
 	return rec, true, nil
 }
 
+// getDeletedAs is getAs for a record live or deleted, the way target judges a restore and an erase (a get that includes deleted records),
+// and returns the record as stored: its existence for the principal is what it answers, its fields are core's own to read (a version).
+func getDeletedAs(ctx context.Context, rd *reader, resource, id string) (map[string]any, bool, error) {
+	r, ok := rd.peers[resource]
+	if !ok || r.Policy == nil {
+		return nil, false, nil
+	}
+	rec, ok, _, err := getMask(withoutChain(ctx), rd.tx, r, id, true)
+	if _, refused := errors.AsType[*model.Refusal](err); refused {
+		return nil, false, nil
+	}
+	if err != nil || !ok {
+		rd.fail(err)
+		return nil, false, err
+	}
+	return rec, true, nil
+}
+
 // getMask is get and the field mask of the decision that let the record be read.
 func getMask(ctx context.Context, tx model.Tx, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, shown map[string]model.Cond, err error) {
 	req := request(ctx, r, model.OpGet)

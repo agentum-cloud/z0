@@ -891,7 +891,10 @@ type Hooked struct {
 	Reader Reader
 	Writer Writer
 	Get    Getter
-	Step   func(resource, id string, patch map[string]any) error // queues a patch marked as a step of the write whose Hook is called
+	// GetDeleted is Get for a record live or deleted, as a get that includes deleted records shows its existence (the engine's restore and
+	// erase judge a deleted record so): the record is returned as stored, unmasked, for core's own hooks (the approval of a restore or an erase).
+	GetDeleted Getter
+	Step       func(resource, id string, patch map[string]any) error // queues a patch marked as a step of the write whose Hook is called
 }
 
 // WithHooked returns a context that carries h, the services of the hook being called; nil clears them (a question's context carries none).
@@ -949,6 +952,15 @@ type Getter func(ctx context.Context, resource, id string) (rec map[string]any, 
 func GetterFrom(ctx context.Context) Getter {
 	if h := hookedOf(ctx); h != nil {
 		return h.Get
+	}
+	return nil
+}
+
+// DeletedGetterFrom returns the Hooked.GetDeleted ctx carries, nil for a context that carries none. Core's own hooks use it; an app's
+// Hook has no route to it (it is not exported by the public package).
+func DeletedGetterFrom(ctx context.Context) Getter {
+	if h := hookedOf(ctx); h != nil {
+		return h.GetDeleted
 	}
 	return nil
 }

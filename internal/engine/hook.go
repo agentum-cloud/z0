@@ -157,6 +157,14 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		defer hr.mu.Unlock()
 		return getAs(c, hr.rd, resource, id)
 	}
+	hooked.GetDeleted = func(c context.Context, resource, id string) (map[string]any, bool, error) { // the same, for a record deleted too, as stored
+		if hr.done.Load() {
+			return nil, false, errReaderClosed
+		}
+		hr.mu.Lock()
+		defer hr.mu.Unlock()
+		return getDeletedAs(c, hr.rd, resource, id)
+	}
 	var hw *Handle
 	if q, _ := ctx.Value(queueKey{}).(*queue); q != nil {
 		hw = newHookHandle(ctx, q, r.Peers)

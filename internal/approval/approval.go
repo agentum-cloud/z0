@@ -169,12 +169,22 @@ func target(ctx context.Context, op operation, rec map[string]any) (model.Record
 	}
 	id = model.CanonicalID(id)
 	rec["record_id"] = id
-	if _, found, err := model.GetterFrom(ctx)(ctx, op.res.Name, id); err != nil || !found {
-		return nil, orElse(err, unknown)
-	}
-	cur, found, err := model.ReaderFrom(ctx).Get(op.res.Name, id)
-	if err != nil || !found {
-		return nil, orElse(err, unknown)
+	var cur model.Record
+	if op.Needs == model.StateDeleted { // a restore and an erase act on a deleted record, which the requester's own call would judge as a get that includes deleted
+		got, found, err := model.DeletedGetterFrom(ctx)(ctx, op.res.Name, id)
+		if err != nil || !found || model.IsLive(got) { // a live record is not erased, and has nothing to restore
+			return nil, orElse(err, unknown)
+		}
+		cur = got
+	} else {
+		if _, found, err := model.GetterFrom(ctx)(ctx, op.res.Name, id); err != nil || !found {
+			return nil, orElse(err, unknown)
+		}
+		got, found, err := model.ReaderFrom(ctx).Get(op.res.Name, id)
+		if err != nil || !found {
+			return nil, orElse(err, unknown)
+		}
+		cur = got
 	}
 	rec["record_version"] = json.Number(strconv.FormatInt(model.Version(cur), 10))
 	return cur, nil
@@ -410,12 +420,13 @@ func check(ctx context.Context, tx model.Tx, o model.Operation, r model.Resource
 	if id == "" {
 		return req, nil
 	}
-	cur, live, err := engine.GetLive(tx, r.Name, id)
+	cur, found, err := tx.Get(r.Name, id) // the state the operation needs: a restore and an erase hold a deleted record, the rest a live one
 	if err != nil {
 		return nil, err
 	}
+	state := found && model.IsLive(cur) == (o.Needs != model.StateDeleted)
 	want, _ := req["record_version"].(json.Number)
-	if n, perr := want.Int64(); !live || perr != nil || model.Version(cur) != n {
+	if n, perr := want.Int64(); !state || perr != nil || model.Version(cur) != n {
 		return nil, model.ErrApprovalRefused
 	}
 	return req, nil
