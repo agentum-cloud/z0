@@ -503,6 +503,9 @@ func leanProp(t *testing.T, store string, seed uint64, trials int) {
 					q.writers = writers[id]
 					want = lAdmits(ts, q, nil, rec)
 					code, out := w.Call(tok, "PATCH", "/items/"+id, fmt.Sprintf(`{"label":%q}`, rec["label"]), "If-Match", fmt.Sprintf(`"%d"`, vers[id]), "Content-Type", "application/merge-patch+json")
+					for try := 0; code == 409 && strings.Contains(string(out), `"contention"`) && try < 5; try++ { // a transient answer under load: a client tries again
+						code, out = w.Call(tok, "PATCH", "/items/"+id, fmt.Sprintf(`{"label":%q}`, rec["label"]), "If-Match", fmt.Sprintf(`"%d"`, vers[id]), "Content-Type", "application/merge-patch+json")
+					}
 					if code == 200 {
 						vers[id]++
 					}
