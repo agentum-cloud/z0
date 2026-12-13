@@ -18,15 +18,18 @@ explorer is the only page), login by a code with no password, a list of sessions
 
 ```go
 pool, _ := pgxpool.New(ctx, os.Getenv("DATABASE_URL")) // the primary, not a replica
+schemas := []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.Session{}}
+scopes, err := z0.Scopes(schemas) // one name for each operation: notes:read, notes:list, notes:create...
+if err != nil { log.Fatal(err) }
 id, err := identity.New(ctx, pool, identity.Config{
 	Prefix:     "/auth",                   // /auth/login, /auth/signup, ...
 	Resource:   "https://api.example.com", // as given to WithAuth: the audience of the tokens
 	SignupOpen: true,                      // off (the default): POST /signup is a 404
-}, identity.WithScopes("notes:read", "notes:write"))
+}, identity.WithScopes(scopes...))
 if err != nil { log.Fatal(err) }
 defer id.Close()
 _, mailPlugin := mail.New(send) // contrib/mail: send is your Transport
-z0.Run([]z0.Interface{User{}, Note{}, identity.APIKey{}, identity.Session{}}, append(id.Plugin(), mailPlugin,
+z0.Run(schemas, append(id.Plugin(), mailPlugin,
 	z0.WithPool(pool),
 	z0.WithAuth("https://api.example.com", id.Verify, id.Issuer()),
 )...)
@@ -463,7 +466,8 @@ None of the module's settings is marked for approval in Go: which keys need a se
 
 ## Scopes in a row
 
-The scopes of a token become `Principal.Scopes`. z0 checks them by itself when a token holds a name the catalogue knows ("Scopes" in `docs/policy.md`), and `Verify` sets `CheckScopes` for a key, a client's token, a delegation token and a narrowed login; a login with the module's whole list carries no names and the table alone judges it. An app that wants z0 to check every token wraps the verifier: `z0.WithAuth(res, func(ctx context.Context, t string) (z0.Principal, error) { p, err := m.Verify(ctx, t); p.CheckScopes = err == nil; return p, err }, m.Issuer())`. Then every name must be one z0 derives (`notes:read`, `notes:list`, `notes:create`, `notes:update`, `notes:patch`, `notes:delete`...), so `WithScopes` must list those, not names like `notes:write` (a token holding only such a name is refused every operation), and it must also list `api_keys:read`, `api_keys:list`, `api_keys:update`, `api_keys:patch` and `api_keys:delete`, or a user cannot read, list, rename or delete their keys (`identity:keys` is not a derived name). A login has every scope of the module (`identity:keys` and the ones of `WithScopes`), a key a subset of its maker's: it copies only the scopes its maker holds exactly (a maker that holds `notes:write` does not hold `notes:read` by name, so it cannot make a key with it).
+The scopes of a token become `Principal.Scopes`. A token the module issues is always held to them: `Verify` sets `CheckScopes` for a key, a client's token (a client-credentials one included), a delegation token and a narrowed login, so z0 lets such a token through an operation only when it holds that operation's own name ("Scopes" in `docs/policy.md`; one name for each operation: `notes:read` for a get, `notes:list`, `notes:create`, `notes:update` for a PUT, `notes:patch`, `notes:delete`...). A login with the module's whole list carries no names and the table alone judges it. Pass `WithScopes` the list z0 derives, `z0.Scopes(schemas)` (the first block of this page): a name outside it, like `notes:write`, grants nothing (a token that holds only such a name is refused every operation, and so is a client token that holds only `openid`, `email`, `profile` or `offline_access`; `/userinfo`, which is no resource operation, still answers it). The list holds `api_keys:read`, `api_keys:list`, `api_keys:update`, `api_keys:patch` and `api_keys:delete` when `identity.APIKey` is among the schemas, so a user can read, list, rename or delete their keys (`identity:keys` is not a derived name: the module adds it). A login has every scope of the module (`identity:keys` and the ones of `WithScopes`), a key a subset of its maker's: it copies only the scopes its maker holds exactly (a maker that holds `notes:read` does not hold `notes:list`, so it cannot make a key with it). A token that was issued before one scope became two (`notes:update` and `notes:read` for what is now `notes:patch` and `notes:list` too) keeps its names: a PUT and a get pass and a PATCH and a list are refused, naming the scope they need.
+An app whose own verifier (an outside identity provider, `contrib/identity/oidc`) wants the same sets `CheckScopes` in its `WithClaims` mapper: `p.CheckScopes = true`; without it, a token that holds no name of the catalogue is not checked.
 So that a client learns what to ask for before its first token, give `z0.WithResourceScopes` the same list as `identity.WithScopes`, without `openid` and `offline_access`.
 
 A row asks for a scope by reading `$request.scopes` (`has` of one scope), and a token short of it is refused with the plain 403; a Hook that returns `z0.InsufficientScope(need)` gets the 403 that names the scope ([auth.md](auth.md), "Scopes: a hook asks, the client steps up"):

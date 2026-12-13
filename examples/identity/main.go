@@ -34,15 +34,18 @@ func (User) Fields() []z0.Field {
 // Note belongs to whoever made it.
 type Note struct{ z0.Schema }
 
-// Scopes declares notes:write, which no operation of the resource names, so a row of seed.json may test it (identity.APIKey declares identity:keys).
-func (Note) Scopes() []string { return []string{"notes:write"} }
-
 // Fields lists the fields of a note.
 func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(1000)} }
 
+// resources are the app's types. z0.Scopes(resources()) is the one list of scope names: one for each operation (notes:read, notes:list,
+// notes:create...), which identity.WithScopes takes, so a key or a client token holds exactly the names z0 checks.
+func resources() []z0.Interface {
+	return []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.Invitation{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthClientSecret{}, identity.OAuthGrant{}, identity.Session{}}
+}
+
 // seed is who may do what, as permission tables (seed.json; the module has no rule of its own, so without its tables the users and the
-// keys are closed): a note needs the scope notes:read for a get and a list, notes:write for the rest, and is only your own (a login has
-// every scope; a key has the ones it was made with); a user reads their own record and nothing else; a user reads and lists their own
+// keys are closed): a note is only your own (a login has every scope and a key the ones it was made with; z0 itself holds a key to the
+// scope of each operation, so a row need not ask for it); a user reads their own record and nothing else; a user reads and lists their own
 // keys and, with the scope identity:keys, renames or deletes one; the API makes none (POST /auth/keys does, and asks the table of
 // api_key through a create: a person's own access token may make a key).
 //
@@ -50,7 +53,7 @@ func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(100
 var seed []byte
 
 func main() {
-	schemas := []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.Invitation{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthClientSecret{}, identity.OAuthGrant{}, identity.Session{}}
+	schemas := resources()
 	_, mailPlugin := mail.New(sender)
 	tables := []z0.Option{
 		mailPlugin,
@@ -66,11 +69,15 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	scopes, err := z0.Scopes(schemas)
+	if err != nil {
+		log.Fatal(err)
+	}
 	id, err := identity.New(ctx, pool, identity.Config{
 		Prefix:     "/auth", // /auth/signup, /auth/login, /auth/otp, /auth/otp/verify, /auth/token, /auth/revoke, /auth/keys, /auth/password, /auth/email
 		Resource:   resource,
 		SignupOpen: true,
-	}, identity.WithScopes("notes:read", "notes:write"))
+	}, identity.WithScopes(scopes...))
 	if err != nil {
 		log.Fatal(err)
 	}

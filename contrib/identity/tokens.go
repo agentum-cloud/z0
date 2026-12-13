@@ -112,6 +112,7 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 		if unchecked {
 			scopes = nil
 		}
+		// Law: ScopeCheck.issued_token_always_checked
 		return z0.Principal{Actor: actor, Via: via, Scopes: scopes, Audience: aud, Kind: kind, CheckScopes: !unchecked, Claims: map[string]any{
 			"token_kind": "access", "token_id": id, "auth_time": authTime.Unix(), "amr": amr, "client_id": clientID, "exp": expires.Unix()}}, nil
 	case shaped(token, prefixKey):
@@ -130,6 +131,7 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 				slog.Warn("identity: last_used_at of a key was not written", "error", err)
 			}
 		}
+		// Law: ScopeCheck.issued_token_always_checked
 		p := z0.Principal{Actor: actor, Scopes: strings.Fields(scopes), Audience: strings.Fields(aud), Kind: keyKind(kind), CheckScopes: true, Claims: map[string]any{ // a key has the scope list its minter chose: z0 holds it to that list
 			"token_kind": "key", "token_id": id}}
 		if expires != nil {

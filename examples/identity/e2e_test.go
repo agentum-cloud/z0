@@ -277,15 +277,15 @@ func TestE2E(t *testing.T) {
 	c, b, _ = do("GET", "/users/"+me, bob, "", "")
 	is("nor the record of the first user", c, 404, b)
 
-	// a key for a script and for an agent: notes:read, the API and /mcp
-	c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"agent","kind":"agent","scopes":["notes:read"],"audience":[%q,%q]}`, base, base+"/mcp"))
+	// a key for a script and for an agent: notes:read and notes:list (one scope for each operation), the API and /mcp
+	c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"agent","kind":"agent","scopes":["notes:read","notes:list"],"audience":[%q,%q]}`, base, base+"/mcp"))
 	is("POST /keys with the fresh login: 201", c, 201, b)
 	key := str(b, "key")
 	has("the key is a z0k_ key", key, "z0k_")
 	c, b, _ = do("GET", "/notes", key, "", "")
 	is("the key reads the notes", c, 200, b)
 	c, b, _ = do("POST", "/notes", key, "", `{"text":"nope"}`)
-	is("the key has no notes:write: 403", c, 403, b)
+	is("the key has no notes:create: 403", c, 403, b)
 	c, b, _ = do("POST", "/auth/keys", key, "", `{"name":"k2","scopes":["notes:read"]}`)
 	is("a key without identity:keys cannot make a key: 403", c, 403, b)
 	c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"keymaker","kind":"agent","scopes":["identity:keys"],"audience":[%q]}`, base))

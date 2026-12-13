@@ -12,7 +12,6 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.action", "in": ["get", "list"]},
-            {"field": "$request.scopes", "has": "notes:read"},
             {"field": "created_by", "eq": {"ref": "$actor.id"}}
           ]}
         },
@@ -31,8 +30,7 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.action", "eq": "create"},
-            {"field": "$actor.present", "eq": true},
-            {"field": "$request.scopes", "has": "notes:write"}
+            {"field": "$actor.present", "eq": true}
           ]}
         },
         {
@@ -40,7 +38,6 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.action", "in": ["update", "patch", "delete", "restore"]},
-            {"field": "$request.scopes", "has": "notes:write"},
             {"field": "created_by", "eq": {"ref": "$actor.id"}}
           ]}
         }

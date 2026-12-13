@@ -3,8 +3,9 @@
 A z0 app with users, through `contrib/identity` ([docs/identity.md](../../docs/identity.md)). `main.go` is the whole app, about 100 lines:
 
 - `User`: the module's user with one more column (`display_name`), by embedding `identity.User` next to `z0.Schema`.
-- `Note`: a resource whose rows (`seed.json`) read `$request.scopes` (`notes:read` for a get and a list, `notes:write` for the rest) and the actor
-  (you see and change your own notes only: `e2e_test.go` checks that a second user sees none). z0 never checks a scope for you: the rows do.
+- `Note`: a resource whose rows (`seed.json`) read the actor (you see and change your own notes only: `e2e_test.go` checks that a second user sees none).
+  Each operation has its own scope (`notes:read`, `notes:list`, `notes:create`, `notes:update`, `notes:patch`, `notes:delete`), `z0.Scopes(resources())` lists
+  them and `identity.WithScopes` takes that list; z0 holds a key or a client's token to the scope of the operation, so no row asks for it.
 - `identity.New`, then `z0.Run` with the module's `Options()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
   `/auth/otp`, `/auth/otp/verify`, `/auth/token`, `/auth/revoke`, `/auth/keys`, `/auth/password` and `/auth/email` are the module's routes.
 - The `mail` plugin (`contrib/mail`) with a transport function that sends the mail with `net/smtp` to a local Mailpit, so you read the codes in a web inbox with no account anywhere (`Z0_SMTP_ADDR=print` prints them to the terminal instead). A real server needs `smtp.PlainAuth` and TLS from your own configuration: the comment above `sender` says so.
@@ -46,9 +47,9 @@ curl -si $B/notes | head -1                                # no token: 401
 
 # 4. an API key for a script or an AI agent: read-only, for the API and for /mcp
 KEY=$(curl -s -X POST $B/auth/keys -H "Authorization: Bearer $TOKEN" -H "$J" \
-  -d '{"name":"agent","kind":"agent","scopes":["notes:read"],"audience":["http://localhost:8080","http://localhost:8080/mcp"]}' | j key)
+  -d '{"name":"agent","kind":"agent","scopes":["notes:read","notes:list"],"audience":["http://localhost:8080","http://localhost:8080/mcp"]}' | j key)
 curl -s $B/notes -H "Authorization: Bearer $KEY"           # 200
-curl -s -o /dev/null -w '%{http_code}\n' -X POST $B/notes -H "Authorization: Bearer $KEY" -H "$J" -d '{"text":"x"}'   # 403: no notes:write
+curl -s -o /dev/null -w '%{http_code}\n' -X POST $B/notes -H "Authorization: Bearer $KEY" -H "$J" -d '{"text":"x"}'   # 403: no notes:create
 
 # 5. the same key on /mcp; for Claude Code:
 # (not run here: the line is the one of the oidc-keycloak example; the `/mcp` call itself is checked by the e2e)

@@ -369,6 +369,8 @@ var loginMethods = []string{amrPassword, amrEmail, amrOTP, amrMFA}
 // oidcScopes are the scopes of OpenID Connect the provider knows without the application declaring them.
 var oidcScopes = []string{"openid", "email", "profile", "offline_access"}
 
-// declaredScopes are the scopes a client of this provider may be allowed: the ones the application declares (WithScopes) and the OIDC ones.
-// A client's scopes are cut to them at the Hook of its row and again at every issue.
+// declaredScopes are the scopes a client of this provider may be allowed: the ones the application declares (WithScopes, normally
+// z0.Scopes(schemas)) and the OIDC ones, which no operation asks for: a client token that holds only those is refused every operation,
+// and /userinfo, which is no resource operation, still answers it. A client's scopes are cut to them at the Hook of its row and again
+// at every issue.
 func (m *Module) declaredScopes() []string { return slices.Concat(m.opt.scopes, oidcScopes) }

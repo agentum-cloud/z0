@@ -102,8 +102,11 @@ type options struct {
 	clients                []ClientSpec // WithClients
 }
 
-// WithScopes lists the scopes the module may carry, beyond identity:keys, which it always has. A login gets all of them, a key any
-// subset of its minter's. The scopes of a token become Principal.Scopes as they are: a Rule decides on them, z0 does not.
+// WithScopes lists the scopes the module may carry, beyond identity:keys, which it always has. An app passes z0.Scopes(schemas): the one
+// list of the names z0 derives, one for each operation (notes:read, notes:list, notes:create...). A login gets all of them, a key any
+// subset of its minter's. The scopes of a token become Principal.Scopes as they are, and a token the module issues to a client or as a
+// key is always checked: it passes an operation only when it holds that operation's own name, so a name outside the list grants nothing.
+// A person's own login carries no names and is not checked: the rows alone judge it.
 func WithScopes(scopes ...string) Option {
 	return func(o *options) { o.scopes = append(o.scopes, scopes...) }
 }
