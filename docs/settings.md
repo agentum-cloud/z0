@@ -1,6 +1,6 @@
 # Settings
 
-A **setting** is a choice of the product that an administrator may change: the page size at most, how long a request waits, whether a feature is on. Whoever owns the choice declares it once, in Go, with its type, its bounds, its default, whether a change applies at once or at the next start, and the scope that may change it. Code reads it with `Get`. Settings are Experimental ([stability](stability.md)).
+A **setting** is a choice of the product that an administrator may change: the page size at most, how long a request waits, whether a feature is on. Whoever owns the choice declares it once, in Go, with its type, its bounds, its default, and whether a change applies at once or at the next start. Code reads it with `Get`. Settings are Experimental ([stability](stability.md)).
 
 ```go
 var MaxPage = &z0.Setting[int]{
@@ -22,7 +22,6 @@ n := MaxPage.Get(ctx) // 50 until an administrator stores another value
 - `T` is an integer, a `time.Duration`, a `bool` or a string. There is no float: money is never a float. A duration is whole milliseconds.
 - A number needs `Min` and `Max`, with `Min < Max` and `Min <= Default <= Max`. A string needs `OneOf`, the values it may take, with `Default` among them: free text is not a setting. A bool needs neither.
 - `Live` says a change applies at once. A setting that is not `Live` answers the value read at the start, for the life of the process.
-- `Scope` is the scope that may change it (empty: `settings:update`, the scope contrib/settings asks for).
 - `Redacted` is for a value that is no secret but is not for every reader (an address, a list of hosts): the list of settings leaves out its default and, for a string, its allowed values, for a number its `minimum` and `maximum`, and a logged line names neither the value nor the bound. A request to approve a change of a Redacted key (or of a key the release no longer declares) shows `value` in its `input` as `true` and holds only a digest of the value, so a caller who cannot read the setting learns nothing of it from the request (its `record_id` is an id, not a secret, and shows). What a listing of the stored values shows of it, and who may read it, is the job of the module that stores them. `Redacted` hides the default, the bounds and the allowed values from z0's own listings, errors and logs; it does not hide them from the Go program that declares them.
 
 ## Get
@@ -38,7 +37,7 @@ n := MaxPage.Get(ctx) // 50 until an administrator stores another value
 
 ## The list of settings
 
-`/openapi.json` has one top-level member `x-z0-settings` (core's five keys at least, below): for each key the JSON Schema of the value (`integer` with `minimum` and `maximum`, which a redacted one leaves out, a duration as an integer of milliseconds with `x-z0-unit: "ms"`, `string` with `enum`, `boolean`), its `default`, `live`, `high_impact`, `redacted`, `scope`, `description` and, for a key the deploy pins (below), `pinned: true`. It holds declarations only: never a stored value, never a value of the environment of the process (the pin shows as a flag, never as its value). Like the rest of the document it is not open to a visitor.
+`/openapi.json` has one top-level member `x-z0-settings` (core's five keys at least, below): for each key the JSON Schema of the value (`integer` with `minimum` and `maximum`, which a redacted one leaves out, a duration as an integer of milliseconds with `x-z0-unit: "ms"`, `string` with `enum`, `boolean`), its `default`, `live`, `high_impact`, `redacted`, `description` and, for a key the deploy pins (below), `pinned: true`. It holds declarations only: never a stored value, never a value of the environment of the process (the pin shows as a flag, never as its value). Like the rest of the document it is not open to a visitor.
 
 ## The settings of core
 
@@ -77,19 +76,20 @@ One row holds one key: `value` is the override in force, `status` is `active` or
 
 Which keys need a second person is not a flag of the declaration: a row of the table of `setting` refuses a write of those keys unless it cites an approved request (`examples/settings-approval/policy/seed.json`: `needs-approval`; the row covers a create, an update, a patch, a delete and a restore). The client makes an `approval_request` for the operation (`patch_setting` on the row, with the `input` it will send), another person votes `approve` (`POST /approvals`), and the client sends the PATCH with `Approval-Request: <id>`. Core checks the citation and marks the request used in the write's own transaction ([policy.md](policy.md), "Approvals"): the write must be the one the request names, on the version of the setting it read, so a write of the setting after the request voids it. Whether the requester may vote, whether an agent's vote counts (the seed's `approve-person-only` refuses it) and how many votes are enough are rows, never the module's code. A company of one has no such row and writes its own change. A DELETE of a key that needs it is the same: reset is a cited write. With no table in force the resource is closed: seed a table for the settings (`z0.WithSeed`, `examples/settings-approval`).
 
-The module keeps what is a mechanism: the check of a value and the scope check of a write (below).
+The module keeps what is a mechanism: the check of a value, and the question its Hook puts to the rows before it (below).
 
 ### Who sees what
 
-Who reads and who writes is the rows of the policy in force: a get needs `settings:read` and a list `settings:list`, a write the `Scope` of the declaration (`settings:update` when it names none), and a `Redacted` key also `settings:reveal` (its reveal row hides the record of a Redacted key from a request whose token lacks the scope: a 404 on GET and absent from a list, a filter, an expansion, `/batch`, MCP and the history, stricter than a row with the value hidden). The row reads `redacted`, whether the key is Redacted or not declared now: core stamps it on every row at each start from the declarations of the release that starts (as the system, with the change event of each row it rewrites), and the module's Hook at each write, so a row an older release wrote open is hidden from the first request of a release that marks its key Redacted or no longer declares it. During a rolling deploy an older release may still write a row stamped open after that start: core then shows no `value` of a row stamped open whose key the serving release declares Redacted, to every caller, until a write or a start stamps it again (the release's declaration can only hide more). The reveal row (decided):
+Who reads and who writes is the rows of the policy in force, and nothing else: the scopes of a request are the Catalogue's (`settings:read`, `settings:list`, `settings:create`, `settings:update`, `settings:patch` and the like, the one scope of each operation), a declaration names none, and no scope shows or writes a Redacted value. A table with no row for `setting` is closed. The owner writes the deny row on `redacted eq true` for every action, and above it an allow row for who may reveal (an actor row), as `examples/settings-approval` does: the deny row hides the record of a Redacted key from every other request (a 404 on GET and absent from a list, a filter, an expansion, `/batch`, MCP and the history, stricter than a row with the value hidden) and refuses their writes of it. The row reads `redacted`, whether the key is Redacted or not declared now: core stamps it on every row at each start from the declarations of the release that starts (as the system, with the change event of each row it rewrites), and the module's Hook at each write, so a row an older release wrote open is hidden from the first request of a release that marks its key Redacted or no longer declares it. During a rolling deploy an older release may still write a row stamped open after that start: core then shows no `value` of a row stamped open whose key the serving release declares Redacted, to every caller, until a write or a start stamps it again (the release's declaration can only hide more). The two rows (an example the app writes):
 
 ```json
-{"key":"redacted-needs-reveal","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"redacted","eq":true},{"field":"$request.scopes","lacks":"settings:reveal"}]},"then":{"effect":"deny"}}
+{"key":"reveal","when":{"all":[{"field":"redacted","eq":true},{"field":"$actor.id","eq":"carol"}]},"then":{"effect":"allow"}}
+{"key":"hide","when":{"all":[{"field":"redacted","eq":true}]},"then":{"effect":"deny"}}
 ```
 
-A policy without it shows a Redacted value to every reader its rows allow.
+A policy without the deny row shows a Redacted value to every reader its rows allow.
 
-The Hook asks the scopes of a write too, under any policy: it is a mechanism (docs/policy.md, "What stays code and why"). A caller who lacks one gets the 403 `insufficient_scope` with the `scope` member and, under `WithAuth`, the step-up challenge, or the 404 of an absent id where the caller may not read the record. The 403 names the same two scopes for every write, the write scope (`settings:update`) and `settings:reveal`, and is the same for every key, value and qualifier, a Redacted key and an undeclared one: naming `settings:reveal` only for a Redacted key would tell the caller which keys are Redacted. It names no key, value or bound. For a key whose declaration names its own `Scope`, the challenge still names `settings:update`, not that scope.
+The Hook asks the rows first for a create, an update and a patch (`z0.Allowed`, with the record as the Hook leaves it) and refuses as they do (`z0.ErrAsRule`): the 403 is the same for every key, value and qualifier, a Redacted key and an undeclared one, and names no key, value or bound. Only then does it check the value against the declaration. The scope check of the token is core's, one scope for each operation, as for every resource.
 
 ### The change event
 
