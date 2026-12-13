@@ -5082,7 +5082,10 @@
                           ]
                         }
                       },
-                      "type": "object"
+                      "type": [
+                        "object",
+                        "null"
+                      ]
                     },
                     "requestBody": {
                       "additionalProperties": {
@@ -5093,7 +5096,10 @@
                           "object"
                         ]
                       },
-                      "type": "object"
+                      "type": [
+                        "object",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -5121,7 +5127,10 @@
                         ]
                       },
                       "description": "field: value, an equality filter on a Filter field of the listed resource; a value is a literal or a reference ($input.f, $steps.id.output)",
-                      "type": "object"
+                      "type": [
+                        "object",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -5172,7 +5181,10 @@
                       ]
                     }
                   },
-                  "type": "object"
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "requestBody": {
                   "additionalProperties": {
@@ -5184,7 +5196,10 @@
                     ]
                   },
                   "description": "field: value, a value being a literal or a reference ($input.f, $steps.id.output)",
-                  "type": "object"
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "stepId": {
                   "pattern": "^[a-z][a-z0-9_]{0,39}$",
@@ -5389,7 +5404,10 @@
                     ]
                   }
                 },
-                "type": "object"
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "requestBody": {
                 "additionalProperties": {
@@ -5400,7 +5418,10 @@
                     "object"
                   ]
                 },
-                "type": "object"
+                "type": [
+                  "object",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -5446,7 +5467,10 @@
                 ]
               }
             },
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "requestBody": {
             "additionalProperties": {
@@ -5458,7 +5482,10 @@
               ]
             },
             "description": "field: value, a value being a literal or a reference ($item.f, $input.f, $steps.id.output)",
-            "type": "object"
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "stepId": {
             "pattern": "^[a-z][a-z0-9_]{0,39}$",

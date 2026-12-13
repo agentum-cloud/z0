@@ -2813,10 +2813,10 @@ export interface components {
                     operationId: string;
                     parameters?: {
                         id?: string | number | boolean;
-                    };
+                    } | null;
                     requestBody?: {
                         [key: string]: string | number | boolean | Record<string, never>;
-                    };
+                    } | null;
                 };
                 /** @description a Go duration of more than zero (72h, 90m) */
                 delay?: string;
@@ -2826,7 +2826,7 @@ export interface components {
                     /** @description field: value, an equality filter on a Filter field of the listed resource; a value is a literal or a reference ($input.f, $steps.id.output) */
                     parameters?: {
                         [key: string]: string | number | boolean;
-                    };
+                    } | null;
                 };
                 end?: components["schemas"]["z0_condition"];
                 /** @description the refusals of a state that are a result, not an incident; a wait lists wait_timeout only */
@@ -2839,11 +2839,11 @@ export interface components {
                 };
                 parameters?: {
                     id?: string | number | boolean;
-                };
+                } | null;
                 /** @description field: value, a value being a literal or a reference ($input.f, $steps.id.output) */
                 requestBody?: {
                     [key: string]: string | number | boolean | Record<string, never>;
-                };
+                } | null;
                 stepId: string;
                 /** @description with each: the calls made for each item, in order ($item.f reads a field of the item) */
                 steps?: components["schemas"]["z0_flow_each_step"][];
@@ -2899,10 +2899,10 @@ export interface components {
                 operationId: string;
                 parameters?: {
                     id?: string | number | boolean;
-                };
+                } | null;
                 requestBody?: {
                     [key: string]: string | number | boolean | Record<string, never>;
-                };
+                } | null;
             };
             expect?: ("action_refused" | "unique_conflict" | "precondition_failed")[];
             /** @description a call: an operationId of the app */
@@ -2913,11 +2913,11 @@ export interface components {
             };
             parameters?: {
                 id?: string | number | boolean;
-            };
+            } | null;
             /** @description field: value, a value being a literal or a reference ($item.f, $input.f, $steps.id.output) */
             requestBody?: {
                 [key: string]: string | number | boolean | Record<string, never>;
-            };
+            } | null;
             stepId: string;
             when?: components["schemas"]["z0_condition"];
         };
