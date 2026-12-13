@@ -572,7 +572,7 @@ func Run(schemas []Interface, opts ...Option)
 
 type Schema struct{}
 
-func Scopes(schemas []Interface) ([]string, error)
+func Scopes(schemas []Interface, opts ...Option) ([]string, error)
 
 func Serializable(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error, opts ...TxOption) error
 
