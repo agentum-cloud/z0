@@ -232,7 +232,7 @@ func TestEnableRevivesNothingThatEnded(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
 	h := o.hold(t)
-	thaw := o.freeze(t)
+	thaw := o.freezeCollect(t) // the trigger users_cut_tokens stays on: it, not the collection, revokes the tokens at the commit of a mark
 	if c := o.act(t, o.bobTok, o.ann, "disable"); c != 200 {
 		t.Fatalf("disable: %d", c)
 	}

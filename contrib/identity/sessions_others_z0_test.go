@@ -233,7 +233,7 @@ func TestEndOtherSessionsIsJudgedByTheUserTable(t *testing.T) {
 	if c, out, _ := r.do(t, "POST", endOthers(id), a1, ""); c != 200 || out["ended"] != float64(1) {
 		t.Fatalf("a table with the row: %d %v", c, out)
 	}
-	if n := r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'user' AND record_id = '`+id+`' AND action = 'end_other_sessions' AND actor = '`+id+`'`); n != 1 {
-		t.Errorf("%d outbox rows of the action carry the caller as the actor, want 1", n)
+	if n := r.count(t, `SELECT count(*) FROM users WHERE id = '`+id+`' AND updated_by = '`+id+`'`); n != 1 {
+		t.Errorf("the write of the action does not carry the caller as the actor (updated_by)")
 	}
 }

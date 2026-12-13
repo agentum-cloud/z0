@@ -81,6 +81,8 @@ func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, need
 		return err
 	})
 	switch {
+	case errors.Is(err, z0.ErrForbidden): // the rows of the app refuse the write the person asked for
+		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you do this", 0)
 	case err != nil:
 		busy(w, what, err)
 	case gone:
