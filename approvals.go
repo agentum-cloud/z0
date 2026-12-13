@@ -18,7 +18,7 @@ func (approvalRequest) Fields() []Field {
 	return []Field{
 		String("operation").MaxLen(100).Immutable().Filter().Comment("The operationId of a write of the app that this request lets run once."),
 		String("resource").MaxLen(40).HookSet().Filter().Comment("The resource of the operation; stamped by core."),
-		String("record_id").MaxLen(36).Optional().Immutable().Filter().Comment("The record the operation acts on; none for an operation on a collection."),
+		String("record_id").MaxLen(36).Optional().Immutable().Filter().NotEdge().Comment("The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record."),
 		Int("record_version").Optional().HookSet().Comment("The version of the record when the request was made: any write of it after this voids the request; stamped by core."),
 		JSON("input").Immutable().Comment("The body the run must send, in its prepared form; {} for an operation with no body. A member no answer may hold (a Secret field) shows as true."),
 		JSON("secrets").Secret().HookSet().Optional().Comment("The one-way digests of the members of the input that no answer may hold (a Secret field, a hidden setting value): the input shows each as true; stamped by core, in no answer."),

@@ -102,8 +102,12 @@ type Unique struct {
 }
 
 // Inbound is a Ref field of another resource that names this one: the record of From, in its field Field, holds this record's id.
-// Name is the name of the link back (the Inverse of the field, else the plural of From); Plural is that plural.
-type Inbound struct{ Name, From, Plural, Field string }
+// Name is the name of the link back (the Inverse of the field, else the plural of From); Plural is that plural. Cascade says a delete of
+// this record deletes the live records of From that name it (Field.Cascade).
+type Inbound struct {
+	Name, From, Plural, Field string
+	Cascade                   bool
+}
 
 // reserved are the names of links every record has.
 var reserved = []string{"self", "collection"}
@@ -122,7 +126,7 @@ func Link(rs []Resource) []Resource {
 	for _, r := range rs {
 		for _, f := range r.Fields {
 			if i, ok := at[f.Target]; ok && f.Type == Ref {
-				out[i].Inbound = append(out[i].Inbound, Inbound{cmpOr(f.Inverse, r.Plural), r.Name, r.Plural, f.Name})
+				out[i].Inbound = append(out[i].Inbound, Inbound{cmpOr(f.Inverse, r.Plural), r.Name, r.Plural, f.Name, f.Cascade})
 			}
 		}
 	}

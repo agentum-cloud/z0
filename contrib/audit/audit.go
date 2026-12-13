@@ -20,12 +20,12 @@ type Audit struct{ z0.Schema }
 func (Audit) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("resource").MaxLen(63).Filter().Comment("The resource written."),
-		z0.String("record_id").MaxLen(36).Filter().Comment("The id of the record written."),
+		z0.String("record_id").MaxLen(36).Filter().NotEdge().Comment("The id of the record written, of the resource named in resource. Not an edge: the trail outlives the record and an erase."),
 		z0.Int("record_version").Filter().Comment("The version the record has after the write: the rows of one record carry 1, 2, 3 and so on, one for each version."),
 		z0.String("op").MaxLen(16).Filter().Comment("create, update, patch, delete or restore."),
 		z0.String("action").MaxLen(63).Optional().Filter().Comment("The action the write was, when it was one."),
 		z0.String("handler").MaxLen(63).Optional().Filter().Comment("The handler that wrote it, when one did."),
-		z0.String("request_id").MaxLen(255).Optional().Filter().Comment("The request the write was part of."),
+		z0.String("request_id").MaxLen(255).Optional().Filter().NotEdge().Comment("The request the write was part of. Not an edge: the id of an HTTP request (X-Request-Id), which no table holds."),
 		z0.JSON("changes").Comment("A create: each field with its value. An update: each field changed, as [old, new]. {\"changed\":true} for a field that holds no value here."),
 	}
 }

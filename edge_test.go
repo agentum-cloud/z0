@@ -61,3 +61,55 @@ func TestEdgeErrorsNameTheEdge(t *testing.T) {
 		t.Errorf("an edge to a resource that is not listed: %v", err)
 	}
 }
+
+type CascadeParent struct{ Schema }
+
+func (CascadeParent) Fields() []Field { return []Field{String("name").MaxLen(50)} }
+
+type CascadeChild struct{ Schema }
+
+func (CascadeChild) Fields() []Field { return []Field{String("name").MaxLen(50)} }
+func (CascadeChild) Edges() []Edge   { return []Edge{To("parent", CascadeParent{}).Cascade()} }
+
+type RestrictChild struct{ Schema }
+
+func (RestrictChild) Fields() []Field { return []Field{Int("n")} }
+func (RestrictChild) Edges() []Edge   { return []Edge{To("parent", CascadeParent{})} }
+
+type Tagged struct{ Schema }
+
+func (Tagged) Fields() []Field {
+	return []Field{String("billing_id").MaxLen(20).NotEdge().Comment("The id of the invoice at the accountant's: not an edge, a system of theirs.")}
+}
+
+type Unexplained struct{ Schema }
+
+func (Unexplained) Fields() []Field { return []Field{String("billing_id").MaxLen(20).NotEdge()} }
+
+// Cascade() is the declaration of the edge that reaches the resource that holds the key; restrict (no Cascade) is the default.
+func TestCascadeIsDeclaredOnTheEdgeAndRestrictIsTheDefault(t *testing.T) {
+	t.Parallel()
+	rs, err := resources([]Interface{CascadeParent{}, CascadeChild{}, RestrictChild{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, in := range rs[0].Inbound {
+		got[in.From] = in.Cascade
+	}
+	if len(got) != 2 || !got["cascade_child"] || got["restrict_child"] {
+		t.Errorf("Cascade of the edges that name the parent: %v, want cascade_child true and restrict_child false", got)
+	}
+}
+
+// NotEdge needs its Comment: a name that ends like an edge's and says nothing is the case the gate of the repository exists to refuse.
+func TestNotEdgeNeedsAComment(t *testing.T) {
+	t.Parallel()
+	rs, err := resources([]Interface{Tagged{}})
+	if err != nil || !rs[0].Fields[0].NotEdge {
+		t.Fatalf("a NotEdge field with a Comment: %v", err)
+	}
+	if _, err := resources([]Interface{Unexplained{}}); err == nil || !strings.Contains(err.Error(), "NotEdge needs a Comment") {
+		t.Errorf("a NotEdge field with no Comment: %v", err)
+	}
+}

@@ -481,6 +481,9 @@ func merged(old, patch model.Record, by model.Stamp, ok func(model.Record) error
 func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = begin(ctx, by)
 	return finish(ctx, tx, r, model.OpDelete, id, ifMatch, nil, func(old, _ model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
+		if err := queueCascade(ctx, tx, r, id); err != nil {
+			return nil, false, err
+		}
 		out, err := commit(ctx, tx, r, model.OpDelete, old, model.StampDelete(old, by), by, shown)
 		if err != nil {
 			return done(out, err)

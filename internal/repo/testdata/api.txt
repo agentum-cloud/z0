@@ -105,6 +105,8 @@ type EdgeBuilder struct {
 	// contains filtered or unexported fields
 }
 
+func (b *EdgeBuilder) Cascade() *EdgeBuilder
+
 func (b *EdgeBuilder) Immutable() *EdgeBuilder
 
 func (b *EdgeBuilder) Optional() *EdgeBuilder
@@ -228,6 +230,8 @@ func (b *FieldBuilder) MaxSize(n int64) *FieldBuilder
 func (b *FieldBuilder) Min(n int64) *FieldBuilder
 
 func (b *FieldBuilder) MinLen(n int) *FieldBuilder
+
+func (b *FieldBuilder) NotEdge() *FieldBuilder
 
 func (b *FieldBuilder) Optional() *FieldBuilder
 

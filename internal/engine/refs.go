@@ -17,10 +17,17 @@ import (
 // reads and the writes cannot all happen: PostgreSQL aborts one of a create and a delete that cross, and the retry sees the other.
 // The foreign key of the table is a second line: its violation means these checks were missed.
 
-// Referenced is a delete that would leave a live record naming the deleted one.
-type Referenced struct{ Resource, Field string }
+// Referenced is a delete that would leave a live record naming the deleted one. Cascade says the edge is declared Cascade() and the
+// records that name this one are more than one request may delete.
+type Referenced struct {
+	Resource, Field string
+	Cascade         bool
+}
 
 func (e *Referenced) Error() string {
+	if e.Cascade {
+		return fmt.Sprintf("the live records of %s that name this one in %s are more than one request deletes with it (at most %d writes, %d levels): delete them first, in batches (POST /batch), then this one", e.Resource, e.Field, maxInner, maxDepth)
+	}
 	return fmt.Sprintf("a live record of %s still names this one in %s", e.Resource, e.Field)
 }
 
@@ -108,8 +115,58 @@ func checkNotNamed(tx model.Tx, r model.Resource, id string) error {
 		}
 		for _, rec := range recs {
 			if in.From != r.Name || rec["id"] != id {
-				return &Referenced{in.From, in.Field}
+				return &Referenced{Resource: in.From, Field: in.Field}
 			}
+		}
+	}
+	return nil
+}
+
+// queueCascade queues the delete of each live record that names record id of r through an edge declared Cascade(): one delete for
+// each, run after the delete of id is stored (runQueue), in the same transaction and as the same actor, through OpDelete, so each is
+// judged by its own rows with the delete of id as Outer and has its Hook, audit row and outbox message. A child that refuses fails the
+// whole delete. The writes count against the chain (a record once, maxDepth levels, maxInner writes in all): a delete that would pass
+// them is 409 referenced (Cascade), so a request never deletes without bound. A record that names itself is not queued: it goes with the
+// one deleted (checkNotNamed skips it); a record the chain already wrote is not queued twice. A referrer of a restrict edge is left to
+// checkNotNamed, which runs after the queue.
+// ponytail: one read of maxInner+1 referrers, the order (created_at, id) the Store gives; page it when a limit lower than maxInner shows.
+// Law: Reference.cascade_is_chain
+func queueCascade(ctx context.Context, tx model.Tx, r model.Resource, id string) error {
+	q, _ := ctx.Value(queueKey{}).(*queue)
+	for _, in := range r.Inbound {
+		if !in.Cascade || q == nil {
+			continue
+		}
+		kids, err := tx.List(in.From, model.Query{
+			Filters:   []model.Where{{Field: in.Field, Type: model.Ref, Cmp: model.Eq, Value: id}},
+			SortField: "created_at", SortType: model.Time, Limit: maxInner + 1,
+		})
+		if err != nil {
+			return err
+		}
+		kind, ok := r.Peers[in.From]
+		if !ok {
+			return fmt.Errorf("z0: the resource %q of a Cascade edge is not in the app", in.From)
+		}
+		for _, kid := range kids {
+			kidID, _ := kid["id"].(string)
+			if in.From == r.Name && kidID == id {
+				continue
+			}
+			switch q.chain.take(in.From, kidID, q.depth) {
+			case capNone:
+			case capSeen:
+				continue
+			default:
+				return &Referenced{Resource: in.From, Field: in.Field, Cascade: true}
+			}
+			q.runs = append(q.runs, func(ctx context.Context, tx model.Tx) error {
+				_, found, err := OpDelete(ctx, tx, kind, kidID, q.by, 0)
+				if err == nil && !found {
+					return model.ErrNotFound
+				}
+				return err
+			})
 		}
 	}
 	return nil

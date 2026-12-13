@@ -22,7 +22,7 @@ func (RefundRequest) Fields() []z0.Field {
 		z0.String("channel").MaxLen(20).Optional(),
 		z0.Enum("status").Values("new", "approved").Default("new").Strict().Filter(),
 		z0.Enum("hold").Values("none", "held").Default("none").Strict(),
-		z0.String("hold_id").MaxLen(60).Optional(),
+		z0.String("hold_id").MaxLen(60).Optional().NotEdge().Comment("The id of the hold on the payment, given by the hold action. Not an edge: a name made for the flow, which no table holds."),
 	}
 }
 
@@ -55,7 +55,9 @@ func (RefundRequest) Hook() z0.Hook {
 type Payout struct{ z0.Schema }
 
 // Fields lists the payout.
-func (Payout) Fields() []z0.Field { return []z0.Field{z0.String("hold_id").MaxLen(60).Optional()} }
+func (Payout) Fields() []z0.Field {
+	return []z0.Field{z0.String("hold_id").MaxLen(60).Optional().NotEdge().Comment("The id of the hold the payout was made with. Not an edge: a name made for the flow, which no table holds.")}
+}
 
 // Edges: the request paid.
 func (Payout) Edges() []z0.Edge { return []z0.Edge{z0.To("refund_request", RefundRequest{})} }

@@ -18,7 +18,7 @@ func edgeFixture() []Resource {
 func TestLinkFillsTheOtherEnd(t *testing.T) {
 	rs := edgeFixture()
 	got := Link(rs)
-	if want := (Inbound{"orders", "order", "orders", "customer_id"}); len(got[0].Inbound) != 1 || got[0].Inbound[0] != want {
+	if want := (Inbound{Name: "orders", From: "order", Plural: "orders", Field: "customer_id"}); len(got[0].Inbound) != 1 || got[0].Inbound[0] != want {
 		t.Errorf("the inbound edges of customer: %v", got[0].Inbound)
 	}
 	if rs[0].Inbound != nil || len(Link(got)[0].Inbound) != 1 {
@@ -86,5 +86,19 @@ func TestARefIsAUUID(t *testing.T) {
 	}
 	if got := r.Normalize("3F2B8C1E-5D4A-4E9B-8A7C-1D2E3F4A5B6C"); got != "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c" {
 		t.Errorf("normalized to %q", got)
+	}
+}
+
+// C4 of Reference.cascade_is_chain: a Cascade() edge is the engine's delete chain, never the database's: its foreign key is NO ACTION as
+// any edge's, so no delete reaches a child without its own rule and audit row.
+func TestACascadeEdgeHasNoCascadingForeignKey(t *testing.T) {
+	rs := edgeFixture()
+	rs[1].Fields[0].Cascade = true
+	linked := Link(rs)
+	if !linked[0].Inbound[0].Cascade {
+		t.Error("the Inbound of a Cascade edge does not say so")
+	}
+	if fk := Tables(rs)[1].ForeignKeys; len(fk) != 1 || fk[0].Cascade {
+		t.Errorf("the foreign keys of orders with a Cascade edge: %+v", fk)
 	}
 }

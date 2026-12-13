@@ -35,7 +35,7 @@ type Membership struct{ z0.Schema }
 // Fields lists the fields of a membership.
 func (Membership) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("user_id").MaxLen(100).Filter(),
+		z0.String("user_id").MaxLen(100).Filter().NotEdge().Comment("The sub of the user's token at Keycloak. Not an edge: the id of an account in another system, which this app holds no table of."),
 		z0.String("org").MaxLen(100).Filter(),
 	}
 }

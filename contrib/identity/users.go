@@ -36,7 +36,7 @@ func (User) Fields() []z0.Field {
 		z0.String("email_key").MaxLen(254).Unique().Immutable().Comment("The address in lower case: what a login matches."),
 		z0.Time("email_verified_at").Optional().Immutable(),
 		z0.Time("disabled_at").Optional().Immutable().Comment("Set: the user cannot log in. The module's actions disable and enable set and clear it."),
-		z0.String("external_id").MaxLen(255).Unique().Optional().HookSet().Comment("The id of this user in another system: set by the application's own SQL, read-only to the API."),
+		z0.String("external_id").MaxLen(255).Unique().Optional().HookSet().NotEdge().Comment("The id of this user in another system: set by the application's own SQL, read-only to the API. Not an edge: the key of a system z0 does not hold."),
 		z0.Time("mfa_confirmed_at").Optional().Immutable().Comment("Set when a second factor is confirmed, empty when it is removed or reset: the module's, read-only. A row of session reads it with count(user ...)."),
 		z0.Time("credentials_changed_at").Optional().Immutable().Comment("The instant of the last change that ends the user's keys (a password reset, the proof of an address that had a password): the module's, read-only. A key made before it does not authenticate."),
 		z0.Time("sessions_valid_after").Optional().Immutable().Comment("The instant of the last disable or end_sessions of the user, written at its commit: a login made at or before it (a token, a session, an open code) does not authenticate. Only rises."),

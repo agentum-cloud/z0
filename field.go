@@ -87,6 +87,8 @@ func (b *FieldBuilder) build() (model.Field, pos, error) {
 		return b.f, b.pos, b.err
 	case b.enum && len(b.f.Enum) == 0:
 		return b.f, b.pos, errors.New("an Enum needs its Values")
+	case b.f.NotEdge && b.f.Comment == "":
+		return b.f, b.pos, errors.New("NotEdge needs a Comment that says what the value is, since its name ends like an edge's")
 	}
 	return b.f, b.pos, nil
 }
@@ -244,6 +246,11 @@ func (b *FieldBuilder) Label(text string) *FieldBuilder {
 // _fields of the hypermedia API and in the catalogue. A resource has at most one Title field, and a Secret, [JSON] or [File] field cannot be
 // it: each is an error of the schema. Experimental.
 func (b *FieldBuilder) Title() *FieldBuilder { b.f.Title = true; return b }
+
+// NotEdge says a String named like an edge (x_id) is no reference: the key of another system, the id of a record z0 does not hold, a
+// name a person typed. It needs a Comment that says which of these it is. A field named x_id with neither an edge nor NotEdge fails the
+// repository's gate, so a reference is never left unchecked by accident. Experimental.
+func (b *FieldBuilder) NotEdge() *FieldBuilder { b.f.NotEdge = true; return b }
 
 // Immutable lets a create set the field and no later write change it: a replace or a patch that ends with another value of it
 // (a hook's change counts) answers 400 invalid_record, and one that repeats the value or, in a patch, leaves it out is fine.

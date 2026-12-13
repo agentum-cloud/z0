@@ -74,6 +74,12 @@ type Field struct {
 	// Part, on a Ref field (an edge), says the record is a part of the record the edge names: every write of it (create, update,
 	// patch, delete, restore) bumps the version of that record, in the same transaction.
 	Part bool
+	// Cascade, on a Ref field (an edge), says a delete of the target deletes the live records that name it, each judged as its own delete
+	// with the target's delete as Outer (Inbound.Cascade; the engine's queueCascade). Without it the delete is refused while one names the target.
+	Cascade bool
+	// NotEdge, on a String whose name ends in _id, says it is no reference: a key of another system, a foreign record's id, a name that
+	// z0 does not check. It needs a Comment that says which; the gate of the repository fails a String named x_id that has neither an edge nor this.
+	NotEdge bool
 	// Strict, on an Enum with a Default and a move, says the value changes only by a declared edge or, for a value that is no longer
 	// one of Enum, back to the Default; a record starts at the Default.
 	Strict bool

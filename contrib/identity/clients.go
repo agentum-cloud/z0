@@ -57,7 +57,7 @@ type OAuthClient struct {
 // Fields of a client: kind_ceiling is the most a token issued to it may be (person, agent or service, never system or unknown).
 func (OAuthClient) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("client_id").MaxLen(64).Unique().Optional().Immutable().Comment("The id of the client; random, made at the create."),
+		z0.String("client_id").MaxLen(64).Unique().Optional().Immutable().NotEdge().Comment("The id of the client; random, made at the create. Not an edge: the client's own public identifier, the one a request names it by (not the id of its row)."),
 		z0.String("name").MaxLen(100).Comment("What the consent page calls the client: plain text, never HTML."),
 		z0.JSON("redirect_uris").Comment("The exact redirect addresses of the client: a list of at most 10 absolute https addresses (http only for localhost, 127.0.0.1 and [::1]), no fragment."),
 		z0.JSON("post_logout_redirect_uris").Optional().Comment("The exact addresses a logout the client asked for may return to (RP-Initiated Logout): at most 10, judged as redirect_uris are."),
@@ -410,7 +410,7 @@ func (OAuthGrant) Indexes() []z0.Index {
 func (OAuthGrant) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("actor").MaxLen(255).Filter().Immutable().Comment("The id of the user who consented."),
-		z0.String("client_id").MaxLen(255).Filter().Immutable().Comment("The client the user consented to: its random id, or its Client Identifier URL."),
+		z0.String("client_id").MaxLen(255).Filter().Immutable().NotEdge().Comment("The client the user consented to: its random id, or its Client Identifier URL. Not an edge yet: it names the client by its public identifier, which a metadata-document client has with no row (story G5e makes the grant's edge)."),
 		z0.String("scopes").MaxLen(2000).Immutable().Comment("The scopes, separated by spaces."),
 		z0.String("audience").MaxLen(2000).Immutable().Comment("The address of the resource the grant is for: a person consents to a client for one resource at a time."),
 		z0.Enum("consent_kind").Values("person", "agent", "service").Immutable().Comment("The kind the user consented at (the lower of the session's kind and the client's ceiling then): a token of the grant is never higher, whatever the ceiling becomes."),

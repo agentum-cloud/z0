@@ -339,12 +339,15 @@ its orders. The `Order` is the one that names, so an edge is one-to-many; `Uniqu
 | `Optional()` | a write may leave `customer_id` out or null; the column allows NULL |
 | `Unique()` | no two live records name the same target; a write that would make one answers 409 |
 | `Immutable()` | a write sets the edge when it creates the record, and then only an [action](#actions) the request names, whose `Input` holds the edge, moves it (its permission row judges that move): any other PUT or PATCH that changes it answers 400 `immutable` (404 where the actor cannot get the record); `_fields` and OpenAPI say so, as for any field |
+| `Cascade()` | a delete of the target deletes the live records that name it, each by its own delete: judged by its own rows with the delete of the target as `Outer`, with its Hook, audit row and outbox message, as the same actor and in the same transaction. One that refuses fails the whole delete and changes nothing. More than 1,000 writes (all levels together) or more than 4 levels is 409 `referenced`, the detail naming `POST /batch`: delete them in batches first. Without it the delete is refused while a live record names the target (restrict, the default). The foreign key stays `NO ACTION`: the chain is z0's, never the database's. Experimental |
+
+A `String` field named like an edge (`record_id`) that is no edge says so with `NotEdge()` and a `Comment` that tells what it is (the key of another system, the id of a record of a resource that varies, a name made for a flow); a field named `x_id` with neither fails the repository's gate (`internal/repo/notedge_test.go`), so a reference is never left unchecked by accident. A `NotEdge` with no `Comment` is an error of the schema. Experimental.
 
 What z0 does with it:
 
 - A create, update, patch or restore that names a target that is not there, or is deleted, answers 400 `unknown_reference`; a missing
   required `customer_id` answers 400 like any required field. A record may name itself.
-- A delete of a record that a live record names answers 409 `referenced`; delete the referrers first, or in the Hook of the delete through its Writer (the check reads the state after the Hook's writes); a deleted record names nothing.
+- A delete of a record that a live record names answers 409 `referenced`, unless the edge is `Cascade()` (above); delete the referrers first, or in the Hook of the delete through its Writer (the check reads the state after the Hook's writes); a deleted record names nothing.
   Restoring a record whose target was deleted answers 400 `unknown_reference` until the target is restored.
 - Both checks read inside the write's SERIALIZABLE transaction, so a write and a delete that cross end with exactly one of them refused.
 - In the document, `customer_id` is a uuid string; `_links.customer` points to the customer, the customer has
