@@ -105,7 +105,8 @@ func (NamedNode) Hook() Hook {
 	}
 }
 
-// Law: Reference.delete_chain_preserves. Check B of a delete reads the state after the writes its Hook asked for, in the same
+// Law: Reference.delete_chain_preserves
+// Check B of a delete reads the state after the writes its Hook asked for, in the same
 // transaction (A names B names C, and A is deleted): a Hook that deletes the namers, at any depth, lets the delete go through; a
 // namer it leaves, one level down too, is Referenced and nothing stays written; a node it makes naming the deleted one fails check A
 // at once (the deleted record is stored before its queue runs), and one that restores the record it deletes is refused (a record

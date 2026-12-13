@@ -67,10 +67,10 @@ func (h *Handle) refuse(msg string, args ...any) error {
 	return h.fault
 }
 
-// Reader reads the live records of any resource, raw, in the transaction (what a Hook's ReaderFrom gives).
+// Reader reads the live records of any resource, raw, in the transaction (what a Hook's ReaderFrom gives). A Do's only: a Hook's Writer has no such method.
 func (h *Handle) Reader() model.Reader { return &reader{tx: h.tx, peers: h.peers} }
 
-// Allowed is the question of z0.Allowed asked in this transaction: the rules in force in it, with its own writes.
+// Allowed is the question of z0.Allowed asked in this transaction: the rules in force in it, with its own writes. A Do's only.
 func (h *Handle) Allowed(ctx context.Context, req model.Request) error {
 	return AllowedIn(ctx, h.tx, h.peers, req)
 }
@@ -78,7 +78,7 @@ func (h *Handle) Allowed(ctx context.Context, req model.Request) error {
 // Admitted asks the rule of resource whether it admits an op of the actor and the mark ctx carries, with no record in hand: nil when some row
 // does (whatever it asks of the record), a *model.Refusal when none does (Undecided: no row says anything of the request) or a row denies. op
 // is a write operation or the name of a move of the resource, which the rows ask as a patch that is that move. It is the start's check that
-// the app wrote the rows of a module (z0.WithHandler); an error of the database is returned as it is.
+// the app wrote the rows of a module (z0.WithHandler); an error of the database is returned as it is. A Do's only.
 func (h *Handle) Admitted(resource string, op model.Op) error {
 	return admitted(h.ctx, &reader{tx: h.tx, peers: h.peers}, resource, op)
 }

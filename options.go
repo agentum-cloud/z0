@@ -355,6 +355,7 @@ func WithAuth(resource string, verify Verifier, issuers ...string) Option {
 // challenge of WithAuth: /mcp, a request of a resource whose table has no row for a visitor, include_deleted (400) and Idempotency-Key
 // (400). A request WITH an Authorization header is never a visitor: a refused token is 401, a verifier that cannot judge is 503.
 // An answer to a request with a header is Cache-Control private, no-cache and Vary: Authorization. Experimental.
+// Law: Anonymous.bad_token_is_never_a_visitor
 func WithAnonymous() Option { return func(c *config) { c.anon = true } }
 
 // WithResourceScopes names the scopes a client needs to use this resource: every 401 challenge of [WithAuth] then carries them as

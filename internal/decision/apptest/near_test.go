@@ -194,6 +194,30 @@ func TestNearNamesWhatTheCallerCanCompute(t *testing.T) {
 	}
 }
 
+// 18.41 L2: the direct path (a patch of a stored record, judged on the stored row) names the nearest row for a caller who may get the
+// version of the table, and for nobody else: gate 1 comes before the naming there too (red when nearest runs before it: cal gets a near).
+func TestNearOnAPatchOfAStoredRecord(t *testing.T) {
+	edit := `{"key":"edit","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"qty","gte":5}]},"then":{"effect":"allow"}}`
+	w := newNearOf(t, "", readRow+","+edit)
+	id, etag := w.sale(1, 500)
+	refused := func(who string) map[string]any {
+		t.Helper()
+		code, got, _ := send(t, who, http.MethodPatch, w.url+"/sales/"+id, `{"qty":2}`, "If-Match", etag)
+		var p map[string]any
+		if code != http.StatusForbidden || json.Unmarshal([]byte(got), &p) != nil {
+			t.Fatalf("%s patches: %d %s, want a 403", who, code, got)
+		}
+		return p
+	}
+	near, _ := refused("ann")["near"].(map[string]any)
+	if failed, _ := near["failed"].([]any); near == nil || near["row"] != "edit" || !slices.Equal(failed, []any{"/rows/1/when/all/1"}) {
+		t.Errorf("ann: near %v, want the row edit at /rows/1/when/all/1", near)
+	}
+	if p := refused("cal"); p["near"] != nil || p["row"] != "default" {
+		t.Errorf("cal may not get the version: want today's answer with no near, got %v", p)
+	}
+}
+
 // problemOf posts body to path as tok and returns the status, the problem it answers with and its text.
 func (w nearWorld) problemOf(tok, path, body string) (int, map[string]any, string) {
 	w.t.Helper()

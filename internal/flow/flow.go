@@ -23,7 +23,7 @@ const (
 )
 
 // HandlerName is the Name of the outbox handler of the engine: the one writer of the runs, the steps and the waits. A write is the engine's own
-// bookkeeping when it comes through the api of that handler (Request.Internal set and Request.Handler this name).
+// bookkeeping when it comes through the api of that handler (Request.Handler is this name).
 const HandlerName = "z0_flow"
 
 // OneRunKey is the field of a flow that says one live run of it for a record; each run copies it (one_per_record) when it is made.

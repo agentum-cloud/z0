@@ -357,6 +357,8 @@ func (x Index) Deferred() Index { x.deferred = true; return x }
 // join: the same pair twice is 409.
 //
 //	func (OrderTag) Indexes() []z0.Index { return []z0.Index{z0.Unique("order", "tag")} }
+//
+// Law: Unique.unique_tuple_invariant
 func Unique(names ...string) Index { return Index{names: names} }
 
 // Fields is a plain index over the named fields or edges, in that order (the edge "tag" is the field tag_id), over live records: it

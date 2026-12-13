@@ -72,7 +72,8 @@ type Handler struct {
 	// Match, when set, chooses the writes this handler gets (Experimental). It is called when a write is made, inside its transaction,
 	// with the [Request] of the write: Resource, Op, Action, Actor, At, ID, Writers, Outer and Handler, and Old (the record before, nil for a
 	// create) and New (the record after, nil for a delete; on a restore the restored record, where a Rule gets no New), both without
-	// their Secret fields. It returns the tags this write carries for the handler, in [Event.Tags]; no tag, and the
+	// their Secret fields. A write the start's seed makes carries core's own declaration as Outer: that mark is how core's Hooks know the
+	// write, not a request of a client. It returns the tags this write carries for the handler, in [Event.Tags]; no tag, and the
 	// write leaves no row for this handler. A nil Match gives the handler every
 	// write of its Resources, with no tags. Match must be a pure function of its argument and of what it reads through
 	// [ReaderFrom](ctx), the read-only raw reader of the write's own transaction (docs/outbox.md); it is cheap (it runs on every retry of the

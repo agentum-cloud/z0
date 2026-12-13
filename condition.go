@@ -133,6 +133,7 @@ func (c Condition) Check(d Decl, inputs ...Input) error {
 // false. A NULL stays NULL, as in SQL: a comparison with it is neither TRUE nor FALSE, so it matches no record and denies on the deny side
 // of an Unless. Bind again for every
 // judgement: a bound filter belongs to one At and one run.
+// Law: Conditions.bind_preserves
 func (c Condition) Bind(env Env) (Filter, error) {
 	if c.n == nil {
 		return Filter{}, errZeroCondition

@@ -36,7 +36,7 @@ type Plugin struct {
 	//
 	// The api of the Func is the handler of the App's own API, without the Host check, the deadline and the [WithMiddleware] functions of
 	// requests from outside. The Handler writes back through it as a request like any other, as [AsHandler](h) (no actor, the kind unknown,
-	// [Request.Internal] set and [Request.Handler] = Name, as a [Do] of that authority) unless its context carries another with
+	// and [Request.Handler] = Name, as a [Do] of that authority) unless its context carries another with
 	// [WithAuthority]; the actor the context carried is never used, and the policy decides what that may do. Give the write-back the
 	// Idempotency-Key of its step, Event.ID:<Name>:<step>: then it is made once however often the event is delivered; the key is kept under
 	// an owner of the handler's own, apart from every client's.
@@ -51,7 +51,7 @@ type Plugin struct {
 	//
 	// WithPlugin returns the Handler too, with its registration: the handle of [AsHandler], which lets code that holds it act as the handler
 	// with [Do] (a handler's own authority; keep it in the package that registers the handler). Such a request has no actor, the kind
-	// unknown, [Request].Internal set and [Request].Handler = Name, so a row on $request.handler = Name admits it and no row on a kind does;
+	// unknown and [Request].Handler = Name, so a row on $request.handler = Name admits it and no row on a kind does;
 	// a request from the network never carries the mark. A write the rows refuse fails the [Do] with [ErrForbidden] and is logged with the
 	// handler, the resource and the operation. A Handler with no Func has no outbox, no table and no runner (and no Resources, Match,
 	// Runners, Lease or Attempts): it is only this authority. A Need of a Handler names a resource of the app and a write operation or the
@@ -121,7 +121,7 @@ type Plugin struct {
 	//
 	// Pages is called once, with api, the handler of the API: it serves a request made in this process, without the Host check, the deadline
 	// and the [WithMiddleware] functions, with the context of the page's own request as it is: the principal and its actor, the kind lowered
-	// as for a bearer, never [Request.Internal] and never a handler's name. The page makes the calls of the person who opened it and no
+	// as for a bearer, and never a handler's name ([Request.Handler] is empty). The page makes the calls of the person who opened it and no
 	// others. api refuses /mcp, and, for a page reached by GET or HEAD, every call that is not a read: a page reached from another site by a
 	// link therefore never writes. The handler Pages returns runs inside the [WithMiddleware] chain and sees no Authorization header and no
 	// session cookie.

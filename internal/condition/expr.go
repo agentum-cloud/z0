@@ -138,7 +138,7 @@ func (w *walker) define(inputs []Input) {
 		var ok bool
 		switch in.Value.Kind { // a list is the value of an input itself, never a part of another value
 		case Items:
-			o, ok = w.items(in.Value)
+			o, ok = w.items(in.Name, in.Value)
 		case Values:
 			o, ok = w.valuesList(in.Value)
 		case Path:
@@ -156,12 +156,13 @@ func (w *walker) define(inputs []Input) {
 	}
 }
 
-// items is the list of an Items value: its members read as literals of the kind Typ names (else by their form), which are one kind.
-func (w *walker) items(v Value) (operand, bool) {
+// items is the list of an Items value, the value of the input name: its members read as literals of the kind Typ names (else by their form),
+// which are one kind. A member that is not of its kind is refused naming the input.
+func (w *walker) items(name string, v Value) (operand, bool) {
 	o, ok := operand{kind: v.Typ, list: true, items: []*model.Expr{}}, true
 	for i, m := range v.Args {
 		w.f.pushIdx(i)
-		x, read := w.expr(m, Field{})
+		x, read := w.expr(m, Field{Name: "$" + InputSlot + "." + name})
 		if read && !fits(o.kind, x.kind) {
 			w.f.add(FaultKindMismatch, "a list holds one kind, not a %s and a %s", o.kind, x.kind)
 			read = false

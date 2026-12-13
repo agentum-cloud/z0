@@ -59,7 +59,7 @@ const MaxSafeInt = 1<<53 - 1
 // typeInfo is all z0 knows about a Type, so a type cannot have a schema
 // without a check or the other way round.
 //
-// Three rules are not in the code and every new type must keep them; storetest's EveryType proves them through each
+// Three rules are not in the code and every new type must keep them; the suite's EveryType (internal/postgres) proves them through each
 // Store, for every row of Types and a pair of samples of its own:
 //   - Normal form round trip: a value in its normal form (Normalize, then Fit) goes through the column and comes back
 //     the same, so dec(enc(x)) == x for every x a handler lets through.

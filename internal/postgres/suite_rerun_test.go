@@ -10,7 +10,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-var errRunAgain = errors.New("storetest: run again")
+var errRunAgain = errors.New("postgres: run again")
 
 type rerun struct{ model.Store }
 

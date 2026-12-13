@@ -58,7 +58,7 @@ func everyType(t *testing.T, s model.Store) {
 	for i, f := range specimen.Fields {
 		pair, ok := samples[f.Type]
 		if !ok {
-			t.Errorf("type %v has no sample in storetest: add one to samples", f.Type)
+			t.Errorf("type %v has no sample in the suite: add one to samples", f.Type)
 			continue
 		}
 		for k, raw := range pair {

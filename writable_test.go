@@ -319,7 +319,7 @@ func TestWritableWithNoVerdict(t *testing.T) {
 		t.Cleanup(func() { decide.Assembled = nil }) // the postgres half is skipped inside wApp, before the reset below: the hook must not outlive the subtest
 		// The rule fails only once the app is up: the seed's activation checks the handlers' Needs (z0_flow's among them, a patch of wslip) against
 		// the table going in force, and a rule that gives no verdict there refuses the activation (as an API activation is refused); the seed of a
-		// failing rule is no longer stored.
+		// failing rule is no longer stored. Around wraps the step's allow too, so the flag keeps the rule whole until the app is up.
 		var broken atomic.Bool
 		decide.Assembled = func(j *decide.Judge) {
 			j.Around = func(_ string, rule model.Rule) model.Rule {

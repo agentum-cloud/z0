@@ -44,7 +44,9 @@ func (p *Plan) on(rec map[string]any, inputs []condition.Input) *Plan {
 type planRow struct {
 	key       string
 	then      Then
-	anonymous bool // an allow row marked to admit a visitor
+	// anonymous says the allow row is marked to admit a visitor.
+	// Law: Audience.visitor_needs_anonymous_row
+	anonymous bool
 	when      *condition.Node
 	inputs    []condition.Input
 }

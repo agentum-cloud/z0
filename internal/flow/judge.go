@@ -270,7 +270,7 @@ func (o Ops) Fires(resource string, def any, at time.Time, old, new map[string]a
 	}
 	res, _ := o.Resource(resource)
 	changed := func(name string) bool { // by the order of the field's type (Int -0 is 0), as the engine reads an edit; a field the app no longer declares: as stored
-		if f, ok := res.Field(name); ok {
+		if f, ok := res.Field(name); ok && model.Types[f.Type].Compare != nil { // the other types are text or JSON: as marshalled (a []string and a []any of the same members are one)
 			return !model.SameValue(f, old[name], new[name])
 		}
 		return !versionlife.SameJSON(old[name], new[name])

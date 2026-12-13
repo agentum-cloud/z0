@@ -91,6 +91,9 @@ type Resource struct {
 	vocab *vocab // set by Link: see Vocabulary
 }
 
+// String is the name: a linked Resource is a cycle (Peers and Inbound point back), so a %v would never end.
+func (r Resource) String() string { return r.Name }
+
 // Changes says a write of kind op may change a record of r once it is created. An Immutable resource is created and deleted, never
 // changed: for it an update, a patch, a restore, an action (a patch) and the activate of a Digest field are no row of the catalogue (Catalogue)
 // and no write of the engine (finish); New refuses a declaration that could not run (check). This is the one place of that rule.

@@ -4,6 +4,7 @@
 package model
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -50,6 +51,19 @@ func TestResourceValidate(t *testing.T) {
 				t.Fatalf("Validate() = %v, wantErr %v", err, c.wantErr)
 			}
 		})
+	}
+}
+
+// A linked resource names its peers and they name it back: printing one with %v must end (it was a stack overflow).
+func TestALinkedResourcePrintsAsItsName(t *testing.T) {
+	rs := Link([]Resource{
+		{Name: "dept", Plural: "depts"},
+		{Name: "staff", Plural: "staffs", Fields: []Field{{Name: "dept_id", Type: Ref, Target: "dept"}}},
+	})
+	for _, r := range rs {
+		if got := fmt.Sprintf("%v", r); got != r.Name {
+			t.Errorf("%%v of %s = %q, want its name", r.Name, got)
+		}
 	}
 }
 

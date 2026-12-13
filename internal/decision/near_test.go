@@ -79,6 +79,20 @@ func TestNearestRow(t *testing.T) {
 	if n := nearest(table(`{"key":"solo","when":`+is("title", "a")+`,"then":{"effect":"allow"}}`), nil); n == nil || !slices.Equal(pointers(n), []string{"/rows/0/when"}) {
 		t.Errorf("a condition that is one atom is named by the row's when: got %+v", n)
 	}
+	// a top-level not is one conjunct, named by the row's when (it has no all to split)
+	if n := nearest(table(`{"key":"neg","when":{"not":`+is("title", "a")+`},"then":{"effect":"allow"}}`), nil); n == nil || !slices.Equal(pointers(n), []string{"/rows/0/when"}) {
+		t.Errorf("a row whose when is a not: want /rows/0/when, got %+v", n)
+	}
+	// a visitor's refusal names only a row marked anonymous (18.49 L1): it is never told of a row that admits signed-in callers
+	marked := `{"key":"open","anonymous":true,"when":{"all":[` + is("title", "a") + `,` + list + `]},"then":{"effect":"allow"}}`
+	req.Anonymous = true
+	if n := nearest(table(one), nil); n != nil {
+		t.Errorf("a visitor is told of a row that is not marked anonymous: got %+v", n)
+	}
+	if n := nearest(table(one, marked), nil); n == nil || n.Row != "open" {
+		t.Errorf("a visitor is told of the row marked anonymous: got %+v", n)
+	}
+	req.Anonymous = false
 	// the fields the write changes: a row that lists fields must list each of them
 	notes := row("notes", `,"fields":["note"]`, is("title", "a"))
 	if n := nearest(table(notes), []string{"title"}); n != nil {

@@ -26,7 +26,7 @@ func newStore(t *testing.T, rs []model.Resource) model.Store {
 	return newStoreOver(t, newDB(t, rs), rs...)
 }
 
-// newStoreOver is the Store over a database that newDB made (the Resources of storetest when none are given).
+// newStoreOver is the Store over a database that newDB made (the Resources of the suite when none are given).
 func newStoreOver(t *testing.T, db *pgxpool.Pool, rs ...model.Resource) model.Store {
 	if len(rs) == 0 {
 		rs = Resources()
