@@ -86,7 +86,7 @@ Who reads and who writes is the rows of the policy in force, and nothing else: t
 {"key":"hide","when":{"all":[{"field":"redacted","eq":true},{"field":"$actor.id","ne":"carol"}]},"then":{"effect":"deny"}}
 ```
 
-A policy without the deny row shows a Redacted value to every reader its rows allow.
+A policy without the deny row shows a Redacted value to every reader its rows allow. To let someone write Redacted keys, narrow the deny row's condition: an allow row cannot override a deny. A create the row refuses names `hide` whatever the key.
 
 The Hook asks the rows first for a create, an update and a patch (`z0.Allowed`, with the record as the Hook leaves it) and refuses as they do (`z0.ErrAsRule`): the 403 is the same for every key, value and qualifier, a Redacted key and an undeclared one, and names no key, value or bound. Only then does it check the value against the declaration. The scope check of the token is core's, one scope for each operation, as for every resource.
 

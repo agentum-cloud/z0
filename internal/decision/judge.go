@@ -145,8 +145,10 @@ func (j *Judge) Rules(resource string) model.Rule {
 			p   *Plan
 			err error
 		)
+		current := true // only the table in force names the fields an audit row keeps no value of (Hides): another plan would name its own
 		switch a := ctx.Value(activatingKey{}).(type) {
 		case shipped: // the owner resolve of a declaration: the app's own table judges, never the live one; a resource it does not seed is closed (p nil)
+			current = false
 			if t, ok := a[resource]; ok {
 				in, p = source{decision: t.Name}, PlanOf(j.cat, resource, t.Table)
 				if p.Closed != "" { // said, as compiled does: the start says why the hand-over refused
@@ -159,6 +161,7 @@ func (j *Judge) Rules(resource string) model.Rule {
 				break
 			}
 			var raw []byte // the Needs asked as a version is activated
+			current = false
 			raw, err = json.Marshal(a.table)
 			in, p = a.in, PlanOf(j.cat, resource, raw)
 		default:
@@ -176,7 +179,11 @@ func (j *Judge) Rules(resource string) model.Rule {
 				return j.name(ctx, rd, p, in, req, w, holds)
 			}
 		}
-		return p.answerNaming(rd, in, req, credentialFrom(ctx), model.WritesAsked(ctx) && req.Op == model.OpPatch, name)
+		d, err := p.answerNaming(rd, in, req, credentialFrom(ctx), model.WritesAsked(ctx) && req.Op == model.OpPatch, name)
+		if !current { // the engine then reads the table in force itself (the Hides of the resource)
+			d.Hides, d.HidesKnown = nil, false
+		}
+		return d, err
 	}
 	if j.Around != nil {
 		return j.Around(resource, rule)

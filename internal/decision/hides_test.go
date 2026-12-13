@@ -4,9 +4,12 @@
 package decision
 
 import (
+	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -43,6 +46,41 @@ type noRecords struct{}
 func (noRecords) Get(string, string) (map[string]any, bool, error)          { return nil, false, nil }
 func (noRecords) List(string, int, ...model.Cond) ([]map[string]any, error) { return nil, nil }
 
+// N3 (lead ruling, 2026-12-13): a write carries the Hides of the plan that judged it only when that plan is the table in force. Judged by the
+// app's seed table (shipped) or by a version being activated, the decision names none (HidesKnown false), so the engine reads the table in force
+// itself and the audit row keeps no value of a field the table in force hides.
+func TestAWriteJudgedByAPlanNotInForceCarriesNoHides(t *testing.T) {
+	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "title", Type: model.String}, {Name: "salary", Type: model.Int, Optional: true}}}
+	j := New([]model.Resource{res}, nil, Options{})
+	table := func(fields string) json.RawMessage { // create allowed; the get row lists `fields`, so the others are hidden
+		return json.RawMessage(`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` +
+			`{"key":"c","when":{"field":"$request.action","in":["create"]},"then":{"effect":"allow"}},` +
+			`{"key":"g","when":{"field":"$request.action","in":["get"]},"then":{"effect":"allow","fields":` + fields + `}}]}`)
+	}
+	d := map[string]map[string]any{"d": {"id": "d-id", "name": "d", "active_version_id": "v1"}}
+	versions := map[string]map[string]any{"v1": {"id": "v1", "decision_id": "d-id", "table": table(`["title","created_by","updated_by"]`)}}
+	rd := inForceReads{d, versions}
+	req := model.Request{Resource: "w", Op: model.OpCreate, Actor: "ana", Kind: "person", At: time.Now()}
+	judge := func(ctx context.Context) model.Decision {
+		t.Helper()
+		got, err := j.Rules("w")(ctx, rd, req)
+		if err != nil || !got.Allowed {
+			t.Fatalf("the create was not allowed: %+v %v", got, err)
+		}
+		return got
+	}
+	if got := judge(context.Background()); !got.HidesKnown || !slices.Equal(got.Hides, []string{"salary"}) {
+		t.Errorf("the table in force: hides %v known %v, want [salary] known", got.Hides, got.HidesKnown)
+	}
+	other := table(`["title","salary","created_by","updated_by"]`) // the plan that judges hides nothing: its Hides would let the value of salary in
+	shipped := context.WithValue(context.Background(), activatingKey{}, shipped{"w": {Name: "seed", Resource: "w", Table: other}})
+	activating := context.WithValue(context.Background(), activatingKey{}, activating{resource: "w", in: source{decision: "d", version: "v2"}, table: other})
+	for name, ctx := range map[string]context.Context{"shipped": shipped, "activating": activating} {
+		if got := judge(ctx); got.HidesKnown || got.Hides != nil {
+			t.Errorf("%s: hides %v known %v, want none and not known", name, got.Hides, got.HidesKnown)
+		}
+	}
+}
 // The names an audit row keeps no value of are the fields some allow get or list row with `fields` leaves out, whatever the row's other
 // conditions say: a row for one actor, one that needs a fact, one that reads the record. A row of another action, a deny row and a row with
 // no list leave no name.
