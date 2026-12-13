@@ -66,14 +66,12 @@ func TestAnIssuedTokenWithNoNameOfTheOperationIsRefusedOnEveryPath(t *testing.T)
 	if c != 200 {
 		t.Fatalf("client credentials: %d %v", c, out)
 	}
-	// Each token holds notes:read besides: a write to a record the actor cannot get answers 404 as an absent id does (docs/policy.md), so the
-	// refusal of the write itself is seen by a token that may read the note.
 	paths := map[string]string{
-		"an opaque client token": clientToken(t, l.r, l.ann, l.client, "notes:read", "notes:write"),
+		"an opaque client token": clientToken(t, l.r, l.ann, l.client, "notes:write"),
 		"client credentials":     s(out, "access_token"),
-		"an API key":             s(l.r.mint(t, l.annTok, keyBody("agent", "notes:read", "notes:write"), 201), "key"),
-		"a foreign name":         clientToken(t, l.r, l.ann, l.client, "notes:read", "legacy:write"),
-		"the name of another op": clientToken(t, l.r, l.ann, l.client, "notes:read", "notes:create"),
+		"an API key":             s(l.r.mint(t, l.annTok, keyBody("agent", "notes:write"), 201), "key"),
+		"a foreign name":         clientToken(t, l.r, l.ann, l.client, "legacy:write"),
+		"the name of another op": clientToken(t, l.r, l.ann, l.client, "notes:create"),
 		"the get alone":          clientToken(t, l.r, l.ann, l.client, "notes:read"),
 	}
 	for name, tok := range paths {
@@ -83,7 +81,7 @@ func TestAnIssuedTokenWithNoNameOfTheOperationIsRefusedOnEveryPath(t *testing.T)
 	if n := l.r.count(t, `SELECT count(*) FROM notes WHERE id = '`+id+`' AND deleted_at IS NULL`); n != 1 {
 		t.Errorf("a refused delete left %d live notes, want 1", n)
 	}
-	if c, b, _ := l.r.do(t, "DELETE", "/notes/"+id, clientToken(t, l.r, l.ann, l.client, "notes:read", "notes:delete"), "", "If-Match", etag); c != 204 {
+	if c, b, _ := l.r.do(t, "DELETE", "/notes/"+id, clientToken(t, l.r, l.ann, l.client, "notes:delete"), "", "If-Match", etag); c != 204 {
 		t.Errorf("the token that holds notes:delete: %d %v", c, b)
 	}
 }
@@ -104,12 +102,6 @@ func TestAnOpenIDOnlyClientTokenIsRefusedEveryOperationAndStillReadsUserinfo(t *
 		{"DELETE", "/notes/" + id, "", "notes:delete"},
 	} {
 		c, b, _ := l.r.do(t, call.method, call.path, tok, call.body, "If-Match", etag)
-		if call.method == "PATCH" || call.method == "PUT" || call.method == "DELETE" { // a write to a record the token cannot get answers 404, as an absent id does
-			if c != 404 {
-				t.Errorf("%s %s: %d %v, want 404", call.method, call.path, c, b)
-			}
-			continue
-		}
 		refusedFor(t, call.method+" "+call.path, c, b, call.scope)
 	}
 	if c, b, _ := l.r.do(t, "GET", "/userinfo", tok, ""); c != 200 || b["sub"] != l.ann || b["email"] != "ann@example.com" {
@@ -188,9 +180,9 @@ func TestARotateRetiresTheOldKeyWithTheScopeOfTheRotateAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := "/signing_keys/" + s(nxt, "id") + "/rotate"
-	c, out, _ := r.do(t, "POST", path, clientToken(t, r, ann, "client-1", "signing_keys:read", "signing_keys:create"), `{}`, "If-Match", `"1"`)
+	c, out, _ := r.do(t, "POST", path, clientToken(t, r, ann, "client-1", "signing_keys:create"), `{}`, "If-Match", `"1"`)
 	refusedFor(t, "a rotate with the scope of a create", c, out, "signing_keys:rotate")
-	if c, out, _ = r.do(t, "POST", path, clientToken(t, r, ann, "client-1", "signing_keys:read", "signing_keys:rotate"), `{}`, "If-Match", `"1"`); c != 200 || out["status"] != "active" {
+	if c, out, _ = r.do(t, "POST", path, clientToken(t, r, ann, "client-1", "signing_keys:rotate"), `{}`, "If-Match", `"1"`); c != 200 || out["status"] != "active" {
 		t.Fatalf("rotate: %d %v", c, out)
 	}
 	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE alg = 'RS256' AND status = 'active'`); n != 1 {
@@ -218,9 +210,9 @@ func TestAClientDeleteEndsItsGrantsWithTheScopeOfTheClientAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, h := l.r.do(t, "GET", "/oauth_clients/"+id, ownerToken, "")
-	c, out, _ := l.r.do(t, "DELETE", "/oauth_clients/"+id, clientToken(t, l.r, l.bob, "client-1", "oauth_clients:read", "oauth_grants:delete"), "", "If-Match", h.Get("ETag"))
+	c, out, _ := l.r.do(t, "DELETE", "/oauth_clients/"+id, clientToken(t, l.r, l.bob, "client-1", "oauth_grants:delete"), "", "If-Match", h.Get("ETag"))
 	refusedFor(t, "a delete with the scope of a grant", c, out, "oauth_clients:delete")
-	if c, out, _ = l.r.do(t, "DELETE", "/oauth_clients/"+id, clientToken(t, l.r, l.bob, "client-1", "oauth_clients:read", "oauth_clients:delete"), "", "If-Match", h.Get("ETag")); c != 204 {
+	if c, out, _ = l.r.do(t, "DELETE", "/oauth_clients/"+id, clientToken(t, l.r, l.bob, "client-1", "oauth_clients:delete"), "", "If-Match", h.Get("ETag")); c != 204 {
 		t.Fatalf("delete: %d %v", c, out)
 	}
 	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants WHERE client_id = '`+l.client+`' AND deleted_at IS NOT NULL`); n != 3 {

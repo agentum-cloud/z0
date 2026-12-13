@@ -286,6 +286,47 @@ func TestAWriteNeedsTheScopeOfItsMove(t *testing.T) {
 	})
 }
 
+// TestAWriteReadsItsTargetUnderItsOwnScope: the read a write makes to find its record is covered by the scope of the write (one action, one
+// scope): a token holding only purchases:delete, :patch or :update does that write and still cannot GET the record (purchases:read). A
+// token without the scope is told which one it lacks when the rows let it get the record, and the record is not found when the rows hide it.
+func TestAWriteReadsItsTargetUnderItsOwnScope(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		f := newScoped(t, mk, []Interface{Purchase{}}, owned)
+		fresh := func() string {
+			_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
+			return "/purchases/" + idOf(t, b)
+		}
+		writes := []struct{ scope, method, body string }{
+			{"purchases:delete", "DELETE", ""},
+			{"purchases:patch", "PATCH", `{"note":"n"}`},
+			{"purchases:update", "PUT", `{"note":"n"}`},
+		}
+		do := func(tok, method, one, body string) (int, http.Header, string) {
+			return f.call(tok, method, one, body, "If-Match", `"1"`, "Content-Type", map[bool]string{true: "application/merge-patch+json", false: "application/json"}[method == "PATCH"])
+		}
+		for _, w := range writes {
+			one := fresh()
+			if c, _, b := do("u|"+w.scope, w.method, one, w.body); c != 200 && c != 204 {
+				t.Errorf("%s alone: %d %s", w.scope, c, b)
+			}
+			wantScopeOf := func(what string, tok string) {
+				c, h, b := f.call(tok, "GET", one, "")
+				wantScope(t, what, c, h, b, "purchases:read")
+			}
+			wantScopeOf(w.scope+" alone reads nothing", "u|"+w.scope)
+			c, h, b := do("u|purchases:list", w.method, fresh(), w.body)
+			wantScope(t, w.method+" without "+w.scope, c, h, b, w.scope)
+		}
+		// the rows hide the record from a get and refuse the write: not found, whatever the token holds
+		activate(t, f.app, ownerBearer, Purchase{}, `[`+denyRow("get")+`,`+denyRow("delete")+`,`+denyRow("patch")+`,`+denyRow("update")+`,`+allowRow+`]`)
+		for _, w := range writes {
+			if c, _, b := do("u|"+w.scope, w.method, fresh(), w.body); c != 404 {
+				t.Errorf("%s alone on a record the rows hide: %d %s", w.scope, c, b)
+			}
+		}
+	})
+}
+
 // TestTheRuleIsAskedBeforeTheScope: a denial stays a denial, so a token without the scope is not told to ask for it when the rule would
 // refuse it anyway; and the control of a move the token lacks the scope for is kept, unless the rule denies it.
 func TestTheRuleIsAskedBeforeTheScope(t *testing.T) {

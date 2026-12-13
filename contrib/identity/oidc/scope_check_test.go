@@ -79,15 +79,14 @@ func TestAJWTIsHeldToTheNamesOfItsOperationsWhenTheMapperAsksForTheCheck(t *test
 	}
 	path := "/notes/" + rec["id"].(string)
 	etag := call(held, "GET", path, "", tok("notes:read")).Header().Get("ETag")
-	// each token reads the note: a write to a record the token cannot get answers 404, as an absent id does
-	for _, scope := range []string{"notes:read legacy:write", "notes:read notes:update", "notes:read notes:create"} {
+	for _, scope := range []string{"legacy:write", "notes:update", "notes:create"} {
 		w := httpDelete(held, path, etag, tok(scope))
 		var b map[string]any
 		if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil || w.Code != 403 || b["code"] != "insufficient_scope" || b["scope"] != "notes:delete" {
 			t.Errorf("a delete with %q: %d %s, want the 403 naming notes:delete", scope, w.Code, w.Body)
 		}
 	}
-	if w := httpDelete(held, path, etag, tok("notes:read notes:delete")); w.Code != 204 {
+	if w := httpDelete(held, path, etag, tok("notes:delete")); w.Code != 204 {
 		t.Errorf("a delete with notes:delete: %d %s", w.Code, w.Body)
 	}
 }

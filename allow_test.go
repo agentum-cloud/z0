@@ -220,5 +220,10 @@ func activateTable(t *testing.T, h http.Handler, bearer string, of Interface, do
 
 // denyAction refuses the action (an operation or a move) and allows the rest.
 func denyAction(action string) string {
-	return `[{"key":"deny-` + action + `","when":{"field":"$request.action","eq":"` + action + `"},"then":{"effect":"deny"}},` + allowRow + `]`
+	return `[` + denyRow(action) + `,` + allowRow + `]`
+}
+
+// denyRow is the row that refuses the action.
+func denyRow(action string) string {
+	return `{"key":"deny-` + action + `","when":{"field":"$request.action","eq":"` + action + `"},"then":{"effect":"deny"}}`
 }

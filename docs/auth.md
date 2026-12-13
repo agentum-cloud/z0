@@ -237,9 +237,10 @@ authorization server for the scope and try again. Name every scope the operation
 the built-in scopes the token lacks ([policy.md](policy.md) "Scopes"). Without
 `WithAuth` the body only: there is no token to step up.
 
-- A write to a record the actor cannot get answers the 404 of an absent id, whatever the hook answered: the reason is shown only
-  after that. So a token that lacks the read scope too sees the challenge only on a create; an update, a patch, a delete and a
-  restore answer 404 until it has the read scope.
+- A write to a record the rows hide from the actor answers the 404 of an absent id, whatever the hook answered: the reason is shown
+  only after that. Whether the actor can get the record is the rows' to say: the read a write makes to find its record is covered
+  by the scope of the write, so a token that lacks the scope of an update, a patch, a delete or a restore is told which one when
+  the rows let it get the record, whether or not it holds the read scope.
 - `/batch`: an item refused for scopes rolls everything back, and the answer is that item's 403 with its problem and its header.
   An idempotent replay asks the get table: a replay refused for scopes is the same 403. An answer that shows no record is
   replayed without asking the table ([policy.md](policy.md)): the plain-JSON 204 of a delete still asks the token's scope for

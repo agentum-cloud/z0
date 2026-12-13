@@ -50,9 +50,12 @@ func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, 
 	return
 }
 
-// get is Get in the transaction tx. It is also what "the actor can get this record" means to a write that is refused (see target).
+// get is Get in the transaction tx, for what "the actor can get this record" means to a write that is refused (see target): the rows
+// alone answer it. The read is the write's own, covered by the scope of the write (one action, one scope), so the token is not asked for
+// the record's :read: a token without the scope of the write learns which one it lacks when the rows let it get the record.
+// Law: Scopes.exact_scope
 func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, err error) {
-	rec, ok, _, err = getMask(ctx, tx, r, id, withDeleted)
+	rec, ok, _, err = getMask(unchecked(ctx), tx, r, id, withDeleted)
 	return rec, ok, err
 }
 

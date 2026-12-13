@@ -126,8 +126,9 @@ var ErrAsRule = model.ErrAsRule
 // operation needs: one challenge carries them all. The rule may wrap the error with %w. A hook that returns it (wrapped or not) refuses
 // its write the same way, with the same visibility; the hook still runs before the rule, and its other errors stay the 422 hook_refused.
 //
-// A write to a record the actor cannot get answers 404 as an absent id does, whatever the rule said, so a token that lacks the read
-// scope too sees the reason only on a create. A get or a list that asks for scopes answers the same 403 for every id, absent ones
+// A write to a record the actor cannot get answers 404 as an absent id does, whatever the rule said, so a token that lacks the scopes
+// a rule asks of a get too sees the reason only on a create (the automatic check of the token never hides a record: the read of a write is
+// covered by the scope of the write). A get or a list that asks for scopes answers the same 403 for every id, absent ones
 // included. An item of a batch refused for scopes rolls the batch back, and the batch answers that item's 403 with its challenge.
 // A target of an expand whose rule asks for scopes is left out, with no header.
 //
