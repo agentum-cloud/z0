@@ -44,7 +44,7 @@ func TestMintIsJudgedByTheTable(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE digest ~ '^[0-9a-f]{64}$' AND status = 'active' AND kind = 'agent'`); n != 1 {
 		t.Errorf("active keys of the kind agent with a digest: %d", n)
 	}
-	if c, got, _ := r.do(t, "POST", "/auth/keys", acc, keyBody("service")); c != 403 || got["row"] != "no-service" {
+	if c, got, _ := r.do(t, "POST", "/api_keys", acc, keyBody("service")); c != 403 || got["row"] != "no-service" {
 		t.Errorf("a key the row denies: %d %v", c, got)
 	}
 	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 1 {
@@ -72,14 +72,14 @@ func TestMintLimitsUnderAnAllowAllTable(t *testing.T) {
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/other"]}`, 403) // an audience the token lacks
 	_, _ = r.pool.Exec(t.Context(), `UPDATE identity.token SET scopes = '{identity:keys,notes:read}' WHERE kind = 'access'`)
 	for scope, body := range map[string]string{"notes:write": keyBody("agent", "notes:write")} {
-		c, got, hdr := r.do(t, "POST", "/auth/keys", acc, body)
+		c, got, hdr := r.do(t, "POST", "/api_keys", acc, body)
 		if c != 403 || got["code"] != "insufficient_scope" || !strings.Contains(hdr.Get("WWW-Authenticate"), `scope="`+scope+`"`) ||
 			!strings.Contains(hdr.Get("WWW-Authenticate"), "resource_metadata=") {
 			t.Errorf("a wider key: %d %v %v", c, got, hdr)
 		}
 	}
 	_, _ = r.pool.Exec(t.Context(), `UPDATE identity.token SET scopes = '{notes:read}' WHERE kind = 'access'`)
-	if c, got, hdr := r.do(t, "POST", "/auth/keys", acc, keyBody("agent")); c != 403 || got["code"] != "insufficient_scope" ||
+	if c, got, hdr := r.do(t, "POST", "/api_keys", acc, keyBody("agent")); c != 403 || got["code"] != "insufficient_scope" ||
 		!strings.Contains(hdr.Get("WWW-Authenticate"), `scope="identity:keys"`) || !strings.Contains(hdr.Get("WWW-Authenticate"), "resource_metadata=") {
 		t.Errorf("no identity:keys: %d %v %v", c, got, hdr)
 	}
@@ -105,7 +105,7 @@ func TestTheTablesOfTheREADME(t *testing.T) {
 	for range 100 {
 		r.mint(t, acc, keyBody("agent"), 201)
 	}
-	if c, out, _ := r.do(t, "POST", "/auth/keys", acc, keyBody("agent")); c != 403 || out["row"] != "key-limit" {
+	if c, out, _ := r.do(t, "POST", "/api_keys", acc, keyBody("agent")); c != 403 || out["row"] != "key-limit" {
 		t.Errorf("a 101st key: %d %v", c, out)
 	}
 	if c, out, _ := r.do(t, "GET", "/oauth_grants", acc, ""); c != 200 {
@@ -127,7 +127,7 @@ func TestMintKeyLimitRowUnderConcurrency(t *testing.T) {
 	for i := range codes {
 		wg.Go(func() {
 			var out map[string]any
-			codes[i], out, _ = r.do(t, "POST", "/auth/keys", acc, keyBody("agent"))
+			codes[i], out, _ = r.do(t, "POST", "/api_keys", acc, keyBody("agent"))
 			rows[i] = out["row"]
 		})
 	}

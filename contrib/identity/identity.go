@@ -1,8 +1,8 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package identity is the module of users, passwords, tokens and keys for a z0 application: the resource User, the nine routes under
-// Prefix (POST signup, login, token, revoke, otp, otp/verify, keys, password and email), and the tables of the schema identity (see README.md).
+// Package identity is the module of users, passwords, tokens and keys for a z0 application: the resource User, the eight routes under
+// Prefix (POST signup, login, token, revoke, otp, otp/verify, password and email; a key is core's create at POST /api_keys), and the tables of the schema identity (see README.md).
 //
 // The throttle and the hash are units of their own; the handler only calls them in order: throttle, then hash, then the
 // database, so a refused attempt costs no hash and a hash never runs inside a retried transaction.
@@ -32,6 +32,10 @@ const moduleName = "identity"
 
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
 const newestMigration = marksMigration
+
+// keyMinterMigration is the file whose trigger function holds a key's scopes and audience within its minter's token: core makes the key, the
+// Hook no longer checks it. New refuses a database that still has the function of 20261220000000.
+const keyMinterMigration = "20261231000003_identity_key_minter_check.sql"
 
 // sessionsMigration is the file that makes the table sessions and the triggers that end a family with its record (identity.session_deleted):
 // New refuses a database without them, or a delete of a session would end nothing.
@@ -105,7 +109,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	// One probe: the index of the newest migration of the module, valid (the earlier ones come before it, and the table users and api_keys,
 	// which its first file references, with them), the key trigger of 20261216000000 where the key table has one (the publication wait
 	// lives only there) and the column kind of the resource APIKey, which the app generates.
-	var migrated, keyKind, keyDigest, credentials, failedAt, marks, sessions bool
+	var migrated, keyKind, keyDigest, credentials, failedAt, marks, sessions, keyMinter bool
 	if err := pool.QueryRow(ctx, `SELECT
 		EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_expires') AND indisvalid)
 		  AND to_regclass('identity.recovery') IS NOT NULL
@@ -124,7 +128,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.users') AND tgname = 'users_marks' AND NOT tgisinternal),
 		to_regclass('public.sessions') IS NOT NULL AND to_regproc('identity.session_deleted') IS NOT NULL
 		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.sessions') AND tgname = 'sessions_deleted' AND NOT tgisinternal)
-		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.users') AND tgname = 'users_cut_tokens' AND NOT tgisinternal)`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions); err != nil {
+		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.users') AND tgname = 'users_cut_tokens' AND NOT tgisinternal),
+		EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.key_minter_check') AND prosrc LIKE '%<@%')`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	if !migrated {
@@ -147,6 +152,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	if !sessions {
 		return nil, errors.New("identity: the table public.sessions, the function identity.session_deleted or the triggers sessions_deleted and users_cut_tokens do not exist: apply " + sessionsMigration + " of identity.Migrations() (a session is a stored record, and its delete ends the family)")
+	}
+	if !keyMinter {
+		return nil, errors.New("identity: the function identity.key_minter_check still lets a key be wider than its minter's token, which no code checks now: apply " + keyMinterMigration + " of identity.Migrations() (core makes the key; the trigger holds its scopes and audience within the minter's)")
 	}
 	if len(opt.clients) > 0 && cfg.Issuer == "" {
 		return nil, errors.New("identity: WithClients needs Config.Issuer: the clients are the provider's")
@@ -226,9 +234,9 @@ func (m *Module) Close() {
 // that embeds [User] instead.
 func (m *Module) Resources() []z0.Interface {
 	if m.provider() {
-		return []z0.Interface{User{}, APIKey{}, Session{}, Invitation{ttl: m.acct.inviteTTL}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{}}
+		return []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{}}
 	}
-	return []z0.Interface{User{}, APIKey{}, Session{}, Invitation{ttl: m.acct.inviteTTL}}
+	return []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}}
 }
 
 // needs are the writes the module makes as itself, each of which the app must have a row for $request.handler = identity (the start of the
@@ -257,7 +265,7 @@ func (m *Module) needs() []z0.Need {
 // Plugin is what the application passes to z0.New or z0.Run next to its schemas, z0.Run(schema.All, m.Plugin()): the module's handler named
 // identity (the handle m keeps for its writes as itself), the routes (and the settings of the token lifetimes, and the lookup of the owners
 // the deploy declares: an address is its user, made unverified with no password when there is none): the public routes and the OpenAPI
-// fragment of those that need no token, and the bearer middleware for POST {Prefix}/keys, /password and /email, the routes of {Prefix}/mfa and the administrator's POST {Prefix}/users/{id}/{action}, which need one (so they are not in the
+// fragment of those that need no token, and the bearer middleware for POST {Prefix}/password and /email, the routes of {Prefix}/mfa and the administrator's POST {Prefix}/users/{id}/{action}, which need one (so they are not in the
 // OpenAPI document, which describes public routes only), the first table of session and, for a provider, the start. The paths of a person's sessions (GET /sessions, GET and DELETE /sessions/{id}) are not listed here: they are the resource session's.
 // The module's own routes are declared in [Module.routes] (the first: the override POST /users/{id}/end_other_sessions).
 func (m *Module) Plugin() z0.Option { return m.plug }

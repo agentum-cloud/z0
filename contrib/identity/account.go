@@ -36,21 +36,20 @@ func bearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID str
 // reauthWindow is how recent a login (auth_time) must be for a password or email change without the current password (ASVS 6.2.3).
 const reauthWindow = 10 * time.Minute
 
-// tokenRow is the caller's access token as tokenOf reads it: its family, whether its login (auth_time, which a refresh copies and never
-// renews) is within reauthWindow, and its scopes and audiences (the mint keeps a key within them).
+// tokenRow is the caller's access token as tokenOf reads it: its family and whether its login (auth_time, which a refresh copies and never
+// renews) is within reauthWindow.
 type tokenRow struct {
-	family           string
-	fresh            bool
-	scopes, audience []string
+	family string
+	fresh  bool
 }
 
-// tokenOf is the one read, in tx, of the access token tokenID of the user actor, for the routes of a caller and for the mint. found is false
+// tokenOf is the one read, in tx, of the access token tokenID of the user actor, for the routes of a caller. found is false
 // for a token that is revoked, expired, not the actor's or of a user who is disabled or deleted.
 func tokenOf(ctx context.Context, tx pgx.Tx, tokenID, actor string) (t tokenRow, found bool, err error) {
-	err = tx.QueryRow(ctx, `SELECT t.family::text, coalesce(t.auth_time > now() - $2::float8 * interval '1 second', false), t.scopes, t.audience
+	err = tx.QueryRow(ctx, `SELECT t.family::text, coalesce(t.auth_time > now() - $2::float8 * interval '1 second', false)
 		FROM identity.token t JOIN users u ON u.id = t.actor
 		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor::text = $3 AND t.revoked_at IS NULL AND t.expires_at > now()
-		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL AND t.created_at > `+cutS("t.actor"), tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh, &t.scopes, &t.audience)
+		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL AND t.created_at > `+cutS("t.actor"), tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return tokenRow{}, false, nil
 	}

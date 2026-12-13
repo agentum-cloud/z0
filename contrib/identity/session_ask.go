@@ -81,11 +81,17 @@ func endsFresh(ctx context.Context, req z0.Request) bool {
 	if sid, _ := p.Claims["sid"].(string); sid != "" && strings.EqualFold(sid, own) {
 		return true
 	}
+	return freshLogin(p, req.At)
+}
+
+// freshLogin says p is a person's own login (an access or browser token, no client, no agent behind it) of at most reauthWindow at the instant
+// at: the one rule of a fresh login, which a session's end and a key's mint both ask. A key and a connector's token are never fresh.
+func freshLogin(p z0.Principal, at time.Time) bool {
 	kind, _ := p.Claims["token_kind"].(string)
 	client, _ := p.Claims["client_id"].(string)
-	at, _ := p.Claims["auth_time"].(int64)
+	authTime, _ := p.Claims["auth_time"].(int64)
 	return (kind == "access" || kind == "browser") && client == "" && p.Kind == z0.KindPerson && p.Via == "" &&
-		!time.Unix(at, 0).Before(req.At.Add(-reauthWindow))
+		!time.Unix(authTime, 0).Before(at.Add(-reauthWindow))
 }
 
 // sessionSeed is the first table of session: every create is allowed (the question of an issue, and the module's own record), a person reads

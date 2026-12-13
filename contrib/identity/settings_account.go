@@ -37,10 +37,15 @@ func newAccountSettings(cfg Config, o options) accountSettings {
 		pendingAttempts: num("identity.mfa.pending_attempts", "How many wrong codes one waiting login takes before it is spent and the person logs in again.", 5, 1, 10),
 		confirmTTL: dur("identity.mfa.confirm_ttl", "How long a new authenticator waits for the code that confirms it; an older unconfirmed one is confirmed by nothing.",
 			10*time.Minute, time.Minute, time.Hour),
-		maxKeyTTL: dur("identity.api_key.max_ttl", "The longest life of a new API key: a mint with no expires_at gets it, one that asks for later is refused. 0 is no cap. A stored key keeps the end it has.",
-			o.maxKey, 0, 3650*day),
+		maxKeyTTL: newMaxKeyTTL(o.maxKey),
 		inviteTTL: newInviteTTL(),
 	}
+}
+
+// newMaxKeyTTL is the setting of the longest life of a key: it is the default of a hand-listed APIKey (z0 ddl).
+func newMaxKeyTTL(def time.Duration) *z0.Setting[time.Duration] {
+	return dur("identity.api_key.max_ttl", "The longest life of a new API key: a create with no expires_at gets it, one that asks for later is refused. 0 is no cap. A stored key keeps the end it has.",
+		def, 0, 3650*day)
 }
 
 func (a accountSettings) all() []z0.AnySetting {

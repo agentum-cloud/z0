@@ -278,7 +278,7 @@ func TestE2E(t *testing.T) {
 	is("nor the record of the first user", c, 404, b)
 
 	// a key for a script and for an agent: notes:read and notes:list (one scope for each operation), the API and /mcp
-	c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"agent","kind":"agent","scopes":["notes:read","notes:list"],"audience":[%q,%q]}`, base, base+"/mcp"))
+	c, b, _ = do("POST", "/api_keys", acc, "", fmt.Sprintf(`{"name":"agent","kind":"agent","scopes":["notes:read","notes:list"],"audience":[%q,%q]}`, base, base+"/mcp"))
 	is("POST /keys with the fresh login: 201", c, 201, b)
 	key := str(b, "key")
 	has("the key is a z0k_ key", key, "z0k_")
@@ -286,11 +286,11 @@ func TestE2E(t *testing.T) {
 	is("the key reads the notes", c, 200, b)
 	c, b, _ = do("POST", "/notes", key, "", `{"text":"nope"}`)
 	is("the key has no notes:create: 403", c, 403, b)
-	c, b, _ = do("POST", "/auth/keys", key, "", `{"name":"k2","scopes":["notes:read"]}`)
+	c, b, _ = do("POST", "/api_keys", key, "", `{"name":"k2","scopes":["notes:read"]}`)
 	is("a key without identity:keys cannot make a key: 403", c, 403, b)
-	c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"keymaker","kind":"agent","scopes":["identity:keys"],"audience":[%q]}`, base))
+	c, b, _ = do("POST", "/api_keys", acc, "", fmt.Sprintf(`{"name":"keymaker","kind":"agent","scopes":["identity:keys"],"audience":[%q]}`, base))
 	is("a key that holds identity:keys is made", c, 201, b)
-	c, b, _ = do("POST", "/auth/keys", str(b, "key"), "", fmt.Sprintf(`{"name":"k3","kind":"agent","scopes":["identity:keys"],"audience":[%q]}`, base))
+	c, b, _ = do("POST", "/api_keys", str(b, "key"), "", fmt.Sprintf(`{"name":"k3","kind":"agent","scopes":["identity:keys"],"audience":[%q]}`, base))
 	is("a key with identity:keys still cannot make a key: 403 forbidden (a key is not a login)", c, 403, b)
 	has("forbidden", b, `"forbidden"`)
 	c, b, _ = do("POST", "/auth/password", key, "", fmt.Sprintf(`{"new":%q}`, "never used password"))
@@ -320,18 +320,18 @@ func TestE2E(t *testing.T) {
 	_ = cs.Close()
 	c, b, _ = do("POST", "/mcp", "", "", `{}`)
 	is("/mcp with no token: 401", c, 401, b)
-	c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"api only","kind":"agent","scopes":["notes:read"],"audience":[%q]}`, base))
+	c, b, _ = do("POST", "/api_keys", acc, "", fmt.Sprintf(`{"name":"api only","kind":"agent","scopes":["notes:read"],"audience":[%q]}`, base))
 	is("a key for the API only", c, 201, b)
 	c, b, _ = do("POST", "/mcp", str(b, "key"), "", `{}`)
 	is("a key whose audience lacks /mcp is refused there", c, 401, b)
 	// the key-limit row of the seed: 100 live keys for one holder (three above are live); the 101st is refused
 	for i := 4; i <= 100; i++ {
-		c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"k%d","kind":"agent","scopes":["notes:read"],"audience":[%q]}`, i, base))
+		c, b, _ = do("POST", "/api_keys", acc, "", fmt.Sprintf(`{"name":"k%d","kind":"agent","scopes":["notes:read"],"audience":[%q]}`, i, base))
 		if c != 201 {
 			t.Fatalf("FAIL  key %d is under the limit: status %d: %s", i, c, b)
 		}
 	}
-	c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"k101","kind":"agent","scopes":["notes:read"],"audience":[%q]}`, base))
+	c, b, _ = do("POST", "/api_keys", acc, "", fmt.Sprintf(`{"name":"k101","kind":"agent","scopes":["notes:read"],"audience":[%q]}`, base))
 	is("the 101st live key is refused by the key-limit row: 403", c, 403, b)
 
 	// refresh rotation, revoke

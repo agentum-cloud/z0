@@ -31,7 +31,7 @@ func TestAnOAuthClientTokenIsRefusedOnEveryAccountRoute(t *testing.T) {
 		{"POST", endOthers(uid), ""},
 		{"POST", "/auth/password", `{"current":"correct horse battery","new":"another long passphrase"}`},
 		{"POST", "/auth/email", `{"email":"new@example.com","current":"correct horse battery"}`},
-		{"POST", "/auth/keys", `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]}`},
+		{"POST", "/api_keys", `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]}`},
 	} {
 		if c, b, _ := r.do(t, rt.method, rt.path, clientTok, rt.body); c != 403 {
 			t.Errorf("%s %s with a client's token: %d %v", rt.method, rt.path, c, b)

@@ -211,27 +211,30 @@ func mintDirect(t *testing.T, m *Module, acc string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, ref, err := m.mintKey(context.Background(), p.Claims["token_id"].(string), p.Actor, mintBody{Name: "k", Kind: "agent", Scopes: []string{"notes:read"}, Audience: []string{tokResource}})
-	if err != nil || ref != nil {
-		t.Fatalf("mint: %v %+v", err, ref)
+	res, err := m.mintKey(context.Background(), p.Claims["token_id"].(string), p.Actor, mintBody{Name: "k", Kind: "agent", Scopes: []string{"notes:read"}, Audience: []string{tokResource}})
+	if err != nil {
+		t.Fatalf("mint: %v", err)
 	}
 	return res.key
 }
 
-// mintKey makes a key as the mint does but with no app to judge it: the minter's checks, then an active row holding the digest.
-func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody) (k struct{ id, key string }, ref *refusal, err error) {
-	tok, ref, err := m.minter(ctx, tokenID, caller, b.Audience)
-	if err != nil || ref != nil {
-		return k, ref, err
-	}
+// mintBody is what mintKey stores of a key.
+type mintBody struct {
+	Name, Kind       string
+	Scopes, Audience []string
+}
+
+// mintKey makes a key as core's create does but with no app to judge it: an active row holding the digest, which the trigger api_keys_minter_check
+// holds to the live token tokenID and within its scopes and audience (the family is the token's).
+func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody) (k struct{ id, key string }, err error) {
 	key, digest := newToken(prefixKey)
 	k.key = key
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor, prefix, scopes, audience, minted_by_family, kind, digest, status, minted_by_token)
-			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $1, $3, $4, $5, $6, $7, $8, 'active', '') RETURNING id::text`,
-			caller, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), tok.family, b.Kind, hex.EncodeToString(digest)).Scan(&k.id)
+			SELECT gen_random_uuid(), 1, now(), now(), $1, $1, $2, $1, $3, $4, $5, t.family::text, $7, $8, 'active', $6::text FROM identity.token t WHERE t.id = $6::text::uuid RETURNING id::text`,
+			caller, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), tokenID, b.Kind, hex.EncodeToString(digest)).Scan(&k.id)
 	})
-	return k, ref, err
+	return k, err
 }
 
 // Reuse of a used refresh token by an authenticated confidential client (the one party that has a grace; owner decision 2): refused inside

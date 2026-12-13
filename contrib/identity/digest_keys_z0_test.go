@@ -20,7 +20,7 @@ func TestAMintedKeyIsStoredAsItsDigest(t *testing.T) {
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	c, out, h := r.do(t, "POST", "/auth/keys", acc, mintBodyOf("agent"))
+	c, out, h := r.do(t, "POST", "/api_keys", acc, mintBodyOf("agent"))
 	if c != 201 {
 		t.Fatalf("mint: %d %v", c, out)
 	}

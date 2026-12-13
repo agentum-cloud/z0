@@ -171,8 +171,8 @@ func (m *Module) checkMeta(doc map[string]any, cimd bool) (rm regMeta, _ *metaEr
 	if rm.name == "" {
 		rm.name = "(no name)"
 	}
-	// scopes: what the application declares, minus the scope that makes keys; none asked is every one
-	allowed := slices.DeleteFunc(slices.Clone(m.declaredScopes()), func(s string) bool { return s == keysScope })
+	// scopes: what the application declares; none asked is every one
+	allowed := slices.Clone(m.declaredScopes())
 	rm.scopes = allowed
 	if sv, ok := doc["scope"]; ok {
 		s, isStr := sv.(string)

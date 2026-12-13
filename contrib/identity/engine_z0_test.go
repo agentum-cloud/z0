@@ -111,7 +111,7 @@ func keyBody(kind string, scopes ...string) string {
 	if len(scopes) == 0 {
 		scopes = []string{"notes:read", "notes:list"}
 	}
-	return `{"name":"k","kind":"` + kind + `","scopes":["` + strings.Join(scopes, `","`) + `"],"audience":["` + resource + `"]}`
+	return `{"name":"k","kind":"` + kind + `","scopes":"` + strings.Join(scopes, " ") + `","audience":"` + resource + `"}`
 }
 
 // The mint asks the rows: a key is made when they say yes, with the declared kind in its column; the dry run leaves no key, no stored
@@ -124,7 +124,7 @@ func TestEngineJudgesTheMint(t *testing.T) {
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	post := func(token, body string) (int, map[string]any) {
-		c, out, _ := r.do(t, "POST", "/auth/keys", token, body, "Idempotency-Key", "same-for-both")
+		c, out, _ := r.do(t, "POST", "/api_keys", token, body, "Idempotency-Key", "same-for-both")
 		return c, out
 	}
 	var ids []string
@@ -265,7 +265,7 @@ func TestEngineTheMinterChangesBetweenTheDryRunAndTheWrite(t *testing.T) {
 		_, tk := r.user(t, "u"+string(rune('a'+i))+"@example.com")
 		f := func() { _, _ = r.pool.Exec(context.Background(), kill) }
 		k.onJudge.Store(&f)
-		c, out, _ := r.do(t, "POST", "/auth/keys", s(tk, "access_token"), keyBody("agent"))
+		c, out, _ := r.do(t, "POST", "/api_keys", s(tk, "access_token"), keyBody("agent"))
 		if c != 401 && c != 403 {
 			t.Errorf("%s: %d %v", kill, c, out)
 		}
@@ -302,7 +302,7 @@ func TestEngineForgedClaimsAndConcurrentMints(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			codes[i], _, _ = r.do(t, "POST", "/auth/keys", acc, keyBody("agent"))
+			codes[i], _, _ = r.do(t, "POST", "/api_keys", acc, keyBody("agent"))
 		}()
 	}
 	wg.Wait()
@@ -318,7 +318,7 @@ func TestWithNoPolicyTheKeysAndTheUsersAreClosed(t *testing.T) {
 	r := newAppRig(t, nil, nil, noRules)
 	ann, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	c, out, _ := r.do(t, "POST", "/auth/keys", acc, keyBody("agent", "notes:read", "identity:keys"))
+	c, out, _ := r.do(t, "POST", "/api_keys", acc, keyBody("agent", "notes:read", "identity:keys"))
 	if c != 403 || out["code"] != "forbidden" {
 		t.Errorf("mint with no policy: %d %v", c, out)
 	}

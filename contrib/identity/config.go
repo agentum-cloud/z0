@@ -102,7 +102,7 @@ type options struct {
 	clients                []ClientSpec // WithClients
 }
 
-// WithScopes lists the scopes the module may carry, beyond identity:keys, which it always has. An app passes z0.Scopes(schemas): the one
+// WithScopes lists the scopes the module may carry. An app passes z0.Scopes(schemas): the one
 // list of the names z0 derives, one for each operation (notes:read, notes:list, notes:create...). A login gets all of them, a key any
 // subset of its minter's. The scopes of a token become Principal.Scopes as they are, and a token the module issues to a client or as a
 // key is always checked: it passes an operation only when it holds that operation's own name, so a name outside the list grants nothing.
@@ -132,16 +132,13 @@ func WithRefreshTTL(idle, absolute time.Duration) Option {
 // retry inside it is invalid_grant too, so a client refreshes one at a time and logs in again when it lost one.
 func WithReuseGrace(d time.Duration) Option { return func(o *options) { o.grace = d } }
 
-// WithMaxKeyTTL is the default of the setting identity.api_key.max_ttl (90 days, 0 to 3650 days): the longest life of a key. A POST /keys
-// without expires_at gets it, one that asks for later is a 400. 0 is no cap: a key without expires_at never expires. A key that is
+// WithMaxKeyTTL is the default of the setting identity.api_key.max_ttl (90 days, 0 to 3650 days): the longest life of a key. A POST /api_keys
+// without expires_at gets it, one that asks for later is a 422. 0 is no cap: a key without expires_at never expires. A key that is
 // already stored keeps the end it has, or none.
 func WithMaxKeyTTL(d time.Duration) Option { return func(o *options) { o.maxKey = d } }
 
 // maxGrace is the longest reuse grace, of the option and of the setting: inside it a replay of a stolen refresh token goes unnoticed.
 const maxGrace = time.Minute
-
-// keysScope is the scope that POST {Prefix}/keys needs; every login has it.
-const keysScope = "identity:keys"
 
 func newOptions(opts []Option) (options, error) {
 	o := options{access: time.Hour, idle: 30 * 24 * time.Hour, absolute: 90 * 24 * time.Hour, grace: 10 * time.Second, maxKey: 90 * 24 * time.Hour, jwksAge: 10 * time.Minute, retiredWindow: 24 * time.Hour}
@@ -159,8 +156,8 @@ func newOptions(opts []Option) (options, error) {
 	if o.grace > maxGrace {
 		return o, errors.New("identity: the reuse grace is at most 60 seconds")
 	}
-	seen := map[string]bool{keysScope: true}
-	scopes := []string{keysScope}
+	seen := map[string]bool{}
+	var scopes []string
 	for _, s := range o.scopes {
 		if !validScope(s) {
 			return o, fmt.Errorf("identity: %q is not a scope (printable ASCII without a space, a quote or a backslash)", s)

@@ -214,7 +214,7 @@ func (m *Module) requestClient(w http.ResponseWriter, r *http.Request, q url.Val
 }
 
 // grantable is what the client may carry out of what it asked: the scopes it asked for that it is allowed (all it is allowed when it asked
-// for none), and never the scope that makes keys.
+// for none).
 func (m *Module) grantable(c client, asked []string) []string {
 	if len(asked) == 0 {
 		return m.keptScopes(c, c.scopes)
@@ -222,12 +222,12 @@ func (m *Module) grantable(c client, asked []string) []string {
 	return slices.Compact(slices.Sorted(slices.Values(m.keptScopes(c, asked))))
 }
 
-// keptScopes is what of scopes a grant or a token of the client may carry: the ones the client is allowed and the application declares, never
-// the scope that makes keys. The one rule of every place that narrows scopes: the request, the consent, the code, the redemption and the refresh.
+// keptScopes is what of scopes a grant or a token of the client may carry: the ones the client is allowed and the application declares. The one
+// rule of every place that narrows scopes: the request, the consent, the code, the redemption and the refresh.
 func (m *Module) keptScopes(c client, scopes []string) []string {
 	declared := m.declaredScopes()
 	return slices.DeleteFunc(slices.Clone(scopes), func(s string) bool {
-		return s == keysScope || !slices.Contains(c.scopes, s) || !slices.Contains(declared, s)
+		return !slices.Contains(c.scopes, s) || !slices.Contains(declared, s)
 	})
 }
 

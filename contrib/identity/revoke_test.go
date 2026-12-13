@@ -439,9 +439,9 @@ func TestAKeyIsNotRevokedByAClient_Spec_RFC7009_2_1(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = pool.QueryRow(ctx, `SELECT id::text FROM identity.token WHERE digest = $1`, digestOf(lp.access)).Scan(&tokenID)
-	k, ref, err := m.mintKey(ctx, tokenID, uid, mintBody{Name: "k", Scopes: []string{"notes:read"}, Audience: m.audiences()[:1], Kind: "service"})
-	if err != nil || ref != nil {
-		t.Fatalf("the key: %v %v", err, ref)
+	k, err := m.mintKey(ctx, tokenID, uid, mintBody{Name: "k", Scopes: []string{"notes:read"}, Audience: m.audiences()[:1], Kind: "service"})
+	if err != nil {
+		t.Fatalf("the key: %v", err)
 	}
 	if w := revokeAt(m, url.Values{"token": {k.key}, "client_id": {a.id}}); w.Code != 400 || !strings.Contains(w.Body.String(), "unauthorized_client") || countWhere(t, pool, "api_keys", "id = $1 AND deleted_at IS NULL", k.id) != 1 {
 		t.Fatalf("a client asks for a key: %d %s", w.Code, w.Body)

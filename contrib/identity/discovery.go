@@ -59,9 +59,9 @@ func (m *Module) provider() bool { return m.cfg.Issuer != "" }
 
 // metadata is the RFC 8414 document, made for each request. It says only what a client can use now: the endpoints of the authorization
 // code grant (at the root of the host), the response, grant and PKCE methods, the client authentication methods, the keys and the scopes an
-// application declared; the registration endpoint only while dynamic registration is on, and the support of client metadata documents only
+// application declared (and the OIDC ones); the registration endpoint only while dynamic registration is on, and the support of client metadata documents only
 // while those are on (both settings change at run time); introspection, for confidential clients only. It is also the OpenID Connect Discovery document (the same members, served at both
-// well-known names). The scope identity:keys, which mints API keys, is not advertised to OAuth clients.
+// well-known names).
 func (m *Module) metadata(ctx context.Context) []byte {
 	origin, _ := m.origin()
 	methods := []string{"none", "client_secret_basic", "client_secret_post"}
@@ -88,7 +88,7 @@ func (m *Module) metadata(ctx context.Context) []byte {
 	if m.reg.cimd.Get(ctx) {
 		doc["client_id_metadata_document_supported"] = true
 	}
-	if scopes := slices.Sorted(slices.Values(slices.DeleteFunc(slices.Clone(m.declaredScopes()), func(s string) bool { return s == keysScope }))); len(scopes) > 0 {
+	if scopes := slices.Sorted(slices.Values(m.declaredScopes())); len(scopes) > 0 {
 		doc["scopes_supported"] = scopes
 	}
 	b, _ := json.Marshal(doc)

@@ -215,13 +215,37 @@ func (r *tokRig) count(t *testing.T, q string) (n int) {
 
 func s(m map[string]any, k string) string { v, _ := m[k].(string); return v }
 
+// mint creates a key through core's POST /api_keys. A body with scopes or audience as arrays (the old shape of the mint) is turned to the strings the
+// resource has, and the key core shows once (the member digest) is copied to "key", where the tests read it.
 func (r *tokRig) mint(t *testing.T, token, body string, want int) map[string]any {
 	t.Helper()
-	c, out, _ := r.do(t, "POST", "/auth/keys", token, body)
+	c, out, _ := r.do(t, "POST", "/api_keys", token, oldKeyBody(body))
 	if c != want {
 		t.Fatalf("mint %s: %d %v, want %d", body, c, out, want)
 	}
+	if d, ok := out["digest"].(string); ok {
+		out["key"] = d
+	}
 	return out
+}
+
+// oldKeyBody turns the arrays scopes and audience of a mint's body to the strings of the resource, separated by spaces; any other body is as it is.
+func oldKeyBody(body string) string {
+	var m map[string]any
+	if json.Unmarshal([]byte(body), &m) != nil {
+		return body
+	}
+	for _, k := range []string{"scopes", "audience"} {
+		if l, ok := m[k].([]any); ok {
+			parts := make([]string, len(l))
+			for i, v := range l {
+				parts[i], _ = v.(string)
+			}
+			m[k] = strings.Join(parts, " ")
+		}
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
 }
 
 // A key as the Bearer token of a real app, end to end: the scopes of the key are the scopes a Rule reads, the audience decides /mcp,
@@ -421,7 +445,7 @@ func TestMintEscalation(t *testing.T) {
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:write"],"audience":["`+resource+`"]}`, 403)
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/mcp"]}`, 403)
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read","notes:write"],"audience":["`+resource+`"]}`, 403)
-	c, out, hdr := r.do(t, "POST", "/auth/keys", acc, `{"name":"k","kind":"agent","scopes":["notes:write"],"audience":["`+resource+`"]}`)
+	c, out, hdr := r.do(t, "POST", "/api_keys", acc, `{"name":"k","kind":"agent","scopes":["notes:write"],"audience":["`+resource+`"]}`)
 	if c != 403 || !strings.Contains(hdr.Get("WWW-Authenticate"), "insufficient_scope") || out["code"] != "insufficient_scope" {
 		t.Errorf("%d %v %v", c, out, hdr)
 	}
@@ -438,7 +462,7 @@ func TestMintEscalation(t *testing.T) {
 	// no token, a refresh token, a method
 	r.mint(t, "", `{`+ok+`}`, 401)
 	r.mint(t, s(tk, "refresh_token"), `{`+ok+`}`, 401)
-	if c, _, _ := r.do(t, "GET", "/auth/keys", acc, ""); c != 405 {
+	if c, _, _ := r.do(t, "GET", "/api_keys", acc, ""); c != 405 {
 		t.Errorf("GET /auth/keys: %d", c)
 	}
 }
@@ -457,7 +481,7 @@ func TestMintReadsTheMinterInItsTransaction(t *testing.T) {
 		"scope":    `UPDATE identity.token SET scopes = '{notes:read}'`,
 	} {
 		r.hook.Store(func() { _, _ = r.pool.Exec(context.Background(), kill) })
-		c, out, _ := r.do(t, "POST", "/auth/keys", acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
+		c, out, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
 		r.hook.Store(func() {})
 		if c != 401 && c != 403 {
 			t.Errorf("%s: %d %v", name, c, out)
@@ -727,7 +751,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 	srv := httptest.NewServer(app)
 	t.Cleanup(srv.Close)
 	r.srv = srv
-	c, out, _ := r.do(t, "POST", "/auth/keys", "idp-jwt", `{"name":"pwn","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
+	c, out, _ := r.do(t, "POST", "/api_keys", "idp-jwt", `{"name":"pwn","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
 	if c != 401 || out["code"] != "invalid_token" {
 		t.Errorf("a foreign principal with the claims of ann's token: %d %v", c, out)
 	}
@@ -786,7 +810,7 @@ func TestMintBodyCap(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
-	c, out, _ := r.do(t, "POST", "/auth/keys", s(tk, "access_token"), `{"name":"`+strings.Repeat("a", 1<<20)+`","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
+	c, out, _ := r.do(t, "POST", "/api_keys", s(tk, "access_token"), `{"name":"`+strings.Repeat("a", 1<<20)+`","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
 	if c != 413 || out["code"] != "body_too_large" {
 		t.Errorf("a 1 MiB body: %d %v", c, out)
 	}

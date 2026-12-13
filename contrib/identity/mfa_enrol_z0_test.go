@@ -97,7 +97,7 @@ func TestEnrolChallengeOpensOnlyEnrol(t *testing.T) {
 	r.setSession(t, needsMFARow, issueRow)
 	ch := r.forced(t, enrolPW)
 
-	for _, path := range []string{"/auth/mfa/totp", "/auth/mfa/totp/confirm", "/auth/mfa", "/auth/sessions", "/sessions", "/auth/keys"} {
+	for _, path := range []string{"/auth/mfa/totp", "/auth/mfa/totp/confirm", "/auth/mfa", "/auth/sessions", "/sessions", "/api_keys"} {
 		if c, out, _ := r.do(t, "POST", path, ch, `{}`); c != 401 && c != 404 && c != 405 {
 			t.Errorf("the challenge as a Bearer at %s: %d %v", path, c, out)
 		}

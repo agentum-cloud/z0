@@ -641,7 +641,7 @@ func TestWhatTheMarkCutPresentsIssuesNothing(t *testing.T) {
 	if c, out := o.r.refresh(t, h.refresh); c == 200 || out["access_token"] != nil {
 		t.Errorf("a refresh token of before the mark refreshes: %d %v", c, out)
 	}
-	if c, out, _ := o.r.do(t, "POST", "/auth/keys", h.bearers["login"], `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`); c == 201 || c == 200 {
+	if c, out, _ := o.r.do(t, "POST", "/api_keys", h.bearers["login"], `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`); c == 201 || c == 200 {
 		t.Errorf("an access token of before the mark mints a key: %d %v", c, out)
 	}
 	if n := o.r.count(t, `SELECT count(*) FROM api_keys WHERE actor = '`+o.ann+`'`); n != keys {

@@ -223,7 +223,7 @@ func TestAKeyMintedWhileTheResetStartsStopsAtTheReset(t *testing.T) {
 	ch, code := c.r.ask(t, c.mails, credEmail, "reset")
 	minted := make(chan string, 1)
 	tr.fn.Store(func() {
-		_, out, _ := c.r.do(t, "POST", "/auth/keys", s(c.tk, "access_token"), `{"name":"racing","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`)
+		_, out, _ := c.r.do(t, "POST", "/api_keys", s(c.tk, "access_token"), `{"name":"racing","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`)
 		minted <- s(out, "key")
 	})
 	if status, body := c.r.prove(t, ch, credEmail, "reset", code, "a brand new password"); status != 200 {

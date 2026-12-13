@@ -83,7 +83,7 @@ const touchKey = `UPDATE api_keys SET last_used_at = now() WHERE id = (SELECT id
 // Verify is a z0.Verifier for the tokens of the module: an access token or a key. A refresh token, a token of another prefix, one
 // that is not shaped as the module makes them, and a token with no live row are refused (an error that wraps z0.ErrInvalidToken)
 // before or by ONE indexed SELECT; there is no cache, so a revoked token stops at once. A pool or context error is returned as it is
-// (z0 answers 503): never anonymous. A token issued to an OAuth client and a key have CheckScopes set: z0 holds them to the scopes the user consented to or the minter chose. A person's own login carries no scope names (the row keeps the list for the mint) and is not checked: the table alone judges it. The Principal of a client's token has the scopes and audiences of the row as they are, and Claims "token_kind"
+// (z0 answers 503): never anonymous. A token issued to an OAuth client and a key have CheckScopes set: z0 holds them to the scopes the user consented to or the minter chose. A person's own login carries no scope names (the row keeps the list for the trigger that bounds a key) and is not checked: the table alone judges it. The Principal of a client's token has the scopes and audiences of the row as they are, and Claims "token_kind"
 // ("access" or "key"), "token_id", "exp" (Unix seconds; absent for a key that does not expire) and, for an access token, "auth_time" (Unix seconds) and "amr". Its Kind: an access token has the kind
 // and the Via its row stores (a login's is a person's, with no Via; a row that stores any other word is refused and logged); a key has the kind its minter gave it, agent or service (an agent key has Via, its id); a key minted before the kind existed is
 // [z0.KindUnknown] until it is minted again.
@@ -106,7 +106,7 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 			return z0.Principal{}, invalidToken()
 		}
 		// A person's own login carries no scope names and is not checked (Calvin, 2026-12-10; ScopeCheck.lean): the table alone judges it. The row
-		// keeps the list, which the mint reads as the ceiling of a key. Only a login that holds the module's whole list is such: one whose stored
+		// keeps the list, which the trigger api_keys_minter_check reads as the ceiling of a key. Only a login that holds the module's whole list is such: one whose stored
 		// list was narrowed (no path does that today) keeps its scopes and is checked, so the rule does not rest on that staying true.
 		unchecked := clientID == "" && sameScopes(scopes, m.opt.scopes)
 		if unchecked {

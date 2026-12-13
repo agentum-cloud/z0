@@ -36,7 +36,7 @@ func TestKeyLimitRow(t *testing.T) {
 	for i := range codes {
 		wg.Go(func() {
 			var out map[string]any
-			codes[i], out, _ = r.do(t, "POST", "/auth/keys", acc, keyBody("agent"))
+			codes[i], out, _ = r.do(t, "POST", "/api_keys", acc, keyBody("agent"))
 			rows[i] = out["row"]
 		})
 	}
@@ -44,7 +44,7 @@ func TestKeyLimitRow(t *testing.T) {
 	if codes[0]+codes[1] != 201+403 || rows[0] != "key-limit" && rows[1] != "key-limit" || r.count(t, `SELECT count(*) FROM api_keys`) != 100 {
 		t.Errorf("two mints at 99 keys: %v %v", codes, rows)
 	}
-	if c, out, _ := r.do(t, "POST", "/auth/keys", acc, keyBody("agent")); c != 403 || out["row"] != "key-limit" {
+	if c, out, _ := r.do(t, "POST", "/api_keys", acc, keyBody("agent")); c != 403 || out["row"] != "key-limit" {
 		t.Errorf("the 101st key: %d %v", c, out)
 	}
 }
@@ -64,14 +64,14 @@ func TestKeyLoginRow(t *testing.T) {
 		delete(q.Claims, "auth_time")
 		return q
 	})
-	if code, out, _ := r.do(t, "POST", "/auth/keys", acc, keyBody("agent")); code != 403 || out["row"] != "login-required" {
+	if code, out, _ := r.do(t, "POST", "/api_keys", acc, keyBody("agent")); code != 403 || out["row"] != "login-required" {
 		t.Errorf("no auth_time: %d %v", code, out)
 	}
 	r.edit.Store(func(q z0.Principal) z0.Principal { return q })
 	if _, err := r.pool.Exec(t.Context(), `UPDATE identity.token SET auth_time = now() - interval '7 minutes' WHERE kind = 'access'`); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, _ := r.do(t, "POST", "/auth/keys", acc, keyBody("agent")); code != 401 || out["row"] != "login-required" {
+	if code, out, _ := r.do(t, "POST", "/api_keys", acc, keyBody("agent")); code != 401 || out["row"] != "login-required" {
 		t.Errorf("a 7-minute-old login: %d %v", code, out)
 	}
 	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 1 {
@@ -92,7 +92,7 @@ func TestMintStaleLoginRefusedWithNoRow(t *testing.T) {
 	if _, err := r.pool.Exec(t.Context(), `UPDATE identity.token SET auth_time = now() - interval '11 minutes'`); err != nil {
 		t.Fatal(err)
 	}
-	c, out, h := r.do(t, "POST", "/auth/keys", acc, keyBody("agent"))
+	c, out, h := r.do(t, "POST", "/api_keys", acc, keyBody("agent"))
 	if c != 401 || s(out, "code") != "insufficient_user_authentication" || !strings.Contains(h.Get("WWW-Authenticate"), `max_age="600"`) {
 		t.Errorf("an 11-minute-old login, no row: %d %v %v", c, out, h)
 	}

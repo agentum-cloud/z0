@@ -188,7 +188,7 @@ func TestNoCORSOnRegistrationThePagesAndTheLoginRoutes_Spec_RFC9700_2_6(t *testi
 	m, pool, _ := pm(t)
 	m.reg.dcr.Default = true
 	h := userinfoApp(t, m, pool)
-	for _, p := range []string{"/register", "/authorize", "/login", "/consent", "/logout", "/end_session", "/account", "/account/revoke", "/account/end", "/auth/token", "/auth/revoke", "/auth/signup", "/auth/login", "/auth/otp", "/auth/keys", "/sessions"} {
+	for _, p := range []string{"/register", "/authorize", "/login", "/consent", "/logout", "/end_session", "/account", "/account/revoke", "/account/end", "/auth/token", "/auth/revoke", "/auth/signup", "/auth/login", "/auth/otp", "/api_keys", "/sessions"} {
 		for what, w := range map[string]*httptest.ResponseRecorder{"preflight": preflightFor(h, p, spa, "POST", "content-type"), "GET": browser(h, "GET", p, spa, nil)} {
 			if n := corsHeaders(w); len(n) != 0 {
 				t.Errorf("%s %s: %v", what, p, n)

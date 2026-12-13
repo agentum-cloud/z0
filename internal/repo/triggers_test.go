@@ -29,12 +29,13 @@ var fencedTriggers = map[string]struct{ Phase, Why string }{
 	"oauth_clients_deleted":    {"stays", "a soft delete of a client revokes its tokens in SQL (migration 20261221000000: the grants end in the OAuthClient delete Hook, one engine delete each); a token is a private table of identity, not a resource"},
 	"oauth_clients_removed":    {"stays", "the hard delete of a client revokes its tokens the same way; the grants it leaves are no live consent of a client that is gone (the consent page and the token endpoint read the client)"},
 	"users_marks":              {"stays", "the floor of a revocation mark (the later of its old value, the instant written and the last row issued for the user + 1 microsecond) and the clear of mfa_confirmed_at at a factor reset, in the transaction that writes the mark: the cut must be above every row a lagging replica made, and no reader may see a factor a reset ended (docs/identity.md, The four actions on a user)"},
+	"users_cut_tokens":         {"stays", "a mark that cuts the logins of a user (sessions_valid_after or factors_reset_at rising) revokes the tokens it cuts in the transaction of the mark, so the mirror of the session record ends it there too: the tokens are a private table of identity, not a resource (migration 20261231000002)"},
 	"oauth_grants_revoked":     {"stays", "revokes the tokens of a grant in the engine's transaction: they are a private table of identity, not a resource"},
 	"oauth_grants_deleted":     {"stays", "the same on a soft delete (the engine's delete of a grant)"},
 	"signing_key_life":         {"stays", "the guard of the life of a key (never back, never a new retire_at): the JWKS timing needs the database to hold it"},
 	"signing_key_kept":         {"stays", "a key is never deleted; the same guard"},
-	"api_keys_minter_check":    {"key mint", "locks the minting token in the transaction of the insert and refuses a token that is gone; the mint through the engine re-reads the token in its own transaction and leaves nothing for it to do"},
-	"api_keys_activator_check": {"key mint", "the same check on the move of a key from pending to active; the activate through the engine re-reads the token in its own transaction and leaves nothing for it to do"},
+	"api_keys_minter_check":    {"stays", "locks the minting token in the transaction of the insert, refuses a token that is gone and holds the key's scopes and audience within the token's: core's create makes the key and the Hook only names the token, so the database is the one place of the bound (migration 20261231000003)"},
+	"api_keys_activator_check": {"stays", "the same check on the move of a key from pending to active, in the transaction of core's activate"},
 }
 
 var fencePhases = []string{"key mint", "grants", "clients", "keys", "signing keys", "users", "CLI", "stays"}

@@ -34,7 +34,7 @@ func TestBearerRoutesMux(t *testing.T) {
 		{"the sessions path is no route here: the end of the others is core's override", "GET", "/auth/sessions", 299, [2]string{}},
 		{"the mfa path, other method", "PUT", "/auth/mfa", 405, [2]string{"Allow", "GET, DELETE"}},
 		{"an mfa step, other method", "GET", "/auth/mfa/totp/confirm", 405, [2]string{"Allow", "POST"}},
-		{"keys, other method", "GET", "/auth/keys", 405, [2]string{"Allow", "POST"}},
+		{"keys, other method", "GET", "/api_keys", 405, [2]string{"Allow", "POST"}},
 		{"an unknown path under a route's prefix is next's", "GET", "/auth/mfa/other", 299, [2]string{}},
 	} {
 		w := httptest.NewRecorder()
