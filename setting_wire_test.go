@@ -65,8 +65,8 @@ func TestWithoutSettingsAnAppAnswersTheDefaults(t *testing.T) {
 	var doc struct {
 		S map[string]any `json:"x-z0-settings"`
 	}
-	if _, b := send(t, "GET", ts.URL+"/openapi.json", "", ""); json.Unmarshal([]byte(b), &doc) != nil || len(doc.S) != 5 || doc.S["z0.policy.path_depth"] == nil || doc.S["z0.store.list_timeout"] == nil || doc.S["z0.flow.wait_timeout"] == nil || doc.S["z0.flow.wait_poll"] == nil || doc.S["z0.flow.each_max"] == nil {
-		t.Fatalf("an app with no setting of its own lists %v, want the five of core", doc.S)
+	if _, b := send(t, "GET", ts.URL+"/openapi.json", "", ""); json.Unmarshal([]byte(b), &doc) != nil || len(doc.S) != 7 || doc.S["z0.policy.path_depth"] == nil || doc.S["z0.store.list_timeout"] == nil || doc.S["z0.flow.wait_timeout"] == nil || doc.S["z0.flow.wait_poll"] == nil || doc.S["z0.flow.each_max"] == nil {
+		t.Fatalf("an app with no setting of its own lists %v, want the seven of core", doc.S)
 	}
 	if !strings.Contains(b.String(), "not registered") { // core's are, so the app has a snapshot, which names a setting read but never registered
 		t.Fatalf("a setting read and not registered is not logged: %s", b)
@@ -80,7 +80,7 @@ func TestOpenAPIListsTheSettings(t *testing.T) {
 	var doc struct {
 		S map[string]map[string]any `json:"x-z0-settings"`
 	}
-	if err := json.Unmarshal([]byte(b), &doc); err != nil || len(doc.S) != 9 { // the four and the five of core
+	if err := json.Unmarshal([]byte(b), &doc); err != nil || len(doc.S) != 11 { // the four and the seven of core
 		t.Fatalf("%v %v", err, doc.S)
 	}
 	d := fmt.Sprint(doc.S["t.api.wait"])

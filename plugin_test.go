@@ -28,7 +28,7 @@ func TestAPluginIsOneHandler(t *testing.T) {
 	if h.Name != "mod" || h.mark == nil || h.mark.Name != "mod" {
 		t.Errorf("the handle of the plugin mod: name %q, mark %v, want mod", h.Name, h.mark)
 	}
-	if c := newConfig([]Option{o}); len(c.marks) != 2 || c.marks[0].Name != "mod" { // the plugin's, then core's z0_flow
+	if c := newConfig([]Option{o}); len(c.marks) != 3 || c.marks[0].Name != "mod" { // the plugin's, then core's z0_flow and z0_retention
 		t.Errorf("the marks of an app with the plugin mod: %d", len(c.marks))
 	}
 	plug := func(name string) Option { _, o := WithPlugin(Plugin{Name: name}); return o }

@@ -244,14 +244,14 @@ func TestThePassIsJudgedByRows(t *testing.T) {
 // separate deletes would fail on the first foreign key).
 func TestACycleAcrossTwoResourcesIsErasedAsOneSet(t *testing.T) {
 	t.Parallel()
-	a, ts, pool := retWorld(t, []Interface{TwinA{}, TwinB{}}, map[string]string{"z0.data.erase_after@twin_a": day1, "z0.data.erase_after@twin_b": day1})
-	_, _, b := hdo(t, "POST", ts.URL+"/twin_as", `{}`)
+	a, ts, pool := retWorld(t, []Interface{TwinA{}, TwinB{}}, map[string]string{"z0.data.erase_after@twina": day1, "z0.data.erase_after@twinb": day1})
+	_, _, b := hdo(t, "POST", ts.URL+"/twinas", `{}`)
 	x := idOf(t, b)
-	_, _, b = hdo(t, "POST", ts.URL+"/twin_bs", `{"twin_id":"`+x+`"}`)
+	_, _, b = hdo(t, "POST", ts.URL+"/twinbs", `{"twin_id":"`+x+`"}`)
 	y := idOf(t, b)
 	for _, s := range []string{
-		`UPDATE twin_as SET twin_id = '` + y + `', deleted_at = now() - interval '9 days' WHERE id = '` + x + `'`,
-		`UPDATE twin_bs SET deleted_at = now() - interval '9 days' WHERE id = '` + y + `'`,
+		`UPDATE twinas SET twin_id = '` + y + `', deleted_at = now() - interval '9 days' WHERE id = '` + x + `'`,
+		`UPDATE twinbs SET deleted_at = now() - interval '9 days' WHERE id = '` + y + `'`,
 	} {
 		if _, err := pool.Exec(t.Context(), s); err != nil {
 			t.Fatal(err)
@@ -259,7 +259,7 @@ func TestACycleAcrossTwoResourcesIsErasedAsOneSet(t *testing.T) {
 	}
 	var log bytes.Buffer
 	a.retain(t.Context(), &log)
-	if rowCount(t, pool, "twin_as", x)+rowCount(t, pool, "twin_bs", y) != 0 {
+	if rowCount(t, pool, "twinas", x)+rowCount(t, pool, "twinbs", y) != 0 {
 		t.Errorf("the cycle was not erased: %s", log.String())
 	}
 }

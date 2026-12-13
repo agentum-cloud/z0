@@ -652,7 +652,7 @@ func (r Resource) fieldType(name string) (t Type, enum, ok bool) {
 	switch name {
 	case "id":
 		return Ref, false, true
-	case "created_at", "updated_at":
+	case "created_at", "updated_at", "deleted_at": // deleted_at: the retention pass reads the records deleted before an instant
 		return Time, false, true
 	case "version": // an approval is bound to the content its approver saw: a count asks the version of the record approved
 		return Int, false, true

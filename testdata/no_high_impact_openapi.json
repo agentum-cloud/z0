@@ -20666,6 +20666,30 @@
     }
   ],
   "x-z0-settings": {
+    "z0.data.erase_after": {
+      "default": 0,
+      "description": "How long a deleted record is kept before it is erased for good; read as z0.data.erase_after@\u003cresource\u003e. 0 keeps it for ever. A record that names another has a window no longer than the one it names.",
+      "live": true,
+      "redacted": false,
+      "schema": {
+        "maximum": 3153600000000,
+        "minimum": 0,
+        "type": "integer",
+        "x-z0-unit": "ms"
+      }
+    },
+    "z0.data.keep_for": {
+      "default": 0,
+      "description": "How long a record is kept before it is deleted; read as z0.data.keep_for@\u003cresource\u003e, a resource no other resource names. 0 keeps it for ever.",
+      "live": true,
+      "redacted": false,
+      "schema": {
+        "maximum": 3153600000000,
+        "minimum": 0,
+        "type": "integer",
+        "x-z0-unit": "ms"
+      }
+    },
     "z0.flow.each_max": {
       "default": 1000,
       "description": "The most records an each step of a flow runs over. A list with more records makes the run an incident (each_too_many) and no item runs; the ceiling of the setting is 10000.",
