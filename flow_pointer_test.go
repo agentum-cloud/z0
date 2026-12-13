@@ -159,9 +159,14 @@ func TestAScheduledFlowRunsTheVersionInForce(t *testing.T) {
 		act1 := w.stampOf(fid)
 		w.quiet()
 
-		w.setNow(time.Now().Add(3*time.Hour + time.Minute)) // three due instants are past: the row of the new version makes the run of the last
+		// The pointer moves BEFORE the clock: the row v1 left waits for its next due instant on the real clock, so an hour boundary may fall due
+		// between the two steps, and a v1 row delivered under the advanced clock while v1 is in force makes a (correct) run of v1. Moved first, v2
+		// is in force whenever that row is delivered and it ends. The row of v2 is then delivered by hand under the new clock (the outbox may have
+		// made the run first: the run is the same, one key).
 		w.point(fid, v2)
 		act2 := w.stampOf(fid)
+		w.setNow(time.Now().Add(3*time.Hour + time.Minute)) // three due instants are past: the row of the new version makes the run of the last
+		w.fired(v2)
 		if runs := w.waitRuns(fid, 1); runs[0]["flow_version_id"] != v2 {
 			t.Fatalf("the run of the new version: %v", runs)
 		}
@@ -184,8 +189,9 @@ func TestAScheduledFlowRunsTheVersionInForce(t *testing.T) {
 			t.Fatalf("runs %v after the late row and the refused creates, want the one of v2", got)
 		}
 
+		w.point(fid, v1) // v1 over v2: the rollback, before the clock for the reason above (v2's row may fall due on the real clock in between)
 		w.setNow(time.Now().Add(5*time.Hour + time.Minute))
-		w.point(fid, v1) // v1 over v2: the rollback
+		w.fired(v1)
 		runs := w.waitRuns(fid, 2)
 		w.quiet()
 		if got := versionsOf(runs); len(runs) != 2 || flowStr(runs[0], "flow_version_id") == flowStr(runs[1], "flow_version_id") {
