@@ -70,7 +70,7 @@ func TestAKeyMintedBeforeTheDigestColumnStillVerifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(t, pool, string(sessions))
-	minter, err := migrations.ReadFile("migrations/20261231000003_identity_key_minter_check.sql") // New checks it too (the key's minter is a stored check)
+	minter, err := migrations.ReadFile("migrations/" + keyMinterMigration) // New checks it too (the key's minter is a stored check)
 	if err != nil {
 		t.Fatal(err)
 	}

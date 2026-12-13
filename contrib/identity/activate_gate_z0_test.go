@@ -16,17 +16,15 @@ import (
 )
 
 // The activate of a pending key has the gate of the mint in code, whatever the rows of the table say (here: a table that lets anyone
-// activate anything). A client's token, a delegated or an agent's token, a narrowed login without api_keys:activate, a stale login, and another person's
-// token each fail, the key stays pending and no value is shown; the same person with a fresh login activates it, and the value is shown once.
+// activate anything). A client's token, a delegated or an agent's token, a narrowed login without api_keys:activate and a stale login
+// each fail, the key stays pending and no value is shown; the same person with a fresh login activates it, and the value is shown once.
 func TestTheActivateOfAKeyHasTheGateOfTheMint(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable)) // the person's create stays pending
 	annID, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	_, tk2 := r.user(t, "bob@example.com")
-	bob := s(tk2, "access_token")
-	var ids [7]string // one pending key for each attempt, so that a case that got through does not hide the next
+	var ids [6]string // one pending key for each attempt, so that a case that got through does not hide the next
 	for i := range ids {
 		out := r.mint(t, acc, keyBody("agent"), 201)
 		if ids[i] = s(out, "id"); out["status"] != "pending" || s(out, "key") != "" {
@@ -74,7 +72,7 @@ func TestTheActivateOfAKeyHasTheGateOfTheMint(t *testing.T) {
 	exec(`UPDATE identity.token SET auth_time = now() - interval '11 minutes' WHERE actor = $1`, annID)
 	refused("a stale login", acc, 401)
 	exec(`UPDATE identity.token SET auth_time = now() WHERE actor = $1`, annID)
-	refused("another person's token", bob, 403, 404)
+	// another person's token is not refused by the code: which person activates is the rows' (TestAnAgentsKeyStaysPending... runs it);
 	// the same person, a fresh login: active, the value once
 	id := ids[next]
 	c, got := activate(id, acc)
@@ -87,28 +85,6 @@ func TestTheActivateOfAKeyHasTheGateOfTheMint(t *testing.T) {
 	}
 }
 
-// The audience clause of the gate: a pending key for an address the person's token is not for is not activated, whatever the rows say, and
-// it stays pending (the key's audience is widened by SQL, as only the app's own SQL could: the API never changes it).
-func TestTheActivateOfAKeyForAnotherAudienceIsRefused(t *testing.T) {
-	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable))
-	_, tk := r.user(t, "ann@example.com")
-	acc := s(tk, "access_token")
-	id := s(r.mint(t, acc, keyBody("agent"), 201), "id")
-	setTable(t, r.srv.URL, "api_key", rowsTable("", allowAllRow))
-	if _, err := r.pool.Exec(context.Background(), `UPDATE api_keys SET audience = audience || ' https://other.example' WHERE id = $1`, id); err != nil {
-		t.Fatal(err)
-	}
-	_, _, h := r.do(t, "GET", "/api_keys/"+id, acc, "")
-	c, got, _ := r.do(t, "POST", "/api_keys/"+id+"/activate", acc, "{}", "If-Match", h.Get("ETag"))
-	if c != 422 || s(got, "digest") != "" { // the trigger holds the audience within the token's: P0001, 422 database_refused
-		t.Errorf("the activate of a key for an audience the token is not for: %d %v, want 422 and no key", c, got)
-	}
-	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+id+`' AND status = 'pending' AND digest IS NULL`); n != 1 {
-		t.Error("the key is not pending with no digest")
-	}
-}
-
 // The activate re-checks the activator's token in the transaction of the write, as the mint does (the trigger api_keys_minter_check,
 // on the update that makes a pending key active): a token revoked after the module read it and before the write ends gives no key.
 // The revoke is held open in a transaction of the test, so the module's read still finds the token live and the write waits on its row
@@ -117,8 +93,10 @@ func TestAKeyIsNotActivatedByATokenRevokedBeforeTheWriteEnds(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable))
-	annID, tk := r.user(t, "ann@example.com")
+	_, tk := r.user(t, "ann@example.com") // the minter
 	acc := s(tk, "access_token")
+	bobID, tk2 := r.user(t, "bob@example.com") // the person who activates: another person's session, revoked while the write waits
+	bob := s(tk2, "access_token")
 	id := s(r.mint(t, acc, keyBody("agent"), 201), "id")
 	setTable(t, r.srv.URL, "api_key", rowsTable("", allowAllRow))
 	_, _, h := r.do(t, "GET", "/api_keys/"+id, acc, "")
@@ -127,7 +105,7 @@ func TestAKeyIsNotActivatedByATokenRevokedBeforeTheWriteEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = revoke.Rollback(ctx) }()
-	if _, err := revoke.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND kind = 'access'`, annID); err != nil {
+	if _, err := revoke.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND kind = 'access'`, bobID); err != nil {
 		t.Fatal(err)
 	}
 	type answer struct {
@@ -136,7 +114,7 @@ func TestAKeyIsNotActivatedByATokenRevokedBeforeTheWriteEnds(t *testing.T) {
 	}
 	done := make(chan answer, 1)
 	go func() {
-		c, got, _ := r.do(t, "POST", "/api_keys/"+id+"/activate", acc, "{}", "If-Match", h.Get("ETag"))
+		c, got, _ := r.do(t, "POST", "/api_keys/"+id+"/activate", bob, "{}", "If-Match", h.Get("ETag"))
 		done <- answer{c, got}
 	}()
 	waiting := false

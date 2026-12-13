@@ -33,9 +33,10 @@ const moduleName = "identity"
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
 const newestMigration = marksMigration
 
-// keyMinterMigration is the file whose trigger function holds a key's scopes and audience within its minter's token: core makes the key, the
-// Hook no longer checks it. New refuses a database that still has the function of 20261220000000.
-const keyMinterMigration = "20261231000003_identity_key_minter_check.sql"
+// keyMinterMigration is the file whose trigger function holds a key's scopes and audience within its minter's token at the mint, and at an
+// activate asks only that the activator's token is live: core makes and activates the key, the Hook no longer checks it. New refuses a
+// database that still has an earlier function (20261220000000, which holds nothing, or 20261231000003, which ties an activate to the key's actor).
+const keyMinterMigration = "20261231000004_identity_key_activator_check.sql"
 
 // sessionsMigration is the file that makes the table sessions and the triggers that end a family with its record (identity.session_deleted):
 // New refuses a database without them, or a delete of a session would end nothing.
@@ -129,7 +130,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		to_regclass('public.sessions') IS NOT NULL AND to_regproc('identity.session_deleted') IS NOT NULL
 		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.sessions') AND tgname = 'sessions_deleted' AND NOT tgisinternal)
 		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.users') AND tgname = 'users_cut_tokens' AND NOT tgisinternal),
-		EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.key_minter_check') AND prosrc LIKE '%<@%')`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter); err != nil {
+		EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.key_minter_check') AND prosrc LIKE '%TG_OP%')`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	if !migrated {
@@ -154,7 +155,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		return nil, errors.New("identity: the table public.sessions, the function identity.session_deleted or the triggers sessions_deleted and users_cut_tokens do not exist: apply " + sessionsMigration + " of identity.Migrations() (a session is a stored record, and its delete ends the family)")
 	}
 	if !keyMinter {
-		return nil, errors.New("identity: the function identity.key_minter_check still lets a key be wider than its minter's token, which no code checks now: apply " + keyMinterMigration + " of identity.Migrations() (core makes the key; the trigger holds its scopes and audience within the minter's)")
+		return nil, errors.New("identity: the function identity.key_minter_check is not the one that holds a key within its minter's token and lets a person activate it, which no code checks now: apply " + keyMinterMigration + " of identity.Migrations() (core makes the key; the trigger holds its scopes and audience within the minter's, and an activate asks only a live token)")
 	}
 	if len(opt.clients) > 0 && cfg.Issuer == "" {
 		return nil, errors.New("identity: WithClients needs Config.Issuer: the clients are the provider's")

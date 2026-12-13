@@ -74,8 +74,8 @@ func TestAStaleLoginGetsTheStepUpOnCreateAndActivateButTheRowsAreFirst(t *testin
 }
 
 // The trigger holds a key within its minter's token, in the write's transaction: a create whose audience is not the token's, whose scope the
-// token lacks, or that names identity:keys (a scope that no longer exists, whoever holds it) is a 422 and makes no key; the activate by SQL
-// meets the same function. The Hook has no copy of the bound.
+// token lacks, or that names identity:keys (a scope that no longer exists, whoever holds it) is a 422 and makes no key; the activate meets
+// the same function but holds no bound. The Hook has no copy of the bound.
 func TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -111,33 +111,9 @@ func TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope(t *testing.T)
 	if c := post("notes:read", resource); c != 201 { // the control: within the token, and no old scope
 		t.Errorf("a key within its minter: %d", c)
 	}
-	// the same function on the update that activates a pending key, by SQL (the app's own); the answer of the database is the refusal
-	pr := pendingRig(t)
-	pid, ptk := pr.user(t, "bob@example.com")
-	key := s(pr.mint(t, s(ptk, "access_token"), keyBody("agent"), 201), "id")
-	var token string
-	if err := pr.pool.QueryRow(ctx, `SELECT id::text FROM identity.token WHERE actor = $1 AND kind = 'access'`, pid).Scan(&token); err != nil {
-		t.Fatal(err)
-	}
-	const activate = `UPDATE api_keys SET status = 'active', digest = 'd1', minted_by_token = $1, `
-	if _, err := pr.pool.Exec(ctx, `UPDATE identity.token SET scopes = array_append(scopes, 'identity:keys') WHERE id = $1::uuid`, token); err != nil {
-		t.Fatal(err)
-	}
-	for name, set := range map[string]string{
-		"a wider audience":        `audience = 'http://localhost https://other.example'`,
-		"a scope the token lacks": `scopes = 'notes:read notes:purge'`,
-		"identity:keys":           `scopes = 'notes:read identity:keys'`,
-	} {
-		if _, err := pr.pool.Exec(ctx, activate+set+` WHERE id = $2`, token, key); err == nil || !strings.Contains(err.Error(), "no longer valid") {
-			t.Errorf("the activate with %s: %v, want the trigger's refusal", name, err)
-		}
-	}
-	if n := pr.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+key+`' AND status = 'pending' AND digest IS NULL`); n != 1 {
-		t.Error("a refused activate changed the key")
-	}
-	if _, err := pr.pool.Exec(ctx, activate+`name = name WHERE id = $2`, token, key); err != nil {
-		t.Errorf("the control: the activate within the token: %v", err)
-	}
+	// The activate holds no bound (the key's one ceiling is set at the mint, and the activator is another person's token): the old test that
+	// widened a pending key by SQL and wanted the activate refused is gone with the refusal (P2b-3e); the activate's own test is the trigger's
+	// live-token check in activate_gate_z0_test.go.
 }
 
 // A key made by a person ends active and its value is in that one answer when the table lets them activate it, and pending, with no value, when
@@ -240,13 +216,18 @@ func TestAnAgentsKeyStaysPendingAndOnlyAPersonsFreshActivateMakesItWork(t *testi
 		t.Errorf("the named person's stale activate: %d %v, want the 401 step-up", c, got)
 	}
 	pending("a stale activate")
-	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now() WHERE actor = $1`, annID); err != nil {
+	// the person's own login is narrowed to the activate: the key's scopes (notes:read, notes:list) are outside it, and the activate is still 200,
+	// for it is the key's minter whose ceiling holds (at the mint), not the activator's; the key keeps the agent's scopes
+	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now(), scopes = ARRAY['api_keys:activate'] WHERE actor = $1`, annID); err != nil {
 		t.Fatal(err)
 	}
 	c, got := activate(s(ann, "access_token"))
 	key := s(got, "digest")
 	if c != 200 || !strings.HasPrefix(key, "z0k_") || got["status"] != "active" {
 		t.Fatalf("the named person's fresh activate: %d %v, want the key once", c, got)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+id+`' AND scopes = 'notes:read notes:list' AND actor = '`+botID+`'`); n != 1 {
+		t.Errorf("the key after the activate is not the agent's with its own scopes: %d", n)
 	}
 	_, again, _ := r.do(t, "GET", "/api_keys/"+id, s(bot, "access_token"), "")
 	if _, shown := again["digest"]; shown || strings.Contains(toJSON(again), key) {
