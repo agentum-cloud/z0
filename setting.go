@@ -104,6 +104,13 @@ var keepFor = &Setting[time.Duration]{
 	Doc: "How long a record is kept before it is deleted; read as z0.data.keep_for@<resource>, a resource no other resource names. 0 keeps it for ever.",
 }
 
+// eraseSetMax is the most records one round of the erase pass takes in one transaction: the seeds, and the records that name them, to a fixpoint
+// (Handle.EraseDue). A seed whose closure alone passes it is skipped with a line at Error that names it; one that fits alone waits for the next round.
+var eraseSetMax = &Setting[int]{
+	Key: "z0.data.erase_set_max", Default: 5000, Min: 1, Max: 50000, Live: true,
+	Doc: "The most records one round of the erase pass deletes in one transaction: the due records and all that name them. A due record whose closure is larger than this is skipped, with a line at Error, until the setting is raised or its referrers are erased first.",
+}
+
 // withPathDepth is rs with K of the setting asked by every resource, for the check of a write that sets a self edge.
 func withPathDepth(rs []model.Resource) []model.Resource {
 	out := slices.Clone(rs)
@@ -114,7 +121,7 @@ func withPathDepth(rs []model.Resource) []model.Resource {
 }
 
 // coreSettings are the settings of core itself, which an app that registers any has listed and settable with its own.
-var coreSettings = []AnySetting{listTimeout, pathDepth, flowWaitTimeout, flowWaitPoll, flowEachMax, eraseAfter, keepFor}
+var coreSettings = []AnySetting{listTimeout, pathDepth, flowWaitTimeout, flowWaitPoll, flowEachMax, eraseAfter, keepFor, eraseSetMax}
 
 // AnySetting is a [Setting] of any type; only *Setting[T] implements it. [WithPlugin] takes it.
 type AnySetting interface{ decl() settingDecl }

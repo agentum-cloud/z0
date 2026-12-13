@@ -81,6 +81,12 @@ func table(mt model.Table) (*schema.Table, error) {
 				p.AddAttrs(&postgres.IndexOpClass{Name: ix.Ops})
 			}
 		}
+		if ix.Contains { // USING gin (col jsonb_path_ops): col @> value
+			i.AddAttrs(&postgres.IndexType{T: "GIN"})
+			for _, p := range i.Parts {
+				p.AddAttrs(&postgres.IndexOpClass{Name: "jsonb_path_ops"})
+			}
+		}
 		if ix.Exclude { // EXCLUDE USING btree (a WITH =, b WITH =): the constraint that can be deferred
 			i.AddAttrs(postgres.ExcludeConstraint(ix.Name))
 			for _, p := range i.Parts {

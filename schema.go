@@ -251,6 +251,9 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	if p, ok := v.(interface{ partials() []model.Partial }); ok { // unexported: only a core schema has them
 		r.Partials = p.partials()
 	}
+	if c, ok := v.(interface{ contains() []string }); ok { // unexported as well
+		r.Contains = c.contains()
+	}
 	return r, w, errors.Join(errs...)
 }
 

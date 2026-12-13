@@ -183,7 +183,7 @@ func (a *App) erase(ctx context.Context, g []string, win map[string]time.Duratio
 		}
 		var erased, left []engine.Member
 		err = Do(ctx, auth, func(tx Tx) (err error) {
-			erased, left, err = tx.d.EraseDue(seeds, func(res string) string { return a.owner(res, "erase") }, due)
+			erased, left, err = tx.d.EraseDue(seeds, func(res string) string { return a.owner(res, "erase") }, due, eraseSetMax.Get(ctx))
 			return err
 		})
 		switch {
@@ -192,7 +192,7 @@ func (a *App) erase(ctx context.Context, g []string, win map[string]time.Duratio
 		case err != nil:
 			return err
 		case len(erased) == 0:
-			return fmt.Errorf("%d due records stay: a row of the table in force refuses their erase (the handler is %s unless a plugin's Only claims it), a flow run names one, or a record that names one is not yet due", len(left), retentionHandler)
+			return fmt.Errorf("%d due records stay: a row of the table in force refuses their erase (the handler is %s unless a plugin's Only claims it), a flow run names one, a record that names one is not yet due, or the records that name one pass z0.data.erase_set_max (the Error lines name them)", len(left), retentionHandler)
 		}
 	}
 	return nil

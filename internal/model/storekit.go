@@ -39,6 +39,9 @@ type Index struct {
 	// Ops is the operator class of the index's one column, "" for the default: text_pattern_ops lets a btree answer LIKE 'prefix%'
 	// whatever the collation of the database.
 	Ops string
+	// Contains says the index is a GIN index with jsonb_path_ops over the one jsonb column: it answers column @> value (the masks and the
+	// in_use check of an erase look for the references a stored body holds).
+	Contains bool
 }
 
 // Partial is an index over the rows that satisfy a predicate. Where is the predicate as PostgreSQL prints it. A unique Partial is a conflict
@@ -154,6 +157,9 @@ func (r Resource) Table() Table {
 	}
 	for _, p := range r.Partials {
 		t.Indexes = append(t.Indexes, Index{Name: p.Name, Columns: p.Columns, Unique: p.Unique, Where: p.Where})
+	}
+	for _, name := range r.Contains {
+		t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + name + "_contains_idx"), Columns: []string{name}, Contains: true})
 	}
 	index("created_at", "id")
 	index("updated_at", "id")

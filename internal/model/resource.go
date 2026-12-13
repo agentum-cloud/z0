@@ -32,6 +32,9 @@ type Resource struct {
 	// Partials are the indexes over the rows that satisfy a predicate, core's own: no schema of an app declares one (the unexported
 	// method partials of a core schema gives them), so no public name carries them.
 	Partials []Partial
+	// Contains are the jsonb fields that get a GIN index for containment (Index.Contains), core's own like Partials: the input of an approval
+	// request and of a flow run, which an erase searches for the references to the record it removes.
+	Contains []string
 	// Inbound is the other end of the edges that name this resource, filled by Link; nothing else sets it.
 	Inbound []Inbound
 	// Policy is the rule of the resource, nil when it has none: a resource with no rule is closed. Peers is every resource of the app by name, for a rule that reads

@@ -6,6 +6,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -34,10 +35,15 @@ const referrerPage = 200
 // trail of each in its AFTER DELETE) and each event is enqueued. due says a referrer added by the closure is past its own window: one that is
 // not stays, and so does what it names. The seeds that are live or gone are skipped. It answers the members erased and the ones left.
 //
+// The set is capped at limit members (a setting of the app, z0.data.erase_set_max): one statement deletes it, and a larger one is a long
+// SERIALIZABLE transaction. The closure of each seed is walked on its own: one that alone passes the cap is skipped, with a line at Error
+// that names it, and the pass goes on to the next seeds, so none starves behind it; one that fits alone but not beside the seeds taken
+// already waits for the next round, and so do the seeds after it.
+//
 // A refusal of the rows, or of the database's foreign key (23503, a record outside the set named a member: ErrStillNamed), leaves the
 // transaction to the caller; the caller skips the group for this round.
 // Law: Reference.due_closure_erasable
-func (h *Handle) EraseDue(seeds []Member, owner func(resource string) string, due func(resource string, rec model.Record) bool) (erased, left []Member, err error) {
+func (h *Handle) EraseDue(seeds []Member, owner func(resource string) string, due func(resource string, rec model.Record) bool, limit int) (erased, left []Member, err error) {
 	set := map[memberKey]*member{}
 	var order []*member
 	add := func(m Member, rec model.Record) {
@@ -47,42 +53,69 @@ func (h *Handle) EraseDue(seeds []Member, owner func(resource string) string, du
 			set[k], order = e, append(order, e)
 		}
 	}
+	// walk adds the records that name the members from order[i] on, to a fixpoint, and says the set passed most members.
+	walk := func(i, most int) (bool, error) {
+		for ; i < len(order); i++ {
+			m := order[i]
+			if m.Hold {
+				continue // it stays, so no one needs to be erased before it
+			}
+			r := h.peers[m.Resource]
+			for _, in := range r.Inbound {
+				q := model.Query{
+					Filters:   []model.Where{{Field: in.Field, Type: model.Ref, Cmp: model.Eq, Value: m.ID}},
+					SortField: "created_at", SortType: model.Time, Limit: referrerPage, IncludeDeleted: true,
+				}
+				for {
+					recs, err := h.tx.List(in.From, q)
+					if err != nil {
+						return false, err
+					}
+					for _, rec := range recs {
+						id, _ := rec["id"].(string)
+						add(Member{Resource: in.From, ID: id, Handler: owner(in.From), Hold: model.IsLive(rec) || !due(in.From, rec)}, rec)
+					}
+					if len(order) > most {
+						return true, nil
+					}
+					if len(recs) < referrerPage {
+						break
+					}
+					last := recs[len(recs)-1]
+					q.After = &model.Position{Value: last["created_at"], ID: fmt.Sprint(last["id"])}
+				}
+			}
+		}
+		return false, nil
+	}
 	for _, s := range seeds {
 		rec, ok, err := h.tx.Get(s.Resource, s.ID)
 		if err != nil {
 			return nil, nil, err
 		}
-		if ok && !model.IsLive(rec) {
-			add(s, rec)
+		if !ok || model.IsLive(rec) {
+			continue
 		}
-	}
-	for i := 0; i < len(order); i++ { // the closure: every stored record that names a member
-		m := order[i]
-		if m.Hold {
-			continue // it stays, so no one needs to be erased before it
+		from := len(order)
+		add(s, rec)
+		if len(order) == from { // a member of an earlier seed's closure: its own is walked
+			continue
 		}
-		r := h.peers[m.Resource]
-		for _, in := range r.Inbound {
-			q := model.Query{
-				Filters:   []model.Where{{Field: in.Field, Type: model.Ref, Cmp: model.Eq, Value: m.ID}},
-				SortField: "created_at", SortType: model.Time, Limit: referrerPage, IncludeDeleted: true,
-			}
-			for {
-				recs, err := h.tx.List(in.From, q)
-				if err != nil {
-					return nil, nil, err
-				}
-				for _, rec := range recs {
-					id, _ := rec["id"].(string)
-					add(Member{Resource: in.From, ID: id, Handler: owner(in.From), Hold: model.IsLive(rec) || !due(in.From, rec)}, rec)
-				}
-				if len(recs) < referrerPage {
-					break
-				}
-				last := recs[len(recs)-1]
-				q.After = &model.Position{Value: last["created_at"], ID: fmt.Sprint(last["id"])}
-			}
+		over, err := walk(from, from+limit)
+		if err != nil {
+			return nil, nil, err
 		}
+		if !over && len(order) <= limit {
+			continue
+		}
+		for _, m := range order[from:] { // this seed and what it brought are not in the set
+			delete(set, memberKey{m.Resource, m.ID})
+		}
+		order = order[:from]
+		if !over {
+			break // it fits alone but not beside the seeds taken: the next round
+		}
+		slog.ErrorContext(h.ctx, "z0: the closure of a record to erase passes the cap of the set, so it stays; raise z0.data.erase_set_max or erase its referrers first", "resource", s.Resource, "id", s.ID, "cap", limit)
 	}
 	for _, m := range order { // the rows judge each member, as the erase of one record does; no side effect yet
 		if m.Hold {

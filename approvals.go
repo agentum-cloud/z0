@@ -3,7 +3,11 @@
 
 package z0
 
-import "context"
+import (
+	"context"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
 
 // Approval is core's: a request to run one operation once, and the votes on it (docs/policy.md, "Approvals"). A policy row counts the votes
 // of the request a write cites; core stamps what the votes are about, and the Hooks of internal/approval keep the rest. The permission table in
@@ -32,6 +36,14 @@ func (approvalRequest) Fields() []Field {
 // leaves required have a Hook to give them a value.
 func (approvalRequest) Hook() Hook {
 	return func(context.Context, Request, map[string]any) error { return nil }
+}
+
+// contains: an erase finds the requests that name a record by jsonb containment on the input (internal/postgres, namingInput), and by its
+// record_id, whose index of the Filter leaves the deleted rows out: the full one serves it.
+func (approvalRequest) contains() []string { return []string{"input"} }
+
+func (approvalRequest) partials() []model.Partial {
+	return []model.Partial{{Name: "approval_requests_record_id_all_idx", Columns: []string{"record_id"}}}
 }
 
 // Actions: cancel ends a request that is open. `used` has no action: core alone writes it, in the transaction of the run.

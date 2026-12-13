@@ -76,6 +76,19 @@ func (s *Store) ExplainReadForTest(ctx context.Context, tx pgx.Tx, e *model.Expr
 	return strings.Join(lines, "\n"), err
 }
 
+// NamingSQLForTest is, for each input table the store has (by resource name), the SELECT of the rows the mask of an erase of ids of resource
+// takes (the WHERE of namingInput), and its parameters.
+func (s *Store) NamingSQLForTest(resource string, ids []string) (map[string]string, map[string][]any) {
+	sqls, params := map[string]string{}, map[string][]any{}
+	for _, it := range inputTables {
+		if at, ok := s.tables[it.resource]; ok {
+			where, args := namingInput(it, s.tables[resource], ids)
+			sqls[it.resource], params[it.resource] = "SELECT id FROM "+at.name+" WHERE input IS NOT NULL AND ("+where+")", args
+		}
+	}
+	return sqls, params
+}
+
 type recorder struct {
 	db
 	sql  string

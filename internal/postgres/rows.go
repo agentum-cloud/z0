@@ -231,6 +231,9 @@ func (tx *pgTx) Erase(resource, id string) error {
 	if !ok {
 		return model.ErrNotFound
 	}
+	if err := tx.maskInputs(t, []string{id}); err != nil {
+		return err
+	}
 	rows, err := tx.writer().Query(tx.ctx, "DELETE FROM "+t.name+` WHERE "id" = $1 RETURNING "id"`, u)
 	if err != nil {
 		return stillNamed(err)
@@ -284,6 +287,14 @@ func (tx *pgTx) EraseSet(set map[string][]string) error {
 	}
 	if err := tooMany(args); err != nil {
 		return err
+	}
+	for _, resource := range slices.Sorted(maps.Keys(set)) {
+		if len(set[resource]) == 0 {
+			continue
+		}
+		if err := tx.maskInputs(tx.s.tables[resource], set[resource]); err != nil { // found above, or the loop returned
+			return err
+		}
 	}
 	rows, err := tx.writer().Query(tx.ctx, "WITH "+strings.Join(ctes, ", ")+" SELECT "+strings.Join(counts, " + "), args...)
 	if err != nil {

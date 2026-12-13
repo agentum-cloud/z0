@@ -27,10 +27,10 @@ import (
 // The function pins its search_path to pg_catalog, the schema the migration runs in (the one that holds audits) and pg_temp last, so a
 // temporary table of a session named audits cannot take the trail of its writes. The DO block reads that schema when the function is made.
 //
-// A DELETE is an erase (Core's erase, or a raw DELETE): in its own transaction, in this order, the function (a) masks the input of the
-// approval_requests and flow_runs rows that name the record (its resource and id, or its id anywhere in the input) to the names of its members,
-// (b) masks to names the changes of every row of the record (its resource AND id), (c) masks the input key of the rows of the trail of each
-// approval_request of (a), and (d) writes one row, op erase, with no changes: who and when are kept, no value is. The rows of the other
+// A DELETE is an erase (Core's erase, or a raw DELETE): in its own transaction, in this order, the function (b) masks to names the changes of
+// every row of the record (its resource AND id), (c) masks the input key of the rows of the trail of each approval_request whose input core
+// masked in this transaction (the setting z0.masked, which core's erase leaves: core masks approval_requests.input and flow_runs.input itself,
+// with or without this plugin), and (d) writes one row, op erase, with no changes: who and when are kept, no value is. The rows of the other
 // records are left as they are. A reused id restarts at version 1, so the rows of a record from its last erase row on are its incarnation's.
 // Law: Audit.audit_row_of_commit
 // Law: Audit.erase_scrubs
@@ -44,17 +44,7 @@ DECLARE
 BEGIN
   IF TG_OP = 'DELETE' THEN
     rid := o->>'id';
-    IF to_regclass('approval_requests') IS NOT NULL THEN
-      WITH hit AS (UPDATE approval_requests SET input = CASE WHEN jsonb_typeof(input) = 'object'
-          THEN (SELECT COALESCE(jsonb_object_agg(k, '{"changed":true}'::jsonb), '{}') FROM jsonb_object_keys(input) k) ELSE '{}'::jsonb END
-        WHERE input IS NOT NULL AND ((resource = TG_ARGV[0] AND record_id = rid) OR strpos(input::text, '"' || rid || '"') > 0) RETURNING id)
-      SELECT COALESCE(array_agg(id::text), '{}') INTO ids FROM hit;
-    END IF;
-    IF to_regclass('flow_runs') IS NOT NULL THEN
-      UPDATE flow_runs SET input = CASE WHEN jsonb_typeof(input) = 'object'
-          THEN (SELECT COALESCE(jsonb_object_agg(k, '{"changed":true}'::jsonb), '{}') FROM jsonb_object_keys(input) k) ELSE '{}'::jsonb END
-        WHERE input IS NOT NULL AND (record_id = rid OR strpos(input::text, '"' || rid || '"') > 0);
-    END IF;
+    ids := ARRAY(SELECT jsonb_array_elements_text(COALESCE(NULLIF(current_setting('z0.masked', true), ''), '[]')::jsonb));
     UPDATE audits SET changes = CASE WHEN jsonb_typeof(changes) = 'object'
         THEN (SELECT COALESCE(jsonb_object_agg(k, '{"changed":true}'::jsonb), '{}') FROM jsonb_object_keys(changes) k) ELSE '{}'::jsonb END
       WHERE resource = TG_ARGV[0] AND record_id = rid;

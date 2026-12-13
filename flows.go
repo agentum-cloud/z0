@@ -97,7 +97,13 @@ func (flowRun) Actions() []Action {
 }
 
 // partials: one live run of a flow for a record, where the run asks for it.
-func (flowRun) partials() []model.Partial { return []model.Partial{fl.OneLiveRun()} }
+// The full index of record_id (deleted rows too, which the live one of the Filter leaves out) serves the mask of an erase: namingInput.
+func (flowRun) partials() []model.Partial {
+	return []model.Partial{fl.OneLiveRun(), {Name: "flow_runs_record_id_all_idx", Columns: []string{"record_id"}}}
+}
+
+// contains: an erase finds the runs that name a record by jsonb containment on the input (internal/postgres, namingInput).
+func (flowRun) contains() []string { return []string{"input"} }
 
 // flowStep is one try of one step of a run; the engine writes it.
 type flowStep struct{ Schema }
