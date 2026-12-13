@@ -23,7 +23,7 @@ func TestAFlowFoldsWithTheFoldOfTheApp(t *testing.T) {
 				opts = append(opts, WithSearchFold(own))
 			}
 			w := newFlowWorld(t, mk, opts...)
-			def := `{"trigger":{"type":"refund.create","criteria":{"field":"note","eq":{"fold":["Đức"]}}},"steps":[` +
+			def := `{"trigger":{"type":"refund.create","criteria":{"field":"$input.note","eq":{"fold":["Đức"]}}},"steps":[` +
 				`{"stepId":"hold","delay":"1s","when":{"field":"$input.note","eq":{"fold":["Đức"]}}}]}`
 			fid, vid := w.flow("folds", def)
 			w.rows(fid)

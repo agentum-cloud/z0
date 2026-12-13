@@ -15,7 +15,7 @@ import (
 func TestAStepIdUndoIsRefused(t *testing.T) {
 	c := newCatalogue([]model.Resource{{Name: "other", Plural: "others", Fields: []model.Field{{Name: "name", Type: model.String}}}}, nil)
 	for id, want := range map[string]bool{"undo": true, "undone": false, "undo_1": false} {
-		def := `{"trigger":{"type":"other.create"},"steps":[{"stepId":"` + id + `","operationId":"create_other","requestBody":{"name":"a"}}]}`
+		def := `{"steps":[{"stepId":"` + id + `","operationId":"create_other","requestBody":{"name":"a"}}]}`
 		_, _, errs := validate([]byte(def), c, time.Now(), none)
 		refused := len(errs) == 1 && errs[0].Code == faultBadName && strings.HasSuffix(errs[0].Field, "/stepId")
 		if refused != want || !want && len(errs) > 0 {

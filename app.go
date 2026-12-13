@@ -151,6 +151,12 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		return nil, wrongSetup(err)
 	}
 	c.pins = pins
+	if c.searchFold != nil { // nil leaves each resource the default of the model; before judged, whose flow catalogue (F5) reads it
+		rs = slices.Clone(rs)
+		for i := range rs {
+			rs[i].Fold = c.searchFold
+		}
+	}
 	rs = c.judged(rs)
 	if c.auth != nil { // the catalogue of the automatic scope check: the names the resources derive and their schemas declare (c.auth is shared with newApp and mcpCommand)
 		c.auth.names = map[string]bool{}
@@ -159,12 +165,6 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		}
 	}
 	rs = c.hideStale(withPathDepth(c.spied(rs)))
-	if c.searchFold != nil { // nil leaves each resource the default of the model
-		rs = slices.Clone(rs)
-		for i := range rs {
-			rs[i].Fold = c.searchFold
-		}
-	}
 	ers := rs // the resources with the tables of the handlers, which only the API serves
 	if len(c.handlers) > 0 {
 		var err error

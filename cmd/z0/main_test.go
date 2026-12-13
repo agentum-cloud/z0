@@ -73,7 +73,7 @@ func TestRunWalksModules(t *testing.T) {
 	if code := run([]string{"generate", arg}, &out, &errb); code != 0 || out.String() != "schemas_gen.go: 1 schemas\n" {
 		t.Fatalf("generate: %d %q %q", code, out.String(), errb.String())
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "app", "schemas_gen.go")); !strings.Contains(string(b), "sales.Order{}") || !strings.Contains(string(b), "// sales/seed/a.json") {
+	if b, _ := os.ReadFile(filepath.Join(dir, "app", "schemas_gen.go")); !strings.Contains(string(b), "sales.Order{}") || !strings.Contains(string(b), `// "sales/seed/a.json"`) {
 		t.Fatalf("file:\n%s", b)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "app", "sales", "seed", "a.json"), []byte(`[{"name":"x"}]`), 0o644); err != nil {
