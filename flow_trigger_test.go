@@ -204,8 +204,6 @@ func TestUpdateAndPatchAreTwoEvents(t *testing.T) {
 func TestOneLiveRunPerRecord(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		lines := logged(t)
-		flowPoll.Set(50 * time.Millisecond) // a delivery that must be tried again is tried again at once
-		t.Cleanup(func() { flowPoll.Set(0) })
 		w := newFlowWorld(t, mk)
 		a, av := w.flow("a", trigDef(`{"type":"refund.patch"}`, "2s"))
 		b, bv := w.flow("b", trigDef(`{"type":"refund.patch"}`, "2s"))
@@ -218,11 +216,7 @@ func TestOneLiveRunPerRecord(t *testing.T) {
 		w.waitRuns(a, 1)
 		w.waitRuns(b, 1)
 		w.edit("PATCH", rec, `{"amount":9}`) // while both live; edit ends the test on any answer but 200
-		// wait on what the test is about, the second event of each flow found its run live and said so: the outbox looks at rest (quiet) for a
-		// moment while a row of the event is not yet due by the clock of the database, or while a delivery that met a busy database waits for
-		// its retry, so the state of the outbox does not say the event was met
-		eventually(t, "a line for each flow: its second event found a run live", func() bool { return lines("a run of the flow is live") >= 2 })
-		w.quiet()
+		w.quiet() // a row not yet due by the database's clock, or a delivery waiting for its retry, is within two polls
 		if runs := w.runsOf(a, 0); len(runs) != 1 || len(w.runsOf(b, 0)) != 1 {
 			t.Fatalf("a second event made a run: %v", runs)
 		}

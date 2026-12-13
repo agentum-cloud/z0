@@ -6,7 +6,6 @@ package z0
 import (
 	"encoding/json"
 	"testing"
-	"time"
 )
 
 // F7 (W5-F): a delete trigger's run reads the deleted record by the get of a deleted record (the table asked as for a live one, then with
@@ -52,17 +51,12 @@ func TestADeleteTriggerOnATableThatRefusesTheRead(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		made := logged(t)
-		flowPoll.Set(50 * time.Millisecond) // a delivery that met a busy database and must be tried again is tried again at once
-		t.Cleanup(func() { flowPoll.Set(0) })
 		fid := w.crossingFlow("gone", `{"type":"refund.delete"}`)
 		activate(t, w.app, "", Refund{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+
 			`{"key":"flow","when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"note","eq":"ok"}]},"then":{"effect":"allow"}}]`)
 		hidden := w.make("/refunds", `{"amount":12,"note":"hidden"}`)
 		w.remove(hidden)
-		// wait on what the test is about, the delivery said it made no run: the outbox looks at rest (quiet) while a delivery that met a busy
-		// database waits for its retry, so its state does not say the event was met
-		eventually(t, "a line: the trigger of the delete made no run", func() bool { return made("a trigger made no run") >= 1 })
-		w.quiet()
+		w.quiet() // a delivery that met a transient is not at rest: its retry is due within two polls
 		if runs := w.runsOf(fid, 0); len(runs) != 0 || made("a trigger made no run") != 1 {
 			t.Fatalf("runs %v, no-run lines %d, want none and one", runs, made("a trigger made no run"))
 		}

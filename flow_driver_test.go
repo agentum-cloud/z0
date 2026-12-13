@@ -67,6 +67,10 @@ func newFlowWorld(t *testing.T, mk appMaker, extra ...Option) *flowWorld {
 // worldOf serves the app mk makes of the schemas and options as a flowWorld, which holds the app's pool.
 func worldOf(t *testing.T, mk appMaker, schemas []Interface, opts ...Option) *flowWorld {
 	t.Helper()
+	if flowPoll.n.Load() == 0 { // a test that set the poll keeps it; every other world retries at once, and quiet counts that retry as busy
+		flowPoll.Set(50 * time.Millisecond)
+		t.Cleanup(func() { flowPoll.Set(0) })
+	}
 	w := &flowWorld{t: t}
 	take := func(c *config) { w.pool = c.pool } // last, so after the WithPool of the maker
 	a, ts := mk(t, schemas, append(slices.Clone(opts), take)...)
@@ -74,13 +78,15 @@ func worldOf(t *testing.T, mk appMaker, schemas []Interface, opts ...Option) *fl
 	return w
 }
 
-// quiet waits until the outbox holds no row that is due or claimed: every delivery that was started has ended and made what it makes, so a test
-// that says "nothing was made" says it of a world at rest, not of one that has not got to it yet.
+// quiet waits until the outbox holds no row that is due, due within two polls, or claimed: every delivery that was started has ended and made what it
+// makes, and a delivery that met a transient (its retry is due in one poll) is not at rest, so a test that says "nothing was made" says it of a
+// world at rest, not of one that has not got to it yet. A test that waits for a retry due later than two polls waits on its condition or drives the clock.
 func (w *flowWorld) quiet() {
 	w.t.Helper()
+	window := 2 * flowPoll.Get().Seconds()
 	eventually(w.t, "the outbox has no row due or claimed", func() bool {
 		var n int
-		err := w.pool.QueryRow(w.t.Context(), `SELECT count(*) FROM z0_outbox WHERE status = 'claimed' OR (status = 'pending' AND due_at <= now())`).Scan(&n)
+		err := w.pool.QueryRow(w.t.Context(), `SELECT count(*) FROM z0_outbox WHERE status = 'claimed' OR (status = 'pending' AND due_at <= now() + make_interval(secs => $1))`, window).Scan(&n)
 		return err == nil && n == 0
 	})
 }
