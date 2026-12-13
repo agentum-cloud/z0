@@ -72,7 +72,7 @@ func TestTheActionStringsAreFixed(t *testing.T) {
 		if c/100 != 2 {
 			t.Fatalf("%s: %d %s", op, c, b)
 		}
-		if got := seenSince(); !slices.Contains(got, op) || slices.ContainsFunc(got, func(s string) bool { return !slices.Contains(seven, s) }) {
+		if got := seenSince(); !slices.Contains(got, op) || slices.ContainsFunc(got, func(s string) bool { return !slices.Contains(seven, s) && s != "erase" }) { // the rule is asked about an erase too (erase_test.go)
 			t.Errorf("%s: the rule was asked about %v", op, got)
 		}
 		return b
@@ -88,7 +88,7 @@ func TestTheActionStringsAreFixed(t *testing.T) {
 		t.Errorf("a live record offers the controls %v", got)
 	}
 	step("delete", "DELETE", id, "", "3")
-	if got := controlNamesOf(t, url+id+"?include_deleted=true"); !slices.Equal(got, []string{"restore"}) {
+	if got := controlNamesOf(t, url+id+"?include_deleted=true"); !slices.Equal(got, []string{"erase", "restore"}) {
 		t.Errorf("a deleted record offers the controls %v", got)
 	}
 	step("restore", "POST", id+"/restore", "", "4")

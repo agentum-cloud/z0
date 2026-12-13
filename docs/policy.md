@@ -507,6 +507,8 @@ The first tables of `approval_request` and `approval` (`approval-requests-access
 
 **The approvals of a table.** An activation of a `decision` (or a `flow`) is a cited write like any other: the row above on `activate` of the parent is what asks for another actor.
 
+**An erase is as high impact as a delete.** Where a resource lists `OpDelete` in `HighImpact()`, its `erase` is high impact too (one row source, no second list); no Hook runs on an erase, because the record passed it on its delete, and a hold on it is a row on `$request.action eq erase`: a table that never names `erase` admits none, since it is closed by default.
+
 ## Own, shared or covered by a grant
 
 "A user sees their own documents, the public ones and the ones a grant names" is three allow rows (an allow row takes the records it names; the

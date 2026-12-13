@@ -215,6 +215,49 @@ func TestEraseIsJudgedByRowsAndItsScope(t *testing.T) {
 	})
 }
 
+// holdsDeed is a deny row on the delete and the erase of a deed that no used approval request lifts (the approval policy of docs/policy.md).
+const holdsDeed = `{"key":"deed-needs-approval","when":{"all":[{"field":"$request.action","in":["delete","erase"]},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}}`
+
+// Ruling of G4 P2 (security): a resource whose delete is high impact has an erase that is too, from the same row source; a table that holds
+// the delete by approval holds the erase the same way: refused uncited, passed with a voted request, which is then used.
+func TestEraseIsAsHighImpactAsDelete(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, map[string]string{"deed": holdsDeed}, map[string]string{"deed": votesInput}, Deed{})
+	d := f.make(apAlice, "/deeds", `{}`)
+	// run does op ("delete" or "erase") on the deed as Bob, at version v, citing r ("" cites none)
+	run := func(op, v, r string) (int, string) {
+		method, path := "DELETE", "/deeds/"+d
+		if op == "erase" {
+			method, path = "POST", path+"/erase"
+		}
+		hdr := []string{"If-Match", `"` + v + `.z0"`}
+		if r != "" {
+			hdr = append(hdr, "Approval-Request", r)
+		}
+		return f.do(apBob, method, path, "", hdr...)
+	}
+	// ask makes Bob's request for op on the deed and has Alice vote for it
+	ask := func(op string) string {
+		r := f.make(apBob, "/approval_requests", `{"operation":"`+op+`_deed","record_id":"`+d+`","input":{},"expires_at":"`+inAnHour()+`"}`)
+		if code, b := f.vote(apAlice, r); code != 201 {
+			t.Fatalf("Alice's vote for the %s: %d %s", op, code, b)
+		}
+		return r
+	}
+	code, b := run("delete", "1", "")
+	mustHave(t, "an uncited delete", code, b, 403, "deed-needs-approval")
+	del := ask("delete")
+	code, b = run("delete", "1", del)
+	mustHave(t, "the delete citing its voted request", code, b, 204)
+
+	code, b = run("erase", "2", "")
+	mustHave(t, "an uncited erase", code, b, 403, "deed-needs-approval")
+	if code, b = run("erase", "2", del); code != 409 {
+		t.Errorf("an erase citing the used request of the delete: %d %s, want 409 approval_refused", code, b)
+	}
+	// ponytail: the pass with a voted request of its own is not tested: an approval_request cannot name a deleted record yet (HANDOFF-w5-g4-p2c, question).
+}
+
 // The catalogue has the erase row on every stored resource, an Immutable one too: the same path, scope, If-Match and Idempotency-Key, and its
 // two 409 codes; Scopes lists its scope.
 func TestEraseRowInTheCatalogue(t *testing.T) {

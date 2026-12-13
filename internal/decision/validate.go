@@ -294,12 +294,12 @@ func checkRows(cat App, res model.Resource, t Table) (warns []Warning) {
 	return warns
 }
 
-// highImpact says the action a of r is declared high impact: a move that carries HighImpact, or a delete r lists in HighImpact.
+// highImpact says the action a of r is declared high impact: a move that carries HighImpact, or a delete (and its erase) r lists in HighImpact.
 func highImpact(r model.Resource, a string) bool {
 	if m, ok := r.MoveByName(a); ok {
 		return m.HighImpact
 	}
-	return a == string(model.OpDelete) && slices.Contains(r.HighImpact, model.OpDelete)
+	return (a == string(model.OpDelete) || a == string(model.OpErase)) && slices.Contains(r.HighImpact, model.OpDelete)
 }
 
 // unguarded is the pointer of the first atom of n (at ptr) that compares a name null says can be NULL with anything but `eq null` or `ne

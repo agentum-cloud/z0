@@ -99,7 +99,7 @@ func TestAHighImpactRowIsMarkedOnEverySurface(t *testing.T) {
 		effects[o.Resource+"."+o.Name] = o.Effect
 	}
 	for key, want := range map[string]Effect{"deed.delete": EffectHighImpact, "deed.patch": EffectWrite, "purchase.delete": EffectWrite,
-		"purchase.cancel": EffectHighImpact, "purchase.pay": EffectWrite, "deed.restore": EffectWrite, "deed.file": EffectWrite, ".batch": EffectWrite} {
+		"deed.erase": EffectHighImpact, "purchase.erase": EffectWrite, "purchase.cancel": EffectHighImpact, "purchase.pay": EffectWrite, "deed.restore": EffectWrite, "deed.file": EffectWrite, ".batch": EffectWrite} {
 		if effects[key] != want {
 			t.Errorf("%s: effect %q, want %q", key, effects[key], want)
 		}
@@ -150,7 +150,7 @@ func TestAHighImpactRowIsMarkedOnEverySurface(t *testing.T) {
 		for _, c := range []struct {
 			path, method string
 			high         bool
-		}{{"/deeds/{id}", "delete", true}, {"/deeds/{id}", "get", false}, {"/deeds/{id}", "put", false}, {"/deeds/{id}/restore", "post", false}, {"/deeds/{id}/file", "post", false},
+		}{{"/deeds/{id}", "delete", true}, {"/deeds/{id}", "get", false}, {"/deeds/{id}", "put", false}, {"/deeds/{id}/restore", "post", false}, {"/deeds/{id}/erase", "post", true}, {"/purchases/{id}/erase", "post", false}, {"/deeds/{id}/file", "post", false},
 			{"/purchases/{id}", "delete", false}, {"/purchases/{id}/cancel", "post", true}, {"/purchases/{id}/pay", "post", false}, {"/batch", "post", false}} {
 			var op map[string]any
 			if err := json.Unmarshal(oa.Paths[c.path][c.method], &op); err != nil {
@@ -190,7 +190,7 @@ func TestAHighImpactRowIsMarkedOnEverySurface(t *testing.T) {
 			}
 		}
 		slices.Sort(markedVariants)
-		if want := []string{"deeds delete true", "purchases cancel true"}; len(variants) <= len(want) || !slices.Equal(markedVariants, want) {
+		if want := []string{"deeds delete true", "deeds erase true", "purchases cancel true"}; len(variants) <= len(want) || !slices.Equal(markedVariants, want) {
 			t.Errorf("of %d /batch variants these are marked: %q, want %q", len(variants), markedVariants, want)
 		}
 		if strings.Contains(spec, `"x-z0-high-impact":false`) || strings.Contains(spec, `"high_impact":false`) {

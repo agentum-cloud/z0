@@ -44,7 +44,8 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 	// the runs, steps and waits are written by the flow engine alone: no client makes the record an operation starts from
 	engineWritten := []string{"flow_run", "flow_step", "flow_wait"}
 	// core's table of the approval requests grants get, list, create and cancel only: the generic writes of a request answer 403, by design
-	refusedByTheSeed := []string{"update_approval_request", "patch_approval_request", "delete_approval_request", "restore_approval_request"}
+	refusedByTheSeed := []string{"update_approval_request", "patch_approval_request", "delete_approval_request", "restore_approval_request",
+		"erase_approval_request", "erase_approval", "erase_decision", "erase_decision_version"} // the seed rows of core never name erase: closed by default
 	table := `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":7},"rows":[]}`
 	open := owned                                                // core's decision rows are the owner's, who is the actor of every request (tableOwner, below); the schema's rows for the rest
 	ann := WithMiddleware(func(next http.Handler) http.Handler { // the hooks of the decision rows ask the rule for an actor; a person (core's table refuses an approval of any other kind)
@@ -102,7 +103,7 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 				}
 				// a fresh record of the resource, brought to the state the operation starts from
 				id, path, setup := "", op.Path, ""
-				var deletedMatch []string // the If-Match of a restore: the version a delete makes
+				var deletedMatch []string // the If-Match of a restore or an erase: the version a delete makes
 				if op.Resource != "" {
 					plural := strings.Split(op.Path, "/")[1]
 					setup = creating(op.Resource)
@@ -118,7 +119,7 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 							t.Fatalf("%s: preparing: %d %s", op.ID, c, b)
 						}
 					}
-					if op.Name == "restore" {
+					if op.Name == "restore" || op.Name == "erase" {
 						c, _, b := call("DELETE", "/"+plural+"/"+id, "", match("/"+plural+"/"+id)...)
 						if c != 204 {
 							t.Fatalf("%s: preparing: %d %s", op.ID, c, b)

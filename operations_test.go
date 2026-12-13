@@ -41,6 +41,7 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 		"patch_purchase":   {effect: EffectWrite, scope: "purchases:patch", ifMatch: true, idem: true, errorHas: "contention"},
 		"delete_purchase":  {effect: EffectWrite, scope: "purchases:delete", ifMatch: true, idem: true, errorHas: "not_found"},
 		"restore_purchase": {effect: EffectWrite, scope: "purchases:restore", ifMatch: true, idem: true, errorHas: "precondition_required"},
+		"erase_purchase":   {effect: EffectWrite, scope: "purchases:erase", ifMatch: true, idem: true, errorHas: "in_use"},
 		"pay_purchase":     {effect: EffectWrite, scope: "purchases:pay", from: []string{"new"}, to: "paid", ifMatch: true, idem: true, errorHas: "invalid_header"},
 		"ship_purchase":    {effect: EffectWrite, scope: "purchases:ship", from: []string{"paid"}, to: "shipped", ifMatch: true, idem: true, errorHas: "invalid_header"},
 		"cancel_purchase":  {effect: EffectHighImpact, scope: "purchases:cancel", from: []string{"new", "paid"}, to: "cancelled", input: []string{"cancel_reason"}, ifMatch: true, idem: true, errorHas: "invalid_header"},
@@ -76,7 +77,7 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 		}
 	}
 	for _, o := range ops { // a purchase has no Hook; core's decision resources have the judge's, so their rows and the batch list it
-		if slices.Contains(o.Errors, "hook_refused") != (o.ID == "batch" || coreResource(o.Resource) && o.Effect != EffectRead) {
+		if slices.Contains(o.Errors, "hook_refused") != (o.ID == "batch" || coreResource(o.Resource) && o.Effect != EffectRead && o.Name != "erase") { // an erase runs no Hook
 			t.Errorf("%s: %v, and only core's decision resources declare a Hook", o.ID, o.Errors)
 		}
 	}

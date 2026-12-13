@@ -148,7 +148,7 @@ func TestPolicyOpenAPI(t *testing.T) {
 	if !bytes.Equal(append(got, '\n'), want) {
 		t.Fatalf("OpenAPI output differs from %s; rerun with -update and review the diff", golden)
 	}
-	if n := strings.Count(string(got), `"403"`); n != 7*2+1 {
-		t.Errorf("a 403 on each of the 14 record operations and on /batch: %d", n)
+	if n := strings.Count(string(got), `"403"`); n != 8*2+1 {
+		t.Errorf("a 403 on each of the 16 record operations and on /batch: %d", n)
 	}
 }

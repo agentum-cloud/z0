@@ -103,7 +103,7 @@ func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
 	note("a delete that needs a scope", w.serve("DELETE", "/deals/"+w.ids["deal"][0], "", hdr), "insufficient_scope")
 	w.scope.Store(false)
 	note("an erase under a live flow run", inUse(t), "in_use")
-	note("an empty batch",w.serve("POST", "/batch", `{"operations":[]}`, nil), "invalid_batch")
+	note("an empty batch", w.serve("POST", "/batch", `{"operations":[]}`, nil), "invalid_batch")
 	// invalid_operation is never the top-level code: it is the item of the errors of an invalid_batch, with its own status.
 	r := w.serve("POST", "/batch", `{"operations":[{"resource":"nothing","op":"create","body":{}}]}`, nil)
 	var batch struct {
