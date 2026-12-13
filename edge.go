@@ -70,11 +70,9 @@ func (b *EdgeBuilder) Immutable() *EdgeBuilder { b.f.Immutable = true; return b 
 // one for each write (a /batch of three lines of one order raises its version by three). The target is not deleted with its parts.
 func (b *EdgeBuilder) Part() *EdgeBuilder { b.f.Part = true; return b }
 
-// Cascade says a delete of the target deletes the live records that name it, through the chain of a Hook's writes: each referrer is
-// deleted by its own delete, judged by its own rows with the delete of the target as Outer, with its Hook, audit row and outbox message,
-// in the same transaction; one that refuses fails the whole delete and changes nothing. A target with more than 1,000 such referrers
-// (the writes of one request, all levels together) is refused 409 referenced: delete them in batches first. Without Cascade a delete of
-// the target is refused 409 referenced while a live record names it (restrict, the default). Experimental.
+// Cascade says a delete of the target deletes the live records that name it, each by its own delete (docs/schema.md, "Edges", says how:
+// its rows, its scope, its bound). Without Cascade a delete of the target is refused 409 referenced while a live record names it
+// (restrict, the default). Experimental.
 func (b *EdgeBuilder) Cascade() *EdgeBuilder { b.f.Cascade = true; return b }
 
 // nameOf is the resource name of a schema type, as resourceOf makes it.

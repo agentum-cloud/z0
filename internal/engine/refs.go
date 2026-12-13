@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -26,7 +27,7 @@ type Referenced struct {
 
 func (e *Referenced) Error() string {
 	if e.Cascade {
-		return fmt.Sprintf("the live records of %s that name this one in %s are more than one request deletes with it (at most %d writes, %d levels): delete them first, in batches (POST /batch), then this one", e.Resource, e.Field, maxInner, maxDepth)
+		return fmt.Sprintf("the live records of %s that name this one in %s are more than one request deletes with it (at most %d writes, %d levels, a POST /batch counting as one request): delete them first, in several requests, then this one", e.Resource, e.Field, maxInner, maxDepth)
 	}
 	return fmt.Sprintf("a live record of %s still names this one in %s", e.Resource, e.Field)
 }
@@ -103,20 +104,28 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec m
 }
 
 // checkNotNamed (check B) refuses to delete record id of r while a live record names it. A record of r that names itself is not
-// counted: it goes with the one deleted.
-func checkNotNamed(tx model.Tx, r model.Resource, id string) error {
+// counted: it goes with the one deleted. Nor is a record a cascade of the chain has queued for delete (a diamond: a record that names
+// the deleted one and a record the cascade deletes first; the queued delete runs in this transaction, and a fault of it undoes all).
+func checkNotNamed(ctx context.Context, tx model.Tx, r model.Resource, id string) error {
+	c, _ := ctx.Value(chainKey{}).(*chain)
 	for _, in := range r.Inbound {
+		limit := 2 // the record itself and one more
+		if c != nil {
+			limit += len(c.queued)
+		}
 		recs, err := tx.List(in.From, model.Query{
 			Filters:   []model.Where{{Field: in.Field, Type: model.Ref, Cmp: model.Eq, Value: id}},
-			SortField: "created_at", SortType: model.Time, Limit: 2,
+			SortField: "created_at", SortType: model.Time, Limit: limit,
 		})
 		if err != nil {
 			return err
 		}
 		for _, rec := range recs {
-			if in.From != r.Name || rec["id"] != id {
-				return &Referenced{Resource: in.From, Field: in.Field}
+			kidID, _ := rec["id"].(string)
+			if in.From == r.Name && kidID == id || c != nil && c.queued[[2]string{in.From, kidID}] {
+				continue
 			}
+			return &Referenced{Resource: in.From, Field: in.Field}
 		}
 	}
 	return nil
@@ -125,10 +134,13 @@ func checkNotNamed(tx model.Tx, r model.Resource, id string) error {
 // queueCascade queues the delete of each live record that names record id of r through an edge declared Cascade(): one delete for
 // each, run after the delete of id is stored (runQueue), in the same transaction and as the same actor, through OpDelete, so each is
 // judged by its own rows with the delete of id as Outer and has its Hook, audit row and outbox message. A child that refuses fails the
-// whole delete. The writes count against the chain (a record once, maxDepth levels, maxInner writes in all): a delete that would pass
-// them is 409 referenced (Cascade), so a request never deletes without bound. A record that names itself is not queued: it goes with the
-// one deleted (checkNotNamed skips it); a record the chain already wrote is not queued twice. A referrer of a restrict edge is left to
-// checkNotNamed, which runs after the queue.
+// whole delete. The writes count against the chain (a record once, maxDepth levels, maxInner writes in all, and in all of a /batch: see
+// WithBudget): a delete that would pass them is 409 referenced (Cascade), so a request never deletes without bound. A record that names
+// itself is not queued: it goes with the one deleted (checkNotNamed skips it); a record the chain already wrote is not queued twice (so a
+// record two edges or two paths reach is deleted once, whatever the order of the declarations: checkNotNamed skips the queued ones).
+// A record the chain wrote and does not delete stays live, and checkNotNamed refuses the delete. A child the actor cannot delete or get
+// makes the delete 409 referenced, as a referrer of a restrict edge does (the answer names the resource and the edge, never a record), so
+// a parent the actor can see is never 404. A referrer of a restrict edge is left to checkNotNamed, which runs after the queue.
 // ponytail: one read of maxInner+1 referrers, the order (created_at, id) the Store gives; page it when a limit lower than maxInner shows.
 // Law: Reference.cascade_is_chain
 func queueCascade(ctx context.Context, tx model.Tx, r model.Resource, id string) error {
@@ -160,10 +172,15 @@ func queueCascade(ctx context.Context, tx model.Tx, r model.Resource, id string)
 			default:
 				return &Referenced{Resource: in.From, Field: in.Field, Cascade: true}
 			}
+			if q.chain.queued == nil {
+				q.chain.queued = map[[2]string]bool{}
+			}
+			q.chain.queued[[2]string{in.From, kidID}] = true
 			q.runs = append(q.runs, func(ctx context.Context, tx model.Tx) error {
 				_, found, err := OpDelete(ctx, tx, kind, kidID, q.by, 0)
-				if err == nil && !found {
-					return model.ErrNotFound
+				_, denied := errors.AsType[*model.Refusal](err)
+				if denied || err == nil && !found || errors.Is(err, model.ErrNotFound) {
+					return &Referenced{Resource: in.From, Field: in.Field}
 				}
 				return err
 			})

@@ -17,16 +17,30 @@ const (
 )
 
 type (
-	chainKey struct{}
-	queueKey struct{}
-	depthKey struct{}
-	outerKey struct{}
+	chainKey  struct{}
+	queueKey  struct{}
+	depthKey  struct{}
+	outerKey  struct{}
+	budgetKey struct{}
 )
 
-// chain is what one client write and every write below it share: the records written on it and the writes asked for so far.
+// chain is what one client write and every write below it share: the records written on it and the writes asked for so far. shared is
+// the count of the whole request when one request holds several client writes (a /batch: see [WithBudget]), nil otherwise; queued is the
+// records a cascade of the chain has queued for delete.
 type chain struct {
-	total int
-	seen  map[[2]string]bool
+	total  int
+	shared *int
+	seen   map[[2]string]bool
+	queued map[[2]string]bool
+}
+
+// WithBudget makes the writes below ctx count against ONE bound of maxInner inner writes, whatever the number of client writes among them:
+// a /batch of a hundred deletes is one request, not a hundred. The record-once rule stays that of each client write.
+func WithBudget(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(budgetKey{}).(*int); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, budgetKey{}, new(int))
 }
 
 // A capKind is the reason a write of a chain is refused: capNone when it is counted and may be made.
@@ -47,11 +61,14 @@ func (c *chain) take(resource, id string, depth int) capKind {
 		return capSeen
 	case depth+1 > maxDepth:
 		return capDeep
-	case c.total >= maxInner:
+	case c.total >= maxInner, c.shared != nil && *c.shared >= maxInner:
 		return capMany
 	}
 	c.seen[[2]string{resource, id}] = true
 	c.total++
+	if c.shared != nil {
+		*c.shared++
+	}
 	return capNone
 }
 
@@ -67,7 +84,8 @@ type queue struct {
 func begin(ctx context.Context, by model.Stamp) context.Context {
 	c, _ := ctx.Value(chainKey{}).(*chain)
 	if c == nil {
-		c = &chain{seen: map[[2]string]bool{}}
+		shared, _ := ctx.Value(budgetKey{}).(*int)
+		c = &chain{seen: map[[2]string]bool{}, shared: shared}
 		ctx = context.WithValue(ctx, chainKey{}, c)
 	}
 	d, _ := ctx.Value(depthKey{}).(int)

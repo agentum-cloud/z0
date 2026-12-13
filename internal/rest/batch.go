@@ -280,6 +280,7 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 // like any function given to Do.
 func runBatch(ctx context.Context, tx model.Tx, ops []batchOp, by model.Stamp) (model.Record, bool, error) {
 	results := make([]any, 0, len(ops))
+	ctx = engine.WithBudget(ctx) // the bound of inner writes is the request's, every operation together
 	for i, op := range ops {
 		by := by
 		by.At = by.At.Add(time.Duration(i) * time.Microsecond) // records made by one batch keep their order in a list

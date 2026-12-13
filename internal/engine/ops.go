@@ -488,7 +488,7 @@ func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by 
 		if err != nil {
 			return done(out, err)
 		}
-		if err := checkNotNamed(tx, r, id); err != nil {
+		if err := checkNotNamed(ctx, tx, r, id); err != nil {
 			return nil, false, err
 		}
 		return done(out, nil)

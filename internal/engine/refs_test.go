@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -244,8 +246,8 @@ func TestARefusingChildOrARestrictReferrerFailsTheWholeDelete(t *testing.T) {
 		_, _, err := engine.OpDelete(t.Context(), tx, resourceOf(rs, "team"), team, model.Stamp{}, 0)
 		return err
 	})
-	if err == nil {
-		t.Fatal("a team with a member whose rule refuses its delete was deleted")
+	if ref, ok := errors.AsType[*engine.Referenced](err); !ok || ref.Resource != "member" || ref.Field != "team_id" || ref.Cascade {
+		t.Fatalf("a team with a member whose rule refuses its delete: %v, want 409 referenced naming member and team_id (a bare refusal says nothing)", err)
 	}
 	check := func(what string) {
 		t.Helper()
@@ -366,6 +368,228 @@ func TestACascadePastMaxDepthIsReferenced(t *testing.T) {
 		})
 		if ref, refused := errors.AsType[*engine.Referenced](err); c.ok != (err == nil) || !c.ok && (!refused || !ref.Cascade) {
 			t.Errorf("a delete of a root with %d generations below it: %v", c.levels, err)
+		}
+	}
+}
+
+// deleteIn runs the delete of the record id of resource in its own transaction.
+func deleteIn(t *testing.T, ctx context.Context, s model.Store, rs []model.Resource, resource, id string) error {
+	t.Helper()
+	return s.Do(ctx, func(tx model.Tx) error {
+		_, _, err := engine.OpDelete(ctx, tx, resourceOf(rs, resource), id, model.Stamp{}, 0)
+		return err
+	})
+}
+
+// liveAll says each (resource, id) pair is live (want true) or gone.
+func liveAll(t *testing.T, s model.Store, want bool, pairs ...[2]string) {
+	t.Helper()
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		for _, c := range pairs {
+			if isLive(t, tx, c[0], c[1]) != want {
+				t.Errorf("the %s %s is live: %v, want %v", c[0], c[1], !want, want)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Law Reference.cascade_is_chain (the hidden child, review of G5-C): a child the actor cannot get, and one whose rule refuses its delete,
+// make the delete of a parent the actor can see 409 referenced, which is a restrict edge's answer: never 404 (the actor would take the
+// team for gone) and never a bare refusal. The answer names the resource and the edge, no record; nothing is deleted.
+func TestAHiddenChildIsReferencedNotNotFoundAndTheParentStays(t *testing.T) {
+	rs := model.Link([]model.Resource{
+		{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}},
+		{Name: "vault", Plural: "vaults", // the actor can create one and never get, change or delete it
+			Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+				if req.Op == model.OpCreate {
+					return model.Allow(), nil
+				}
+				return model.Deny(), nil
+			},
+			Fields: []model.Field{{Name: "team_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true}}},
+	})
+	s := testdb.NewStore(t, rs...)
+	var team, vault string
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		team = created(t, tx, rs, "team", model.Record{})
+		rec := model.NewRecord(model.Record{"team_id": team}, model.Stamp{})
+		vault = rec["id"].(string)
+		return tx.Insert("vault", rec)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := deleteIn(t, t.Context(), s, rs, "team", team)
+	ref, ok := errors.AsType[*engine.Referenced](err)
+	if !ok || ref.Resource != "vault" || ref.Field != "team_id" || ref.Cascade || errors.Is(err, model.ErrNotFound) || strings.Contains(err.Error(), vault) {
+		t.Fatalf("a delete of a team with a child the actor cannot get: %v, want 409 referenced naming vault and team_id, no record", err)
+	}
+	liveAll(t, s, true, [2]string{"team", team}, [2]string{"vault", vault})
+}
+
+// Law Reference.cascade_is_chain (a record that names itself): a self edge with Cascade() does not queue the record itself (it would find
+// itself deleted: not found); it goes with the one deleted, and so does the record below it.
+func TestACascadeSelfNamedRecordGoesWithTheDelete(t *testing.T) {
+	rs := model.Link([]model.Resource{{Name: "employee", Plural: "employees", Fields: []model.Field{
+		{Name: "manager_id", Type: model.Ref, Target: "employee", Optional: true, Filter: true, Cascade: true}}}})
+	s := testdb.NewStore(t, rs...)
+	var boss, sub string
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		boss = created(t, tx, rs, "employee", model.Record{})
+		if _, _, err := engine.OpPatch(t.Context(), tx, rs[0], boss, model.Record{"manager_id": boss}, model.Stamp{}, 0); err != nil {
+			return err
+		}
+		sub = created(t, tx, rs, "employee", model.Record{"manager_id": boss})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteIn(t, t.Context(), s, rs, "employee", boss); err != nil {
+		t.Fatalf("a delete of an employee that names itself, with one below it: %v", err)
+	}
+	liveAll(t, s, false, [2]string{"employee", boss}, [2]string{"employee", sub})
+}
+
+// Law Reference.cascade_is_chain (the diamond): a record the cascade reaches by two paths is deleted once, and the answer does not depend on
+// the order of the declarations. A pin names a team and a member of it, both edges Cascade(): whether pin or member is declared first, the
+// delete of the team passes (the member's check B does not take the pin, which the team's cascade has queued, for a live referrer). A
+// record that names the team through two Cascade() edges is one delete too.
+func TestACascadeReachingARecordTwiceDeletesItOnceWhateverTheDeclarationOrder(t *testing.T) {
+	team := model.Resource{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}}
+	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "team_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true}}}
+	pin := model.Resource{Name: "pin", Plural: "pins", Fields: []model.Field{
+		{Name: "team_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true},
+		{Name: "member_id", Type: model.Ref, Target: "member", Filter: true, Cascade: true}}}
+	pair := model.Resource{Name: "pair", Plural: "pairs", Fields: []model.Field{
+		{Name: "a_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true, Inverse: "pairs_a"},
+		{Name: "b_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true, Inverse: "pairs_b"}}}
+	for name, order := range map[string][]model.Resource{"member first": {team, member, pin, pair}, "pin first": {team, pin, member, pair}} {
+		t.Run(name, func(t *testing.T) {
+			rs := model.Link(slices.Clone(order))
+			s := testdb.NewStore(t, rs...)
+			var ids [][2]string
+			var teamID string
+			if err := s.Do(t.Context(), func(tx model.Tx) error {
+				teamID = created(t, tx, rs, "team", model.Record{})
+				m := created(t, tx, rs, "member", model.Record{"team_id": teamID})
+				p := created(t, tx, rs, "pin", model.Record{"team_id": teamID, "member_id": m})
+				q := created(t, tx, rs, "pair", model.Record{"a_id": teamID, "b_id": teamID})
+				ids = [][2]string{{"team", teamID}, {"member", m}, {"pin", p}, {"pair", q}}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := deleteIn(t, t.Context(), s, rs, "team", teamID); err != nil {
+				t.Fatalf("a delete of a team a pin reaches by two paths and a pair by two edges: %v", err)
+			}
+			liveAll(t, s, false, ids...)
+		})
+	}
+}
+
+// Law Reference.cascade_is_chain (a record the chain wrote and does not delete): a Do creates a badge of a team and then deletes the team;
+// the cascade does not delete a record the same request wrote, and the delete is refused 409 referenced (never left live under a deleted
+// team): nothing is deleted.
+func TestACascadeLeavesNoLiveKidWhenTheRequestAlreadyWroteIt(t *testing.T) {
+	rs, s := cascadeApp(t)
+	err := s.Do(t.Context(), func(tx model.Tx) error {
+		team := created(t, tx, rs, "team", model.Record{})
+		h := engine.NewHandle(t.Context(), tx, rs[0].Peers, model.Stamp{})
+		if _, err := h.Create("badge", map[string]any{"team_id": team}); err != nil {
+			t.Fatalf("a create of a badge: %v", err)
+		}
+		_, err := h.Delete("team", team)
+		if ref, ok := errors.AsType[*engine.Referenced](err); !ok || ref.Resource != "badge" {
+			t.Errorf("a delete of a team whose badge the same Do made: %v, want 409 referenced naming badge", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Law Reference.cascade_is_chain (the bound of a request): one bound of maxInner writes serves every client write of a request (a /batch's
+// operations, [engine.WithBudget]): two teams of 600 badges each go one by one, and in one budget the second is 409 referenced.
+func TestTheBoundOfACascadeIsTheRequestsNotEachWrites(t *testing.T) {
+	rs, s := cascadeApp(t)
+	var teams [2]string
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		for i := range teams {
+			teams[i] = created(t, tx, rs, "team", model.Record{})
+			for range 600 {
+				if err := tx.Insert("badge", model.NewRecord(model.Record{"team_id": teams[i]}, model.Stamp{})); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	both := func(ctx context.Context) error {
+		return s.Do(ctx, func(tx model.Tx) error {
+			for _, team := range teams {
+				if _, _, err := engine.OpDelete(ctx, tx, resourceOf(rs, "team"), team, model.Stamp{}, 0); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	err := both(engine.WithBudget(t.Context()))
+	if ref, ok := errors.AsType[*engine.Referenced](err); !ok || !ref.Cascade || ref.Resource != "badge" {
+		t.Fatalf("two deletes of 600 cascading badges in one budget: %v, want 409 referenced (Cascade)", err)
+	}
+	liveAll(t, s, true, [2]string{"team", teams[0]}, [2]string{"team", teams[1]})
+	if err := both(t.Context()); err != nil {
+		t.Errorf("two deletes of 600 cascading badges, each its own request: %v", err)
+	}
+}
+
+// Law Reference.cascade_is_chain (Inv under SERIALIZABLE, review of G5-C): a delete of a team that cascades and a create of a badge of the
+// same team, at once: whichever PostgreSQL aborts, the retry sees the other, and no live badge names a deleted team. Run with -count.
+func TestACascadeAgainstANewReferrerLeavesNoOrphan(t *testing.T) {
+	rs, s := cascadeApp(t)
+	for round := range 30 {
+		var team string
+		if err := s.Do(t.Context(), func(tx model.Tx) error {
+			team = created(t, tx, rs, "team", model.Record{})
+			created(t, tx, rs, "badge", model.Record{"team_id": team})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var badge string
+		var delErr, addErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			delErr = deleteIn(t, t.Context(), s, rs, "team", team)
+		}()
+		go func() {
+			defer wg.Done()
+			addErr = s.Do(t.Context(), func(tx model.Tx) error {
+				rec, err := engine.OpCreate(t.Context(), tx, resourceOf(rs, "badge"), model.Record{"team_id": team}, model.Stamp{})
+				if err == nil {
+					badge = rec["id"].(string)
+				}
+				return err
+			})
+		}()
+		wg.Wait()
+		if delErr != nil {
+			t.Fatalf("round %d: the delete of the team: %v", round, delErr)
+		}
+		if _, refused := errors.AsType[*engine.Invalid](addErr); addErr != nil && !refused {
+			t.Fatalf("round %d: the create of the badge: %v", round, addErr)
+		}
+		liveAll(t, s, false, [2]string{"team", team})
+		if addErr == nil {
+			liveAll(t, s, false, [2]string{"badge", badge})
 		}
 	}
 }
