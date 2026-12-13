@@ -57,7 +57,8 @@ import (
 func authOption() z0.Option {
 	return z0.WithAuth("https://shop.test", func(_ context.Context, tok string) (z0.Principal, error) {
 		p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{"https://shop.test", "https://shop.test/mcp"}, Scopes: []string{
-			"invoices:read", "invoices:create", "decisions:read", "decision_versions:read"}}
+			"invoices:read", "invoices:list", "invoices:create", "decisions:read", "decisions:list", "decision_versions:read",
+			"decision_versions:list"}}
 		switch tok {
 		case "ann", "bob":
 		case "bot":
