@@ -45,7 +45,7 @@ func TestConfirmsFactAdmitsOnlyTheOwnersOwnFact(t *testing.T) {
 		"an agent behind it":               {func(q *model.Request) { q.Via = "bot" }, false},
 		"a Hook's inner write":             {func(q *model.Request) { q.Outer = &model.Request{Resource: "x"} }, false},
 		"a create":                         {func(q *model.Request) { q.Old, q.New = nil, model.Record{"id": "1", "state": "new"} }, false}, // New at the Default: Old alone refuses it
-		"no record left":                   {func(q *model.Request) { q.New = nil }, false},                                                 // New alone refuses it
+		"no record left":                   {func(q *model.Request) { q.New = nil }, false},                                                 // here effectFault refuses it too (state is Strict); the solo case below holds the New conjunct alone
 		"another action's Input too (M1)":  {func(q *model.Request) { q.New = model.Record{"id": "1", "state": "proved", "ref": "y"} }, false},
 		"its own Input and another's (M1)": {func(q *model.Request) { q.New = model.Record{"id": "1", "state": "proved", "note": "x", "ref": "y"} }, false},
 	} {
@@ -65,6 +65,22 @@ func TestConfirmsFactAdmitsOnlyTheOwnersOwnFact(t *testing.T) {
 	q.Handler = ""
 	if confirmsFact(t.Context(), unowned, q) {
 		t.Error("confirmsFact with no mark: true, want false (the owner \"\" must not admit it)")
+	}
+	// a resource whose only action is the confirming one and whose field is not Strict: effectFault has nothing to refuse, so only the
+	// req.New != nil conjunct refuses a record that is gone (the control: the same request with its record is admitted)
+	solo := model.Resource{Name: "solo",
+		Fields:   []model.Field{{Name: "state", Type: model.String, Enum: []string{"new", "proved"}, Default: "new"}},
+		Moves:    []model.Move{{Name: "prove", Field: "state", To: "proved", From: []string{"new"}}},
+		Only:     map[string]string{"prove": "h"},
+		Confirms: map[string]bool{"prove": true},
+	}
+	soloReq := model.Request{Resource: "solo", Op: model.OpPatch, Action: "prove", Handler: "h", Old: old, New: model.Record{"id": "1", "state": "proved"}}
+	if !confirmsFact(t.Context(), solo, soloReq) {
+		t.Error("solo: the confirming write of its own handler is refused, so the case below proves nothing")
+	}
+	soloReq.New = nil
+	if confirmsFact(t.Context(), solo, soloReq) {
+		t.Error("solo with no record left: true, want false (the New conjunct alone refuses it)")
 	}
 	bare := r
 	bare.Confirms = nil

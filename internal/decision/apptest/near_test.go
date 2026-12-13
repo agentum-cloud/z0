@@ -195,26 +195,38 @@ func TestNearNamesWhatTheCallerCanCompute(t *testing.T) {
 }
 
 // 18.41 L2: the direct path (a patch of a stored record, judged on the stored row) names the nearest row for a caller who may get the
-// version of the table, and for nobody else: gate 1 comes before the naming there too (red when nearest runs before it: cal gets a near).
+// version of the table, and for nobody else: gate 1 comes before the naming there too. The reads count holds the order: a caller who may not
+// get the version makes only the reads of the refusal itself, so cal's count is red when nearest runs before gate 1 (it would read the conjuncts).
 func TestNearOnAPatchOfAStoredRecord(t *testing.T) {
 	edit := `{"key":"edit","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"qty","gte":5}]},"then":{"effect":"allow"}}`
 	w := newNearOf(t, "", readRow+","+edit)
 	id, etag := w.sale(1, 500)
-	refused := func(who string) map[string]any {
+	refused := func(who string) (map[string]any, int) { // the reason's body and the reads of the record this one patch made
 		t.Helper()
+		w.spy.mu.Lock()
+		before := w.spy.reads[who]
+		w.spy.mu.Unlock()
 		code, got, _ := send(t, who, http.MethodPatch, w.url+"/sales/"+id, `{"qty":2}`, "If-Match", etag)
 		var p map[string]any
 		if code != http.StatusForbidden || json.Unmarshal([]byte(got), &p) != nil {
 			t.Fatalf("%s patches: %d %s, want a 403", who, code, got)
 		}
-		return p
+		w.spy.mu.Lock()
+		defer w.spy.mu.Unlock()
+		return p, w.spy.reads[who] - before
 	}
-	near, _ := refused("ann")["near"].(map[string]any)
+	p, annReads := refused("ann")
+	near, _ := p["near"].(map[string]any)
 	if failed, _ := near["failed"].([]any); near == nil || near["row"] != "edit" || !slices.Equal(failed, []any{"/rows/1/when/all/1"}) {
 		t.Errorf("ann: near %v, want the row edit at /rows/1/when/all/1", near)
 	}
-	if p := refused("cal"); p["near"] != nil || p["row"] != "default" {
+	p, calReads := refused("cal")
+	if p["near"] != nil || p["row"] != "default" {
 		t.Errorf("cal may not get the version: want today's answer with no near, got %v", p)
+	}
+	// the refusal alone judges the allow row edit, two reads (a row is true, else its negation); naming its conjuncts is more, and only for the caller who may be told
+	if calReads != 2 || annReads <= calReads {
+		t.Errorf("reads of the record: cal %d, ann %d: cal makes the 2 reads of the refusal, ann those and the conjuncts", calReads, annReads)
 	}
 }
 

@@ -287,6 +287,14 @@ func exprMatchesStore(t *testing.T, s model.Store) {
 			`{"field":"v_int","lt":{"ref":"$input.bad"}}`,
 			`{"field":"v_ref","in":{"ref":"$input.up"}}`,
 			`{"field":"v_ref","not_in":{"ref":"$input.vals"}}`,
+			// the set atoms (VERDICT-18.20 L4): the chain column is a set (empty for a direct write), a text column or a text member that is NULL makes the set NULL
+			`{"field":"created_via","intersects":{"set":["z"]}}`,
+			`{"field":"created_via","subset":{"set":[{"ref":"$row.v_string"}]}}`,
+			`{"field":"created_via","superset":{"set":[]}}`,
+			`{"field":"created_via","eq":{"set":[]}}`,
+			`{"field":"created_via","ne":{"intersection":[{"set":["a"]},{"set":["b"]}]}}`,
+			`{"field":"v_string","in":{"union":[{"set":["a"]},{"set":[{"ref":"$row.v_string"}]}]}}`,
+			`{"field":"v_string","not_in":{"difference":[{"set":["a","b"]},{"set":["b"]}]}}`,
 		}
 		if k > 0 {
 			ws = append(ws, `{"field":"v_decimal","gt":`+input(k)+`}`, fmt.Sprintf(`{"field":"$input.i%d","eq":null}`, rng.IntN(k)),
@@ -302,7 +310,10 @@ func exprMatchesStore(t *testing.T, s model.Store) {
 			}
 			return fmt.Sprintf(`{%q:[%s,%s]}`, one("any", "all"), cond(k, depth+1), cond(k, depth+1))
 		}
-		switch rng.IntN(11) {
+		switch rng.IntN(12) {
+		case 11: // a text input is a set of one (or the chain it holds) on the left of a set operator, a set value on the right
+			return one(`{"field":"$input.s","in":{"set":["a","b"]}}`, `{"field":"$input.s","intersects":{"set":["a"]}}`, `{"field":"$input.s","subset":{"set":["a","b"]}}`,
+				`{"field":"$input.r","not_in":{"union":[{"set":["x"]},{"set":["a","b"]}]}}`, `{"field":"$input.s","superset":{"intersection":[{"set":["a"]},{"set":["b"]}]}}`)
 		case 8, 9:
 			return one(`{"field":"v_ref","in":{"ref":"$input.vals"}}`, `{"field":"v_ref","not_in":{"ref":"$input.up"}}`,
 				`{"field":"$input.me","in":{"ref":"$input.up"}}`, `{"field":"$input.r","not_in":{"ref":"$input.vals"}}`)
@@ -333,7 +344,8 @@ func exprMatchesStore(t *testing.T, s model.Store) {
 		return fmt.Sprintf(`{"field":%q,%q:%s}`, left, one("eq", "ne", "gt", "gte", "lt", "lte"), value())
 	}
 	words := []string{`"count"`, `"sum"`, `"min"`, `"max"`, `"mean"`, `"median"`, `"+"`, `"-"`, `"*"`, `"/"`,
-		`in":{"ref":"$input.vals"}`, `in":{"ref":"$input.up"}`, `in":{"ref":"$input.nums"}`}
+		`in":{"ref":"$input.vals"}`, `in":{"ref":"$input.up"}`, `in":{"ref":"$input.nums"}`,
+		`"intersects"`, `"subset"`, `"superset"`, `"union"`, `"intersection"`, `"difference"`}
 	seen, tris, judged := map[string]int{}, map[model.Tri]int{}, 0
 	for range 500 {
 		k := 1 + rng.IntN(3)
