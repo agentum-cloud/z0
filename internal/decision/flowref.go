@@ -103,7 +103,7 @@ func (j *Judge) flowID(ctx context.Context, name string, own bool) (string, bool
 		return "", false
 	}
 	id := versionlife.Str(rows[0], "id")
-	if !own && j.core(ctx, model.Request{Resource: resFlow, Op: model.OpGet, ID: id, Old: rows[0]}) != nil {
+	if !own && j.core(ctx, model.Request{Resource: resFlow, Op: model.OpGet, ID: id, Old: rows[0], At: model.AtFrom(ctx)}) != nil {
 		return "", false
 	}
 	return id, true

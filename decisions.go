@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -66,6 +67,11 @@ func (decisionVersion) Edges() []Edge { return []Edge{To("decision", decision{})
 
 // coreSchemas are the schema types core declares for every app, after the app's own.
 var coreSchemas = []Interface{decision{}, decisionVersion{}, flow{}, flowVersion{}, flowRun{}, flowStep{}, flowWait{}, approvalRequest{}, approval{}}
+
+// isCoreSchema says name is a resource of [coreSchemas], never an app's or a plugin's.
+func isCoreSchema(name string) bool {
+	return slices.ContainsFunc(coreSchemas, func(s Interface) bool { r, _, _ := resourceOf(s); return r.Name == name })
+}
 
 // plugLoginMethods: see Plugin.LoginMethods.
 func plugLoginMethods(names ...string) Option {

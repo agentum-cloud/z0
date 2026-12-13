@@ -586,6 +586,9 @@ func (r Resource) expr(e *Expr, size *scopeSize) (*Expr, error) {
 			out.Type = Decimal
 		}
 	case ExprRow: // r is the resource whose where this is
+		if !size.inWhere {
+			return nil, fmt.Errorf("the scope of %s reads a row outside the where of an aggregate: the record judged is read by its field", r.Name)
+		}
 		if e.Field == WritersField {
 			if !r.Writers {
 				return nil, fmt.Errorf("the scope reads the writers of %s, which keeps none", r.Name)
@@ -702,9 +705,9 @@ func (r Resource) checkAggregate(e *Expr, size *scopeSize) (*Expr, error) {
 // where is the where of an aggregate or of values over r: a tree of its own, whose depth starts again and whose nodes and aggregates
 // are counted with the rest.
 func (r Resource) where(conds []Cond, size *scopeSize) ([]Where, error) {
-	was := size.deny
-	size.deny = false
-	defer func() { size.deny = was }()
+	was, wasIn := size.deny, size.inWhere
+	size.deny, size.inWhere = false, true
+	defer func() { size.deny, size.inWhere = was, wasIn }()
 	return r.scope(conds, 1, size)
 }
 

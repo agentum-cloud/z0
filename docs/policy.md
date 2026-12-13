@@ -10,7 +10,7 @@ authenticate anyone (with `WithAuth`, [auth.md](auth.md), the actor is the token
 ## The table
 
 An app gives its first tables as a JSON list of `{"name", "resource", "table"}` to `z0.WithSeed(data)` (the examples keep it in
-`policy/seed.json`); a table that does not check against the app stops the start. `WithSeed` may be given more than once (the app's own tables and those of a module that keeps a resource of its own, as `contrib/identity` does for `session`): the entries are taken in the order given, and a resource or a name given twice stops the start (exit 2), naming both entries. A seed is the first table of a resource only; a later change is a new version. This one lets anyone signed in read the published posts,
+`policy/seed.json`); a table that does not check against the app stops the start. The literal `"@owners"` (core's own placeholder for the owners' ids) is refused in a table, at a save and in a `WithSeed` alike: name the ids. `WithSeed` may be given more than once (the app's own tables and those of a module that keeps a resource of its own, as `contrib/identity` does for `session`): the entries are taken in the order given, and a resource or a name given twice stops the start (exit 2), naming both entries. A seed is the first table of a resource only; a later change is a new version. This one lets anyone signed in read the published posts,
 and an author read and change their own:
 
 ```json

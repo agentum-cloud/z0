@@ -182,6 +182,7 @@ func (c config) handlerFault(rs []model.Resource) error {
 			}
 		}
 	}
+	errs = append(errs, c.coreOnlyFaults()...)
 	claims := c.onlyClaims(rs)
 	owner := map[Need]string{} // the owner of each Only entry; a PUT and a PATCH both modify the record, so update is keyed as patch: one claim
 	for _, cl := range claims {
@@ -266,6 +267,19 @@ func (c config) handlerFault(rs []model.Resource) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// coreOnlyFaults are the Only entries of a handler on a resource of core's: core's own writes of it are no handler's, so no claim is
+// admitted (the OnlyEffect law holds as it is).
+func (c config) coreOnlyFaults() (errs []error) {
+	for _, h := range c.marks {
+		for _, n := range h.Only {
+			if isCoreSchema(n.Resource) {
+				errs = append(errs, fmt.Errorf("WithHandler %q: the Only %s of %q: the resource %q is core's: no handler claims its actions", h.Name, n.Op, n.Resource, n.Resource))
+			}
+		}
+	}
+	return errs
 }
 
 // onlyClaim is one Only entry and its owner: a handler's Name, or model.CoreOwner.

@@ -460,6 +460,7 @@ type scopeSize struct {
 	nodes, aggs int
 	root        *Resource             // the record judged, which an ExprOuter reads at any depth
 	deny        bool                  // inside the deny side of an Unless, which reads no data and does not nest
+	inWhere     bool                  // inside the where of an aggregate or of values, whose ExprRow reads the row of that read
 	seen        map[string]bool       // the Canon of every aggregate and list counted
 	read        map[*Expr]checkedRead // by the read as the rule states it
 	span        map[*Expr]int         // by a checked read: its nodes with the reads inside it written out
@@ -492,7 +493,7 @@ func (size *scopeSize) once(e *Expr, build func(*scopeSize) (*Expr, error)) (*Ex
 		}
 		return c.out, size.add(c.nodes, c.aggs) // no encoding tells it from another: it counts at each use
 	}
-	own := &scopeSize{root: size.root, deny: size.deny, seen: size.seen, read: size.read, span: size.span}
+	own := &scopeSize{root: size.root, deny: size.deny, inWhere: size.inWhere, seen: size.seen, read: size.read, span: size.span}
 	out, err := build(own)
 	if err != nil {
 		return nil, err

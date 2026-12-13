@@ -62,8 +62,9 @@ type config struct {
 	ownerLookup  *ownerLookup
 	ownerLookups int
 
-	pluginSchemas []Interface // WithPlugin: the schemas of the plugins, in the order given; joined to the app's by config.resources
-	pluginErrs    error       // WithPlugin: a setting key that is not under the plugin's name
+	pluginSchemas []Interface   // WithPlugin: the schemas of the plugins, in the order given; joined to the app's by config.resources
+	pluginErrs    error         // WithPlugin: a setting key that is not under the plugin's name
+	pluginPaths   []pluginPaths // WithPlugin: whose public path is whose; checked by publicFault
 
 	searchFold func(string) string // WithSearchFold; nil is Unicode's
 
@@ -295,6 +296,36 @@ func (c config) publicFault(rs []model.Resource) error {
 	for _, p := range slices.Sorted(maps.Keys(c.ownAuth)) {
 		if _, ok := c.public[p]; !ok {
 			err = errors.Join(err, fmt.Errorf("WithPublicAuthorization: %q is not a path given to WithPublic", p))
+		}
+	}
+	return errors.Join(err, c.pathOwnerFault())
+}
+
+// pluginPaths is what one plugin names of the exact paths: the paths it serves and the two lists that tie to them.
+type pluginPaths struct {
+	name                string
+	public, auth, cross []string
+}
+
+// pathOwnerFault is the plugin that names, in PublicAuthorization or CrossOrigin, the public path of another plugin: the other's handler
+// would see the Authorization header, or take the requests of another origin, on the strength of a declaration it did not make.
+func (c config) pathOwnerFault() (err error) {
+	owner := map[string]string{}
+	for _, pp := range c.pluginPaths {
+		for _, p := range pp.public {
+			owner[p] = pp.name
+		}
+	}
+	for _, pp := range c.pluginPaths {
+		for _, p := range pp.auth {
+			if o, ok := owner[p]; ok && o != pp.name {
+				err = errors.Join(err, fmt.Errorf("WithPlugin %q: the PublicAuthorization %q is a PublicPaths of %q, not of its own", pp.name, p, o))
+			}
+		}
+		for _, p := range pp.cross {
+			if o, ok := owner[p]; ok && o != pp.name {
+				err = errors.Join(err, fmt.Errorf("WithPlugin %q: the CrossOrigin %q is a PublicPaths of %q: only its plugin leaves its requests of another origin", pp.name, p, o))
+			}
 		}
 	}
 	return err

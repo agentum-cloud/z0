@@ -96,7 +96,7 @@ type Plugin struct {
 	// [WithMiddleware] chain with no token and no principal (a Public path gets it anyway). z0 adds no CORS header: the handler or the
 	// middleware of the path sends them and decides what it takes from another origin. NEVER list a path whose handler takes a cookie, or
 	// anything else a browser sends by itself, as the proof of who asks: any page could then act as its visitor. The Host check stays. A path
-	// follows the rules of PublicPaths; it needs not be one of them.
+	// follows the rules of PublicPaths; it needs not be one of them, but it may not be a public path of another plugin.
 	CrossOrigin []string
 	// Bearer wraps the routes the plugin serves behind the token, as [WithMiddleware] does.
 	Bearer func(http.Handler) http.Handler
@@ -166,6 +166,7 @@ func WithPlugin(p Plugin) (Handler, Option) {
 	return h, func(c *config) {
 		register(c)
 		c.pluginSchemas = append(c.pluginSchemas, p.Schemas...)
+		c.pluginPaths = append(c.pluginPaths, pluginPaths{p.Name, p.PublicPaths, p.PublicAuthorization, p.CrossOrigin})
 		for _, s := range p.Settings {
 			if s == nil || reflect.ValueOf(s).IsNil() { // settingsFault says it
 				continue

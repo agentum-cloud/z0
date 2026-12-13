@@ -231,6 +231,7 @@ func TestWithHandlerRefusesABadOnly(t *testing.T) {
 		"under the patch": {[]Need{{"chore", OpPatch}}, []Need{{"chore", "close"}}, "covers every action"},
 		"under the put":   {[]Need{{"chore", OpUpdate}}, []Need{{"chore", "close"}}, "covers every action"},
 		"put and patch":   {[]Need{{"chore", OpPatch}}, []Need{{"chore", OpUpdate}}, "one entry has one owner"},
+		"core's resource": {[]Need{{"decision", "activate"}}, nil, `the resource "decision" is core's: no handler claims its actions`},
 		"good":            {[]Need{{"chore", OpPatch}, {"chore", "close"}, {"chore", OpCreate}}, nil, ""},
 		"patch alone":     {[]Need{{"chore", OpPatch}}, nil, "leads stage to its Default"},                         // reopen's To is the Default: the patch claim takes it, so create is needed (S1)
 		"patch, create 2": {[]Need{{"chore", OpPatch}}, []Need{{"chore", OpCreate}}, "leads stage to its Default"}, // create by another handler is no help

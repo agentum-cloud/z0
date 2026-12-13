@@ -54,7 +54,7 @@ func (c *catalogue) decision(ctx context.Context, name string, own bool) (string
 		row = rows[0]
 	}
 	id := versionlife.Str(row, "id")
-	return id, own || c.allowed(ctx, model.Request{Resource: ResDecision, Op: model.OpGet, ID: id, Old: row}) == nil
+	return id, own || c.allowed(ctx, model.Request{Resource: ResDecision, Op: model.OpGet, ID: id, Old: row, At: model.AtFrom(ctx)}) == nil
 }
 
 // operation is one row of the catalogue of a resource, with the resource it is of.
