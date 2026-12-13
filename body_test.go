@@ -82,6 +82,7 @@ func TestSchemaAgreesWithCheck(t *testing.T) {
 		`{"name":"abc","n":0}`, `{"name":"abc","n":1}`, `{"name":"abc","n":2}`, `{"name":"abc","n":8}`, `{"name":"abc","n":9}`, `{"name":"abc","n":10}`,
 		`{"name":"abc","kind":"a"}`, `{"name":"abc","kind":"b"}`, `{"name":"abc","kind":"c"}`, `{"name":"abc","kind":null}`,
 		`{"name":"abc","code":"abc"}`, `{"name":"abc","code":"ab1"}`, `{"name":"abc","code":"1ab"}`, `{"name":"abc","code":""}`,
+		`{"name":"abc","n":null}`, `{"name":"abc","code":null}`, `{"name":null}`,
 		`{"n":3}`, `{}`, `{"name":"abc","extra":1}`, `{"name":1}`, `{"name":"abc","n":"3"}`, `{"name":"abc","n":1.5}`,
 	} {
 		var plain map[string]any
@@ -97,6 +98,24 @@ func TestSchemaAgreesWithCheck(t *testing.T) {
 		bySchema, byCheck := resolved.Validate(plain) == nil, testBody.Check(numbered) == nil
 		if bySchema != byCheck {
 			t.Errorf("%s: the schema says %v, Check says %v", body, bySchema, byCheck)
+		}
+	}
+}
+
+// A body holds no field z0 or the database makes (rg3a-7), and a Pattern that only compiles once anchored is refused (rg3a-6).
+func TestABodyRefusesWhatItCannotCheck(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		b    Body
+		want string
+	}{
+		"digest":    {Body{String("k").Digest("zk_")}, "made by z0 or the database"},
+		"hint":      {Body{String("k").Digest("zk_"), String("h").HintOf("k", 4)}, "made by z0 or the database"},
+		"generated": {Body{String("g").MaxLen(5).Generated()}, "made by z0 or the database"},
+		"breakout":  {Body{String("p").MaxLen(20).Pattern(`[a-z]+)|(.*`)}, "not an RE2 expression"},
+	} {
+		if got := strings.Join(c.b.faults(), "; "); !strings.Contains(got, c.want) {
+			t.Errorf("%s: faults %q, want %q", name, got, c.want)
 		}
 	}
 }

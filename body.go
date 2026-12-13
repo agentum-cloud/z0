@@ -55,6 +55,9 @@ func (b Body) faults() []string {
 		if f.Type == model.JSON || f.Type == model.File || f.Type == model.Ref {
 			out = append(out, fmt.Sprintf("field %q is %s: a body field is a value of a bounded type", f.Name, f.Type))
 		}
+		if f.Given() { // a Digest, its Hint, a previous digest, a window end, a Generated field: z0 or the database makes it, no body holds it
+			out = append(out, fmt.Sprintf("field %q is made by z0 or the database: no body field is", f.Name))
+		}
 	}
 	for _, p := range model.Problems(model.ValidateAll([]model.Resource{{Name: "body", Plural: "bodies", Unstored: true, Fields: fs}})) {
 		out = append(out, p.Msg)
@@ -98,7 +101,14 @@ func (b Body) Read(w http.ResponseWriter, r *http.Request) (map[string]any, bool
 // not Optional and has no Default; the same function that makes the schema of a record.
 func (b Body) Schema() map[string]any {
 	fs, _ := b.fields()
-	return model.FieldsSchema(fs, map[string]any{}, nil)
+	s := model.FieldsSchema(fs, map[string]any{}, nil)
+	props, _ := s["properties"].(map[string]any)
+	for _, f := range fs { // an Optional member sent as null is left out, as a create of a resource reads it (Check)
+		if c, ok := props[f.Name].(map[string]any); ok && f.Optional {
+			model.AdmitNull(f, c)
+		}
+	}
+	return s
 }
 
 // bodyLimit is the most bytes a body of fs may have: room for each field's name and punctuation and its longest value at twelve bytes a

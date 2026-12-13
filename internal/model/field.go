@@ -245,6 +245,9 @@ func compiledPattern(p string) (*regexp.Regexp, error) {
 	if re, ok := patterns.Load(p); ok {
 		return re.(*regexp.Regexp), nil
 	}
+	if _, err := regexp.Compile(p); err != nil { // on its own first: "[a-z]+)|(.*" breaks out of the anchors, and compiles only wrapped
+		return nil, err
+	}
 	re, err := regexp.Compile(AnchoredPattern(p))
 	if err == nil {
 		patterns.Store(p, re)

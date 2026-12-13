@@ -66,7 +66,8 @@ func refusedActivate(ctx context.Context, op model.Op, err error) bool {
 // the move's From held by pending), then the rule is asked the move activate (op patch) on the record the Hook left; when both allow,
 // the digest and the hint are put in that record and the value is given to the holder. The answer is that record, and ok. A Hook or a
 // table that refuses the activate (a refusal, a scope the token lacks) leaves the create as it is, pending, with no value, and the writes
-// the Hook asked for are dropped: ok is false. A record the Hook leaves in no legal step or other than the move makes (checkActivated), and an error of the database, are returned.
+// the Hook asked for are dropped: ok is false. A Hook's z0.StepUp is held until the rule allows the activate, and is then the answer (a 401, the
+// key is not made). A record the Hook leaves in no legal step or other than the move makes (checkActivated), and an error of the database, are returned.
 func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d model.Field, pending model.Record, h *model.Holder) (rec model.Record, ok bool, err error) {
 	if q, _ := ctx.Value(queueKey{}).(*queue); q != nil {
 		n, seen, total := len(q.runs), maps.Clone(q.chain.seen), q.chain.total
@@ -87,7 +88,13 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 	}
 	req := request(ctx, r, model.OpPatch)
 	req.Action, req.Old = model.ActivateMove, pending
-	rec, err = runHook(ctx, tx, r, req, rec)
+	hooked, err := runHook(ctx, tx, r, req, rec)
+	stepUp := stepUpOf(err) // z0.StepUp: held as OpCreate holds it, the rule is asked first (a refusal of the rule leaves the key pending), and the 401 is the answer where it allows
+	if stepUp != nil {
+		err = nil
+	} else {
+		rec = hooked
+	}
 	if err == nil {
 		if err = checkActivated(r, pending, rec, model.ActivateMove); err == nil {
 			if err = checkImmutable(r, pending, rec, namedInput(ctx, r, pending, rec)); err == nil {
@@ -107,6 +114,9 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 	}
 	if err != nil || !in {
 		return nil, false, err
+	}
+	if stepUp != nil {
+		return nil, false, stepUp
 	}
 	if err := give(tx, r, d, rec, h); err != nil {
 		return nil, false, err

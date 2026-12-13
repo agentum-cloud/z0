@@ -116,20 +116,26 @@ func PatchSchema(r Resource) map[string]any {
 			continue
 		}
 		c := map[string]any(JSONSchema(f, true))
-		if t, ok := Types[f.Type].Schema["type"].(string); ok { // a JSON field has no type: any value, null included
-			c["type"] = []string{t, "null"}
-		}
-		if e, ok := c["enum"].([]string); ok { // null removes the field, so it is a value of the patch
-			vals := make([]any, 0, len(e)+1)
-			for _, v := range e {
-				vals = append(vals, v)
-			}
-			c["enum"] = append(vals, nil)
-		}
+		AdmitNull(f, c)       // null removes the field, so it is a value of the patch
 		delete(c, "required") // a patch may name part of an object
 		props[f.Name] = c
 	}
 	return map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+}
+
+// AdmitNull makes c, the schema of f, accept null as well: the patch removes a field by it, and an Optional member sent as null is left out
+// (Check reads null as absent). A JSON field has no type: any value, null included.
+func AdmitNull(f Field, c map[string]any) {
+	if t, ok := Types[f.Type].Schema["type"].(string); ok {
+		c["type"] = []string{t, "null"}
+	}
+	if e, ok := c["enum"].([]string); ok {
+		vals := make([]any, 0, len(e)+1)
+		for _, v := range e {
+			vals = append(vals, v)
+		}
+		c["enum"] = append(vals, nil)
+	}
 }
 
 // MoveSchema is the body of a move: the Input fields as a patch has them, and the field a MoveAny ends in, which it must have.

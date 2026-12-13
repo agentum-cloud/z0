@@ -193,18 +193,61 @@ func (c config) crossSet() map[string]bool {
 	return m
 }
 
-// ownAuthSet is the public paths whose handler sees the Authorization header.
+// ownAuthSet is the public operations whose handler sees the Authorization header, by [rest.CrossKey]: a route's by its method and path,
+// never by the path alone (the other method of the path gets none), and Plugin.PublicAuthorization's paths (the legacy one) for any method.
 func (c config) ownAuthSet() map[string]bool {
-	m := maps.Clone(c.ownAuth)
-	if m == nil {
-		m = map[string]bool{}
+	m := map[string]bool{}
+	for p := range c.ownAuth {
+		m[rest.CrossKey("", p)] = true
 	}
 	for _, d := range c.routes {
 		if d.Authorization {
-			m[d.Path] = true
+			m[rest.CrossKey(d.Method, d.Path)] = true
 		}
 	}
 	return m
+}
+
+// ownsAuth says the handler of r sees the Authorization header of r (HEAD is the GET handler's).
+func ownsAuth(own map[string]bool, r *http.Request) bool {
+	method := r.Method
+	if method == http.MethodHead {
+		method = http.MethodGet
+	}
+	return own[rest.CrossKey(method, r.URL.Path)] || own[rest.CrossKey("", r.URL.Path)]
+}
+
+// overlaps is the routes behind the token whose path a public handler serves too (an exact public path, a clean path under a public tail,
+// a Plugin.Public or Plugin.CrossOrigin path): the public side would answer every method, so the declared route would never be served.
+// Two tails may not share a prefix or nest either: one owner for a path.
+func (c config) overlaps(rows map[string]catalogueRow) (out []string) {
+	pub := c.publicSet()
+	label := func(d routeDecl) string {
+		return fmt.Sprintf("Plugin %q: route %s %s (ID %q): ", d.plugin, d.Method, d.Path, d.ID)
+	}
+	var tails []routeDecl
+	for _, d := range c.routes {
+		if _, override := rows[d.ID]; override {
+			continue
+		}
+		if _, tail := tailOf(d.Path); tail && d.Public {
+			tails = append(tails, d)
+		}
+		if _, public := pub.at(d.Path); public && !d.Public {
+			out = append(out, label(d)+"the path is also served by a public route or WithPublic: a path is public or behind the token, never both")
+		} else if c.cross[d.Path] && !d.Public {
+			out = append(out, label(d)+"the path is also a WithCrossOrigin path: a path is public or behind the token, never both")
+		}
+	}
+	for _, d := range tails {
+		p, _ := tailOf(d.Path)
+		for _, o := range tails {
+			if q, _ := tailOf(o.Path); o.Path != d.Path && (strings.HasPrefix(p, q) || strings.HasPrefix(q, p)) {
+				out = append(out, label(d)+"the tail is under or over the tail "+o.Path+": a path has one owner")
+			}
+		}
+	}
+	return out
 }
 
 // routePaths are the paths of the routes, a tail by its prefix: what a page prefix may not be equal to, under or over.
@@ -290,6 +333,7 @@ func (c config) routeFault(rs []model.Resource) error {
 			faults = append(faults, fmt.Sprintf("route %s is given twice (by %s)", key, strings.Join(slices.Sorted(slices.Values(ps)), ", ")))
 		}
 	}
+	faults = append(faults, c.overlaps(rows)...)
 	extra := map[string]string{}
 	for _, d := range c.routes {
 		if _, override := rows[d.ID]; !override {
@@ -355,7 +399,8 @@ func (c config) oneRoute(d routeDecl, rows map[string]catalogueRow, known, taken
 			fault("a path that ends in {name...} is a public GET route")
 		}
 		prefix = strings.TrimSuffix(p, "/")
-	} else if strings.ContainsAny(d.Path, "{}") {
+	}
+	if strings.ContainsAny(prefix, "{}") { // a tail's prefix too: /a/{b}/{c...} would be mounted as the literal /a/{b}/
 		fault("the path has a { or }: only an override of an action and a public GET tail {name...} do")
 	}
 	if pathFault(taken, prefix) {

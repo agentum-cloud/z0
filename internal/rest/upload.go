@@ -51,7 +51,7 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 	a := model.ActorFrom(req.Context())
 	switch {
 	case a.Anonymous:
-		unauthenticated(w, req)
+		Unauthenticated(w, req)
 		return
 	case a.ID == "":
 		problem(w, http.StatusForbidden, model.CodeRefused, textForbidden)

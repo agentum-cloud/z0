@@ -125,7 +125,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if _, ok := public.at(r.URL.Path); ok {
 				var authorization []string
-				if own[r.URL.Path] {
+				if ownsAuth(own, r) {
 					authorization = r.Header.Values("Authorization")
 				}
 				mw.ServeHTTP(w, stripped(r, model.WithActor(context.WithValue(r.Context(), publicMark{}, authorization), model.Actor{})))
@@ -197,6 +197,10 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if bearer := c.bearerTable(ers); len(bearer) > 0 { // the routes behind the token, after the token is checked and the middleware has run
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if ms, ok := bearer[r.URL.Path]; ok {
+				if model.ActorFrom(r.Context()).Anonymous { // a visitor (WithAnonymous) is asked for a token, whatever the method: it learns no path
+					rest.Unauthenticated(w, r)
+					return
+				}
 				serveRoute(w, r, ms, cross)
 				return
 			}
@@ -210,7 +214,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 				inner.ServeHTTP(w, r)
 			} else if ms, ok := public.at(r.URL.Path); ok { // the mark is cleared, and the actor a middleware set, and the token it added
 				pr := stripped(r, model.WithActor(context.WithValue(r.Context(), publicMark{}, nil), model.Actor{}))
-				if own[r.URL.Path] && len(authorization) > 0 { // what the client sent, never what a middleware added
+				if ownsAuth(own, r) && len(authorization) > 0 { // what the client sent, never what a middleware added
 					pr.Header["Authorization"] = slices.Clone(authorization)
 				}
 				serveRoute(w, pr, ms, cross)

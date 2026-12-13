@@ -439,3 +439,35 @@ func TestOnlyCoresRouteMakesTheActivate(t *testing.T) {
 		t.Errorf("a person's activate: %v, want it made", err)
 	}
 }
+
+// A Hook's z0.StepUp on the activate of a person's create is held until the table allows the activate, and is then the answer, as a patch's
+// (rg3a-9): the create fails with the step-up, nothing is stored, no value is shown. A table that denies the activate still leaves a pending key.
+func TestAHookStepUpOnAPersonsCreateIsTheAnswerWhereTheTableAllows(t *testing.T) {
+	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	step := func(_ context.Context, req model.Request, _ map[string]any) error {
+		if req.Action == model.ActivateMove {
+			return &model.StepUpError{MaxAge: 600}
+		}
+		return nil
+	}
+	t.Run("the table allows the activate", func(t *testing.T) {
+		f := newCreateFixture(t, true, false, step)
+		_, value, err := f.create(at)
+		ref, refused := errors.AsType[*model.Refusal](err)
+		if !refused || ref.Why == nil || !ref.Why.StepUp || ref.Why.MaxAge != 600 || value != "" {
+			t.Fatalf("value %q, error %v, want the step-up with max_age 600 and no value", value, err)
+		}
+		if rows := f.stored(); len(rows) != 0 {
+			t.Errorf("stored %v, want nothing", rows)
+		}
+	})
+	t.Run("the table denies the activate", func(t *testing.T) {
+		f := newCreateFixture(t, true, true, step)
+		if _, value, err := f.create(at); err != nil || value != "" {
+			t.Fatalf("value %q, error %v, want a pending key", value, err)
+		}
+		if rows := f.stored(); len(rows) != 1 || rows[0]["status"] != "pending" {
+			t.Errorf("stored %v, want one pending key", rows)
+		}
+	})
+}

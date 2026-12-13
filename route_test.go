@@ -181,6 +181,11 @@ func TestStartRefusesABadRoute(t *testing.T) {
 		"override wrong method":  {[]Route{{Method: "PUT", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Handler: ok}}, "an override has the method and the path of its row"},
 		"override public":        {[]Route{{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Public: true, Handler: ok}}, "an override is behind the token"},
 		"digest move":            {[]Route{{Method: "POST", Path: "/keys/activate", ID: "activate_key", Handler: ok}}, "an override has the method and the path of its row"},
+		"tail prefix brace":      {[]Route{pub("a", "/a/{b}/{c...}")}, "only an override of an action and a public GET tail"},
+		"public and bearer":      {[]Route{{Method: "POST", Path: "/mix", ID: "mix_post", Public: true, Handler: ok}, {Method: "GET", Path: "/mix", ID: "mix_get", Handler: ok}}, "public or behind the token, never both"},
+		"bearer under a tail":    {[]Route{pub("t", "/t/{f...}"), {Method: "GET", Path: "/t/in", ID: "t_in", Handler: ok}}, "public or behind the token, never both"},
+		"nested tails":           {[]Route{pub("a", "/a/{f...}"), pub("b", "/a/b/{g...}")}, "a path has one owner"},
+		"tails of one prefix":    {[]Route{pub("a", "/a/{f...}"), pub("b", "/a/{g...}")}, "a path has one owner"},
 	}
 	for name, c := range cases {
 		err := checkOf(routedPlugin(c.routes...))
@@ -193,9 +198,94 @@ func TestStartRefusesABadRoute(t *testing.T) {
 	if err := checkOf(other); err == nil || !strings.Contains(err.Error(), "not in the Only of the plugin's Handler") {
 		t.Errorf("an override without Only: %v", err)
 	}
+	// a legacy Public, PublicPaths or CrossOrigin path is a public path too: a bearer route may not share it
+	for name, p := range map[string]Plugin{
+		"legacy public":     {Name: "old", Public: ok, PublicPaths: []string{"/dup"}, Routes: []Route{{Method: "GET", Path: "/dup", ID: "dup_get", Handler: ok}}},
+		"legacy cross":      {Name: "old", CrossOrigin: []string{"/dup"}, Routes: []Route{{Method: "GET", Path: "/dup", ID: "dup_get", Handler: ok}}},
+		"public with route": {Name: "old", Public: ok, PublicPaths: []string{"/dup"}, Routes: []Route{{Method: "POST", Path: "/dup", ID: "dup_post", Public: true, Handler: ok}}},
+	} {
+		_, o := WithPlugin(p)
+		err := checkOf(o)
+		if want := name != "public with route"; want != (err != nil && strings.Contains(err.Error(), "public or behind the token, never both")) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 	// a route that serves the action's row rightly is no fault
 	if err := checkOf(routedPlugin(Route{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Handler: ok})); err != nil {
 		t.Errorf("a right override: %v", err)
+	}
+}
+
+// MCP refuses the action an override serves (rg3a-10): the document of the record has no control for it, and the handler does not run.
+func TestMCPRefusesAnOverriddenAction(t *testing.T) {
+	t.Parallel()
+	var ran atomic.Int32
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { ran.Add(1); _, _ = io.WriteString(w, `{}`) })
+	_, ts := postgresApp(t, []Interface{Mailbag{}}, routedPlugin(Route{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Handler: h}))
+	code, body := send(t, "POST", ts.URL+"/mailbags", `{"label":"x"}`, "")
+	var rec struct{ ID string }
+	if err := json.Unmarshal([]byte(body), &rec); code != 201 || err != nil {
+		t.Fatalf("create: %d %s", code, body)
+	}
+	text, isErr := tool(t, mcpSession(t, ts.URL+"/mcp"), "run", map[string]any{"href": "/mailbags/" + rec.ID, "control": "seal"})
+	if !isErr || ran.Load() != 0 {
+		t.Errorf("the seal by MCP: error %v, handler ran %d times, %s", isErr, ran.Load(), text)
+	}
+}
+
+// echoAuth answers the label and the Authorization header the handler was given.
+func echoAuth(label string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, label+" auth="+r.Header.Get("Authorization"))
+	})
+}
+
+func tokenVerifier(_ context.Context, tok string) (Principal, error) {
+	if tok == "good" {
+		return Principal{Actor: "u1", Audience: []string{"http://127.0.0.1"}}, nil
+	}
+	return Principal{}, ErrInvalidToken
+}
+
+// Authorization is the operation's, method and path: a POST that sees the header gives it to no other method of its path (rg3a-1).
+func TestAuthorizationIsKeyedByMethodAndPath(t *testing.T) {
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{Mailbag{}}, WithAuth("http://127.0.0.1", tokenVerifier, "https://idp.example.com"), routedPlugin(
+		Route{Method: "POST", Path: "/tok", ID: "tok_post", Public: true, Authorization: true, Handler: echoAuth("post")},
+		Route{Method: "GET", Path: "/tok", ID: "tok_get", Public: true, Handler: echoAuth("get")},
+	))
+	secret := []string{"Authorization", "Bearer secret-of-client"}
+	for _, c := range []struct{ method, want string }{
+		{"POST", "post auth=Bearer secret-of-client"},
+		{"GET", "get auth="},
+		{"HEAD", ""},
+	} {
+		if code, body := send(t, c.method, ts.URL+"/tok", "", "", secret...); code != 200 || body != c.want {
+			t.Errorf("%s /tok: %d %q, want %q", c.method, code, body, c.want)
+		}
+	}
+}
+
+// A route behind the token is never served to a visitor of WithAnonymous: a 401 whatever the method, and the handler does not run (rg3a-2).
+func TestAVisitorIsAskedForATokenAtABearerRoute(t *testing.T) {
+	t.Parallel()
+	var ran atomic.Int32
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { ran.Add(1); _, _ = io.WriteString(w, "me") })
+	_, ts := postgresApp(t, []Interface{Mailbag{}}, WithAuth("http://127.0.0.1", tokenVerifier, "https://idp.example.com"), WithAnonymous(),
+		routedPlugin(Route{Method: "GET", Path: "/me", ID: "me", Handler: h}))
+	for _, c := range []struct {
+		method string
+		h      []string
+		code   int
+	}{
+		{"GET", nil, 401}, {"POST", nil, 401}, {"GET", []string{"Authorization", "Bearer good"}, 200}, {"POST", []string{"Authorization", "Bearer good"}, 405},
+	} {
+		if code, _ := send(t, c.method, ts.URL+"/me", "", "", c.h...); code != c.code {
+			t.Errorf("%s /me %v: %d, want %d", c.method, c.h, code, c.code)
+		}
+	}
+	if ran.Load() != 1 {
+		t.Errorf("the handler ran %d times, want once (the visitor never reaches it)", ran.Load())
 	}
 }
 

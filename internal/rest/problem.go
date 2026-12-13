@@ -241,8 +241,8 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	return 0, "", "", false
 }
 
-// unauthenticated answers 401 with the challenge of the protected resource, to a visitor: the request needs a token.
-func unauthenticated(w http.ResponseWriter, req *http.Request) {
+// Unauthenticated answers 401 with the challenge of the protected resource, to a visitor: the request needs a token.
+func Unauthenticated(w http.ResponseWriter, req *http.Request) {
 	if m, ok := req.Context().Value(metadataKey{}).(metadata); ok {
 		w.Header().Set("WWW-Authenticate", BearerChallenge("", m.url, m.scopes))
 	}
@@ -329,7 +329,7 @@ func stepUpLogin(w http.ResponseWriter, req *http.Request, acrValues string, max
 func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err error) {
 	h.logRefusal(req, err)
 	if model.ActorFrom(req.Context()).Anonymous { // a visitor is asked for a token, never told what a rule holds
-		unauthenticated(w, req)
+		Unauthenticated(w, req)
 		return
 	}
 	status, code, detail := http.StatusForbidden, model.CodeRefused, textForbidden

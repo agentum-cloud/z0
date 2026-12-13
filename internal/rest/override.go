@@ -23,7 +23,7 @@ func (h resourceHandler) override(op operation, serve http.Handler) http.Handler
 		}
 		switch a := model.ActorFrom(req.Context()); {
 		case a.Anonymous:
-			unauthenticated(w, req)
+			Unauthenticated(w, req)
 			return
 		case a.ID == "":
 			problem(w, http.StatusForbidden, model.CodeRefused, textForbidden)

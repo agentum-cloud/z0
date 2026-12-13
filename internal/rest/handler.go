@@ -724,7 +724,7 @@ func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string]bool)
 	}
 	if (req.Method != http.MethodGet && req.Method != http.MethodHead) || strings.Contains(id, "/") || (more && id == "") ||
 		!reads[plural] {
-		unauthenticated(w, req)
+		Unauthenticated(w, req)
 		return false
 	}
 	if req.URL.Query().Has("include_deleted") {

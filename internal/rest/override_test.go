@@ -91,6 +91,15 @@ func TestAnOverride(t *testing.T) {
 		})
 	}
 
+	t.Run("a batch refuses the action", func(t *testing.T) {
+		called = 0
+		body := `{"operations":[{"resource":"jobs","op":"go","id":"00000000-0000-4000-8000-000000000001","if_match":1}]}`
+		w := call(as(token(row.Scope)), "POST", "/batch", body, nil)
+		if w.Code < 400 || called != 0 {
+			t.Fatalf("%d %s (h called %d times), want a refusal and no call", w.Code, w.Body, called)
+		}
+	})
+
 	t.Run("the OpenAPI document", func(t *testing.T) {
 		b, err := OpenAPI([]model.Resource{r}, WithOverride(row.ID, serve, doc))
 		if err != nil {
