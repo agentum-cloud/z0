@@ -291,6 +291,7 @@ func TestRefusedStrangerDoesNotSpendTheAccount(t *testing.T) {
 func TestNoVictimContention(t *testing.T) {
 	m, _ := newCounting(t)
 	signed(t, m, "victim@example.com", goodPassword, true)
+	served(m) // the app first, once: 64 first requests would race to make it (publicApp)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	var bad, refused atomic.Int32 // bad: neither 401, 429 nor 503

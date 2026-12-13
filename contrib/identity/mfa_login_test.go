@@ -258,6 +258,7 @@ func TestMFASecondStepAtOnce(t *testing.T) {
 		recovery = append(recovery, strings.Repeat(string(c), recoveryChars))
 	}
 	secret := factorOf(t, m, pool, uid, true, recovery...)
+	served(m) // the app first, once: the goroutines would race to make it (publicApp)
 	logins := func(n int, body func(i int) map[string]string) (ok int32) {
 		var won atomic.Int32
 		var wg sync.WaitGroup
@@ -294,6 +295,7 @@ func TestMFAConfirmAgainstLogins(t *testing.T) {
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	factorOf(t, m, pool, uid, false)
+	served(m) // the app first, once: the goroutines would race to make it (appCtx)
 	var confirmed atomic.Bool
 	var wg sync.WaitGroup
 	for range 16 {

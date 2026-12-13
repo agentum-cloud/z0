@@ -182,6 +182,7 @@ func appCtx(m *Module) context.Context {
 
 // publicApp is m.Public() as the app calls it: each request carries the app, as App.ServeHTTP gives it, so the module's writes by z0.Do (a
 // login, a second step, a revoke) have the context they need. The routes themselves are the module's alone, with nothing of the app before them.
+// A test that posts concurrently warms the app first, with served(m): goroutines that race to make it time out at the start.
 func publicApp(m *Module) http.Handler {
 	h := m.Public()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
