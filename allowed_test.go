@@ -392,7 +392,9 @@ func TestAllowedInAHookWritesNothingOnPostgres(t *testing.T) {
 				  count(*) filter (where locktype in ('relation','tuple','advisory') and mode not in ('AccessShareLock','RowShareLock','RowExclusiveLock','SIReadLock')),
 				  count(*) filter (where not granted),
 				  count(*) filter (where mode = 'SIReadLock')
-				  from pg_locks l join pg_database d on d.oid = l.database where d.datname = current_database() and l.pid <> pg_backend_pid()`).Scan(&s, &w, &r)
+				  from pg_locks l join pg_database d on d.oid = l.database
+				  join pg_stat_activity a on a.pid = l.pid and a.backend_type = 'client backend' -- autovacuum's ShareUpdateExclusiveLock is not a write's
+				  where d.datname = current_database() and l.pid <> pg_backend_pid()`).Scan(&s, &w, &r)
 				if err != nil {
 					t.Errorf("the lock sample: %v", err)
 					return
