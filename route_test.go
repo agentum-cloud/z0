@@ -36,7 +36,7 @@ func text(s string) http.Handler {
 
 // checkOf is the start check of the options over the mailbags, with no store: the error New would refuse with.
 func checkOf(opts ...Option) error {
-	rs, err := resources([]Interface{Mailbag{}})
+	rs, err := resources([]Interface{Mailbag{}, Key{}})
 	if err != nil {
 		return err
 	}
@@ -99,19 +99,20 @@ func TestMountedRoutesAreTheDeclarations(t *testing.T) {
 	// the OpenAPI document states every route, under its ID, and the override in place of the action's operation
 	code, doc := send(t, "GET", ts.URL+"/openapi.json", "", "", good...)
 	var spec struct {
-		Paths map[string]map[string]struct {
-			OperationID string `json:"operationId"`
-			Summary     string `json:"summary"`
-			Security    []any  `json:"security"`
-		} `json:"paths"`
+		Paths map[string]map[string]json.RawMessage `json:"paths"`
 	}
 	if err := json.Unmarshal([]byte(doc), &spec); code != 200 || err != nil {
 		t.Fatalf("openapi: %d %v", code, err)
 	}
 	for _, r := range routes {
 		p := strings.Replace(r.Path, "...}", "}", 1)
-		op, ok := spec.Paths[p][strings.ToLower(r.Method)]
-		if !ok || op.OperationID != r.ID || op.Summary != r.Summary {
+		var op struct {
+			OperationID string `json:"operationId"`
+			Summary     string `json:"summary"`
+			Security    []any  `json:"security"`
+		}
+		raw, ok := spec.Paths[p][strings.ToLower(r.Method)]
+		if err := json.Unmarshal(raw, &op); !ok || err != nil || op.OperationID != r.ID || op.Summary != r.Summary {
 			t.Errorf("%s %s: the document has %+v, want ID %q and summary %q", r.Method, p, op, r.ID, r.Summary)
 		}
 		if r.Public && len(op.Security) != 0 || r.ID == "echo" && len(op.Security) != 1 {
@@ -148,7 +149,7 @@ func TestStartRefusesABadRoute(t *testing.T) {
 		"override ID wrong path": {[]Route{{Method: "POST", Path: "/mailbags/{id}/shut", ID: "seal_mailbag", Handler: ok}}, "an override has the method and the path of its row"},
 		"override wrong method":  {[]Route{{Method: "PUT", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Handler: ok}}, "an override has the method and the path of its row"},
 		"override public":        {[]Route{{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Public: true, Handler: ok}}, "an override is behind the token"},
-		"digest move":            {[]Route{{Method: "POST", Path: "/keys/activate", ID: "activate_api_key", Handler: ok}}, "an override has the method and the path of its row"},
+		"digest move":            {[]Route{{Method: "POST", Path: "/keys/activate", ID: "activate_key", Handler: ok}}, "an override has the method and the path of its row"},
 	}
 	for name, c := range cases {
 		err := checkOf(routedPlugin(c.routes...))
@@ -179,11 +180,11 @@ func TestARouteRefusalIsTheSameInAnyOrder(t *testing.T) {
 	}
 }
 
-// A route whose ID is the operationId of a Digest move (core's activate of a key) is no new operation: the start says so.
+// A route whose ID is the operationId of a Digest move (the activate of a key) is no new operation: the start says so.
 func TestADigestMoveIDCollidesWithARoute(t *testing.T) {
 	t.Parallel()
-	err := checkOf(routedPlugin(Route{Method: "POST", Path: "/activate", ID: "activate_api_key", Public: true, Handler: text("x")}))
-	if err == nil || !strings.Contains(err.Error(), `"activate_api_key"`) {
+	err := checkOf(routedPlugin(Route{Method: "POST", Path: "/activate", ID: "activate_key", Public: true, Handler: text("x")}))
+	if err == nil || !strings.Contains(err.Error(), `"activate_key"`) && !strings.Contains(err.Error(), "ID activate_key") {
 		t.Errorf("a route with the ID of a Digest move: %v", err)
 	}
 }

@@ -4,6 +4,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ## Unreleased
 
+### Added
+
+- Routes declared where they are registered (Experimental, Added; story G3 P1a, [docs/plugins.md](docs/plugins.md)): `Plugin.Routes`, `Route`, `Body` (`Read`, `Check`, `Schema`), an override of an action of the plugin's `Only`, `FieldBuilder.Pattern`, and `z0.StepUp(maxAge)` for a Hook (the 401 comes after the rows). A public path is served by method, with 405 and `Allow`.
+
 ### Breaking
 
 - One scope per operation (Experimental, Changed; story W5-scope, [docs/policy.md](docs/policy.md), "Scopes", [docs/auth.md](docs/auth.md)): a list needs `<plural>:list` (it needed `:read`), a PATCH needs `<plural>:patch` (it needed `:update`, which now names the PUT alone), and an action and another edit need the action's scope and `update` or `patch`; a digest's `activate` and `regenerate` and a File field's upload, download and open have a scope of their own (`:activate`, `:regenerate`, `:upload_<field>`, `:download_<field>`, `:open_<field>`), which `:update` and `:read` no longer cover. A token that lists, patches or does one of these must hold the new name: the app's `identity.WithScopes` and `WithResourceScopes` lists, an IdP's client scopes and the keys already minted (`z0.Scopes(schema.All)` lists every name). `$request.scopes` rows and the table of scopes in `docs/stability.md` follow.

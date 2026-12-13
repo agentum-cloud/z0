@@ -59,6 +59,14 @@ type Authority struct {
 	// contains filtered or unexported fields
 }
 
+type Body []Field
+
+func (b Body) Check(rec map[string]any) error
+
+func (b Body) Read(w http.ResponseWriter, r *http.Request) (map[string]any, bool)
+
+func (b Body) Schema() map[string]any
+
 func Bool(name string) *FieldBuilder
 
 func CIDR(name string) *FieldBuilder
@@ -448,6 +456,8 @@ type Plugin struct {
 
 	Handler Handler
 
+	Routes []Route
+
 	Settings []AnySetting
 
 	SettingsResource string
@@ -542,6 +552,21 @@ const (
 func RetryAt(t time.Time) error
 
 func RetryFor(d time.Duration) TxOption
+
+type Route struct {
+	Method, Path string
+
+	ID      string
+	Summary string
+
+	Public, Authorization, CrossOrigin, Form bool
+
+	Body, Answer Body
+	Status       int
+
+	Calls   []string
+	Handler http.Handler
+}
 
 func Run(schemas []Interface, opts ...Option)
 

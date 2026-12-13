@@ -12,6 +12,16 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   word of every key of `Settings` (`shop` for `shop.api.page`).
 - `Schemas`: the plugin's resources. They join the app's list after the app's own and before core's, so the app lists only its own. A type of
   the app that embeds one of them replaces it.
+- `Routes`: the routes the plugin serves itself, each a `z0.Route{Method, Path, ID, Summary, Public, Authorization, CrossOrigin, Form, Body,
+  Answer, Status, Calls, Handler}`. It is the one way to mount an `http.Handler`: the route has its operationId, its way of authenticating and
+  its OpenAPI entry, declared once. A path is exact and served by its method (another method is 405 with `Allow`, HEAD is served by GET); one
+  public GET route may end in `{name...}` and serve every clean path below its prefix (a bundle of files). A route whose ID, method and path are
+  those of an action of the plugin's `Handler.Only` is that action's *override*: core authenticates, refuses a token without the action's scope
+  (403 `insufficient_scope`), an `Approval-Request` and an `Idempotency-Key` (400), and calls the handler, which writes with `z0.Do`, so the rows
+  judge it; `/batch` and MCP refuse the action. `Body` and `Answer` are `z0.Body` values: the fields, written with the schema builders, give
+  the check, the size bound of the read and the OpenAPI schema. The start refuses a route with no or a bad ID, an ID or a (method, path) given
+  twice, a core path, an unknown `Calls` entry, a bad body and an override of an action the plugin does not own. The six fields below stay
+  until every module has moved to `Routes`.
 - `Handler`, `Seed`, `Settings`, `SettingsResource`, `LoginMethods`, `Public` with `PublicPaths`, `PublicAuthorization`, `CrossOrigin`, `Bearer`,
   `Docs`, `Pages` with `PagesPrefix` and `Session`, `OwnerKey` with `OwnerResolve`, `Storage` and `Start`: the argument of the option of the same
   name that a module used to be given; the rules and the texts of the faults are the same.
