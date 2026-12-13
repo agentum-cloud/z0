@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -88,8 +87,8 @@ func TestAnIssuerWithAPathServesItsPlacements(t *testing.T) {
 	want := []string{"/.well-known/jwks.json", "/.well-known/oauth-authorization-server/tenant/a", "/tenant/a/.well-known/oauth-authorization-server",
 		"/.well-known/openid-configuration/tenant/a", "/tenant/a/.well-known/openid-configuration"} // OIDC-Disc-4-1: appended; the inserted one is what an MCP client also tries
 	for _, p := range want {
-		if !slices.Contains(m.PublicPaths(), p) {
-			t.Errorf("%s is not a public path", p)
+		if !documentRoute(m, p) {
+			t.Errorf("%s is not a public cross-origin route", p)
 		}
 		w := get(m, p)
 		if w.Code != 200 {

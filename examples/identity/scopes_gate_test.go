@@ -2,36 +2,25 @@
 package main
 
 import (
-	"context"
-	"crypto/rand"
 	"encoding/json"
 	"net/http/httptest"
 	"slices"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 // The gate of the scopes of the example (wave 5, story scope): the scopes its discovery document advertises are the ones z0 derives for its
 // resources, no more and no fewer (a key's scopes, api_keys:create and the others, are core's like any resource's). The four OpenID names are the
 // provider's own.
 func TestTheDiscoveryOfTheExampleAdvertisesTheScopesZ0Derives(t *testing.T) {
-	t.Parallel()
 	scopes, err := z0.Scopes(resources())
 	if err != nil {
 		t.Fatal(err)
 	}
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
-	m, err := identity.New(context.Background(), newDatabase(t), identity.Config{Prefix: "/auth", Resource: apiAudience, Issuer: "http://localhost"},
-		identity.WithKeyEncryptionKey(kek), identity.WithScopes(scopes...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
+	r := newRigScopes(t, nil, scopes...) // the discovery is a Route of the module: asked of the assembled app
 	w := httptest.NewRecorder()
-	m.Public().ServeHTTP(w, httptest.NewRequest("GET", "/.well-known/openid-configuration", nil))
+	r.h.ServeHTTP(w, httptest.NewRequest("GET", "http://localhost/.well-known/openid-configuration", nil))
 	var doc struct {
 		Scopes []string `json:"scopes_supported"`
 	}

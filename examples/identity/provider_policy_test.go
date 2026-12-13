@@ -128,6 +128,12 @@ type rig struct {
 // newRig starts the app. The tables in force are those of testdata/seed.json after edit changed the list (nil: as it is).
 func newRig(t *testing.T, edit func(tables []any) []any) *rig {
 	t.Helper()
+	return newRigScopes(t, edit, "notes:read", "notes:list")
+}
+
+// newRigScopes is newRig with the scopes the provider advertises.
+func newRigScopes(t *testing.T, edit func(tables []any) []any, scopes ...string) *rig {
+	t.Helper()
 	t.Setenv("Z0_SCHEMA_CHECK", "warn") //testhygiene:ok a start-up setting read from the environment by design, no option; the partial indexes of the modules' SQL are not declarations of z0
 	pool := newDatabase(t)
 	raw, err := os.ReadFile("testdata/seed.json")
@@ -150,7 +156,7 @@ func newRig(t *testing.T, edit func(tables []any) []any) *rig {
 	_, _ = rand.Read(kek)
 	ctx := context.Background()
 	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: apiAudience, Issuer: "http://localhost"},
-		identity.WithKeyEncryptionKey(kek), identity.WithScopes("notes:read", "notes:list"))
+		identity.WithKeyEncryptionKey(kek), identity.WithScopes(scopes...))
 	if err != nil {
 		t.Fatal(err)
 	}
