@@ -37,7 +37,7 @@ n := MaxPage.Get(ctx) // 50 until an administrator stores another value
 
 ## The list of settings
 
-`/openapi.json` has one top-level member `x-z0-settings` (core's eight keys at least, below): for each key the JSON Schema of the value (`integer` with `minimum` and `maximum`, which a redacted one leaves out, a duration as an integer of milliseconds with `x-z0-unit: "ms"`, `string` with `enum`, `boolean`), its `default`, `live`, `high_impact`, `redacted`, `description` and, for a key the deploy pins (below), `pinned: true`. It holds declarations only: never a stored value, never a value of the environment of the process (the pin shows as a flag, never as its value). Like the rest of the document it is not open to a visitor.
+`/openapi.json` has one top-level member `x-z0-settings` (core's eight keys at least, below): for each key a `schema` (the JSON Schema of the value: `integer` with `minimum` and `maximum`, a duration as an integer of milliseconds with `x-z0-unit: "ms"`, `string` with `enum`, `boolean`; a redacted key leaves out the bounds and the `enum`), its `default` (left out for a redacted key), `live`, `redacted`, `description` and, for a key the deploy pins (below), `pinned: true`. Whether a change of a key needs approval is not a member: the rows of the settings resource decide it. It holds declarations only: never a stored value, never a value of the environment of the process (the pin shows as a flag, never as its value). Like the rest of the document it is not open to a visitor.
 
 ## The settings of core
 

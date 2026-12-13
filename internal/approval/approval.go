@@ -382,7 +382,11 @@ func Cited(o model.Operation, run Run) Run {
 		if err != nil || !found {
 			return rec, found, err
 		}
-		return rec, true, use(ctx, tx, r.Peers[ResRequest], req, by)
+		created := ""
+		if o.Body == model.BodyCreate && id == "" { // a create names no record until it has made one: the request is stamped with it, so that an erase of it finds the request
+			created = versionlife.Str(rec, "id")
+		}
+		return rec, true, use(ctx, tx, r.Peers[ResRequest], req, by, created)
 	}
 }
 
@@ -443,10 +447,14 @@ func sameBody(body map[string]any, req model.Record) bool {
 	return versionlife.SameJSON(sealed, req["input"]) && versionlife.SameJSON(digests, stored)
 }
 
-// use marks the request used: a raw write of core, in the transaction of the run, with its outbox rows.
-func use(ctx context.Context, tx model.Tx, r model.Resource, old model.Record, by model.Stamp) error {
+// use marks the request used: a raw write of core, in the transaction of the run, with its outbox rows. created is the id of the record the
+// run made (a create's request has none before), which becomes the request's record_id so that the mask of an erase of that record finds it.
+func use(ctx context.Context, tx model.Tx, r model.Resource, old model.Record, by model.Stamp, created string) error {
 	rec := model.StampUpdate(old, maps.Clone(old), by)
 	rec["status"] = "used"
+	if created != "" {
+		rec["record_id"] = created
+	}
 	if err := tx.Update(ResRequest, rec); err != nil {
 		return err
 	}
