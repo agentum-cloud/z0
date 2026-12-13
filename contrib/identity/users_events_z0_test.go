@@ -626,7 +626,7 @@ func TestSessionRowReadsMFAConfirmedAt(t *testing.T) {
 	r.user(t, "without@example.com")
 	r.sql(t, `UPDATE users SET mfa_confirmed_at = now() WHERE email = 'with@example.com'`)
 	input := `{"name":"factor","value":{"count":{"resource":"user","where":{"all":[{"field":"id","eq":{"ref":"$actor.id"}},{"field":"mfa_confirmed_at","ne":null}]}}}}`
-	needs := `{"key":"needs-factor","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.factor","eq":0}]},"then":{"effect":"deny"}}`
+	needs := `{"key":"needs-factor","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$input.factor","eq":0}]},"then":{"effect":"deny"}}`
 	setTable(t, r.srv.URL, "session", rowsTable(input, moduleWritesSession, needs, issueRow))
 	if c, out := r.login(t, "with@example.com", "correct horse battery"); c != 200 || s(out, "access_token") == "" {
 		t.Errorf("a user whose factor is confirmed: %d %v", c, out)

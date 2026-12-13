@@ -236,7 +236,7 @@ func TestTheSessionDeleteAnswersInTheLawsOrder(t *testing.T) {
 	if c != 401 || s(out, "code") != "insufficient_user_authentication" || !strings.Contains(h.Get("WWW-Authenticate"), `max_age="600"`) {
 		t.Errorf("own other session, stale: %d %v %v", c, out, h.Get("WWW-Authenticate"))
 	}
-	if c, out, h = r.do(t, "DELETE", "/sessions/"+other, key, ""); c != 401 || s(out, "code") != "insufficient_user_authentication" {
+	if c, out, _ = r.do(t, "DELETE", "/sessions/"+other, key, ""); c != 401 || s(out, "code") != "insufficient_user_authentication" {
 		t.Errorf("a key is never fresh: %d %v", c, out)
 	}
 	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE family = '`+other+`' AND revoked_at IS NULL`); n == 0 {

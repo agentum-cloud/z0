@@ -16,7 +16,7 @@ import (
 
 const (
 	onlyGetsRow    = `{"key":"gets","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}}` // says nothing of create: the question is undetermined
-	negativeAgeRow = `{"key":"negative-age","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.auth_age","lt":0}]},"then":{"effect":"deny"}}`
+	negativeAgeRow = `{"key":"negative-age","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$request.auth_age","lt":0}]},"then":{"effect":"deny"}}`
 	liveTokensSQL  = `SELECT count(*) FROM identity.token WHERE kind IN ('access','refresh') AND revoked_at IS NULL`
 )
 

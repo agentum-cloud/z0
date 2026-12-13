@@ -295,7 +295,7 @@ func TestEnrolConfirmRowReadsFactorJustWritten(t *testing.T) {
 	ch := r.forced(t, enrolPW)
 	secret := r.secretOf(t, ch)
 	input := `{"name":"factor","value":{"count":{"resource":"user","where":{"all":[{"field":"id","eq":{"ref":"$actor.id"}},{"field":"mfa_confirmed_at","ne":null}]}}}}`
-	needs := `{"key":"needs-factor","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.factor","eq":0}]},"then":{"effect":"deny"}}`
+	needs := `{"key":"needs-factor","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$input.factor","eq":0}]},"then":{"effect":"deny"}}`
 	setTable(t, r.srv.URL, "session", rowsTable(input, moduleWritesSession, needsMFARow, needs, issueRow))
 	out := r.confirmWith(t, ch, r.code(t, secret, 0), 200, "")
 	if s(out, "access_token") == "" {

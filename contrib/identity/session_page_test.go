@@ -28,7 +28,7 @@ func TestSessionDenyRowRefusesThePage(t *testing.T) {
 	z := signed(t, m, "z@example.com", goodPassword, true)
 	secret := factorOf(t, m, pool, z, true)
 	deny := func(id string) string {
-		return `{"key":"no-` + id + `","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
+		return `{"key":"no-` + id + `","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
 	}
 	table := `[{"name":"session","resource":"session","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + internalWritesSession + `,` +
 		deny(x) + `,` + deny(z) + `,{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]}}]`

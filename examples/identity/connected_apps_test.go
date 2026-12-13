@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The connected applications and the sessions of a person, through the real app and the real consent example rows: core's /oauth_grants (the list
-// with the client's name by `expand`, the delete) and /auth/sessions (a login's token), pages at /account (the browser session). Needs PostgreSQL
+// with the client's name by `expand`, the delete) and /sessions (a login's token), pages at /account (the browser session). Needs PostgreSQL
 // like provider_policy_test.go.
 package main
 
@@ -63,6 +63,18 @@ func clientName(g map[string]any) string {
 	c, _ := e["oauth_client"].(map[string]any)
 	n, _ := c["name"].(string)
 	return n
+}
+
+// endSession is core's DELETE /sessions/{id} with the ETag its GET reads (none when the person cannot read it: the answer is 404 all the same).
+func (r *rig) endSession(token, id string) int {
+	r.t.Helper()
+	_, _, h := r.rest(token, "GET", "/sessions/"+id)
+	etag := h.Get("ETag")
+	if etag == "" {
+		etag = `"x"`
+	}
+	st, _, _ := r.rest(token, "DELETE", "/sessions/"+id, "If-Match", etag)
+	return st
 }
 
 // end is the DELETE of a grant by its id with the ETag its GET reads ("x" when the person cannot read it: the answer is 404 all the same).
@@ -170,7 +182,7 @@ func TestATokenOfAClientNeverReachesTheRoutesOfAPerson(t *testing.T) {
 	acc := r.connect(r.browser(), annMail, appA)
 	idA := r.grantID(annMail, appA)
 	// the rows of oauth_grant admit a person's token (the kind person), so a client's token is refused by the rows, not by the module
-	for _, c := range [][2]string{{"GET", "/oauth_grants"}, {"DELETE", "/oauth_grants/" + idA}, {"GET", "/auth/sessions"}} {
+	for _, c := range [][2]string{{"GET", "/oauth_grants"}, {"DELETE", "/oauth_grants/" + idA}, {"GET", "/sessions"}} {
 		if st, body := r.api(acc, c[0], c[1], ""); st != 403 && st != 401 && st != 404 && st != 428 {
 			t.Errorf("%s %s with a client's token: %d %s", c[0], c[1], st, body)
 		}
@@ -241,7 +253,7 @@ func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
 		if len(fams) != 2 {
 			t.Fatalf("cut %v: two browser sessions expected: %v", cut, fams)
 		}
-		if st, _ := r.api(ann, "DELETE", "/auth/sessions/"+fams[0], ""); st != 204 {
+		if st := r.endSession(ann, fams[0]); st != 204 {
 			t.Errorf("cut %v: the API ends a browser session: %d", cut, st)
 		}
 		if w := bb.post("/account/end", url.Values{"id": {fams[1]}, "csrf": {bb.cookies[csrfCookie]}}); w.Code != 200 {
@@ -356,8 +368,7 @@ func TestTheAccountPageListsAndEndsWhatIsTheirs_Spec_ASVS_V7_4_V10_7_3(t *testin
 	}
 }
 
-// ASVS V7.4: the browser sessions of a person are in GET /auth/sessions (type browser) and end with DELETE, which the person of a login does; the
-// browser session is never the current one of a bearer.
+// ASVS V7.4: the browser sessions of a person are in core's GET /sessions (kind browser) and end with its DELETE, which the person of a login does.
 func TestTheBrowserSessionsAreListedAndEndedByTheirPerson(t *testing.T) {
 	r := newRig(t, nil)
 	appA := r.operatorClient("App A", "person", false)
@@ -365,29 +376,26 @@ func TestTheBrowserSessionsAreListedAndEndedByTheirPerson(t *testing.T) {
 	r.connect(b, annMail, appA)
 	r.connect(r.browser(), bobMail, appA)
 	ann := r.login(annMail)
-	st, body := r.api(ann, "GET", "/auth/sessions", "")
+	st, body, _ := r.rest(ann, "GET", "/sessions")
 	var out struct {
-		Sessions []map[string]any `json:"sessions"`
+		Items []map[string]any `json:"items"`
 	}
 	_ = json.Unmarshal([]byte(body), &out)
 	var browserID string
-	for _, s := range out.Sessions {
-		if s["type"] == "browser" {
+	for _, s := range out.Items {
+		if s["kind"] == "browser" {
 			browserID = s["id"].(string)
-			if s["current"] != false {
-				t.Errorf("a bearer's current session is the login's: %v", s)
-			}
 		}
 	}
-	if st != 200 || len(out.Sessions) != 2 || browserID == "" {
+	if st != 200 || len(out.Items) != 2 || browserID == "" {
 		t.Fatalf("%d %s", st, body)
 	}
 	var bobSession string
 	_ = r.pool.QueryRow(context.Background(), `SELECT family::text FROM identity.token WHERE kind = 'browser' AND actor = (SELECT id FROM users WHERE email = $1)`, bobMail).Scan(&bobSession)
-	if st, _ := r.api(ann, "DELETE", "/auth/sessions/"+bobSession, ""); st != 404 {
+	if st := r.endSession(ann, bobSession); st != 404 {
 		t.Errorf("another person's browser session: %d", st)
 	}
-	if st, _ := r.api(ann, "DELETE", "/auth/sessions/"+browserID, ""); st != 204 {
+	if st := r.endSession(ann, browserID); st != 204 {
 		t.Fatalf("end: %d", st)
 	}
 	if w := b.do("GET", "/account", nil); w.Code != 401 {

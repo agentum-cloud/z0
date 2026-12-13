@@ -21,12 +21,12 @@ import (
 
 const (
 	issueRow    = `{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}`
-	denyAllRow  = `{"key":"none","when":{"field":"$request.action","eq":"create"},"then":{"effect":"deny"}}`
+	denyAllRow  = `{"key":"none","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"deny"}}`
 	needsMFARow = `{"key":"persons-need-mfa","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}}`
 )
 
 func denyActorRow(id string) string {
-	return `{"key":"no-` + id + `","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
+	return `{"key":"no-` + id + `","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
 }
 
 // moduleWritesSession is the row the module's own record of a login needs (its Need): the create of the module as handler, before any deny row.

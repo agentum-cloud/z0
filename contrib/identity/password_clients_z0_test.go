@@ -39,7 +39,7 @@ func TestAPasswordChangeEndsTheTokensOfApplicationsOnlyWhenTheSettingSays(t *tes
 		if logins != 2 { // the caller's pair only: the other login ended
 			t.Errorf("revoke_clients=%v: %d live tokens of logins, want 2 (the caller's access and refresh)", on, logins)
 		}
-		if c, _, _ := r.do(t, "GET", "/auth/sessions", other, ""); c != 401 {
+		if c, _, _ := r.do(t, "GET", "/sessions", other, ""); c != 401 {
 			t.Errorf("revoke_clients=%v: the other login: %d", on, c)
 		}
 	}

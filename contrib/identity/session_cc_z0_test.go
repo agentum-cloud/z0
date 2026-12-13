@@ -86,7 +86,7 @@ func TestClientCredentialsAmrEmpty(t *testing.T) {
 	if c, out := r.token(t, form); c != 400 || s(out, "error") != "unauthorized_client" {
 		t.Errorf("a row that asks amr has mfa: %d %v", c, out)
 	}
-	r.setSession(t, `{"key":"no-lacking","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}}`, issueRow)
+	r.setSession(t, `{"key":"no-lacking","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}}`, issueRow)
 	if c, out := r.token(t, form); c != 400 || s(out, "error") != "unauthorized_client" {
 		t.Errorf("a row that denies amr lacks mfa: %d %v", c, out)
 	}

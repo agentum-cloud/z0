@@ -28,7 +28,6 @@ func TestAnOAuthClientTokenIsRefusedOnEveryAccountRoute(t *testing.T) {
 	}
 	for _, rt := range []struct{ method, path, body string }{
 		{"GET", "/sessions", ""},
-		{"DELETE", "/sessions/00000000-0000-4000-8000-000000000000", ""},
 		{"POST", "/auth/password", `{"current":"correct horse battery","new":"another long passphrase"}`},
 		{"POST", "/auth/email", `{"email":"new@example.com","current":"correct horse battery"}`},
 		{"POST", "/auth/keys", `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]}`},
@@ -36,6 +35,13 @@ func TestAnOAuthClientTokenIsRefusedOnEveryAccountRoute(t *testing.T) {
 		if c, b, _ := r.do(t, rt.method, rt.path, clientTok, rt.body); c != 403 {
 			t.Errorf("%s %s with a client's token: %d %v", rt.method, rt.path, c, b)
 		}
+	}
+	// a client's token ends no session: the record is not the client's to get (404, as another person's), and the family stays live
+	if c, b, _ := r.do(t, "DELETE", "/sessions/"+r.family(t, login), clientTok, "", "If-Match", `"x"`); c != 403 && c != 404 {
+		t.Errorf("DELETE /sessions/{id} with a client's token: %d %v", c, b)
+	}
+	if r.count(t, `SELECT count(*) FROM identity.token WHERE family = '`+r.family(t, login)+`' AND revoked_at IS NULL`) == 0 {
+		t.Errorf("a client's token ended the login's family")
 	}
 	// the cookie names no one at the API
 	if c, _, _ := r.do(t, "GET", "/sessions", "", "", "Cookie", "__Host-z0_session=z0bs_"+strings.Repeat("A", 43)); c != 401 {

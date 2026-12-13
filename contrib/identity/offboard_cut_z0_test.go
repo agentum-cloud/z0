@@ -124,7 +124,7 @@ func TestTheShippedRowOfTheUserTableNeedsAFreshDirectPerson(t *testing.T) {
 	}
 }
 
-// Review L1 (Risk 1 of phase 1): after end_sessions the list of sessions has none of before. The collection cannot run (freeze). Mutation: `created_at > cutS`
+// Review L1 (Risk 1 of phase 1): after end_sessions no record of before has a live family. The collection cannot run (freeze). Mutation: `created_at > cutS`
 // dropped from `liveToken` (sessions.go).
 func TestTheListOfSessionsHasNoneOfBeforeTheMark(t *testing.T) {
 	t.Parallel()
@@ -141,7 +141,12 @@ func TestTheListOfSessionsHasNoneOfBeforeTheMark(t *testing.T) {
 	if c != 200 {
 		t.Fatalf("a login after end_sessions: %d %v", c, tk)
 	}
-	if got := o.r.sessions(t, s(tk, "access_token")); len(got) != 1 {
-		t.Errorf("%d sessions after end_sessions, want the new login's alone: %v", len(got), ids(got))
+	// the cut is a mark in time, not a revoke of each token: the records of the ended families stay listed until the override of P2a ends them
+	// (ponytail: P2a), but no token of before the mark lives, and the new login's record is listed
+	if c, _, _ := o.r.do(t, "GET", "/sessions", o.annTok, ""); c != 401 {
+		t.Errorf("the login of before the mark lists sessions: %d", c)
+	}
+	if got := o.r.sessions(t, s(tk, "access_token")); !slicesHas(ids(got), o.r.family(t, s(tk, "access_token"))) {
+		t.Errorf("the new login's record is not listed: %v", ids(got))
 	}
 }

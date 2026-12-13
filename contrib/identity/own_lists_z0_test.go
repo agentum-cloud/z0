@@ -113,9 +113,15 @@ func TestEndSessionAnswersStaleOwnAs403AndAnotherPersonsAsAbsent(t *testing.T) {
 		return fam
 	}
 	own, others := family(l.ann), family(l.bob)
+	// the record of each family (id = family): the end is core's delete of it
+	l.r.exec(t, `INSERT INTO sessions (id, version, created_at, updated_at, "user", kind) VALUES ($1, 1, now(), now(), $2, 'login'), ($3, 1, now(), now(), $4, 'login')`, own, l.ann, others, l.bob)
 	l.r.exec(t, `UPDATE identity.token SET auth_time = now() - interval '1 hour' WHERE actor = $1::uuid`, l.ann) // the login of the caller is stale
 	status := func(id string) (int, string) {
-		c, out, _ := l.r.do(t, "DELETE", "/auth/sessions/"+id, l.annTok, "")
+		var hdr []string
+		if _, _, h := l.r.do(t, "GET", "/sessions/"+id, l.annTok, ""); h.Get("ETag") != "" {
+			hdr = []string{"If-Match", h.Get("ETag")}
+		}
+		c, out, _ := l.r.do(t, "DELETE", "/sessions/"+id, l.annTok, "", hdr...)
 		d, _ := out["detail"].(string)
 		return c, d
 	}
