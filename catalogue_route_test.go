@@ -100,7 +100,7 @@ func TestTheCatalogueRouteServesTheOperationsInOrder(t *testing.T) {
 func TestTheCatalogueRouteRefusesWhatItDoesNotKnow(t *testing.T) {
 	t.Parallel()
 	_, ts := postgresApp(t, []Interface{Docket{}})
-	for _, q := range []string{"?resource=nothing", "?resource=", "?other=1", "?resource=docket&other=1", "?resource=docket&resource=docket", "?resource=docket&resource=nothing"} {
+	for _, q := range []string{"?resource=nothing", "?resource=", "?other=1", "?resource=docket&other=1", "?resource=docket&resource=docket", "?resource=docket&resource=docket&other=1", "?resource=docket&resource=nothing"} {
 		code, _, body := hdo(t, "GET", ts.URL+"/catalogue.json"+q, "")
 		if code != 400 || !strings.Contains(body, `"invalid_query"`) {
 			t.Errorf("%s: %d %.120s", q, code, body)
@@ -204,7 +204,7 @@ func TestTheCompactCatalogueFiltersAndRefuses(t *testing.T) {
 			t.Errorf("the filter kept %s of %s", o.ID, o.Resource)
 		}
 	}
-	for _, q := range []string{"?view=other", "?view=", "?view=compact&view=compact", "?view=compact&other=1", "?view=compact&resource=nothing", "?resource=docket&view=compact&view=other"} {
+	for _, q := range []string{"?view=other", "?view=", "?view=compact&view=compact", "?view=compact&view=compact&other=1", "?view=compact&other=1", "?view=compact&resource=nothing", "?resource=docket&view=compact&view=other"} {
 		code, _, b := hdo(t, "GET", ts.URL+"/catalogue.json"+q, "")
 		if code != 400 || !strings.Contains(b, `"invalid_query"`) {
 			t.Errorf("%s: %d %.120s", q, code, b)

@@ -112,10 +112,12 @@ func TestAPluginFieldThatWouldBeIgnoredIsRefused(t *testing.T) {
 		opts []Option
 		want string
 	}{
-		"OwnerKey alone":     {[]Option{plugOpt(Plugin{Name: "mod", OwnerKey: key})}, "OwnerKey and OwnerResolve"},
-		"OwnerResolve alone": {[]Option{plugOpt(Plugin{Name: "mod", OwnerResolve: resolve})}, "OwnerKey and OwnerResolve"},
-		"Session, no Pages":  {[]Option{plugOpt(Plugin{Name: "mod", Session: Session{Verify: verify}})}, "Session is given with no Pages"},
-		"a second Storage":   {[]Option{plugOpt(st()), plugOpt(second)}, "Storage"},
+		"OwnerKey alone":           {[]Option{plugOpt(Plugin{Name: "mod", OwnerKey: key})}, "OwnerKey and OwnerResolve"},
+		"OwnerResolve alone":       {[]Option{plugOpt(Plugin{Name: "mod", OwnerResolve: resolve})}, "OwnerKey and OwnerResolve"},
+		"Session.Verify, no Pages": {[]Option{plugOpt(Plugin{Name: "mod", Session: Session{Verify: verify}})}, "Session is given with no Pages"},
+		"Session.Cookie, no Pages": {[]Option{plugOpt(Plugin{Name: "mod", Session: Session{Cookie: "__Host-s"}})}, "Session is given with no Pages"},
+		"Session.Login, no Pages":  {[]Option{plugOpt(Plugin{Name: "mod", Session: Session{Login: "/login"}})}, "Session is given with no Pages"},
+		"a second Storage":         {[]Option{plugOpt(st()), plugOpt(second)}, "Storage"},
 	} {
 		if code, _, e := ddlOf([]Interface{Scrap{}}, tc.opts...); code != 2 || !strings.Contains(e, tc.want) {
 			t.Errorf("%s: ddl exits %d: %q, want 2 naming %q", name, code, e, tc.want)

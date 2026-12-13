@@ -98,7 +98,8 @@ type Plugin struct {
 	// anything else a browser sends by itself, as the proof of who asks: any page could then act as its visitor. The Host check stays. A path
 	// follows the rules of PublicPaths; it needs not be one of them, but it may not be a public path of another plugin.
 	CrossOrigin []string
-	// Bearer wraps EVERY path of the app (the API, /mcp, other plugins' routes), as [WithMiddleware] does, and sees every Principal.
+	// Bearer wraps EVERY path of the app (the API, /mcp, other plugins' routes, a Public route too), as [WithMiddleware] does, and sees
+	// every Principal the request carries: on a Public route it sees no Authorization header and no Principal.
 	Bearer func(http.Handler) http.Handler
 	// Docs describes in /openapi.json the routes the plugin serves itself, so a client generated from the document and an AI agent see them.
 	// It is OpenAPI 3.1 JSON, {"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}, every member optional and no other allowed;
@@ -135,7 +136,7 @@ type Plugin struct {
 	// Vary: Cookie, Authorization, and refuses to be framed: z0 adds a Content-Security-Policy header with frame-ancestors 'none' (beside the
 	// policy of the page, never over it) and sets X-Frame-Options: DENY.
 	//
-	// New and Run refuse (exit 2) a second plugin with Pages, no [WithAuth], a nil Pages or Session.Verify, a cookie whose name does not
+	// New and Run refuse (exit 2) a Session (any of its fields) with no Pages and no PagesPrefix, a second plugin with Pages, no [WithAuth], a nil Pages or Session.Verify, a cookie whose name does not
 	// start with "__Host-", a prefix that is not a clean path starting with "/" and not ending with one, or that is equal to, under or over
 	// a resource, a name of z0 or a plugin path, and a Login that is not a public path.
 	Pages       func(api http.Handler) http.Handler
@@ -188,7 +189,7 @@ func WithPlugin(p Plugin) (Handler, Option) {
 		}
 		if p.Pages != nil || p.PagesPrefix != "" {
 			opts = append(opts, plugPages(p.PagesPrefix, p.Pages, p.Session))
-		} else if p.Session.Verify != nil {
+		} else if p.Session.Verify != nil || p.Session.Cookie != "" || p.Session.Login != "" {
 			c.pluginErrs = errors.Join(c.pluginErrs, fmt.Errorf("WithPlugin %q: Session is given with no Pages and no PagesPrefix: it would be ignored", p.Name))
 		}
 		if p.SettingsResource != "" {
