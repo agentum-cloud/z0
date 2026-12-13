@@ -21,6 +21,29 @@ type options struct {
 	files    *files            // WithFiles
 	trustID  bool              // WithRequestIDHeader: a valid X-Request-Id is the id of the request
 	links    map[string]string // WithLink: relation to path, linked from the entry with no route of its own
+
+	overrides map[string]override // WithOverride: by operationId, the handler that serves a row of the table, and its OpenAPI operation
+}
+
+// override is what serves a row of the table in place of its run: a module's handler, and the operation object of the document.
+type override struct {
+	h   http.Handler
+	doc map[string]any
+}
+
+// WithOverride makes the handler serve the row with the operationId id by h, and the OpenAPI document describe it by doc (an operation
+// object: its operationId is the row's, and it needs a "responses" member). The row keeps its path, its method and its scope: h is called
+// under the checks of override (no Idempotency-Key, no Approval-Request, the token's scope for this row alone) and then does the rest,
+// through z0.Do, so the rows of the table judge what it writes. The row's own run, its If-Match and its body are not used, and /batch and
+// MCP, which never reach h, refuse the row as they refuse any action of Only. An id that is no row of the service is ignored here: the
+// root package's start check refuses it.
+func WithOverride(id string, h http.Handler, doc map[string]any) Option {
+	return func(o *options) {
+		if o.overrides == nil {
+			o.overrides = map[string]override{}
+		}
+		o.overrides[id] = override{h, doc}
+	}
 }
 
 // WithLink links the entry of the service to path (from the root, with its query: "/catalogue.json?view=compact") under the relation

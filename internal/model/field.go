@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -47,6 +49,9 @@ type Field struct {
 	// MinLength and MaxLength bound a text field, in characters (zero is no
 	// bound); MaxLength never exceeds what the type itself allows.
 	MinLength, MaxLength int
+	// Pattern is an RE2 expression a text field's whole value must match (it is anchored: ^(?:Pattern)$); a value that does not is a
+	// wrong_type with the pattern in its detail. The OpenAPI schema carries the anchored form, so a JSON Schema validator and Violation agree.
+	Pattern string
 	// Min and Max bound an Int field; nil is no bound. Go 1.26 writes one as new(int64(0)).
 	Min, Max *int64
 	// Precision and Scale are the digits of a Decimal, in all and after the point: numeric(Precision, Scale).
@@ -230,6 +235,40 @@ func DefaultValue(f Field) any {
 	return f.Default
 }
 
+// AnchoredPattern is the pattern of a field as the whole value must match it: the form Violation tests and JSONSchema states.
+func AnchoredPattern(p string) string { return "^(?:" + p + ")$" }
+
+var patterns sync.Map // the compiled AnchoredPattern of each Pattern a field has used: patterns come from the schemas, so they are few
+
+// compiledPattern is the expression of a field's Pattern, compiled once.
+func compiledPattern(p string) (*regexp.Regexp, error) {
+	if re, ok := patterns.Load(p); ok {
+		return re.(*regexp.Regexp), nil
+	}
+	re, err := regexp.Compile(AnchoredPattern(p))
+	if err == nil {
+		patterns.Store(p, re)
+	}
+	return re, err
+}
+
+// matchesPattern says x matches p whole; a pattern that does not compile (a field the start refused) matches nothing.
+func matchesPattern(p, x string) bool {
+	re, err := compiledPattern(p)
+	return err == nil && re.MatchString(x)
+}
+
+// patternFault is the fault of a Pattern that is no RE2 expression.
+func (f Field) patternFault() error {
+	if f.Pattern == "" {
+		return nil
+	}
+	if _, err := compiledPattern(f.Pattern); err != nil {
+		return fmt.Errorf("the Pattern %q is not an RE2 expression: %v", f.Pattern, err) //nolint:errorlint // %v on purpose: the text of the regexp error, not a wrapped one
+	}
+	return nil
+}
+
 // Violation says how v, a value that has the type of the field, breaks what the
 // field declares, as a code and a phrase; the code is "" when it does not.
 func Violation(f Field, v any) (code, why string) {
@@ -248,6 +287,8 @@ func Violation(f Field, v any) (code, why string) {
 			return codeTooLong, fmt.Sprintf("have at most %d characters", limit)
 		case f.Enum != nil && !slices.Contains(f.Enum, x):
 			return CodeNotInEnum, "be one of " + strings.Join(f.Enum, ", ")
+		case f.Pattern != "" && !matchesPattern(f.Pattern, x):
+			return CodeWrongType, "match the pattern " + f.Pattern // RT95: the existing wrong_type, with the pattern in the detail
 		}
 	case json.Number:
 		n, _ := x.Int64()
@@ -286,8 +327,11 @@ func (f Field) validateRules() error {
 	if (f.Type == Ref) != (f.Target != "") || f.Inverse != "" && f.Type != Ref {
 		return fmt.Errorf("a Target is for a Ref field, and a Ref field needs one")
 	}
-	if (f.Enum != nil || f.MinLength != 0 || f.MaxLength != 0) && !f.textual() {
-		return fmt.Errorf("an Enum, MinLength or MaxLength is for text fields")
+	if (f.Enum != nil || f.MinLength != 0 || f.MaxLength != 0 || f.Pattern != "") && !f.textual() {
+		return fmt.Errorf("an Enum, MinLength, MaxLength or Pattern is for text fields")
+	}
+	if err := f.patternFault(); err != nil {
+		return err
 	}
 	if (f.Precision != 0 || f.Scale != 0 || f.Type == Decimal) && (f.Type != Decimal || f.Precision < 1 || f.Precision > MaxDecimalDigits || f.Scale < 0 || f.Scale > f.Precision) {
 		return fmt.Errorf("the Precision and Scale are for a Decimal field, 1 to %d digits and a Scale from 0 to the Precision", MaxDecimalDigits)
@@ -392,8 +436,8 @@ func (f Field) jsonFault() error {
 func (f Field) digestFault() error {
 	if f.Hint != "" {
 		switch {
-		case f.Type != String || f.Secret || f.Digest || f.Unique || f.Default != nil || f.Enum != nil || f.Generated || f.HookSet:
-			return fmt.Errorf("a hint field is a plain String of the first characters of a Digest value: not Secret, Unique, Enum, Generated or HookSet, and with no Default")
+		case f.Type != String || f.Secret || f.Digest || f.Unique || f.Default != nil || f.Enum != nil || f.Pattern != "" || f.Generated || f.HookSet:
+			return fmt.Errorf("a hint field is a plain String of the first characters of a Digest value: not Secret, Unique, Enum, Pattern, Generated or HookSet, and with no Default")
 		case !f.Optional || f.MaxLength < 1 || f.MaxLength > MaxHint:
 			return fmt.Errorf("a hint field is Optional (NULL while the record is pending) and its length is 1 to %d characters", MaxHint)
 		}
@@ -412,8 +456,8 @@ func (f Field) digestFault() error {
 		return fmt.Errorf("the prefix of a Digest %q must match %s", f.DigestPrefix, DigestPrefix)
 	case !f.Secret || !f.Unique || !f.Optional || f.MaxLength != DigestLen:
 		return fmt.Errorf("a Digest field is Secret, Unique, Optional and MaxLen(%d): z0.String(name).Digest(prefix) sets them", DigestLen)
-	case f.Filter || f.Sort || f.Default != nil || f.Enum != nil || f.Immutable || f.Generated || f.HookSet || f.MinLength != 0:
-		return fmt.Errorf("a Digest field cannot be Filter, Sort, Immutable, Generated or HookSet, or have a Default, an Enum or a MinLen: z0 makes its value and nothing else may")
+	case f.Filter || f.Sort || f.Default != nil || f.Enum != nil || f.Pattern != "" || f.Immutable || f.Generated || f.HookSet || f.MinLength != 0:
+		return fmt.Errorf("a Digest field cannot be Filter, Sort, Immutable, Generated or HookSet, or have a Default, an Enum, a Pattern or a MinLen: z0 makes its value and nothing else may")
 	}
 	return nil
 }
@@ -427,12 +471,12 @@ func (f Field) rotationFault() error {
 		}
 		return nil
 	}
-	plain := f.Hint == "" && !f.Digest && !f.Unique && f.Default == nil && f.Enum == nil && !f.Generated && !f.HookSet && !f.Filter && !f.Sort && !f.Immutable && !f.Search && !f.Strict && !f.Title
+	plain := f.Hint == "" && !f.Digest && !f.Unique && f.Default == nil && f.Enum == nil && f.Pattern == "" && !f.Generated && !f.HookSet && !f.Filter && !f.Sort && !f.Immutable && !f.Search && !f.Strict && !f.Title
 	switch {
 	case f.PreviousOf != "" && f.UntilOf != "":
 		return fmt.Errorf("a field is the previous digest or the window end of a Digest field, not both")
 	case !plain:
-		return fmt.Errorf("a previous-digest or window-end field is plain: no Hint, Digest, Unique, Default, Enum, Generated, HookSet, Filter, Sort, Immutable, Search, Strict or Title")
+		return fmt.Errorf("a previous-digest or window-end field is plain: no Hint, Digest, Unique, Default, Enum, Pattern, Generated, HookSet, Filter, Sort, Immutable, Search, Strict or Title")
 	case f.PreviousOf != "" && (f.Type != String || !f.Secret || !f.Optional || f.MaxLength != DigestLen || f.Window == nil):
 		return fmt.Errorf("a PreviousOf field is an Optional Secret String of MaxLen(%d) with a window setting: z0.String(name).PreviousOf(digest, setting) sets them", DigestLen)
 	case f.UntilOf != "" && (f.Type != Time || f.Secret || !f.Optional || f.Window != nil):
@@ -481,6 +525,9 @@ func JSONSchema(f Field, patch bool) map[string]any {
 	}
 	if f.MinLength > 0 {
 		c["minLength"] = f.MinLength
+	}
+	if f.Pattern != "" {
+		c["pattern"] = AnchoredPattern(f.Pattern)
 	}
 	if n := textLimit(f); n > 0 {
 		if m, ok := c["maxLength"].(int); !ok || n < m {

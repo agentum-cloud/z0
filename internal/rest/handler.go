@@ -6,6 +6,7 @@
 package rest
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -88,6 +89,9 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			serve, err := h.route(op)
 			if err != nil {
 				return nil, err
+			}
+			if ov, ok := o.overrides[op.ID]; ok {
+				serve = h.override(op, ov.h)
 			}
 			mux.HandleFunc(op.Method+" /"+r.Plural+op.Path, serve)
 			if op.Path != "" && !strings.Contains(op.Path, "{") {
@@ -312,9 +316,9 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 		var body model.Record
 		var shown any // what the request asked for, with its Secret values cut, to tell the same request from another under one Idempotency-Key
 		if op.Body != model.BodyNone {
-			if op.Body == model.BodyMove && req.ContentLength == 0 && req.Header.Get("Content-Type") == "" { // a move with nothing to input is posted with no body
+			if op.Body == model.BodyMove && req.Header.Get("Content-Type") == "" && emptyBody(req) { // a move with nothing to input is posted with no body, of any framing
 				body = model.Record{}
-			} else if b, ok := readObject(w, req); !ok {
+			} else if b, ok := readObject(w, req, maxBody); !ok {
 				return
 			} else {
 				body = b
@@ -328,8 +332,8 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 				return
 			}
 			shown = hideSecrets(h.r, body) // the members of a move are inputs, which are fields of the resource
-		} else if op.Move != nil && req.ContentLength != 0 { // a move with no Input takes no member: a body that names one is refused, not ignored
-			extra, ok := readObject(w, req)
+		} else if op.Move != nil && !emptyBody(req) { // a move with no Input takes no member: a body that names one is refused, not ignored
+			extra, ok := readObject(w, req, maxBody)
 			if !ok {
 				return
 			}
@@ -357,7 +361,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 
 // read serves a read-only row: its run in one snapshot, then its answer as it is.
 func (h resourceHandler) read(w http.ResponseWriter, req *http.Request, op operation) {
-	body, ok := readObject(w, req)
+	body, ok := readObject(w, req, maxBody)
 	if !ok {
 		return
 	}
@@ -537,8 +541,26 @@ func jsonBody(req *http.Request) bool {
 	return err == nil && (mt == "application/json" || req.Method == http.MethodPatch && mt == "application/merge-patch+json")
 }
 
-// readObject reads the request body as one JSON object; it answers 400 or 415 itself on failure.
-func readObject(w http.ResponseWriter, req *http.Request) (model.Record, bool) {
+// emptyBody says the request carries no body, whatever the framing: no Content-Length, a length of 0, or a chunked body that ends at once.
+// A body of unknown length is read one byte ahead, and that byte is put back for the read that follows.
+func emptyBody(req *http.Request) bool {
+	if req.Body == nil || req.Body == http.NoBody || req.ContentLength == 0 {
+		return true
+	}
+	if req.ContentLength > 0 {
+		return false
+	}
+	br := bufio.NewReader(req.Body)
+	_, err := br.Peek(1)
+	req.Body = struct {
+		io.Reader
+		io.Closer
+	}{br, req.Body}
+	return errors.Is(err, io.EOF)
+}
+
+// readObject reads the request body as one JSON object of at most limit bytes (413 beyond); it answers 400 or 415 itself on failure.
+func readObject(w http.ResponseWriter, req *http.Request, limit int64) (model.Record, bool) {
 	if !oneHeader(w, req, "Content-Type") {
 		return nil, false
 	}
@@ -546,11 +568,11 @@ func readObject(w http.ResponseWriter, req *http.Request) (model.Record, bool) {
 		problem(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "Content-Type must be application/json (application/merge-patch+json also for PATCH)")
 		return nil, false
 	}
-	dec := jsontext.NewDecoder(http.MaxBytesReader(w, req.Body, maxBody))
+	dec := jsontext.NewDecoder(http.MaxBytesReader(w, req.Body, limit))
 	var rec model.Record
 	if err := model.Decode(dec, &rec); err != nil || rec == nil { // null decodes to a nil map
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			problem(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", maxBody))
+			problem(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", limit))
 			return nil, false
 		}
 		problem(w, http.StatusBadRequest, codeInvalidBody, syntaxDetail(err))

@@ -5,6 +5,7 @@ package model
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -294,22 +295,30 @@ func (r Resource) checkMoves() (ps []*Problem) {
 	return ps
 }
 
-// moveIDProblems finds the move whose operationId is another operation's: the six every resource has, "batch", "entry", or another
-// move's (resource "order_line" with the move "x" and resource "order" with the move "line_x" make one id).
-func moveIDProblems(rs []Resource) (ps []*Problem) {
+// OperationIDProblems finds the row of a Catalogue whose operationId is another operation's: one a row of an earlier resource has, "batch"
+// or "entry" (resource "order_line" with the action "x" and resource "order" with the action "line_x" make one id), and the id of each
+// entry of extra (an id a module declares for a route, with the words that name its owner) that a row has. A route's id twice is the
+// module's to refuse: a map holds an id once.
+func OperationIDProblems(rs []Resource, extra map[string]string) (ps []*Problem) {
 	taken := map[string]bool{"batch": true, "entry": true}
 	for _, r := range rs {
-		for _, p := range []string{"create_", "get_", "update_", "patch_", "delete_", "restore_", "erase_"} {
-			taken[p+r.Name] = true
+		if r.Unstored { // no route and no id
+			continue
 		}
-		taken["list_"+r.Plural] = true
-	}
-	for _, r := range rs {
-		for _, m := range r.Moves {
-			if taken[m.ID(r)] {
-				ps = append(ps, bad(r.Name, m.Field, "resource %q: action %q: the operationId %q is another operation's", r.Name, m.Name, m.ID(r)))
+		for _, o := range Catalogue(r) {
+			switch {
+			case !taken[o.ID]:
+			case o.Move != nil:
+				ps = append(ps, bad(r.Name, o.Move.Field, "resource %q: action %q: the operationId %q is another operation's", r.Name, o.Move.Name, o.ID))
+			default:
+				ps = append(ps, bad(r.Name, "", "resource %q: the operationId %q is another operation's", r.Name, o.ID))
 			}
-			taken[m.ID(r)] = true
+			taken[o.ID] = true
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(extra)) {
+		if taken[id] {
+			ps = append(ps, bad("", "", "%s: the operationId %q is another operation's", extra[id], id))
 		}
 	}
 	return ps

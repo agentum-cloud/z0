@@ -39,22 +39,31 @@ func ReplaceSchema(r Resource) map[string]any {
 		maps.Copy(c, sf.Schema)
 		props[sf.Name] = c
 	}
+	s := FieldsSchema(r.Fields, props, func(f Field) bool { return f.Secret || f.HookSet })
+	if r.Comment != "" {
+		s["description"] = r.Comment
+	}
+	return s
+}
+
+// FieldsSchema is the JSON Schema of an object body of fields: a member each (a Digest field and a previous digest are in none: z0 makes
+// them and no answer holds them), no other member allowed, and each field required unless it is Optional, has a Default or says
+// leftOut (nil for none). props holds the members already there (a record's system fields) and is filled in place. One function for the
+// body of a record (ReplaceSchema) and the body of a route (the root package's Body), so the two cannot disagree on what a field is.
+func FieldsSchema(fields []Field, props map[string]any, leftOut func(Field) bool) map[string]any {
 	var required []string
-	for _, f := range r.Fields {
+	for _, f := range fields {
 		if f.Digest || f.PreviousOf != "" { // z0 makes it and no answer holds it: it is in no schema (the 201 of a create adds it, see rest.send); nor the previous digest of one
 			continue
 		}
 		props[f.Name] = JSONSchema(f, false)
-		if !f.Optional && !f.Secret && !f.HookSet && f.Default == nil {
+		if !f.Optional && f.Default == nil && (leftOut == nil || !leftOut(f)) {
 			required = append(required, f.Name)
 		}
 	}
 	s := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
 	if required != nil {
 		s["required"] = required
-	}
-	if r.Comment != "" {
-		s["description"] = r.Comment
 	}
 	return s
 }

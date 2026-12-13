@@ -410,6 +410,14 @@ func (e *ScopeError) Error() string {
 	return "the token lacks the scopes " + strings.Join(e.Scopes, " ")
 }
 
+// StepUpError is the error z0.StepUp returns: the request needs a login at most MaxAge seconds old (negative for any age). The engine holds
+// it until the rows have allowed the request (see Why.StepUp), so it refuses with a *Refusal whose Why has StepUp set.
+type StepUpError struct{ MaxAge int }
+
+func (e *StepUpError) Error() string {
+	return "the request needs a login at most " + strconv.Itoa(e.MaxAge) + " seconds old"
+}
+
 // ScopesOf returns the scopes of the *ScopeError inside err (found through wrapping), nil when there is none or when its
 // scopes cannot be sent in a challenge: none at all, or one that is empty or holds a space, a quote, a backslash, a control
 // character or a byte outside ASCII (the scope-token of RFC 6749 section 3.3), one that is offline_access or openid (never in a

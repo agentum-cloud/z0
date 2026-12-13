@@ -339,7 +339,10 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 		if ref.Why.Code == model.CodeUndetermined {
 			code = model.CodeUndetermined
 		}
-		extra = map[string]any{"decision": ref.Why.Decision, "row": ref.Why.Row}
+		extra = map[string]any{}
+		if ref.Why.Decision != "" || ref.Why.Row != "" { // a Hook's step-up names no table and no row
+			extra["decision"], extra["row"] = ref.Why.Decision, ref.Why.Row
+		}
 		if ref.Why.StepUp { // the same table allows it with a stronger login: the 401 challenge, with the row
 			status, code, detail = http.StatusUnauthorized, codeStepUp, textStepUp
 			maps.Copy(extra, stepUpLogin(w, req, ref.Why.AcrValues, ref.Why.MaxAge))

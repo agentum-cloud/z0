@@ -33,6 +33,16 @@ func (e *HookRefusal) Error() string { return e.Msg }
 // errAsTheRule is the model.ErrAsRule of the Hook of a create, an update or a patch: the rule gives the answer (see OpCreate and target).
 var errAsTheRule = errors.New("z0: a hook refused as the rule")
 
+// stepUpOf is the refusal err is when the Hook asked for a stronger login (z0.StepUp, see callHook). A write holds it as it holds errAsTheRule:
+// the rule is asked first, and the answer is the 404 of a record the actor cannot get, the rule's own refusal, or this one, in that order.
+// Law: StepUp.challenge_iff_lift
+func stepUpOf(err error) *model.Refusal {
+	if ref, ok := errors.AsType[*model.Refusal](err); ok && ref.Why != nil && ref.Why.StepUp {
+		return ref
+	}
+	return nil
+}
+
 // runHook gives the hook of r the new record rec (stamped or merged; a copy, so a refusal leaves rec alone) and returns the
 // record it leaves, or an error: a *HookRefusal when the hook refused (or panicked: logged, never shown, as a rule that panics is),
 // a *model.Refusal when it asked for scopes (see callHook), an *Invalid when the record fails its Check after the hook. The system fields are the engine's: the hook's change to any of
@@ -188,6 +198,9 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		}
 	}()
 	if err := r.Hook(hctx, req, rec); err != nil {
+		if su, ok := errors.AsType[*model.StepUpError](err); ok { // z0.StepUp: a login that is recent enough, once the rows allow (stepUpOf)
+			return &model.Refusal{Resource: r.Name, Why: &model.Why{StepUp: true, AcrValues: "", MaxAge: su.MaxAge}}
+		}
 		if _, ok := errors.AsType[*model.ScopeError](err); ok { // z0.InsufficientScope: refused as the rule's scope refusal is
 			return &model.Refusal{Cause: err, Resource: r.Name, Scopes: model.ScopesOf(err)}
 		}

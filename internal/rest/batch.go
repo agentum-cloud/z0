@@ -84,7 +84,7 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 		problem(w, http.StatusBadRequest, codeInvalidHeader, headerApproval+" on a batch is not read: name the request in the member approval_request of each operation")
 		return
 	}
-	raw, ok := readObject(w, req)
+	raw, ok := readObject(w, req, maxBody)
 	if !ok {
 		return
 	}

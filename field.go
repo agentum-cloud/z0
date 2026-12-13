@@ -335,6 +335,11 @@ func (b *FieldBuilder) MinLen(n int) *FieldBuilder { b.f.MinLength = n; return b
 // MaxLen sets the most characters (code points) a text field may hold; a longer value answers 400.
 func (b *FieldBuilder) MaxLen(n int) *FieldBuilder { b.f.MaxLength = n; return b }
 
+// Pattern sets an RE2 expression the whole value of a text field must match (it is anchored: a value that only contains a match is
+// refused); a value that does not answers 400 wrong_type with the pattern in the detail, and the OpenAPI schema states it as the anchored
+// pattern. It is an error of the schema on a field that is not text, or when the expression does not compile. Experimental.
+func (b *FieldBuilder) Pattern(re string) *FieldBuilder { b.f.Pattern = re; return b }
+
 // Min sets the smallest value an Int field may hold; a smaller one answers 400.
 func (b *FieldBuilder) Min(n int64) *FieldBuilder { b.f.Min = &n; return b }
 

@@ -500,7 +500,13 @@ func ValidateAll(rs []Resource) error {
 	}
 	ps = append(ps, edgeProblems(rs)...)
 	ps = append(ps, schemaIDProblems(rs)...)
-	ps = append(ps, moveIDProblems(rs)...)
+	var sound []Resource // a resource with a fault of its own has no sure Catalogue: its ids are checked once it is sound
+	for i, r := range rs {
+		if ok[i] {
+			sound = append(sound, r)
+		}
+	}
+	ps = append(ps, OperationIDProblems(sound, nil)...)
 	ps = append(ps, unstoredProblems(rs)...)
 	taken := map[string]bool{} // tables and indexes share one namespace in PostgreSQL
 	for _, r := range rs {

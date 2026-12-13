@@ -7,6 +7,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -260,7 +261,8 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	req := request(ctx, r, model.OpCreate)
 	stamped := model.StampCreate(rec, by)
 	rec, err := runHook(ctx, tx, r, req, stamped)
-	held := errors.Is(err, errAsTheRule) // the rule is asked of the record as the hook got it, and the write is refused whatever it says
+	stepUp := stepUpOf(err)                               // z0.StepUp: held like the next, and answered 401 only where the rule allows
+	held := errors.Is(err, errAsTheRule) || stepUp != nil // the rule is asked of the record as the hook got it, and the write is refused whatever it says
 	if held {
 		rec = stamped
 	} else if err != nil {
@@ -286,7 +288,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 		return nil, leftOut(ctx, rd, r, rec, req)
 	}
 	if held {
-		return nil, &model.Refusal{Resource: r.Name}
+		return nil, cmp.Or(stepUp, &model.Refusal{Resource: r.Name})
 	}
 	if err := checkMoves(ctx, r, nil, rec); err != nil { // after the hook and the rule, like an update's
 		return nil, err
@@ -358,20 +360,24 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		}
 		return hide(err)
 	}
+	var stepUp *model.Refusal                                                              // a Hook's z0.StepUp, held until the rows allow: 404 where the actor cannot get the record, then 403, then this 401
 	if mk == nil && op != model.OpErase && (op != model.OpRestore || !model.IsLive(old)) { // a delete, and a restore that changes something: the hook may refuse (an erase asks none)
 		if err := refuseHook(ctx, tx, r, req, old); err != nil {
-			return nil, nil, false, fault(err)
+			if stepUp = stepUpOf(err); stepUp == nil {
+				return nil, nil, false, fault(err)
+			}
 		}
 	}
-	held := false
+	held := stepUp != nil
 	if mk != nil {
 		if rec, err = mk(old); err != nil {
 			return nil, nil, false, fault(err)
 		}
 		req.Action = derived(ctx, r, old, rec) // the hook sees the move the write makes, the route's or the edge a raw patch makes
 		made := rec
-		switch rec, err = runHook(ctx, tx, r, req, made); {
-		case errors.Is(err, errAsTheRule): // the rule is asked of the record as the hook got it, and the write is refused whatever it says (as OpCreate's)
+		rec, err = runHook(ctx, tx, r, req, made)
+		switch stepUp = stepUpOf(err); {
+		case errors.Is(err, errAsTheRule) || stepUp != nil: // the rule is asked of the record as the hook got it, and the write is refused whatever it says (as OpCreate's)
 			held, rec = true, made
 		case err != nil:
 			return nil, nil, false, fault(err)
@@ -394,8 +400,8 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 	if err != nil || !in {
 		return nil, nil, false, err
 	}
-	if held { // the rule allows what the hook refused as the rule does: a plain refusal, the 404 where the actor cannot get the record
-		return nil, nil, false, hide(&model.Refusal{Resource: r.Name})
+	if held { // the rule allows what the hook refused as the rule does: a plain refusal (or the hook's step-up), the 404 where the actor cannot get the record
+		return nil, nil, false, hide(cmp.Or(stepUp, &model.Refusal{Resource: r.Name}))
 	}
 	return old, rec, true, nil
 }

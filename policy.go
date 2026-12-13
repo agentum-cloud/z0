@@ -140,6 +140,13 @@ func InsufficientScope(scopes ...string) error {
 	return &model.ScopeError{Scopes: slices.Clone(scopes)}
 }
 
+// StepUp is the error a [Hook] returns when the request needs a login at most maxAge seconds old (negative: any age): the answer is the
+// 401 insufficient_user_authentication of RFC 9470 with max_age, and the client signs in again and repeats the request. It refuses
+// like [Deny] everywhere (nothing is written), but the rows come first: a record the actor cannot get stays 404, a request a row
+// refuses is 403, and only a request the rows allow is answered with the 401 (the order is 404, 403, 401). Freshness is the Hook's to
+// read, from [PrincipalFrom]. Experimental.
+func StepUp(maxAge int) error { return &model.StepUpError{MaxAge: maxAge} }
+
 // Scopes lists the scope names the schemas derive, in the order of the schemas: for each resource the Scope column of its Operations (one
 // name for each operation), then the names its schema declares with a Scopes() method that no operation names (never openid, profile, email or offline_access: they are an identity provider's own and the start refuses them).
 // They are the only names the scope check ([Principal].CheckScopes) checks, and a
