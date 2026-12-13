@@ -84,7 +84,19 @@ func (b Body) Check(rec map[string]any) error {
 	return engine.Check(model.Resource{Fields: fs}, model.Record(seen))
 }
 
-// Read reads the request body as one JSON object and checks it. It answers 415 when the Content-Type is not application/json, 413 above
+// formFaults is what a body may not hold in a Form route: a form member is text, so a number or a flag has no form to be sent in.
+func (b Body) formFaults() (out []string) {
+	fs, _ := b.fields()
+	for _, f := range fs {
+		if f.Type == model.Int || f.Type == model.Bool {
+			out = append(out, fmt.Sprintf("field %q is %s: a form member is text", f.Name, f.Type))
+		}
+	}
+	return out
+}
+
+// Read reads the request body as one JSON object and checks it; in a Form route (a [Route] with Form) as one application/x-www-form-urlencoded
+// form, each member once, and checks that the same way. It answers 415 when the Content-Type is not the one the route takes, 413 above
 // the size the fields bound (twelve bytes for each character of a text field's longest value: a character may be a JSON escape pair),
 // and 400 for anything else wrong, none of it echoing a value, and reports false then: the handler returns. Values are as sent.
 func (b Body) Read(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {

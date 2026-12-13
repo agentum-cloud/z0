@@ -16,12 +16,14 @@ type Option func(*options)
 
 type options struct {
 	basePath string
-	bearer   bool              // the service needs a bearer token: the OpenAPI document says so
-	pages    map[string]extra  // pages served at a fixed path, by pattern: "GET /_explorer"
-	docs     []Docs            // WithDocs: fragments merged into the OpenAPI document
-	files    *files            // WithFiles
-	trustID  bool              // WithRequestIDHeader: a valid X-Request-Id is the id of the request
-	links    map[string]string // WithLink: relation to path, linked from the entry with no route of its own
+	bearer   bool // the service needs a bearer token: the OpenAPI document says so
+	// routeScopes are the scopes of the routes behind the token, which the bearer scheme lists too
+	routeScopes []string
+	pages       map[string]extra  // pages served at a fixed path, by pattern: "GET /_explorer"
+	docs        []Docs            // WithDocs: fragments merged into the OpenAPI document
+	files       *files            // WithFiles
+	trustID     bool              // WithRequestIDHeader: a valid X-Request-Id is the id of the request
+	links       map[string]string // WithLink: relation to path, linked from the entry with no route of its own
 
 	overrides overrides // WithOverride: by operationId, the handler that serves a row of the table, and its OpenAPI operation
 }
@@ -105,8 +107,11 @@ type extra struct {
 func WithBasePath(path string) Option { return func(o *options) { o.basePath = path } }
 
 // WithBearer says every operation needs "Authorization: Bearer <token>", which the authentication of the root package checks before
-// the handler: OpenAPI then declares the scheme, the 401 answer and the code unauthorized. The handler itself checks nothing.
-func WithBearer() Option { return func(o *options) { o.bearer = true } }
+// the handler: OpenAPI then declares the scheme, the 401 answer and the code unauthorized. The handler itself checks nothing. scopes are
+// the names of the routes behind the token, which the description of the scheme lists after those of the resources.
+func WithBearer(scopes ...string) Option {
+	return func(o *options) { o.bearer, o.routeScopes = true, append(o.routeScopes, scopes...) }
+}
 
 // WithDocs merges the fragment d, of the routes a module serves itself, into the document OpenAPI makes (the handler is not changed).
 func WithDocs(d Docs) Option { return func(o *options) { o.docs = append(o.docs, d) } }

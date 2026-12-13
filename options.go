@@ -261,7 +261,7 @@ func (c config) docsFault(rs []model.Resource) error {
 func (c config) specOptions(rs []model.Resource) []rest.Option {
 	o := []rest.Option{rest.WithBasePath(c.basePath)}
 	if c.auth != nil {
-		o = append(o, rest.WithBearer())
+		o = append(o, rest.WithBearer(c.routeScopes(rs)...))
 	}
 	for _, d := range c.docs {
 		o = append(o, rest.WithDocs(d))

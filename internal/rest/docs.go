@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -181,7 +180,16 @@ func (d Docs) PathFaults(public func(string) bool) []error {
 	return errs
 }
 
-func isBearer(v any) bool { return reflect.DeepEqual(v, []any{obj{"bearer": []any{}}}) }
+// isBearer says v is the requirement of the bearer token, with or without scope names: [{"bearer": [...]}].
+func isBearer(v any) bool {
+	l, _ := v.([]any)
+	if len(l) != 1 {
+		return false
+	}
+	o, ok := l[0].(obj)
+	_, names := o["bearer"].([]any)
+	return ok && len(o) == 1 && names
+}
 
 func has(m obj, k string) bool { _, ok := m[k]; return ok }
 

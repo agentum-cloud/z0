@@ -161,7 +161,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	rs = c.judged(rs)
 	if c.auth != nil { // the catalogue of the automatic scope check: the names the resources derive and their schemas declare (c.auth is shared with newApp and mcpCommand)
 		c.auth.names = map[string]bool{}
-		for _, n := range dec.AppOf(rs).ScopeNames() {
+		for _, n := range append(dec.AppOf(rs).ScopeNames(), c.routeScopes(rs)...) {
 			c.auth.names[n] = true
 		}
 	}

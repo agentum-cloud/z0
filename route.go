@@ -61,6 +61,10 @@ type routeDecl struct {
 func plugRoutes(plugin string, routes []Route) Option {
 	return func(c *config) {
 		for _, r := range routes {
+			if r.Form && r.Handler != nil { // Body.Read reads the form
+				h := r.Handler
+				r.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { h.ServeHTTP(w, rest.AsForm(req)) })
+			}
 			c.routes = append(c.routes, routeDecl{r, plugin})
 		}
 	}
@@ -162,18 +166,50 @@ func (s publicSet) at(p string) (map[string]http.Handler, bool) {
 	return nil, false
 }
 
-// bearerTable is the routes behind the token that no action's row serves: path to method to handler.
-func (c config) bearerTable(rs []model.Resource) map[string]map[string]http.Handler {
-	rows := catalogueIDs(rs)
-	t := map[string]map[string]http.Handler{}
-	for _, d := range c.routes {
-		if _, override := rows[d.ID]; d.Public || override || d.Handler == nil {
-			continue
+// routeScope is the scope a token needs for the route with operationId id, a route behind the token that overrides no action: "routes:<id>",
+// the shape of a resource's "<plural>:<name>" (policy.md "Scopes"), derived and never declared.
+func routeScope(id string) string { return "routes:" + id }
+
+// needScope runs h for a request whose token holds scope, or is not checked; else it refuses as a row's missing scope is refused (403
+// insufficient_scope naming it, with the challenge), before h.
+func needScope(scope string, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if held, checked := model.ActorFrom(r.Context()).CheckedScopes(); checked && !slices.Contains(held, scope) {
+			rest.InsufficientScope(w, r, []string{scope})
+			return
 		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// bearerRoutes is the routes behind the token that no action's row serves.
+func (c config) bearerRoutes(rs []model.Resource) (out []routeDecl) {
+	rows := catalogueIDs(rs)
+	for _, d := range c.routes {
+		if _, override := rows[d.ID]; !d.Public && !override && d.Handler != nil {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// routeScopes are the scopes of the bearer routes, in the order of the routes: listed with the names of the schemas, so a token that holds
+// one is checked, and the OpenAPI scheme names them.
+func (c config) routeScopes(rs []model.Resource) (out []string) {
+	for _, d := range c.bearerRoutes(rs) {
+		out = append(out, routeScope(d.ID))
+	}
+	return out
+}
+
+// bearerTable is the routes behind the token that no action's row serves, each behind its scope: path to method to handler.
+func (c config) bearerTable(rs []model.Resource) map[string]map[string]http.Handler {
+	t := map[string]map[string]http.Handler{}
+	for _, d := range c.bearerRoutes(rs) {
 		if t[d.Path] == nil {
 			t[d.Path] = map[string]http.Handler{}
 		}
-		t[d.Path][d.Method] = d.Handler
+		t[d.Path][d.Method] = needScope(routeScope(d.ID), d.Handler)
 	}
 	return t
 }
@@ -334,6 +370,17 @@ func (c config) routeFault(rs []model.Resource) error {
 		}
 	}
 	faults = append(faults, c.overlaps(rows)...)
+	mine := map[string]bool{}
+	for _, r := range rs {
+		for _, n := range r.ScopeNames() {
+			mine[n] = true
+		}
+	}
+	for _, d := range c.bearerRoutes(rs) { // one operation, one scope: a resource of the plural "routes" may not take a route's
+		if mine[routeScope(d.ID)] {
+			faults = append(faults, fmt.Sprintf("Plugin %q: route %s %s (ID %q): the scope %q is also the scope of an operation of a resource", d.plugin, d.Method, d.Path, d.ID, routeScope(d.ID)))
+		}
+	}
 	extra := map[string]string{}
 	for _, d := range c.routes {
 		if _, override := rows[d.ID]; !override {
@@ -378,6 +425,11 @@ func (c config) oneRoute(d routeDecl, rows map[string]catalogueRow, known, taken
 	}
 	for _, f := range d.Body.faults() {
 		fault("Body: %s", f)
+	}
+	if d.Form {
+		for _, f := range d.Body.formFaults() {
+			fault("Body: %s", f)
+		}
 	}
 	for _, f := range d.Answer.faults() {
 		fault("Answer: %s", f)
@@ -501,7 +553,7 @@ func (d Route) operation(override bool) map[string]any {
 		op["x-z0-calls"] = slices.Sorted(slices.Values(d.Calls))
 	}
 	if !override && !d.Public {
-		op["security"] = []any{map[string]any{"bearer": []any{}}}
+		op["security"] = []any{map[string]any{"bearer": []any{routeScope(d.ID)}}}
 	}
 	return op
 }

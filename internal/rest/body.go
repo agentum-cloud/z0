@@ -4,21 +4,70 @@
 package rest
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
 	"net/http"
+	"net/url"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// ReadBody reads the request body as one JSON object of at most limit bytes and holds it to check (a route's declared fields): it answers
-// 413, 415 or 400 itself, a fault of check as the 400 invalid_record of a record with one item for each fault, and reports false then.
+type formKey struct{}
+
+// AsForm marks req as one of a route that takes application/x-www-form-urlencoded (Route.Form): ReadBody then reads that form and no JSON.
+func AsForm(req *http.Request) *http.Request {
+	return req.WithContext(context.WithValue(req.Context(), formKey{}, true))
+}
+
+// ReadBody reads the request body as one JSON object of at most limit bytes (a form, for a request AsForm marked: every member once, a
+// text) and holds it to check (a route's declared fields): it answers 413, 415 or 400 itself, a fault of check as the 400 invalid_record
+// of a record with one item for each fault, and reports false then.
 func ReadBody(w http.ResponseWriter, req *http.Request, limit int64, check func(model.Record) error) (model.Record, bool) {
-	rec, ok := readObject(w, req, limit)
+	read := readObject
+	if req.Context().Value(formKey{}) != nil {
+		read = readForm
+	}
+	rec, ok := read(w, req, limit)
 	if !ok {
 		return nil, false
 	}
 	if err := check(rec); err != nil {
 		problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
 		return nil, false
+	}
+	return rec, true
+}
+
+// readForm reads the request body as a form of at most limit bytes: each member once, as the text it carries (a repeated member is a 400,
+// as a repeated member of a JSON object is). It answers 400, 413 or 415 itself on failure, never echoing a value.
+func readForm(w http.ResponseWriter, req *http.Request, limit int64) (model.Record, bool) {
+	if !oneHeader(w, req, "Content-Type") {
+		return nil, false
+	}
+	if mt, _, err := mime.ParseMediaType(req.Header.Get("Content-Type")); err != nil || mt != "application/x-www-form-urlencoded" {
+		problem(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "Content-Type must be application/x-www-form-urlencoded")
+		return nil, false
+	}
+	b, err := io.ReadAll(http.MaxBytesReader(w, req.Body, limit))
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		problem(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", limit))
+		return nil, false
+	}
+	vals, perr := url.ParseQuery(string(b))
+	if err != nil || perr != nil {
+		problem(w, http.StatusBadRequest, codeInvalidBody, "body is not a valid form")
+		return nil, false
+	}
+	rec := model.Record{}
+	for k, vs := range vals {
+		if len(vs) != 1 {
+			problem(w, http.StatusBadRequest, codeInvalidBody, "a form member must be sent once")
+			return nil, false
+		}
+		rec[k] = vs[0]
 	}
 	return rec, true
 }

@@ -151,8 +151,9 @@ func StepUp(maxAge int) error { return &model.StepUpError{MaxAge: maxAge} }
 // name for each operation), then the names its schema declares with a Scopes() method that no operation names (never openid, profile, email or offline_access: they are an identity provider's own and the start refuses them).
 // They are the only names the scope check ([Principal].CheckScopes) checks, and a
 // module that mints tokens (a login, a key) takes its allowed scopes from this list instead of typing them twice. It errors as [New]
-// does for a schema that is refused (Experimental).
-func Scopes(schemas []Interface) ([]string, error) {
+// does for a schema that is refused (Experimental). The options are those of the app, [WithPlugin] chiefly: they add the scope of each route
+// behind the token that overrides no action, "routes:<ID>", after the resources' names.
+func Scopes(schemas []Interface, opts ...Option) ([]string, error) {
 	rs, err := resources(schemas)
 	if err != nil {
 		return nil, err
@@ -161,5 +162,9 @@ func Scopes(schemas []Interface) ([]string, error) {
 	for _, r := range dec.New(rs, nil, dec.Options{}).Hooks(rs) { // with core's Reads (evaluate), as the app serves them; no seam, no flow
 		out = append(out, r.ScopeNames()...)
 	}
-	return out, nil
+	var c config
+	for _, o := range opts {
+		o(&c)
+	}
+	return append(out, c.routeScopes(rs)...), nil
 }

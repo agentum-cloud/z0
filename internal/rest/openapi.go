@@ -150,7 +150,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 			"schema": obj{"type": "string", "format": "uuid"}}}},
 	}
 	if cfg.bearer {
-		bearerScheme(doc, paths, rs)
+		bearerScheme(doc, paths, rs, cfg.routeScopes)
 	}
 	if err := mergeDocs(doc, cfg.docs); err != nil {
 		return nil, err
@@ -161,13 +161,14 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 // bearerScheme makes the document say what the authentication of the root package does: every operation, the entry and /openapi.json
 // itself need a bearer token (one top-level security requirement covers them), and every operation of paths may answer 401. The
 // other statuses of the pipeline (400 invalid_header, 503, 500) are the default answer.
-func bearerScheme(doc, paths obj, rs []model.Resource) {
+func bearerScheme(doc, paths obj, rs []model.Resource, routeScopes []string) {
 	var scopes []string
 	for _, r := range rs {
 		if !r.Unstored {
 			scopes = append(scopes, r.ScopeNames()...)
 		}
 	}
+	scopes = append(scopes, routeScopes...)
 	doc["security"] = []obj{{"bearer": []string{}}}
 	c := doc["components"].(obj)
 	c["securitySchemes"] = obj{"bearer": obj{"type": "http", "scheme": "bearer",

@@ -18,7 +18,9 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   public GET route may end in `{name...}` and serve every clean path below its prefix (a bundle of files). A route whose ID, method and path are
   those of an action of the plugin's `Handler.Only` is that action's *override*: core authenticates, refuses a token without the action's scope
   (403 `insufficient_scope`), an `Approval-Request` and an `Idempotency-Key` (400), and calls the handler, which writes with `z0.Do`, so the rows
-  judge it; `/batch` and MCP refuse the action. `Body` and `Answer` are `z0.Body` values: the fields, written with the schema builders, give
+  judge it; `/batch` and MCP refuse the action. A route behind the token that overrides no action needs the scope `routes:<ID>` (403 `insufficient_scope`
+  before the handler; listed by `z0.Scopes(schemas, plugin)`). A `Form` route's `Body.Read` reads an `application/x-www-form-urlencoded` form
+  (each member once, text only) and runs the same check as a JSON body. `Body` and `Answer` are `z0.Body` values: the fields, written with the schema builders, give
   the check, the size bound of the read and the OpenAPI schema. The start refuses a route with no or a bad ID, an ID or a (method, path) given
   twice, a core path, an unknown `Calls` entry, a bad body and an override of an action the plugin does not own. The six fields below stay
   until every module has moved to `Routes`.
