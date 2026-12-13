@@ -62,7 +62,7 @@ func invalidToken() error { return fmt.Errorf("identity: %w", z0.ErrInvalidToken
 // transaction of anyone is not waited for). A token is valid iff its row is not revoked, not expired and its user is neither disabled nor deleted;
 // a key also iff it was made after the last change of its owner's credentials (users.credentials_changed_at).
 const (
-	selAccess = `SELECT t.id, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), t.expires_at
+	selAccess = `SELECT t.id, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), t.expires_at, t.family::text
 		FROM identity.token t JOIN users u ON u.id = t.actor
 		WHERE t.digest = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
 		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL AND t.created_at > ` + cutSHead + "t.actor" + cutTail
@@ -90,10 +90,10 @@ const touchKey = `UPDATE api_keys SET last_used_at = now() WHERE id = (SELECT id
 func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error) {
 	switch {
 	case shaped(token, prefixAccess):
-		var id, actor, stored, via, clientID string
+		var id, actor, stored, via, clientID, family string
 		var scopes, aud, amr []string
 		var authTime, expires time.Time
-		err := m.pool.QueryRow(ctx, selAccess, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &authTime, &amr, &stored, &via, &clientID, &expires)
+		err := m.pool.QueryRow(ctx, selAccess, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &authTime, &amr, &stored, &via, &clientID, &expires, &family)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return z0.Principal{}, invalidToken()
 		}
@@ -113,8 +113,11 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 			scopes = nil
 		}
 		// Law: ScopeCheck.issued_token_always_checked
-		return z0.Principal{Actor: actor, Via: via, Scopes: scopes, Audience: aud, Kind: kind, CheckScopes: !unchecked, Claims: map[string]any{
-			"token_kind": "access", "token_id": id, "auth_time": authTime.Unix(), "amr": amr, "client_id": clientID, "exp": expires.Unix()}}, nil
+		claims := map[string]any{"token_kind": "access", "token_id": id, "auth_time": authTime.Unix(), "amr": amr, "client_id": clientID, "exp": expires.Unix()}
+		if clientID == "" { // sid: the family of a login's token, the id of its session record (the Hook of Session: the caller's own session needs no step-up); a client's family has no record
+			claims["sid"] = family
+		}
+		return z0.Principal{Actor: actor, Via: via, Scopes: scopes, Audience: aud, Kind: kind, CheckScopes: !unchecked, Claims: claims}, nil
 	case shaped(token, prefixKey):
 		var id, actor, scopes, aud, kind string
 		var stale bool

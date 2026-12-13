@@ -4,6 +4,7 @@
 package identity_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -152,6 +154,10 @@ func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config),
 
 func (r *tokRig) do(t *testing.T, method, path, token, body string, hdr ...string) (int, map[string]any, http.Header) {
 	t.Helper()
+	if method == "DELETE" && strings.HasPrefix(path, "/sessions/") && !slices.Contains(hdr, "If-Match") { // a core delete wants the ETag of the record: read it first, as a client does
+		_, _, h := r.do(t, "GET", path, token, "")
+		hdr = append(hdr, "If-Match", cmp.Or(h.Get("ETag"), `"1"`))
+	}
 	req, _ := http.NewRequest(method, r.srv.URL+path, strings.NewReader(body))
 	req.Host = "localhost"
 	req.Header.Set("Content-Type", "application/json")

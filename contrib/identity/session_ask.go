@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,28 +16,84 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// Session is the resource of a login that is about to be issued. It has no table (it is Unstored): only [z0.Allowed] and its permission
-// table see it. Every path that issues a token or a browser session asks the table of session, in the transaction that issues, with a
-// create whose New is {user, client}; a refusal issues nothing. The table in force of the resource says who may get a login: the shipped
-// seed allows every create (a login of a user is the module's own business) and lets a person delete their own, and an app adds the rows
-// that tighten it ("every person needs MFA": deny kind person and amr lacks mfa). With no table in force the resource is closed, so nobody
-// logs in.
+// Session is the resource of a login: the record of the family of tokens one login made (the API's access and refresh tokens, or the
+// browser's cookie), the table sessions. Every path that issues a token or a browser session first asks the table of session, in the
+// transaction that issues, with a create whose New is {user, client}; a refusal issues nothing. Then, in the same transaction, the module
+// makes the record (id = the family). The record is immutable: made by a login, listed and read by its user, and deleted, which revokes the
+// family in the same transaction (the trigger identity.session_deleted); [Module.Verify] never reads it. The table in force says who may get a
+// login: the shipped seed allows every create (a login of a user is the module's own business), lets a person read and delete their own, and
+// an app adds the rows that tighten it ("every person needs MFA": deny kind person and amr lacks mfa). With no table in force the resource is
+// closed, so nobody logs in. A client's tokens (a code grant, client_credentials) make no record.
 type Session struct{ z0.Schema }
 
-// Unstored: a session question has no row of its own.
-func (Session) Unstored() bool { return true }
+// Immutable: a session is made, read and deleted, never written.
+func (Session) Immutable() bool { return true }
 
-// Fields of the question.
+// Session kinds.
+const (
+	sessionLogin   = "login"   // an API login: access and refresh tokens
+	sessionBrowser = "browser" // the cookie of the provider's pages
+)
+
+// Fields of the session. amr, last_used_at and expires_at are the database's (the triggers of migrations/20261231000002_identity_sessions.sql).
+// A question has the user and the client only, so the other members are set by the record's create.
 func (Session) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("user").MaxLen(255).Optional().Comment("The id of the user the login is for; empty for a client_credentials grant."),
-		z0.String("client").MaxLen(255).Optional().Comment("The OAuth client the login is made for; empty for a login of the user's own."),
+		z0.String("user").MaxLen(255).Filter().Comment("The id of the user the login is for."),
+		z0.Enum("kind").Values(sessionLogin, sessionBrowser).Default(sessionLogin).Comment("login: access and refresh tokens; browser: the cookie of the pages."),
+		z0.Time("auth_time").Optional().Comment("When the user signed in."),
+		z0.String("client").MaxLen(255).Optional().Comment("Asked only: the OAuth client the login is made for; empty for a login of the user's own. A client's tokens make no record."),
+		z0.String("amr").MaxLen(100).Generated().Comment("The methods of the login, separated by spaces (RFC 8176), as the newest token of the family says."),
+		z0.Time("last_used_at").Generated().Comment("When the session was made."),
+		z0.Time("expires_at").Generated().Comment("When the family's tokens end: the longest of them at the login, lowered to the instant the last live token is revoked."),
 	}
 }
 
-// sessionSeed is the first table of session: every create is allowed, and a delete of a session of one's own.
+// Hook keeps the record to the module's logins: a create made by any other handler (a person, a key, another module) is refused, a restore is
+// refused (the family stays ended), and the delete of a family that is not the caller's own current one needs a fresh login (a 401 step-up
+// that comes after the rows: a family the caller cannot get stays a 404, a delete the rows refuse a 403). The module's own page, which
+// checks its browser session's login time in code, passes.
+//
+// Law: Session.record_only_by_issue, Session.delete_stepup_after_scope
+func (Session) Hook() z0.Hook {
+	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
+		switch {
+		case req.Op == z0.OpRestore:
+			return errors.New("a session that was deleted is not restored")
+		case req.Op == z0.OpCreate && req.Handler != moduleName:
+			return errors.New("a session is made by a login of the module, not here")
+		case req.Op == z0.OpDelete && req.Handler != moduleName && !endsFresh(ctx, req):
+			return z0.StepUp(int(reauthWindow.Seconds()))
+		}
+		return nil
+	}
+}
+
+// endsFresh says the request may end the family req.Old["id"] with no new login: it is the caller's own current family (the claim sid), or the
+// caller is a person's own login (an access or browser token, no client, no agent behind it) of at most reauthWindow. A key and a connector's
+// token are never fresh.
+func endsFresh(ctx context.Context, req z0.Request) bool {
+	p, ok := z0.PrincipalFrom(ctx)
+	if !ok {
+		return false
+	}
+	own, _ := req.Old["id"].(string) // req.ID is the request's, not the record's
+	if sid, _ := p.Claims["sid"].(string); sid != "" && strings.EqualFold(sid, own) {
+		return true
+	}
+	kind, _ := p.Claims["token_kind"].(string)
+	client, _ := p.Claims["client_id"].(string)
+	at, _ := p.Claims["auth_time"].(int64)
+	return (kind == "access" || kind == "browser") && client == "" && p.Kind == z0.KindPerson && p.Via == "" &&
+		!time.Unix(at, 0).Before(req.At.Add(-reauthWindow))
+}
+
+// sessionSeed is the first table of session: every create is allowed (the question of an issue, and the module's own record), a person reads
+// their own sessions and deletes them.
 const sessionSeed = `[{"name":"session","resource":"session","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
 	`{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}},` +
+	`{"key":"identity-writes-session","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},` +
+	`{"key":"read-own","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"user","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
 	`{"key":"end-own","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"user","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}]}}]`
 
 // errSessionRefused is the answer of the table of session to an issue: the rows say no, or no row decides (the error also matches

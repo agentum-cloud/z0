@@ -33,6 +33,10 @@ const moduleName = "identity"
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
 const newestMigration = marksMigration
 
+// sessionsMigration is the file that makes the table sessions and the triggers that end a family with its record (identity.session_deleted):
+// New refuses a database without them, or a delete of a session would end nothing.
+const sessionsMigration = "20261231000002_identity_sessions.sql"
+
 // marksMigration is the file that adds users.sessions_valid_after and factors_reset_at, the function identity.issued_max and the trigger that floors the marks.
 const marksMigration = "20261231000000_identity_user_marks.sql"
 
@@ -225,7 +229,7 @@ func (m *Module) Resources() []z0.Interface {
 // app refuses naming the missing one; docs/identity.md "The rows the module needs"). A write of the module that goes through the
 // engine as the module itself adds its Need here.
 func (m *Module) needs() []z0.Need {
-	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}} // a revoked key, the keys a password reset ends after its commit, Prune of the keys that expired; the create of a user (its proof, change and factor are Confirms: no row)
+	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}, {Resource: "session", Op: z0.OpCreate}} // a revoked key, the keys a password reset ends after its commit, Prune of the keys that expired; the create of a user (its proof, change and factor are Confirms: no row); the record of each login
 	if !m.provider() {
 		return own // the grants and the rest are the provider's
 	}
@@ -248,7 +252,7 @@ func (m *Module) needs() []z0.Need {
 // identity (the handle m keeps for its writes as itself), the routes (and the settings of the token lifetimes, and the lookup of the owners
 // the deploy declares: an address is its user, made unverified with no password when there is none): the public routes and the OpenAPI
 // fragment of those that need no token, and the bearer middleware for POST {Prefix}/keys, /password and /email, the routes of {Prefix}/mfa and the administrator's POST {Prefix}/users/{id}/{action}, which need one (so they are not in the
-// OpenAPI document, which describes public routes only), the first table of session and, for a provider, the start. The paths of a person's sessions are not listed here: they are the resource session's.
+// OpenAPI document, which describes public routes only), the first table of session and, for a provider, the start. The paths of a person's sessions (GET /sessions, GET and DELETE /sessions/{id}) are not listed here: they are the resource session's.
 func (m *Module) Plugin() z0.Option { return m.plug }
 
 // plugin is the [z0.Plugin] of the module: with the seed of session (session_ask.go; an app's own seed may not name that resource) and, for a

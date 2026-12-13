@@ -144,7 +144,9 @@ func (m *Module) issueLogin(dtx z0.Tx, user string, amr []string, write func(z0.
 }
 
 // pairWriter is the write of a login that issues a pair of tokens of the family fam: the rows of session are asked first, then insertPair
-// stores the pair in *p, with every scope the module has and both audiences.
+// stores the pair in *p, with every scope the module has and both audiences, then the record of the session is made (id = fam).
+//
+// Law: Session.record_only_by_issue
 func (m *Module) pairWriter(fam string, p *pair) func(dtx z0.Tx, actor string, amr []string) error {
 	return func(dtx z0.Tx, actor string, amr []string) (e error) {
 		ctx, tx := dtx.Context(), dtx.SQL()
@@ -152,9 +154,18 @@ func (m *Module) pairWriter(fam string, p *pair) func(dtx z0.Tx, actor string, a
 			return e
 		}
 		g := grant{family: fam, actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: amr, kind: string(z0.KindPerson)}
-		*p, e = m.insertPair(ctx, tx, g, g.aud)
-		return e
+		if *p, e = m.insertPair(ctx, tx, g, g.aud); e != nil {
+			return e
+		}
+		return recordSession(dtx, fam, actor, sessionLogin)
 	}
+}
+
+// recordSession makes the record of the session of the family fam, in the transaction that issued its tokens (the trigger of the table reads
+// them). The module's own row lets it (z0.Handler.Needs), and the Hook of Session refuses any other maker.
+func recordSession(dtx z0.Tx, fam, user, kind string) error {
+	_, err := dtx.Create("session", map[string]any{"id": fam, "user": user, "kind": kind, "auth_time": z0.At(dtx.Context()).UTC().Format(time.RFC3339Nano)})
+	return err
 }
 
 // newUUID is a UUID v4.

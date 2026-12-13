@@ -7,6 +7,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Added
 
 - Routes declared where they are registered (Experimental, Added; story G3 P1a, [docs/plugins.md](docs/plugins.md)): `Plugin.Routes`, `Route`, `Body` (`Read`, `Check`, `Schema`), an override of an action of the plugin's `Only`, `FieldBuilder.Pattern`, and `z0.StepUp(maxAge)` for a Hook (the 401 comes after the rows). A public path is served by method, with 405 and `Allow`.
+- identity: a session is a stored, immutable record (G3 P1b; `contrib/identity`, migration `20261231000002_identity_sessions.sql`; [docs/identity.md](docs/identity.md)). Each login makes one in the transaction that issues its tokens (id = the family; the access token's claim `sid`), `GET /sessions` and `DELETE /sessions/{id}` (with `If-Match`) are core's list and delete at the root (no `{Prefix}`), and a delete revokes the family in the same transaction by the trigger `identity.session_deleted`. The 401 step-up of the delete is `z0.StepUp(600)` from the resource's Hook. The module needs a row for `session` create (`$request.handler = identity`); the shipped seed has it.
 
 ### Breaking
 

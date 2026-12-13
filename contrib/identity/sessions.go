@@ -94,54 +94,6 @@ func personCaller(w http.ResponseWriter, r *http.Request, what string) (p z0.Pri
 	return p, tokenID, true
 }
 
-// listSessions is GET {Prefix}/sessions: the live sessions of the caller, newest first. The caller is the access token of a login (a key is 403).
-func (m *Module) listSessions(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := personCaller(w, r, "sessions")
-	if !ok {
-		return
-	}
-	ctx := r.Context()
-	out := []session{}
-	var current string
-	found := false
-	idle := m.prov.browserIdle.Get(ctx)
-	err := m.serializable(ctx, true, func(tx pgx.Tx) (e error) {
-		out, found = nil, false
-		var t tokenRow
-		if t, found, e = tokenOf(ctx, tx, tokenID, p.Actor); e != nil || !found {
-			return e
-		}
-		current = t.family
-		out, e = sessionsOf(ctx, tx, p.Actor, current, idle)
-		return e
-	})
-	switch {
-	case err != nil:
-		busy(w, "the sessions could not be read", err)
-	case !found:
-		tokenGone(w)
-	default:
-		writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
-	}
-}
-
-// deleteSession is DELETE {Prefix}/sessions/{id}: it ends the caller's own live session with endSession, in the one Do of callerTx. The step-up (a login
-// within reauthWindow) depends on the id, so endSession asks for it, not callerTx.
-func (m *Module) deleteSession(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := personCaller(w, r, "sessions")
-	if !ok {
-		return
-	}
-	id := r.PathValue("id")
-	if !m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, "the session could not be ended", z0.As(p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
-		return m.endSession(dtx, p, id, t.family, t.fresh)
-	}) {
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusNoContent)
-}
-
 // endSession is the one rule of ending a session, for the API and for the page, in the transaction of tx: it revokes the live family id of who (live as the
 // list says) with the statement /revoke uses. Another person's id, an unknown one, one already ended or expired and one that is no uuid are the same
 // noSuchSession (404), whatever the freshness, so an id tells nothing (Law: OwnLists.end_other_notFound). A browser session (the cookie of the pages is
