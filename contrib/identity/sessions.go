@@ -4,75 +4,15 @@
 package identity
 
 import (
-	"context"
 	"net/http"
 	"strings"
-	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
 )
 
-// maxSessions is how many sessions GET {Prefix}/sessions lists.
+// maxSessions is how many sessions the account page lists.
 // ponytail: no paging; a person with 100 live sessions is the case to page.
 const maxSessions = 100
-
-// A session is the family of tokens of one login (an API login: access and refresh tokens) or one browser session (kind browser), read from
-// identity.token: nothing is stored about the client (no address, no user agent). One liveness for the list and for DELETE: a family is live
-// while any of its tokens is neither revoked nor expired, and a browser session is also dead after its idle time ($3 seconds).
-var (
-	// a family is live while a row of it is made after the last mark of the user (cutS): a dead session is not listed
-	liveToken = `revoked_at IS NULL AND expires_at > now() AND (kind <> 'browser' OR coalesce(used_at, created_at) > now() - $3::float8 * interval '1 second') AND created_at > ` + cutS("actor") // #nosec G101 -- a SQL condition, not a credential
-	// one row for each family: a step-up inside a family gives its later tokens other methods (amr), which would make a row for each set; the
-	// row says the methods of the newest token
-	sessionsSQL = `SELECT t.family::text, min(created_at), coalesce(max(used_at), min(created_at)), min(auth_time),
-		(SELECT n.amr FROM identity.token n WHERE n.family = t.family AND n.client_id IS NULL AND n.kind IN ('access', 'refresh', 'browser') ORDER BY n.created_at DESC LIMIT 1),
-		max(expires_at) FILTER (WHERE ` + liveToken + `), CASE WHEN bool_or(kind = 'browser') THEN 'browser' ELSE 'login' END
-	FROM identity.token t WHERE actor = $1 AND client_id IS NULL AND kind IN ('access', 'refresh', 'browser')
-	GROUP BY t.family
-	HAVING bool_or(` + liveToken + `)
-	ORDER BY min(created_at) DESC LIMIT $2`
-	ownsLiveSession = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE family = $1 AND actor = $2 AND client_id IS NULL AND kind IN ('access', 'refresh', 'browser') AND ` + liveToken + `)`
-)
-
-// The refusals of the routes that end sessions, as callerTx answers them.
-const browserKeptDetail = "the rules of this application do not let you end a browser session"
-
-var (
-	noSuchSession = &factorNo{http.StatusNotFound, "not_found", "no such session", ""}
-	browserKept   = &factorNo{http.StatusForbidden, "forbidden", browserKeptDetail, ""}
-)
-
-type session struct {
-	ID         string    `json:"id"`
-	CreatedAt  time.Time `json:"created_at"`
-	LastUsedAt time.Time `json:"last_used_at"`
-	AuthTime   time.Time `json:"auth_time"`
-	AMR        []string  `json:"amr"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	Type       string    `json:"type"` // "login" (an API login) or "browser" (the cookie of the pages)
-	Current    bool      `json:"current"`
-}
-
-// sessionsOf reads, in tx, the live sessions of actor, newest first, and marks the one whose id is current; idle is the idle time of a browser session.
-func sessionsOf(ctx context.Context, tx pgx.Tx, actor, current string, idle time.Duration) ([]session, error) {
-	rows, e := tx.Query(ctx, sessionsSQL, actor, maxSessions, idle.Seconds())
-	if e != nil {
-		return nil, e
-	}
-	defer rows.Close()
-	out := []session{}
-	for rows.Next() {
-		var s session
-		if e = rows.Scan(&s.ID, &s.CreatedAt, &s.LastUsedAt, &s.AuthTime, &s.AMR, &s.ExpiresAt, &s.Type); e != nil {
-			return nil, e
-		}
-		s.Current = s.ID == current
-		out = append(out, s)
-	}
-	return out, rows.Err()
-}
 
 // personCaller reads the caller of the sessions and second-factor routes: the access token of a person's login. A key, a token issued to
 // an application and an agent are 403 (as in mint), the message naming what only a person has. The token itself is checked in the
@@ -86,36 +26,6 @@ func personCaller(w http.ResponseWriter, r *http.Request, what string) (p z0.Pri
 		return p, "", false
 	}
 	return p, tokenID, true
-}
-
-// endSession is the one rule of ending a session, for the API and for the page, in the transaction of tx: it revokes the live family id of who (live as the
-// list says) with the statement /revoke uses. Another person's id, an unknown one, one already ended or expired and one that is no uuid are the same
-// noSuchSession (404), whatever the freshness, so an id tells nothing (Law: OwnLists.end_other_notFound). A browser session (the cookie of the pages is
-// the provider's) is ended only when the rows let who end one (mayEnd: browserKept). Ending any family but current (a logout) needs a fresh login, within
-// reauthWindow (ASVS V7.5.2): callerStale, before anything is written (OwnLists.end_stale_refused). The scope of the person's own, `actor = $2`, is the
-// one predicate of the list and of the end (the module's own SQL: a session is a family of tokens, no resource of the engine). The answer is nil for
-// ended; the caller chooses how to show the others.
-func (m *Module) endSession(dtx z0.Tx, who z0.Principal, id, current string, fresh bool) (*factorNo, error) {
-	ctx, tx := dtx.Context(), dtx.SQL()
-	if !uuidShaped(id) { // any other text is the same 404 as an unknown id
-		return noSuchSession, nil
-	}
-	id = strings.ToLower(id) // PostgreSQL reads an upper-case uuid as the same one
-	var browser, owned bool
-	if err := tx.QueryRow(ctx, `SELECT coalesce(bool_or(kind = 'browser'), false) FROM identity.token WHERE family = $1 AND actor = $2 AND client_id IS NULL`, id, who.Actor).Scan(&browser); err != nil {
-		return nil, err
-	}
-	if browser && m.provider() && !m.mayEnd(ctx, who) {
-		return browserKept, nil
-	}
-	if err := tx.QueryRow(ctx, ownsLiveSession, id, who.Actor, m.prov.browserIdle.Get(ctx).Seconds()).Scan(&owned); err != nil || !owned {
-		return noSuchSession, err
-	}
-	if !fresh && id != current {
-		return callerStale, nil
-	}
-	_, err := tx.Exec(ctx, revokeFamily, id)
-	return nil, err
 }
 
 // endOtherSessions is the override of the action end_other_sessions of the user, POST /users/{id}/end_other_sessions: it ends every other login of

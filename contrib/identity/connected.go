@@ -20,7 +20,7 @@ import (
 // The connected applications and the sessions of the signed-in person are the pages at /account, /account/revoke and /account/end (the browser session).
 // The API has no route of its own for the grants: the person lists them at core's GET /oauth_grants (with ?expand=oauth_client for the name of the client)
 // and ends one with DELETE /oauth_grants/{id}, as the rows of oauth_grant say. What a person may do with their own grants is a row of the policy, asked as
-// every action is.
+// every action is. The sessions are the records of `session`: the page lists them and ends one with the engine's delete.
 const (
 	accountPath   = "/account"
 	accountRevoke = "/account/revoke"
@@ -28,6 +28,9 @@ const (
 	maxApps       = 100 // ponytail: no paging; a person with 100 connected applications is the case to page
 	liveGrantsSQL = `SELECT id::text FROM oauth_grants WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND client_id = $2 ORDER BY created_at, id`
 )
+
+// noSuchSession is the one 404 of ending a session.
+var noSuchSession = &factorNo{http.StatusNotFound, "not_found", "no such session", ""}
 
 // freshBrowser reads whether a browser session is a login of the last $2 seconds and not cut by a mark of its user (cutS).
 var freshBrowser = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL AND auth_time > now() - $2::float8 * interval '1 second' AND created_at > ` + cutS("actor") + `)` // #nosec G101 -- a SQL query
@@ -174,15 +177,6 @@ func (m *Module) mayManage(ctx context.Context, who z0.Principal, op z0.Op, gran
 	return m.permits(ctx, z0.Request{Resource: "oauth_grant", Op: op, Old: grant}, who, "a person's grants")
 }
 
-// mayEnd is the question about ending a session of the person: a delete of `session` (the rows of that resource, which also say who may log
-// in) with the person's own methods and login time in who, so a row may judge by the kind, the methods or the age of this sign-in; no for a
-// refusal and for an error. The record is {user}: it has no id, because the id is the caller's pick and a rule that judges a record by an id
-// says whether it exists (z0.Allowed), so the question is the same for every id. The 10-minute fresh login of another session is no row:
-// it stays in the caller, as the key mint's does.
-func (m *Module) mayEnd(ctx context.Context, who z0.Principal) bool {
-	return m.permits(ctx, z0.Request{Resource: "session", Op: z0.OpDelete, Old: map[string]any{"user": who.Actor}}, who, "ending a session")
-}
-
 // permits puts req to the rows (m.allowed): true for an allow, false for a refusal and for an error, which is logged.
 func (m *Module) permits(ctx context.Context, req z0.Request, who z0.Principal, what string) bool {
 	err := m.allowed(ctx, req, who)
@@ -198,8 +192,34 @@ func (m *Module) permits(ctx context.Context, req z0.Request, who z0.Principal, 
 type accountPage struct {
 	CSRF     string
 	Apps     []app
-	Sessions []session
+	Sessions []sessionView
 	Notice   string
+}
+
+// sessionView is one row of the sessions the page lists: a record of `session` (a login of the person, newest first).
+type sessionView struct {
+	ID        string
+	Type      string // the record's kind: login (an API login) or browser (the cookie of the pages)
+	CreatedAt time.Time
+	Current   bool // the session of this browser
+}
+
+// sessionViews lists, in the Do of tx, the live sessions of actor: the engine's list of `session` (raw, as the page's own questions are), newest
+// first. A session is live while its record's expires_at is ahead; the record has no use time, so an idle browser session is listed until its tokens lapse.
+func sessionViews(tx z0.Tx, actor, current string) ([]sessionView, error) {
+	recs, err := tx.List("session", maxSessions, z0.Eq("user", actor), z0.Gt("expires_at", z0.At(tx.Context()).UTC().Format(time.RFC3339Nano)))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]sessionView, 0, len(recs))
+	for i := len(recs) - 1; i >= 0; i-- {
+		id, _ := recs[i]["id"].(string)
+		kind, _ := recs[i]["kind"].(string)
+		at, _ := recs[i]["created_at"].(string)
+		created, _ := time.Parse(time.RFC3339Nano, at)
+		out = append(out, sessionView{ID: id, Type: kind, CreatedAt: created, Current: strings.EqualFold(id, current)})
+	}
+	return out, nil
 }
 
 // accountUser reads the browser session of the request and answers the page itself when there is none (a person signs in through an application,
@@ -242,12 +262,11 @@ func (m *Module) accountShow(w http.ResponseWriter, r *http.Request, notice stri
 		return
 	}
 	pg := accountPage{Notice: notice}
-	idle := m.prov.browserIdle.Get(ctx)
 	if err := z0.Do(ctx, z0.As(who), func(tx z0.Tx) (e error) { // As, not the handler: a Do of the module's own carries its mark, and the questions below are the person's (H1)
 		if pg.Apps, e = m.grantsOf(tx, who); e != nil {
 			return e
 		}
-		pg.Sessions, e = sessionsOf(ctx, tx.SQL(), bs.actor, family, idle)
+		pg.Sessions, e = sessionViews(tx, bs.actor, family)
 		return e
 	}); err != nil {
 		busyPage(w, err)
@@ -293,9 +312,15 @@ func (m *Module) accountRevokeApp(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// accountEndSession is POST /account/end: end the session `id` of the person with endSession, as DELETE {Prefix}/sessions/{id} does; the page only
-// chooses the answer. The session of this browser ends the cookie too: it is a sign-out. Ending another one needs a sign-in of this browser within
-// reauthWindow (ASVS V7.5.2).
+// ownsLiveSession reads whether the session id (its record, which is the family) is a live one of actor: the one scope of the page's own end, so
+// an id that is another person's, unknown, ended or no uuid tells nothing (404, Law: OwnLists.end_other_notFound).
+const ownsLiveSession = `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND "user" = $2 AND deleted_at IS NULL AND expires_at > now())`
+
+// accountEndSession is POST /account/end: end the session `id` of the person, the engine's delete of `session` by the handler for the person
+// (z0.AsHandlerFor, as withdrawGrant does): its rows judge it by the kind, the user, the scopes and the handler, and the record's delete ends the
+// family in the same transaction. In code, before the Do: the ownership read (an id that is not a live session of the person is a 404) and, for
+// any session but this browser's own (a sign-out, which also ends the cookie), a sign-in of this browser within reauthWindow (ASVS V7.5.2), which
+// the Hook of `session` waives for the handler.
 func (m *Module) accountEndSession(w http.ResponseWriter, r *http.Request) {
 	bs, family, id, ok := m.accountPost(w, r)
 	if !ok {
@@ -303,22 +328,44 @@ func (m *Module) accountEndSession(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var no *factorNo
-	if err := z0.Do(ctx, z0.As(m.who(bs)), func(tx z0.Tx) (e error) { // As, not the handler: mayEnd inside is the person's question (H1)
-		var fresh bool
-		if e = tx.SQL().QueryRow(ctx, freshBrowser, bs.digest, reauthWindow.Seconds()).Scan(&fresh); e != nil {
+	err := z0.Do(ctx, z0.AsHandlerFor(m.self, m.who(bs)), func(tx z0.Tx) error {
+		no = nil
+		if !uuidShaped(id) {
+			no = noSuchSession
+			return nil
+		}
+		id = strings.ToLower(id) // PostgreSQL reads an upper-case uuid as the same one
+		var owned, fresh bool
+		if e := tx.SQL().QueryRow(ctx, ownsLiveSession, id, bs.actor).Scan(&owned); e != nil || !owned {
+			if e == nil {
+				no = noSuchSession
+			}
 			return e
 		}
-		no, e = m.endSession(tx, m.who(bs), id, family, fresh)
+		if e := tx.SQL().QueryRow(ctx, freshBrowser, bs.digest, reauthWindow.Seconds()).Scan(&fresh); e != nil {
+			return e
+		}
+		if !fresh && !strings.EqualFold(id, family) {
+			no = callerStale
+			return nil
+		}
+		_, e := tx.Delete("session", id)
 		return e
-	}); err != nil {
+	})
+	switch {
+	case errors.Is(err, z0.ErrForbidden):
+		errorPage(w, http.StatusForbidden, "the rules of this application do not let you end a session")
+		return
+	case errors.Is(err, z0.ErrNotFound):
+		errorPage(w, http.StatusNotFound, noSuchSession.detail)
+		return
+	case err != nil:
 		busyPage(w, err)
 		return
 	}
 	switch {
 	case no == callerStale:
 		errorPage(w, http.StatusForbidden, "ending another session needs a sign-in of the last 10 minutes: sign out here, sign in again through an application, then end it")
-	case no == browserKept:
-		errorPage(w, http.StatusForbidden, "the rules of this application do not let you end a session")
 	case no != nil:
 		errorPage(w, no.status, no.detail)
 	case strings.EqualFold(id, family):

@@ -15,7 +15,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -449,31 +448,6 @@ func TestAKeyIsNotRevokedByAClient_Spec_RFC7009_2_1(t *testing.T) {
 	}
 	if w := revokeAt(m, url.Values{"token": {k.key}}); w.Code != 200 || countWhere(t, pool, "api_keys", "id = $1 AND deleted_at IS NULL", k.id) != 0 {
 		t.Errorf("the holder asks for it: %d", w.Code)
-	}
-}
-
-// A browser session that sat idle past identity.browser.idle_ttl is dead to the pages, and is not listed nor ended as if it were live.
-func TestAnIdleBrowserSessionIsNotListed(t *testing.T) {
-	t.Parallel()
-	m, pool, a, _, _ := twoClients(t)
-	signedIn(t, m, a, "ann@example.com")
-	ctx := context.Background()
-	var uid string
-	_ = pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email = 'ann@example.com'`).Scan(&uid)
-	list := func() (n int) {
-		_ = m.serializable(ctx, true, func(tx pgx.Tx) error {
-			l, err := sessionsOf(ctx, tx, uid, "", m.prov.browserIdle.Get(ctx))
-			n = len(l)
-			return err
-		})
-		return n
-	}
-	if list() != 1 {
-		t.Fatalf("a live browser session is listed: %d", list())
-	}
-	exec(t, pool, `UPDATE identity.token SET used_at = now() - interval '3 hours' WHERE kind = 'browser'`)
-	if list() != 0 {
-		t.Errorf("an idle browser session is listed")
 	}
 }
 

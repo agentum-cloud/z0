@@ -121,15 +121,16 @@ func TestThePageHasNoClientNameWhenOnlyTheHandlerMayGetIt(t *testing.T) {
 	}
 }
 
-// H1: a row of session for $request.handler = identity does not admit the person's own end of their browser session: mayEnd is asked as the person, in the
-// Do of the page, with no mark of the handler. The real question, an assembled app.
-func TestAHandlerRowOfSessionDoesNotLetAPersonEndTheirBrowserSession(t *testing.T) {
+// The grants' pattern (own-grants-end-by-identity): the page's end of a browser session is a delete of the handler identity for the person, so a row of
+// `session` for $request.handler = identity and $request.kind = person admits it, and a table with no such row (here the deny row) refuses it. The real
+// question, an assembled app.
+func TestAHandlerRowOfSessionLetsAPersonEndTheirBrowserSession(t *testing.T) {
 	t.Parallel()
-	m, pool, through, first, _ := reuseApp(t, endRows(`{"key":"identity-ends","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`))
+	m, pool, through, first, _ := reuseApp(t, endRows(`{"key":"identity-ends","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`))
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	ag := loggedIn(t, m, through, first, "ann@example.com")
 	fam := browserFamilies(t, m, ann)[0]
-	if code := endOf(ag, fam); code != 403 || countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam) == 0 {
-		t.Errorf("a row of the handler ended the person's session: %d", code)
+	if code := endOf(ag, fam); code != 200 || countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam) != 0 {
+		t.Errorf("a row of the handler did not let the person end their session: %d", code)
 	}
 }

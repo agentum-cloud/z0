@@ -7,11 +7,7 @@ import (
 	"context"
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
-	"time"
-
-	"github.com/agentum-cloud/z0"
 )
 
 // SET2 S06: ending a session from the account page asks `session` delete (audit I8), not a made-up oauth_grant record.
@@ -48,54 +44,44 @@ func browserFamilies(t *testing.T, m *Module, user string) []string {
 	return out
 }
 
-// The question of ending a session is a delete of `session` with the session's own methods and login time; no oauth_grant question is put.
+// The question of ending a session is a delete of `session` by the handler for the person (the rows judge it by kind, user, scopes and handler); no
+// oauth_grant question is put. The page's claims (amr, auth_time) are not the rows' to read (M5): its 10-minute check is in code.
 func TestEndSessionAsksSession(t *testing.T) {
 	t.Parallel()
 	m, pool, through, first, _ := reuseApp(t, endRows(endAllowed))
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	grants := &recording{say: true}
 	m.grantsBy(grants)
-	var mu sync.Mutex
-	var reqs []z0.Request
-	var whos []z0.Principal
-	real := m.allowed
-	m.allowed = func(ctx context.Context, req z0.Request, who z0.Principal) error {
-		mu.Lock()
-		reqs, whos = append(reqs, req), append(whos, who)
-		mu.Unlock()
-		return real(ctx, req, who)
-	}
 	ag := loggedIn(t, m, through, first, "ann@example.com")
 	fam := browserFamilies(t, m, ann)[0]
-	var authTime time.Time
-	if err := pool.QueryRow(context.Background(), `SELECT auth_time FROM identity.token WHERE kind = 'browser' AND family = $1::uuid`, fam).Scan(&authTime); err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	reqs, whos = nil, nil
-	mu.Unlock()
 	if code := endOf(ag, fam); code != 200 || countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam) != 0 {
 		t.Fatalf("ending the own session: %d", code)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(reqs) != 1 || reqs[0].Resource != "session" || reqs[0].Op != z0.OpDelete || reqs[0].Old["user"] != ann {
-		t.Fatalf("the question: %+v", reqs)
-	}
-	if _, named := reqs[0].Old["id"]; named { // the id the caller picked would make the answer an oracle for whether a session exists
-		t.Errorf("the question names the id of the session: %v", reqs[0].Old)
-	}
-	if whos[0].Kind != z0.KindPerson || whos[0].Actor != ann || whos[0].Claims["auth_time"] != authTime.Unix() || !strings.Contains(strings.Join(anyStrings(whos[0].Claims["amr"]), " "), "pwd") {
-		t.Errorf("who asked: %+v (auth_time %d)", whos[0], authTime.Unix())
+	if n := countWhere(t, pool, "sessions", "id = $1::uuid AND deleted_at IS NOT NULL", fam); n != 1 {
+		t.Errorf("the record of the session is not deleted: %d", n)
 	}
 	if grants.op.Load() != nil {
 		t.Errorf("an oauth_grant question was put: %v %v", grants.op.Load(), grants.grant.Load())
 	}
 }
 
-func anyStrings(v any) []string {
-	s, _ := v.([]string)
-	return s
+// An id that is not a live session of the person (another's, unknown, no uuid) is the same 404, whatever the freshness; the ownership read is in code.
+func TestEndSessionOfAnotherPersonIsNotFound(t *testing.T) {
+	t.Parallel()
+	m, pool, through, first, _ := reuseApp(t, endRows(endAllowed))
+	signed(t, m, "ann@example.com", goodPassword, true)
+	bob := signed(t, m, "bob@example.com", goodPassword, true)
+	ag := loggedIn(t, m, through, first, "ann@example.com")
+	loggedIn(t, m, through, first, "bob@example.com")
+	theirs := browserFamilies(t, m, bob)[0]
+	for _, id := range []string{theirs, "00000000-0000-4000-8000-000000000001", "not-a-uuid"} {
+		if code := endOf(ag, id); code != 404 {
+			t.Errorf("ending %q: %d, want 404", id, code)
+		}
+	}
+	if countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", theirs) == 0 {
+		t.Error("another person's session was ended")
+	}
 }
 
 // A deny row on session delete refuses the end and the session lives.
