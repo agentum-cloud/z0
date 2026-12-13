@@ -127,7 +127,7 @@ func TestEndingAnotherSessionFromThePageNeedsAFreshLogin_Spec_ASVS_7_5_2(t *test
 	m.grantsBy(&recording{say: true})
 	ag := signedIn(t, m, a, "ann@example.com")
 	browser, ann := browserFamily(t, pool)
-	other, err := m.loginPair(context.Background(), ann, "pwd")
+	other, err := m.loginPair(appCtx(m), ann, "pwd")
 	if err != nil {
 		t.Fatal(err)
 	}

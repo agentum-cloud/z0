@@ -51,11 +51,8 @@ func formPost(m *Module, path string, kv ...string) (int, map[string]any, http.H
 	}
 	req := httptest.NewRequest("POST", path, strings.NewReader(v.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if strings.HasSuffix(path, "/revoke") { // a key is revoked as the module (z0.Do): its request has the app in it
-		req = req.WithContext(appCtx(m))
-	}
 	w := httptest.NewRecorder()
-	m.Public().ServeHTTP(w, req)
+	publicApp(m).ServeHTTP(w, req)
 	var out map[string]any
 	_ = json.NewDecoder(w.Result().Body).Decode(&out)
 	return w.Code, out, w.Header()
@@ -668,7 +665,7 @@ func TestRevokeRoute(t *testing.T) {
 			req.Header.Set("Content-Type", h)
 		}
 		w := httptest.NewRecorder()
-		m.Public().ServeHTTP(w, req)
+		publicApp(m).ServeHTTP(w, req)
 		if w.Code != 400 {
 			t.Errorf("%s body: %d", name, w.Code)
 		}
@@ -676,7 +673,7 @@ func TestRevokeRoute(t *testing.T) {
 	req := httptest.NewRequest("POST", "/auth/revoke", io.LimitReader(strings.NewReader("token="+strings.Repeat("a", 1<<20)), 1<<20))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
-	m.Public().ServeHTTP(w, req)
+	publicApp(m).ServeHTTP(w, req)
 	if w.Code != 400 {
 		t.Errorf("a 1 MiB body: %d", w.Code)
 	}
@@ -685,7 +682,7 @@ func TestRevokeRoute(t *testing.T) {
 		req := httptest.NewRequest("POST", "/auth/revoke", strings.NewReader("token="+strings.Repeat("a", n-len("token="))))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		w := httptest.NewRecorder()
-		m.Public().ServeHTTP(w, req)
+		publicApp(m).ServeHTTP(w, req)
 		if w.Code != want {
 			t.Errorf("a form body of %d bytes: %d, want %d", n, w.Code, want)
 		}
@@ -700,7 +697,7 @@ func TestRevokeRoute(t *testing.T) {
 	q := httptest.NewRequest("POST", "/auth/token?grant_type=refresh_token&refresh_token="+str(tk, "refresh_token"), nil)
 	q.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w = httptest.NewRecorder()
-	m.Public().ServeHTTP(w, q)
+	publicApp(m).ServeHTTP(w, q)
 	if w.Code != 400 {
 		t.Errorf("a refresh token in the query: %d", w.Code)
 	}

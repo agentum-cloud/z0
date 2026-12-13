@@ -116,9 +116,9 @@ func (m *Module) audiences() []string { return []string{m.cfg.Resource, m.cfg.Re
 func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err error) {
 	write := m.pairWriter(newUUID(), &p)
 	var challenge, enrol string
-	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) {
+	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) (e error) {
 		p = pair{}
-		challenge, enrol, e = m.issueLogin(ctx, tx, actor, []string{amr}, write)
+		challenge, enrol, e = m.issueLogin(dtx, actor, []string{amr}, write)
 		return e
 	})
 	switch {
@@ -133,20 +133,21 @@ func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err 
 // issueLogin is the one body of every login that issues from a first factor, in the transaction that issues: the second step is asked first
 // (a challenge, and nothing is written), then write makes the session or the tokens (it asks the rows of session first), and a refusal of
 // the rows that a factor would lift is answered with the enrolment's challenge (enrolStep, whose other errors it returns).
-func (m *Module) issueLogin(ctx context.Context, tx pgx.Tx, user string, amr []string, write func(context.Context, pgx.Tx, string, []string) error) (challenge, enrol string, err error) {
-	if challenge, err = m.pendingStep(ctx, tx, user, amr); err != nil || challenge != "" {
+func (m *Module) issueLogin(dtx z0.Tx, user string, amr []string, write func(z0.Tx, string, []string) error) (challenge, enrol string, err error) {
+	if challenge, err = m.pendingStep(dtx.Context(), dtx.SQL(), user, amr); err != nil || challenge != "" {
 		return challenge, "", err
 	}
-	if err = write(ctx, tx, user, amr); errors.Is(err, errSessionRefused) {
-		enrol, err = m.enrolStep(ctx, tx, user, amr, err)
+	if err = write(dtx, user, amr); errors.Is(err, errSessionRefused) {
+		enrol, err = m.enrolStep(dtx.Context(), dtx.SQL(), user, amr, err)
 	}
 	return "", enrol, err
 }
 
 // pairWriter is the write of a login that issues a pair of tokens of the family fam: the rows of session are asked first, then insertPair
 // stores the pair in *p, with every scope the module has and both audiences.
-func (m *Module) pairWriter(fam string, p *pair) func(ctx context.Context, tx pgx.Tx, actor string, amr []string) error {
-	return func(ctx context.Context, tx pgx.Tx, actor string, amr []string) (e error) {
+func (m *Module) pairWriter(fam string, p *pair) func(dtx z0.Tx, actor string, amr []string) error {
+	return func(dtx z0.Tx, actor string, amr []string) (e error) {
+		ctx, tx := dtx.Context(), dtx.SQL()
 		if e = m.askSession(ctx, tx, personAsk(actor, amr)); e != nil {
 			return e
 		}

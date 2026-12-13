@@ -372,7 +372,7 @@ func TestAuthorizeRateLimitsOneAddress(t *testing.T) {
 	req := httptest.NewRequest("GET", authz(c, chal), nil)
 	req.RemoteAddr = "198.51.100.77:1"
 	w := httptest.NewRecorder()
-	m.Public().ServeHTTP(w, req)
+	publicApp(m).ServeHTTP(w, req)
 	if w.Code != http.StatusSeeOther {
 		t.Errorf("another address: %d", w.Code)
 	}

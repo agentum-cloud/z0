@@ -5,7 +5,6 @@ package identity
 
 import (
 	"bytes"
-	"context"
 	"log/slog"
 	"net/http/httptest"
 	"net/url"
@@ -31,7 +30,6 @@ next:
 // A login that fails or passes, a throttled one, a refused and an issued token and a revocation for reuse each write one record, and no
 // record holds a password or a token. Not parallel: it reads the default logger.
 func TestSecurityEventsAreLogged_Spec_ASVS_16_3(t *testing.T) {
-	ctx := context.Background()
 	m, pool, _, _, _ := twoClients(t)
 	signed(t, m, "bob@example.com", goodPassword, true)
 	old := slog.Default()
@@ -45,7 +43,7 @@ func TestSecurityEventsAreLogged_Spec_ASVS_16_3(t *testing.T) {
 	if st != loginOK {
 		t.Fatal(st)
 	}
-	p, err := m.loginPair(ctx, bob, "pwd")
+	p, err := m.loginPair(appCtx(m), bob, "pwd")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +102,7 @@ func TestEveryOtherSecurityEventIsLogged_Spec_ASVS_16_3(t *testing.T) {
 	for _, path := range []string{"/auth/token", "/auth/revoke"} {
 		req := httptest.NewRequest("POST", path, strings.NewReader("grant_type=refresh_token&refresh_token=junk&client_id=nobody&token=junk"))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		m.Public().ServeHTTP(httptest.NewRecorder(), req)
+		publicApp(m).ServeHTTP(httptest.NewRecorder(), req)
 	}
 	if st, _ := askAt(t, m, url.Values{"token": {"junk"}}, basic(api.id, "not the secret")[1]); st != 401 {
 		t.Fatal(st)

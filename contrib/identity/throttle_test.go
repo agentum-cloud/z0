@@ -85,6 +85,7 @@ func TestThrottleRace(t *testing.T) {
 		if right {
 			pw = goodPassword
 		}
+		served(m) // the app first, once: 64 first requests would race to make it (publicApp)
 		var mu sync.Mutex
 		got := map[int]int{}
 		var wg sync.WaitGroup

@@ -19,30 +19,19 @@ import (
 // Offboard L-c (z0-laws Offboard.lean): an issue that races a disable aborts, is refused, or its row is revoked. The issue runs in a transaction whose
 // snapshot is older than the disable's commit, so it sees the user active: only the read of the user inside the issuing statement (canActSQL) makes
 // the two a cycle of SERIALIZABLE, and one of them aborts. Without the read the issue commits a live token of a disabled user.
-func racingDisable(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, issue func(ctx context.Context, tx pgx.Tx) error) {
+func racingDisable(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, issue issueRun) {
 	t.Helper()
-	ctx := context.Background()
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err = tx.Exec(ctx, `SELECT 1`); err != nil { // the snapshot
-		t.Fatal(err)
-	}
-	if err = m.serializable(ctx, false, func(d pgx.Tx) error { // the disable commits: the user, then every token of the user
-		if _, e := d.Exec(ctx, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid); e != nil {
+	err := issue(context.Background(), func(ctx context.Context) { // the disable commits: the user, then every token of the user
+		if err := m.serializable(ctx, false, func(d pgx.Tx) error {
+			if _, e := d.Exec(ctx, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid); e != nil {
+				return e
+			}
+			_, e := d.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND revoked_at IS NULL`, uid)
 			return e
+		}); err != nil {
+			t.Fatal(err)
 		}
-		_, e := d.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND revoked_at IS NULL`, uid)
-		return e
-	}); err != nil {
-		t.Fatal(err)
-	}
-	err = issue(ctx, tx)
-	if err == nil {
-		err = tx.Commit(ctx)
-	}
+	})
 	if err == nil {
 		t.Error("the issue committed after the disable")
 	}
@@ -51,27 +40,66 @@ func racingDisable(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, issu
 	}
 }
 
-// issuePaths are the statements that issue a credential of a user, each as the body of an issue in a transaction a test holds.
-var issuePaths = map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) func(ctx context.Context, tx pgx.Tx) error{
-	"login pair, refresh, exchange (insertPair)": func(t *testing.T, m *Module, _ *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
-		return func(ctx context.Context, tx pgx.Tx) error {
+// issueRun runs one issue in a transaction at SERIALIZABLE whose snapshot is taken before between runs (the rival, which commits in a
+// transaction of its own), and returns how the issue ended: an error when it was refused or aborted, nil when it committed. It is never run
+// again after an abort: a second run would see the rival's commit and issue as it should.
+type issueRun func(ctx context.Context, between func(context.Context)) error
+
+// held is an issue whose body runs in a transaction the test holds (the statements of the module that take a pgx.Tx).
+func held(t *testing.T, pool *pgxpool.Pool, body func(context.Context, pgx.Tx) error) issueRun {
+	return func(ctx context.Context, between func(context.Context)) error {
+		tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if _, err = tx.Exec(ctx, `SELECT 1`); err != nil { // the snapshot
+			t.Fatal(err)
+		}
+		between(ctx)
+		if err = body(ctx, tx); err == nil {
+			err = tx.Commit(ctx)
+		}
+		return err
+	}
+}
+
+// issuePaths are the statements that issue a credential of a user, each as an issue that races a rival.
+var issuePaths = map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) issueRun{
+	"login pair, refresh, exchange (insertPair)": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) issueRun {
+		return held(t, pool, func(ctx context.Context, tx pgx.Tx) error {
 			g := grant{family: newUUID(), actor: uid, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{"pwd"}, kind: string(z0.KindPerson)}
 			_, e := m.insertPair(ctx, tx, g, g.aud)
 			return e
+		})
+	},
+	"browser session": func(t *testing.T, m *Module, _ *pgxpool.Pool, uid string) issueRun { // a Do: its run again after the abort is the abort seen
+		write, _ := m.newBrowser(httptest.NewRequest("GET", "/", nil))
+		return func(_ context.Context, between func(context.Context)) error {
+			ctx, runs := appCtx(m), 0
+			return z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
+				if runs++; runs > 1 {
+					return errAborted
+				}
+				if _, e := dtx.SQL().Exec(dtx.Context(), `SELECT 1`); e != nil { // the snapshot
+					return e
+				}
+				between(ctx)
+				return write(dtx, uid, []string{"pwd"})
+			})
 		}
 	},
-	"browser session": func(t *testing.T, m *Module, _ *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
-		write, _ := m.newBrowser(httptest.NewRequest("GET", "/", nil))
-		return func(ctx context.Context, tx pgx.Tx) error { return write(ctx, tx, uid, []string{"pwd"}) }
-	},
-	"pending second step": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) func(context.Context, pgx.Tx) error {
+	"pending second step": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) issueRun {
 		factorOf(t, m, pool, uid, true)
-		return func(ctx context.Context, tx pgx.Tx) error {
+		return held(t, pool, func(ctx context.Context, tx pgx.Tx) error {
 			_, e := m.pendingStep(ctx, tx, uid, []string{"pwd"})
 			return e
-		}
+		})
 	},
 }
+
+// errAborted is what the issue of a Do returns when the Do ran it a second time: the first run was aborted by the cycle.
+var errAborted = errors.New("the issue was aborted and run again")
 
 func TestAnIssueRacingADisableIsRefusedOrRevoked(t *testing.T) {
 	t.Parallel()
@@ -96,25 +124,14 @@ func TestAnIssueRacingAMarkIsRefusedOrDead(t *testing.T) {
 				t.Parallel()
 				m, pool, _ := pm(t)
 				uid := signed(t, m, "ann@example.com", goodPassword, true)
-				ctx := context.Background()
-				tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer func() { _ = tx.Rollback(ctx) }()
-				if _, err = tx.Exec(ctx, `SELECT 1`); err != nil { // the snapshot
-					t.Fatal(err)
-				}
-				if err = m.serializable(ctx, false, func(d pgx.Tx) error {
-					_, e := d.Exec(ctx, `UPDATE users SET `+mark+` = now() - interval '1 hour' WHERE id = $1`, uid)
-					return e
-				}); err != nil {
-					t.Fatal(err)
-				}
-				err = path(t, m, pool, uid)(ctx, tx)
-				if err == nil {
-					err = tx.Commit(ctx)
-				}
+				err := path(t, m, pool, uid)(context.Background(), func(ctx context.Context) {
+					if err := m.serializable(ctx, false, func(d pgx.Tx) error {
+						_, e := d.Exec(ctx, `UPDATE users SET `+mark+` = now() - interval '1 hour' WHERE id = $1`, uid)
+						return e
+					}); err != nil {
+						t.Fatal(err)
+					}
+				})
 				if n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND revoked_at IS NULL AND created_at > "+cutS("$1::uuid"), uid); n != 0 {
 					t.Errorf("%d tokens live above the mark (the issue: %v)", n, err)
 				}
@@ -127,14 +144,13 @@ func TestAnIssueRacingAMarkIsRefusedOrDead(t *testing.T) {
 func TestAnIssueForADisabledUserWritesNothing(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
-	ctx := context.Background()
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	exec(t, pool, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid)
-	if _, err := m.loginPair(ctx, uid, "pwd"); err == nil {
+	if _, err := m.loginPair(appCtx(m), uid, "pwd"); err == nil {
 		t.Error("a pair for a disabled user")
 	}
 	write, _ := m.newBrowser(httptest.NewRequest("GET", "/", nil))
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return write(ctx, tx, uid, []string{"pwd"}) }); err == nil {
+	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(dtx z0.Tx) error { return write(dtx, uid, []string{"pwd"}) }); err == nil {
 		t.Error("a browser session for a disabled user")
 	}
 	if n := countWhere(t, pool, "identity.token", "actor = $1::uuid", uid); n != 0 {

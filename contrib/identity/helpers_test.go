@@ -236,7 +236,7 @@ func post(m *Module, path, remote string, body any, hdr ...string) (int, string,
 		req = req.WithContext(appCtx(m))
 	}
 	w := httptest.NewRecorder()
-	m.Public().ServeHTTP(w, req)
+	publicApp(m).ServeHTTP(w, req)
 	out, _ := io.ReadAll(w.Result().Body)
 	return w.Code, string(out), w.Header()
 }

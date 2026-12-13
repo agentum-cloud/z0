@@ -60,7 +60,7 @@ var errSpent = errors.New("identity: the pending login was spent meanwhile")
 // secondStep judges the second factor of a pending login and, when it is right, spends the row and calls issue in the same transaction.
 // loginRefused is every refusal of a challenge or a code but a TOTP code of a locked factor (loginLocked). The throttle is counted by the account before the code is judged, so a new
 // challenge does not reset it (RFC 4226 7.3). A wrong code is counted on the row; a success forgives its throttle rows.
-func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, issue func(ctx context.Context, tx pgx.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
+func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, issue func(dtx z0.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
 	ctx := r.Context()
 	if !shaped(challenge, prefixPending) {
 		return "", loginRefused, 0, nil
@@ -89,7 +89,8 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 	}
 	var done bool
 	var j judged
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
+		tx := dtx.SQL()
 		done, j = false, judged{}
 		var amr []string
 		e := tx.QueryRow(ctx, `SELECT amr FROM identity.token t WHERE digest = $1 AND`+livePending+`
@@ -116,7 +117,7 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 			return errSpent // rolls the use of the code back
 		}
 		done = true
-		return issue(ctx, tx, userID, joinedAMR(amr))
+		return issue(dtx, userID, joinedAMR(amr))
 	})
 	if err == nil {
 		m.tellLocked(r, userID, j.tell)

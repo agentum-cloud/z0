@@ -111,7 +111,7 @@ func TestTheIssuerOfAModuleWithoutTheProviderIsTheOldOne(t *testing.T) {
 	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	w := httptest.NewRecorder() // the module alone: an assembled app answers this path itself
-	m.Public().ServeHTTP(w, httptest.NewRequest("GET", "/.well-known/jwks.json", nil))
+	publicApp(m).ServeHTTP(w, httptest.NewRequest("GET", "/.well-known/jwks.json", nil))
 	if m.Issuer() != "https://api.example.com/auth" || w.Code != 404 {
 		t.Error("the module served the provider's documents without being asked to")
 	}

@@ -140,7 +140,7 @@ func TestEveryAnswerOfTheProviderRefusesFramingAndLeaksNoReferrer_Spec_RFC9700_4
 		"consent of a gone request":  a.do("GET", "/consent?request=gone", nil),
 		"token error":                a.do("POST", "/token", url.Values{"grant_type": {"x"}}),
 		// the module's own handler: through the app the answer is the app's 403 problem document, which is no page of the provider
-		"cross-origin POST": (&agent{t: t, m: m, cookies: a.cookies, through: m.Public()}).do("POST", "/consent", url.Values{"request": {id}, "decision": {"approve"}}, "Origin", "https://evil.example"),
+		"cross-origin POST": (&agent{t: t, m: m, cookies: a.cookies, through: publicApp(m)}).do("POST", "/consent", url.Values{"request": {id}, "decision": {"approve"}}, "Origin", "https://evil.example"),
 	}
 	for name, w := range cases {
 		h := w.Header()

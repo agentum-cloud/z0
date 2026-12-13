@@ -181,7 +181,7 @@ func TestTheBrowserRoutesSendNoCORSHeaderAnd303AfterAPost(t *testing.T) {
 		req.Header.Set("Origin", evil)
 		req.Header.Set("Access-Control-Request-Method", "POST")
 		pw := httptest.NewRecorder()
-		m.Public().ServeHTTP(pw, req)
+		publicApp(m).ServeHTTP(pw, req)
 		noCORS("preflight "+p, pw)
 	}
 	noCORS("login page", a.do("GET", "/login?request="+url.QueryEscape(id), nil, "Origin", evil))

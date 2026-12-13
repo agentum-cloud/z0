@@ -73,13 +73,15 @@ func (m *Module) browser(r *http.Request) (bs bsession, ok bool, err error) {
 // newBrowser makes the id of the session of a login. write inserts its row in tx and ends the old session of the request, if any, in the
 // same transaction (a new id at every login: a session id planted before the login is no use after it); set gives the browser the cookie,
 // after the commit.
-func (m *Module) newBrowser(r *http.Request) (write func(ctx context.Context, tx pgx.Tx, actor string, amr []string) error, set func(http.ResponseWriter)) {
+func (m *Module) newBrowser(r *http.Request) (write func(dtx z0.Tx, actor string, amr []string) error, set func(http.ResponseWriter)) {
 	ctx := r.Context()
 	tok, d := newToken(prefixBrowser)
 	fam := newUUID()
 	abs := m.prov.browserAbsolute.Get(ctx)
 	old, _ := r.Cookie(cookieSession)
-	write = func(ctx context.Context, tx pgx.Tx, actor string, amr []string) error { // ctx is the caller's: a Do's context asks the rows in the Do's transaction
+	write = func(dtx z0.Tx, actor string, amr []string) error {
+		// the Do's context asks the rows in the Do's transaction
+		ctx, tx := dtx.Context(), dtx.SQL()
 		if e := m.askSession(ctx, tx, personAsk(actor, amr)); e != nil { // the rows of session, in the transaction that issues the session
 			return e
 		}
@@ -109,8 +111,8 @@ func sessionCookie(value string, maxAge int) *http.Cookie {
 func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr string) error {
 	write, set := m.newBrowser(r)
 	var challenge, enrol string
-	err := m.serializable(r.Context(), false, func(tx pgx.Tx) (e error) {
-		challenge, enrol, e = m.issueLogin(r.Context(), tx, actor, []string{amr}, write)
+	err := z0.Do(r.Context(), z0.AsHandler(m.self), func(dtx z0.Tx) (e error) {
+		challenge, enrol, e = m.issueLogin(dtx, actor, []string{amr}, write)
 		return e
 	})
 	switch {

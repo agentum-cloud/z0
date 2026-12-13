@@ -932,8 +932,8 @@ func TestAPasswordChangeKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *tes
 	ctx := context.Background()
 	c := newClient(t, pool, nil)
 	seedFamily(t, m, pool, uid, c)
-	login, _ := m.loginPair(ctx, uid, "pwd")
-	mine, _ := m.loginPair(ctx, uid, "pwd")
+	login, _ := m.loginPair(appCtx(m), uid, "pwd")
+	mine, _ := m.loginPair(appCtx(m), uid, "pwd")
 	_ = login
 	famOf := func(tok string) (f string) {
 		_ = pool.QueryRow(ctx, `SELECT family::text FROM identity.token WHERE digest = $1`, digestOf(tok)).Scan(&f)

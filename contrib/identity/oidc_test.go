@@ -379,7 +379,7 @@ func TestWithoutTheProviderThereIsNoUserinfo(t *testing.T) {
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
-	login, err := m.loginPair(context.Background(), uid, "pwd")
+	login, err := m.loginPair(appCtx(m), uid, "pwd")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +395,7 @@ func TestAnAccessTokenOfALoginIsNotForUserinfo_Spec_OIDC_Core_5_3_5(t *testing.T
 	m := provider(t, pool, "https://id.example.com", WithScopes("openid", "email"))
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	h := userinfoApp(t, m, pool)
-	login, err := m.loginPair(context.Background(), uid, "pwd")
+	login, err := m.loginPair(appCtx(m), uid, "pwd")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -639,7 +639,7 @@ func TestUserinfo_Spec_OIDC_Core_5_3(t *testing.T) {
 		t.Errorf("a revoked token: %d", w.Code)
 	}
 	// token substitution: a login's token (no client), a token for /mcp, and a refresh token are not OpenID access tokens
-	login, err := m.loginPair(context.Background(), uid, "pwd")
+	login, err := m.loginPair(appCtx(m), uid, "pwd")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1017,7 +1017,7 @@ func TestUserinfoKeepsTheAPIAudience_Spec_OIDC_Core_5_3_5(t *testing.T) {
 	if w := callUserinfo(h, "GET", mcp["access_token"].(string), ""); w.Code != 401 {
 		t.Errorf("a token for /mcp: %d", w.Code)
 	}
-	login, err := m.loginPair(context.Background(), uid, "pwd")
+	login, err := m.loginPair(appCtx(m), uid, "pwd")
 	if err != nil {
 		t.Fatal(err)
 	}

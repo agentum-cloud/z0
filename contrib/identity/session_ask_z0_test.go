@@ -215,8 +215,8 @@ func TestSessionAtIsTxNow(t *testing.T) {
 	}
 }
 
-// The ask is put inside the issuing transaction and reads the rows as of then: a table activated after the BEGIN, before the question, is the
-// one that answers (a View opened before the BEGIN would still say yes).
+// The ask is put inside the issuing transaction (a z0.Do) and reads the rows of its snapshot: a table activated while the transaction is open
+// does not change its answer, the login is ordered before that activation (SERIALIZABLE); the next login is refused by it.
 func TestSessionAskedInsideTheIssuingTx(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
@@ -248,8 +248,11 @@ func TestSessionAskedInsideTheIssuingTx(t *testing.T) {
 	}
 	r.setSession(t, denyAllRow) // commits while the transaction of the login is open
 	close(hold)
-	if c := <-done; c != 403 {
-		t.Errorf("a table activated before the question was not the one that answered: %d", c)
+	if c := <-done; c != 200 {
+		t.Errorf("a table activated while the login's transaction was open changed its answer: %d", c)
+	}
+	if c := <-r.loginAsync(); c != 403 {
+		t.Errorf("a login begun after the table was activated: %d, want 403", c)
 	}
 }
 
@@ -272,8 +275,8 @@ func (r *tokRig) loginAsync() chan int {
 }
 
 // The question is put again on every run of the issuing transaction: the first run is made to fail with 40001 (a trigger on the token rows
-// raises it once), the table in force is replaced before the retry asks, and the retry is refused. An answer kept from the first run would let
-// the login in, and would put one question only.
+// raises it once), the table in force is replaced while the first run is open (its snapshot still says yes), and the retry, which begins
+// after the commit of the table, is refused. An answer kept from the first run would let the login in, and would put one question only.
 func TestSessionAskedAgainOnEachRetry(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)

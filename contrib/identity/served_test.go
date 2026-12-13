@@ -180,6 +180,17 @@ func appCtx(m *Module) context.Context {
 	return s.(servedApp).app.Context(context.Background())
 }
 
+// publicApp is m.Public() as the app calls it: each request carries the app, as App.ServeHTTP gives it, so the module's writes by z0.Do (a
+// login, a second step, a revoke) have the context they need. The routes themselves are the module's alone, with nothing of the app before them.
+func publicApp(m *Module) http.Handler {
+	h := m.Public()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		served(m)
+		s, _ := servedApps.Load(m)
+		h.ServeHTTP(w, r.WithContext(s.(servedApp).app.Context(r.Context())))
+	})
+}
+
 // formThrough posts a form to path of the assembled app with each of authorization as an Authorization header.
 func formThrough(m *Module, path string, form url.Values, authorization ...string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("POST", path, strings.NewReader(form.Encode()))

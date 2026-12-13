@@ -280,7 +280,7 @@ func TestMarkVerifiedClearsWhatWasSetBefore(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
 	id := signed(t, m, "victim@example.com", "the strangers password", false)
-	if _, err := m.loginPair(ctx, id, "pwd"); err != nil {
+	if _, err := m.loginPair(appCtx(m), id, "pwd"); err != nil {
 		t.Fatal(err)
 	}
 	if changed, err := m.MarkVerified(appCtx(m), id, false); err != nil || !changed {
@@ -307,7 +307,7 @@ func TestSignupChallengeKeepsThePassword(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
 	id := signed(t, m, "owner@example.com", goodPassword, false)
-	if _, err := m.loginPair(ctx, id, "pwd"); err != nil {
+	if _, err := m.loginPair(appCtx(m), id, "pwd"); err != nil {
 		t.Fatal(err)
 	}
 	if changed, err := m.MarkVerified(appCtx(m), id, true); err != nil || !changed {

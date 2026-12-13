@@ -191,7 +191,7 @@ type enrolled struct {
 // POST /mfa/totp/confirm), spends the challenge, turns the factor on and calls issue, in the same transaction, with the methods `pwd otp mfa`;
 // issue asks the rows of session first. Nothing of it is kept when issue refuses (loginForbidden: the transaction rolls back). A wrong code
 // counts a try on the challenge (loginRefused), and the throttle of the account counts it too (loginThrottled).
-func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue func(ctx context.Context, tx pgx.Tx, userID string, amr []string) error) (out enrolled, st loginStatus, wait time.Duration, err error) {
+func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue func(dtx z0.Tx, userID string, amr []string) error) (out enrolled, st loginStatus, wait time.Duration, err error) {
 	ctx := r.Context()
 	userID, _, ok, err := m.enrolUser(ctx, challenge)
 	switch {
@@ -239,7 +239,7 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 		if email, found, e = m.confirmFactor(ctx, dtx, userID, step, digests); e != nil || !found {
 			return cmp.Or(e, errSpent)
 		}
-		if e = issue(dtx.Context(), tx, userID, joinedAMR(amr)); e != nil { // the rows may have changed since the challenge: nothing above is kept; they are asked on the Do's context, so a row reading the factor just written sees it
+		if e = issue(dtx, userID, joinedAMR(amr)); e != nil { // the rows may have changed since the challenge: nothing above is kept; they are asked on the Do's context, so a row reading the factor just written sees it
 			return e
 		}
 		done = true

@@ -247,9 +247,8 @@ func (m *Module) needs() []z0.Need {
 // Plugin is what the application passes to z0.New or z0.Run next to its schemas, z0.Run(schema.All, m.Plugin()): the module's handler named
 // identity (the handle m keeps for its writes as itself), the routes (and the settings of the token lifetimes, and the lookup of the owners
 // the deploy declares: an address is its user, made unverified with no password when there is none): the public routes and the OpenAPI
-// fragment of those that need no token, and the bearer middleware for POST {Prefix}/keys, /password and /email, GET {Prefix}/sessions and DELETE
-// {Prefix}/sessions/{id}, the routes of {Prefix}/mfa and the administrator's POST {Prefix}/users/{id}/{action}, which need one (so they are not in the
-// OpenAPI document, which describes public routes only), the first table of session and, for a provider, the start.
+// fragment of those that need no token, and the bearer middleware for POST {Prefix}/keys, /password and /email, the routes of {Prefix}/mfa and the administrator's POST {Prefix}/users/{id}/{action}, which need one (so they are not in the
+// OpenAPI document, which describes public routes only), the first table of session and, for a provider, the start. The paths of a person's sessions are not listed here: they are the resource session's.
 func (m *Module) Plugin() z0.Option { return m.plug }
 
 // plugin is the [z0.Plugin] of the module: with the seed of session (session_ask.go; an app's own seed may not name that resource) and, for a
