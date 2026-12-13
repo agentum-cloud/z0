@@ -99,10 +99,6 @@ func (m *Module) bearerRoutes(next http.Handler) http.Handler {
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if m.provider() && r.URL.Path == userinfoPath { // GET and POST, behind WithAuth: z0 reads the Authorization header on this route only
-			m.userinfo(w, r) // core answered the preflight (userinfoPath is in CrossOrigin)
-			return
-		}
 		if _, pat := mux.Handler(r); pat != "" { // Handler sets no path values: ServeHTTP matches again
 			mux.ServeHTTP(w, r)
 			return

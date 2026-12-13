@@ -77,7 +77,7 @@ func (m *Module) introspect(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	p, err := m.Verify(r.Context(), f.Get("token"))
+	p, err := m.principal(r.Context(), f.Get("token"))     // the scopes of the row: no derived route scope
 	if err != nil && !errors.Is(err, z0.ErrInvalidToken) { // a database that cannot answer is never "inactive"
 		unavailable(w, err)
 		return

@@ -79,8 +79,8 @@ func TestProviderRefusesToStartWithoutAKeyEncryptionKey(t *testing.T) {
 	}
 	// without an issuer there is no provider: no key is made, and the module starts as before
 	m := newModule(t, pool, nil)
-	if n := keysWhere(t, pool, "true"); n != 0 || len(m.PublicPaths()) != 10 {
-		t.Errorf("provider off: %d keys, %d paths", n, len(m.PublicPaths()))
+	if n := keysWhere(t, pool, "true"); n != 0 || len(publicRoutes(m)) != 10 {
+		t.Errorf("provider off: %d keys, %d public routes", n, len(publicRoutes(m)))
 	}
 }
 

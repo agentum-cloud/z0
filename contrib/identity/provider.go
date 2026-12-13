@@ -58,39 +58,6 @@ func (p providerSettings) all() []z0.AnySetting {
 	return []z0.AnySetting{p.code, p.request, p.browserIdle, p.browserAbsolute, p.idToken, secretOverlap, p.rate, p.revokeClients}
 }
 
-// router is what providerRoutes needs of a mux (a test hands it a recorder, to see every pattern that is mounted).
-type router interface {
-	Handle(pattern string, h http.Handler)
-}
-
-// providerRoutes mounts the provider on mux. The state-changing routes sit behind net/http's CrossOriginProtection; every answer carries the
-// headers of secure.
-func (m *Module) providerRoutes(mux router) {
-	cop := http.NewCrossOriginProtection()
-	post := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, secure(cop.Handler(h))) }
-	get := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, secure(h)) }
-	get("GET "+authorizePath, m.authorize)
-	get("POST "+authorizePath, m.authorizePost) // not behind cop: a client posts it from its own site (OIDC Core 3.1.2.1)
-	get("GET "+loginPath, m.loginPage)
-	post("POST "+loginPath, m.loginSubmit)
-	post("POST "+mfaPath, m.mfaSubmit)
-	post("POST "+mfaPath+"/enrol", m.enrolSubmit)
-	get("GET "+consentPath, m.consentPage)
-	post("POST "+consentPath, m.consentSubmit)
-	post("POST "+logoutPath, m.logout)
-	get("GET "+endSessionPath, m.endSessionGet)
-	get("POST "+endSessionPath, m.endSessionPost) // not behind cop: a relying party posts it from its own site
-	get("GET "+accountPath, m.accountGet)
-	post("POST "+accountRevoke, m.accountRevokeApp)
-	post("POST "+accountEnd, m.accountEndSession)
-	for pattern, h := range map[string]http.HandlerFunc{tokenPath: m.logged("token", true, m.token), revokePath: m.logged("revoke", false, m.revoke)} { // another origin's script: cors.go
-		mux.Handle("POST "+pattern, secure(m.registeredOrigin(cop, h)))
-		mux.Handle("OPTIONS "+pattern, secure(preflight("POST", "*")))
-	}
-	post("POST "+registerPath, m.register)
-	post("POST "+introspectPath, m.logged("introspect", false, m.introspect)) // server to server: never in WithCrossOrigin
-}
-
 // secure sets what a page of the provider needs: not cached, no referrer (the request id and a code are in addresses), not framed (a consent
 // is clickjackable), no script, no inline style, no object.
 func secure(h http.Handler) http.Handler {

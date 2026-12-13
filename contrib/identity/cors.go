@@ -28,18 +28,6 @@ func publicDocument(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// preflight answers an OPTIONS. It names no client, so every origin may SEND the request; who may read the answer, and whether /token and
-// /revoke take it at all, is decided on the request itself, by its client.
-func preflight(methods, headers string) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		h := w.Header()
-		h.Set("Access-Control-Allow-Origin", "*")
-		h.Set("Access-Control-Allow-Methods", methods)
-		h.Set("Access-Control-Allow-Headers", headers)
-		w.WriteHeader(http.StatusNoContent)
-	}
-}
-
 // webOrigin is the Origin a browser sends for a page at the address uri: scheme and host in lower case, a name that is not ASCII in its
 // ASCII form, no default port. "" for an address that is no web page (a private-use scheme).
 func webOrigin(uri string) string {

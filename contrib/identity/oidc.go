@@ -299,17 +299,12 @@ func (m *Module) signWith(ctx context.Context, alg string, claims []byte, typ st
 	return p.(*jose.Private).Sign(claims, typ)
 }
 
-// userinfo is GET and POST /userinfo (OpenID Core 5.3): the claims of the user an access token of a client was issued for. The route is behind
-// WithAuth (z0 reads the Authorization header only on those routes and checks the audience, the API's), so it takes a token that z0 verified:
+// userinfo is GET and POST /userinfo (OpenID Core 5.3): the claims of the user an access token of a client was issued for. The routes
+// (userinfo, userinfo_post) are behind the token and their scope, which Verify gives a token that holds openid, so it takes a token that z0 verified:
 // the token must be a client's (a login's token is not an OpenID access token) and carry the scope openid. sub is always there and is the sub of
 // the ID token; email and email_verified come with the scope email; profile adds nothing, the module keeps no profile claim.
 func (m *Module) userinfo(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		w.Header().Set("Allow", "GET, POST")
-		problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes GET and POST", 0)
-		return
-	}
 	p, ok := z0.PrincipalFrom(r.Context())
 	if ok && fromClient(p) {
 		id, _ := p.Claims["client_id"].(string)

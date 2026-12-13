@@ -9,10 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"net/http"
 	"path"
-	"slices"
 	"strings"
 )
 
@@ -22,8 +20,8 @@ import (
 //go:embed dist
 var distFiles embed.FS
 
-// assetsPrefix is where the files of the bundle are served: outside the page prefix, as exact [z0.WithPublic] paths, because the page prefix
-// carries the session cookie and the files need none. It is the `base` of web/vite.config.ts.
+// assetsPrefix is where the files of the bundle are served: outside the page prefix, as one public tail route (/app-assets/{file...}), because
+// the page prefix carries the session cookie and the files need none; the bundle answers a path it does not list with 404. It is the `base` of web/vite.config.ts.
 const assetsPrefix = "/app-assets"
 
 // noticesName is the file of the licences of the code the bundle ships (web/scripts/notices.mjs writes it into the build). It is served at a
@@ -39,15 +37,6 @@ type bundle struct {
 	page    string            // index.html, with its placeholders
 	paths   map[string]string // the URL path of each file served by its hashed name, to its name in fsys
 	notices bool              // fsys has the notices file, served at noticesPath
-}
-
-// served is every URL path the bundle answers, sorted: its files and the notices.
-func (b *bundle) served() []string {
-	all := slices.Sorted(maps.Keys(b.paths))
-	if b.notices {
-		all = append(all, noticesPath)
-	}
-	return all
 }
 
 // defaultBundle is the one this module ships.

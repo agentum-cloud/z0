@@ -43,7 +43,7 @@ func preflightFor(h http.Handler, path, origin, method, headers string) *httptes
 // coreHeaders says w carries core's Allow-Headers: the headers z0 reads, MCP-Protocol-Version among them, and nothing a preflight asked for.
 func coreHeaders(w *httptest.ResponseRecorder) bool {
 	h := w.Header().Get("Access-Control-Allow-Headers")
-	return strings.HasPrefix(h, "Authorization, Content-Type") && strings.Contains(h, "MCP-Protocol-Version") && !strings.Contains(strings.ToLower(h), "x-requested-with")
+	return strings.HasPrefix(h, "Authorization, Content-Type") && strings.Contains(h, "MCP-Protocol-Version") && strings.Contains(h, "If-None-Match") && !strings.Contains(strings.ToLower(h), "x-requested-with")
 }
 
 func corsHeaders(w *httptest.ResponseRecorder) (names []string) {
@@ -68,7 +68,7 @@ func TestCORSOfTheDiscoveryDocumentsAndTheKeys_Spec_OIDC_Disc_3_16(t *testing.T)
 	m, pool, _ := pm(t)
 	h := userinfoApp(t, m, pool)
 	for _, p := range m.providerPaths() {
-		for what, w := range map[string]*httptest.ResponseRecorder{"GET": browser(h, "GET", p, foreign, nil), "preflight": preflightFor(h, p, foreign, "GET", "mcp-protocol-version")} {
+		for what, w := range map[string]*httptest.ResponseRecorder{"GET": browser(h, "GET", p, foreign, nil), "preflight": preflightFor(h, p, foreign, "GET", "mcp-protocol-version, if-none-match")} { // the JWKS answers a conditional GET
 			if w.Code >= 300 || w.Header().Get("Access-Control-Allow-Origin") != "*" || w.Header().Get("Access-Control-Allow-Credentials") != "" {
 				t.Errorf("%s %s: %d %v", what, p, w.Code, w.Header())
 			}

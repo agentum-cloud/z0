@@ -111,10 +111,11 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 }
 
 // Plugin is what the application gives z0.Run next to its schemas, z0.Run(schema.All, u.Plugin()): the pages at the prefix, served as the
-// people of the session (Plugin.Pages) and the files of the bundle at exact public paths (Plugin.Public). It keeps no handle: the UI writes
-// nothing as itself.
+// people of the session (Plugin.Pages) and the files of the bundle as one public tail route. It keeps no handle: the UI writes nothing as
+// itself.
 func (u *UI) Plugin() z0.Option {
-	_, o := z0.WithPlugin(z0.Plugin{Name: "ui", Pages: u.pages, PagesPrefix: u.prefix, Session: u.session, Public: u.bundle, PublicPaths: u.bundle.served()})
+	_, o := z0.WithPlugin(z0.Plugin{Name: "ui", Pages: u.pages, PagesPrefix: u.prefix, Session: u.session, Routes: []z0.Route{{
+		Method: http.MethodGet, Path: assetsPrefix + "/{file...}", ID: "get_ui_asset", Summary: "A file of the web app: a hashed asset, or the licences of the code it ships", Public: true, Handler: u.bundle}}})
 	return o
 }
 

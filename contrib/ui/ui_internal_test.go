@@ -11,7 +11,6 @@ import (
 	"os"
 	"path"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -258,10 +257,10 @@ func TestABundleIsReadFromItsManifestAndNothingElseIsServed(t *testing.T) {
 		"the notices as a file":  naming,
 	}
 	withNotices, err := loadBundle(with(noticesName, &fstest.MapFile{Data: []byte("licences")}))
-	if err != nil || !withNotices.notices || !reflect.DeepEqual(withNotices.paths, want) || !slices.Contains(withNotices.served(), noticesPath) || len(withNotices.served()) != len(want)+1 {
+	if err != nil || !withNotices.notices || !reflect.DeepEqual(withNotices.paths, want) {
 		t.Errorf("a bundle with the notices: %+v, %v", withNotices, err)
 	}
-	if b.notices || slices.Contains(b.served(), noticesPath) {
+	if b.notices {
 		t.Error("a bundle without the notices file serves them")
 	}
 	for name, fsys := range bad {

@@ -180,11 +180,24 @@ func appCtx(m *Module) context.Context {
 	return s.(servedApp).app.Context(context.Background())
 }
 
-// publicApp is m.Public() as the app calls it: each request carries the app, as App.ServeHTTP gives it, so the module's writes by z0.Do (a
-// login, a second step, a revoke) have the context they need. The routes themselves are the module's alone, with nothing of the app before them.
-// A test that posts concurrently warms the app first, with served(m): goroutines that race to make it time out at the start.
+// publicRoutes are the routes of the module that need no token.
+func publicRoutes(m *Module) (out []z0.Route) {
+	for _, d := range m.routes() {
+		if d.Public {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// publicApp is the public routes of the module as the app calls them: each request carries the app, as App.ServeHTTP gives it, so the module's
+// writes by z0.Do (a login, a second step, a revoke) have the context they need. The routes themselves are the module's alone, with nothing of
+// the app before them. A test that posts concurrently warms the app first, with served(m): goroutines that race to make it time out at the start.
 func publicApp(m *Module) http.Handler {
-	h := m.Public()
+	h := http.NewServeMux()
+	for _, d := range publicRoutes(m) {
+		h.Handle(d.Method+" "+d.Path, d.Handler)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		served(m)
 		s, _ := servedApps.Load(m)

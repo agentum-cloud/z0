@@ -69,30 +69,19 @@ func TestEndSessionConfirmThroughApp(t *testing.T) {
 	}
 }
 
-// patternLog is the mux that remembers every pattern mounted on it.
-type patternLog struct{ patterns []string }
-
-func (r *patternLog) Handle(pattern string, _ http.Handler) { r.patterns = append(r.patterns, pattern) }
-
-// A route that providerRoutes mounts and PublicPaths does not name is answered 401 by the app before the module sees it (the Bearer
-// challenge of the app): none may be.
+// A public route of the module is answered by the module, not 401 by the app before it (the Bearer challenge of the app): none may be.
 func TestEveryProviderRouteIsPublicThroughApp(t *testing.T) {
 	t.Parallel()
 	m, _, _ := pm(t)
-	var rec patternLog
-	m.providerRoutes(&rec)
-	if len(rec.patterns) < 10 {
-		t.Fatalf("only %d patterns recorded: %v", len(rec.patterns), rec.patterns)
+	routes := publicRoutes(m)
+	if len(routes) < 25 {
+		t.Fatalf("only %d public routes: %v", len(routes), routes)
 	}
-	for _, p := range rec.patterns {
-		method, path, ok := strings.Cut(p, " ")
-		if !ok {
-			t.Fatalf("pattern %q has no method", p)
-		}
+	for _, d := range routes {
 		w := httptest.NewRecorder()
-		served(m).ServeHTTP(w, httptest.NewRequest(method, path, nil))
+		served(m).ServeHTTP(w, httptest.NewRequest(d.Method, d.Path, nil))
 		if ch := w.Header().Get("WWW-Authenticate"); w.Code == http.StatusUnauthorized && strings.HasPrefix(ch, "Bearer") {
-			t.Errorf("%s: the app answers %d (%q) before the module: add it to PublicPaths", p, w.Code, ch)
+			t.Errorf("%s %s: the app answers %d (%q) before the module", d.Method, d.Path, w.Code, ch)
 		}
 	}
 }

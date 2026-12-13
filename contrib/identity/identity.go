@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -265,10 +264,11 @@ func (m *Module) needs() []z0.Need {
 
 // Plugin is what the application passes to z0.New or z0.Run next to its schemas, z0.Run(schema.All, m.Plugin()): the module's handler named
 // identity (the handle m keeps for its writes as itself), the routes (and the settings of the token lifetimes, and the lookup of the owners
-// the deploy declares: an address is its user, made unverified with no password when there is none): the public routes and the OpenAPI
-// fragment of those that need no token, and the bearer middleware for POST {Prefix}/password and /email, the routes of {Prefix}/mfa and the administrator's POST {Prefix}/users/{id}/{action}, which need one (so they are not in the
-// OpenAPI document, which describes public routes only), the first table of session and, for a provider, the start. The paths of a person's sessions (GET /sessions, GET and DELETE /sessions/{id}) are not listed here: they are the resource session's.
-// The module's own routes are declared in [Module.routes] (the first: the override POST /users/{id}/end_other_sessions).
+// the deploy declares: an address is its user, made unverified with no password when there is none), and the bearer middleware for POST
+// {Prefix}/password and /email, the routes of {Prefix}/mfa and the administrator's POST {Prefix}/users/{id}/{action}, which need a token and are
+// not yet routes, the first table of session and, for a provider, the start. The paths of a person's sessions (GET /sessions, GET and DELETE
+// /sessions/{id}) are not listed here: they are the resource session's. The module's own routes, public or behind the token, are declared in
+// [Module.routes]: each its operationId, its OpenAPI entry and its way of authenticating.
 func (m *Module) Plugin() z0.Option { return m.plug }
 
 // plugin is the [z0.Plugin] of the module: with the seed of session (session_ask.go; an app's own seed may not name that resource) and, for a
@@ -279,65 +279,22 @@ func (m *Module) plugin() z0.Plugin {
 	if m.provider() {
 		only = slices.Concat(only, signingOnly, grantOnly)
 	}
-	var cross []string // what a script of another origin may call; each of these judges the origin itself (cors.go)
-	if m.provider() {
-		cross = []string{tokenPath, revokePath, userinfoPath, authorizePath, endSessionPath} // the last two answer a POST with a 303 to their own GET and read no cookie
-	}
-	// the routes that authenticate a client themselves, by the Basic header too (tokenendpoint.go); no other route sees an Authorization
-	clientAuth := []string{m.cfg.Prefix + "/token", m.cfg.Prefix + "/revoke"}
-	if m.provider() {
-		clientAuth = append(clientAuth, tokenPath, revokePath, introspectPath)
-	}
 	p := z0.Plugin{
 		Name: moduleName,
 		// Func collects the garbage of an administrator's disable, end_sessions or factor_reset after its commit (useractions.go); Match gives it those three.
-		Handler:             z0.Handler{Needs: m.needs(), Only: only, Confirms: slices.Concat(userConfirms, inviteOnly), Func: m.collect, Resources: []string{"user"}, Match: matchOffboard},
-		OwnerKey:            ownerKey,
-		OwnerResolve:        m.resolveOwner,
-		CrossOrigin:         cross,
-		Public:              m.Public(),
-		PublicPaths:         m.PublicPaths(),
-		PublicAuthorization: clientAuth,
-		LoginMethods:        loginMethods,
-		Docs:                m.docs(),
-		Bearer:              m.bearerRoutes,
-		Routes:              m.routes(),
-		Settings:            slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all()),
+		Handler:      z0.Handler{Needs: m.needs(), Only: only, Confirms: slices.Concat(userConfirms, inviteOnly), Func: m.collect, Resources: []string{"user"}, Match: matchOffboard},
+		OwnerKey:     ownerKey,
+		OwnerResolve: m.resolveOwner,
+		LoginMethods: loginMethods,
+		Bearer:       m.bearerRoutes,
+		Routes:       m.routes(),
+		Settings:     slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all()),
 	}
 	p.Seed = identitySeed
 	if m.provider() {
 		p.Start = m.start
 	}
 	return p
-}
-
-// PublicPaths are the exact paths of the routes of the module that need no token.
-func (m *Module) PublicPaths() []string {
-	p := m.cfg.Prefix
-	paths := []string{p + "/signup", p + "/login", p + "/login/mfa", p + "/login/mfa/enrol", p + "/login/mfa/enrol/confirm", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify", p + "/invitations/accept"}
-	if m.provider() {
-		paths = append(paths, authorizePath, loginPath, mfaPath, mfaPath+"/enrol", consentPath, logoutPath, tokenPath, revokePath, registerPath, introspectPath, endSessionPath, accountPath, accountRevoke, accountEnd)
-	}
-	return paths
-}
-
-// Public is the handler of those paths.
-func (m *Module) Public() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST "+m.cfg.Prefix+"/signup", m.signup)
-	mux.HandleFunc("POST "+m.cfg.Prefix+"/login", m.login)
-	mux.HandleFunc("POST "+m.cfg.Prefix+"/login/mfa", m.loginMFA)
-	mux.HandleFunc("POST "+m.cfg.Prefix+"/login/mfa/enrol", m.loginEnrol)
-	mux.HandleFunc("POST "+m.cfg.Prefix+"/login/mfa/enrol/confirm", m.loginEnrolConfirm)
-	mux.HandleFunc("POST "+m.cfg.Prefix+"/token", m.logged("token", true, m.token))
-	mux.HandleFunc("POST "+m.cfg.Prefix+"/revoke", m.logged("revoke", false, m.revoke))
-	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp", m.otp)
-	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp/verify", m.otpVerify)
-	mux.HandleFunc("POST "+m.cfg.Prefix+"/invitations/accept", m.inviteAccept)
-	if m.provider() {
-		m.providerRoutes(mux) // the public documents are Routes with CrossOrigin (routes.go): core answers their preflight
-	}
-	return mux
 }
 
 // serializable runs fn by [z0.Serializable]: in a transaction at SERIALIZABLE (a read, with readOnly, at REPEATABLE READ READ ONLY: one

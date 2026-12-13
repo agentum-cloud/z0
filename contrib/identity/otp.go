@@ -25,11 +25,8 @@ const (
 	maxDigits = 10
 )
 
-// otpPattern and otpShape are the one text of the codes a verify takes: every length the setting allows.
-var (
-	otpPattern = fmt.Sprintf("^[0-9]{%d,%d}$", minDigits, maxDigits)
-	otpShape   = fmt.Sprintf("a %d to %d digit code", minDigits, maxDigits)
-)
+// otpShape is the one text of the codes a verify takes: every length the setting allows.
+var otpShape = fmt.Sprintf("a %d to %d digit code", minDigits, maxDigits)
 
 // The sends of a code: a pair (email, address) identity.otp.send_rate per hour (5), an email 4 times that, an address 50 per 15 minutes.
 // A later send never invalidates an earlier code.
