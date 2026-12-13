@@ -78,7 +78,8 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   step id is unique in the whole definition. The list is read once, as the flow's account, and kept as the row `<each>:items` with the `id` and
   the fields the body names: a redelivery, a pause, a restart and a `retry` never read it again, and a record made after is not in the run (the
   pages are separate reads, so one made during the reading may or may not be). A list of more than `z0.flow.each_max` records (default 1,000,
-  at most 10,000, live) or of more than 1 MiB is the incident `each_too_many` or `each_too_large` at the each: never a prefix, and no item runs.
+  at most 10,000, live) or of more than 1 MiB is the incident `each_too_many` or `each_too_large` at the each: never a prefix, and no item runs. The
+  same code answers a list that would make the plan of the compensation of the whole run (one list: every each and every step with a `compensate`) more than 1 MiB.
   Every step of an item is judged and sent as a call of its own, under the key `run:each:i:step:try` (`i` is the position in the list), so
   `retry` goes on at the item that failed and the items done are never sent again. After the last item the steps after the each read
   `$steps.<each>.count` and `$steps.<each>.failed` (the items in which a step ended in a refusal it expects).

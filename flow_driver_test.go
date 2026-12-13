@@ -603,6 +603,30 @@ func TestRetiredVersionFinishes(t *testing.T) {
 	})
 }
 
+// rwf-4: settle writes the why as whyText cuts it: a run moved to incident with a why that a 40-byte cut would split in a rune keeps it whole or
+// drops it, never as invalid text (a cut at settle, not in whyText, would make U+FFFD of it).
+func TestSettleWritesTheWhyCutAtARune(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		flowStopped.Store(true)
+		t.Cleanup(func() { flowStopped.Store(false) })
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("why", defOf(`{"stepId":"hold","delay":"1h"}`))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		r := &flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}
+		_, tag, ok := r.get("/flow_runs/" + run)
+		if !ok {
+			t.Fatal("the run is not there")
+		}
+		if err := r.settle(tag, fl.RunIncident, "", strings.Repeat("a", 39)+"đ"); err != nil {
+			t.Fatalf("settle: %v", err)
+		}
+		if got := w.run(run)["why"]; got != strings.Repeat("a", 39) {
+			t.Errorf("the why is %q, want the 39 letters", got)
+		}
+	})
+}
+
 // W5-F F12 (558 L2): the why of a run is cut at 40 bytes, at a rune: a two-byte rune that the cut would split is dropped whole.
 func TestWhyIsCutAtARune(t *testing.T) {
 	for _, c := range []struct{ in, want string }{

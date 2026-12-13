@@ -171,8 +171,11 @@ func (s Spec) reroot(rec map[string]any, err error) error {
 // SameJSON says a and b are the same JSON value: the equality of two values of a decoded record. Numbers are equal by value (3e2 is 300), so
 // a spelling of a number never makes two versions different.
 func SameJSON(a, b any) bool {
-	x, _ := json.Marshal(a) // values of a decoded record marshal
-	y, _ := json.Marshal(b)
+	x, errx := json.Marshal(a)
+	y, erry := json.Marshal(b)
+	if errx != nil || erry != nil { // values of a decoded record marshal; two that do not are not known to be the same
+		return false
+	}
 	if string(x) == string(y) {
 		return true
 	}

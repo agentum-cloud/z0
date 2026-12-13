@@ -35,7 +35,7 @@ func (r *flowRunner) each(run map[string]any, tag string, def any, steps []fl.St
 				return r.skip(s, try)
 			}
 		}
-		return r.snapshot(run, tag, s, rd)
+		return r.snapshot(run, tag, s, rd, steps, rows)
 	}
 	if flowStr(snap, "status") == fl.StepFailed { // the failure of this try: the run stops, the rows stay
 		return false, r.incident(tag, cmp.Or(flowStr(outcomeOf(snap, "no"), "code"), fl.WhyCall), s.ID)
@@ -62,8 +62,9 @@ func (r *flowRunner) each(run map[string]any, tag string, def any, steps []fl.St
 }
 
 // snapshot lists the records of the each as the run's account and makes the row of the list: the items (the id and the fields the body names), or
-// the incident that the list has more records than z0.flow.each_max or more bytes than a JSON value may hold. Never a prefix: no item runs on a cut list.
-func (r *flowRunner) snapshot(run map[string]any, tag string, s fl.Step, rd fl.Reading) (bool, error) {
+// the incident that the list has more records than z0.flow.each_max or more bytes than a JSON value may hold, or that the plan of the compensation of the
+// run (every each of it and every step with a compensate) would. Never a prefix: no item runs on a cut list.
+func (r *flowRunner) snapshot(run map[string]any, tag string, s fl.Step, rd fl.Reading, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
 	at, try := fl.Step{ID: fl.SnapshotNode(s.ID)}, tryOf(run)
 	_, res, found := r.e.ops.Find(s.Each.Operation)
 	if !found {
@@ -105,12 +106,28 @@ func (r *flowRunner) snapshot(run map[string]any, tag string, s fl.Step, rd fl.R
 	switch {
 	case len(recs) > most:
 		b["status"], b["outcome"] = fl.StepFailed, map[string]any{"no": map[string]any{"code": fl.IncidentEachTooMany}}
-	case len(enc) > model.MaxJSONBytes || fl.EachPlanBytes(s, len(recs)) > model.MaxJSONBytes:
+	case len(enc) > model.MaxJSONBytes || fl.PlanBytes(steps, planItems(rows, s.ID, len(recs))) > model.MaxJSONBytes:
 		b["status"], b["outcome"] = fl.StepFailed, map[string]any{"no": map[string]any{"code": fl.IncidentEachTooLarge}}
 	default:
 		b["status"], b["outcome"] = fl.StepCompleted, map[string]any{"ok": kept}
 	}
 	return r.makeRow(b)
+}
+
+// planItems says how many items each each step of the run has for its plan: n for the one being snapshotted (id), the items of a snapshot that is
+// completed for the others, none for one that is not made yet. The plan is one list for the whole run, so the bound is on all of them.
+func planItems(rows map[string]map[string]any, id string, n int) func(each string) int {
+	return func(each string) int {
+		if each == id {
+			return n
+		}
+		row := rows[fl.SnapshotNode(each)]
+		if flowStr(row, "status") != fl.StepCompleted {
+			return 0
+		}
+		items, _ := outcomeOf(row, "ok")["items"].([]any)
+		return len(items)
+	}
 }
 
 // item does the body of item i until each of its steps is over, one write at a time, deciding each step as advance does a plain one (a row that is

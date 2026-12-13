@@ -131,8 +131,8 @@ func (c Condition) Check(d Decl, inputs ...Input) error {
 // holds constants only, judged by the same evaluator as any other. A fault is an error of the run (a *[ConditionError] with the codes
 // unknown_path, kind_mismatch, secret_field, value_not_scalar, scale_exceeded), never a filter that is
 // false. A NULL stays NULL, as in SQL: a comparison with it is neither TRUE nor FALSE, so it matches no record and denies on the deny side
-// of an Unless. Bind again for every
-// judgement: a bound filter belongs to one At and one run.
+// of an Unless. The function `fold` runs core's default fold, never the fold of [WithSearchFold]: a judgement that must fold as the app does (a flow's `when`) is
+// made inside z0. Bind again for every judgement: a bound filter belongs to one At and one run.
 // Law: Conditions.bind_preserves
 func (c Condition) Bind(env Env) (Filter, error) {
 	if c.n == nil {

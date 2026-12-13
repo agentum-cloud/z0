@@ -133,12 +133,25 @@ func (o Ops) triggerOn(def any) (typ, on string) {
 	return typ, on
 }
 
-// FoldOf is the text fold of the resource the trigger of def is on (the app's, else core's default): what the function `fold` of a condition of the
-// flow runs, so a flow and a table row judge one text the same way.
+// FoldOf is the text fold of the resource the trigger of def is on, and for a flow with no such resource (started by hand, or by a schedule) the
+// fold of the app (else core's default): what the function `fold` of a condition of the flow runs, so a flow and a table row judge one text the
+// same way.
 func (o Ops) FoldOf(def any) model.TextFold {
 	_, on := o.triggerOn(def)
-	r, _ := o.Resource(on)
-	return r.FoldOf()
+	if r, ok := o.Resource(on); ok {
+		return r.FoldOf()
+	}
+	return o.appFold()
+}
+
+// appFold is the text fold of the app: WithSearchFold gives every resource the same one, so any resource says it (core's default for an app with none).
+func (o Ops) appFold() model.TextFold {
+	if o.c != nil {
+		for _, r := range o.c.res {
+			return r.FoldOf()
+		}
+	}
+	return model.DefaultFold
 }
 
 // Judge is the condition n on slots at the instant at, in core's three-valued judge: TRUE, FALSE or undetermined. fold is the text fold the

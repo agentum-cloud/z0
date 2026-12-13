@@ -405,6 +405,51 @@ func TestEachOverTheBytesOfAValueIsAnIncident(t *testing.T) {
 	})
 }
 
+// TestEachOverTheBytesOfThePlanIsAnIncident (W5-F F1, rwf-3): 16 body steps with a compensate and ids of 40 characters, in an each of 40: the plan of
+// 736 items is 1,048,064 bytes and fits a JSON value, that of 737 is 1,049,488 and does not. A list of 737 (small items: the snapshot itself fits) is
+// the incident each_too_large at the each at once, no item runs, and not a `driver` incident at the first compensation.
+func TestEachOverTheBytesOfThePlanIsAnIncident(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := eachWorld(t, mk, "1000")
+		w.eachRows("p", make([]int, 737)...)
+		id := func(c string, i int) string { return fmt.Sprintf("%s%039d", c, i) }
+		var body []string
+		for i := range 16 {
+			s := id("b", i)
+			body = append(body, `{"stepId":"`+s+`","operationId":"create_refund","requestBody":{"amount":1},"outputs":{"rid":"$response.body#/id"},`+
+				`"compensate":{"operationId":"delete_refund","parameters":{"id":"$steps.`+s+`.rid"}}}`)
+		}
+		e := id("e", 0)
+		step := `{"stepId":"` + e + `","each":{"operationId":"list_each_rows","parameters":{"batch":"p"}},"steps":[` + strings.Join(body, ",") + `]}`
+		run := w.eachRun(defOf(step), "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if r := w.run(run); r["why"] != fl.IncidentEachTooLarge || r["node"] != e {
+			t.Errorf("the incident is %v at %v", r["why"], r["node"])
+		}
+		if st := w.steps(run); len(st) != 1 || codeOf(st[e+":items"]) != fl.IncidentEachTooLarge || len(w.refunds()) != 0 {
+			t.Errorf("%d rows, %d refunds: no item runs on a list whose plan is too large", len(st), len(w.refunds()))
+		}
+	})
+}
+
+// TestThePlanBoundCountsTheSnapshotsOfTheRun (rwf-2): the each that is being snapshotted counts its own n, an each already snapshotted its items (a
+// failed or missing snapshot none), so two each steps share one plan.
+func TestThePlanBoundCountsTheSnapshotsOfTheRun(t *testing.T) {
+	done := map[string]any{"status": fl.StepCompleted, "outcome": map[string]any{"ok": map[string]any{"items": []any{map[string]any{}, map[string]any{}, map[string]any{}}}}}
+	rows := map[string]map[string]any{
+		fl.SnapshotNode("a"): done,
+		fl.SnapshotNode("b"): {"status": fl.StepFailed, "outcome": map[string]any{"no": map[string]any{"code": fl.IncidentEachTooMany}}},
+	}
+	items := planItems(rows, "c", 7)
+	for id, want := range map[string]int{"a": 3, "b": 0, "c": 7, "d": 0} {
+		if got := items(id); got != want {
+			t.Errorf("items of %s: %d, want %d", id, got, want)
+		}
+	}
+}
+
 // TestEachCompensationUndoesItemsLastFirst: compensate undoes the items last first, each item's steps last first, then the steps before the each; the
 // undo of an item reads that item's own outputs ($steps.mk.rid), and goes under the key run:each:i:sub:undo:try.
 func TestEachCompensationUndoesItemsLastFirst(t *testing.T) {

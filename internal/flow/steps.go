@@ -229,6 +229,21 @@ func EachPlanBytes(s Step, n int) int {
 	return n * per
 }
 
+// PlanBytes is a bound of the plan of the whole run, which is ONE JSON list: the node of each top-level step that has a compensate, with its quotes
+// and comma, and EachPlanBytes of each each step over the number of items items says it has (0 for one with no snapshot yet).
+func PlanBytes(steps []Step, items func(each string) int) int {
+	total := 0
+	for _, s := range steps {
+		switch {
+		case s.Each != nil:
+			total += EachPlanBytes(s, items(s.ID))
+		case s.Undo != nil:
+			total += len(s.ID) + 3
+		}
+	}
+	return total
+}
+
 // Ops are the operations of the app a step may call, by operationId.
 type Ops struct{ c *catalogue }
 

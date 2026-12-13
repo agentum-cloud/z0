@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -243,6 +244,23 @@ func TestSameJSONComparesNumbersByValue(t *testing.T) {
 	} {
 		if got := SameJSON(c.a, c.b); got != c.same {
 			t.Errorf("SameJSON(%v, %v) = %v, want %v", c.a, c.b, got, c.same)
+		}
+	}
+}
+
+// rwf-5: SameJSON fails closed. Two values that do not marshal (a json.Number that is no number, NaN, an infinity) are not known to be the same, as
+// they would be if both marshalled to "".
+func TestSameJSONOfValuesThatDoNotMarshalIsFalse(t *testing.T) {
+	for _, c := range []struct{ a, b any }{
+		{json.Number("abc"), json.Number("xyz")},
+		{json.Number("abc"), json.Number("abc")},
+		{math.NaN(), math.Inf(1)},
+		{math.NaN(), math.NaN()},
+		{json.Number("abc"), json.Number("1")},
+		{map[string]any{"a": math.NaN()}, map[string]any{"a": math.Inf(-1)}},
+	} {
+		if SameJSON(c.a, c.b) {
+			t.Errorf("SameJSON(%v, %v) is true: a value that does not marshal is equal to nothing", c.a, c.b)
 		}
 	}
 }
