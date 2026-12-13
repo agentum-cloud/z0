@@ -65,25 +65,31 @@ func eqTimeoutDef(timeout string) string {
 		`{"stepId":"late_eq","when":{"field":"$steps.approval.code","eq":"wait_timeout"},"operationId":"create_refund","requestBody":{"amount":43}}]}`
 }
 
-// TestWaitCodeEqualsWaitTimeout (F9): after a timeout the step with `eq "wait_timeout"` runs; after a matched wait (no code) it is skipped.
+// TestWaitCodeEqualsWaitTimeout (F9): after a timeout the step with `eq "wait_timeout"` runs. After a matched wait the code is NULL, and NULL eq a
+// string is unknown, so the `when` is the incident when_unknown at that step, nothing sent (the reviewer's incident: say `eq null` or `ne` to
+// branch on a wait that may have matched).
 func TestWaitCodeEqualsWaitTimeout(t *testing.T) {
-	for _, matched := range []bool{false, true} {
-		t.Run(map[bool]string{false: "timeout", true: "matched"}[matched], func(t *testing.T) {
-			onPostgres(t, func(t *testing.T, mk appMaker) {
-				quickPoll(t)
-				w := newFlowWorld(t, mk)
-				rec, timeout, want, amounts := w.refund(`{"amount":100}`), "1s", fl.StepCompleted, []float64{43, 100}
-				if matched {
-					w.pay(rec)
-					timeout, want, amounts = "1h", fl.StepSkipped, []float64{100}
-				}
-				_, run := w.waitOn(eqTimeoutDef(timeout), rec)
-				if got := w.ends(run); got != fl.RunDone || w.steps(run)["late_eq"]["status"] != want || !slices.Equal(w.amounts(), amounts) {
-					t.Errorf("the run is %s, the step late_eq %v, the refunds %v: want %s and %v", got, w.steps(run)["late_eq"]["status"], w.amounts(), want, amounts)
-				}
-			})
-		})
-	}
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(eqTimeoutDef("1s"), rec)
+		if got := w.ends(run); got != fl.RunDone || w.steps(run)["late_eq"]["status"] != fl.StepCompleted || !slices.Equal(w.amounts(), []float64{43, 100}) {
+			t.Errorf("after a timeout: the run is %s, the step late_eq %v, the refunds %v", got, w.steps(run)["late_eq"]["status"], w.amounts())
+		}
+	})
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		w.pay(rec)
+		_, run := w.waitOn(eqTimeoutDef("1h"), rec)
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("after a matched wait: %s, the steps %v", got, w.steps(run))
+		}
+		if r := w.run(run); r["why"] != fl.WhyWhen || r["node"] != "late_eq" || !slices.Equal(w.amounts(), []float64{100}) {
+			t.Errorf("the incident is %v at %v, the refunds %v: want when_unknown at late_eq and no refund", r["why"], r["node"], w.amounts())
+		}
+	})
 }
 
 // TestWaitMatchedKeepsNoCode (Lean wait_matched_no_code): a matched wait that lists expect has no code: the eq null step runs, the ne null step
