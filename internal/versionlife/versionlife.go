@@ -8,11 +8,14 @@
 package versionlife
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
+	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -164,11 +167,52 @@ func (s Spec) reroot(rec map[string]any, err error) error {
 	return errors.Join(out...)
 }
 
-// SameJSON says a and b marshal to the same JSON: the equality of two values of a decoded record.
+// SameJSON says a and b are the same JSON value: the equality of two values of a decoded record. Numbers are equal by value (3e2 is 300), so
+// a spelling of a number never makes two versions different.
 func SameJSON(a, b any) bool {
 	x, _ := json.Marshal(a) // values of a decoded record marshal
 	y, _ := json.Marshal(b)
-	return string(x) == string(y)
+	if string(x) == string(y) {
+		return true
+	}
+	vx, okx := decodeNumbers(x)
+	vy, oky := decodeNumbers(y)
+	return okx && oky && sameValue(vx, vy)
+}
+
+func decodeNumbers(b []byte) (v any, ok bool) {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	return v, d.Decode(&v) == nil
+}
+
+// sameValue compares decoded JSON (UseNumber): a number by its exact value, the rest by shape.
+func sameValue(a, b any) bool {
+	switch x := a.(type) {
+	case json.Number:
+		y, ok := b.(json.Number)
+		if !ok {
+			return false
+		}
+		rx, okx := new(big.Rat).SetString(x.String())
+		ry, oky := new(big.Rat).SetString(y.String())
+		return okx && oky && rx.Cmp(ry) == 0
+	case []any:
+		y, ok := b.([]any)
+		return ok && slices.EqualFunc(x, y, sameValue)
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for k, v := range x {
+			if w, has := y[k]; !has || !sameValue(v, w) {
+				return false
+			}
+		}
+		return true
+	}
+	return a == b
 }
 
 var idShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)

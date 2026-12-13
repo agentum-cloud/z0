@@ -39,7 +39,8 @@ func split(arg string) (dir string, walk bool) {
 
 // Plan returns the content of schemas_gen.go for the package in dir and the number of schema types in it. For "dir/..." the file holds
 // the exported schema types of every package under dir, qualified by package, and `Seed`, one z0.WithSeed per module seed file
-// (<package dir>/seed/*.json, in path order, each under a comment that names the file), run as z0.Run(All, Seed...). A plain dir also
+// (<package dir>/seed/*.json, in path order, each under a comment that names the file), run as z0.Run(All, Seed...). A refusal at start counts
+// from the first WithSeed of the app that holds data (app.Seed comes first), not from the first of Seed. A plain dir also
 // gets Seed when dir/seed/*.json exists.
 func Plan(arg string) (src []byte, n int, err error) {
 	dir, walk := split(arg)
@@ -68,7 +69,10 @@ func Plan(arg string) (src []byte, n int, err error) {
 		if err != nil {
 			return nil, 0, err
 		}
-		s, _ := filepath.Glob(filepath.Join(d, "seed", "*.json"))
+		s, err := seedFiles(d)
+		if err != nil {
+			return nil, 0, err
+		}
 		seeds = append(seeds, s...)
 		if d == dir {
 			pkg = name
@@ -122,7 +126,7 @@ func Plan(arg string) (src []byte, n int, err error) {
 				return nil, 0, err
 			}
 			rel, _ := filepath.Rel(dir, p)
-			fmt.Fprintf(&b, "\n// %s\nz0.WithSeed([]byte(%s)),", filepath.ToSlash(rel), strconv.Quote(string(doc)))
+			fmt.Fprintf(&b, "\n// %q\nz0.WithSeed([]byte(%s)),", filepath.ToSlash(rel), strconv.Quote(string(doc)))
 		}
 		b.WriteString("\n}\n")
 	}
@@ -130,17 +134,37 @@ func Plan(arg string) (src []byte, n int, err error) {
 	return src, len(types), err
 }
 
+// seedFiles lists dir/seed/*.json by name, without a pattern (a directory named `ap[p]` is a name, not a glob); no seed directory is no file.
+func seedFiles(dir string) ([]string, error) {
+	sd := filepath.Join(dir, "seed")
+	es, err := os.ReadDir(sd)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range es {
+		if !e.IsDir() && filepath.Ext(e.Name()) == ".json" {
+			out = append(out, filepath.Join(sd, e.Name()))
+		}
+	}
+	return out, nil
+}
+
 // scanDir reads the package in dir (none: "" and no types) and lists its schema types.
 func scanDir(fset *token.FileSet, dir string) (pkg string, types []string, err error) {
-	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	es, err := os.ReadDir(dir) // by name: a directory named `ap[p]` is no pattern
 	if err != nil {
 		return "", nil, err
 	}
-	for _, p := range paths {
-		base := filepath.Base(p)
-		if base == File || strings.HasSuffix(base, "_test.go") {
+	for _, e := range es {
+		base := filepath.Base(e.Name())
+		if e.IsDir() || filepath.Ext(base) != ".go" || base == File || strings.HasSuffix(base, "_test.go") {
 			continue
 		}
+		p := filepath.Join(dir, base)
 		f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
 		if err != nil {
 			return "", nil, err

@@ -5,6 +5,7 @@ package versionlife
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -221,5 +222,27 @@ func TestParentHookRerootsAFaultOfTheVersion(t *testing.T) {
 	}
 	if err := activate(s, old, map[string]any{"active_version_id": "v2"}); err == nil || err.Error() != "plain" {
 		t.Errorf("an error with no pointer: %v, want it as it is", err)
+	}
+}
+
+// F21 (671): a number is equal by value, whatever its spelling, so a seed that spells 300 as 3e2 is no second draft; other values still differ.
+func TestSameJSONComparesNumbersByValue(t *testing.T) {
+	num := func(s string) json.Number { return json.Number(s) }
+	for _, c := range []struct {
+		a, b any
+		same bool
+	}{
+		{num("3e2"), num("300"), true},
+		{num("1.50"), num("1.5"), true},
+		{map[string]any{"a": []any{num("3e2"), "x"}}, map[string]any{"a": []any{num("300"), "x"}}, true},
+		{num("300"), num("301"), false},
+		{num("3e2"), "300", false},
+		{map[string]any{"a": num("1")}, map[string]any{"a": num("1"), "b": nil}, false},
+		{[]any{num("1"), num("2")}, []any{num("2"), num("1")}, false},
+		{nil, nil, true},
+	} {
+		if got := SameJSON(c.a, c.b); got != c.same {
+			t.Errorf("SameJSON(%v, %v) = %v, want %v", c.a, c.b, got, c.same)
+		}
 	}
 }

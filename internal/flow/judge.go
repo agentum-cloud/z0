@@ -93,15 +93,7 @@ func (o Ops) outputsOf(s Step) []condition.Field {
 // not complete as undetermined.
 func (o Ops) Slots(def any, steps []Step, rd Reading) map[string]condition.Slot {
 	slots := map[string]condition.Slot{}
-	d, _ := def.(map[string]any)
-	t, _ := d["trigger"].(map[string]any)
-	typ, _ := t["type"].(string)
-	on := ""
-	if a, isAt := AtOf(def); isAt {
-		on = a.Resource
-	} else if o.c != nil {
-		on = o.c.events[typ].resource.Name
-	}
+	typ, on := o.triggerOn(def)
 	if o.c != nil && (typ != "" || on != "") {
 		slots["input"] = condition.Slot{Fields: o.c.fieldsOf(on), Rec: rd.Input}
 	} else {
@@ -128,9 +120,31 @@ func (o Ops) Slots(def any, steps []Step, rd Reading) map[string]condition.Slot 
 	return slots
 }
 
-// Judge is the condition n on slots at the instant at, in core's three-valued judge: TRUE, FALSE or undetermined.
-func Judge(n *condition.Node, at time.Time, slots map[string]condition.Slot) (model.Tri, error) {
-	c, err := n.Bind(condition.Env{At: at, Slots: slots})
+// triggerOn is the event type of the trigger of def and the resource its records are of ("" for a flow with none).
+func (o Ops) triggerOn(def any) (typ, on string) {
+	d, _ := def.(map[string]any)
+	t, _ := d["trigger"].(map[string]any)
+	typ, _ = t["type"].(string)
+	if a, isAt := AtOf(def); isAt {
+		on = a.Resource
+	} else if o.c != nil {
+		on = o.c.events[typ].resource.Name
+	}
+	return typ, on
+}
+
+// FoldOf is the text fold of the resource the trigger of def is on (the app's, else core's default): what the function `fold` of a condition of the
+// flow runs, so a flow and a table row judge one text the same way.
+func (o Ops) FoldOf(def any) model.TextFold {
+	_, on := o.triggerOn(def)
+	r, _ := o.Resource(on)
+	return r.FoldOf()
+}
+
+// Judge is the condition n on slots at the instant at, in core's three-valued judge: TRUE, FALSE or undetermined. fold is the text fold the
+// function `fold` runs (Ops.FoldOf).
+func Judge(n *condition.Node, at time.Time, fold model.TextFold, slots map[string]condition.Slot) (model.Tri, error) {
+	c, err := n.Bind(condition.Env{At: at, Fold: fold, Slots: slots})
 	if err != nil {
 		return model.TriUnknown, err
 	}
@@ -148,7 +162,8 @@ func (o Ops) Until(n *condition.Node, resource string, rec map[string]any, at ti
 		return model.TriUnknown, errors.New("flow: no catalogue to judge a wait on")
 	}
 	slot := condition.Slot{Fields: o.c.fieldsOf(resource), Rec: rec}
-	return Judge(n, at, map[string]condition.Slot{condition.Subject: slot, condition.RecordSlot: slot})
+	res, _ := o.Resource(resource)
+	return Judge(n, at, res.FoldOf(), map[string]condition.Slot{condition.Subject: slot, condition.RecordSlot: slot})
 }
 
 // Value is what a value of a step (a parameter, a member of the requestBody) is: a literal as it is, a reference as it reads; ok is false for a
@@ -293,7 +308,7 @@ func (o Ops) Holds(t Trigger, def any, at time.Time, old, in map[string]any) (bo
 	fields := slots["input"].Fields
 	slots["old"] = condition.Slot{Fields: fields, Rec: old, Skipped: old == nil}
 	slots["new"] = condition.Slot{Fields: fields, Rec: in, Skipped: in == nil}
-	v, err := Judge(t.Criteria, at, slots)
+	v, err := Judge(t.Criteria, at, o.FoldOf(def), slots)
 	return v == model.TriTrue, err
 }
 

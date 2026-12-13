@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -600,4 +601,18 @@ func TestRetiredVersionFinishes(t *testing.T) {
 			t.Fatalf("%s %v", got, w.steps(run))
 		}
 	})
+}
+
+// W5-F F12 (558 L2): the why of a run is cut at 40 bytes, at a rune: a two-byte rune that the cut would split is dropped whole.
+func TestWhyIsCutAtARune(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"short", "short"},
+		{strings.Repeat("a", 40), strings.Repeat("a", 40)},
+		{strings.Repeat("a", 39) + "đ", strings.Repeat("a", 39)},
+		{strings.Repeat("a", 38) + "đb", strings.Repeat("a", 38) + "đ"},
+	} {
+		if got := whyText(c.in); got != c.want || !utf8.ValidString(got) {
+			t.Errorf("whyText(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
 }

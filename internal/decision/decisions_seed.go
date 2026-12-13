@@ -343,10 +343,11 @@ func (j *Judge) patchTable(ctx context.Context, tx model.Tx, peers map[string]mo
 	return nil
 }
 
-// hasVersion says a version of the parent (its id under key) holds want in field.
+// hasVersion says one of the newest 500 live versions of the parent (its id under key) holds want in field: a version the seed made lately is
+// within the cap, whatever the number of versions the owners made before it.
 func hasVersion(tx model.Tx, resource, key, parent, field string, want any) (bool, error) {
 	q := eqQuery(key, parent)
-	q.Limit = 500
+	q.Limit, q.Desc = 500, true
 	vs, err := tx.List(resource, q)
 	for _, v := range vs {
 		if versionlife.SameJSON(v[field], want) {

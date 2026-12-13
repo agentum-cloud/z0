@@ -213,6 +213,22 @@ func Flatten(steps []Step, snapshot func(node string) map[string]any) []Step {
 	return out
 }
 
+// EachPlanBytes is a bound of the plan of the compensation of the each step s over n items, a JSON list that must fit a JSON value: for each
+// item, each body step that has a compensate names its node ("<each>:<i>:<sub>") once, with its quotes and its comma. A list that would make
+// a plan past model.MaxJSONBytes is refused when the snapshot is made, not found as a `driver` incident at the first compensation.
+func EachPlanBytes(s Step, n int) int {
+	if s.Each == nil {
+		return 0
+	}
+	per := 0
+	for _, b := range s.Each.Body {
+		if b.Undo != nil {
+			per += len(s.ID) + len(b.ID) + len(fmt.Sprint(n)) + 6
+		}
+	}
+	return n * per
+}
+
 // Ops are the operations of the app a step may call, by operationId.
 type Ops struct{ c *catalogue }
 

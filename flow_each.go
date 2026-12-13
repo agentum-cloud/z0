@@ -28,7 +28,7 @@ func (r *flowRunner) each(run map[string]any, tag string, def any, steps []fl.St
 	snap := rows[fl.SnapshotNode(s.ID)]
 	if snap == nil || flowStr(snap, "status") == fl.StepFailed && tryOf(snap) < try { // none, or one an operator retried past: the list is made again
 		if snap == nil && s.When != nil { // the snapshot is the row that is there: `when` is judged once, before it
-			switch t, err := fl.Judge(s.When, wall(), r.e.ops.Slots(def, steps, rd)); {
+			switch t, err := fl.Judge(s.When, wall(), r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyWhen, s.ID)
 			case t == model.TriFalse:
@@ -101,11 +101,11 @@ func (r *flowRunner) snapshot(run map[string]any, tag string, s fl.Step, rd fl.R
 		items[i] = it
 	}
 	kept := map[string]any{"items": items}
-	enc, _ := json.Marshal(kept)
+	enc, _ := json.Marshal(map[string]any{"ok": kept}) // the outcome as the row stores it
 	switch {
 	case len(recs) > most:
 		b["status"], b["outcome"] = fl.StepFailed, map[string]any{"no": map[string]any{"code": fl.IncidentEachTooMany}}
-	case len(enc) > model.MaxJSONBytes:
+	case len(enc) > model.MaxJSONBytes || fl.EachPlanBytes(s, len(recs)) > model.MaxJSONBytes:
 		b["status"], b["outcome"] = fl.StepFailed, map[string]any{"no": map[string]any{"code": fl.IncidentEachTooLarge}}
 	default:
 		b["status"], b["outcome"] = fl.StepCompleted, map[string]any{"ok": kept}
@@ -141,7 +141,7 @@ func (r *flowRunner) item(run map[string]any, tag string, def any, steps []fl.St
 			}
 			skip := false
 			if b.When != nil && row == nil && !retried {
-				switch t, err := fl.Judge(b.When, wall(), r.e.ops.Slots(def, steps, rd)); {
+				switch t, err := fl.Judge(b.When, wall(), r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
 				case err != nil || t == model.TriUnknown:
 					return failed, false, r.incident(tag, fl.WhyWhen, sub.ID)
 				case t == model.TriFalse:

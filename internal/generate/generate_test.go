@@ -248,8 +248,8 @@ func TestSeedIsOneWithSeedPerFileInPathOrder(t *testing.T) {
 	out := plan(t, files, "app/...")
 	var seen []string
 	for _, l := range strings.Split(out, "\n") {
-		if f, ok := strings.CutPrefix(strings.TrimSpace(l), "// "); ok && strings.HasSuffix(f, ".json") {
-			seen = append(seen, f)
+		if f, ok := strings.CutPrefix(strings.TrimSpace(l), "// "); ok && strings.HasSuffix(f, `.json"`) { // the name is quoted: %q
+			seen = append(seen, strings.Trim(f, `"`))
 		}
 	}
 	if got := strings.Join(seen, " "); got != "sales/seed/a.json sales/seed/b.json stock/seed/c.json" {
@@ -260,13 +260,27 @@ func TestSeedIsOneWithSeedPerFileInPathOrder(t *testing.T) {
 	}
 }
 
+// A file name is a name, never text of the generated file: a quote or a line break in it stays inside one comment (F28), and a module directory
+// named like a glob pattern still finds its seed (F29: filepath.Glob read `ap[p]` as a class and found nothing).
+func TestSeedFileNamesAreNamesNotPatterns(t *testing.T) {
+	files := map[string]string{
+		"go.mod":                   "module example.com/shop\n",
+		"app/ap[p]/a.go":           "package app\n\nimport \"github.com/agentum-cloud/z0\"\n\ntype Order struct{ z0.Schema }\n",
+		"app/ap[p]/seed/a\"b.json": `["quote"]`,
+	}
+	out := plan(t, files, "app/...")
+	if strings.Count(out, "z0.WithSeed(") != 1 || !strings.Contains(out, `// "ap[p]/seed/a\"b.json"`+"\n") {
+		t.Fatalf("got:\n%s", out)
+	}
+}
+
 // A seed-only module adds its seed and no import; a tree with no seed still has Seed (empty) so that z0.Run(app.All, app.Seed...) compiles;
 // a tree with no schema type at all is still the error.
 func TestModuleWithNoSeedNoTypes(t *testing.T) {
 	files := treeFiles()
 	files["app/hr/seed/x.json"] = "[]"
 	out := plan(t, files, "app/...")
-	if !strings.Contains(out, "// hr/seed/x.json") || strings.Contains(out, "app/hr\"") {
+	if !strings.Contains(out, `// "hr/seed/x.json"`) || strings.Contains(out, "app/hr\"") {
 		t.Fatalf("seed-only module:\n%s", out)
 	}
 	if out := plan(t, treeFiles(), "app/..."); !strings.Contains(out, "var Seed = []z0.Option{}") {

@@ -467,12 +467,15 @@ func (r *flowRunner) drive() error {
 	return RetryAt(wall())
 }
 
+// whyText is why as the run keeps it: the first 40 bytes, cut at a rune and never in the middle of one.
+func whyText(why string) string { return strings.ToValidUTF8(why[:min(len(why), 40)], "") }
+
 // settle moves the run to status, with the version of the run it read: a run a person moved meanwhile is read again. An incident also writes why
 // (the code, at most 40 characters) and the step it stopped at (none, for a fault of the driver).
 func (r *flowRunner) settle(tag, status, node, why string) error {
 	body := map[string]any{"status": status}
 	if why != "" {
-		body["why"] = why[:min(len(why), 40)]
+		body["why"] = whyText(why)
 		if node != "" {
 			body["node"] = node
 		}
@@ -538,7 +541,7 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			if s.End == nil {
 				continue
 			}
-			switch t, err := fl.Judge(s.End, wall(), r.e.ops.Slots(def, steps, rd)); {
+			switch t, err := fl.Judge(s.End, wall(), r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyEnd, s.ID)
 			case t == model.TriTrue:
@@ -557,7 +560,7 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			row, retried = nil, true
 		}
 		if s.When != nil && row == nil && !retried { // a row that is there decides: it was made when `when` was TRUE, and is never judged again
-			switch t, err := fl.Judge(s.When, wall(), r.e.ops.Slots(def, steps, rd)); {
+			switch t, err := fl.Judge(s.When, wall(), r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyWhen, s.ID)
 			case t == model.TriFalse:

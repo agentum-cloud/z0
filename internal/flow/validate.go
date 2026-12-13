@@ -406,6 +406,8 @@ func (v *checker) step(at string, x any, body bool) {
 	switch {
 	case !nodeName.MatchString(id):
 		v.fail(at+"/stepId", faultBadName, "allowed: [a-z][a-z0-9_]{0,39}")
+	case id == strings.TrimSuffix(UndoPrefix, ":"): // the node "undo:<id>" is a row of the plan, and the id "undo" would read as its prefix
+		v.fail(at+"/stepId", faultBadName, `"undo" is the prefix of the rows of a compensation`)
 	case v.steps[id]:
 		v.fail(at+"/stepId", faultDuplicateName, "a stepId appears once")
 	}
