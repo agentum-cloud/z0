@@ -311,7 +311,15 @@ func (p *Plan) answerNaming(rd model.Reader, in source, req model.Request, cr Cr
 			w = p.writes(as, gas)
 		}
 	}
-	shown := func(d model.Decision) model.Decision { d.Mask, d.Writes = mask, w; return d }
+	var hides []string // the table's side of what an audit row keeps no value of: a write carries it to its commit (a read needs none)
+	write := req.Op != model.OpGet && req.Op != model.OpList
+	if ok && write {
+		hides = p.hides()
+	}
+	shown := func(d model.Decision) model.Decision {
+		d.Mask, d.Writes, d.Hides, d.HidesKnown = mask, w, hides, write
+		return d
+	}
 	if ok && all {
 		return shown(model.Allow()), nil
 	}

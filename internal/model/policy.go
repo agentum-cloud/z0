@@ -193,6 +193,10 @@ type Decision struct {
 	// [ErrUndetermined] as well as [ErrForbidden]. It does not show on the wire.
 	Undecided bool
 	Writes    *Writes // the fields a patch may change, when the rule was asked for them
+	// Hides is the fields the table that allowed a write leaves out of some allow read row ([Resource.Hides]), sorted, when HidesKnown: the
+	// engine keeps them for the audit row of that write instead of reading the table again. A rule that is no table leaves both unset.
+	Hides      []string
+	HidesKnown bool
 }
 
 // Writes is what the one evaluation of a patch says of the fields it may change, as conditions on the record: Gives are the fields a patch

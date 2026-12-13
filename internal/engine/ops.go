@@ -178,8 +178,10 @@ func bumpParents(tx model.Tx, peers map[string]model.Resource, r model.Resource,
 // commit is the one end of every write: the new record rec names only records the actor can see (not for a delete), and
 // is then stored (inserted for a create, else updated), the records it is a part of are bumped and its message enqueued. old is
 // the record as stored, nil for a create. The scope has been tested by then: by OpCreate for a create, by target for the others.
-// shown is the field mask of the decision that allowed the write: the answer shows what a get of the record would.
-func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record, by model.Stamp, shown map[string]model.Cond) (model.Record, error) {
+// rd is the reader the rule asked: it holds the field mask of the decision that allowed the write (the answer shows what a get of the record
+// would) and what the table leaves out of the reads (the audit row keeps no value of it).
+func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record, by model.Stamp, rd *reader) (model.Record, error) {
+	shown := rd.mask
 	if op != model.OpDelete {
 		if err := checkTargets(ctx, tx, r, old, rec); err != nil {
 			return nil, err
@@ -198,7 +200,7 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 		}
 	}
 	move := derived(ctx, r, old, rec)
-	hidden, err := hiddenOf(ctx, tx, r, shown, rec, old) // the old image too: its hidden values are no more stored than the new one's
+	hidden, err := hiddenOf(ctx, rd, r, rec, old) // the old image too: its hidden values are no more stored than the new one's
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +274,8 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 		}
 	}
 	req.New = rec
-	sc, shown, err := scopeMask(ctx, tx, r, req)
+	rd := &reader{tx: tx, peers: r.Peers}
+	sc, err := scopeWith(ctx, rd, r, req)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +283,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 		if err != nil {
 			return nil, err
 		}
-		return nil, leftOut(ctx, &reader{tx: tx, peers: r.Peers}, r, rec, req)
+		return nil, leftOut(ctx, rd, r, rec, req)
 	}
 	if held {
 		return nil, &model.Refusal{Resource: r.Name}
@@ -298,7 +301,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 			pending, rec = rec, active
 		}
 	}
-	out, err := commit(ctx, tx, r, model.OpCreate, nil, rec, by, shown)
+	out, err := commit(ctx, tx, r, model.OpCreate, nil, rec, by, rd)
 	if err != nil || pending == nil {
 		return out, err
 	}
@@ -399,8 +402,8 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 
 // finish is the one body of an update, a patch, a delete and a restore: the record, the hook and the rule (target), the If-Match test,
 // then end, what each does with the record it found and what target left of it (nil for a delete and a restore), and the field mask
-// of the decision.
-func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, mk func(model.Record) (model.Record, error), end func(old, rec model.Record, shown map[string]model.Cond) (model.Record, bool, error)) (model.Record, bool, error) {
+// of the decision (end gets the reader the rule asked, which keeps it).
+func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, mk func(model.Record) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
 	if !r.Changes(op) { // the catalogue has no such row, so no route reaches here (Resource.Changes): z0.Do and a Hook's Writer do
 		return nil, false, &HookRefusal{Msg: "the " + r.Name + " resource is Immutable: a record of it is created and deleted, never changed", fault: true}
 	}
@@ -417,13 +420,13 @@ func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 			return nil, false, err
 		}
 	}
-	return end(old, rec, rd.mask)
+	return end(old, rec, rd)
 }
 
 // stored is the end of an update and a patch: the record target left is committed.
-func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by model.Stamp) func(old, rec model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
-	return func(old, rec model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
-		return done(commit(ctx, tx, r, op, old, rec, by, shown))
+func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by model.Stamp) func(old, rec model.Record, rd *reader) (model.Record, bool, error) {
+	return func(old, rec model.Record, rd *reader) (model.Record, bool, error) {
+		return done(commit(ctx, tx, r, op, old, rec, by, rd))
 	}
 }
 
@@ -482,11 +485,11 @@ func merged(old, patch model.Record, by model.Stamp, ok func(model.Record) error
 // Law: Reference.delete_chain_preserves
 func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = begin(ctx, by)
-	return finish(ctx, tx, r, model.OpDelete, id, ifMatch, nil, func(old, _ model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
+	return finish(ctx, tx, r, model.OpDelete, id, ifMatch, nil, func(old, _ model.Record, rd *reader) (model.Record, bool, error) {
 		if err := queueCascade(ctx, tx, r, id); err != nil {
 			return nil, false, err
 		}
-		out, err := commit(ctx, tx, r, model.OpDelete, old, model.StampDelete(old, by), by, shown)
+		out, err := commit(ctx, tx, r, model.OpDelete, old, model.StampDelete(old, by), by, rd)
 		if err != nil {
 			return done(out, err)
 		}
@@ -502,12 +505,12 @@ func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by 
 // is not tested against the scope: the actor has to see the deleted one.
 func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = begin(ctx, by)
-	return finish(ctx, tx, r, model.OpRestore, id, ifMatch, nil, func(old, _ model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
+	return finish(ctx, tx, r, model.OpRestore, id, ifMatch, nil, func(old, _ model.Record, rd *reader) (model.Record, bool, error) {
 		if model.IsLive(old) {
-			out, err := masked(tx, r, old, shown)
+			out, err := masked(tx, r, old, rd.mask)
 			return out, err == nil, err
 		}
-		return done(commit(ctx, tx, r, model.OpRestore, old, model.StampRestore(old, by), by, shown))
+		return done(commit(ctx, tx, r, model.OpRestore, old, model.StampRestore(old, by), by, rd))
 	})
 }
 
@@ -518,7 +521,7 @@ func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by
 // Law: Reference.erase_preserves
 func OpErase(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = begin(ctx, by)
-	return finish(ctx, tx, r, model.OpErase, id, ifMatch, nil, func(old, _ model.Record, _ map[string]model.Cond) (model.Record, bool, error) {
+	return finish(ctx, tx, r, model.OpErase, id, ifMatch, nil, func(old, _ model.Record, _ *reader) (model.Record, bool, error) {
 		if err := checkNotInUse(tx, r, id); err != nil {
 			return nil, false, err
 		}

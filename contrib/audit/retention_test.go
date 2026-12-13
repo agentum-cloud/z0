@@ -133,3 +133,62 @@ func TestARequestNeverErasesTheTrail(t *testing.T) {
 		t.Errorf("the row is gone: %d %v", n, err)
 	}
 }
+
+// D-Q2 (a), Audit.erase_scrubs: the erase of a record masks, in its own transaction, the input of every approval request that names it (by its
+// resource and id, or its id anywhere in the input), the input of every flow run that names it, and the key `input` of the trail of those
+// requests, to the names of the members. The same rows about another record keep their values.
+func TestEraseMasksTheInputOfTheApprovalsAndRunsThatNameIt(t *testing.T) {
+	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
+	id := g.create("/notes", `{"title":"gone"}`)
+	other := g.create("/notes", `{"title":"stays"}`)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := g.pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const request = `INSERT INTO approval_requests (id, version, created_at, updated_at, operation, resource, record_id, input, authors, expires_at, status)
+		VALUES ($1, 1, now(), now(), 'delete', $2, $3, $4::jsonb, '[]', now() + interval '1 day', 'pending')`
+	named, byInput, unrelated := "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003"
+	exec(request, named, "note", id, `{"title":"SECRET-ONE"}`)
+	exec(request, byInput, "order", nil, `{"note":"`+id+`","memo":"SECRET-TWO"}`)
+	exec(request, unrelated, "note", other, `{"title":"SECRET-OTHER"}`)
+	for _, run := range []struct{ id, record, input string }{
+		{"00000000-0000-4000-8000-0000000000a1", id, `{"amount":"SECRET-RUN"}`},
+		{"00000000-0000-4000-8000-0000000000a2", other, `{"amount":"SECRET-OTHER-RUN"}`},
+	} {
+		exec(`INSERT INTO flow_runs (id, version, created_at, updated_at, input, record_id, one_per_record, status, try, planned, undoing)
+			VALUES ($1, 1, now(), now(), $2::jsonb, $3, false, 'done', 0, false, false)`, run.id, run.input, run.record)
+	}
+	for _, a := range []string{named, unrelated} { // the trail of an approval request keeps its input values
+		exec(`INSERT INTO audits (id, version, created_at, updated_at, resource, record_id, record_version, op, changes)
+			VALUES (gen_random_uuid(), 1, now(), now(), 'approval_request', $1, 1, 'create', '{"input":{"title":"SECRET-TRAIL"},"status":"pending"}')`, a)
+	}
+	if c, b := g.ask("DELETE", "/notes/"+id, ``); c != 204 {
+		t.Fatalf("delete: %d %s", c, b)
+	}
+	if c, b := g.send("POST", "/notes/"+id+"/erase", `"2"`); c != 204 {
+		t.Fatalf("erase: %d %s", c, b)
+	}
+	text := func(sql string, args ...any) string {
+		t.Helper()
+		var s string
+		if err := g.pool.QueryRow(t.Context(), sql, args...).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	for _, c := range []struct{ what, got, want string }{
+		{"an approval request of the record", text(`SELECT input::text FROM approval_requests WHERE id = $1`, named), `{"title": {"changed": true}}`},
+		{"an approval request that holds its id", text(`SELECT input::text FROM approval_requests WHERE id = $1`, byInput), `{"memo": {"changed": true}, "note": {"changed": true}}`},
+		{"a run of the record", text(`SELECT input::text FROM flow_runs WHERE record_id = $1`, id), `{"amount": {"changed": true}}`},
+		{"the trail of the approval request", text(`SELECT changes::text FROM audits WHERE resource = 'approval_request' AND record_id = $1`, named), `{"input": {"changed": true}, "status": "pending"}`},
+		{"an approval request of another record", text(`SELECT input::text FROM approval_requests WHERE id = $1`, unrelated), `{"title": "SECRET-OTHER"}`},
+		{"a run of another record", text(`SELECT input::text FROM flow_runs WHERE record_id = $1`, other), `{"amount": "SECRET-OTHER-RUN"}`},
+		{"the trail of another approval request", text(`SELECT changes::text FROM audits WHERE resource = 'approval_request' AND record_id = $1`, unrelated), `{"input": {"title": "SECRET-TRAIL"}, "status": "pending"}`},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s: %s, want %s", c.what, c.got, c.want)
+		}
+	}
+}

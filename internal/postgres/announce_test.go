@@ -163,3 +163,38 @@ func TestASerializationFailureInsideTheBatchIsRunAgain(t *testing.T) {
 		t.Errorf("err %v after %d runs, %d records (%v); want nil after 2 and 1", err, runs, count, e)
 	}
 }
+
+// A serialization failure that PostgreSQL raises AFTER the statement's first row (an AFTER trigger of a create-if-absent, which runs at the
+// end of the statement, when the row of the CTE has been read) comes from the rows of the batch, not from its first answer: it is run again
+// even when fn swallows the error, so keepLatest watches the rows of a batch, each Next and the close.
+func TestASerializationFailureAfterTheFirstRowOfTheBatchIsRunAgain(t *testing.T) {
+	rs := model.Link([]model.Resource{{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Unique: true}}}})
+	direct := newDB(t, rs)
+	for _, q := range []string{
+		`CREATE SEQUENCE after_seq`,
+		`CREATE FUNCTION after_fails() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			IF nextval('after_seq') = 1 THEN RAISE EXCEPTION 'serialize' USING ERRCODE = '40001'; END IF; RETURN NULL; END $$`,
+		`CREATE TRIGGER after_fails AFTER INSERT ON notes FOR EACH ROW EXECUTE FUNCTION after_fails()`,
+	} {
+		if _, err := direct.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := postgres.New(t.Context(), direct, rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := rs[0].UniqueIndexes()[0]
+	n := model.NewRecord(model.Record{"title": "a"}, model.Stamp{})
+	runs := 0
+	err = s.Do(t.Context(), func(tx model.Tx) error {
+		runs++
+		tx.Announce("note", n["id"].(string), model.OpCreate, "", nil)
+		_, _, _ = tx.InsertIfAbsent("note", n, key) // the error is swallowed: only the watch of the batch's rows can see it
+		return nil
+	})
+	var count int
+	if e := direct.QueryRow(t.Context(), `SELECT count(*) FROM notes`).Scan(&count); e != nil || err != nil || runs != 2 || count != 1 {
+		t.Errorf("err %v after %d runs, %d records (%v); want nil after 2 and 1", err, runs, count, e)
+	}
+}

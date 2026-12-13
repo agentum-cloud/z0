@@ -17,19 +17,26 @@ func TestHiddenOfIsTheTablesNamesAndTheWritersMask(t *testing.T) {
 	r := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "owner", Type: model.String, MaxLength: 50, Optional: true}}}
 	shown := map[string]model.Cond{"memo": model.CondEq("owner", "bob")}
 	rec := model.Record{"owner": "alice"}
-	if got, err := hiddenOf(t.Context(), nil, r, shown, rec); err != nil || !slices.Equal(got, []string{"memo"}) {
+	if got, err := hiddenOf(t.Context(), &reader{mask: shown}, r, rec); err != nil || !slices.Equal(got, []string{"memo"}) {
 		t.Errorf("no Hides: %v, %v; want the mask's memo", got, err)
 	}
-	if got, err := hiddenOf(t.Context(), nil, r, nil, rec); err != nil || got != nil {
+	if got, err := hiddenOf(t.Context(), &reader{}, r, rec); err != nil || got != nil {
 		t.Errorf("nothing hides: %v, %v", got, err)
 	}
-	r.Hides = func(context.Context, model.Reader) ([]string, error) { return []string{"memo", "salary"}, nil }
-	if got, err := hiddenOf(t.Context(), nil, r, nil, rec); err != nil || !slices.Equal(got, []string{"memo", "salary"}) {
-		t.Errorf("the table alone (the writer sees all): %v, %v; want memo and salary", got, err)
+	reads := 0
+	r.Hides = func(context.Context, model.Reader) ([]string, error) { reads++; return []string{"memo", "salary"}, nil }
+	if got, err := hiddenOf(t.Context(), &reader{}, r, rec); err != nil || !slices.Equal(got, []string{"memo", "salary"}) || reads != 1 {
+		t.Errorf("the table alone (the writer sees all): %v, %v, %d reads; want memo and salary, one read", got, err, reads)
 	}
 	shown["body"] = model.CondEq("owner", "bob")
-	if got, err := hiddenOf(t.Context(), nil, r, shown, rec); err != nil || !slices.Equal(got, []string{"body", "memo", "salary"}) {
+	if got, err := hiddenOf(t.Context(), &reader{mask: shown}, r, rec); err != nil || !slices.Equal(got, []string{"body", "memo", "salary"}) {
 		t.Errorf("table and mask: %v, %v; want body, memo and salary", got, err)
+	}
+	// the rule of the write already read the table (N3): its names are used, and the table is not read a second time
+	reads = 0
+	rd := &reader{mask: shown, hides: []string{"tail", "memo"}, hidesKnown: true}
+	if got, err := hiddenOf(t.Context(), rd, r, rec); err != nil || !slices.Equal(got, []string{"body", "memo", "tail"}) || reads != 0 {
+		t.Errorf("the rule's table names: %v, %v, %d reads; want body, memo and tail, no read", got, err, reads)
 	}
 }
 

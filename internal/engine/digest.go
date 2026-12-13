@@ -289,7 +289,7 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 			patch[k] = v
 		}
 		return mergeChecked(r, old, patch, by) // validated as a patch is: an input with an invalid value is refused
-	}, func(old, rec model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
+	}, func(old, rec model.Record, rd *reader) (model.Record, bool, error) {
 		// the state checks come after the rule and the scope (target), so a caller who may not get the record learns nothing of its state: its 404 is the same
 		if old[d.Name] != nil { // a second activate: refused, and it makes nothing
 			return nil, false, newInvalid([]FieldError{{Field: "/" + d.Name, Code: model.CodeMoveRefused, Detail: "the record is already active: its value is shown once, when it is made"}})
@@ -300,7 +300,7 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 		if err := give(tx, r, d, rec, h); err != nil { // after the Hook and the rule: nothing before this holds the value
 			return nil, false, err
 		}
-		return done(commit(ctx, tx, r, model.OpPatch, old, rec, by, shown))
+		return done(commit(ctx, tx, r, model.OpPatch, old, rec, by, rd))
 	})
 	if err != nil || !found {
 		h.Reset()
@@ -340,7 +340,7 @@ func OpRegenerate(ctx context.Context, tx model.Tx, r model.Resource, id string,
 			return nil, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the action %q", k, model.RegenerateMove)}})
 		}
 		return mergeChecked(r, old, model.Record{}, by)
-	}, func(old, rec model.Record, shown map[string]model.Cond) (model.Record, bool, error) {
+	}, func(old, rec model.Record, rd *reader) (model.Record, bool, error) {
 		if old[d.Name] == nil { // after the rule and the scope, as the activate's state checks are
 			return nil, false, newInvalid([]FieldError{{Field: "/" + d.Name, Code: model.CodeMoveRefused, Detail: "the record is pending: its value is made by the activate"}})
 		}
@@ -349,7 +349,7 @@ func OpRegenerate(ctx context.Context, tx model.Tx, r model.Resource, id string,
 		}
 		rec[prev.Name] = old[d.Name]
 		rec[until.Name] = model.TimeText(by.At.Add(prev.Window(ctx)))
-		return done(commit(ctx, tx, r, model.OpPatch, old, rec, by, shown))
+		return done(commit(ctx, tx, r, model.OpPatch, old, rec, by, rd))
 	})
 	if err != nil || !found {
 		h.Reset()

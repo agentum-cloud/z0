@@ -9,8 +9,9 @@ import (
 const audience = "http://localhost:8080"
 
 // trialVerify is a TRIAL login for the demonstration and the test: the bearer token names the caller. It believes whatever the caller writes:
-// a real application puts its own login here (z0.WithAuth). alice and bob are persons who read and change settings; carol is a person who may
-// also reveal a Redacted value; viewer is a person who only reads; bot is an AI agent that reads and asks for approvals (the rows let no agent vote).
+// a real application puts its own login here (z0.WithAuth). alice and bob are persons who read and change settings; carol is the one actor
+// the table's `reveal` row names, so she alone reads and writes a Redacted value (the scopes do not say it: a row does); viewer is a person
+// who only reads; bot is an AI agent that reads and asks for approvals (the rows let no agent vote).
 func trialVerify(_ context.Context, token string) (z0.Principal, error) {
 	p := z0.Principal{Actor: token, Kind: z0.KindPerson, Audience: []string{audience, audience + "/mcp"},
 		Scopes: []string{"settings:read", "settings:list", "settings:create", "settings:update", "settings:patch", "settings:delete", "settings:restore",

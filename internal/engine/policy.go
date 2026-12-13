@@ -239,8 +239,8 @@ func unchecked(ctx context.Context) context.Context {
 	return model.WithActor(ctx, a)
 }
 
-// ruleScope is scopeWith without the check of the token: what the rule of r allows. It keeps the field mask of the decision in rd.mask.
-// Every write, the outer and each inner one, is asked of its own rows.
+// ruleScope is scopeWith without the check of the token: what the rule of r allows. It keeps the field mask of the decision in rd.mask,
+// and what the table leaves out of the reads in rd.hides. Every write, the outer and each inner one, is asked of its own rows.
 // Law: Replay.first_run_within_rows
 func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
 	// a handler-only write (r.Only), before any row: its op and its action, named or derived, are both asked, so neither key hides the other
@@ -270,7 +270,7 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 	if err != nil {
 		return nil, &model.Refusal{Cause: err, Resource: r.Name}
 	}
-	rd.mask, rd.writes = d.Mask, d.Writes
+	rd.mask, rd.writes, rd.hides, rd.hidesKnown = d.Mask, d.Writes, d.Hides, d.HidesKnown
 	return fs, nil
 }
 
@@ -304,6 +304,10 @@ type reader struct {
 	memo   *memo                 // the reads of a probe, shared by its rule calls; nil for a request that writes, whose reads must see its own writes
 	mask   map[string]model.Cond // the field mask of the last decision that allowed (model.MaskOf): what the answer of the request shows
 	writes *model.Writes         // what the last decision that allowed said of the fields a patch may change (model.WritesOf); nil: it did not say
+	// hides is what the table of that decision leaves out of some allow read row (Decision.Hides), when hidesKnown: the write's audit row
+	// keeps no value of them, and the table is not read a second time. A write the rows did not judge (a step, a confirmed fact) has none.
+	hides      []string
+	hidesKnown bool
 }
 
 // memo holds what the rules of one probe read, in the read-only snapshot of its View: that snapshot cannot change under it. Every key is

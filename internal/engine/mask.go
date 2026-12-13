@@ -84,13 +84,13 @@ func hiddenNames(tx model.Tx, r model.Resource, shown map[string]model.Cond, rec
 	return slices.Sorted(maps.Keys(set)), nil
 }
 
-// hiddenOf is the names an audit trigger keeps no value of (Tx.Announce), sorted: the fields the writer's own mask hides on recs
-// (hiddenNames), the fields the table in force leaves out of some allow get or list row (r.Hides, whatever the row's conditions and
-// whatever the writer sees: a reader of the trail may see less than the writer did), and every Secret or Digest field of the live schema (a
-// Digest is a Secret), so a trigger made before the field was a Secret still keeps no value of it. Any side alone would leak, so all count. The
-// table's side asks no rule.
-func hiddenOf(ctx context.Context, tx model.Tx, r model.Resource, shown map[string]model.Cond, recs ...model.Record) ([]string, error) {
-	names, err := hiddenNames(tx, r, shown, recs...)
+// hiddenOf is the names an audit trigger keeps no value of (Tx.Announce), sorted: the fields the writer's own mask (rd.mask) hides on recs
+// (hiddenNames), the fields the table in force leaves out of some allow get or list row (whatever the row's conditions and whatever the
+// writer sees: a reader of the trail may see less than the writer did), and every Secret or Digest field of the live schema (a Digest is a
+// Secret), so a trigger made before the field was a Secret still keeps no value of it. Any side alone would leak, so all count. The table's
+// side asks no rule: it is what the rule of this write already read (rd.hides), and only a write the rows did not judge reads the table (r.Hides).
+func hiddenOf(ctx context.Context, rd *reader, r model.Resource, recs ...model.Record) ([]string, error) {
+	names, err := hiddenNames(rd.tx, r, rd.mask, recs...)
 	if err != nil {
 		return nil, err
 	}
@@ -99,18 +99,17 @@ func hiddenOf(ctx context.Context, tx model.Tx, r model.Resource, shown map[stri
 			names = append(names, f.Name)
 		}
 	}
-	if r.Hides != nil {
-		rd := &reader{tx: tx, peers: r.Peers}
-		table, err := r.Hides(ctx, rd)
+	table := rd.hides
+	if !rd.hidesKnown && r.Hides != nil {
+		table, err = r.Hides(ctx, rd)
 		if rd.dbErr != nil {
 			return nil, rd.dbErr
 		}
 		if err != nil {
 			return nil, err
 		}
-		names = append(names, table...)
 	}
-	return slices.Compact(slices.Sorted(slices.Values(names))), nil
+	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(names, table)))), nil
 }
 
 // maskOf is shown as the filters of each field (Query.Mask), nil for none: what a store weighs a page with.
