@@ -202,6 +202,14 @@ func formThrough(m *Module, path string, form url.Values, authorization ...strin
 	return w
 }
 
+// documentRoute says p is a public cross-origin GET route of the module: the discovery documents and the JWKS are Routes, answered by core's
+// preflight, not PublicPaths.
+func documentRoute(m *Module, p string) bool {
+	return slices.ContainsFunc(m.routes(), func(r z0.Route) bool {
+		return r.Path == p && r.Method == http.MethodGet && r.Public && r.CrossOrigin
+	})
+}
+
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

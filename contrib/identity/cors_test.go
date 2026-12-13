@@ -40,6 +40,12 @@ func preflightFor(h http.Handler, path, origin, method, headers string) *httptes
 	return browser(h, "OPTIONS", path, origin, nil, "Access-Control-Request-Method", method, "Access-Control-Request-Headers", headers)
 }
 
+// coreHeaders says w carries core's Allow-Headers: the headers z0 reads, MCP-Protocol-Version among them, and nothing a preflight asked for.
+func coreHeaders(w *httptest.ResponseRecorder) bool {
+	h := w.Header().Get("Access-Control-Allow-Headers")
+	return strings.HasPrefix(h, "Authorization, Content-Type") && strings.Contains(h, "MCP-Protocol-Version") && !strings.Contains(strings.ToLower(h), "x-requested-with")
+}
+
 func corsHeaders(w *httptest.ResponseRecorder) (names []string) {
 	for k := range w.Header() {
 		if strings.HasPrefix(k, "Access-Control-") {
@@ -66,8 +72,8 @@ func TestCORSOfTheDiscoveryDocumentsAndTheKeys_Spec_OIDC_Disc_3_16(t *testing.T)
 			if w.Code >= 300 || w.Header().Get("Access-Control-Allow-Origin") != "*" || w.Header().Get("Access-Control-Allow-Credentials") != "" {
 				t.Errorf("%s %s: %d %v", what, p, w.Code, w.Header())
 			}
-			if what == "preflight" && (w.Header().Get("Access-Control-Allow-Headers") != "*" || w.Header().Get("Access-Control-Allow-Methods") != "GET") {
-				t.Errorf("preflight %s: %v", p, w.Header())
+			if what == "preflight" && (w.Code != 204 || !coreHeaders(w) || w.Header().Get("Access-Control-Allow-Methods") != "GET") { // core's answer: the one list of request headers z0 reads
+				t.Errorf("preflight %s: %d %v", p, w.Code, w.Header())
 			}
 		}
 	}
@@ -84,8 +90,8 @@ func TestCORSOfTokenAndRevokeIsTheClientsOwnOrigins_Spec_OAuth21_3_2(t *testing.
 	newClient(t, pool, func(o *cOpts) { o.redirects = []string{"https://other.example/cb"} })
 	secret := newClient(t, pool, func(o *cOpts) { o.method, o.secret = authPost, "s3cret-of-the-client-000000" })
 	for _, p := range []string{"/token", "/revoke"} {
-		w := preflightFor(h, p, foreign, "POST", "x-requested-with")                                                                                                                                                                                                                          // names no client: every origin may send
-		if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != "*" || w.Header().Get("Access-Control-Allow-Methods") != "POST" || w.Header().Get("Access-Control-Allow-Headers") != "Authorization, Content-Type" || w.Header().Get("Access-Control-Allow-Credentials") != "" { // core's answer: the headers z0 reads, never credentials
+		w := preflightFor(h, p, foreign, "POST", "x-requested-with")                                                                                                                                                          // names no client: every origin may send
+		if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != "*" || w.Header().Get("Access-Control-Allow-Methods") != "POST" || !coreHeaders(w) || w.Header().Get("Access-Control-Allow-Credentials") != "" { // core's answer: the headers z0 reads, never credentials
 			t.Errorf("preflight %s: %d %v", p, w.Code, w.Header())
 		}
 	}

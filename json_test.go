@@ -32,6 +32,10 @@ func (Sheet) Hook() Hook {
 			return FieldError{Field: "/data/nothing/here", Code: "bad", Detail: "points at nothing"}
 		case "empty":
 			return FieldError{Code: "bad", Detail: "no pointer"}
+		case "undeclared":
+			return FieldError{Field: "/nothing", Code: "bad", Detail: "no such member"}
+		case "absent":
+			return FieldError{Field: "/data", Code: "required", Detail: "data is required"}
 		case "huge": // a hook that returns a 5 MB detail and 100,000 errors
 			code, detail := strings.Repeat("c", 1000), strings.Repeat("é", 2_500_000) // shared by every error: 5 MB once
 			errs := make([]error, 100000)
@@ -120,10 +124,14 @@ func TestAHookPointsAtTheMemberItRefuses(t *testing.T) {
 			t.Errorf("two errors: %d %s, want %s", c, b, want)
 		}
 	}
-	for _, name := range []string{"lost", "empty"} {
+	for _, name := range []string{"lost", "empty", "undeclared"} {
 		if c, b := do("POST", "/sheets", body(name)); c != 500 {
 			t.Errorf("%s: %d %s, want 500", name, c, b)
 		}
+	}
+	// a member the resource declares is a member, though the body left it out: a 422 that names it, never a 500
+	if c, b := do("POST", "/sheets", `{"name":"absent"}`); c != 422 || !strings.Contains(b, `"field":"/data"`) || !strings.Contains(b, `"code":"required"`) {
+		t.Errorf("a declared member absent from the body: %d %s, want 422 naming /data", c, b)
 	}
 	if c, b := do("POST", "/sheets", body("plain")); c != 422 || !strings.Contains(b, "plainly refused") || strings.Contains(b, `"errors"`) {
 		t.Errorf("plain error: %d %s", c, b)

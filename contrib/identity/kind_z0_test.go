@@ -5,6 +5,7 @@ package identity_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -97,8 +98,8 @@ func TestKindOfAToken(t *testing.T) {
 		}
 	}
 	// no kind at all (Optional for old rows): the Hook refuses a create with none, 422 naming /kind
-	if out := r.mint(t, acc, mintBodyOf("-"), 422); out["code"] != "hook_refused" || !strings.Contains(s(out, "detail"), "kind") {
-		t.Errorf("no kind: %v", out)
+	if out := r.mint(t, acc, mintBodyOf("-"), 422); out["code"] != "hook_refused" || !strings.Contains(s(out, "detail"), "kind") || !strings.Contains(fmt.Sprint(out["errors"]), "field:/kind") {
+		t.Errorf("no kind: %v, want a 422 field error naming /kind", out)
 	}
 	// only a person mints: an agent key, a service key and an old key all get 403, and no key row is made
 	var before int

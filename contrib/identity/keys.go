@@ -100,11 +100,7 @@ func (m *Module) bearerRoutes(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if m.provider() && r.URL.Path == userinfoPath { // GET and POST, behind WithAuth: z0 reads the Authorization header on this route only
-			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
-				preflight("GET, POST", "Authorization, *")(w, r)
-				return
-			}
-			m.userinfo(w, r)
+			m.userinfo(w, r) // core answered the preflight (userinfoPath is in CrossOrigin)
 			return
 		}
 		if _, pat := mux.Handler(r); pat != "" { // Handler sets no path values: ServeHTTP matches again
@@ -163,8 +159,8 @@ func (k APIKey) Hook() z0.Hook {
 // mint fills a create (the caller passed Hook's gate) and refuses what the columns do not: a key with no kind, too long a list, an end not in
 // the future or later than the longest life.
 func (k APIKey) mint(ctx context.Context, p z0.Principal, rec map[string]any, kind string) error {
-	if kind == "" { // a plain refusal: a FieldError names a member of the record, and a body with no kind has none
-		return errors.New("/kind: kind is required: agent or service, never person")
+	if kind == "" {
+		return z0.FieldError{Field: "/kind", Code: "required", Detail: "kind is required: agent or service, never person"}
 	}
 	var errs []error
 	if s, _ := rec["scopes"].(string); len(strings.Fields(s)) > maxKeyScopes {

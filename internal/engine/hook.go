@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"maps"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -19,7 +21,7 @@ import (
 // HookRefusal is a write the hook of the resource refused: Msg is the text of the error it returned, which the API sends to the
 // client as a 422.
 //
-// Errs says where, when the hook returned z0.FieldError values: each pointer resolves in the record the hook was given.
+// Errs says where, when the hook returned z0.FieldError values: each pointer resolves in the record the hook was given or is a member the resource declares.
 type HookRefusal struct {
 	Msg  string
 	Errs []model.FieldError
@@ -215,12 +217,22 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 	return nil
 }
 
+// declaredMember says ptr is "/" and the name of a field r declares: a member of the record even when the body left it out.
+func declaredMember(r model.Resource, ptr string) bool {
+	name, ok := strings.CutPrefix(ptr, "/")
+	if !ok || name == "" {
+		return false
+	}
+	return slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Name == name })
+}
+
 // fieldRefusal is the refusal of a hook that returned z0.FieldError values: a *HookRefusal that lists them (at most MaxFaults). A
-// pointer that is empty or does not resolve in rec is the hook's bug, never a client's: it is logged and the answer is a plain error
-// (a 500), so no answer names no member.
+// pointer that is empty, or names neither a member of rec nor a member the resource declares (an optional member the body left out is a
+// member: "/kind" of a create with no kind), is the hook's bug, never a client's: it is logged and the answer is a plain error (a 500), so
+// no answer names no member.
 func fieldRefusal(ctx context.Context, r model.Resource, req model.Request, rec model.Record, fes []model.FieldError) error {
 	for _, fe := range fes {
-		if !model.ResolvePointer(rec, fe.Field) {
+		if !model.ResolvePointer(rec, fe.Field) && !declaredMember(r, fe.Field) {
 			slog.ErrorContext(ctx, "z0: the hook returned a FieldError whose pointer does not resolve in the record", "resource", r.Name, "op", req.Op, "pointer", fe.Field)
 			return errors.New("z0: a hook refused with a field error that names no member of the record")
 		}

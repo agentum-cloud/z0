@@ -41,7 +41,7 @@ type Route struct {
 	// Public serves the route with no token. Authorization gives its handler the Authorization header as the client sent it (a route that
 	// checks credentials of its own, such as an OAuth token endpoint), and needs Public. CrossOrigin leaves the requests a browser sends from
 	// another origin to the handler, which sends the CORS headers of its answer; core answers the OPTIONS preflight itself (204, any origin, the
-	// method asked, the headers Authorization and Content-Type, no credentials) and no handler ever sees one. NEVER set it on a route whose
+	// method asked, the request headers z0 reads, no credentials) and no handler ever sees one. NEVER set it on a route whose
 	// handler takes a cookie as the proof of who asks. Form says the body is application/x-www-form-urlencoded, in the document.
 	Public, Authorization, CrossOrigin, Form bool
 	// Body is the request body and Answer the answer, as the document states them; Status is the status of the answer (200 when 0).
@@ -354,8 +354,8 @@ func isPreflight(r *http.Request) bool {
 
 // answerPreflight answers the preflight of every operation in cross (by method and path) itself, before anything else of z0 or of a plugin
 // sees it: a preflight carries no credentials (Fetch), so no handler, middleware or token check is its to run, and none can be tricked into
-// running a route's handler for it. The answer is 204 with the CORS headers of a bearer client: any origin, the method asked, the headers
-// Authorization and Content-Type, and never Access-Control-Allow-Credentials (a bearer token is no ambient credential). The response to the
+// running a route's handler for it. The answer is 204 with the CORS headers of a bearer client: any origin, the method asked, the request headers z0 reads
+// (rest.RequestHeaders, never the ones the preflight asks for), and never Access-Control-Allow-Credentials (a bearer token is no ambient credential). The response to the
 // request itself carries the headers its handler sets.
 func answerPreflight(h http.Handler, cross map[string]bool) http.Handler {
 	if len(cross) == 0 {
@@ -366,7 +366,7 @@ func answerPreflight(h http.Handler, cross map[string]bool) http.Handler {
 			hd := w.Header()
 			hd.Set("Access-Control-Allow-Origin", "*")
 			hd.Set("Access-Control-Allow-Methods", r.Header.Get("Access-Control-Request-Method"))
-			hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			hd.Set("Access-Control-Allow-Headers", rest.RequestHeaders)
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -375,12 +375,12 @@ func answerPreflight(h http.Handler, cross map[string]bool) http.Handler {
 }
 
 // serveRoute serves r by the handler of ms for its method, or answers 405 with Allow. A preflight is never served by a handler: core
-// answered the ones of an opened method (answerPreflight), and any other is a 405; only the any-method handler of a legacy Plugin.Public path
-// (it answers every method itself) still gets one, until the last such module moves to Routes.
+// answered the ones of an opened method (answerPreflight), and any other is a 405, whatever the path serves, a legacy Plugin.Public
+// any-method handler included.
 func serveRoute(w http.ResponseWriter, r *http.Request, ms map[string]http.Handler) {
 	h := pick(ms, r.Method)
 	if isPreflight(r) {
-		h = ms[""]
+		h = nil
 	}
 	if h == nil {
 		allow := allowOf(ms)

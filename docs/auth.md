@@ -97,7 +97,7 @@ A row that needs a person says so itself:
 
 ## Routes a script of another origin may call
 
-`Plugin.CrossOrigin: "/token"` takes exact paths, by the rules of `Plugin.Public`, and leaves a browser request of another origin to what serves them: the `Host` check stays, a cross-origin write is not refused with 403 `invalid_origin`, and z0 answers its preflight (`OPTIONS` with `Access-Control-Request-Method`) itself, before the token, the `WithMiddleware` functions and the handler: 204, `Access-Control-Allow-Origin: *`, the method asked, the headers `Authorization` and `Content-Type`, never credentials. No handler or middleware sees a preflight; the handler of the request sends the CORS headers of its answer. A path listed here must never take a cookie, or anything else a browser sends by itself, as the proof of who asks.
+`Plugin.CrossOrigin: "/token"` takes exact paths, by the rules of `Plugin.Public`, and leaves a browser request of another origin to what serves them: the `Host` check stays, a cross-origin write is not refused with 403 `invalid_origin`, and z0 answers its preflight (`OPTIONS` with `Access-Control-Request-Method`) itself, before the token, the `WithMiddleware` functions and the handler: 204, `Access-Control-Allow-Origin: *`, the method asked, the request headers z0 reads (`Authorization`, `Content-Type`, `If-Match`, `Idempotency-Key`, `MCP-Protocol-Version` and the others of docs/stability.md; never what the preflight asks for), never credentials. No handler or middleware sees a preflight; the handler of the request sends the CORS headers of its answer. A path listed here must never take a cookie, or anything else a browser sends by itself, as the proof of who asks.
 
 ## Pages: a session cookie under one prefix
 

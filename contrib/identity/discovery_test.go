@@ -66,10 +66,10 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 			t.Errorf("%s: %s answers 404", k, s)
 		}
 	}
-	// both documents are public paths of the module
+	// both documents are public cross-origin routes of the module
 	for _, p := range []string{"/.well-known/jwks.json", "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"} {
-		if !slices.Contains(m.PublicPaths(), p) {
-			t.Errorf("%s is not a public path", p)
+		if !documentRoute(m, p) {
+			t.Errorf("%s is not a public cross-origin route", p)
 		}
 	}
 	if m.Issuer() != "https://id.example.com" {

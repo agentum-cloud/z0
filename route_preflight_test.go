@@ -10,7 +10,45 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/rest"
 )
+
+// The Allow-Headers of core's preflight answer is the one list of request headers z0 reads, never what the preflight asks for: a page that
+// sends MCP-Protocol-Version, Idempotency-Key or If-Match is allowed to, a header z0 does not read is not.
+func TestThePreflightAllowsTheHeadersCoreReadsAndReflectsNone(t *testing.T) {
+	t.Parallel()
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	_, ts := postgresApp(t, []Interface{Mailbag{}}, routedPlugin(Route{Method: "POST", Path: "/act", ID: "act", Public: true, CrossOrigin: true, Handler: h}))
+	r := preflightOf(t, ts.URL+"/act", "POST", "Access-Control-Request-Headers", "MCP-Protocol-Version, X-Not-Read")
+	if r.StatusCode != 204 {
+		t.Fatalf("the preflight: %d, want 204", r.StatusCode)
+	}
+	allowed := r.Header.Get("Access-Control-Allow-Headers")
+	for _, name := range []string{"Authorization", "Content-Type", "If-Match", "Idempotency-Key", "MCP-Protocol-Version", "Mcp-Session-Id", "Approval-Request"} {
+		if !strings.Contains(allowed, name) {
+			t.Errorf("Allow-Headers %q lacks %s", allowed, name)
+		}
+	}
+	if strings.Contains(allowed, "X-Not-Read") || allowed != rest.RequestHeaders {
+		t.Errorf("Allow-Headers %q reflects the request or differs from the one list", allowed)
+	}
+}
+
+// A path served by a legacy Plugin.Public handler that is not opened to another origin gets no preflight into its handler (rg3a3-2: the
+// guard of serveRoute): a 405, with the handler not called; the request itself still reaches it.
+func TestALegacyPublicHandlerNeverSeesAPreflight(t *testing.T) {
+	t.Parallel()
+	var ran atomic.Int32
+	legacy := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { ran.Add(1); w.WriteHeader(http.StatusNoContent) })
+	_, ts := postgresApp(t, []Interface{Mailbag{}}, plugPublic(legacy, "/legacy"))
+	if r := preflightOf(t, ts.URL+"/legacy", "POST"); r.StatusCode != 405 || ran.Load() != 0 {
+		t.Errorf("the preflight of a legacy public path: %d, handler ran %d times, want 405 and 0", r.StatusCode, ran.Load())
+	}
+	if code, _ := send(t, "POST", ts.URL+"/legacy", `{}`, ""); code != 204 || ran.Load() != 1 {
+		t.Errorf("the request itself: %d, handler ran %d times, want 204 and 1", code, ran.Load())
+	}
+}
 
 // preflightOf sends an OPTIONS with Access-Control-Request-Method asked, from another origin, with the headers h (key, value pairs).
 func preflightOf(t *testing.T, url, asked string, h ...string) *http.Response {
@@ -88,9 +126,9 @@ func TestCoreAnswersEveryPreflightAndNoHandlerSeesOne(t *testing.T) {
 		if got := r.Header.Get("Access-Control-Allow-Methods"); got != c.asked {
 			t.Errorf("OPTIONS %s: Allow-Methods %q, want %q", c.path, got, c.asked)
 		}
-		if r.Header.Get("Access-Control-Allow-Origin") != "*" || r.Header.Get("Access-Control-Allow-Headers") != "Authorization, Content-Type" ||
+		if r.Header.Get("Access-Control-Allow-Origin") != "*" || r.Header.Get("Access-Control-Allow-Headers") != rest.RequestHeaders ||
 			r.Header.Get("Access-Control-Allow-Credentials") != "" {
-			t.Errorf("OPTIONS %s: the CORS headers are %v, want any origin, Authorization and Content-Type, no credentials", c.path, r.Header)
+			t.Errorf("OPTIONS %s: the CORS headers are %v, want any origin, the request headers z0 reads, no credentials", c.path, r.Header)
 		}
 	}
 	// an OPTIONS that is no preflight is no request any route serves

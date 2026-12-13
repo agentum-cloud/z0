@@ -56,6 +56,12 @@ func Crossed(cross map[string]bool, r *http.Request) bool {
 	return cross[CrossKey(method, r.URL.Path)] || cross[CrossKey("", r.URL.Path)]
 }
 
+// RequestHeaders is the one list of the request headers z0 itself reads (docs/stability.md): the Access-Control-Allow-Headers of the
+// preflight core answers. Nothing is reflected from Access-Control-Request-Headers. MCP-Protocol-Version and Mcp-Session-Id are the
+// ones the MCP transport of /mcp reads.
+var RequestHeaders = strings.Join([]string{"Authorization", "Content-Type", "Content-Disposition", "If-Match", "Idempotency-Key", headerApproval, headerRequestID,
+	"MCP-Protocol-Version", "Mcp-Session-Id"}, ", ")
+
 // knownHost says host (with or without a port) is empty (HTTP/1.0 sends none, a browser never does), an IP address, localhost, or one of extra.
 func knownHost(host string, extra []string) bool {
 	if h, _, err := net.SplitHostPort(host); err == nil {

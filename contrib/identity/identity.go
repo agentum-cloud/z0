@@ -313,7 +313,7 @@ func (m *Module) plugin() z0.Plugin {
 // PublicPaths are the exact paths of the routes of the module that need no token.
 func (m *Module) PublicPaths() []string {
 	p := m.cfg.Prefix
-	paths := append([]string{p + "/signup", p + "/login", p + "/login/mfa", p + "/login/mfa/enrol", p + "/login/mfa/enrol/confirm", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify", p + "/invitations/accept"}, m.providerPaths()...)
+	paths := []string{p + "/signup", p + "/login", p + "/login/mfa", p + "/login/mfa/enrol", p + "/login/mfa/enrol/confirm", p + "/token", p + "/revoke", p + "/otp", p + "/otp/verify", p + "/invitations/accept"}
 	if m.provider() {
 		paths = append(paths, authorizePath, loginPath, mfaPath, mfaPath+"/enrol", consentPath, logoutPath, tokenPath, revokePath, registerPath, introspectPath, endSessionPath, accountPath, accountRevoke, accountEnd)
 	}
@@ -334,15 +334,7 @@ func (m *Module) Public() http.Handler {
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/otp/verify", m.otpVerify)
 	mux.HandleFunc("POST "+m.cfg.Prefix+"/invitations/accept", m.inviteAccept)
 	if m.provider() {
-		m.providerRoutes(mux)
-		for _, p := range m.providerPaths() { // public documents: a script of any origin reads them
-			h := m.serveMetadata
-			if p == jwksPath {
-				h = m.jwks
-			}
-			mux.HandleFunc("GET "+p, publicDocument(h))
-			mux.HandleFunc("OPTIONS "+p, preflight("GET", "*"))
-		}
+		m.providerRoutes(mux) // the public documents are Routes with CrossOrigin (routes.go): core answers their preflight
 	}
 	return mux
 }

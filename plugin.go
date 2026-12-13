@@ -97,7 +97,7 @@ type Plugin struct {
 	PublicAuthorization []string
 	// CrossOrigin leaves the requests that a browser sends from another origin to these exact paths to what serves them: such a write is not
 	// refused with 403 invalid_origin. z0 answers the preflight (OPTIONS with Access-Control-Request-Method) of such a path itself, before
-	// the token, the [WithMiddleware] chain and the handler: 204, any origin, the method asked, the headers Authorization and Content-Type,
+	// the token, the [WithMiddleware] chain and the handler: 204, any origin, the method asked, the request headers z0 reads,
 	// never credentials; no handler or middleware sees a preflight. The handler of the request itself sends the CORS headers of its
 	// answer and decides what it takes from another origin. NEVER list a path whose handler takes a cookie, or
 	// anything else a browser sends by itself, as the proof of who asks: any page could then act as its visitor. The Host check stays. A path
