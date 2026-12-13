@@ -62,7 +62,7 @@ func TestWaitTimeoutExpectedGoesOn(t *testing.T) {
 func eqTimeoutDef(timeout string) string {
 	return `{"trigger":{"type":"refund.patch"},"steps":[{"stepId":"approval","expect":["wait_timeout"],"wait":{"record":{"resource":"refund","id":"$input.id"},"until":` +
 		paidUntil + `,"timeout":"` + timeout + `"}},` +
-		`{"stepId":"lateEq","when":{"field":"$steps.approval.code","eq":"wait_timeout"},"operationId":"create_refund","requestBody":{"amount":43}}]}`
+		`{"stepId":"late_eq","when":{"field":"$steps.approval.code","eq":"wait_timeout"},"operationId":"create_refund","requestBody":{"amount":43}}]}`
 }
 
 // TestWaitCodeEqualsWaitTimeout (F9): after a timeout the step with `eq "wait_timeout"` runs; after a matched wait (no code) it is skipped.
@@ -78,8 +78,8 @@ func TestWaitCodeEqualsWaitTimeout(t *testing.T) {
 					timeout, want, amounts = "1h", fl.StepSkipped, []float64{100}
 				}
 				_, run := w.waitOn(eqTimeoutDef(timeout), rec)
-				if got := w.ends(run); got != fl.RunDone || w.steps(run)["lateEq"]["status"] != want || !slices.Equal(w.amounts(), amounts) {
-					t.Errorf("the run is %s, the step lateEq %v, the refunds %v: want %s and %v", got, w.steps(run)["lateEq"]["status"], w.amounts(), want, amounts)
+				if got := w.ends(run); got != fl.RunDone || w.steps(run)["late_eq"]["status"] != want || !slices.Equal(w.amounts(), amounts) {
+					t.Errorf("the run is %s, the step late_eq %v, the refunds %v: want %s and %v", got, w.steps(run)["late_eq"]["status"], w.amounts(), want, amounts)
 				}
 			})
 		})

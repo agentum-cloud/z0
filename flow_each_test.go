@@ -338,11 +338,11 @@ func TestEachCancelledDeliveryThenRestartOneEffectPerItem(t *testing.T) {
 		mu.Lock()
 		cancelIt = cancel
 		mu.Unlock()
-		_ = (&flowRunner{e: w.app.flow, ctx: lease, api: w.app.engineAPI, id: run}).drive()
+		_ = (&flowRunner{e: w.app.flow, ctx: lease, api: tapped(w.app.engineAPI), id: run}).drive()
 		if got := w.run(run)["status"]; got != fl.RunRunning {
 			t.Fatalf("the cancelled delivery left the run %v, want running: %v", got, w.steps(run))
 		}
-		if err := (&flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}).drive(); err != nil {
+		if err := (&flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: tapped(w.app.engineAPI), id: run}).drive(); err != nil {
 			t.Fatalf("the next delivery: %v", err)
 		}
 		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 3 {
