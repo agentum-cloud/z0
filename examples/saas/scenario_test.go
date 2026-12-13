@@ -322,9 +322,9 @@ func (w *world) run() {
 	w.ok("org-wall", w.titles("cy", "/docs") == nil || len(w.titles("cy", "/docs")) == 0, "an outsider sees %v", w.titles("cy", "/docs"))
 
 	// An agent key acts as its person: dee's key reads what dee reads, writes nothing its scope lacks, and invites nobody.
-	code, out = w.do("dee", "POST", "/api_keys", fmt.Sprintf(`{"name":"agent","kind":"agent","scopes":["docs:read","docs:list"],"audience":[%q]}`, resource))
+	code, out = w.do("dee", "POST", "/api_keys", fmt.Sprintf(`{"name":"agent","kind":"agent","scopes":"docs:read docs:list","audience":%q}`, resource))
 	w.ok("agent-key", code == 201, "mint a key: %d %s", code, out)
-	w.tok["dee-key"] = field(out, "key")
+	w.tok["dee-key"] = field(out, "digest") // core answers the key once, in the member digest
 	w.ok("agent-key", slices.Equal(w.titles("dee-key", "/docs"), []string{"infra-doc", "plat-doc"}), "the key sees %v", w.titles("dee-key", "/docs"))
 	w.refused("agent-key", "dee-key", "POST", "/docs", fmt.Sprintf(`{"org_id":%q,"title":"nope","department_id":%q}`, acme, plat), 403, "")
 	w.refused("agent-key", "dee-key", "POST", "/members", fmt.Sprintf(`{"org_id":%q,"email":"zed@example.com"}`, acme), 403, "")

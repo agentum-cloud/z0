@@ -163,10 +163,10 @@ func (k APIKey) Hook() z0.Hook {
 // mint fills a create (the caller passed Hook's gate) and refuses what the columns do not: a key with no kind, too long a list, an end not in
 // the future or later than the longest life.
 func (k APIKey) mint(ctx context.Context, p z0.Principal, rec map[string]any, kind string) error {
-	var errs []error
-	if kind == "" {
-		errs = append(errs, z0.FieldError{Field: "/kind", Code: "required", Detail: "kind is required: agent or service, never person"})
+	if kind == "" { // a plain refusal: a FieldError names a member of the record, and a body with no kind has none
+		return errors.New("/kind: kind is required: agent or service, never person")
 	}
+	var errs []error
 	if s, _ := rec["scopes"].(string); len(strings.Fields(s)) > maxKeyScopes {
 		errs = append(errs, z0.FieldError{Field: "/scopes", Code: "too_many", Detail: "a key has at most 32 scopes"})
 	}

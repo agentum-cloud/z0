@@ -84,8 +84,8 @@ func TestCORSOfTokenAndRevokeIsTheClientsOwnOrigins_Spec_OAuth21_3_2(t *testing.
 	newClient(t, pool, func(o *cOpts) { o.redirects = []string{"https://other.example/cb"} })
 	secret := newClient(t, pool, func(o *cOpts) { o.method, o.secret = authPost, "s3cret-of-the-client-000000" })
 	for _, p := range []string{"/token", "/revoke"} {
-		w := preflightFor(h, p, foreign, "POST", "x-requested-with") // names no client: every origin may send
-		if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != "*" || w.Header().Get("Access-Control-Allow-Methods") != "POST" || w.Header().Get("Access-Control-Allow-Headers") != "*" || w.Header().Get("Access-Control-Allow-Credentials") != "" {
+		w := preflightFor(h, p, foreign, "POST", "x-requested-with")                                                                                                                                                                                                                          // names no client: every origin may send
+		if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != "*" || w.Header().Get("Access-Control-Allow-Methods") != "POST" || w.Header().Get("Access-Control-Allow-Headers") != "Authorization, Content-Type" || w.Header().Get("Access-Control-Allow-Credentials") != "" { // core's answer: the headers z0 reads, never credentials
 			t.Errorf("preflight %s: %d %v", p, w.Code, w.Header())
 		}
 	}
@@ -155,7 +155,7 @@ func TestCORSOfUserinfoIsTheClientsOwnOrigins_Spec_OIDC_Core_5_3_4(t *testing.T)
 		return "Bearer " + out["access_token"].(string)
 	}
 	w := preflightFor(h, "/userinfo", foreign, "GET", "authorization")
-	if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != "*" || w.Header().Get("Access-Control-Allow-Methods") != "GET, POST" || !strings.HasPrefix(w.Header().Get("Access-Control-Allow-Headers"), "Authorization") {
+	if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != "*" || w.Header().Get("Access-Control-Allow-Methods") != "GET" || !strings.HasPrefix(w.Header().Get("Access-Control-Allow-Headers"), "Authorization") {
 		t.Fatalf("preflight: %d %v %s", w.Code, w.Header(), w.Body)
 	}
 	if w := browser(h, "OPTIONS", "/userinfo", spa, nil); w.Code != 401 { // an OPTIONS that is no preflight is a request like another
@@ -189,12 +189,19 @@ func TestNoCORSOnRegistrationThePagesAndTheLoginRoutes_Spec_RFC9700_2_6(t *testi
 	m.reg.dcr.Default = true
 	h := userinfoApp(t, m, pool)
 	for _, p := range []string{"/register", "/authorize", "/login", "/consent", "/logout", "/end_session", "/account", "/account/revoke", "/account/end", "/auth/token", "/auth/revoke", "/auth/signup", "/auth/login", "/auth/otp", "/api_keys", "/sessions"} {
+		crossed := p == "/end_session" || p == "/authorize" // in the cross-origin set: core answers its preflight (any origin, no credentials)
 		for what, w := range map[string]*httptest.ResponseRecorder{"preflight": preflightFor(h, p, spa, "POST", "content-type"), "GET": browser(h, "GET", p, spa, nil)} {
+			if what == "preflight" && crossed {
+				if w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != "*" || w.Header().Get("Access-Control-Allow-Methods") != "POST" || w.Header().Get("Access-Control-Allow-Credentials") != "" {
+					t.Errorf("preflight %s: %d %v", p, w.Code, w.Header())
+				}
+				continue
+			}
 			if n := corsHeaders(w); len(n) != 0 {
 				t.Errorf("%s %s: %v", what, p, n)
 			}
 		}
-		if p == "/end_session" || p == "/authorize" { // a relying party or a client posts it from its own site: a 303 to its own GET, no cookie read, no CORS header
+		if crossed { // a relying party or a client posts it from its own site: a 303 to its own GET, no cookie read, no CORS header
 			if w := browser(h, "POST", p, spa, url.Values{"a": {"b"}}); w.Code != 303 || len(corsHeaders(w)) != 0 {
 				t.Errorf("POST %s of another origin: %d %s", p, w.Code, w.Body)
 			}

@@ -49,8 +49,8 @@ func (w *world) mcp(who, tool string, args map[string]any) res {
 
 // r14: MCP open and run repeat rows 1 to 4 for a key of B's admin whose audience is the MCP endpoint.
 func (f *fx) r14() {
-	_, out := f.do("aB", "POST", "/api_keys", fmt.Sprintf(`{"name":"mcp","kind":"agent","scopes":["docs:read","docs:list","docs:create","docs:patch","orgs:read","orgs:list","departments:read","departments:list"],"audience":[%q]}`, resource+"/mcp"))
-	f.tok["mcpB"] = field(out, "key")
+	_, out := f.do("aB", "POST", "/api_keys", fmt.Sprintf(`{"name":"mcp","kind":"agent","scopes":"docs:read docs:list docs:create docs:patch orgs:read orgs:list departments:read departments:list","audience":%q}`, resource+"/mcp"))
+	f.tok["mcpB"] = field(out, "digest") // core answers the key once, in the member digest
 	f.ok("r14", f.tok["mcpB"] != "", "mint the key: %.150s", out)
 	open := func(href string) res { return f.mcp("mcpB", "open", map[string]any{"href": href}) }
 	run := func(href, control string, input map[string]any) res {

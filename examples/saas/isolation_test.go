@@ -118,8 +118,8 @@ func newFx(t *testing.T, seed []byte, variants ...func(*world) z0.Option) *fx {
 	for _, k := range []string{"org", "root", "child", "pos", "mseat", "doc", "user"} {
 		f.id["G."+k] = ghost
 	}
-	_, out := w.do("mB", "POST", "/api_keys", fmt.Sprintf(`{"name":"agent","kind":"agent","scopes":["docs:read","docs:list"],"audience":[%q]}`, resource))
-	w.tok["keyB"] = field(out, "key")
+	_, out := w.do("mB", "POST", "/api_keys", fmt.Sprintf(`{"name":"agent","kind":"agent","scopes":"docs:read docs:list","audience":%q}`, resource))
+	w.tok["keyB"] = field(out, "digest") // core answers the key once, in the member digest
 	return f
 }
 

@@ -848,13 +848,13 @@ func TestRefreshNeverWidens(t *testing.T) {
 	m := tokModule(t, pool)
 	ctx := context.Background()
 	_, tk := loginAs(t, m, "ann@example.com")
-	_, _ = pool.Exec(ctx, `UPDATE identity.token SET scopes = '{identity:keys}', audience = ARRAY[$1]`, tokResource)
+	_, _ = pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read}', audience = ARRAY[$1]`, tokResource)
 	code, tk2, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token"))
-	if code != 200 || tk2["scope"] != "identity:keys" {
+	if code != 200 || tk2["scope"] != "notes:read" {
 		t.Fatalf("%d %v", code, tk2)
 	}
 	p, err := m.Verify(ctx, str(tk2, "access_token"))
-	if err != nil || strings.Join(p.Scopes, " ") != "identity:keys" || !p.CheckScopes || strings.Join(p.Audience, " ") != tokResource { // a login narrowed to a list keeps it and is checked (only the module's whole list is unchecked)
+	if err != nil || strings.Join(p.Scopes, " ") != "notes:read" || !p.CheckScopes || strings.Join(p.Audience, " ") != tokResource { // a login narrowed to a list keeps it and is checked (only the module's whole list is unchecked)
 		t.Errorf("%+v %v", p, err)
 	}
 	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk2, "refresh_token"), "resource", tokResource+"/mcp"); code != 400 || body["error"] != "invalid_target" {

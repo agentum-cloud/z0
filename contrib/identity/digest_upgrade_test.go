@@ -70,6 +70,11 @@ func TestAKeyMintedBeforeTheDigestColumnStillVerifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(t, pool, string(sessions))
+	minter, err := migrations.ReadFile("migrations/20261231000003_identity_key_minter_check.sql") // New checks it too (the key's minter is a stored check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, string(minter))
 	// the columns are the ones diff writes (status NOT NULL, digest nullable), so diff has nothing left to add
 	if n := count(t, pool, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'api_keys' AND ((column_name = 'status' AND is_nullable = 'NO') OR (column_name = 'digest' AND is_nullable = 'YES'))`); n != 2 {
 		t.Errorf("after the file the columns status and digest are not as diff writes them: %d of 2", n)

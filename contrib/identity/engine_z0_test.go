@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/mail"
@@ -249,7 +249,7 @@ func TestEngineForgedClaimsAndConcurrentMints(t *testing.T) {
 	acc := s(tk, "access_token")
 	for want, claims := range map[int]map[string]any{
 		422: {"token_kind": "access", "token_id": "00000000-0000-4000-8000-000000000001", "auth_time": time.Now().Unix()}, // the row it names is not there: the trigger
-		403: {"token_kind": "access", "auth_time": time.Now().Unix()},                                                      // no token id
+		403: {"token_kind": "access", "auth_time": time.Now().Unix()},                                                     // no token id
 	} {
 		r.edit.Store(func(p z0.Principal) z0.Principal { p.Claims = claims; return p })
 		r.mint(t, acc, keyBody("agent"), want)
@@ -324,10 +324,14 @@ func TestEngineFrozenMembersOfAKey(t *testing.T) {
 	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write"}`, "audience": `{"audience":"x"}`, "actor": `{"actor":"` + bobID + `"}`,
 		"kind": `{"kind":"person"}`, "expires_at": `{"expires_at":"2099-01-01T00:00:00Z"}`, "all at once": `{"scopes":"notes:write","expires_at":null,"kind":"person"}`,
 		"prefix": `{"prefix":"z0k_zzzzzz"}`, "minted_by_family": `{"minted_by_family":"x"}`} {
-		// the members the verifier reads change by no write; the hint is core's: a body that names it is refused as `generated`
+		// the members the verifier reads change by no write: the ones the module sets and the hint are refused as `generated`, a kind that is
+		// no kind of a key by its enum, the rest as `immutable`
 		code := "immutable"
-		if name == "prefix" {
+		switch name {
+		case "prefix", "actor", "minted_by_family":
 			code = "generated"
+		case "kind", "all at once":
+			code = "not_in_enum"
 		}
 		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != 400 || !says(o, code) {
 			t.Errorf("patch of %s: %d %v", name, c, o)

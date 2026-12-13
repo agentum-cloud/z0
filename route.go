@@ -375,11 +375,12 @@ func answerPreflight(h http.Handler, cross map[string]bool) http.Handler {
 }
 
 // serveRoute serves r by the handler of ms for its method, or answers 405 with Allow. A preflight is never served by a handler: core
-// answered the ones of an opened method (answerPreflight), and any other is a 405.
+// answered the ones of an opened method (answerPreflight), and any other is a 405; only the any-method handler of a legacy Plugin.Public path
+// (it answers every method itself) still gets one, until the last such module moves to Routes.
 func serveRoute(w http.ResponseWriter, r *http.Request, ms map[string]http.Handler) {
-	var h http.Handler
-	if !isPreflight(r) {
-		h = pick(ms, r.Method)
+	h := pick(ms, r.Method)
+	if isPreflight(r) {
+		h = ms[""]
 	}
 	if h == nil {
 		allow := allowOf(ms)

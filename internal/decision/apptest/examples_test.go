@@ -40,11 +40,5 @@ func exampleCatalogue(extra ...string) decision.App {
 	for _, n := range extra {
 		rs = append(rs, resourceOf(n, nil))
 	}
-	// the modules' scopes no operation names, declared by their schemas
-	for i := range rs {
-		if rs[i].Name == "api_key" {
-			rs[i].Scopes = []string{"identity:keys"}
-		}
-	}
 	return decision.AppOf(rs)
 }

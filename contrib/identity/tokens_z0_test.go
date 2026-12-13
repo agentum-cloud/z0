@@ -323,8 +323,12 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 	}
 	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write"}`, "audience": `{"audience":"x"}`, "actor": `{"actor":"someone"}`,
 		"expiry": `{"expires_at":"2099-01-01T00:00:00Z"}`, "minted_by_family": `{"minted_by_family":"x"}`, "kind": `{"kind":"service"}`} {
-		if c, out, _ := r.do(t, "PATCH", "/api_keys/"+s(api, "id"), acc, body, "If-Match", etag()); c != 400 || !says(out, "immutable") {
-			t.Errorf("patch of %s: %d %v, want 400 immutable", name, c, out)
+		want := "immutable" // the module's own members (actor, minted_by_family) are refused as `generated`, before any rule
+		if name == "actor" || name == "minted_by_family" {
+			want = "generated"
+		}
+		if c, out, _ := r.do(t, "PATCH", "/api_keys/"+s(api, "id"), acc, body, "If-Match", etag()); c != 400 || !says(out, want) {
+			t.Errorf("patch of %s: %d %v, want 400 %s", name, c, out, want)
 		}
 	}
 	// the hint and the digest are core's (a Digest field): a body that names one is refused as `generated` before the Hook is asked
@@ -478,7 +482,7 @@ func TestMintReadsTheMinterInItsTransaction(t *testing.T) {
 		"revoked":  `UPDATE identity.token SET revoked_at = now()`,
 		"disabled": `UPDATE users SET disabled_at = now()`,
 		"expired":  `UPDATE identity.token SET expires_at = now() - interval '1 second'`,
-		"scope":    `UPDATE identity.token SET scopes = '{notes:read}'`,
+		"scope":    `UPDATE identity.token SET scopes = '{notes:write}'`, // the key asks notes:read: no longer within the minter's list
 	} {
 		r.hook.Store(func() { _, _ = r.pool.Exec(context.Background(), kill) })
 		c, out, _ := r.do(t, "POST", "/api_keys", acc, oldKeyBody(`{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`))

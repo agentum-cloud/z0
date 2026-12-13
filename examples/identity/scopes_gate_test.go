@@ -14,8 +14,8 @@ import (
 )
 
 // The gate of the scopes of the example (wave 5, story scope): the scopes its discovery document advertises are the ones z0 derives for its
-// resources, no more and no fewer. The four OpenID names are the provider's own, and identity:keys is declared by identity.APIKey and is never
-// advertised to a client.
+// resources, no more and no fewer (a key's scopes, api_keys:create and the others, are core's like any resource's). The four OpenID names are the
+// provider's own.
 func TestTheDiscoveryOfTheExampleAdvertisesTheScopesZ0Derives(t *testing.T) {
 	t.Parallel()
 	scopes, err := z0.Scopes(resources())
@@ -40,11 +40,11 @@ func TestTheDiscoveryOfTheExampleAdvertisesTheScopesZ0Derives(t *testing.T) {
 	}
 	oidc := []string{"openid", "email", "profile", "offline_access"}
 	got := slices.DeleteFunc(slices.Clone(doc.Scopes), func(s string) bool { return slices.Contains(oidc, s) })
-	want := slices.DeleteFunc(slices.Clone(scopes), func(s string) bool { return s == "identity:keys" })
+	want := slices.Clone(scopes)
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
-		t.Errorf("scopes_supported minus the OpenID names:\n%v\nz0.Scopes minus identity:keys:\n%v", got, want)
+		t.Errorf("scopes_supported minus the OpenID names:\n%v\nz0.Scopes:\n%v", got, want)
 	}
 	for _, name := range []string{"notes:read", "notes:list", "notes:create", "notes:update", "notes:patch", "notes:delete"} {
 		if !slices.Contains(got, name) {
