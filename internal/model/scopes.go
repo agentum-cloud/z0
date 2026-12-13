@@ -26,6 +26,28 @@ func (r Resource) ScopeNames() []string {
 	return append(out, r.Scopes...)
 }
 
+// checkScopes is the faults of the scope names of r: no two operations of its Catalogue (a move, a Read, the upload, download and open of a
+// File field, the rest) and no name its schema declares (Scopes) may share one, whatever made the name: the declaration would otherwise
+// merge a read scope with a write scope, and a token granted one would run the other.
+// Law: Scopes.one_op_one_scope
+func (r Resource) checkScopes() (ps []*Problem) {
+	by := map[string]string{} // scope name -> the first that needs it
+	add := func(scope, who string) {
+		if first, dup := by[scope]; dup {
+			ps = append(ps, bad(r.Name, "", "resource %q: %s and %s both need the scope %q: one operation, one scope (rename the action, the Read or the File field)", r.Name, first, who, scope))
+			return
+		}
+		by[scope] = who
+	}
+	for _, o := range Catalogue(r) {
+		add(o.Scope, "the operation "+o.ID)
+	}
+	for _, s := range r.Scopes {
+		add(s, "a name Scopes() declares")
+	}
+	return ps
+}
+
 // scopeOf is the scope a request of r needs (see ScopeName): the name of its action counts for a PUT or a PATCH only.
 func (r Resource) scopeOf(req Request) string {
 	if req.Op != OpUpdate && req.Op != OpPatch {

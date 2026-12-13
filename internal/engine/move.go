@@ -178,7 +178,7 @@ func OpRead(ctx context.Context, tx model.Tx, r model.Resource, q model.ReadOp, 
 		err = &model.Refusal{Resource: r.Name}
 	}
 	if _, refused := errors.AsType[*model.Refusal](err); refused {
-		_, can, gerr := get(ctx, tx, r, id, false) // what a GET of this record would return
+		_, can, gerr := get(readUnder(ctx, r, asksOf(r, req, old, old)...), tx, r, id, false) // what a GET of this record would return
 		if _, refused := errors.AsType[*model.Refusal](gerr); refused {
 			gerr = nil
 		}

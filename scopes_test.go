@@ -288,7 +288,8 @@ func TestAWriteNeedsTheScopeOfItsMove(t *testing.T) {
 
 // TestAWriteReadsItsTargetUnderItsOwnScope: the read a write makes to find its record is covered by the scope of the write (one action, one
 // scope): a token holding only purchases:delete, :patch or :update does that write and still cannot GET the record (purchases:read). A
-// token without the scope is told which one it lacks when the rows let it get the record, and the record is not found when the rows hide it.
+// token that holds purchases:read but not the scope of the write is told which one it lacks when the rows let it get the record (one that
+// holds neither is told nothing: the next test), and the record is not found when the rows hide it.
 func TestAWriteReadsItsTargetUnderItsOwnScope(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}}, owned)
@@ -314,8 +315,12 @@ func TestAWriteReadsItsTargetUnderItsOwnScope(t *testing.T) {
 				wantScope(t, what, c, h, b, "purchases:read")
 			}
 			wantScopeOf(w.scope+" alone reads nothing", "u|"+w.scope)
-			c, h, b := do("u|purchases:list", w.method, fresh(), w.body)
-			wantScope(t, w.method+" without "+w.scope, c, h, b, w.scope)
+			// a token that holds :read but not the scope of the write is told which one it lacks; one that holds neither is told nothing
+			c, h, b := do("u|purchases:read", w.method, fresh(), w.body)
+			wantScope(t, w.method+" with only :read", c, h, b, w.scope)
+			if c, _, b := do("u|purchases:list", w.method, fresh(), w.body); c != 404 {
+				t.Errorf("%s without %s or :read: %d %s", w.method, w.scope, c, b)
+			}
 		}
 		// the rows hide the record from a get and refuse the write: not found, whatever the token holds
 		activate(t, f.app, ownerBearer, Purchase{}, `[`+denyRow("get")+`,`+denyRow("delete")+`,`+denyRow("patch")+`,`+denyRow("update")+`,`+allowRow+`]`)
@@ -323,6 +328,67 @@ func TestAWriteReadsItsTargetUnderItsOwnScope(t *testing.T) {
 			if c, _, b := do("u|"+w.scope, w.method, fresh(), w.body); c != 404 {
 				t.Errorf("%s alone on a record the rows hide: %d %s", w.scope, c, b)
 			}
+		}
+	})
+}
+
+// TestATokenWithNoScopeOfTheResourceLearnsNothingFromAWrite: the read a write makes under its own scope is made only for a token that passes
+// the scope check of every ask of the write. A checked token that holds no scope of purchases gets the one 404 on a write whether the id is
+// live (a new one, a paid one: the scope named by a refusal would tell the state) or absent, and whether the rows allow the write or deny it.
+func TestATokenWithNoScopeOfTheResourceLearnsNothingFromAWrite(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		f := newScoped(t, mk, []Interface{Purchase{}}, owned)
+		fresh := func() string {
+			_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
+			return idOf(t, b)
+		}
+		paid := fresh()
+		if c, _, b := f.call("admin|purchases:pay", "POST", "/purchases/"+paid+"/pay", "", "If-Match", `"1"`); c != 200 {
+			t.Fatalf("pay: %d %s", c, b)
+		}
+		ids := map[string]string{"a new record": fresh(), "a paid record": paid, "an absent id": "00000000-0000-4000-8000-000000000000"}
+		writes := []struct{ method, suffix, body string }{
+			{"PATCH", "", `{"note":"n"}`}, {"PUT", "", `{"note":"n"}`}, {"DELETE", "", ""}, {"POST", "/pay", ""}, {"POST", "/ship", ""}, {"POST", "/reopen", `{"status":"new"}`},
+		}
+		round := func(when string) {
+			for _, w := range writes {
+				for what, id := range ids {
+					c, _, b := f.call("u|claims:read", w.method, "/purchases/"+id+w.suffix, w.body, "If-Match", `"1"`, "Content-Type", map[bool]string{true: "application/merge-patch+json", false: "application/json"}[w.method == "PATCH"])
+					if code, _ := problemOf(b); c != 404 || code != "not_found" {
+						t.Errorf("%s: %s %s on %s: %d %s", when, w.method, w.suffix, what, c, b)
+					}
+				}
+			}
+		}
+		round("the rows allow")
+		activate(t, f.app, ownerBearer, Purchase{}, `[`+denyRow("patch")+`,`+denyRow("update")+`,`+denyRow("delete")+`,`+denyRow("pay")+`,`+denyRow("ship")+`,`+denyRow("reopen")+`,`+allowRow+`]`)
+		round("the rows deny")
+		// a token that holds :read is told what the rows say
+		if c, _, b := f.call("u|purchases:read", "PATCH", "/purchases/"+ids["a new record"], `{"note":"n"}`, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json"); c != 403 {
+			t.Errorf("a token with :read, the rows deny: %d %s", c, b)
+		}
+	})
+}
+
+// TestANewReferenceAsksTheScopeOfItsTargetsRead: a write that names a record anew (a Ref it sets) asks the token for the :read of the target's
+// resource as well as the rows (check A), so a token that may not read customers cannot probe which ids exist by creating an invoice: its
+// answer is the one an absent target gets.
+func TestANewReferenceAsksTheScopeOfItsTargetsRead(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		f := newScoped(t, mk, []Interface{Customer{}, Invoice{}})
+		_, _, b := f.call("admin|customers:create", "POST", "/customers", `{"name":"c"}`)
+		body := func(id string) string { return `{"total":1,"customer_id":"` + id + `"}` }
+		cAbsent, _, bAbsent := f.call("u|invoices:create customers:read", "POST", "/invoices", body("00000000-0000-4000-8000-000000000000"))
+		codeAbsent, _ := problemOf(bAbsent)
+		if cAbsent != 400 || codeAbsent != "unknown_reference" {
+			t.Fatalf("an absent target: %d %s", cAbsent, bAbsent)
+		}
+		c, _, b2 := f.call("u|invoices:create", "POST", "/invoices", body(idOf(t, b)))
+		if code, _ := problemOf(b2); c != cAbsent || code != codeAbsent {
+			t.Errorf("a target the token may not read: %d %s, want what an absent target gets: %d %s", c, b2, cAbsent, bAbsent)
+		}
+		if c, _, b3 := f.call("u|invoices:create customers:read", "POST", "/invoices", body(idOf(t, b))); c != 201 {
+			t.Errorf("a target the token may read: %d %s", c, b3)
 		}
 	})
 }

@@ -76,7 +76,7 @@ func asked(req model.Request) model.Request {
 //
 // An inner write (a Hook's Writer, a step of a flow, a cascade: Outer is set, and all asks of one write share it) is judged by the rules
 // alone: the token was checked once, for the scope of the action the client asked, and that scope covers everything the action does,
-// the writes it makes inside included. The inner write is not noted for a replay either: a replay holds the token to the scope of the outer write.
+// the writes it makes inside included (every ask of an inner write skips the token, check A on a Ref it names anew too). The inner write is not noted for a replay either: a replay holds the token to the scope of the outer write.
 // Law: Replay.first_run_scope_is_outer
 func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.Request) ([]model.Where, error) {
 	var (
@@ -124,17 +124,42 @@ func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.
 	return nil, &model.Refusal{Cause: cause, Resource: r.Name, Scopes: want}
 }
 
+// asksOf are the requests of one write the rule is asked: req for old and rec, and, when the write is a move that also makes another edit,
+// the plain ask of the edits as well (the record must be in both scopes, and the token holds both names).
+func asksOf(r model.Resource, req model.Request, old, rec model.Record) []model.Request {
+	req.Old, req.New = old, rec
+	asks := []model.Request{req}
+	if m, ok := r.MoveByName(req.Action); ok && rec != nil && len(r.Edits(m, old, rec)) > 0 {
+		asks = append(asks, model.PlainAsk(req))
+	}
+	return asks
+}
+
+// readUnder is ctx for the read a refused write makes to learn whether the actor can get its record (see target and OpRead). The read is the
+// write's own, covered by the scope of the write (one action, one scope), so it does not ask the token for the record's :read, but ONLY when the
+// token passes the scope check of EVERY ask of the write. Any other token reads checked and so learns what a get tells it: nothing of the
+// record without :read (not found). It is decided by the request alone, never by the refusal: a 403 that names a scope derived from the record's
+// state, or the denial of a rule, would tell a token with no scope of the resource that the record exists and what state it is in.
+// Law: Scopes.exact_scope
+func readUnder(ctx context.Context, r model.Resource, reqs ...model.Request) context.Context {
+	held, checked := model.ActorFrom(ctx).CheckedScopes()
+	if !checked {
+		return ctx
+	}
+	for _, req := range reqs {
+		if len(r.CheckScopes(held, req)) > 0 {
+			return ctx
+		}
+	}
+	return unchecked(ctx)
+}
+
 // admits is the one test of a write against the rule: the scope of req for old and rec (the record the write leaves; nil for a create,
 // a delete and a restore), the move and another edit asked of the rule twice, then rec in the scope and old in the scope, in that
 // order. The write (target) and the probe of the controls (denies) both call it, so a control offered is a write accepted. A scope
 // that fails, and a rec the scope leaves out, are a *model.Refusal; an old the scope leaves out is (false, nil); old is nil for a create.
 func admits(ctx context.Context, rd *reader, r model.Resource, req model.Request, old, rec model.Record) (bool, error) {
-	req.Old, req.New = old, rec
-	asks := []model.Request{req}
-	if m, ok := r.MoveByName(req.Action); ok && rec != nil && len(r.Edits(m, old, rec)) > 0 {
-		// the move and another edit: the rule is asked for the edits as well, and the record must be in both scopes
-		asks = append(asks, model.PlainAsk(req))
-	}
+	asks := asksOf(r, req, old, rec)
 	fs, err := scopeWith(ctx, rd, r, asks...)
 	if err != nil {
 		return false, err

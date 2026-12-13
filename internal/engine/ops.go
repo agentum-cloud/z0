@@ -322,7 +322,11 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 	req := request(ctx, r, op)
 	req.Old = old
 	hide := func(err error) error { // the answer to a refusal of this record: the error of target, nil for a record that is not found
-		_, can, gerr := get(ctx, tx, r, id, !model.IsLive(old)) // what a GET of this record would return
+		write := req
+		if write.Action == "" {
+			write.Action = named(ctx, r, old) // the route's action, before the hook derived one
+		}
+		_, can, gerr := get(readUnder(ctx, r, asksOf(r, write, old, rec)...), tx, r, id, !model.IsLive(old)) // what a GET of this record would return
 		if _, refused := errors.AsType[*model.Refusal](gerr); refused {
 			gerr = nil
 		}

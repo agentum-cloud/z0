@@ -319,7 +319,11 @@ func (r Resource) check() (ps []*Problem) {
 		}
 	}
 	ps = append(ps, r.checkUniques()...)
-	ps = append(ps, r.checkMoves()...)
+	moves := r.checkMoves()
+	ps = append(ps, moves...)
+	if len(moves) == 0 { // a bad move is told once: its catalogue row is not the scope's fault
+		ps = append(ps, r.checkScopes()...)
+	}
 	if _, digest := r.DigestField(); !r.Changes(OpPatch) && (len(r.Moves) > 0 || digest) { // the one write of either is a patch, which Changes refuses
 		ps = append(ps, bad(r.Name, "", "resource %q is Immutable: a record of it is created and deleted, never changed, so it can declare no action and no Digest field (their one write is a patch)", r.Name))
 	}

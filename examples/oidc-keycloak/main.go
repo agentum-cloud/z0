@@ -13,7 +13,8 @@ import (
 )
 
 // Order is an order of one organisation. Who may read and write it is the table of seed.json: a member of its org (a Membership)
-// whose token holds orders:read for a get and a list, orders:write for the rest.
+// whose token holds orders:read for a get, orders:list for a list and the name of each write (orders:create, orders:patch, ...) for it: the
+// check of the token is z0's, one name for each operation. The rows also test orders:read and orders:write, the name Scopes() declares.
 type Order struct{ z0.Schema }
 
 // Scopes declares orders:write, which no operation of the resource names, so a row of seed.json may test it.

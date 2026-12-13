@@ -48,7 +48,7 @@ func TestEvaluateScope(t *testing.T) {
 		"evaluate and the version":     {"ann~decisions.evaluate~decision_versions.read", given, "", 200},
 		"update is not evaluate":       {"ann~decisions.read~decisions.update~refunds.read", stored, "insufficient_scope", 403},
 		"read is not evaluate":         {"ann~decisions.read~decision_versions.read", given, "insufficient_scope", 403},
-		"no scope of decisions":        {"ann~refunds.read", stored, "insufficient_scope", 403}, // the rows let ann get the decision: the read is covered by the action's scope
+		"no scope of decisions":        {"ann~refunds.read", stored, "not_found", 404}, // the token holds no scope of the decision: it is told nothing of it, as of an absent id
 		"the rule denies, not a scope": {"bot~decisions.read~refunds.read", stored, "forbidden", 403},
 		"evaluate, no record scope":    {"ann~decisions.evaluate", stored, "not_found", 404},
 	} {

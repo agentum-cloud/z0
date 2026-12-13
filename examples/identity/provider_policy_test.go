@@ -150,7 +150,7 @@ func newRig(t *testing.T, edit func(tables []any) []any) *rig {
 	_, _ = rand.Read(kek)
 	ctx := context.Background()
 	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: apiAudience, Issuer: "http://localhost"},
-		identity.WithKeyEncryptionKey(kek), identity.WithScopes("notes:read", "notes:write"))
+		identity.WithKeyEncryptionKey(kek), identity.WithScopes("notes:read", "notes:list"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func (r *rig) operatorClient(name, ceiling string, trusted bool) string {
 	id := hex.EncodeToString(b[:])
 	if _, err := r.pool.Exec(context.Background(), `INSERT INTO oauth_clients (id, version, created_at, updated_at, created_by, created_kind, client_id, name, redirect_uris, post_logout_redirect_uris,
 		allowed_scopes, kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source)
-		VALUES (gen_random_uuid(), 1, now(), now(), 'cli', 'person', $1, $2, jsonb_build_array($3::text), '[]', 'notes:read notes:write', $4, 'none', true, $5, 'static')`,
+		VALUES (gen_random_uuid(), 1, now(), now(), 'cli', 'person', $1, $2, jsonb_build_array($3::text), '[]', 'notes:read notes:list', $4, 'none', true, $5, 'static')`,
 		id, name, appCallback, ceiling, trusted); err != nil {
 		r.t.Fatal(err)
 	}
@@ -354,7 +354,7 @@ func (r *rig) operatorClient(name, ceiling string, trusted bool) string {
 // apiClient registers a client by the API as the person with this token.
 func (r *rig) apiClient(token, name, ceiling string) (int, string, string) {
 	r.t.Helper()
-	body := fmt.Sprintf(`{"name":%q,"redirect_uris":[%q],"allowed_scopes":"notes:read notes:write","kind_ceiling":%q}`, name, appCallback, ceiling)
+	body := fmt.Sprintf(`{"name":%q,"redirect_uris":[%q],"allowed_scopes":"notes:read notes:list","kind_ceiling":%q}`, name, appCallback, ceiling)
 	st, out := r.api(token, "POST", "/oauth_clients", body)
 	var rec struct {
 		ClientID string `json:"client_id"`
