@@ -18,7 +18,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-const secret = "hosts-b-secret" // the value of the Redacted setting no caller but carol (the reveal row) may learn
+const secret = "hosts-b-secret" // the value of the Redacted setting no caller but carol (whom the hide row spares) may learn
 
 type rig struct {
 	t   *testing.T
@@ -259,13 +259,13 @@ func TestAnAgentAsksAndAPersonVotes(t *testing.T) {
 	}
 }
 
-// The value of a Redacted setting reaches no caller but carol, whom the reveal row names, by REST (list, get, filter, sort, a write), /batch
+// The value of a Redacted setting reaches no caller but carol, whom the hide row spares, by REST (list, get, filter, sort, a write), /batch
 // and MCP (the tool open), and carol reads it.
-func TestARedactedValueIsInvisibleExceptToTheRevealRowsActor(t *testing.T) {
+func TestARedactedValueIsInvisibleExceptToTheActorTheHideRowSpares(t *testing.T) {
 	redactedIsInvisible(t, false)
 }
 
-// The table refuses a writer on a Redacted key as it refuses a reader: alice, whom the reveal row does not name, cannot create the key or
+// The table refuses a writer on a Redacted key as it refuses a reader: alice, whom the hide row does not spare, cannot create the key or
 // delete carol's row (the deny row hide, 403 on a create), and the answer holds no value. Carol writes.
 func TestTheTableRefusesAWriterOnARedactedKey(t *testing.T) {
 	g := newRig(t)
@@ -284,18 +284,18 @@ func TestTheTableRefusesAWriterOnARedactedKey(t *testing.T) {
 	if c < 400 || strings.Contains(b, secret) {
 		t.Errorf("alice deletes carol's row: %d %s", c, b)
 	}
-	if c, _ := g.set("carol", "shop.net.hosts@eu", `"b"`); c != 201 {
+	if c, _ := g.set("carol", "shop.net.hosts@eu", `"a"`); c != 201 {
 		t.Errorf("carol writes the qualified row: %d", c)
 	}
 }
 
 // The same when the row says redacted=false for a key the release now declares Redacted (a row written by an older release in a rolling
-// deploy): the reveal row reads the stamp, so the row is seen, but core hides its value from every caller, carol too, by this release's
+// deploy): the hide row reads the stamp, so the row is seen, but core hides its value from every caller, carol too, by this release's
 // declaration (it can only hide more), and the value is no filter or sort key.
 func TestAStaleRedactedFlagHidesNothingLess(t *testing.T) { redactedIsInvisible(t, true) }
 
 // A caller who may not read a setting cannot tell by a request whether it exists: a request to change a Redacted setting, by a caller
-// the reveal row does not name, is refused as the request for an id that is not there is, and carol, who may read it, makes it.
+// the hide row does not spare, is refused as the request for an id that is not there is, and carol, who may read it, makes it.
 func TestARequestForARedactedSettingIsNoOracle(t *testing.T) {
 	g := newRig(t)
 	code, m := g.set("carol", "shop.net.hosts", `"`+secret+`"`)
@@ -320,7 +320,7 @@ func TestARequestForARedactedSettingIsNoOracle(t *testing.T) {
 	}
 }
 
-// A request for a Redacted setting holds no value: bob, whom the reveal row does not name, and so gets a 404 on the setting, reads the request as it
+// A request for a Redacted setting holds no value: bob, whom the hide row does not spare, and so gets a 404 on the setting, reads the request as it
 // is stored and learns nothing of the value, nor its digest. The run of the value passes; another value is a 409.
 func TestARequestForARedactedSettingHoldsNoValue(t *testing.T) {
 	g := newRig(t)
@@ -379,7 +379,7 @@ func redactedIsInvisible(t *testing.T, stale bool) {
 			t.Fatalf("carol reads it: %d %s", code, body)
 		}
 		if b := g.mcpOpen("carol", "/settings/"+id); !strings.Contains(b, secret) {
-			t.Fatalf("carol, whom the reveal row names, opens it through MCP and gets no value: %s", b)
+			t.Fatalf("carol, whom the hide row spares, opens it through MCP and gets no value: %s", b)
 		}
 	}
 	seen := func(body string) bool { return !stale && strings.Contains(body, "shop.net.hosts") } // the stale row's key is seen, not its value

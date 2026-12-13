@@ -13,12 +13,12 @@ An application of `contrib/settings` whose policy is data: who reads and writes 
   counts the votes with `by_author` false.
 - Only a person acting for themselves votes: the row `approve-person-only` refuses an agent and a person acting through one. An agent may ask,
   and a person approves. A vote is withdrawn only by who made it (`withdraw-own-only`); the requester cancels a request (`cancel-own`).
-- `shop.net.hosts` is Redacted: the deny row `hide` (every action, `redacted` is true) refuses it to every account but carol, whom the allow row
-  `reveal` above it names; so alice cannot read, create or delete it, and a request to change a record she cannot read is answered as one for an
-  id that is not there.
+- `shop.net.hosts` is Redacted: the deny row `hide` (every action, `redacted` is true) refuses it to every account but carol, whom its condition
+  spares (a deny row wins over every allow row, so the exemption is in the deny row); so alice cannot read, create or delete it, and a request
+  to change a record she cannot read is answered as one for an id that is not there.
 - `shop.api.max` is an ordinary setting: it applies at once.
 
-The login of `login.go` is a trial: the bearer token names the caller (alice and bob are persons, carol is the one the `reveal` row names, viewer only reads, bot is
+The login of `login.go` is a trial: the bearer token names the caller (alice and bob are persons, carol is the one the `hide` row spares, viewer only reads, bot is
 an agent, viabot is alice acting through bot). Put your own login in its place.
 
 `go test ./...` runs against PostgreSQL (`Z0_TEST_PG`, skipped when none answers).

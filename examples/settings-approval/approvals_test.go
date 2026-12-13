@@ -95,9 +95,11 @@ func TestAVoteOncePerAccountAtOnce(t *testing.T) {
 func TestNeedsApprovalRow(t *testing.T) {
 	g := newRig(t)
 	c, b, _ := g.do("alice", "POST", "/settings", `{"key":"shop.api.burst","value":"9"}`)
-	refused(t, "a direct create", c, b, "needs-approval")
+	// A create the rows refuse is answered as the rows judge the record before the Hook stamps it (the Hook returns z0.ErrAsRule): no key, so
+	// the row named is the one every unstamped create meets (hide: redacted is still its default), the same for every key.
+	refused(t, "a direct create", c, b, "hide")
 	c, b, _ = g.do("alice", "POST", "/settings", `{"key":"shop.api.page@eu","value":"9"}`)
-	refused(t, "a direct create of a qualified key", c, b, "needs-approval")
+	refused(t, "a direct create of a qualified key", c, b, "hide")
 	if code, m := g.set("alice", "shop.api.max", "100"); code != 201 || m["status"] != "active" {
 		t.Errorf("a key no row lists: %d %v", code, m)
 	}

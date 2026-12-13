@@ -14,12 +14,9 @@
     ]}}}}
    ],
    "rows": [
-    {"key": "reveal", "then": {"effect": "allow"}, "when": {"all": [
-     {"field": "redacted", "eq": true},
-     {"field": "$actor.id", "eq": "carol"}
-    ]}},
     {"key": "hide", "then": {"effect": "deny"}, "when": {"all": [
-     {"field": "redacted", "eq": true}
+     {"field": "redacted", "eq": true},
+     {"field": "$actor.id", "ne": "carol"}
     ]}},
     {"key": "needs-approval", "then": {"effect": "deny"}, "when": {"all": [
      {"field": "$request.action", "in": ["create", "update", "patch", "delete", "restore"]},
