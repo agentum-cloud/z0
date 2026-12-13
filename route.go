@@ -84,9 +84,6 @@ func tailOf(p string) (prefix string, ok bool) {
 // openAPIPath is p as OpenAPI writes it: {name...} is {name}.
 func openAPIPath(p string) string { return strings.Replace(p, "...}", "}", 1) }
 
-// isTailRoute says d is the public GET route of a tail.
-func (d routeDecl) isTail() bool { _, ok := tailOf(d.Path); return ok }
-
 // catalogueRow is a row of a resource's catalogue and the resource.
 type catalogueRow struct {
 	res model.Resource
@@ -181,15 +178,16 @@ func (c config) bearerTable(rs []model.Resource) map[string]map[string]http.Hand
 	return t
 }
 
-// crossSet is the paths a browser may write from another origin: Plugin.CrossOrigin's and the routes' with CrossOrigin.
+// crossSet is the operations a browser may write from another origin, by [rest.CrossKey]: the routes' with CrossOrigin by their method and
+// path, never by the path alone, and Plugin.CrossOrigin's paths (the legacy one, which names no method) for any method.
 func (c config) crossSet() map[string]bool {
-	m := maps.Clone(c.cross)
-	if m == nil {
-		m = map[string]bool{}
+	m := map[string]bool{}
+	for p := range c.cross {
+		m[rest.CrossKey("", p)] = true
 	}
 	for _, d := range c.routes {
 		if d.CrossOrigin {
-			m[d.Path] = true
+			m[rest.CrossKey(d.Method, d.Path)] = true
 		}
 	}
 	return m
@@ -223,8 +221,8 @@ func (c config) routePaths() []string {
 }
 
 // pick is the handler of method among ms, or the Allow header of the 405: HEAD is served by the GET handler, the any-method handler ("")
-// serves what no method names, and the preflight of a CrossOrigin path is served by the handler of the path.
-func pick(ms map[string]http.Handler, method string, cross bool) (http.Handler, string) {
+// serves what no method names.
+func pick(ms map[string]http.Handler, method string) (http.Handler, string) {
 	if h, ok := ms[method]; ok {
 		return h, ""
 	}
@@ -235,18 +233,20 @@ func pick(ms map[string]http.Handler, method string, cross bool) (http.Handler, 
 		return h, ""
 	}
 	methods := slices.Sorted(maps.Keys(ms))
-	if cross && method == http.MethodOptions && len(methods) > 0 {
-		return ms[methods[0]], ""
-	}
 	if _, ok := ms[http.MethodGet]; ok {
 		methods = append(methods, http.MethodHead)
 	}
 	return nil, strings.Join(methods, ", ")
 }
 
-// serveRoute serves r by the handler of ms for its method, or answers 405 with Allow.
-func serveRoute(w http.ResponseWriter, r *http.Request, ms map[string]http.Handler, cross bool) {
-	h, allow := pick(ms, r.Method, cross)
+// serveRoute serves r by the handler of ms for its method, or answers 405 with Allow. The preflight of a CrossOrigin operation (cross, by
+// method and path) is served by the handler of the method it asks for; the preflight of another method is a 405.
+func serveRoute(w http.ResponseWriter, r *http.Request, ms map[string]http.Handler, cross map[string]bool) {
+	method := r.Method
+	if asked := r.Header.Get("Access-Control-Request-Method"); method == http.MethodOptions && asked != "" && rest.Crossed(cross, r) {
+		method = asked
+	}
+	h, allow := pick(ms, method)
 	if h == nil {
 		w.Header().Set("Allow", allow)
 		rest.Authentication(w, http.StatusMethodNotAllowed, "this path is served for "+allow+" only")

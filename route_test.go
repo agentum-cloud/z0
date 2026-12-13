@@ -121,6 +121,37 @@ func TestMountedRoutesAreTheDeclarations(t *testing.T) {
 	}
 }
 
+// CrossOrigin is the operation's, method and path: a GET marked CrossOrigin opens the GET of its path, never the POST of the same path
+// (a cross-origin POST is a 403, and the preflight of a POST is a 405), and the preflight of the GET is the GET handler's.
+func TestCrossOriginIsKeyedByMethodAndPath(t *testing.T) {
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{Mailbag{}}, routedPlugin(
+		Route{Method: "GET", Path: "/open", ID: "open_get", Public: true, CrossOrigin: true, Handler: text("get")},
+		Route{Method: "POST", Path: "/open", ID: "open_post", Public: true, Handler: text("post")},
+	))
+	site := []string{"Origin", "https://evil.example.com", "Sec-Fetch-Site", "cross-site"}
+	preflight := func(method string) []string {
+		return append([]string{"Access-Control-Request-Method", method}, site...)
+	}
+	for _, c := range []struct {
+		method string
+		h      []string
+		code   int
+		want   string
+	}{
+		{"GET", site, 200, "get GET /open"},
+		{"POST", site, 403, ""},
+		{"POST", nil, 200, "post POST /open"},
+		{"OPTIONS", preflight("GET"), 200, "get OPTIONS /open"},
+		{"OPTIONS", preflight("POST"), 405, ""},
+	} {
+		code, body := send(t, c.method, ts.URL+"/open", "", "", c.h...)
+		if code != c.code || (c.want != "" && body != c.want) {
+			t.Errorf("%s /open %v: %d %q, want %d %q", c.method, c.h, code, body, c.code, c.want)
+		}
+	}
+}
+
 func TestStartRefusesABadRoute(t *testing.T) {
 	t.Parallel()
 	ok := text("x")

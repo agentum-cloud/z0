@@ -17,7 +17,7 @@ import (
 // rebinding) is then read as same-origin, and would read and delete every record. A deploy behind a proxy that forwards the Host
 // of its public name lists that name. Every connection also has the cross-origin protection of net/http: a write that a browser
 // sends from another origin is refused (but for the exact origins of origins, from Z0_TRUSTED_ORIGINS), a request without Origin or Sec-Fetch-Site (curl, a program, an MCP client) is not. The exact paths of cross
-// have the Host check only: their handler judges another origin itself.
+// have the Host check only: their handler judges another origin itself. cross is keyed by [CrossKey], the method and the path of an operation.
 func Guard(h http.Handler, hosts []string, cross map[string]bool, origins ...string) http.Handler {
 	cop := http.NewCrossOriginProtection()
 	for _, o := range origins { // validated by the caller: a bad one is a start error, never a silent drop
@@ -35,12 +35,25 @@ func Guard(h http.Handler, hosts []string, cross map[string]bool, origins ...str
 	})
 	guarded := cop.Handler(hosted)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if cross[r.URL.Path] {
+		if Crossed(cross, r) {
 			hosted.ServeHTTP(w, r)
 			return
 		}
 		guarded.ServeHTTP(w, r)
 	})
+}
+
+// CrossKey is the key of an operation in the set Guard takes: its method and path. An empty method is any method.
+func CrossKey(method, path string) string { return method + " " + path }
+
+// Crossed says r is a request of an operation in cross: its method and path, or any method of its path. A preflight (OPTIONS with an
+// Access-Control-Request-Method) is the preflight of the method it asks for, so that one method opened never opens another.
+func Crossed(cross map[string]bool, r *http.Request) bool {
+	method := r.Method
+	if asked := r.Header.Get("Access-Control-Request-Method"); method == http.MethodOptions && asked != "" {
+		method = asked
+	}
+	return cross[CrossKey(method, r.URL.Path)] || cross[CrossKey("", r.URL.Path)]
 }
 
 // knownHost says host (with or without a port) is empty (HTTP/1.0 sends none, a browser never does), an IP address, localhost, or one of extra.

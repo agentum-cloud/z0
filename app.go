@@ -113,7 +113,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	if c.auth != nil && len(cross) > 0 { // a preflight carries no token: it passes, with no principal, to what serves the path
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if cross[r.URL.Path] && r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" && rest.Crossed(cross, r) {
 				mw.ServeHTTP(w, ac.pass(r, model.WithActor(r.Context(), model.Actor{}), false))
 				return
 			}
@@ -197,7 +197,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if bearer := c.bearerTable(ers); len(bearer) > 0 { // the routes behind the token, after the token is checked and the middleware has run
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if ms, ok := bearer[r.URL.Path]; ok {
-				serveRoute(w, r, ms, cross[r.URL.Path])
+				serveRoute(w, r, ms, cross)
 				return
 			}
 			api.ServeHTTP(w, r)
@@ -213,7 +213,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 				if own[r.URL.Path] && len(authorization) > 0 { // what the client sent, never what a middleware added
 					pr.Header["Authorization"] = slices.Clone(authorization)
 				}
-				serveRoute(w, pr, ms, cross[r.URL.Path])
+				serveRoute(w, pr, ms, cross)
 			} else {
 				http.NotFound(w, r)
 			}
