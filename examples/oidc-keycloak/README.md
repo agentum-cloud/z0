@@ -43,8 +43,8 @@ curl -si localhost:8181/orders | head -4     # no token: 401 and the address of 
 ```
 
 Only `orders:read` and `orders:write` are optional client scopes: a token has one only when it asks (`scope=`) and the user has the matching realm role
-(`realm.json`: a role scope mapping per scope). Asking for both as `bob` gives `orders:read` only. The other names of the catalogue (`orders:create`,
-`orders:update`, `orders:delete`, `orders:restore`, and the five `memberships:*`) are default client scopes with no role mapping: every token holds them.
+(`realm.json`: a role scope mapping per scope). Asking for both as `bob` gives `orders:read` only. The other names of the catalogue (`orders:list`, `orders:create`,
+`orders:update`, `orders:patch`, `orders:delete`, `orders:restore`, and the seven `memberships:*`) are default client scopes with no role mapping: every token holds them.
 
 ## What was checked in a real token
 

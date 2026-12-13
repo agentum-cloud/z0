@@ -26,10 +26,10 @@ func TestANarrowedLoginIsHeldToItsScopes(t *testing.T) {
 	}
 	r.exec(t, `UPDATE identity.token SET scopes = ARRAY['notes:read','notes:list'] WHERE kind = 'access' AND client_id IS NULL`)
 	if c, b, _ := r.do(t, "POST", "/notes", login, `{"name":"narrow"}`); c != 403 || b["code"] != "insufficient_scope" || b["scope"] != "notes:create" {
-		t.Errorf("a login narrowed to notes:read creates: %d %v", c, b)
+		t.Errorf("a login narrowed to notes:read and notes:list creates:%d %v", c, b)
 	}
 	if c, b, _ := r.do(t, "GET", "/notes", login, ""); c != 200 {
-		t.Errorf("a login narrowed to notes:read reads: %d %v", c, b)
+		t.Errorf("a login narrowed to notes:read and notes:list lists:%d %v", c, b)
 	}
 	if n := r.count(t, `SELECT count(*) FROM notes WHERE name = 'narrow'`); n != 0 {
 		t.Errorf("a refused create wrote %d notes", n)
@@ -52,7 +52,7 @@ func TestAClientTokenIsHeldToItsScopesByZ0_RESTAndMCP(t *testing.T) {
 		return tok
 	}
 	lacking := client("a", "notes:read", "notes:write") // names no scope of a create
-	holding := client("b", "notes:read", "notes:create")
+	holding := client("b", "notes:read", "notes:list", "notes:create")
 	// the login's token is not checked
 	if c, b, _ := r.do(t, "POST", "/notes", s(tk, "access_token"), `{"name":"open-login"}`); c != 201 {
 		t.Errorf("a login creates: %d %v", c, b)

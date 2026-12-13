@@ -141,6 +141,38 @@
       }
     },
     {
+      "name": "orders:list",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "orders:patch",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "memberships:list",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "memberships:patch",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
       "name": "memberships:read",
       "protocol": "openid-connect",
       "attributes": {
@@ -250,7 +282,11 @@
     "orders:update",
     "orders:delete",
     "orders:restore",
+    "orders:list",
+    "orders:patch",
     "memberships:read",
+    "memberships:list",
+    "memberships:patch",
     "memberships:create",
     "memberships:update",
     "memberships:delete",
@@ -288,7 +324,11 @@
         "orders:update",
         "orders:delete",
         "orders:restore",
+        "orders:list",
+        "orders:patch",
         "memberships:read",
+        "memberships:list",
+        "memberships:patch",
         "memberships:create",
         "memberships:update",
         "memberships:delete",
@@ -317,7 +357,11 @@
         "orders:update",
         "orders:delete",
         "orders:restore",
+        "orders:list",
+        "orders:patch",
         "memberships:read",
+        "memberships:list",
+        "memberships:patch",
         "memberships:create",
         "memberships:update",
         "memberships:delete",
