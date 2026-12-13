@@ -121,6 +121,16 @@ func (c config) hideStale(rs []model.Resource) []model.Resource {
 	if f, has := r.Field("redacted"); !ok || !has || f.Type != model.Bool || r.Policy == nil {
 		return rs
 	}
+	out := slices.Clone(rs)
+	i := slices.IndexFunc(out, func(x model.Resource) bool { return x.Name == r.Name })
+	if _, has := r.Field("value"); has { // a row stamped redacted keeps no value in the trail: the mask below is the reader's, the writer the rows spare sees it
+		out[i].Redacts = func(rec model.Record) []string {
+			if v, _ := rec["redacted"].(bool); v {
+				return []string{"value"}
+			}
+			return nil
+		}
+	}
 	var keys []any
 	for _, s := range c.settings {
 		if d := s.decl(); d.redacted {
@@ -128,7 +138,7 @@ func (c config) hideStale(rs []model.Resource) []model.Resource {
 		}
 	}
 	if len(keys) == 0 {
-		return rs
+		return out
 	}
 	// ponytail: a resource without base is matched on key alone, so its qualified rows ("k@q") are not hidden here; contrib/settings has base
 	by := "key"
@@ -144,8 +154,6 @@ func (c config) hideStale(rs []model.Resource) []model.Resource {
 	if _, has := r.Field("value"); has {
 		fields = append(fields, "value")
 	}
-	out := slices.Clone(rs)
-	i := slices.IndexFunc(out, func(x model.Resource) bool { return x.Name == r.Name })
 	rule := r.Policy
 	out[i].Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
 		d, err := rule(ctx, rd, req)

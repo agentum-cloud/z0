@@ -11,7 +11,9 @@ import (
 )
 
 // The settings of the app. Which of them a client may not write directly is the row "needs-approval" of policy/seed.json: shop.api.page and
-// shop.api.burst. A write of them is an ordinary request that cites an approval_request (the header Approval-Request) which another person voted on.
+// shop.api.burst, and core's z0.data.keep_for and z0.data.erase_after, which are as strong as a delete and an erase (a retention window makes the
+// pass delete and erase every record past it). A write of them is an ordinary request that cites an approval_request (the header Approval-Request)
+// which another person voted on.
 var (
 	page  = &z0.Setting[int]{Key: "shop.api.page", Default: 20, Min: 1, Max: 100, Live: true}
 	burst = &z0.Setting[int]{Key: "shop.api.burst", Default: 5, Min: 1, Max: 50, Live: true}

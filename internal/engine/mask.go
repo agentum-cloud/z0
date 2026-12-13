@@ -85,7 +85,7 @@ func hiddenNames(tx model.Tx, r model.Resource, shown map[string]model.Cond, rec
 }
 
 // hiddenOf is the names an audit trigger keeps no value of (Tx.Announce), sorted: the fields the writer's own mask (rd.mask) hides on recs
-// (hiddenNames), the fields the table in force leaves out of some allow get or list row (whatever the row's conditions and whatever the
+// (hiddenNames), the fields r.Redacts names on each of recs (a settings row stamped redacted), the fields the table in force leaves out of some allow get or list row (whatever the row's conditions and whatever the
 // writer sees: a reader of the trail may see less than the writer did), and every Secret or Digest field of the live schema (a Digest is a
 // Secret), so a trigger made before the field was a Secret still keeps no value of it. Any side alone would leak, so all count. The table's
 // side asks no rule: it is what the rule of this write already read (rd.hides), and only a write the rows did not judge reads the table (r.Hides).
@@ -97,6 +97,13 @@ func hiddenOf(ctx context.Context, rd *reader, r model.Resource, recs ...model.R
 	for _, f := range r.Fields {
 		if f.Secret {
 			names = append(names, f.Name)
+		}
+	}
+	if r.Redacts != nil {
+		for _, rec := range recs {
+			if rec != nil {
+				names = append(names, r.Redacts(rec)...)
+			}
 		}
 	}
 	table := rd.hides

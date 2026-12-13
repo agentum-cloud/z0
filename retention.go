@@ -50,14 +50,14 @@ func (a *App) retain(ctx context.Context, stderr io.Writer) {
 	slices.Sort(names)
 	win := map[string]time.Duration{} // erase_after of each resource
 	for _, n := range names {
+		// each key is read on its own: a delete the rows refuse does not keep the erase of the same resource from its window
 		k, err := keepFor.committedAt(rctx, keepFor.Key+"@"+n)
 		if err == nil && k > 0 {
 			err = a.keep(rctx, n, now.Add(-k))
 		}
-		if err == nil {
-			win[n], err = eraseAfter.committedAt(rctx, eraseAfter.Key+"@"+n)
-		}
-		if err != nil && ctx.Err() == nil {
+		var werr error
+		win[n], werr = eraseAfter.committedAt(rctx, eraseAfter.Key+"@"+n)
+		if err = errors.Join(err, werr); err != nil && ctx.Err() == nil {
 			_, _ = fmt.Fprintf(stderr, "z0: retention of %s: %v\n", n, err)
 		}
 	}

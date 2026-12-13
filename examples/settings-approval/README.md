@@ -3,9 +3,10 @@
 An application of `contrib/settings` whose policy is data: who reads and writes a setting, who asks for an approval and who votes is
 `policy/seed.json`, the decision tables put in force at the first start (`z0.WithSeed`). A module of its own, like `examples/orders`.
 
-- `shop.api.page` and `shop.api.burst` are listed by the deny row `needs-approval` of `setting`: a create, an update, a patch, a delete or a
-  restore of one is refused (403, the row's key) unless the request cites an `approval_request` that has a vote of `approve` by an account
-  that is no author of it. The other keys apply at once.
+- `shop.api.page`, `shop.api.burst` and core's two retention keys `z0.data.keep_for` and `z0.data.erase_after` are listed by the deny row
+  `needs-approval` of `setting`: a create, an update, a patch, a delete or a restore of one is refused (403, the row's key) unless the request
+  cites an `approval_request` that has a vote of `approve` by an account that is no author of it. The retention keys are as strong as a delete and
+  an erase: a window makes the pass delete or erase every record past it, so they are listed here. The other keys apply at once.
 - The change is an ordinary request. The requester makes the `approval_request` (`POST /approval_requests` with `operation` such as
   `patch_setting`, the `record_id`, the `input` the run will send and `expires_at`), another person votes (`POST /approvals`), and the
   requester runs the change with the header `Approval-Request: <id>`. The request is for that operation, record, version of the record

@@ -230,6 +230,11 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 			only[n.Resource][string(OpUpdate)] = n.owner
 		}
 	}
+	for res, m := range only { // a claim on delete covers erase (an erase is never easier than a delete), unless an entry claims erase itself
+		if o, ok := m[string(OpDelete)]; ok && m[string(OpErase)] == "" {
+			only[res][string(OpErase)] = o
+		}
+	}
 	confirms := map[string]map[string]bool{} // the Confirms entries, by resource (handlerFault has checked each is an Only action of its handler)
 	for _, m := range c.marks {
 		for _, n := range m.Confirms {

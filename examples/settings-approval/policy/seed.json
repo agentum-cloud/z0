@@ -20,7 +20,7 @@
     ]}},
     {"key": "needs-approval", "then": {"effect": "deny"}, "when": {"all": [
      {"field": "$request.action", "in": ["create", "update", "patch", "delete", "restore"]},
-     {"field": "base", "in": ["shop.api.page", "shop.api.burst"]},
+     {"field": "base", "in": ["shop.api.page", "shop.api.burst", "z0.data.keep_for", "z0.data.erase_after"]},
      {"any": [
       {"field": "$request.approval_request", "eq": null},
       {"field": "$input.votes", "lt": 1}

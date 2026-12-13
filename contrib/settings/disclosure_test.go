@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // A caller the rows refuse learns nothing of the key from the refusal: the rows answer before the value is looked at, so whatever the
@@ -41,4 +43,34 @@ func TestARefusedWriterLearnsNothingOfTheKey(t *testing.T) {
 	h.must(422, "ann"+sc, "POST", "/settings", `{"key":"shop.net.hosts","value":"\"zzz\""}`)
 	h.must(422, "ann"+sc, "POST", "/settings", `{"key":"shop.net.nothing","value":"\"a\""}`)
 	h.must(201, "ann"+sc, "POST", "/settings", `{"key":"shop.net.hosts","value":"\"a\""}`)
+}
+
+// G4 L2: a writer the rows admit on ONE base only. Her create of that key is 201, and her refused creates (a Redacted key, an open key she lacks,
+// an undeclared key, a qualified one) all answer the same status and body: the 403 names the first row the declared record meets (hide: redacted is
+// still its default), so the refusal does not tell her which keys are Redacted. A test that refuses through an actor-wide deny row misses it.
+func TestAWriterAllowedOnOneBaseLearnsNothingOfTheOthers(t *testing.T) {
+	other := &z0.Setting[int]{Key: "shop.api.other", Default: 5, Min: 1, Max: 9, Live: true}
+	h := scoped(t, table(
+		`{"key":"hide","when":{"all":[{"field":"redacted","eq":true},{"field":"$actor.id","ne":"carol"}]},"then":{"effect":"deny"}}`,
+		`{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}`,
+		`{"key":"page-only","when":{"all":[{"field":"base","eq":"shop.api.max_page"},{"field":"$request.action","in":["create","update","patch","delete","restore"]}]},"then":{"effect":"allow"}}`),
+		maxPage, other, hosts)
+	const sc = fullScopes
+	first := ""
+	for _, body := range []string{
+		`{"key":"shop.net.hosts","value":"\"a\""}`, `{"key":"shop.api.other","value":"3"}`, `{"key":"shop.net.nothing","value":"3"}`,
+		`{"key":"shop.api.other@eu","value":"3"}`, `{"key":"shop.net.hosts@eu","value":"\"a\""}`,
+	} {
+		code, m := h.call("ann"+sc, "POST", "/settings", body)
+		got := fmt.Sprintf("%d %v", code, m)
+		if code != 403 || !strings.Contains(got, "hide") {
+			t.Errorf("ann POST %s: %s, want 403 by the row hide", body, got)
+		}
+		if first == "" {
+			first = got
+		} else if got != first {
+			t.Errorf("ann POST %s answers %q, another key answered %q", body, got, first)
+		}
+	}
+	h.must(201, "ann"+sc, "POST", "/settings", `{"key":"shop.api.max_page","value":"7"}`)
 }

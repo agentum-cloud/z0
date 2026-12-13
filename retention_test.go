@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -193,6 +194,34 @@ func TestEraseWindowsFollowTheEdges(t *testing.T) {
 	}
 }
 
+// G4 L4: on a cycle of resources (TwinA and TwinB name each other) a window of never is no order: the windows are set one by one or in one /batch,
+// and the second must equal the first (the Lean Mono allows equal windows); an unequal one is 422 either way.
+func TestEraseWindowsOfACycleAreSetEqual(t *testing.T) {
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{TwinA{}, TwinB{}, Knob{}}, plugSettings(sMax), plugSettingsResource("knobs"))
+	post := func(key, value string) int {
+		c, _, _ := hdo(t, "POST", ts.URL+"/knobs", `{"key":"`+key+`","value":"`+value+`"}`)
+		return c
+	}
+	const a, b = "z0.data.erase_after@twina", "z0.data.erase_after@twinb"
+	if c := post(a, days5); c != 201 {
+		t.Fatalf("the first window of the cycle: %d, want 201", c)
+	}
+	if c := post(b, days8); c != 422 {
+		t.Errorf("a second window that differs: %d, want 422", c)
+	}
+	if c := post(b, days5); c != 201 {
+		t.Errorf("a second window that equals the first: %d, want 201", c)
+	}
+	_, ts2 := postgresApp(t, []Interface{TwinA{}, TwinB{}, Knob{}}, plugSettings(sMax), plugSettingsResource("knobs"))
+	op := func(key, value string) string {
+		return `{"resource":"knobs","op":"create","body":{"key":"` + key + `","value":"` + value + `"}}`
+	}
+	if c, _, body := hdo(t, "POST", ts2.URL+"/batch", `{"operations":[`+op(a, days9)+`,`+op(b, days9)+`]}`); c != 200 {
+		t.Errorf("both windows of the cycle in one /batch: %d %s, want 200", c, body)
+	}
+}
+
 // Law: Reference.due_closure_erasable. Go-must (15): the pass erases a deleted record past its window and past the floor of 8 days: 9 d with a
 // window of 1 d goes, 7 d stays (the floor), 9 d with a window of 30 d or none stays.
 func TestThePassErasesPastWindowAndFloor(t *testing.T) {
@@ -295,12 +324,56 @@ func TestARefusedMemberKeepsWhatItNames(t *testing.T) {
 	}
 }
 
+// Husk is a resource whose rows refuse the delete of the retention pass and admit everything else, its erase too.
+type Husk struct{ Schema }
+
+func (Husk) Fields() []Field { return []Field{String("note").MaxLen(20).Optional()} }
+
+func init() {
+	rowsOf[reflect.TypeOf(Husk{})] = `[{"key":"no-pass-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.handler","eq":"z0_retention"}]},"then":{"effect":"deny"}},` + allowRow + `]`
+}
+
+// G4 F5 (the correctness review's probe): each retention key of a resource is read on its own. A keep_for whose delete the rows refuse (said in one
+// line) does not keep the erase_after of the same resource from erasing the deleted record past its window.
+func TestARefusedKeepDoesNotSkipTheEraseOfTheSameResource(t *testing.T) {
+	t.Parallel()
+	a, ts, pool := retWorld(t, []Interface{Husk{}}, map[string]string{"z0.data.keep_for@husk": day1, "z0.data.erase_after@husk": day1})
+	gone := erased(t, ts.URL, "husks", `{"note":"gone"}`)
+	ageDeleted(t, pool, "husks", gone, 9)
+	_, _, b := hdo(t, "POST", ts.URL+"/husks", `{"note":"old"}`)
+	live := idOf(t, b)
+	execSQL(t, pool, `UPDATE husks SET created_at = now() - interval '10 days' WHERE id = $1`, live)
+	var log bytes.Buffer
+	a.retain(t.Context(), &log)
+	if rowCount(t, pool, "husks", gone) != 0 {
+		t.Errorf("the deleted record past its window stayed: %s", log.String())
+	}
+	if rowCount(t, pool, "husks", live) != 1 || !strings.Contains(log.String(), "retention of husk") {
+		t.Errorf("the live old record or the refusal line is wrong: %q", log.String())
+	}
+}
+
+// G4 F1: the loop of the app runs the pass. With a short purgeEvery a tick alone, with no call of the pass, erases a due record (G7 moves the
+// loop to a schedule: this test follows it). Not parallel: purgeEvery is read by every app that starts.
+func TestTheLoopRunsTheRetentionPass(t *testing.T) {
+	t.Cleanup(func() { purgeEvery.Set(0) })
+	purgeEvery.Set(20 * time.Millisecond)
+	_, ts, pool := retWorld(t, []Interface{Order{}}, map[string]string{"z0.data.erase_after@order": day1})
+	id := erased(t, ts.URL, "orders", `{"number":"a"}`)
+	ageDeleted(t, pool, "orders", id, 9)
+	for end := time.Now().Add(20 * time.Second); rowCount(t, pool, "orders", id) != 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	}
+	if rowCount(t, pool, "orders", id) != 0 {
+		t.Error("the due record was not erased by the loop of the app")
+	}
+}
+
 // Law: Reference.due_closure_erasable. Go-must (18): keep_for is the only deleter of a trail a plugin owns: a request's delete or erase of its
 // rows is 403 whatever the rows say, the pass deletes (soft) the rows older than keep_for as the plugin's handler and leaves the younger, and
 // with no erase_after it erases nothing.
 func TestKeepForIsTheOnlyDeleter(t *testing.T) {
 	t.Parallel()
-	hd, opt := WithPlugin(Plugin{Name: "trail", Handler: Handler{Only: []Need{{Resource: "trail", Op: OpCreate}, {Resource: "trail", Op: OpDelete}, {Resource: "trail", Op: OpErase}}}})
+	hd, opt := WithPlugin(Plugin{Name: "trail", Handler: Handler{Only: []Need{{Resource: "trail", Op: OpCreate}, {Resource: "trail", Op: OpDelete}}}})
 	a, ts, pool := retWorld(t, []Interface{Trail{}}, map[string]string{"z0.data.keep_for@trail": day1}, opt)
 	var old, young string
 	err := Do(a.Context(t.Context()), AsHandler(hd), func(tx Tx) error {

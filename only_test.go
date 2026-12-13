@@ -174,6 +174,24 @@ func TestAnOnlyPatchCoversAPut(t *testing.T) {
 	}
 }
 
+// Only on delete covers an erase (G4 M1: an erase is never easier than a delete): under the allow-all table a person's erase of the chore the
+// handler deleted is 403, and so is a person's delete (the plugin's own pass erases it: TestKeepForIsTheOnlyDeleter).
+func TestAnOnlyDeleteCoversAnErase(t *testing.T) {
+	t.Parallel()
+	w, h := onlyWorld(t, []Need{{"chore", OpCreate}, {"chore", OpDelete}})
+	id := choreBy(t, w, AsHandler(h))["id"].(string)
+	ctx := w.app.Context(t.Context())
+	if code, _, b := hdo(t, "DELETE", w.base+"/chores/"+id, "", "If-Match", `"1"`); code != 403 {
+		t.Fatalf("ann's delete: %d %s, want 403", code, b)
+	}
+	if err := Do(ctx, AsHandler(h), func(tx Tx) error { _, err := tx.Delete("chore", id); return err }); err != nil {
+		t.Fatalf("the handler's delete: %v", err)
+	}
+	if code, b := erase(t, w.base, "chores", id, `"2"`); code != 403 {
+		t.Errorf("ann's erase of the chore the handler deleted: %d %s, want 403", code, b)
+	}
+}
+
 // The world line of L4 (G17): inside the handler's own Do an app Hook's Writer keeps the mark, so it can make an Only create. That is the
 // app's own Go code running with the handler's authority, not a request's.
 func TestAnAppHookInsideTheHandlersDoKeepsTheMarkForAnOnlyCreate(t *testing.T) {

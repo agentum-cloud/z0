@@ -322,6 +322,15 @@ func TestApprovalNamesADeletedRecord(t *testing.T) {
 		t.Errorf("a deleted deed Dave cannot read: %d %s; a missing one: %s: want the same answer", code, unread, gone)
 	}
 
+	// G4 L3: a restore and an erase have nothing to act on in a LIVE record: a request for either is unknown_reference, as for a missing one
+	live := f.make(apAlice, "/deeds", `{}`)
+	for _, op := range []string{"restore", "erase"} {
+		c, b := f.do(apBob, "POST", "/approval_requests", `{"operation":"`+op+`_deed","record_id":"`+live+`","input":{},"expires_at":"`+inAnHour()+`"}`)
+		if c != 422 || !strings.Contains(b, "unknown_reference") {
+			t.Errorf("a request to %s a live deed: %d %s, want 422 unknown_reference", op, c, b)
+		}
+	}
+
 	// a request for the erase, then a restore and a delete again: the version of the deleted record moved, so the citation is refused and stays open
 	stale := voted("erase", e)
 	if code, b := step("restore", e, "2", voted("restore", e)); code != 200 {

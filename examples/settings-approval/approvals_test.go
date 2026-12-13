@@ -113,6 +113,26 @@ func TestNeedsApprovalRow(t *testing.T) {
 	}
 }
 
+// G4 M3: core's retention keys are as strong as a delete and an erase (a window makes the pass delete or erase every record past it), so the
+// example lists them in its needs-approval row: a request another person voted on makes the window, and a change of it needs another.
+func TestTheRetentionKeysNeedApproval(t *testing.T) {
+	g := newRig(t)
+	body := `{"key":"z0.data.erase_after@approval","value":"864000000"}`
+	r := g.ask("alice", "create_setting", "", body)
+	g.mustVote("bob", r)
+	c, b := g.cited("alice", "POST", "/settings", body, r)
+	var m map[string]any
+	_ = json.Unmarshal([]byte(b), &m)
+	if c != 201 {
+		t.Fatalf("the create the request holds: %d %s", c, b)
+	}
+	id, _ := m["id"].(string)
+	c, b = g.cited("alice", "PATCH", "/settings/"+id, `{"value":"950400000"}`, "")
+	refused(t, "a direct change of a retention window", c, b, "needs-approval")
+	c, b = g.cited("alice", "DELETE", "/settings/"+id, "", "")
+	refused(t, "a direct reset of a retention window", c, b, "needs-approval")
+}
+
 // A delete of an override in force resets it, so a listed key takes a request for its delete that another person voted on, run once.
 func TestDeleteOfAListedKeyNeedsApproval(t *testing.T) {
 	g := newRig(t)

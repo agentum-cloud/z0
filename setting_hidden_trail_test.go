@@ -22,8 +22,9 @@ func TestTheWritersMaskReachesTheAuditAnnouncement(t *testing.T) {
 	u := scratch(t)
 	hidden := &Setting[string]{Key: "t.net.hosts", Default: "a", OneOf: []string{"a", "b"}, Live: true, Redacted: true}
 	open := &Setting[string]{Key: "t.net.port", Default: "a", OneOf: []string{"a", "b"}, Live: true}
+	stamped := &Setting[string]{Key: "t.net.stamp", Default: "a", OneOf: []string{"a", "b"}, Live: true}
 	schemas := []Interface{HidOvr{}}
-	opts := append(allowAllSeed(schemas), plugSettingsResource("hid_ovrs"), plugSettings(hidden, open))
+	opts := append(allowAllSeed(schemas), plugSettingsResource("hid_ovrs"), plugSettings(hidden, open, stamped))
 	var out, errs syncBuffer
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, opts...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
@@ -49,6 +50,11 @@ func TestTheWritersMaskReachesTheAuditAnnouncement(t *testing.T) {
 			t.Fatalf("create %s: %d %s", key, c, b)
 		}
 	}
+	// G4 M2: a row stamped redacted (the default) keeps no value in the trail either, whatever its key's declaration: the mask of the rule
+	// shows it to the writer the rows spare, so only the stamp can name it
+	if c, b := send(t, "POST", ts.URL+"/hid_ovrs", `{"key":"t.net.stamp","value":"\"b\""}`, ""); c != 201 {
+		t.Fatalf("create the stamped row: %d %s", c, b)
+	}
 	rows, err := pool.Query(context.Background(), `SELECT k, v FROM seen ORDER BY n`)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +72,7 @@ func TestTheWritersMaskReachesTheAuditAnnouncement(t *testing.T) {
 		}
 		got[k] = w.Hidden
 	}
-	if !slices.Equal(got["t.net.hosts"], []string{"value"}) || len(got["t.net.port"]) != 0 || len(got) != 2 {
-		t.Errorf("hidden names announced: %v; want value for the Redacted key and none for the open one", got)
+	if !slices.Equal(got["t.net.hosts"], []string{"value"}) || len(got["t.net.port"]) != 0 || !slices.Equal(got["t.net.stamp"], []string{"value"}) || len(got) != 3 {
+		t.Errorf("hidden names announced: %v; want value for the Redacted key and the row stamped redacted, none for the open one", got)
 	}
 }

@@ -40,6 +40,28 @@ func TestHiddenOfIsTheTablesNamesAndTheWritersMask(t *testing.T) {
 	}
 }
 
+// G4 M2: r.Redacts names fields of the new image and of the old one, whatever the writer's mask and the table say; nothing else changes.
+func TestHiddenOfNamesWhatTheResourceRedactsOnEitherImage(t *testing.T) {
+	r := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "value", Type: model.String, MaxLength: 50, Optional: true}}}
+	r.Redacts = func(rec model.Record) []string {
+		if v, _ := rec["redacted"].(bool); v {
+			return []string{"value"}
+		}
+		return nil
+	}
+	for name, recs := range map[string][]model.Record{
+		"new image": {{"redacted": true}, nil},
+		"old image": {{"redacted": false}, {"redacted": true}},
+	} {
+		if got, err := hiddenOf(t.Context(), &reader{}, r, recs...); err != nil || !slices.Equal(got, []string{"value"}) {
+			t.Errorf("%s redacted: %v, %v; want value", name, got, err)
+		}
+	}
+	if got, err := hiddenOf(t.Context(), &reader{}, r, model.Record{"redacted": false}); err != nil || got != nil {
+		t.Errorf("an open row: %v, %v; want none", got, err)
+	}
+}
+
 // The hidden names of an audit row are the fields whose mask condition fails on THIS record, sorted, whether the record holds them or not;
 // no mask is no name.
 func TestHiddenNamesAreTheFieldsTheMaskHidesOnTheRecord(t *testing.T) {

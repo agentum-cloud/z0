@@ -34,12 +34,12 @@ func (Audit) Fields() []z0.Field {
 func (Audit) Immutable() bool { return true }
 
 // Plugin is what an app gives z0.Run (one app only: a plugin registers once): the resource [Audit] and the handler named audit, whose Only claims
-// the create, the delete and the erase of an audit row, so no request creates a row (a forged trail), deletes one or erases one (an erased trail),
-// whatever the rows of the policy say. It keeps no handle: no code of the app touches the trail. Core's pass z0_retention deletes the rows older than
+// the create and the delete of an audit row (a claim on delete covers the erase), so no request creates a row (a forged trail), deletes one or
+// erases one (an erased trail), whatever the rows of the policy say. It keeps no handle: no code of the app touches the trail. Core's pass z0_retention deletes the rows older than
 // keep_for@audit and erases the deleted ones older than erase_after@audit (both 0, never, by default), as the handler audit: the rows of the policy
 // that admit $request.handler = audit decide whether it may. The rows of a record are masked to names by its own erase, by the trigger (SQL).
 func Plugin() z0.Option {
 	_, o := z0.WithPlugin(z0.Plugin{Name: "audit", Schemas: []z0.Interface{Audit{}}, Handler: z0.Handler{Only: []z0.Need{
-		{Resource: "audit", Op: z0.OpCreate}, {Resource: "audit", Op: z0.OpDelete}, {Resource: "audit", Op: z0.OpErase}}}})
+		{Resource: "audit", Op: z0.OpCreate}, {Resource: "audit", Op: z0.OpDelete}}}})
 	return o
 }

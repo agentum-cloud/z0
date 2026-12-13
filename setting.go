@@ -95,13 +95,13 @@ var flowEachMax = &Setting[int]{
 // windows are monotone, a referrer's no longer than its target's (retentionRule).
 var eraseAfter = &Setting[time.Duration]{
 	Key: "z0.data.erase_after", Default: 0, Min: 0, Max: 36500 * 24 * time.Hour, Live: true,
-	Doc: "How long a deleted record is kept before it is erased for good; read as z0.data.erase_after@<resource>. 0 keeps it for ever. A record that names another has a window no longer than the one it names.",
+	Doc: "How long a deleted record is kept before it is erased for good; read as z0.data.erase_after@<resource>. 0 keeps it for ever. A record that names another has a window no longer than the one it names. A change is as strong as an erase: hold it with an approval row.",
 }
 
 // keepFor@r: a live record of r is deleted (soft) once created_at is past the window; refused while any edge names r.
 var keepFor = &Setting[time.Duration]{
 	Key: "z0.data.keep_for", Default: 0, Min: 0, Max: 36500 * 24 * time.Hour, Live: true,
-	Doc: "How long a record is kept before it is deleted; read as z0.data.keep_for@<resource>, a resource no other resource names. 0 keeps it for ever.",
+	Doc: "How long a record is kept before it is deleted; read as z0.data.keep_for@<resource>, a resource no other resource names. 0 keeps it for ever. A change is as strong as a delete: hold it with an approval row.",
 }
 
 // eraseSetMax is the most records one round of the erase pass takes in one transaction: the seeds, and the records that name them, to a fixpoint
@@ -439,7 +439,8 @@ func CheckSetting(ctx context.Context, key string, raw json.RawMessage) error {
 // retentionRule is the rules of the two retention settings (eraseAfter, keepFor) for a write of base@q whose value is raw (nil: the reset), inside
 // the Hook's transaction: each key names a stored resource of the app, and 0 counts as never. A record is erased only when no stored record names
 // it, so the windows are monotone along an edge: erase_after@r is no longer than the window of each resource r names, and no shorter than the
-// window of each resource that names r (a self edge goes with its row). keep_for@r is refused while an edge names r, since a deleted record that
+// window of each resource that names r (a self edge goes with its row); on a cycle of resources a window of never is no order, so the first of two
+// windows is written alone (in a /batch or one by one) and the second must equal it. keep_for@r is refused while an edge names r, since a deleted record that
 // is named could not be deleted. The windows are read where the write sees them, so two writes that cross abort one (40001) and the retry sees
 // the other.
 // Law: Reference.due_referrers_due
@@ -478,6 +479,9 @@ func retentionRule(ctx context.Context, snap *settingSnap, base, q string, quali
 		if err != nil {
 			return err
 		}
+		if (w == 0 || wt == 0) && reaches(snap.peers, f.Target, q) { // on a cycle the first window written has no other to meet: never is not an order
+			continue
+		}
 		if !le(w, wt) {
 			return fault("erase_after@%s is longer than the window of %s, which %s names in %s: a record is erased before the ones that name it", q, f.Target, q, f.Name)
 		}
@@ -490,11 +494,36 @@ func retentionRule(ctx context.Context, snap *settingSnap, base, q string, quali
 		if err != nil {
 			return err
 		}
+		if (w == 0 || ws == 0) && reaches(snap.peers, q, in.From) {
+			continue
+		}
 		if !le(ws, w) {
 			return fault("erase_after@%s is shorter than the window of %s, which names %s in %s: %s would be erased while it is still named", q, in.From, q, in.Field, q)
 		}
 	}
 	return nil
+}
+
+// reaches says whether a path of Ref edges leads from resource a to resource b (a itself when a is b).
+func reaches(peers map[string]model.Resource, a, b string) bool {
+	seen := map[string]bool{}
+	var walk func(string) bool
+	walk = func(n string) bool {
+		if n == b {
+			return true
+		}
+		if seen[n] {
+			return false
+		}
+		seen[n] = true
+		for _, f := range peers[n].Fields {
+			if f.Type == model.Ref && walk(f.Target) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(a)
 }
 
 // plugSettings: see Plugin.Settings.
