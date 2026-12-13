@@ -70,7 +70,7 @@ func TestOnlyHandlerAPISetsTheInternalMark(t *testing.T) {
 	}
 	slices.Sort(sites)
 	// EraseDue (twice) judges each member of a retention erase as the handler that owns its resource, a name the pass took from its own marks
-	if want := []string{"../../internal/engine/allowed.go:allowed", "../../internal/engine/erase_set.go:EraseDue", "../../internal/engine/erase_set.go:EraseDue", "../../module.go:AsHandler"}; !slices.Equal(sites, want) {
+	if want := []string{"../../internal/engine/allowed.go:allowed", "../../internal/engine/erase_set.go:EraseDue", "../../internal/engine/erase_set.go:judgeMembers", "../../module.go:AsHandler"}; !slices.Equal(sites, want) {
 		t.Errorf("a mark is set in %v, want %v", sites, want)
 	}
 }
