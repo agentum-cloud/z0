@@ -27,17 +27,16 @@ func matchOffboard(_ context.Context, r z0.Request) []string {
 }
 
 // collect is the Func of the module's handler for an action of an administrator on a user (disable, end_sessions or factor_reset), run after its commit
-// (at least once). The action ended its credentials AT the commit, by the marks every verifier reads (sessions_valid_after, factors_reset_at), and
-// answered 200: this only deletes what is dead. It reads the marks now, never the event's action, so a repeated, late or reordered delivery removes only
-// what is dead at that moment and a newer login, key or factor stays; no once-table is needed. A redelivery may mail twice.
+// (at least once). The action ended its credentials AT the commit, by the marks every verifier reads (sessions_valid_after, factors_reset_at), and the
+// trigger users_cut_tokens revoked the tokens (and so ended the records of their sessions) in the same transaction: this only deletes the rest (the open
+// codes, the factor and its recovery codes, the keys and grants a credential change ended) and mails. It reads the marks now, never the event's action, so
+// a repeated, late or reordered delivery removes only what is dead at that moment and a newer login, key or factor stays; no once-table is needed. A
+// redelivery may mail twice.
 func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error {
 	id := e.RecordID
 	var address string
 	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
 		address = ""
-		if e := revokeCutTokens(ctx, tx, id); e != nil {
-			return e
-		}
 		if _, e := tx.Exec(ctx, `DELETE FROM identity.otp WHERE user_id = $1 AND used_at IS NULL AND created_at <= `+cutS("$1::uuid"), id); e != nil {
 			return e
 		}

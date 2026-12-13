@@ -67,6 +67,15 @@
             {"field": "$request.handler", "eq": "identity"},
             {"field": "$request.action", "eq": "create"}
           ]}
+        },
+        {
+          "key": "identity-ends-others",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "eq": "end_other_sessions"},
+            {"field": "id", "eq": {"ref": "$actor.id"}}
+          ]}
         }
       ]
     }

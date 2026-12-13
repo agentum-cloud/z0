@@ -51,7 +51,7 @@ func TestEndOtherSessions(t *testing.T) {
 		t.Fatalf("four sessions of ann: %d", n)
 	}
 
-	c, out, h := r.do(t, "DELETE", "/auth/sessions", a1, "")
+	c, out, h := r.do(t, "POST", endOthers(id), a1, "")
 	if c != 200 || out["ended"] != float64(3) || h.Get("Cache-Control") != "no-store" {
 		t.Fatalf("end the other sessions of four: %d %v %v", c, out, h)
 	}
@@ -63,7 +63,7 @@ func TestEndOtherSessions(t *testing.T) {
 	if c, _, _ := r.do(t, "GET", "/users/"+id, a1, ""); c != 200 {
 		t.Errorf("the current session ended: %d", c)
 	}
-	// the other records stay listed (the end here is the tokens' until the override of P2a deletes them) but their families are over
+	// the records of the ended families are ended too (the mirror trigger lowers their expires_at in the same transaction)
 	if n := r.liveRecords(t, id); n != 1 {
 		t.Errorf("after the end %d records of ann have a live family, want the current one", n)
 	}
@@ -75,17 +75,21 @@ func TestEndOtherSessions(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+bobID+`' AND revoked_at IS NOT NULL`); n != 0 {
 		t.Errorf("%d tokens of another person were revoked", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+id+`' AND kind IN ('mfa', 'code') AND revoked_at IS NULL`); n != 2 {
-		t.Errorf("the pending steps of a login are no session: %d of 2 live", n)
+	// the pending steps of a login are no session (not counted) but they are other families of the user: one function (revokeOthers) ends them too
+	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+id+`' AND kind IN ('mfa', 'code') AND revoked_at IS NULL`); n != 0 {
+		t.Errorf("%d pending steps of the other families stay live", n)
 	}
 	if c, _, _ := r.do(t, "GET", "/users/"+id, key, ""); c != 200 {
 		t.Errorf("a key is no session and stays: %d", c)
 	}
 	// nothing left to end: 0, not an error
-	if c, out, _ := r.do(t, "DELETE", "/auth/sessions", a1, ""); c != 200 || out["ended"] != float64(0) {
+	if c, out, _ := r.do(t, "POST", endOthers(id), a1, ""); c != 200 || out["ended"] != float64(0) {
 		t.Errorf("a second call: %d %v", c, out)
 	}
 }
+
+// endOthers is the path of the override end_other_sessions of the user id.
+func endOthers(id string) string { return "/users/" + id + "/end_other_sessions" }
 
 // With N sessions, N-1 end, whatever N is.
 func TestEndOtherSessionsLeavesOne(t *testing.T) {
@@ -96,7 +100,7 @@ func TestEndOtherSessionsLeavesOne(t *testing.T) {
 	for range 6 {
 		r.do2(t, "ann@example.com")
 	}
-	if c, out, _ := r.do(t, "DELETE", "/auth/sessions", a1, ""); c != 200 || out["ended"] != float64(6) {
+	if c, out, _ := r.do(t, "POST", endOthers(id), a1, ""); c != 200 || out["ended"] != float64(6) {
 		t.Fatalf("seven sessions: %d %v", c, out)
 	}
 	if n := r.liveRecords(t, id); n != 1 {
@@ -111,7 +115,7 @@ func TestEndOtherSessionsNeedsAFreshLogin_Spec_ASVS_7_5_2(t *testing.T) {
 	id, first := r.user(t, "ann@example.com")
 	_, second := r.do2(t, "ann@example.com")
 	r.stale(t, id)
-	c, out, h := r.do(t, "DELETE", "/auth/sessions", s(first, "access_token"), "")
+	c, out, h := r.do(t, "POST", endOthers(id), s(first, "access_token"), "")
 	if c != 401 || s(out, "code") != "insufficient_user_authentication" || h.Get("WWW-Authenticate") == "" {
 		t.Errorf("a stale login: %d %v", c, out)
 	}
@@ -136,5 +140,100 @@ func TestASessionListedOnceAfterAStepUp(t *testing.T) {
 	}
 	if fmt.Sprint(list[0]["amr"]) != "pwd" {
 		t.Errorf("the methods of the login that made the record: %v", list[0]["amr"])
+	}
+}
+
+// The override ends the other logins and nothing else: the current session, a key and the family of an application stay.
+func TestEndOtherSessionsKeepsCurrentKeysAndGrants(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	id, first := r.user(t, "ann@example.com")
+	a1 := s(first, "access_token")
+	_, second := r.do2(t, "ann@example.com")
+	key := s(r.mint(t, a1, `{"name":"k","kind":"agent","scopes":["notes:read","users:read"],"audience":["`+resource+`"]}`, 201), "key")
+	r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, created_at, client_id)
+		VALUES (sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), 'access', gen_random_uuid(), $1::uuid, '{}', '{}', now(), '{pwd}', now() + interval '1 day', now() + interval '1 second', 'app')`, id)
+	if c, out, _ := r.do(t, "POST", endOthers(id), a1, ""); c != 200 || out["ended"] != float64(1) {
+		t.Fatalf("one other login: %d %v", c, out)
+	}
+	if c, _, _ := r.do(t, "GET", "/users/"+id, second, ""); c != 401 {
+		t.Errorf("the other login: %d", c)
+	}
+	for name, tok := range map[string]string{"the current session": a1, "the key": key} {
+		if c, _, _ := r.do(t, "GET", "/users/"+id, tok, ""); c != 200 {
+			t.Errorf("%s ended: %d", name, c)
+		}
+	}
+	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE client_id = 'app' AND revoked_at IS NULL`); n != 1 {
+		t.Errorf("the family of an application was ended: %d of 1 live", n)
+	}
+}
+
+// A key, whatever its scopes, ends no session (403, nothing changed); the id of another person is 404, as an unknown one. No If-Match is asked.
+func TestAKeyOrAConnectorEndsNoSession(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	id, first := r.user(t, "ann@example.com")
+	bobID, bob := r.user(t, "bob@example.com")
+	a1 := s(first, "access_token")
+	_, second := r.do2(t, "ann@example.com")
+	key := s(r.mint(t, a1, `{"name":"k","kind":"agent","scopes":["notes:read","users:read"],"audience":["`+resource+`"]}`, 201), "key")
+	if c, out, _ := r.do(t, "POST", endOthers(id), key, ""); c != 403 {
+		t.Errorf("a key: %d %v", c, out)
+	}
+	if c, out, _ := r.do(t, "POST", endOthers(bobID), a1, ""); c != 404 {
+		t.Errorf("another person's id: %d %v", c, out)
+	}
+	if c, out, _ := r.do(t, "POST", endOthers("00000000-0000-4000-8000-000000000001"), a1, ""); c != 404 {
+		t.Errorf("an unknown id: %d %v", c, out)
+	}
+	if c, _, _ := r.do(t, "GET", "/users/"+id, second, ""); c != 200 {
+		t.Errorf("the other login after the refusals: %d", c)
+	}
+	if c, _, _ := r.do(t, "GET", "/users/"+bobID, s(bob, "access_token"), ""); c != 200 {
+		t.Errorf("bob's login after the refusals: %d", c)
+	}
+}
+
+// A deny row on the delete of a session stops no brake (K7: a brake asks no row of session): the other logins end, the record with them.
+func TestADenyRowOnSessionDeleteStopsNoBrake(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	id, first := r.user(t, "ann@example.com")
+	a1 := s(first, "access_token")
+	_, second := r.do2(t, "ann@example.com")
+	r.setSession(t, seedIssue, `{"key":"no-end","when":{"field":"$request.action","in":["delete","get","list"]},"then":{"effect":"deny"}}`)
+	if c, out, _ := r.do(t, "POST", endOthers(id), a1, ""); c != 200 || out["ended"] != float64(1) {
+		t.Fatalf("the rows of session deny every delete: %d %v", c, out)
+	}
+	if c, _, _ := r.do(t, "GET", "/users/"+id, second, ""); c != 401 {
+		t.Errorf("the other login lives: %d", c)
+	}
+	if n := r.liveRecords(t, id); n != 1 {
+		t.Errorf("%d records of ann live, want the current one", n)
+	}
+}
+
+// The action is judged by the rows of `user` with the caller as the actor ($request.handler = identity): its event carries the actor, and an app
+// whose table has no such row refuses it (403) and ends nothing: the row is the app owner's data.
+func TestEndOtherSessionsIsJudgedByTheUserTable(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	id, first := r.user(t, "ann@example.com")
+	a1 := s(first, "access_token")
+	_, second := r.do2(t, "ann@example.com")
+	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser))
+	if c, out, _ := r.do(t, "POST", endOthers(id), a1, ""); c != 403 {
+		t.Fatalf("a table with no row for the action: %d %v", c, out)
+	}
+	if c, _, _ := r.do(t, "GET", "/users/"+id, second, ""); c != 200 {
+		t.Errorf("the other login after a refusal: %d", c)
+	}
+	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleEndsOthers))
+	if c, out, _ := r.do(t, "POST", endOthers(id), a1, ""); c != 200 || out["ended"] != float64(1) {
+		t.Fatalf("a table with the row: %d %v", c, out)
+	}
+	if n := r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'user' AND record_id = '`+id+`' AND action = 'end_other_sessions' AND actor = '`+id+`'`); n != 1 {
+		t.Errorf("%d outbox rows of the action carry the caller as the actor, want 1", n)
 	}
 }

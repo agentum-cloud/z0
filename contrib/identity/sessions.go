@@ -33,12 +33,6 @@ var (
 	GROUP BY t.family
 	HAVING bool_or(` + liveToken + `)
 	ORDER BY min(created_at) DESC LIMIT $2`
-	// endOthersSQL ends, in ONE statement, every live session of $1 but the family $2 (the ones sessionsSQL lists), and counts the families.
-	endOthersSQL = `WITH e AS (UPDATE identity.token SET revoked_at = now()
-		WHERE actor = $1 AND client_id IS NULL AND kind IN ('access', 'refresh', 'browser') AND revoked_at IS NULL
-		  AND family IN (SELECT family FROM identity.token WHERE actor = $1 AND client_id IS NULL AND kind IN ('access', 'refresh', 'browser') AND family::text <> $2 AND ` + liveToken + `)
-		RETURNING family) SELECT count(DISTINCT family) FROM e`
-	liveBrowser     = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE actor = $1 AND client_id IS NULL AND kind = 'browser' AND family::text <> $2 AND ` + liveToken + `)`
 	ownsLiveSession = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE family = $1 AND actor = $2 AND client_id IS NULL AND kind IN ('access', 'refresh', 'browser') AND ` + liveToken + `)`
 )
 
@@ -124,31 +118,29 @@ func (m *Module) endSession(dtx z0.Tx, who z0.Principal, id, current string, fre
 	return nil, err
 }
 
-// endOtherSessions is DELETE {Prefix}/sessions: it ends every live session of the caller but their own (the family of the access token, the one
-// the list marks current) in ONE statement, and answers {"ended": n}, the number of sessions. It ends sessions only, as the list counts them:
-// the pending steps of a login or an enrolment are no session, and neither are keys and consents. It needs a login within reauthWindow (ASVS
-// V7.5.2), as ending one other session does; where the pages' browser sessions exist, ending them is asked of the rows as ending one is.
+// endOtherSessions is the override of the action end_other_sessions of the user, POST /users/{id}/end_other_sessions: it ends every other login of
+// the caller (every family of their tokens but the one of the access token, the pending steps of a login included, the keys and the consents of
+// the applications not) in the one transaction of the Do that makes the action, and answers {"ended": n}, the number of live sessions it ended.
+// The rows of the app judge the action ($request.handler = identity, the caller's own record): they stop it, never a brake. It asks no row of
+// `session`, as no brake does (G3 Go-must 7). An id that is not the caller's is 404, a key or a token issued to an application 403
+// (bearer), a login older than reauthWindow the 401 step-up (ASVS V7.5.2), checked in the Do's transaction, after the rows.
 func (m *Module) endOtherSessions(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := personCaller(w, r, "sessions")
+	p, tokenID, ok := bearer(w, r)
 	if !ok {
 		return
 	}
+	if !strings.EqualFold(r.PathValue("id"), p.Actor) { // the same answer for another's id and an unknown one
+		problem(w, http.StatusNotFound, "not_found", "no such user", 0)
+		return
+	}
 	ctx := r.Context()
-	idle := m.prov.browserIdle.Get(ctx)
-	// the rows answer for the person alone, so they are asked before the transaction; a refusal counts only when a browser session is live in
-	// the snapshot of the UPDATE (a browser session is never the family of an access token, so every one is an other)
-	mayEndBrowser := !m.provider() || m.mayEnd(ctx, p)
 	ended := 0
 	if !m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, true, "the sessions could not be ended", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
-		ended = 0
-		tx := dtx.SQL()
-		if !mayEndBrowser {
-			var live bool
-			if e := tx.QueryRow(ctx, liveBrowser, p.Actor, t.family, idle.Seconds()).Scan(&live); e != nil || live {
-				return browserKept, e
-			}
+		var err error
+		if ended, err = revokeOthers(ctx, dtx.SQL(), p.Actor, t.family, false); err != nil {
+			return nil, err
 		}
-		return nil, tx.QueryRow(ctx, endOthersSQL, p.Actor, t.family, idle.Seconds()).Scan(&ended)
+		return nil, actUser(dtx, p.Actor, "end_other_sessions", nil)
 	}) {
 		return
 	}

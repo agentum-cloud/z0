@@ -14,7 +14,7 @@ import (
 func TestAnOAuthClientTokenIsRefusedOnEveryAccountRoute(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
-	_, tk := r.user(t, "iso@example.com")
+	uid, tk := r.user(t, "iso@example.com")
 	login := s(tk, "access_token")
 	clientTok := "z0at_" + strings.Repeat("Q", 43)
 	r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id)
@@ -28,6 +28,7 @@ func TestAnOAuthClientTokenIsRefusedOnEveryAccountRoute(t *testing.T) {
 	}
 	for _, rt := range []struct{ method, path, body string }{
 		{"GET", "/sessions", ""},
+		{"POST", endOthers(uid), ""},
 		{"POST", "/auth/password", `{"current":"correct horse battery","new":"another long passphrase"}`},
 		{"POST", "/auth/email", `{"email":"new@example.com","current":"correct horse battery"}`},
 		{"POST", "/auth/keys", `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]}`},

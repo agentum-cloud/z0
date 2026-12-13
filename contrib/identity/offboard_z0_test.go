@@ -84,13 +84,36 @@ func (o *offboard) works(t *testing.T, token string) bool {
 	return c == http.StatusOK
 }
 
-// freeze makes every revoke of a token fail (a CHECK on new row versions) until the test calls thaw: the module's collection after the commit
-// cannot run, so what a test sees is the cut alone. It does not stop an insert or a read.
+// freeze leaves the cut alone to end a login, until the test calls thaw: the trigger users_cut_tokens is off (no token is revoked at the commit of a
+// mark) and the module's collection after the commit cannot run (see freezeCollect). It does not stop an insert or a read.
 func (o *offboard) freeze(t *testing.T) (thaw func()) {
 	t.Helper()
-	o.r.sql(t, `ALTER TABLE identity.token ADD CONSTRAINT freeze_gc CHECK (revoked_at IS NULL) NOT VALID`)
+	o.r.sql(t, `ALTER TABLE users DISABLE TRIGGER users_cut_tokens`)
+	thawCollect := o.freezeCollect(t)
 	var once sync.Once
-	thaw = func() { once.Do(func() { o.r.sql(t, `ALTER TABLE identity.token DROP CONSTRAINT freeze_gc`) }) }
+	thaw = func() {
+		once.Do(func() {
+			thawCollect()
+			o.r.sql(t, `ALTER TABLE users ENABLE TRIGGER users_cut_tokens`)
+		})
+	}
+	t.Cleanup(thaw)
+	return thaw
+}
+
+// freezeCollect makes the module's collection fail until the test calls thaw: a statement trigger on the delete of open codes, the first write of
+// the collection, raises. The trigger users_cut_tokens stays on, so the tokens of a cut family are revoked at the commit as in production.
+func (o *offboard) freezeCollect(t *testing.T) (thaw func()) {
+	t.Helper()
+	o.r.sql(t, `CREATE FUNCTION identity.freeze_gc() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the collection is frozen'; END $$`)
+	o.r.sql(t, `CREATE TRIGGER freeze_gc BEFORE DELETE ON identity.otp FOR EACH STATEMENT EXECUTE FUNCTION identity.freeze_gc()`)
+	var once sync.Once
+	thaw = func() {
+		once.Do(func() {
+			o.r.sql(t, `DROP TRIGGER freeze_gc ON identity.otp`)
+			o.r.sql(t, `DROP FUNCTION identity.freeze_gc()`)
+		})
+	}
 	t.Cleanup(thaw)
 	return thaw
 }

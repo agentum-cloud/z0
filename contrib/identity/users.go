@@ -58,6 +58,7 @@ func (User) Actions() []z0.Action {
 		z0.Act("factor_reset").Input("factors_reset_at").Comment("An administrator removed the second factor and its recovery codes, a credential change: the keys and consents of before end too."),
 		z0.Act("disable").Input("disabled_at", "sessions_valid_after").Comment("An administrator disabled the user: every login ends for good, and the keys and consents are refused while the user is disabled."),
 		z0.Act("enable").Input("disabled_at").Comment("An administrator enabled the user: the keys and consents work again, nothing that ended for good comes back."),
+		z0.Act("end_other_sessions").Comment("A person ended every login of their own but the one they asked from: the module's route POST /users/{id}/end_other_sessions (an override, Only), judged by the rows."),
 	}
 }
 
@@ -65,8 +66,9 @@ func (User) Actions() []z0.Action {
 // them needs no row of the application.
 var userConfirms = []z0.Need{{Resource: "user", Op: "proof"}, {Resource: "user", Op: "change"}, {Resource: "user", Op: "factor"}}
 
-// userOnly are the writes of a user the module alone makes (z0.Handler.Only): the create and the three actions of [userConfirms].
-var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}}, userConfirms...)
+// userOnly are the writes of a user the module alone makes (z0.Handler.Only): the create, the three actions of [userConfirms] and the override
+// end_other_sessions. The last is no confirmed fact: it is a person's act, so the rows of the application judge it ($request.handler = identity).
+var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: "user", Op: "end_other_sessions"}}, userConfirms...)
 
 // cutS is the SQL scalar of the instant at or before which a login row (a token, a browser session, a pending step, an open code) of the user whose
 // uuid is the expression id is dead: the later of the two marks. A row is live only when its instant is strictly above it. No mark is -infinity.

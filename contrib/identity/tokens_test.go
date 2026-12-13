@@ -602,7 +602,7 @@ func TestRevokeAllAndOthers(t *testing.T) {
 	key := mintDirect(t, m, str(a1, "access_token"))
 	var uid, fam string
 	_ = pool.QueryRow(ctx, `SELECT t.actor::text, t.family::text FROM identity.token t WHERE digest = $1`, digestOf(str(a1, "access_token"))).Scan(&uid, &fam)
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return revokeOthers(ctx, tx, uid, fam, false) }); err != nil {
+	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := revokeOthers(ctx, tx, uid, fam, false); return e }); err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct {

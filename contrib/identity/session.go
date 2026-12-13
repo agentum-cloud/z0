@@ -493,13 +493,6 @@ func revokeTokensOf(ctx context.Context, tx pgx.Tx, userID string) error {
 	return err
 }
 
-// revokeCutTokens revokes the tokens of a user made at or before the cut of the sessions (cutS): what an administrator's disable, end_sessions or
-// factor_reset ended at its commit, collected after it. It reads the marks, so it removes only what is dead, whatever the order or the number of its runs.
-func revokeCutTokens(ctx context.Context, tx pgx.Tx, userID string) error {
-	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND revoked_at IS NULL AND created_at <= `+cutS("$1::uuid"), userID)
-	return err
-}
-
 // endLeftKeys deletes, after the commit of a reset (or of the proof of an address that had a password), the live keys of the user, keysPerDo a Do, as
 // the module through the engine (the Hook, the app's row for the module, one outbox row each). The keys stopped authenticating at that commit
 // (credentials_changed_at), so this only deletes them: it runs on a context that outlives the request (its values kept, its cancellation not)
@@ -553,10 +546,14 @@ func (m *Module) liveKeys(ctx context.Context, userID string) (n int64, err erro
 // revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the keys and the caller's family (familyID): a password
 // change. The families of the applications the user consented to are kept, unless clients is set (identity.password_change.revoke_clients): a
 // grant is withdrawn by its own revoke, so their consents stay either way. The pending rows of the user (a second step, an enrolment) are other
-// families and go too: a password change ends the challenges made with the old password (SET2 S07).
-func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string, clients bool) error {
-	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND family <> $2 AND (client_id IS NULL OR $3) AND revoked_at IS NULL`, userID, familyID, clients)
-	return err
+// families and go too: a password change ends the challenges made with the old password (SET2 S07). It answers how many live sessions it ended:
+// the login families (access, refresh, browser) with a token that was live after the last mark, the pending rows not counted.
+func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string, clients bool) (ended int, err error) {
+	err = tx.QueryRow(ctx, `WITH r AS (UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND family::text <> $2 AND (client_id IS NULL OR $3) AND revoked_at IS NULL
+		RETURNING family, kind, client_id, expires_at, created_at)
+		SELECT count(DISTINCT family) FROM r WHERE client_id IS NULL AND kind IN ('access', 'refresh', 'browser') AND expires_at > now() AND created_at > `+cutS("$1::uuid"),
+		userID, familyID, clients).Scan(&ended)
+	return ended, err
 }
 
 const (

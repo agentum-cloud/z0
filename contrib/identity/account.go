@@ -177,7 +177,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 			ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`, c.id, hash); e != nil {
 			return nil, e
 		}
-		if e := revokeOthers(ctx, tx, c.id, t.family, clients); e != nil {
+		if _, e := revokeOthers(ctx, tx, c.id, t.family, clients); e != nil {
 			return nil, e
 		}
 		return nil, deleteOpenCodes(ctx, tx, c.id)

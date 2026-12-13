@@ -56,3 +56,17 @@ BEGIN
 END $$;
 CREATE TRIGGER token_session_mirror AFTER UPDATE OF revoked_at ON identity.token FOR EACH ROW
   WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL) EXECUTE FUNCTION identity.session_mirror();
+
+-- A mark that cuts the logins of a user (end_sessions, disable, factor_reset: sessions_valid_after or factors_reset_at rising) revokes the tokens it
+-- cuts in the transaction of the mark, so the mirror above ends the records of their sessions there too: an ended session never looks live. The
+-- verifiers read the marks themselves (a token made at or before the later mark is refused whatever its row says); this is the row catching up.
+CREATE FUNCTION identity.users_cut_tokens() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE identity.token SET revoked_at = now()
+    WHERE actor = NEW.id AND revoked_at IS NULL
+      AND created_at <= coalesce(greatest(NEW.sessions_valid_after, NEW.factors_reset_at), '-infinity');
+  RETURN NULL;
+END $$;
+CREATE TRIGGER users_cut_tokens AFTER UPDATE OF sessions_valid_after, factors_reset_at ON public.users FOR EACH ROW
+  WHEN (OLD.sessions_valid_after IS DISTINCT FROM NEW.sessions_valid_after OR OLD.factors_reset_at IS DISTINCT FROM NEW.factors_reset_at)
+  EXECUTE FUNCTION identity.users_cut_tokens();

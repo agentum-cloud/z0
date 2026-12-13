@@ -123,7 +123,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		  AND to_regproc('identity.issued_max') IS NOT NULL
 		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.users') AND tgname = 'users_marks' AND NOT tgisinternal),
 		to_regclass('public.sessions') IS NOT NULL AND to_regproc('identity.session_deleted') IS NOT NULL
-		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.sessions') AND tgname = 'sessions_deleted' AND NOT tgisinternal)`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions); err != nil {
+		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.sessions') AND tgname = 'sessions_deleted' AND NOT tgisinternal)
+		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.users') AND tgname = 'users_cut_tokens' AND NOT tgisinternal)`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	if !migrated {
@@ -145,7 +146,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		return nil, errors.New("identity: the columns public.users.sessions_valid_after and factors_reset_at, the function identity.issued_max or the trigger users_marks do not exist: apply " + marksMigration + " of identity.Migrations() (every verifier reads the marks the administrator's disable, end_sessions and factor_reset write)")
 	}
 	if !sessions {
-		return nil, errors.New("identity: the table public.sessions, the function identity.session_deleted or the trigger sessions_deleted do not exist: apply " + sessionsMigration + " of identity.Migrations() (a session is a stored record, and its delete ends the family)")
+		return nil, errors.New("identity: the table public.sessions, the function identity.session_deleted or the triggers sessions_deleted and users_cut_tokens do not exist: apply " + sessionsMigration + " of identity.Migrations() (a session is a stored record, and its delete ends the family)")
 	}
 	if len(opt.clients) > 0 && cfg.Issuer == "" {
 		return nil, errors.New("identity: WithClients needs Config.Issuer: the clients are the provider's")
@@ -258,6 +259,7 @@ func (m *Module) needs() []z0.Need {
 // the deploy declares: an address is its user, made unverified with no password when there is none): the public routes and the OpenAPI
 // fragment of those that need no token, and the bearer middleware for POST {Prefix}/keys, /password and /email, the routes of {Prefix}/mfa and the administrator's POST {Prefix}/users/{id}/{action}, which need one (so they are not in the
 // OpenAPI document, which describes public routes only), the first table of session and, for a provider, the start. The paths of a person's sessions (GET /sessions, GET and DELETE /sessions/{id}) are not listed here: they are the resource session's.
+// The module's own routes are declared in [Module.routes] (the first: the override POST /users/{id}/end_other_sessions).
 func (m *Module) Plugin() z0.Option { return m.plug }
 
 // plugin is the [z0.Plugin] of the module: with the seed of session (session_ask.go; an app's own seed may not name that resource) and, for a
@@ -290,6 +292,7 @@ func (m *Module) plugin() z0.Plugin {
 		LoginMethods:        loginMethods,
 		Docs:                m.docs(),
 		Bearer:              m.bearerRoutes,
+		Routes:              m.routes(),
 		Settings:            slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all()),
 	}
 	p.Seed = identitySeed

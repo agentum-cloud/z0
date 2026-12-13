@@ -939,7 +939,7 @@ func TestAPasswordChangeKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *tes
 		_ = pool.QueryRow(ctx, `SELECT family::text FROM identity.token WHERE digest = $1`, digestOf(tok)).Scan(&f)
 		return f
 	}
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return revokeOthers(ctx, tx, uid, famOf(mine.access), false) }); err != nil {
+	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := revokeOthers(ctx, tx, uid, famOf(mine.access), false); return e }); err != nil {
 		t.Fatal(err)
 	}
 	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != 2 {

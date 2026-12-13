@@ -124,25 +124,27 @@ func TestTheShippedRowOfTheUserTableNeedsAFreshDirectPerson(t *testing.T) {
 	}
 }
 
-// Review L1 (Risk 1 of phase 1): after end_sessions no record of before has a live family. The collection cannot run (freeze). Mutation: `created_at > cutS`
-// dropped from `liveToken` (sessions.go).
+// Review L1 (Risk 1 of phase 1) and the lead's ruling "an ended session's record is ended": after end_sessions no record of before has a live family
+// and none looks live, with the collection unable to run (freezeCollect): the trigger users_cut_tokens ended the records in the commit of the mark.
+// Mutation: the trigger dropped from the migration; `created_at > cutS` dropped from `liveToken` (sessions.go).
 func TestTheListOfSessionsHasNoneOfBeforeTheMark(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
 	o.hold(t)
-	if n := len(o.r.sessions(t, o.annTok)); n < 2 {
-		t.Fatalf("%d sessions before: the test would prove nothing", n)
+	if n := o.r.liveRecords(t, o.ann); n < 2 {
+		t.Fatalf("%d live records before: the test would prove nothing", n)
 	}
-	o.freeze(t)
+	o.freezeCollect(t)
 	if c := o.act(t, o.bobTok, o.ann, "end_sessions"); c != 200 {
 		t.Fatalf("end_sessions: %d", c)
+	}
+	if n := o.r.liveRecords(t, o.ann); n != 0 {
+		t.Errorf("%d records of an ended session look live after end_sessions", n)
 	}
 	c, tk := o.r.login(t, "ann@example.com", annPassword)
 	if c != 200 {
 		t.Fatalf("a login after end_sessions: %d %v", c, tk)
 	}
-	// the cut is a mark in time, not a revoke of each token: the records of the ended families stay listed until the override of P2a ends them
-	// (ponytail: P2a), but no token of before the mark lives, and the new login's record is listed
 	if c, _, _ := o.r.do(t, "GET", "/sessions", o.annTok, ""); c != 401 {
 		t.Errorf("the login of before the mark lists sessions: %d", c)
 	}
