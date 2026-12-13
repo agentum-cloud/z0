@@ -1,0 +1,344 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Knob is the resource of the overrides of these tests, whose Hook asks CheckSetting as contrib/settings does.
+type Knob struct{ Schema }
+
+func (Knob) Fields() []Field {
+	return []Field{String("key").MaxLen(100).Unique(), String("value").MaxLen(100), Enum("status").Values("active", "off").Default("active")}
+}
+
+func (Knob) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		key, _ := rec["key"].(string)
+		switch req.Op {
+		case OpDelete:
+			return CheckSetting(ctx, key, nil)
+		case OpCreate, OpUpdate, OpPatch:
+			value, _ := rec["value"].(string)
+			return CheckSetting(ctx, key, json.RawMessage(value))
+		}
+		return nil
+	}
+}
+
+// Retcase is a resource whose table admits ann only: no row admits the handler of the retention pass.
+type Retcase struct{ Schema }
+
+func (Retcase) Fields() []Field { return []Field{String("note").MaxLen(20).Optional()} }
+
+// TwinA and TwinB name each other (optional edges): a cycle across two resources.
+type TwinA struct{ Schema }
+
+func (TwinA) Fields() []Field { return nil }
+func (TwinA) Edges() []Edge   { return []Edge{To("twin", TwinB{}).Optional()} }
+
+type TwinB struct{ Schema }
+
+func (TwinB) Fields() []Field { return nil }
+func (TwinB) Edges() []Edge   { return []Edge{To("twin", TwinA{}).Optional()} }
+
+// Warden names a dept and refuses its own erase: a member the rows keep.
+type Warden struct{ Schema }
+
+func (Warden) Fields() []Field { return nil }
+func (Warden) Edges() []Edge   { return []Edge{To("dept", Dept{})} }
+
+// Trail is an Immutable resource only its plugin's handler writes, deletes or erases, as contrib/audit's Audit is.
+type Trail struct{ Schema }
+
+func (Trail) Fields() []Field { return []Field{String("note").MaxLen(20).Optional()} }
+func (Trail) Immutable() bool { return true }
+
+func init() {
+	for _, s := range []Interface{Knob{}, TwinA{}, TwinB{}, Trail{}} {
+		rowsOf[reflect.TypeOf(s)] = "[" + allowRow + "]"
+	}
+	rowsOf[reflect.TypeOf(Retcase{})] = `[{"key":"ann","when":{"field":"$actor.id","eq":"ann"},"then":{"effect":"allow"}}]`
+	rowsOf[reflect.TypeOf(Warden{})] = `[{"key":"no-erase","when":{"field":"$request.action","eq":"erase"},"then":{"effect":"deny"}},` + allowRow + `]`
+}
+
+const (
+	day1   = "86400000"  // milliseconds, as a duration is stored
+	days3  = "259200000" // 3 days
+	days5  = "432000000"
+	days8  = "691200000"
+	days9  = "777600000"
+	days10 = "864000000"
+	days20 = "1728000000"
+)
+
+// retWorld is an app over schemas, its windows read from src (a source of stored values), and the pool to age rows with.
+func retWorld(t *testing.T, schemas []Interface, src map[string]string, more ...Option) (*App, *httptest.Server, *pgxpool.Pool) {
+	t.Helper()
+	u := pgDB(t, schemas, allowAllSeed(schemas)...)
+	pool, err := pgxpool.New(t.Context(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	a, err := New(schemas, append(append(allowAllSeed(schemas), WithPool(pool), asAnn, withSource(src)), more...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	return a, ts, pool
+}
+
+// ageDeleted says the record of table was deleted days days ago.
+func ageDeleted(t *testing.T, pool *pgxpool.Pool, table, id string, days int) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `UPDATE `+table+` SET deleted_at = now() - $2 * interval '1 day' WHERE id = $1`, id, days); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func rowCount(t *testing.T, pool *pgxpool.Pool, table, id string) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM `+table+` WHERE id = $1`, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Law: Reference.due_referrers_due. Go-must (13): a retention setting is read only for a stored resource of the app (the bare key and an unknown
+// resource are 422), and keep_for is refused for a resource an edge names (a deleted one could stay named for ever).
+func TestRetentionSettingsNeedAResource(t *testing.T) {
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{Dept{}, Transfer{}, Knob{}}, plugSettings(sMax), plugSettingsResource("knobs"))
+	set := func(key string) int {
+		c, _, b := hdo(t, "POST", ts.URL+"/knobs", `{"key":"`+key+`","value":"`+day1+`"}`)
+		if c == 422 && !strings.Contains(b, "key") {
+			t.Errorf("%s: a 422 that does not name the key: %s", key, b)
+		}
+		return c
+	}
+	for key, want := range map[string]int{
+		"z0.data.erase_after":          422, // the bare key
+		"z0.data.keep_for":             422,
+		"z0.data.erase_after@nowhere":  422, // no such resource
+		"z0.data.keep_for@dept":        422, // a transfer and a dept name a dept
+		"z0.data.keep_for@transfer":    201, // nothing names a transfer
+		"z0.data.erase_after@transfer": 201,
+	} {
+		if c := set(key); c != want {
+			t.Errorf("%s: %d, want %d", key, c, want)
+		}
+	}
+}
+
+// Law: Reference.due_referrers_due. Go-must (14): along an edge a referrer's window is no longer than its target's, whichever is written, and a
+// reset (a delete of the row) is held to the same rule; two writes that each hold alone and cross are not both kept.
+func TestEraseWindowsFollowTheEdges(t *testing.T) {
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{Dept{}, Transfer{}, Knob{}}, plugSettings(sMax), plugSettingsResource("knobs"))
+	rows := map[string]string{} // the id of the row of each key
+	put := func(key, value string) int {
+		c, h, b := hdo(t, "POST", ts.URL+"/knobs", `{"key":"`+key+`","value":"`+value+`"}`)
+		if c == 201 {
+			rows[key] = idOf(t, b)
+			rows[key+"#etag"] = h.Get("ETag")
+		}
+		return c
+	}
+	patch := func(key, value string) int {
+		c, _, _ := hdo(t, "PATCH", ts.URL+"/knobs/"+rows[key], `{"value":"`+value+`"}`, "If-Match", rows[key+"#etag"], "Content-Type", "application/merge-patch+json")
+		return c
+	}
+	const dept, transfer = "z0.data.erase_after@dept", "z0.data.erase_after@transfer"
+	if c := put(dept, days10); c != 422 { // a referrer that is never erased names a target that is
+		t.Errorf("dept 10 d while transfer is never: %d, want 422", c)
+	}
+	for _, key := range []string{transfer, dept} {
+		if c := put(key, map[string]string{transfer: days8, dept: days10}[key]); c != 201 {
+			t.Fatalf("%s: %d, want 201", key, c)
+		}
+	}
+	if c := patch(transfer, days20); c != 422 { // longer than dept's 10 d
+		t.Errorf("transfer 20 d under a dept of 10 d: %d, want 422", c)
+	}
+	if c := patch(dept, days5); c != 422 { // shorter than transfer's 8 d
+		t.Errorf("dept 5 d under a transfer of 8 d: %d, want 422", c)
+	}
+	if c, _, _ := hdo(t, "DELETE", ts.URL+"/knobs/"+rows[transfer], "", "If-Match", rows[transfer+"#etag"]); c != 422 { // transfer would be never, dept is 10 d
+		t.Errorf("reset of transfer while dept is finite: %d, want 422", c)
+	}
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i, f := range []func() int{func() int { return patch(transfer, days9) }, func() int { return patch(dept, days8) }} {
+		wg.Add(1)
+		go func() { defer wg.Done(); codes[i] = f() }()
+	}
+	wg.Wait()
+	if codes[0] == 200 && codes[1] == 200 {
+		t.Errorf("transfer 9 d and dept 8 d both kept: %v", codes)
+	}
+}
+
+// Law: Reference.due_closure_erasable. Go-must (15): the pass erases a deleted record past its window and past the floor of 8 days: 9 d with a
+// window of 1 d goes, 7 d stays (the floor), 9 d with a window of 30 d or none stays.
+func TestThePassErasesPastWindowAndFloor(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		src          map[string]string
+		gone9, gone7 bool
+	}{
+		"1 day":  {map[string]string{"z0.data.erase_after@order": day1}, true, false},
+		"never":  {nil, false, false},
+		"20 day": {map[string]string{"z0.data.erase_after@order": days20}, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, ts, pool := retWorld(t, []Interface{Order{}}, tc.src)
+			o9 := erased(t, ts.URL, "orders", `{"number":"a"}`)
+			o7 := erased(t, ts.URL, "orders", `{"number":"b"}`)
+			ageDeleted(t, pool, "orders", o9, 9)
+			ageDeleted(t, pool, "orders", o7, 7)
+			var log bytes.Buffer
+			a.retain(t.Context(), &log)
+			if got := rowCount(t, pool, "orders", o9) == 0; got != tc.gone9 {
+				t.Errorf("9 days deleted: gone %t, want %t (%s)", got, tc.gone9, log.String())
+			}
+			if got := rowCount(t, pool, "orders", o7) == 0; got != tc.gone7 {
+				t.Errorf("7 days deleted: gone %t, want %t", got, tc.gone7)
+			}
+		})
+	}
+}
+
+// Go-must (16): the pass is judged by the rows as any request is: a table that admits no handler z0_retention erases nothing, and the pass says
+// so in one line.
+func TestThePassIsJudgedByRows(t *testing.T) {
+	t.Parallel()
+	a, ts, pool := retWorld(t, []Interface{Retcase{}}, map[string]string{"z0.data.erase_after@retcase": day1})
+	id := erased(t, ts.URL, "retcases", `{"note":"x"}`)
+	ageDeleted(t, pool, "retcases", id, 9)
+	var log bytes.Buffer
+	a.retain(t.Context(), &log)
+	if rowCount(t, pool, "retcases", id) != 1 {
+		t.Errorf("a record was erased though no row admits the pass")
+	}
+	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), "z0_retention") {
+		t.Errorf("the pass said %d lines: %q, want one that names the handler", n, log.String())
+	}
+}
+
+// Law: Reference.due_closure_erasable. Go-must (5): a cycle across two resources is erased by ONE set (its two deletes in one statement: two
+// separate deletes would fail on the first foreign key).
+func TestACycleAcrossTwoResourcesIsErasedAsOneSet(t *testing.T) {
+	t.Parallel()
+	a, ts, pool := retWorld(t, []Interface{TwinA{}, TwinB{}}, map[string]string{"z0.data.erase_after@twin_a": day1, "z0.data.erase_after@twin_b": day1})
+	_, _, b := hdo(t, "POST", ts.URL+"/twin_as", `{}`)
+	x := idOf(t, b)
+	_, _, b = hdo(t, "POST", ts.URL+"/twin_bs", `{"twin_id":"`+x+`"}`)
+	y := idOf(t, b)
+	for _, s := range []string{
+		`UPDATE twin_as SET twin_id = '` + y + `', deleted_at = now() - interval '9 days' WHERE id = '` + x + `'`,
+		`UPDATE twin_bs SET deleted_at = now() - interval '9 days' WHERE id = '` + y + `'`,
+	} {
+		if _, err := pool.Exec(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var log bytes.Buffer
+	a.retain(t.Context(), &log)
+	if rowCount(t, pool, "twin_as", x)+rowCount(t, pool, "twin_bs", y) != 0 {
+		t.Errorf("the cycle was not erased: %s", log.String())
+	}
+}
+
+// Law: Reference.drop_refused_closed. Go-must: a member the rows refuse keeps every member it names, to a fixpoint, and the rest of the pass goes
+// on: a dept a refused keeper names stays with the keeper, a dept nobody names goes.
+func TestARefusedMemberKeepsWhatItNames(t *testing.T) {
+	t.Parallel()
+	w := map[string]string{"z0.data.erase_after@dept": day1, "z0.data.erase_after@warden": day1}
+	a, ts, pool := retWorld(t, []Interface{Dept{}, Warden{}}, w)
+	named := erased(t, ts.URL, "depts", `{"name":"named"}`)
+	free := erased(t, ts.URL, "depts", `{"name":"free"}`)
+	_, _, b := hdo(t, "POST", ts.URL+"/depts", `{"name":"live"}`)
+	live := idOf(t, b)
+	_, _, b = hdo(t, "POST", ts.URL+"/wardens", `{"dept_id":"`+live+`"}`)
+	keeper := idOf(t, b)
+	// the keeper names the dept 'named' when it is deleted: set by SQL, as a live keeper cannot name a deleted dept through the API
+	for _, s := range []string{
+		`UPDATE wardens SET dept_id = '` + named + `', deleted_at = now() - interval '9 days' WHERE id = '` + keeper + `'`,
+		`UPDATE depts SET deleted_at = now() - interval '9 days' WHERE id IN ('` + named + `', '` + free + `')`,
+	} {
+		if _, err := pool.Exec(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var log bytes.Buffer
+	a.retain(t.Context(), &log)
+	if rowCount(t, pool, "depts", named) != 1 || rowCount(t, pool, "wardens", keeper) != 1 {
+		t.Errorf("the refused keeper or the dept it names was erased: %s", log.String())
+	}
+	if rowCount(t, pool, "depts", free) != 0 {
+		t.Errorf("the dept nobody names stayed: %s", log.String())
+	}
+}
+
+// Law: Reference.due_closure_erasable. Go-must (18): keep_for is the only deleter of a trail a plugin owns: a request's delete or erase of its
+// rows is 403 whatever the rows say, the pass deletes (soft) the rows older than keep_for as the plugin's handler and leaves the younger, and
+// with no erase_after it erases nothing.
+func TestKeepForIsTheOnlyDeleter(t *testing.T) {
+	t.Parallel()
+	hd, opt := WithPlugin(Plugin{Name: "trail", Handler: Handler{Only: []Need{{Resource: "trail", Op: OpCreate}, {Resource: "trail", Op: OpDelete}, {Resource: "trail", Op: OpErase}}}})
+	a, ts, pool := retWorld(t, []Interface{Trail{}}, map[string]string{"z0.data.keep_for@trail": day1}, opt)
+	var old, young string
+	err := Do(a.Context(t.Context()), AsHandler(hd), func(tx Tx) error {
+		o, err := tx.Create("trail", map[string]any{"note": "old"})
+		if err != nil {
+			return err
+		}
+		y, err := tx.Create("trail", map[string]any{"note": "young"})
+		old, young = o["id"].(string), y["id"].(string)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, _, b := hdo(t, "POST", ts.URL+"/trails", `{"note":"forged"}`); c != 403 {
+		t.Errorf("a request's create of a trail row: %d %s, want 403", c, b)
+	}
+	if c, _, b := hdo(t, "DELETE", ts.URL+"/trails/"+young, "", "If-Match", `"1"`); c != 403 {
+		t.Errorf("a request's delete of a trail row: %d %s, want 403", c, b)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE trails SET created_at = now() - interval '10 days' WHERE id = $1`, old); err != nil {
+		t.Fatal(err)
+	}
+	a.retain(t.Context(), io.Discard)
+	deleted := func(id string) bool {
+		var n int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM trails WHERE id = $1 AND deleted_at IS NOT NULL`, id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	if !deleted(old) || deleted(young) {
+		t.Errorf("after the pass: the old row deleted %t, the young one %t; want true, false", deleted(old), deleted(young))
+	}
+	if rowCount(t, pool, "trails", old) != 1 {
+		t.Errorf("the pass erased a row with no erase_after")
+	}
+	if c, _, b := hdo(t, "POST", ts.URL+"/trails/"+old+"/erase", "", "If-Match", `"2"`); c != 403 {
+		t.Errorf("a request's erase of a deleted trail row: %d %s, want 403", c, b)
+	}
+}

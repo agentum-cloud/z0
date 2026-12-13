@@ -101,7 +101,6 @@ type rig struct {
 	ts   *httptest.Server
 	pool *pgxpool.Pool
 	app  *z0.App
-	h    z0.Handler // the handle of the handler audit of the app
 }
 
 // newRig makes a database with the tables and the triggers audit.SQL prints (off names the resources it leaves out), and an app whose
@@ -150,8 +149,7 @@ func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, plug := audit.New()
-	app, err := z0.New(own, append(append([]z0.Option{plug}, z0.WithPool(pool), z0.WithSeed(seed),
+	app, err := z0.New(own, append(append([]z0.Option{audit.Plugin()}, z0.WithPool(pool), z0.WithSeed(seed),
 		z0.WithAuth(aud, verify(all), "https://idp.test")), more...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +157,7 @@ func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig
 	t.Cleanup(app.Close)
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
-	return &rig{t, ts, pool, app, h}
+	return &rig{t, ts, pool, app}
 }
 
 // ask is a request as alice; a PATCH, PUT or DELETE reads the ETag of the record first. It returns the status and the body.

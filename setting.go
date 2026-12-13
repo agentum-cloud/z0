@@ -579,10 +579,10 @@ type settingSnap struct {
 	decls map[string]settingDecl
 	start map[string]any // read at the start: the value of a setting that is not Live
 	vals  atomic.Pointer[map[string]any]
-	src   settingSource // where the values are read from (nil: none); [Setting.Committed] reads it
-	res   string        // the resource of the overrides, "" when src is another source
+	src   settingSource             // where the values are read from (nil: none); [Setting.Committed] reads it
+	res   string                    // the resource of the overrides, "" when src is another source
 	peers map[string]model.Resource // the resources of the app by name: the rules of the retention settings read their edges
-	pin   pinSet        // Z0_SETTINGS: laid over the stored values at every swap, never stored; nil when none
+	pin   pinSet                    // Z0_SETTINGS: laid over the stored values at every swap, never stored; nil when none
 
 	mu     sync.Mutex        // guards the two sets below: one entry per key at most, so they do not grow with the values stored
 	logged map[string]string // key: the (cut) value of the last refused value logged for it

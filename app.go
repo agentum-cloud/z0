@@ -259,7 +259,10 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if c.settingsRes != "" && snap != nil {
 		a.stopSettings = pollSettings(src, snap)
 	}
-	go func() { defer close(a.purged); purgeKeys(pctx, store, rs, purgeEvery.Get(), stderr) }()
+	go func() {
+		defer close(a.purged)
+		purgeKeys(pctx, store, rs, purgeEvery.Get(), stderr, func(ctx context.Context) { a.retain(ctx, stderr) })
+	}()
 	return a, nil
 }
 
@@ -549,8 +552,9 @@ var (
 	purgeStore atomic.Pointer[func(context.Context, model.Store, time.Time) (int, error)]
 )
 
-// purgeKeys forgets the Idempotency-Keys older than rest.KeyTTL every period, until ctx ends. A failure is a line on stderr; the next tick tries again.
-func purgeKeys(ctx context.Context, s model.Store, rs []model.Resource, period time.Duration, stderr io.Writer) {
+// purgeKeys forgets the Idempotency-Keys older than rest.KeyTTL every period, until ctx ends, and runs retain (the pass of retention.go). A
+// failure is a line on stderr; the next tick tries again.
+func purgeKeys(ctx context.Context, s model.Store, rs []model.Resource, period time.Duration, stderr io.Writer, retain func(context.Context)) {
 	t := time.NewTicker(period)
 	defer t.Stop()
 	for {
@@ -568,6 +572,7 @@ func purgeKeys(ctx context.Context, s model.Store, rs []model.Resource, period t
 			if _, err := engine.PurgePending(ctx, s, rs, time.Now()); err != nil && ctx.Err() == nil { // the pending keys whose 24 hours passed
 				_, _ = fmt.Fprintln(stderr, "z0: purging the pending keys:", err)
 			}
+			retain(ctx)
 		}
 	}
 }

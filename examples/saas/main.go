@@ -38,7 +38,7 @@ func schemas() []z0.Interface {
 }
 
 func main() {
-	_, auditPlugin := audit.New()
+	auditPlugin := audit.Plugin()
 	_, mailPlugin := mail.New(sender)
 	opts := []z0.Option{auditPlugin, mailPlugin, z0.WithSeed(seed), inviteMail(mailInvite)}
 	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {

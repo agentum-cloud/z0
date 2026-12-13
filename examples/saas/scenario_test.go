@@ -109,7 +109,7 @@ func newWorld(t *testing.T, seed []byte, variants ...func(*world) z0.Option) *wo
 		t.Fatal(err)
 	}
 	t.Cleanup(id.Close)
-	_, auditPlugin := audit.New()
+	auditPlugin := audit.Plugin()
 	w.app, err = z0.New(schemas(), slices.Concat([]z0.Option{id.Plugin(), auditPlugin}, opts, []z0.Option{z0.WithPool(pool), z0.WithSeed(seed), z0.WithAuth(resource, id.Verify, id.Issuer())})...)
 	if err != nil {
 		t.Fatal(err)

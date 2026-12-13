@@ -153,7 +153,9 @@ var reservedName = regexp.MustCompile(`^z0_`)
 func (c config) handlerFault(rs []model.Resource) error {
 	seen := map[string]bool{}
 	var errs []error
-	isWrite := func(op Op) bool { return slices.Contains([]Op{OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore, OpErase}, op) }
+	isWrite := func(op Op) bool {
+		return slices.Contains([]Op{OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore, OpErase}, op)
+	}
 	// write checks that n names a resource of the app and a write operation or an action of it
 	write := func(h, member string, n Need) {
 		i := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == n.Resource })

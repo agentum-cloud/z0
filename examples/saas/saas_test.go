@@ -121,7 +121,7 @@ func start(t *testing.T, seed []byte) error {
 		t.Fatal(err)
 	}
 	defer id.Close()
-	_, auditPlugin := audit.New()
+	auditPlugin := audit.Plugin()
 	_, mailPlugin := mail.New(sender)
 	app, err := z0.New(schemas(), id.Plugin(), auditPlugin, mailPlugin, z0.WithPool(pool), z0.WithSeed(seed))
 	if err == nil {

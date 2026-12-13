@@ -3,11 +3,10 @@
 `contrib/audit` (Experimental, a module of its own: [stability.md](stability.md), section 9) keeps one row for every committed write of the app's resources, in the transaction of the write: the row exists if and only if the write committed. A refused write, a retried attempt (after 40001) and a rolled-back `Do` leave nothing. The module holds no Hook and runs no code at a write: a trigger it prints writes the row, and core tells the trigger who wrote and what the write was.
 
 ```go
-h, plugin := audit.New() // keep h if a retention job acts as the handler
-z0.Run(schema.All, append([]z0.Option{plugin}, myOptions...)...)
+z0.Run(schema.All, append([]z0.Option{audit.Plugin()}, myOptions...)...)
 ```
 
-`audit.SQL(schema.All, off...)` prints the migration file: the function `z0_audit()` and one `AFTER INSERT OR UPDATE` row trigger for each stored resource of the list, but `audit` itself and the names in `off`, and the triggers of core's `decision` and `flow` (the other resources of core have none; add them to the list to keep their trail). Copy it into the migration directory and run `migrate hash`, as for any hand-written file ([schema.md](schema.md), "Migrations and the check at start"). The statements are idempotent: print it again when a resource is added and keep the new file. `audit.Audit` is the resource `audit`, whose table is `audits`: the declaration (`z0 ddl`) makes it.
+`audit.SQL(schema.All, off...)` prints the migration file: the function `z0_audit()` and one `AFTER INSERT OR UPDATE OR DELETE` row trigger for each stored resource of the list, but `audit` itself and the names in `off`, and the triggers of core's `decision` and `flow` (the other resources of core have none; add them to the list to keep their trail). Copy it into the migration directory and run `migrate hash`, as for any hand-written file ([schema.md](schema.md), "Migrations and the check at start"). The statements are idempotent: print it again when a resource is added and keep the new file. `audit.Audit` is the resource `audit`, whose table is `audits`: the declaration (`z0 ddl`) makes it.
 
 ## What a row holds
 
@@ -43,7 +42,7 @@ A row never holds a value it should not. In `changes` a field is `{"changed":tru
 {"key":"read-audit","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}
 ```
 
-opens the reads (put a condition on the actor or a scope in it as you would for any resource). No row lets a request create or delete a row: the option of `audit.New()` registers the resource `Audit` and the handler `audit`, whose `Only` claims the create and the delete, so the engine refuses both before any row is asked, and the rows are never edited (the resource is Immutable). A retention job acts as that handler: `z0.Do(app.Context(ctx), z0.AsHandler(h), fn)`; `h` is the handle of the handler of the plugin that call of `audit.New()` made, so two apps in one process keep their own. `audit.SQL` takes the list it is given: add `audit.Audit{}` to it.
+opens the reads (put a condition on the actor or a scope in it as you would for any resource). No row lets a request create, delete or erase a row: `audit.Plugin()` registers the resource `Audit` and the handler `audit`, whose `Only` claims the create, the delete and the erase, so the engine refuses them before any row is asked, and the rows are never edited (the resource is Immutable). No code of the app touches the trail. Core's pass of retention (`z0_retention`, hourly) acts as that handler: it deletes the rows older than `z0.data.keep_for@audit` and erases the deleted ones older than `z0.data.erase_after@audit` (both 0, never, by default), if a row of the table of `audit` admits `$request.handler = audit` for the operation. The rows of a record are masked to names by the erase of that record: the trigger's DELETE branch keeps who and when, and writes one `erase` row. `audit.SQL` takes the list it is given: add `audit.Audit{}` to it.
 
 ## What it does not record
 
