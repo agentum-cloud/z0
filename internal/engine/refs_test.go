@@ -6,6 +6,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -592,4 +593,160 @@ func TestACascadeAgainstANewReferrerLeavesNoOrphan(t *testing.T) {
 			liveAll(t, s, false, [2]string{"badge", badge})
 		}
 	}
+}
+
+// Law Reference.cascade_is_chain (check B reads past the queued, review of G5-C): the delete of a team cascades to a member and to pins P1 and
+// P2 (the team and the member named); a live pin P3 of another team names the same member through a restrict edge. The member goes first
+// (declared first); its check B must read past the queued P1 and P2 to P3, which stays live: the delete is 409 referenced naming pin,
+// nothing is deleted. Without the raised limit it reads P1 and P2, skips both, and leaves P3 naming a deleted member.
+func TestACascadeCheckBReadsPastTheQueuedToALiveReferrer(t *testing.T) {
+	rs := model.Link([]model.Resource{
+		{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}},
+		{Name: "member", Plural: "members", Fields: []model.Field{{Name: "team_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true}}},
+		{Name: "pin", Plural: "pins", Fields: []model.Field{
+			{Name: "team_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true},
+			{Name: "member_id", Type: model.Ref, Target: "member", Filter: true}}},
+	})
+	s := testdb.NewStore(t, rs...)
+	at := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	var all [][2]string
+	var team string
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		n := 0
+		mk := func(resource string, rec model.Record) string { // each a second after the one before: the order of the read is the order here
+			t.Helper()
+			out, err := engine.OpCreate(t.Context(), tx, resourceOf(rs, resource), rec, model.Stamp{At: at.Add(time.Duration(n) * time.Second)})
+			if err != nil {
+				t.Fatalf("a create of a %s: %v", resource, err)
+			}
+			n++
+			id := out["id"].(string)
+			all = append(all, [2]string{resource, id})
+			return id
+		}
+		team = mk("team", model.Record{})
+		other := mk("team", model.Record{})
+		m := mk("member", model.Record{"team_id": team})
+		mk("pin", model.Record{"team_id": team, "member_id": m})
+		mk("pin", model.Record{"team_id": team, "member_id": m})
+		mk("pin", model.Record{"team_id": other, "member_id": m})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := deleteIn(t, t.Context(), s, rs, "team", team)
+	if ref, ok := errors.AsType[*engine.Referenced](err); !ok || ref.Resource != "pin" || ref.Field != "member_id" {
+		t.Fatalf("a delete of a team whose member a third pin of another team still names: %v, want 409 referenced naming pin and member_id", err)
+	}
+	liveAll(t, s, true, all...)
+}
+
+// syncLog is a log destination that the tests of a package, running side by side, may write to and read.
+type syncLog struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *syncLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *syncLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// Law Reference.cascade_is_chain (a Hook that refuses, ruling of G5-C): a child whose Hook refuses its delete makes the delete of the parent
+// 409 referenced, as a hidden child does: not the Hook's 422, no record and no reason in the answer, the team stays; the Hook's reason is
+// logged at error level.
+func TestAChildWhoseHookRefusesItsDeleteIsReferencedAndTheReasonIsLogged(t *testing.T) {
+	const reason = "the lock holds the team"
+	rs := model.Link([]model.Resource{
+		{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}},
+		{Name: "lock", Plural: "locks",
+			Hook: func(_ context.Context, req model.Request, _ map[string]any) error {
+				if req.Op == model.OpDelete {
+					return errors.New(reason)
+				}
+				return nil
+			},
+			Fields: []model.Field{{Name: "team_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true}}},
+	})
+	s := testdb.NewStore(t, rs...)
+	var team, lock string
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		team = created(t, tx, rs, "team", model.Record{})
+		lock = created(t, tx, rs, "lock", model.Record{"team_id": team})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var logged syncLog
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	err := deleteIn(t, t.Context(), s, rs, "team", team)
+	_, hooked := errors.AsType[*engine.HookRefusal](err)
+	ref, ok := errors.AsType[*engine.Referenced](err)
+	if !ok || hooked || ref.Resource != "lock" || ref.Field != "team_id" || ref.Cascade || strings.Contains(err.Error(), reason) || strings.Contains(err.Error(), lock) {
+		t.Fatalf("a delete of a team whose lock's Hook refuses: %v, want 409 referenced naming lock and team_id, no reason, no record", err)
+	}
+	if !strings.Contains(logged.String(), reason) || !strings.Contains(logged.String(), "level=ERROR") {
+		t.Errorf("the reason of the Hook was not logged at error level: %q", logged.String())
+	}
+	liveAll(t, s, true, [2]string{"team", team}, [2]string{"lock", lock})
+}
+
+// rereadTx fails the Get of a member that follows the delete of a task, as PostgreSQL does with a 40001: the re-read of a record whose own
+// queue ran (a member with a cascade below it).
+type rereadTx struct {
+	model.Tx
+	armed, hit *bool
+}
+
+func (x rereadTx) Update(resource string, rec model.Record) error {
+	if resource == "task" {
+		*x.armed = true
+	}
+	return x.Tx.Update(resource, rec)
+}
+
+func (x rereadTx) Get(resource, id string) (model.Record, bool, error) {
+	if resource == "member" && *x.armed {
+		*x.hit = true
+		return nil, false, errSerialization
+	}
+	return x.Tx.Get(resource, id)
+}
+
+// Law Reference.cascade_is_chain (a database error is not a missing kid, review of G5-C): a database error met in a kid's delete (here the
+// re-read of a member whose task went with it) reaches the caller as it is, to be retried on a 40001, and is not turned into 409 referenced.
+func TestADatabaseErrorInAKidsDeleteIsNotTakenForAHiddenKid(t *testing.T) {
+	rs := model.Link([]model.Resource{
+		{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}},
+		{Name: "member", Plural: "members", Fields: []model.Field{{Name: "team_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true}}},
+		{Name: "task", Plural: "tasks", Fields: []model.Field{{Name: "member_id", Type: model.Ref, Target: "member", Filter: true, Cascade: true}}},
+	})
+	s := testdb.NewStore(t, rs...)
+	var team, member, task string
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		team = created(t, tx, rs, "team", model.Record{})
+		member = created(t, tx, rs, "member", model.Record{"team_id": team})
+		task = created(t, tx, rs, "task", model.Record{"member_id": member})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var hit bool
+	err := s.Do(t.Context(), func(tx model.Tx) error {
+		_, _, err := engine.OpDelete(t.Context(), rereadTx{tx, new(bool), &hit}, resourceOf(rs, "team"), team, model.Stamp{}, 0)
+		return err
+	})
+	if _, referenced := errors.AsType[*engine.Referenced](err); !hit || referenced || !errors.Is(err, errSerialization) {
+		t.Fatalf("a delete of a team whose member's re-read fails (reached: %v): %v, want the 40001 as it is", hit, err)
+	}
+	liveAll(t, s, true, [2]string{"team", team}, [2]string{"member", member}, [2]string{"task", task})
 }

@@ -228,13 +228,15 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 	if ran, err := runQueue(ctx, tx, r, op, old, rec); err != nil {
 		return nil, err
 	} else if ran { // an inner write of a Part child bumps this record: the answer is what a GET right after returns
-		if cur, ok, err := tx.Get(r.Name, id); err != nil || !ok {
-			return nil, errors.Join(err, model.ErrNotFound)
-		} else {
-			out, err = masked(tx, r, cur, shown)
-			if err != nil {
-				return nil, err
-			}
+		cur, ok, err := tx.Get(r.Name, id)
+		if err != nil { // as it is: a 40001 or 40P01 of the read is retried, never taken for a missing record
+			return nil, err
+		}
+		if !ok {
+			return nil, model.ErrNotFound
+		}
+		if out, err = masked(tx, r, cur, shown); err != nil {
+			return nil, err
 		}
 	}
 	return out, nil

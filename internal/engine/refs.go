@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -138,8 +139,8 @@ func checkNotNamed(ctx context.Context, tx model.Tx, r model.Resource, id string
 // WithBudget): a delete that would pass them is 409 referenced (Cascade), so a request never deletes without bound. A record that names
 // itself is not queued: it goes with the one deleted (checkNotNamed skips it); a record the chain already wrote is not queued twice (so a
 // record two edges or two paths reach is deleted once, whatever the order of the declarations: checkNotNamed skips the queued ones).
-// A record the chain wrote and does not delete stays live, and checkNotNamed refuses the delete. A child the actor cannot delete or get
-// makes the delete 409 referenced, as a referrer of a restrict edge does (the answer names the resource and the edge, never a record), so
+// A record the chain wrote and does not delete stays live, and checkNotNamed refuses the delete. A child the actor cannot delete or get, or whose
+// Hook refuses (the reason is logged, never shown), makes the delete 409 referenced, as a referrer of a restrict edge does (the answer names the resource and the edge, never a record), so
 // a parent the actor can see is never 404. A referrer of a restrict edge is left to checkNotNamed, which runs after the queue.
 // ponytail: one read of maxInner+1 referrers, the order (created_at, id) the Store gives; page it when a limit lower than maxInner shows.
 // Law: Reference.cascade_is_chain
@@ -179,7 +180,11 @@ func queueCascade(ctx context.Context, tx model.Tx, r model.Resource, id string)
 			q.runs = append(q.runs, func(ctx context.Context, tx model.Tx) error {
 				_, found, err := OpDelete(ctx, tx, kind, kidID, q.by, 0)
 				_, denied := errors.AsType[*model.Refusal](err)
-				if denied || err == nil && !found || errors.Is(err, model.ErrNotFound) {
+				hook, hooked := errors.AsType[*HookRefusal](err)
+				if hooked { // the reason is the kid's own: the parent's actor may not read it, the log does
+					slog.ErrorContext(ctx, "z0: the Hook of a child refused its delete, so the delete of its parent is refused", "resource", in.From, "field", in.Field, "reason", hook.Msg)
+				}
+				if denied || hooked || err == nil && !found || errors.Is(err, model.ErrNotFound) {
 					return &Referenced{Resource: in.From, Field: in.Field}
 				}
 				return err
