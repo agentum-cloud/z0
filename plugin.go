@@ -153,7 +153,8 @@ type Plugin struct {
 	// Storage keeps the bytes of the files in it instead of the default (Experimental).
 	Storage Storage
 	// Start runs once after the store is open and the seeds are in force, and before the app serves or delivers a message (Experimental).
-	// Its context is [App.Context]'s, so it may call [Do]. An error stops the start: New and Run return it. Given by several plugins, in
+	// Its context is [App.Context]'s, so it may call [Do], and it carries the start's retry budget (a minute, not a request's 2 s): a module
+	// must not keep it for work after the start, which would get the minute too. An error stops the start: New and Run return it. Given by several plugins, in
 	// the order given. The start checks of the Needs of the handlers run first.
 	Start func(ctx context.Context) error
 }

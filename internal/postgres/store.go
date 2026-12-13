@@ -257,7 +257,8 @@ func (s *Store) runWith(ctx context.Context, o RunOptions, fn func(tx pgx.Tx) er
 type RunOptions struct {
 	// ReadOnly runs fn as REPEATABLE READ READ ONLY, which cannot abort and waits for nothing: a read of one snapshot that still carries z0.actor.
 	ReadOnly bool
-	// Budget is how long a failed serialization is run again; 0 is retryBudget. The request's deadline cuts it.
+	// Budget is how long a failed serialization is run again; 0 is the budget the context carries ([WithBudget]: the start's), else RetryBudget.
+	// The context's deadline cuts it.
 	Budget time.Duration
 }
 

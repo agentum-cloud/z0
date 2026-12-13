@@ -161,7 +161,7 @@ func (m *Module) ensureClients(ctx context.Context) error {
 				return e
 			}
 			return createClient(tx, rec, secret)
-		}, z0.RetryFor(startupBudget))
+		})
 		if err != nil {
 			return fmt.Errorf("identity: the client %s: %w", s.ID, err)
 		}

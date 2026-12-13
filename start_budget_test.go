@@ -6,6 +6,7 @@ package z0
 import (
 	"context"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -28,6 +29,21 @@ func TestTheDeclarationOfTheStartIsRunAgainAfterASlowFirstRun(t *testing.T) {
 		t.Fatalf("the start after one slow 40001: %v", err)
 	}
 	a.Close()
+}
+
+// `<app> init --owner` runs the same declaration outside any start, and has the budget of the start too: its first insert sleeps 2.2 s and
+// fails with 40001, the declaration is run again, and the command ends 0.
+func TestInitOwnerIsRunAgainAfterASlowFirstRun(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	exec(t, u,
+		`CREATE SEQUENCE slow_init`,
+		`CREATE FUNCTION slow_init() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			IF nextval('slow_init') = 1 THEN PERFORM pg_sleep(2.2); RAISE EXCEPTION 'could not serialize access' USING ERRCODE = '40001'; END IF; RETURN NEW; END $$`,
+		`CREATE TRIGGER slow_init BEFORE INSERT ON decisions FOR EACH ROW EXECUTE FUNCTION slow_init()`)
+	if code, out, errs := initRun(t, u, nil, "--owner", "idp|alice-7"); code != 0 || !strings.Contains(out, "declared") {
+		t.Fatalf("init after one slow 40001: %d %q %q", code, out, errs)
+	}
 }
 
 // The stamp of the settings' redacted marks is written at the start too, and has the budget of the start: its first write sleeps 2.2 s and

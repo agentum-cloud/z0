@@ -340,7 +340,8 @@ func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx
 	return m.serializableWithin(ctx, 0, readOnly, fn)
 }
 
-// startupBudget is the budget of the writes of the start (the first signing key): PostgreSQL reports a deadlock only after deadlock_timeout
+// startupBudget is the budget of the writes that contend like the start's but are reached outside it (Rewrap, Rotate, the client-id metadata
+// document); the writes of the start have it from its context. PostgreSQL reports a deadlock only after deadlock_timeout
 // (1 s by default), so a budget of 2 s holds one try after the first report. Replicas that start together deadlock on the unique index and each
 // try that is a victim costs that timeout; the owner's rule is that 40001 and 40P01 are retried, so the window is several timeouts long. Twenty
 // replicas that start together on a loaded machine took more than 15 s (each commit makes the others' snapshots stale): it is a bound, not a wait.

@@ -33,9 +33,10 @@ type TxOption struct{ apply func(*postgres.RunOptions) }
 // it fails in the database. Without it the transaction is SERIALIZABLE.
 func ReadOnlyTx() TxOption { return TxOption{func(o *postgres.RunOptions) { o.ReadOnly = true }} }
 
-// RetryFor is how long a transaction PostgreSQL cannot serialize (40001, 40P01) is run again, counted from its first run (default 2 s, the
-// time a write of core gets; a deadlock is reported only after deadlock_timeout, 1 s, so a start-up write that must outlast several uses
-// more). The deadline of the context cuts it. A time of zero or less is the default.
+// RetryFor is how long a transaction PostgreSQL cannot serialize (40001, 40P01) is run again, counted from its first run (default: the
+// budget the context carries, a minute for the writes of the app's start, else 2 s, the time a write of a request gets; a deadlock is
+// reported only after deadlock_timeout, 1 s, so a write reached outside the start that must outlast several uses more). The deadline of the
+// context cuts it. A time of zero or less is the default.
 func RetryFor(d time.Duration) TxOption {
 	return TxOption{func(o *postgres.RunOptions) { o.Budget = d }}
 }

@@ -455,7 +455,7 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 		return id, err
 	}
 	var active bool
-	err := z0.Do(m.signing(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error { // a deadlock is reported after deadlock_timeout: see startupBudget
+	err := z0.Do(m.signing(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error { // the start's context carries a minute of retries: a deadlock is reported only after deadlock_timeout
 		active = false
 		if err := lock(tx); err != nil {
 			return err
@@ -469,7 +469,7 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 		}
 		_, err := tx.Create("signing_key", map[string]any{"alg": alg})
 		return err
-	}, z0.RetryFor(startupBudget))
+	})
 	if err != nil || active {
 		return err
 	}
@@ -489,7 +489,7 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 		}
 		_, err = tx.Action("signing_key", id, "rotate", nil)
 		return err
-	}, z0.RetryFor(startupBudget))
+	})
 	if notPublished(err) {
 		var at time.Time // what the trigger compares the move with: the later of the key's not_before and the horizon
 		if err := m.pool.QueryRow(ctx, `SELECT GREATEST(k.not_before, coalesce(h.horizon, k.not_before)) FROM signing_keys k LEFT JOIN identity.signing_horizon h ON true
