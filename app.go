@@ -109,22 +109,23 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		ac.anon, ac.scopes, ac.pages = c.anon, c.resScopes, c.pages
 		h = authenticate(h, ac, !c.noMCP)
 	}
-	if c.auth != nil && len(c.cross) > 0 { // a preflight carries no token: it passes, with no principal, to what serves the path
+	cross, own, public := c.crossSet(), c.ownAuthSet(), c.publicSet()
+	if c.auth != nil && len(cross) > 0 { // a preflight carries no token: it passes, with no principal, to what serves the path
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if c.cross[r.URL.Path] && r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+			if cross[r.URL.Path] && r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 				mw.ServeHTTP(w, ac.pass(r, model.WithActor(r.Context(), model.Actor{}), false))
 				return
 			}
 			inner.ServeHTTP(w, r)
 		})
 	}
-	if len(c.public) > 0 { // outside authenticate: exact path, no token, no actor, like /healthz; inside the one middleware chain
+	if len(public.exact) > 0 || len(public.tails) > 0 { // outside authenticate: exact path, no token, no actor, like /healthz; inside the one middleware chain
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if _, ok := c.public[r.URL.Path]; ok {
+			if _, ok := public.at(r.URL.Path); ok {
 				var authorization []string
-				if c.ownAuth[r.URL.Path] {
+				if own[r.URL.Path] {
 					authorization = r.Header.Values("Authorization")
 				}
 				mw.ServeHTTP(w, stripped(r, model.WithActor(context.WithValue(r.Context(), publicMark{}, authorization), model.Actor{})))
@@ -133,7 +134,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 			inner.ServeHTTP(w, r)
 		})
 	}
-	a.h = rest.RequestID(rest.Guard(h, hosts, c.cross, origins...), c.requestID)
+	a.h = rest.RequestID(rest.Guard(h, hosts, cross, origins...), c.requestID)
 	return a, nil
 }
 
@@ -192,16 +193,27 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		return nil, err
 	}
 	h := api
-	if len(c.public) > 0 { // only a request marked by newApp reaches a public handler, whatever path a middleware sets
+	cross, own, public := c.crossSet(), c.ownAuthSet(), c.publicSet()
+	if bearer := c.bearerTable(ers); len(bearer) > 0 { // the routes behind the token, after the token is checked and the middleware has run
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if ms, ok := bearer[r.URL.Path]; ok {
+				serveRoute(w, r, ms, cross[r.URL.Path])
+				return
+			}
+			api.ServeHTTP(w, r)
+		})
+	}
+	if len(public.exact) > 0 || len(public.tails) > 0 { // only a request marked by newApp reaches a public handler, whatever path a middleware sets
+		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if authorization, marked := r.Context().Value(publicMark{}).([]string); !marked {
-				api.ServeHTTP(w, r)
-			} else if ph, ok := c.public[r.URL.Path]; ok { // the mark is cleared, and the actor a middleware set, and the token it added
+				inner.ServeHTTP(w, r)
+			} else if ms, ok := public.at(r.URL.Path); ok { // the mark is cleared, and the actor a middleware set, and the token it added
 				pr := stripped(r, model.WithActor(context.WithValue(r.Context(), publicMark{}, nil), model.Actor{}))
-				if c.ownAuth[r.URL.Path] && len(authorization) > 0 { // what the client sent, never what a middleware added
+				if own[r.URL.Path] && len(authorization) > 0 { // what the client sent, never what a middleware added
 					pr.Header["Authorization"] = slices.Clone(authorization)
 				}
-				ph.ServeHTTP(w, pr)
+				serveRoute(w, pr, ms, cross[r.URL.Path])
 			} else {
 				http.NotFound(w, r)
 			}
@@ -505,10 +517,11 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		}
 		ropts = append(ropts, rest.WithPage("service-doc", "GET /_explorer", page))
 	}
-	spec, err := rest.OpenAPI(rs, c.specOptions()...)
+	spec, err := rest.OpenAPI(rs, c.specOptions(rs)...)
 	if err != nil {
 		return nil, err
 	}
+	ropts = append(ropts, c.overrideOptions(rs)...)
 	ropts = append(ropts, rest.WithPage("service-desc", "GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(spec)

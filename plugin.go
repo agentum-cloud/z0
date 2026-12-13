@@ -57,6 +57,10 @@ type Plugin struct {
 	// Runners, Lease or Attempts): it is only this authority. A Need of a Handler names a resource of the app and a write operation or the
 	// name of an action the resource declares.
 	Handler Handler
+	// Routes are the routes the plugin serves itself, each declared with its operationId, its way of authenticating and its OpenAPI entry
+	// (Experimental): the one way to mount an http.Handler (see [Route]). The six fields Public, PublicPaths, PublicAuthorization,
+	// CrossOrigin, Bearer and Docs below do the same for a module not yet moved to Routes, and go when the last one is.
+	Routes []Route
 	// Settings register the plugin's settings (Experimental); every key begins with Name and a dot. A bad declaration or a key given twice, by
 	// one plugin or two, is refused by [New] and by [Run] (exit 2). Without a settings module every [Setting.Get] answers its default.
 	Settings []AnySetting
@@ -178,7 +182,7 @@ func WithPlugin(p Plugin) (Handler, Option) {
 				c.pluginErrs = errors.Join(c.pluginErrs, fmt.Errorf("WithPlugin %q: the setting %q must begin with %q", p.Name, key, p.Name+"."))
 			}
 		}
-		opts := []Option{WithSeed(p.Seed), plugSettings(p.Settings...), plugLoginMethods(p.LoginMethods...), plugPublicAuthorization(p.PublicAuthorization...), plugCrossOrigin(p.CrossOrigin...)}
+		opts := []Option{WithSeed(p.Seed), plugSettings(p.Settings...), plugLoginMethods(p.LoginMethods...), plugPublicAuthorization(p.PublicAuthorization...), plugCrossOrigin(p.CrossOrigin...), plugRoutes(p.Name, p.Routes)}
 		if p.Public != nil || len(p.PublicPaths) > 0 {
 			opts = append(opts, plugPublic(p.Public, p.PublicPaths...))
 		}

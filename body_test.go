@@ -1,0 +1,102 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/google/jsonschema-go/jsonschema"
+)
+
+var testBody = Body{String("name").MaxLen(5).MinLen(2), Int("n").Min(1).Max(9).Optional(), Enum("kind").Values("a", "b").Default("a"), String("code").Pattern(`[a-z]+`).Optional()}
+
+// readBody makes the request a Body.Read of the route sees.
+func readBody(body, contentType string) (*httptest.ResponseRecorder, map[string]any, bool) {
+	req := httptest.NewRequest("POST", "/x", strings.NewReader(body))
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	w := httptest.NewRecorder()
+	rec, ok := testBody.Read(w, req)
+	return w, rec, ok
+}
+
+func TestBodyRead(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		body, ct string
+		code     int
+	}{
+		"ok":            {`{"name":"abc","n":3,"kind":"b","code":"xy"}`, "application/json", 200},
+		"415":           {`{"name":"abc"}`, "text/plain", 415},
+		"no type":       {`{"name":"abc"}`, "", 415},
+		"member twice":  {`{"name":"abc","name":"abd"}`, "application/json", 400},
+		"case variant":  {`{"Name":"abc"}`, "application/json", 400},
+		"trailing data": {`{"name":"abc"} {}`, "application/json", 400},
+		"unknown":       {`{"name":"abc","other":1}`, "application/json", 400},
+		"missing":       {`{"n":2}`, "application/json", 400},
+		"too long":      {`{"name":"abcdef"}`, "application/json", 400},
+		"pattern":       {`{"name":"abc","code":"X1"}`, "application/json", 400},
+		"not an object": {`[1]`, "application/json", 400},
+		"413":           {`{"name":"abc","pad":"` + strings.Repeat("x", 1<<16) + `"}`, "application/json", 413},
+	} {
+		w, rec, ok := readBody(c.body, c.ct)
+		if c.code == 200 {
+			if !ok || rec["name"] != "abc" || rec["code"] != "xy" || w.Code != 200 {
+				t.Errorf("%s: ok %v rec %v code %d", name, ok, rec, w.Code)
+			}
+			continue
+		}
+		if ok || w.Code != c.code {
+			t.Errorf("%s: ok %v, status %d, want %d: %s", name, ok, w.Code, c.code, w.Body.String())
+		}
+		if strings.Contains(w.Body.String(), "X1") || strings.Contains(w.Body.String(), "xxxxxxxx") {
+			t.Errorf("%s: the answer echoes a value: %s", name, w.Body.String())
+		}
+	}
+}
+
+// TestSchemaAgreesWithCheck: for each modifier at bound-1, bound and bound+1, and for the enum, the pattern, a missing and an extra member,
+// the schema (validated by jsonschema-go) and Check accept the same objects.
+func TestSchemaAgreesWithCheck(t *testing.T) {
+	t.Parallel()
+	raw, err := json.Marshal(testBody.Schema())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s jsonschema.Schema
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := s.Resolve(nil)
+	if err != nil {
+		t.Fatalf("the schema does not resolve: %v\n%s", err, raw)
+	}
+	for _, body := range []string{
+		`{"name":"a"}`, `{"name":"ab"}`, `{"name":"abc"}`, `{"name":"abcde"}`, `{"name":"abcdef"}`,
+		`{"name":"abc","n":0}`, `{"name":"abc","n":1}`, `{"name":"abc","n":2}`, `{"name":"abc","n":8}`, `{"name":"abc","n":9}`, `{"name":"abc","n":10}`,
+		`{"name":"abc","kind":"a"}`, `{"name":"abc","kind":"b"}`, `{"name":"abc","kind":"c"}`, `{"name":"abc","kind":null}`,
+		`{"name":"abc","code":"abc"}`, `{"name":"abc","code":"ab1"}`, `{"name":"abc","code":"1ab"}`, `{"name":"abc","code":""}`,
+		`{"n":3}`, `{}`, `{"name":"abc","extra":1}`, `{"name":1}`, `{"name":"abc","n":"3"}`, `{"name":"abc","n":1.5}`,
+	} {
+		var plain map[string]any
+		if err := json.Unmarshal([]byte(body), &plain); err != nil {
+			t.Fatal(err)
+		}
+		dec := json.NewDecoder(bytes.NewReader([]byte(body)))
+		dec.UseNumber()
+		var numbered map[string]any
+		if err := dec.Decode(&numbered); err != nil {
+			t.Fatal(err)
+		}
+		bySchema, byCheck := resolved.Validate(plain) == nil, testBody.Check(numbered) == nil
+		if bySchema != byCheck {
+			t.Errorf("%s: the schema says %v, Check says %v", body, bySchema, byCheck)
+		}
+	}
+}

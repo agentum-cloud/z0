@@ -1,0 +1,462 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/rest"
+)
+
+// Route is one route a plugin serves itself (Experimental): the one way to mount an http.Handler, declared with its operationId, its way of
+// authenticating and its OpenAPI entry. The start refuses (exit 2) a Route with no ID or an ill-formed one (a lower case word of letters,
+// digits and _), an ID or a (Method, Path) given twice, a path that is not clean or that z0 or a resource has, a Calls entry that names no
+// operation, a bad Body or Answer and a Handler that is nil.
+//
+// A Route is public (Public: no token, no actor, outside WithAuth) or behind the token (the handler sees the [Principal]). A Path is exact
+// (no prefix, no cleaning), with two exceptions: a public GET route whose last segment is {name...} serves every clean path below its prefix
+// (the bundle of a user interface), and an override.
+//
+// An override is a Route whose ID, Method and Path are those of an action of a resource, which the plugin owns through Handler.Only: the
+// handler is then that action's single server. Core authenticates, refuses a token that lacks the action's scope (403 insufficient_scope),
+// an Approval-Request (400) and an Idempotency-Key (400), and then calls the handler, which does its work with [Do] so that the rows of the
+// permission table judge it. /batch and MCP refuse the action, as they refuse any action of Only. The OpenAPI entry of the action is the
+// Route's own: its Summary, Body, Answer and Status.
+type Route struct {
+	Method, Path string
+	// ID is the operationId: the name a client generated from the OpenAPI document gives the route.
+	ID      string
+	Summary string
+	// Public serves the route with no token. Authorization gives its handler the Authorization header as the client sent it (a route that
+	// checks credentials of its own, such as an OAuth token endpoint), and needs Public. CrossOrigin leaves the requests a browser sends from
+	// another origin to the handler: its OPTIONS preflight is the handler's too, and the handler sends the CORS headers. NEVER set it on a
+	// route whose handler takes a cookie as the proof of who asks. Form says the body is application/x-www-form-urlencoded, in the document.
+	Public, Authorization, CrossOrigin, Form bool
+	// Body is the request body and Answer the answer, as the document states them; Status is the status of the answer (200 when 0).
+	Body, Answer Body
+	Status       int
+	// Calls are the operationIds of the operations the handler calls inside: of resources, or of other routes.
+	Calls   []string
+	Handler http.Handler
+}
+
+// routeDecl is a Route as a plugin gave it.
+type routeDecl struct {
+	Route
+	plugin string
+}
+
+// plugRoutes: see Plugin.Routes.
+func plugRoutes(plugin string, routes []Route) Option {
+	return func(c *config) {
+		for _, r := range routes {
+			c.routes = append(c.routes, routeDecl{r, plugin})
+		}
+	}
+}
+
+var routeID = regexp.MustCompile(`^[a-z][a-z0-9_]{0,99}$`)
+
+// tailOf says p ends with a segment {name...} and gives the path before it, with its slash ("/app-assets/").
+func tailOf(p string) (prefix string, ok bool) {
+	i := strings.LastIndex(p, "/{")
+	name := ""
+	if i >= 0 {
+		name = strings.TrimSuffix(p[i+2:], "...}")
+	}
+	if i < 0 || !strings.HasSuffix(p, "...}") || name == "" || strings.ContainsAny(name, "{}./") {
+		return "", false
+	}
+	return p[:i+1], true
+}
+
+// openAPIPath is p as OpenAPI writes it: {name...} is {name}.
+func openAPIPath(p string) string { return strings.Replace(p, "...}", "}", 1) }
+
+// isTailRoute says d is the public GET route of a tail.
+func (d routeDecl) isTail() bool { _, ok := tailOf(d.Path); return ok }
+
+// catalogueRow is a row of a resource's catalogue and the resource.
+type catalogueRow struct {
+	res model.Resource
+	op  model.Operation
+}
+
+// catalogueIDs is every operationId of the resources' catalogues.
+func catalogueIDs(rs []model.Resource) map[string]catalogueRow {
+	rows := map[string]catalogueRow{}
+	for _, r := range rs {
+		if r.Unstored {
+			continue
+		}
+		for _, o := range model.Catalogue(r) {
+			rows[o.ID] = catalogueRow{r, o}
+		}
+	}
+	return rows
+}
+
+// overrides are the routes that serve an action's row: those with the ID of one (the check says whether they are right).
+func (c config) overrides(rs []model.Resource) []routeDecl {
+	rows := catalogueIDs(rs)
+	return slices.DeleteFunc(slices.Clone(c.routes), func(d routeDecl) bool { _, ok := rows[d.ID]; return !ok })
+}
+
+// overrideOptions make the rest layer serve each override by its handler and describe it by the Route.
+func (c config) overrideOptions(rs []model.Resource) []rest.Option {
+	var o []rest.Option
+	for _, d := range c.overrides(rs) {
+		if d.Handler != nil {
+			o = append(o, rest.WithOverride(d.ID, d.Handler, d.operation(true)))
+		}
+	}
+	return o
+}
+
+// publicSet is the public routes of the service: exact paths with a handler for each method ("" is any method, what Plugin.Public is), and
+// the tails (the prefix of a {name...} route, with its slash).
+type publicSet struct {
+	exact map[string]map[string]http.Handler
+	tails map[string]http.Handler
+}
+
+func (c config) publicSet() publicSet {
+	s := publicSet{exact: map[string]map[string]http.Handler{}, tails: map[string]http.Handler{}}
+	for p, h := range c.public {
+		s.exact[p] = map[string]http.Handler{"": h}
+	}
+	for _, d := range c.routes {
+		if !d.Public || d.Handler == nil {
+			continue
+		}
+		if prefix, ok := tailOf(d.Path); ok {
+			s.tails[prefix] = d.Handler
+			continue
+		}
+		if s.exact[d.Path] == nil {
+			s.exact[d.Path] = map[string]http.Handler{}
+		}
+		s.exact[d.Path][d.Method] = d.Handler
+	}
+	return s
+}
+
+// at is the handlers of the public path p, with the method each serves, and whether p is one: an exact path, or a clean one below a tail.
+func (s publicSet) at(p string) (map[string]http.Handler, bool) {
+	if ms, ok := s.exact[p]; ok {
+		return ms, true
+	}
+	for prefix, h := range s.tails {
+		if tail, ok := strings.CutPrefix(p, prefix); ok && tail != "" && path.Clean("/"+tail) == "/"+tail && !strings.ContainsAny(tail, "?#%") {
+			return map[string]http.Handler{http.MethodGet: h}, true
+		}
+	}
+	return nil, false
+}
+
+// bearerTable is the routes behind the token that no action's row serves: path to method to handler.
+func (c config) bearerTable(rs []model.Resource) map[string]map[string]http.Handler {
+	rows := catalogueIDs(rs)
+	t := map[string]map[string]http.Handler{}
+	for _, d := range c.routes {
+		if _, override := rows[d.ID]; d.Public || override || d.Handler == nil {
+			continue
+		}
+		if t[d.Path] == nil {
+			t[d.Path] = map[string]http.Handler{}
+		}
+		t[d.Path][d.Method] = d.Handler
+	}
+	return t
+}
+
+// crossSet is the paths a browser may write from another origin: Plugin.CrossOrigin's and the routes' with CrossOrigin.
+func (c config) crossSet() map[string]bool {
+	m := maps.Clone(c.cross)
+	if m == nil {
+		m = map[string]bool{}
+	}
+	for _, d := range c.routes {
+		if d.CrossOrigin {
+			m[d.Path] = true
+		}
+	}
+	return m
+}
+
+// ownAuthSet is the public paths whose handler sees the Authorization header.
+func (c config) ownAuthSet() map[string]bool {
+	m := maps.Clone(c.ownAuth)
+	if m == nil {
+		m = map[string]bool{}
+	}
+	for _, d := range c.routes {
+		if d.Authorization {
+			m[d.Path] = true
+		}
+	}
+	return m
+}
+
+// routePaths are the paths of the routes, a tail by its prefix: what a page prefix may not be equal to, under or over.
+func (c config) routePaths() []string {
+	var ps []string
+	for _, d := range c.routes {
+		if prefix, ok := tailOf(d.Path); ok {
+			ps = append(ps, strings.TrimSuffix(prefix, "/"))
+		} else {
+			ps = append(ps, d.Path)
+		}
+	}
+	return ps
+}
+
+// pick is the handler of method among ms, or the Allow header of the 405: HEAD is served by the GET handler, the any-method handler ("")
+// serves what no method names, and the preflight of a CrossOrigin path is served by the handler of the path.
+func pick(ms map[string]http.Handler, method string, cross bool) (http.Handler, string) {
+	if h, ok := ms[method]; ok {
+		return h, ""
+	}
+	if h, ok := ms[http.MethodGet]; ok && method == http.MethodHead {
+		return h, ""
+	}
+	if h, ok := ms[""]; ok {
+		return h, ""
+	}
+	methods := slices.Sorted(maps.Keys(ms))
+	if cross && method == http.MethodOptions && len(methods) > 0 {
+		return ms[methods[0]], ""
+	}
+	if _, ok := ms[http.MethodGet]; ok {
+		methods = append(methods, http.MethodHead)
+	}
+	return nil, strings.Join(methods, ", ")
+}
+
+// serveRoute serves r by the handler of ms for its method, or answers 405 with Allow.
+func serveRoute(w http.ResponseWriter, r *http.Request, ms map[string]http.Handler, cross bool) {
+	h, allow := pick(ms, r.Method, cross)
+	if h == nil {
+		w.Header().Set("Allow", allow)
+		rest.Authentication(w, http.StatusMethodNotAllowed, "this path is served for "+allow+" only")
+		return
+	}
+	h.ServeHTTP(w, r)
+}
+
+// routeFault is the declaration error of the routes against the resources rs and the handlers: every fault at once, each with its plugin,
+// method, path and ID, in the order of their text, so that the text does not depend on the order of the options. nil when none.
+func (c config) routeFault(rs []model.Resource) error {
+	if len(c.routes) == 0 {
+		return nil
+	}
+	rows := catalogueIDs(rs)
+	known := map[string]bool{}
+	for id := range rows {
+		known[id] = true
+	}
+	ids, spots := map[string][]string{}, map[string][]string{}
+	for _, d := range c.routes {
+		known[d.ID] = true
+		ids[d.ID] = append(ids[d.ID], d.plugin)
+		key := d.Method + " " + d.Path
+		spots[key] = append(spots[key], d.plugin)
+	}
+	taken := takenNames(rs)
+	var faults []string
+	for _, d := range c.routes {
+		for _, f := range c.oneRoute(d, rows, known, taken) {
+			faults = append(faults, fmt.Sprintf("Plugin %q: route %s %s (ID %q): %s", d.plugin, d.Method, d.Path, d.ID, f))
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(ids)) {
+		if ps := ids[id]; len(ps) > 1 {
+			faults = append(faults, fmt.Sprintf("route ID %q is given twice (by %s)", id, strings.Join(slices.Sorted(slices.Values(ps)), ", ")))
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(spots)) {
+		if ps := spots[key]; len(ps) > 1 {
+			faults = append(faults, fmt.Sprintf("route %s is given twice (by %s)", key, strings.Join(slices.Sorted(slices.Values(ps)), ", ")))
+		}
+	}
+	extra := map[string]string{}
+	for _, d := range c.routes {
+		if _, override := rows[d.ID]; !override {
+			extra[d.ID] = fmt.Sprintf("Plugin %q: route %s %s", d.plugin, d.Method, d.Path)
+		}
+	}
+	for _, p := range model.OperationIDProblems(rs, extra) {
+		if p.Resource == "" {
+			faults = append(faults, p.Msg)
+		}
+	}
+	slices.Sort(faults)
+	faults = slices.Compact(faults)
+	errs := make([]error, len(faults))
+	for i, f := range faults {
+		errs[i] = errors.New(f)
+	}
+	return errors.Join(errs...)
+}
+
+// oneRoute is what is wrong with d alone: its form, its path, its Calls, its bodies, and, when its ID is an action's row, whether it may
+// serve it.
+func (c config) oneRoute(d routeDecl, rows map[string]catalogueRow, known, taken map[string]bool) (out []string) {
+	fault := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
+	row, override := rows[d.ID]
+	switch {
+	case !routeID.MatchString(d.ID):
+		fault("the ID must be a lower case word of letters, digits and _, at most 100 characters")
+	case !slices.Contains([]string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}, d.Method):
+		fault("the Method must be GET, POST, PUT, PATCH or DELETE")
+	case d.Handler == nil:
+		fault("the Handler is nil")
+	}
+	if d.Status != 0 && (d.Status < 200 || d.Status > 299) {
+		fault("the Status %d is no success", d.Status)
+	}
+	if d.Authorization && !d.Public {
+		fault("Authorization needs Public: a route behind the token is given no Authorization header")
+	}
+	if d.Form && len(d.Body) == 0 {
+		fault("Form needs a Body")
+	}
+	for _, f := range d.Body.faults() {
+		fault("Body: %s", f)
+	}
+	for _, f := range d.Answer.faults() {
+		fault("Answer: %s", f)
+	}
+	for _, id := range d.Calls {
+		if !known[id] {
+			fault("Calls names %q, which is no operation", id)
+		}
+	}
+	if override {
+		return append(out, c.overrideFault(d, row)...)
+	}
+	if len(d.Calls) > 0 && !d.Public {
+		fault("a route behind the token that overrides no action makes no Calls: it only reads")
+	}
+	prefix := d.Path
+	if p, ok := tailOf(d.Path); ok {
+		if !d.Public || d.Method != http.MethodGet {
+			fault("a path that ends in {name...} is a public GET route")
+		}
+		prefix = strings.TrimSuffix(p, "/")
+	} else if strings.ContainsAny(d.Path, "{}") {
+		fault("the path has a { or }: only an override of an action and a public GET tail {name...} do")
+	}
+	if pathFault(taken, prefix) {
+		fault("the path is not one a module may take: it must start with /, be a clean path with no ?, # or %%, and not be / or begin with a resource or a name of z0")
+	}
+	return out
+}
+
+// overrideFault is what makes d wrong as the server of the action row.
+func (c config) overrideFault(d routeDecl, row catalogueRow) (out []string) {
+	fault := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
+	if want := "/" + row.res.Plural + row.op.Path; d.Method != row.op.Method || d.Path != want {
+		fault("the ID is the operationId of %s %s: an override has the method and the path of its row", row.op.Method, want)
+	}
+	switch {
+	case row.op.Move == nil:
+		fault("the ID is the operationId of the %s of %s, which is no action: only an action of the plugin's Only may be served by a route", row.op.Name, row.res.Name)
+	case !slices.ContainsFunc(c.marks, func(m *handlerMark) bool {
+		return m.Name == d.plugin && slices.Contains(m.Only, Need{row.res.Name, Op(row.op.Move.Name)})
+	}):
+		fault("the action %s of %s is not in the Only of the plugin's Handler: only its owner may serve it", row.op.Move.Name, row.res.Name)
+	}
+	if d.Public || d.Authorization || d.CrossOrigin {
+		fault("an override is behind the token: it is neither Public nor Authorization nor CrossOrigin")
+	}
+	return out
+}
+
+// takenNames are the first path segments a module may not take: z0's own and each resource's plural.
+func takenNames(rs []model.Resource) map[string]bool {
+	taken := map[string]bool{"openapi.json": true, "mcp": true, "batch": true, "healthz": true, "_explorer": true, "catalogue.json": true}
+	for _, r := range rs {
+		taken[r.Plural] = true
+	}
+	return taken
+}
+
+// pathFault says p is no path a module may take: it must start with /, not be /, be clean with no ?, # or %, not begin with a resource or
+// a name of z0 (taken) and, under /.well-known, not be a path z0 serves there.
+func pathFault(taken map[string]bool, p string) bool {
+	first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+	core := p == "/.well-known" || p == wellKnown || strings.HasPrefix(p, wellKnown+"/")
+	return !strings.HasPrefix(p, "/") || p == "/" || taken[first] || core || path.Clean(p) != p || strings.ContainsAny(p, "?#%")
+}
+
+// routeDocs is the OpenAPI entry of every route that no action's row serves, a path item for each path, to merge into the document.
+func (c config) routeDocs(rs []model.Resource) (rest.Docs, bool) {
+	rows := catalogueIDs(rs)
+	paths := map[string]map[string]any{}
+	for _, d := range c.routes {
+		if _, override := rows[d.ID]; override {
+			continue
+		}
+		p := openAPIPath(d.Path)
+		item := paths[p]
+		if item == nil {
+			item = map[string]any{}
+			if ps := pathParams(p); len(ps) > 0 {
+				item["parameters"] = ps
+			}
+			paths[p] = item
+		}
+		item[strings.ToLower(d.Method)] = d.operation(false)
+	}
+	return rest.Docs{Paths: paths}, len(paths) > 0
+}
+
+// pathParams is the parameters of the {names} in an OpenAPI path.
+func pathParams(p string) (ps []any) {
+	for _, seg := range strings.Split(p, "/") {
+		if name, ok := strings.CutSuffix(strings.TrimPrefix(seg, "{"), "}"); ok && strings.HasPrefix(seg, "{") {
+			ps = append(ps, map[string]any{"name": name, "in": "path", "required": true, "schema": map[string]any{"type": "string"}})
+		}
+	}
+	return ps
+}
+
+// operation is the OpenAPI operation object of the route: its summary, body, answer and status, and unless it is the replacement of an
+// action's operation (override), its security: the bearer token when it is not Public.
+func (d Route) operation(override bool) map[string]any {
+	status := cmp.Or(d.Status, http.StatusOK)
+	ok := map[string]any{"description": cmp.Or(d.Summary, "ok")}
+	if len(d.Answer) > 0 && status != http.StatusNoContent {
+		ok["content"] = map[string]any{"application/json": map[string]any{"schema": d.Answer.Schema()}}
+	}
+	op := map[string]any{"operationId": d.ID, "summary": d.Summary, "responses": map[string]any{
+		strconv.Itoa(status): ok,
+		"default":            map[string]any{"description": "an error", "content": map[string]any{"application/problem+json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/problem"}}}},
+	}}
+	if len(d.Body) > 0 {
+		media := "application/json"
+		if d.Form {
+			media = "application/x-www-form-urlencoded"
+		}
+		op["requestBody"] = map[string]any{"required": true, "content": map[string]any{media: map[string]any{"schema": d.Body.Schema()}}}
+	}
+	if len(d.Calls) > 0 {
+		op["x-z0-calls"] = slices.Sorted(slices.Values(d.Calls))
+	}
+	if !override && !d.Public {
+		op["security"] = []any{map[string]any{"bearer": []any{}}}
+	}
+	return op
+}

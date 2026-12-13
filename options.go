@@ -10,7 +10,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"path"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -36,9 +35,10 @@ type config struct {
 	auths          int                               // how many WithAuth options were given: more than one is refused
 	resScopes      []string                          // WithResourceScopes; checked by config.check
 	resScopesGiven int
-	public         map[string]http.Handler // WithPublic: exact path to handler
-	ownAuth        map[string]bool         // WithPublicAuthorization: the public paths whose handler sees the Authorization header
-	cross          map[string]bool         // WithCrossOrigin: exact paths
+	public         map[string]http.Handler // Plugin.Public: exact path to handler, for any method
+	routes         []routeDecl             // Plugin.Routes, in the order given: checked by routeFault, served by publicSet, bearerTable and the overrides
+	ownAuth        map[string]bool         // Plugin.PublicAuthorization: the public paths whose handler sees the Authorization header
+	cross          map[string]bool         // Plugin.CrossOrigin: exact paths
 	publicErr      error                   // a WithPublic handler or path that is refused, reported by newApp
 	docs           []rest.Docs             // WithDocs: fragments of the OpenAPI document
 	docsErrs       []error                 // a WithDocs fragment that is refused
@@ -249,15 +249,16 @@ func (c config) docsFault(rs []model.Resource) error {
 				return err
 			}
 		}
-		_, err = rest.OpenAPI(rs, c.specOptions()...)
+		_, err = rest.OpenAPI(rs, c.specOptions(rs)...)
 		return err
 	}
 	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
 	return errors.Join(errs...)
 }
 
-// specOptions are the options of the OpenAPI document of the service.
-func (c config) specOptions() []rest.Option {
+// specOptions are the options of the OpenAPI document of the service over the resources rs: the fragments, the routes' entries and the
+// operations of the actions that a route serves.
+func (c config) specOptions(rs []model.Resource) []rest.Option {
 	o := []rest.Option{rest.WithBasePath(c.basePath)}
 	if c.auth != nil {
 		o = append(o, rest.WithBearer())
@@ -265,6 +266,10 @@ func (c config) specOptions() []rest.Option {
 	for _, d := range c.docs {
 		o = append(o, rest.WithDocs(d))
 	}
+	if d, ok := c.routeDocs(rs); ok {
+		o = append(o, rest.WithDocs(d))
+	}
+	o = append(o, c.overrideOptions(rs)...)
 	if d, ok := c.settingsDocs(); ok {
 		o = append(o, rest.WithDocs(d))
 	}
@@ -273,18 +278,10 @@ func (c config) specOptions() []rest.Option {
 
 // publicFault is the declaration error of the WithPublic paths against the resources rs, nil when there is none.
 func (c config) publicFault(rs []model.Resource) error {
-	taken := map[string]bool{"openapi.json": true, "mcp": true, "batch": true, "healthz": true, "_explorer": true, "catalogue.json": true}
-	for _, r := range rs {
-		taken[r.Plural] = true
-	}
+	taken := takenNames(rs)
 	err := c.publicErr
 	check := func(option, p string) {
-		first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
-		// Under /.well-known z0 serves the RFC 9728 documents (wellKnown and what follows it: the path of the resource, /mcp): those are
-		// refused, and so is the directory itself; any other exact path there (an authorization server's jwks.json, its RFC 8414 document)
-		// is a module's to take.
-		core := p == "/.well-known" || p == wellKnown || strings.HasPrefix(p, wellKnown+"/")
-		if !strings.HasPrefix(p, "/") || p == "/" || taken[first] || core || path.Clean(p) != p || strings.ContainsAny(p, "?#%") {
+		if pathFault(taken, p) {
 			err = errors.Join(err, fmt.Errorf("%s: %q is not a path a module may take: it must start with /, be a clean path with no ?, # or %%, and not be / or begin with a resource or a name of z0", option, p))
 		}
 	}
@@ -429,6 +426,7 @@ func (c config) check(rs []model.Resource) error {
 		},
 		c.anonErr,
 		func() error { return c.publicFault(rs) },
+		func() error { return c.routeFault(rs) },
 		func() error { return c.pagesFault(rs) },
 		func() error { return c.docsFault(rs) },
 		func() error { return c.handlerFault(rs) },

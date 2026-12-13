@@ -67,12 +67,13 @@ func (c config) pagesFault(rs []model.Resource) error {
 	}
 	reserved = slices.AppendSeq(reserved, maps.Keys(c.public))
 	reserved = slices.AppendSeq(reserved, maps.Keys(c.cross))
+	reserved = append(reserved, c.routePaths()...)
 	for _, r := range reserved {
 		if r == p.prefix || strings.HasPrefix(r, p.prefix+"/") || strings.HasPrefix(p.prefix, r+"/") {
 			return fmt.Errorf("WithPages: the prefix %q is equal to, under or over %q, which z0 or another option serves", p.prefix, r)
 		}
 	}
-	if _, ok := c.public[p.session.Login]; !ok {
+	if _, ok := c.publicSet().at(p.session.Login); !ok {
 		return fmt.Errorf("WithPages: the Login %q is not a path given to WithPublic", p.session.Login)
 	}
 	return nil
