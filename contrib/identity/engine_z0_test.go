@@ -109,7 +109,7 @@ func engineRig(t *testing.T, k *keyRules, appOpts ...z0.Option) *tokRig {
 
 func keyBody(kind string, scopes ...string) string {
 	if len(scopes) == 0 {
-		scopes = []string{"notes:read"}
+		scopes = []string{"notes:read", "notes:list"}
 	}
 	return `{"name":"k","kind":"` + kind + `","scopes":["` + strings.Join(scopes, `","`) + `"],"audience":["` + resource + `"]}`
 }
@@ -396,7 +396,7 @@ func TestDeletedKeyIsNotRestored(t *testing.T) {
 			r := engineRig(t, k)
 			_, tk := r.user(t, "ann@example.com")
 			acc := s(tk, "access_token")
-			out := r.mint(t, acc, keyBody("agent", "notes:read", "identity:keys"), 201)
+			out := r.mint(t, acc, keyBody("agent", "notes:read", "notes:list", "identity:keys"), 201)
 			if c, _, _ := r.do(t, "GET", "/notes", s(out, "key"), ""); c != 200 {
 				t.Fatalf("the new key reads notes: %d", c)
 			}

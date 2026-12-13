@@ -13,7 +13,7 @@ func TestASettingWithItsOwnScopeAsksForIt(t *testing.T) {
 	h.must(403, "ann", "POST", "/settings", `{"key":"shop.bill.limit","value":"7"}`)
 	id := str(h.must(201, "biller", "POST", "/settings", `{"key":"shop.bill.limit","value":"7"}`), "id")
 	path := "/settings/" + id
-	// ann has settings:update only: she may read but write nothing of it
+	// ann has settings:update and settings:patch only: she may read but write nothing of it
 	for _, tc := range [][3]string{
 		{"PATCH", `{"value":"8"}`, "patch"},
 		{"DELETE", ``, "delete"},

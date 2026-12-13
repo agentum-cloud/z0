@@ -19,7 +19,7 @@ func mintBodyOf(kind string) string {
 	if kind != "-" {
 		k = `"kind":"` + kind + `",`
 	}
-	return `{"name":"k",` + k + `"scopes":["notes:read","notes:write","notes:create"],"audience":["` + resource + `"]}`
+	return `{"name":"k",` + k + `"scopes":["notes:read","notes:list","notes:write","notes:create"],"audience":["` + resource + `"]}`
 }
 
 // The kind of a token, end to end on PostgreSQL: a login is a person; a key is the agent or the service its minter said, an agent key

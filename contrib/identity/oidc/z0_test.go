@@ -58,8 +58,8 @@ func TestThroughZ0(t *testing.T) {
 	p := newProvider(t, a)
 	app := appOf(t, p)
 	exp := time.Now().Add(time.Hour).Unix()
-	tok := func(k key, kv ...any) string { // the scopes of the schema's names, a read and a create
-		return k.sign(t, p.claims(append([]any{"exp", exp, "sub", "ann", "scope", "notes:read notes:create"}, kv...)...))
+	tok := func(k key, kv ...any) string { // the scopes of the schema's names, a read, a list and a create
+		return k.sign(t, p.claims(append([]any{"exp", exp, "sub", "ann", "scope", "notes:read notes:list notes:create"}, kv...)...))
 	}
 	body := `{"text":"hello"}`
 
@@ -92,8 +92,8 @@ func TestThroughZ0(t *testing.T) {
 			t.Errorf("%s: WWW-Authenticate %q", c.name, w.Header().Get("WWW-Authenticate"))
 		}
 	}
-	if w := call(app, "GET", "/notes", "", tok(a, "scope", "notes:read")); w.Code != 200 {
-		t.Errorf("read scope on GET: %d", w.Code)
+	if w := call(app, "GET", "/notes", "", tok(a, "scope", "notes:read notes:list")); w.Code != 200 {
+		t.Errorf("read and list scopes on GET: %d", w.Code)
 	}
 
 	// the key set goes away: a key it holds still verifies

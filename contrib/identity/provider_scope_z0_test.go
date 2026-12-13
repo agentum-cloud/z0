@@ -24,7 +24,7 @@ func TestANarrowedLoginIsHeldToItsScopes(t *testing.T) {
 	if c, b, _ := r.do(t, "POST", "/notes", login, `{"name":"whole"}`); c != 201 {
 		t.Fatalf("the login with the whole list creates: %d %v", c, b)
 	}
-	r.exec(t, `UPDATE identity.token SET scopes = ARRAY['notes:read'] WHERE kind = 'access' AND client_id IS NULL`)
+	r.exec(t, `UPDATE identity.token SET scopes = ARRAY['notes:read','notes:list'] WHERE kind = 'access' AND client_id IS NULL`)
 	if c, b, _ := r.do(t, "POST", "/notes", login, `{"name":"narrow"}`); c != 403 || b["code"] != "insufficient_scope" || b["scope"] != "notes:create" {
 		t.Errorf("a login narrowed to notes:read creates: %d %v", c, b)
 	}

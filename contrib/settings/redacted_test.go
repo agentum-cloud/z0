@@ -22,10 +22,10 @@ var hosts = &z0.Setting[string]{Key: "shop.net.hosts", Default: "a", OneOf: []st
 
 var scopes = map[string][]string{
 	"none":    nil,
-	"reader":  {"settings:read"},
-	"updater": {"settings:update"},
+	"reader":  {"settings:read", "settings:list"},
+	"updater": {"settings:update", "settings:patch"},
 	"upread":  writeScopes,
-	"reveal":  {"settings:read", "settings:reveal"},
+	"reveal":  {"settings:read", "settings:list", "settings:reveal"},
 	"admin":   append(slices.Clone(writeScopes), "settings:reveal"),
 }
 

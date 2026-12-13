@@ -32,7 +32,7 @@ var (
 
 // writeScopes are the scopes of the settings resource besides reveal: a token that holds a name of the catalogue is checked, so a test that
 // writes a setting holds the scope of each write it makes (create, update ...), and of the approval resources a cited change uses.
-var writeScopes = []string{"settings:read", "settings:create", "settings:update", "settings:delete", "settings:restore",
+var writeScopes = []string{"settings:read", "settings:list", "settings:create", "settings:update", "settings:patch", "settings:delete", "settings:restore",
 	"approval_requests:read", "approval_requests:create", "approvals:read", "approvals:create"}
 
 // verifyHI: ann, bob and carol are people, agent7 is an agent that acts for ann (Via), agent7id and agentk are agents without Via, viap is a person with an agent behind it (Via), svc is
@@ -50,7 +50,7 @@ func verifyHI(_ context.Context, tok string) (z0.Principal, error) {
 	}
 	aud := []string{aud, aud + "/mcp"}
 	if tok == "biller" { // may write the keys that name billing:admin, and no other
-		return z0.Principal{Actor: "biller", Kind: kind, Scopes: []string{"settings:read", "settings:create", "settings:update", "settings:delete", "billing:admin"}, Audience: aud}, nil
+		return z0.Principal{Actor: "biller", Kind: kind, Scopes: []string{"settings:read", "settings:list", "settings:create", "settings:update", "settings:patch", "settings:delete", "billing:admin"}, Audience: aud}, nil
 	}
 	return z0.Principal{Actor: w[0], Via: w[1], Kind: kind, Scopes: writeScopes, Audience: aud}, nil
 }

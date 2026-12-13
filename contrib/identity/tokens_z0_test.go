@@ -116,7 +116,7 @@ func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config),
 	if edit != nil {
 		edit(&cfg)
 	}
-	m, err := identity.New(context.Background(), pool, cfg, append([]identity.Option{identity.WithScopes("notes:read", "notes:write", "notes:create", "users:read", "api_keys:read", "api_keys:update", "api_keys:delete")}, opts...)...)
+	m, err := identity.New(context.Background(), pool, cfg, append([]identity.Option{identity.WithScopes("notes:read", "notes:list", "notes:write", "notes:create", "users:read", "api_keys:read", "api_keys:list", "api_keys:update", "api_keys:patch", "api_keys:delete")}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,8 +229,8 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 	if c, _, _ := r.do(t, "POST", "/notes", acc, `{"name":"a"}`); c != 201 {
 		t.Fatalf("the login token writes a note: %d", c)
 	}
-	api := r.mint(t, acc, `{"name":"reader","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201)
-	both := r.mint(t, acc, `{"name":"mcp","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`","`+resource+`/mcp"]}`, 201)
+	api := r.mint(t, acc, `{"name":"reader","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201)
+	both := r.mint(t, acc, `{"name":"mcp","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`","`+resource+`/mcp"]}`, 201)
 	key := s(api, "key")
 	if !strings.HasPrefix(key, "z0k_") || len(key) != 47 || s(api, "prefix") != key[:10] || api["name"] != "reader" {
 		t.Fatalf("the answer: %v", api)
@@ -335,7 +335,7 @@ func TestAKeyUseChangesNoVersion(t *testing.T) {
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	api := r.mint(t, acc, `{"name":"reader","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201)
+	api := r.mint(t, acc, `{"name":"reader","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201)
 	path := "/api_keys/" + s(api, "id")
 	_, before, h1 := r.do(t, "GET", path, acc, "")
 	if before["last_used_at"] != nil {
@@ -499,7 +499,7 @@ func TestKeyRecordsItsFamilyAndOutlivesIt(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
-	key := s(r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	key := s(r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key")
 	var fam, want string
 	if err := r.pool.QueryRow(context.Background(), `SELECT k.minted_by_family, t.family::text FROM api_keys k, identity.token t WHERE t.kind = 'access'`).Scan(&fam, &want); err != nil || fam != want {
 		t.Fatalf("minted_by_family %q, family %q: %v", fam, want, err)
@@ -613,7 +613,7 @@ func TestStoredKeyWithNoExpiryIsNotShortened(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
-	key := s(r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	key := s(r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key")
 	if _, err := r.pool.Exec(context.Background(), `UPDATE api_keys SET expires_at = NULL, created_at = now() - interval '2 years'`); err != nil {
 		t.Fatal(err)
 	}
@@ -737,8 +737,8 @@ func TestKeysResourceChangesNeedTheKeysScope(t *testing.T) {
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	target := r.mint(t, acc, `{"name":"target","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201)
-	weak := s(r.mint(t, acc, `{"name":"weak","kind":"agent","scopes":["api_keys:read","api_keys:update","api_keys:delete"],"audience":["`+resource+`"]}`, 201), "key")
-	strong := s(r.mint(t, acc, `{"name":"strong","kind":"agent","scopes":["identity:keys","api_keys:read","api_keys:update","api_keys:delete"],"audience":["`+resource+`"]}`, 201), "key")
+	weak := s(r.mint(t, acc, `{"name":"weak","kind":"agent","scopes":["api_keys:read","api_keys:list","api_keys:update","api_keys:patch","api_keys:delete"],"audience":["`+resource+`"]}`, 201), "key")
+	strong := s(r.mint(t, acc, `{"name":"strong","kind":"agent","scopes":["identity:keys","api_keys:read","api_keys:list","api_keys:update","api_keys:patch","api_keys:delete"],"audience":["`+resource+`"]}`, 201), "key")
 	onlyNotes := s(r.mint(t, acc, `{"name":"notes","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
 	url := "/api_keys/" + s(target, "id")
 	etag := func(tok string) string { _, _, h := r.do(t, "GET", url, tok, ""); return h.Get("ETag") }

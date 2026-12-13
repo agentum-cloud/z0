@@ -104,7 +104,7 @@ func newWorld(t *testing.T, seed []byte, variants ...func(*world) z0.Option) *wo
 		opts = append(opts, v(w))
 	}
 	id, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true},
-		identity.WithScopes("docs:read", "docs:write", "docs:create", "docs:patch", "orgs:read", "departments:read", "members:write"))
+		identity.WithScopes("docs:read", "docs:list", "docs:write", "docs:create", "docs:patch", "orgs:read", "orgs:list", "departments:read", "departments:list", "members:write"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +322,7 @@ func (w *world) run() {
 	w.ok("org-wall", w.titles("cy", "/docs") == nil || len(w.titles("cy", "/docs")) == 0, "an outsider sees %v", w.titles("cy", "/docs"))
 
 	// An agent key acts as its person: dee's key reads what dee reads, writes nothing its scope lacks, and invites nobody.
-	code, out = w.do("dee", "POST", "/auth/keys", fmt.Sprintf(`{"name":"agent","kind":"agent","scopes":["docs:read"],"audience":[%q]}`, resource))
+	code, out = w.do("dee", "POST", "/auth/keys", fmt.Sprintf(`{"name":"agent","kind":"agent","scopes":["docs:read","docs:list"],"audience":[%q]}`, resource))
 	w.ok("agent-key", code == 201, "mint a key: %d %s", code, out)
 	w.tok["dee-key"] = field(out, "key")
 	w.ok("agent-key", slices.Equal(w.titles("dee-key", "/docs"), []string{"infra-doc", "plat-doc"}), "the key sees %v", w.titles("dee-key", "/docs"))

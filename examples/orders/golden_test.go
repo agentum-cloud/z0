@@ -21,7 +21,7 @@ const aud = "https://orders.test"
 func verify(_ context.Context, tok string) (z0.Principal, error) {
 	var scopes []string
 	for _, r := range []string{"customers", "orders", "products"} {
-		for _, a := range []string{"read", "create", "update", "delete", "restore"} {
+		for _, a := range []string{"read", "list", "create", "update", "patch", "delete", "restore"} {
 			scopes = append(scopes, r+":"+a)
 		}
 	}

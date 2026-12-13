@@ -19,7 +19,7 @@ import (
 )
 
 // The four resources of the menu tests. An order, a memo and a note may be listed by anyone signed in; an invoice only by a person who holds
-// the scope "invoice_rows:read". The comment of a resource is its title in the menu.
+// the scope "invoice_rows:list". The comment of a resource is its title in the menu.
 type (
 	OrderRow   struct{ z0.Schema }
 	InvoiceRow struct{ z0.Schema }
@@ -49,7 +49,7 @@ func (NoteRow) Comment() string    { return noteComment }
 func menuSeed(t *testing.T) []byte {
 	t.Helper()
 	signedIn := `{"field":"$actor.present","eq":true}`
-	billing := `{"field":"$request.scopes","has":"invoice_rows:read"}`
+	billing := `{"field":"$request.scopes","has":"invoice_rows:list"}`
 	var entries []string
 	for resource, who := range map[string]string{"order_row": signedIn, "invoice_row": billing, "memo_row": signedIn, "note_row": signedIn} {
 		entries = append(entries, fmt.Sprintf(`{"name":"menu-%s","resource":"%s","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],`+
@@ -66,7 +66,7 @@ func menuVerify(_ context.Context, tok string) (z0.Principal, error) {
 	case "clerk":
 	case "accountant":
 		// a token that holds a name of the catalogue is checked: the accountant holds the read scope of every list of the menu
-		p.Scopes = []string{"invoice_rows:read", "memo_rows:read", "note_rows:read", "order_rows:read", "ui_appearances:read", "ui_themes:read"}
+		p.Scopes = []string{"invoice_rows:list", "memo_rows:list", "note_rows:list", "order_rows:list", "ui_appearances:read", "ui_appearances:list", "ui_themes:read", "ui_themes:list"}
 	default:
 		return z0.Principal{}, z0.ErrInvalidToken
 	}

@@ -112,7 +112,7 @@ func build(t *testing.T, policy []byte) (*rig, error) {
 	verify := func(_ context.Context, tok string) (z0.Principal, error) {
 		var scopes []string
 		if tok == "alice" {
-			scopes = []string{"mails:create", "mails:read", "mails:update", "mails:delete"}
+			scopes = []string{"mails:create", "mails:read", "mails:list", "mails:update", "mails:patch", "mails:delete"}
 		}
 		return z0.Principal{Actor: tok, Scopes: scopes, Audience: []string{"https://api.test", "https://api.test/mcp"}}, nil
 	}

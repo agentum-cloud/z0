@@ -27,8 +27,12 @@
      ]}
     ]}},
     {"key": "read", "then": {"effect": "allow"}, "when": {"all": [
-     {"field": "$request.action", "in": ["get", "list"]},
+     {"field": "$request.action", "in": ["get"]},
      {"field": "$request.scopes", "has": "settings:read"}
+    ]}},
+    {"key": "list", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["list"]},
+     {"field": "$request.scopes", "has": "settings:list"}
     ]}},
     {"key": "write", "then": {"effect": "allow"}, "when": {"all": [
      {"field": "$request.action", "in": ["create", "update", "patch", "delete", "restore"]},
@@ -46,8 +50,12 @@
    "default": {"effect": "deny"},
    "rows": [
     {"key": "read", "then": {"effect": "allow"}, "when": {"all": [
-     {"field": "$request.action", "in": ["get", "list"]},
+     {"field": "$request.action", "in": ["get"]},
      {"field": "$request.scopes", "has": "approval_requests:read"}
+    ]}},
+    {"key": "list", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["list"]},
+     {"field": "$request.scopes", "has": "approval_requests:list"}
     ]}},
     {"key": "ask", "then": {"effect": "allow"}, "when": {"all": [
      {"field": "$request.action", "in": ["create"]},
@@ -77,8 +85,12 @@
      ]}
     ]}},
     {"key": "read", "then": {"effect": "allow"}, "when": {"all": [
-     {"field": "$request.action", "in": ["get", "list"]},
+     {"field": "$request.action", "in": ["get"]},
      {"field": "$request.scopes", "has": "approvals:read"}
+    ]}},
+    {"key": "list", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["list"]},
+     {"field": "$request.scopes", "has": "approvals:list"}
     ]}},
     {"key": "vote", "then": {"effect": "allow"}, "when": {"all": [
      {"field": "$request.action", "in": ["create"]},

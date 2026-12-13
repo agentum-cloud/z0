@@ -129,7 +129,7 @@ func (o *offboard) hold(t *testing.T) held {
 	if c != 200 {
 		t.Fatalf("ann's login: %d %v", c, tk)
 	}
-	key := s(o.r.mint(t, o.annTok, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	key := s(o.r.mint(t, o.annTok, `{"name":"k","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key")
 	for _, kind := range []string{"browser", "mfa", "code"} {
 		// not insertToken: its rows are made a second ahead, and a mark floors above every row, so a login right after would be under it
 		o.r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at)
@@ -301,7 +301,7 @@ func TestFactorResetIsACredentialChange(t *testing.T) {
 	})
 	// the control: bob removes his own factor with a recovery code, and his key stays
 	_, bobCodes := o.r.confirmed(t, o.bobTok)
-	bobKey := s(o.r.mint(t, o.bobTok, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	bobKey := s(o.r.mint(t, o.bobTok, `{"name":"k","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key")
 	o.r.call(t, "DELETE", "/auth/mfa", o.bobTok, `{"recovery_code":"`+bobCodes[0]+`"}`, 204, "")
 	if !o.works(t, bobKey) {
 		t.Error("the person's own removal of the factor ended their key")

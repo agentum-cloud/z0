@@ -55,7 +55,7 @@ func newLeavingMail(t *testing.T, send mail.Transport, opts []z0.Option) *leavin
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
 	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, send, opts, identity.WithKeyEncryptionKey(kek),
-		identity.WithScopes("notes:read", "notes:write", "notes:create", "users:read", "users:disable", "api_keys:read", "api_keys:update", "api_keys:delete"))
+		identity.WithScopes("notes:read", "notes:list", "notes:write", "notes:create", "users:read", "users:disable", "api_keys:read", "api_keys:list", "api_keys:update", "api_keys:patch", "api_keys:delete"))
 	l := &leaving{r: r}
 	var tk map[string]any
 	l.ann, tk = r.user(t, "ann@example.com")
@@ -64,7 +64,7 @@ func newLeavingMail(t *testing.T, send mail.Transport, opts []z0.Option) *leavin
 	l.bobTok = s(tk, "access_token")
 	var err error
 	if l.client, _, err = identity.AddClient(context.Background(), r.pool, identity.ClientSpec{Name: "Tool", RedirectURIs: []string{"http://127.0.0.1:8765/cb"},
-		Scopes: []string{"notes:read", "offline_access"}, Ceiling: "person"}); err != nil {
+		Scopes: []string{"notes:read", "notes:list", "offline_access"}, Ceiling: "person"}); err != nil {
 		t.Fatal(err)
 	}
 	if l.rs, l.rsSecret, err = identity.AddClient(context.Background(), r.pool, identity.ClientSpec{Name: "RS", RedirectURIs: []string{"https://rs.example/cb"}, Scopes: []string{"notes:read"},
@@ -95,7 +95,7 @@ func (l *leaving) grant(t *testing.T, user string) (gid, access, refresh string)
 	t.Helper()
 	ctx := context.Background()
 	if err := l.r.pool.QueryRow(ctx, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor, client_id, scopes, audience, consent_kind)
-		VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, 'notes:read offline_access', $3, 'person') RETURNING id::text`, user, l.client, resource+" "+rsAddr).Scan(&gid); err != nil {
+		VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, 'notes:read notes:list offline_access', $3, 'person') RETURNING id::text`, user, l.client, resource+" "+rsAddr).Scan(&gid); err != nil {
 		t.Fatal(err)
 	}
 	b := make([]byte, 32)
@@ -106,7 +106,7 @@ func (l *leaving) grant(t *testing.T, user string) (gid, access, refresh string)
 	access, refresh = token("z0at_"), token("z0rt_")
 	for _, tk := range [][2]string{{access, "access"}, {refresh, "refresh"}} { // the family of the pair is the grant's id
 		l.r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id)
-			VALUES (sha256(convert_to($1, 'UTF8')), gen_random_uuid(), $2, $7::uuid, $3::uuid, '{notes:read,offline_access}', ARRAY[$4, $5], now(), '{pwd}', now() + interval '30 days',
+			VALUES (sha256(convert_to($1, 'UTF8')), gen_random_uuid(), $2, $7::uuid, $3::uuid, '{notes:read,notes:list,offline_access}', ARRAY[$4, $5], now(), '{pwd}', now() + interval '30 days',
 			'person', $6, $6, $7::uuid)`, tk[0], tk[1], user, resource, rsAddr, l.client, gid)
 	}
 	return gid, access, refresh
@@ -120,7 +120,7 @@ func (l *leaving) orphan(t *testing.T, user, client string) (access string) {
 	_, _ = rand.Read(b)
 	access = "z0at_" + base64.RawURLEncoding.EncodeToString(b)
 	l.r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id)
-		VALUES (sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'access', gen_random_uuid(), $2::uuid, '{notes:read}', ARRAY[$3, $4], now(), '{}', now() + interval '1 hour',
+		VALUES (sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'access', gen_random_uuid(), $2::uuid, '{notes:read,notes:list}', ARRAY[$3, $4], now(), '{}', now() + interval '1 hour',
 		'person', $5, $5)`, access, user, resource, rsAddr, client)
 	return access
 }

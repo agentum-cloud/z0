@@ -52,7 +52,7 @@ func newTracedCreds(t *testing.T, copies int, tr pgx.QueryTracer, appOpts []z0.O
 	<-mails
 	c := &credRig{r: r, mails: mails, id: id, tk: tk}
 	for i := 0; i < 3; i++ {
-		c.keys = append(c.keys, s(r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key"))
+		c.keys = append(c.keys, s(r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key"))
 	}
 	if copies > 0 {
 		c.copyKey(t, copies, "")
@@ -130,7 +130,7 @@ func TestAResetWhoseFollowUpFailsLeavesNoKeyAuthenticating(t *testing.T) {
 	if n := c.r.count(t, `SELECT count(*) FROM users WHERE id = '`+c.id+`' AND credentials_changed_at IS NOT NULL`); n != 1 {
 		t.Errorf("the reset did not stamp the user")
 	}
-	fresh := s(c.r.mint(t, s(body, "access_token"), `{"name":"after","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	fresh := s(c.r.mint(t, s(body, "access_token"), `{"name":"after","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key")
 	if !c.works(t, fresh) {
 		t.Error("a key made after the reset does not authenticate")
 	}
@@ -223,7 +223,7 @@ func TestAKeyMintedWhileTheResetStartsStopsAtTheReset(t *testing.T) {
 	ch, code := c.r.ask(t, c.mails, credEmail, "reset")
 	minted := make(chan string, 1)
 	tr.fn.Store(func() {
-		_, out, _ := c.r.do(t, "POST", "/auth/keys", s(c.tk, "access_token"), `{"name":"racing","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`)
+		_, out, _ := c.r.do(t, "POST", "/auth/keys", s(c.tk, "access_token"), `{"name":"racing","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`)
 		minted <- s(out, "key")
 	})
 	if status, body := c.r.prove(t, ch, credEmail, "reset", code, "a brand new password"); status != 200 {
@@ -381,7 +381,7 @@ func TestTheKeysTheModuleEndsLeaveOutboxRows(t *testing.T) {
 	if n := c.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'user' AND op = 'patch' AND (actor IS NULL OR actor = '') AND record_id = '`+c.id+`' AND handler = 'keys'`); n != 1 {
 		t.Errorf("%d outbox rows of the patch of the user the reset made, want 1", n)
 	}
-	fresh := s(c.r.mint(t, s(body, "access_token"), `{"name":"after","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
+	fresh := s(c.r.mint(t, s(body, "access_token"), `{"name":"after","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key")
 	if _, err := c.r.pool.Exec(context.Background(), `UPDATE api_keys SET expires_at = now() - interval '1 day' WHERE digest = $1`, hex.EncodeToString(digestOfToken(fresh))); err != nil {
 		t.Fatal(err)
 	}

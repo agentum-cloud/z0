@@ -22,12 +22,12 @@ const aud = "https://tasks.test"
 func verify(_ context.Context, tok string) (z0.Principal, error) {
 	var scopes []string
 	for _, r := range []string{"tasks"} {
-		for _, a := range []string{"read", "create", "update", "delete", "restore"} {
+		for _, a := range []string{"read", "list", "create", "update", "patch", "delete", "restore"} {
 			scopes = append(scopes, r+":"+a)
 		}
 	}
-	scopes = append(scopes, "decisions:read", "decision_versions:read", "decision_versions:create",
-		"decisions:update", "decisions:activate") // an activation is the decision's own action (RT98): it moves the pointer
+	scopes = append(scopes, "decisions:read", "decisions:list", "decision_versions:read", "decision_versions:list", "decision_versions:create",
+		"decisions:update", "decisions:patch", "decisions:activate") // an activation is the decision's own action (RT98): it moves the pointer
 	p := z0.Principal{Actor: tok, Scopes: scopes, Audience: []string{aud}}
 	switch tok {
 	case "ann", "bob":

@@ -158,12 +158,12 @@ func TestAStoredRowFollowsTheDeclarationNow(t *testing.T) {
 		t.Fatalf("store: %d %s", code, body)
 	}
 	if code, body = do(t, old, "reader", "GET", "/settings", ""); code != 200 || !strings.Contains(body, secret) {
-		t.Fatalf("an open key is read by settings:read: %d %s", code, body)
+		t.Fatalf("an open key is listed by settings:list: %d %s", code, body)
 	}
 	for mode, now := range map[string]string{"redacted": releaseHosts(t, db, "redacted"), "undeclared": releaseHosts(t, db, "")} {
 		for _, p := range []string{"/settings", "/settings?base=shop.net.hosts", "/settings?key=shop.net.hosts@eu&expand=value"} {
 			if code, body := do(t, now, "reader", "GET", p, ""); code == 200 && (strings.Contains(body, secret) || strings.Contains(body, "shop.net.hosts")) {
-				t.Errorf("%s: a settings:read holder reads %s: %d %s", mode, p, code, body)
+				t.Errorf("%s: a settings:list holder reads %s: %d %s", mode, p, code, body)
 			}
 		}
 		if code, body := do(t, now, "reveal", "GET", "/settings", ""); code != 200 || !strings.Contains(body, secret) {

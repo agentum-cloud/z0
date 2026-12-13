@@ -118,7 +118,7 @@ func newFx(t *testing.T, seed []byte, variants ...func(*world) z0.Option) *fx {
 	for _, k := range []string{"org", "root", "child", "pos", "mseat", "doc", "user"} {
 		f.id["G."+k] = ghost
 	}
-	_, out := w.do("mB", "POST", "/auth/keys", fmt.Sprintf(`{"name":"agent","kind":"agent","scopes":["docs:read"],"audience":[%q]}`, resource))
+	_, out := w.do("mB", "POST", "/auth/keys", fmt.Sprintf(`{"name":"agent","kind":"agent","scopes":["docs:read","docs:list"],"audience":[%q]}`, resource))
 	w.tok["keyB"] = field(out, "key")
 	return f
 }
