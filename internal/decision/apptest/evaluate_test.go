@@ -402,8 +402,9 @@ func TestEvaluateRefusalNamesTheRow(t *testing.T) {
 }
 
 // The owner of an app gets the endpoint from its /openapi.json: both request bodies and the answer, behind the token.
+//
+//testhygiene:serial z0.New outside the lock of assembleOwned: it reads Z0_OWNER and decision.Assembled, which the worlds of parallel tests set
 func TestEvaluateIsInTheOpenAPI(t *testing.T) {
-	t.Parallel()
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}) // the options of an app, as it wires them
 	if err != nil {
 		t.Fatal(err)

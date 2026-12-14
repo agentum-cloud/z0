@@ -274,8 +274,9 @@ func TestAllowedOfARecordNotStored(t *testing.T) {
 }
 
 // no table, no operation: reads too.
+//
+//testhygiene:serial z0.New outside the lock of assembleOwned: it reads Z0_OWNER and decision.Assembled, which the worlds of parallel tests set
 func TestNoTableClosed(t *testing.T) {
-	t.Parallel()
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, openToAll{}})
 	if err != nil {
 		t.Fatal(err)

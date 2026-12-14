@@ -86,13 +86,18 @@ intree() {
 	*) echo "bin/check: $p is outside the tree $top" >&2; exit 2 ;;
 	esac
 }
-# modof <dir>: the directory of the go.mod that holds <dir> (a path relative to the tree)
-modof() { m=$1; until [ -f "$m/go.mod" ]; do m=$(dirname "$m"); done; echo "$m"; }
-# runnamed <dir>... <TestName>...: the tests by name, one go test per module, and each name must pass exactly once at the top level
+# modof <dir>: the directory of the go.mod that holds <dir> (a path relative to the tree; the top when none does)
+modof() { m=$1; until [ -f "$m/go.mod" ] || [ "$m" = . ]; do m=$(dirname "$m"); done; echo "$m"; }
+# runnamed <label> <what> <dir>... <TestName>...: the tests by name (an argument that begins with Test, Fuzz or Example), one go test per module, and
+# exactly as many top-level --- PASS lines as names: a renamed or missing test matches nothing, and go test passes when nothing matches.
 runnamed() {
-	dirs= names=
+	label=$1 what=$2 dirs= names= n=0
+	shift 2
 	for a; do
-		if [ -z "$names" ] && [ -d "$a" ]; then dirs="$dirs $(intree "$a")"; else names="$names $a"; fi
+		case $a in
+		Test* | Fuzz* | Example*) names="$names $a" n=$((n + 1)) ;;
+		*) if [ -d "$a" ]; then a=$(intree "$a"); else a=${a#./}; fi; dirs="$dirs ${a:-.}" ;;
+		esac
 	done
 	[ -n "$dirs" ] && [ -n "$names" ] || { echo "usage: bin/check --run <dir>... <TestName>..."; exit 2; }
 	# shellcheck disable=SC2086
@@ -107,17 +112,17 @@ runnamed() {
 		# shellcheck disable=SC2086
 		(cd "$m" && go test -count=1 -v -run "$re" $rels) >>"$log" 2>&1 || rc=1
 	done
-	bad=
-	for t in $names; do [ "$(grep -c "^--- PASS: $t " "$log" || true)" = 1 ] || bad="$bad $t"; done
-	if [ "$rc" != 0 ] || [ -n "$bad" ]; then
-		cat "$log" >&2; rm -f "$log"
-		[ -z "$bad" ] || echo "bin/check --run: not passed exactly once at the top level:$bad" >&2
+	got=$(grep -c '^--- PASS: ' "$log" || true)
+	if [ "$rc" != 0 ] || [ "$got" != "$n" ]; then
+		cat "$log"; rm -f "$log"
+		[ "$got" = "$n" ] || echo "$label: $got of the $n $what passed: one was renamed or removed, or does not pass at the top level"
 		exit 1
 	fi
-	grep -E '^(--- PASS|ok )' "$log"; rm -f "$log"
+	[ "$label" = preflight ] || grep -E '^(--- PASS|ok )' "$log"
+	rm -f "$log"
 }
 if [ "$run" = 1 ]; then
-	step "tests by name"; runnamed "$@"
+	step "tests by name"; runnamed "bin/check --run" tests "$@"
 	step ""
 	echo "bin/check --run: ok"
 	exit 0
@@ -136,10 +141,10 @@ if [ -n "$pkg" ]; then
 fi
 # preflight: the seven cheap tests that fail first (the layer rule, the stability pin, the Go API golden, the OpenAPI and
 # the three DDL goldens), about 5 s and no PostgreSQL, run before any step that costs minutes. A test that was renamed would drop out
-# silently (go test -run that matches nothing passes), so each must pass once (runnamed; a renamed one: update the list here).
+# silently (go test -run that matches nothing passes), so exactly seven must pass (runnamed; a renamed one: update the list here).
 preflight() {
 	step "preflight (7 cheap tests)"
-	runnamed . internal/repo internal/rest TestLayers TestStabilityIsComplete TestTheGoAPIGolden TestOpenAPIGolden TestDDLGolden TestEntryDDLGolden TestTheJoinDDLGolden >/dev/null
+	runnamed preflight "cheap tests" . internal/repo internal/rest TestLayers TestStabilityIsComplete TestTheGoAPIGolden TestOpenAPIGolden TestDDLGolden TestEntryDDLGolden TestTheJoinDDLGolden
 	z0vet .
 }
 # z0vet <module>...: the analyzers of this repository (internal/z0vet, a module of its own) over each module, as go vet -vettool: layers,
