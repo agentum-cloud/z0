@@ -131,7 +131,6 @@ func WithPlugin(p Plugin) (Handler, Option) {
 	return h, func(c *config) {
 		register(c)
 		c.pluginSchemas = append(c.pluginSchemas, p.Schemas...)
-		c.pluginPaths = append(c.pluginPaths, pluginPaths{p.Name, p.PublicPaths, p.PublicAuthorization, p.CrossOrigin})
 		for _, s := range p.Settings {
 			if s == nil || reflect.ValueOf(s).IsNil() { // settingsFault says it
 				continue

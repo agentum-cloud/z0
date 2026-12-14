@@ -56,9 +56,8 @@ type config struct {
 	ownerLookup  *ownerLookup
 	ownerLookups int
 
-	pluginSchemas []Interface   // WithPlugin: the schemas of the plugins, in the order given; joined to the app's by config.resources
-	pluginErrs    error         // WithPlugin: a setting key that is not under the plugin's name
-	pluginPaths   []pluginPaths // WithPlugin: whose public path is whose; checked by publicFault
+	pluginSchemas []Interface // WithPlugin: the schemas of the plugins, in the order given; joined to the app's by config.resources
+	pluginErrs    error       // WithPlugin: a setting key that is not under the plugin's name
 
 	searchFold func(string) string // WithSearchFold; nil is Unicode's
 
