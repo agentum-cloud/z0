@@ -129,11 +129,6 @@ func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig
 	t.Cleanup(func() { _, _ = c.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); _ = c.Close(ctx) })
 	u, _ := url.Parse(admin)
 	u.Path = "/" + name
-	pool, err := pgxpool.New(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
 	ddl, err := os.ReadFile("testdata/schema.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -142,7 +137,29 @@ func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, string(ddl)+trail); err != nil {
+	// The statements run on a connection of their own that ends before the app starts: building the 10 indexes of audits counts 10 seq scans
+	// of it, which the backend reports to pg_stat_user_tables when it is idle or ends, a second or more later. A backend that has ended has
+	// reported (pg_stat_activity no longer lists it), so the counters are reset after it and hold the app's own scans only.
+	dc, err := pgx.Connect(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dc.Exec(ctx, string(ddl)+trail); err != nil {
+		t.Fatal(err)
+	}
+	_ = dc.Close(ctx)
+	for n := 1; n > 0; {
+		if err := c.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = $1`, name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond) //testhygiene:ok the backend of dc ends a moment after Close, and nothing says it has but its absence from the view
+	}
+	pool, err := pgxpool.New(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(ctx, `SELECT pg_stat_reset_single_table_counters('audits'::regclass)`); err != nil {
 		t.Fatal(err)
 	}
 	all, err := z0.Scopes(schemas)
