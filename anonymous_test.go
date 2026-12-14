@@ -203,7 +203,7 @@ func TestAnAnswerToATokenIsPrivateWhateverAMiddlewareSaid(t *testing.T) {
 // tables name no visitor starts: the table is the opt-in, S25; TestAVisitorReadsOnlyThroughARowThatNamesVisitors holds the 401.)
 func TestAnonymousIsRefusedAtStartWithoutAuth(t *testing.T) {
 	t.Parallel()
-	a, err := newApp(context.Background(), resourcesOf(t, Article{}), envOf(), io.Discard, newConfig([]Option{WithAnonymous(), pgStore(t, []Interface{Article{}}, WithAnonymous()), pgStore(t, []Interface{Article{}}, WithAnonymous(), pgStore(t, []Interface{Article{}}, WithAnonymous())), pgStore(t, []Interface{Article{}}, WithAnonymous(), pgStore(t, []Interface{Article{}}, WithAnonymous()), pgStore(t, []Interface{Article{}}, WithAnonymous(), pgStore(t, []Interface{Article{}}, WithAnonymous())))}))
+	a, err := newApp(context.Background(), resourcesOf(t, Article{}), envOf(), io.Discard, newConfig([]Option{WithAnonymous(), pgStore(t, []Interface{Article{}}, WithAnonymous())}))
 	if err == nil {
 		a.Close()
 		t.Error("started")

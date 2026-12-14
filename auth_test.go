@@ -515,7 +515,7 @@ func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
 		}
 	}
 	for _, good := range []string{authRes, "https://api.example.com/base", "https://api.example.com:8443", "http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"} {
-		a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig([]Option{WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000")), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"))), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000")), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"))))}))
+		a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig([]Option{WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"))}))
 		if err != nil {
 			t.Errorf("%s: %v", good, err)
 			continue
