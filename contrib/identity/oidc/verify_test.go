@@ -511,6 +511,7 @@ func TestAnIDTokenWithTheClientIDAsAudience(t *testing.T) {
 // S1 (G5): the aud of an ID token is the client it was issued to, so WithIDTokens without WithAudience would pass the token of ANY client of the
 // provider, once a mapper has set Audience to this API's. New refuses it; with WithAudience the check runs on the token's own aud, before the mapper.
 func TestIDTokensNeedTheAudienceOfTheClient(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	if _, err := New(context.Background(), p.srv.URL, WithIDTokens()); err == nil {

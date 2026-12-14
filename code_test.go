@@ -13,6 +13,7 @@ import (
 // Code reads the code of a refusal of a Tx's write: unknown_reference for an edge that names a record that is not there, "" for the usual invalid
 // body (it has no code of its own), and "" for any other error, nil included.
 func TestCodeIsTheCodeOfAnInvalidBody(t *testing.T) {
+	t.Parallel()
 	ctx := referencedApp(t, []Interface{NamedNode{}})
 	write := func(rec map[string]any) error {
 		return Do(ctx, As(ann), func(tx Tx) error { _, err := tx.Create("named_node", rec); return err })
