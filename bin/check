@@ -162,7 +162,7 @@ step "generate";      (cd examples/orders && go run github.com/agentum-cloud/z0/
 step "examples/identity migrations"
 for f in contrib/identity/migrations/*.sql; do
 	b=${f##*/}
-	cmp "$f" examples/identity/z0/migrations/*_"${b#*_}"
+	cmp "$f" examples/identity/z0/migrations/*[0-9]_"${b#*_}"
 done
 [ "$(ls examples/identity/z0/migrations/*_identity*.sql | wc -l)" -eq "$(ls contrib/identity/migrations/*.sql | wc -l)" ] || { echo "examples/identity/z0/migrations holds a migration of the module that contrib/identity/migrations does not"; exit 1; }
 step "bin/scan --test"; bin/scan --test
