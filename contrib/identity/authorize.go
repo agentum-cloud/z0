@@ -645,7 +645,7 @@ func (m *Module) askedScopes(ctx context.Context, bs bsession, c client, scopes,
 		return nil, err
 	}
 	if kind := consentKind(c, bs.kind); !found || z0.NarrowKind(kind, z0.ParseKind(g.kind)) == kind {
-		return scopes, nil
+		return m.keptScopes(c, scopes), nil // only what a code could carry: a client narrowed since the request is not asked for what it lost
 	}
 	return m.recordScopes(c, strings.Fields(g.scopes), scopes), nil
 }

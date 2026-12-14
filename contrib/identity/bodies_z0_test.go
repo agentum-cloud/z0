@@ -38,7 +38,7 @@ func TestTheStaticRefusalOfAnAnonymousBodyCountsNothing(t *testing.T) {
 		for name, body := range map[string]string{
 			"an unknown member": strings.TrimSuffix(good, "}") + `,"admin":true}`,
 			"a wrong type":      strings.Replace(good, `"`+firstMember(good)+`":"`, `"`+firstMember(good)+`":1,"x":"`, 1),
-			"over its length":   strings.Replace(good, `"`+firstMember(good)+`":"`, `"`+firstMember(good)+`":"`+strings.Repeat("y", 5000), 1),
+			"over its length":   strings.Replace(good, `"`+firstMember(good)+`":"`, `"`+firstMember(good)+`":"`+strings.Repeat("y", 300), 1), // over every bound of a first member, under every cap
 		} {
 			for i := 0; i < 40; i++ { // more than any limit of a route
 				c, out, h := r.do(t, "POST", path, "", body)
@@ -71,9 +71,9 @@ func TestTheFormRoutesIgnoreWhatTheyDoNotNameAndBoundWhatTheyDo(t *testing.T) {
 		return c, out
 	}
 	for path, form := range map[string]string{
-		"/auth/token":      "grant_type=authorization_code&code=x&client_id=nobody",
-		"/auth/revoke":     "token=x&client_id=nobody",
-		"/auth/introspect": "token=x&client_id=nobody",
+		"/token":      "grant_type=authorization_code&code=x&client_id=nobody",
+		"/revoke":     "token=x&client_id=nobody",
+		"/introspect": "token=x&client_id=nobody",
 	} {
 		c1, o1 := post(path, form)
 		c2, o2 := post(path, form+"&bogus=1&"+url.QueryEscape("x y")+"=2")
@@ -85,7 +85,7 @@ func TestTheFormRoutesIgnoreWhatTheyDoNotNameAndBoundWhatTheyDo(t *testing.T) {
 		}
 	}
 	// a member sent twice keeps its own refusal (revoke reads it before it asks who the client is)
-	if c, out := post("/auth/revoke", "token=x&token=y"); c != 400 || out["error"] != "invalid_request" {
+	if c, out := post("/revoke", "token=x&token=y");c != 400 || out["error"] != "invalid_request" {
 		t.Errorf("a token sent twice: %d %v, want 400 invalid_request", c, out)
 	}
 }
@@ -94,14 +94,15 @@ func TestTheFormRoutesIgnoreWhatTheyDoNotNameAndBoundWhatTheyDo(t *testing.T) {
 func TestTheDocumentWritesTheBodyOfEveryAnonymousRoute(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
-	c, doc, _ := r.do(t, "GET", "/openapi.json", "", "")
+	_, login := r.user(t, "ann@example.com") // the document is read with a token, like every path under WithAuth
+	c, doc, _ := r.do(t, "GET", "/openapi.json", s(login, "access_token"), "")
 	if c != 200 {
 		t.Fatal(c, doc)
 	}
 	paths, _ := doc["paths"].(map[string]any)
 	got := map[string]any{}
 	for _, p := range []string{"/auth/signup", "/auth/login", "/auth/otp", "/auth/otp/verify", "/auth/login/mfa", "/auth/login/mfa/enrol", "/auth/login/mfa/enrol/confirm",
-		"/auth/invitations/accept", "/auth/token", "/auth/revoke", "/auth/introspect"} {
+		"/auth/invitations/accept", "/token", "/revoke", "/introspect"} {
 		op, _ := paths[p].(map[string]any)["post"].(map[string]any)
 		if op == nil || op["requestBody"] == nil {
 			t.Fatalf("%s has no request body in the document", p)
