@@ -186,6 +186,8 @@ func TestEngineDenyRefusesEveryRoad(t *testing.T) {
 
 // When the rows cannot be read the create makes no key (403, closed), a deny makes none, and no token is written to a log. (The base path and the
 // Location of the answer are core's now: its own tests hold them.)
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestEngineWhenTheRowsFailOrDenyNoKeyIsMade(t *testing.T) {
 	k := &keyRules{} // not parallel: it swaps the default logger
 	r := engineRig(t, k)

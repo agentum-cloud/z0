@@ -52,6 +52,8 @@ func logInto(t *testing.T) *moduleLogBuf {
 // live, matches z0.ErrForbidden and is logged with the module; the grant, its tokens and the outbox stand. The person's own DELETE /oauth_grants is another
 // path: the handler ends the grant for the person (the mark identity too, but the kind person, not the module's own), so a row that names the module
 // by its kind does not meet it, and it still works.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestARevokeGrantTheModuleIsRefusedForIsAnErrorAndTheGrantStaysLive(t *testing.T) {
 	l := newLeaving(t)
 	gid, access, refresh := l.grant(t, l.ann)
@@ -90,6 +92,8 @@ func TestARevokeGrantTheModuleIsRefusedForIsAnErrorAndTheGrantStaysLive(t *testi
 
 // A row that hides the grant from the module is an error too (z0.ErrNotFound, never found false: that would read as "there was none to end"):
 // the grant stays live and the refusal is logged.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestARevokeGrantTheModuleCannotSeeIsAnErrorAndTheGrantStaysLive(t *testing.T) {
 	l := newLeaving(t)
 	gid, _, _ := l.grant(t, l.ann)

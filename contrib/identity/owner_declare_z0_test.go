@@ -159,6 +159,8 @@ var notes = rowsTable("", noteRows...)
 
 // Roles test 1: an empty database and Z0_OWNER=ann's address: ann is made unverified with no password, through the engine (her create has its
 // event), the nine tables name her, one owner row holds her address, the seed's versions have their events; she cannot sign in yet.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestADeployNamesTheOwnerAndStarts(t *testing.T) {
 	seen := withHandler(z0.Handler{Name: "seen", Resources: []string{"user", "decision_version"}, Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
 	d := newDeploy(t, annMail, seen)
@@ -186,6 +188,8 @@ func TestADeployNamesTheOwnerAndStarts(t *testing.T) {
 }
 
 // Roles test 2: ann proves her address by the email code and puts a table in force through the API; another person (bob, signed up) is refused.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestTheOwnerVerifiesByEmailCodeAndManagesThePolicy(t *testing.T) {
 	d := newDeploy(t, annMail)
 	if c, _ := manage(t, d.tokRig, d.codeLogin(t, d.tokRig, annMail), "note", notes); c != 200 {
@@ -203,6 +207,8 @@ func TestTheOwnerVerifiesByEmailCodeAndManagesThePolicy(t *testing.T) {
 
 // Roles test 3 (D3, D7): restarts of the same set, before and after ann verifies (another case and blanks too), write nothing, and her API
 // edit stays in force.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestARestartChangesNothing(t *testing.T) {
 	d := newDeploy(t, annMail)
 	before := written(t, d.pool)
@@ -238,6 +244,8 @@ func handOver(t *testing.T) (d *deployRig, b *tokRig, ann, annTok, edit string) 
 
 // Roles test 4 (D8, D9): bob's deploy hands over: the nine tables name bob and not ann, the API table stays, ann's management write is 403
 // while her account works, and bob proves his address and manages.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestARedeployHandsOverToTheNewOwner(t *testing.T) {
 	d, b, ann, annTok, edit := handOver(t)
 	bob := liveID(t, d.pool, bobMail)
@@ -259,6 +267,8 @@ func TestARedeployHandsOverToTheNewOwner(t *testing.T) {
 }
 
 // Lean D10 (c): an old set after a hand-over, its account deleted: the history is read before the resolve, so no user is made for the address.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestAnOldSetMakesNoUser(t *testing.T) {
 	d, _, ann, _, _ := handOver(t)
 	if _, err := d.pool.Exec(t.Context(), `UPDATE users SET deleted_at = now() WHERE id::text = $1`, ann); err != nil {
@@ -273,6 +283,8 @@ func TestAnOldSetMakesNoUser(t *testing.T) {
 
 // Roles test 5 (D3): a start of ann's set after bob's (an old replica) writes nothing; bob hands back through the API: a table of decision that
 // names ann, after which ann creates a decision and bob does not.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestAnOldReplicaChangesNothing(t *testing.T) {
 	d, b, ann, annTok, _ := handOver(t)
 	bobTok := d.codeLogin(t, b, bobMail)
@@ -296,6 +308,8 @@ func TestAnOldReplicaChangesNothing(t *testing.T) {
 }
 
 // Roles test 6 (D2): two replicas start together with a set never declared: one owner row, one user, one version per table.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestReplicasStartingTogetherWriteOnce(t *testing.T) {
 	d := newDeploy(t, "")
 	before := ownerText(t, d.pool, `SELECT (count(*) + 9)::text FROM decision_versions`)
@@ -321,6 +335,8 @@ func TestReplicasStartingTogetherWriteOnce(t *testing.T) {
 
 // Roles test 7 (D2, F1): a stranger signed up with ann's address and a password, unverified: the start that declares ann is refused and
 // writes nothing.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestAPreHijackedAddressIsRefused(t *testing.T) {
 	d := newDeploy(t, "")
 	d.signup(t, d.mails, annMail, "the stranger's password")
@@ -335,6 +351,8 @@ func TestAPreHijackedAddressIsRefused(t *testing.T) {
 
 // D1: the set is keyed by its normalized addresses: Ann@Example.COM is stored as ann@example.com; the same set in another case, with blanks or
 // in another order, writes nothing.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestTheOwnerSetIsKeyedByItsNormalizedAddresses(t *testing.T) {
 	d := newDeploy(t, "Ann@Example.COM")
 	if got := ownerText(t, d.pool, `SELECT owners FROM z0_owner`); got != `["ann@example.com"]` {
@@ -355,6 +373,8 @@ func TestTheOwnerSetIsKeyedByItsNormalizedAddresses(t *testing.T) {
 
 // D1: ann's account is deleted and her address recreated (verified, with a password) after bob's hand-over; a redeploy of ann's old set writes
 // nothing: the set is keyed by the address, so the new account is not its owner.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestARecreatedAccountDoesNotArmAnOldSet(t *testing.T) {
 	d, b, ann, _, _ := handOver(t)
 	if _, err := d.pool.Exec(context.Background(), `UPDATE users SET deleted_at = now() WHERE id::text = $1`, ann); err != nil {
@@ -376,6 +396,8 @@ func TestARecreatedAccountDoesNotArmAnOldSet(t *testing.T) {
 }
 
 // D2, F1: ann's account is deleted and a stranger signs her address up with a password, unverified; a new set that holds ann is refused.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestARecreatedAddressWithAPasswordIsRefused(t *testing.T) {
 	d := newDeploy(t, annMail)
 	if _, err := d.pool.Exec(context.Background(), `UPDATE users SET deleted_at = now() WHERE email_key = $1`, annMail); err != nil {
@@ -393,6 +415,8 @@ func TestARecreatedAddressWithAPasswordIsRefused(t *testing.T) {
 
 // D5: every owner resolves to the id of a live user, made at the start or there before: the tables in force for the new one and the verified
 // one pass the check, the start runs, and each id is named by the nine.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestAStartCreatedOwnerPassesTheCheck(t *testing.T) {
 	d := newDeploy(t, "")
 	ch, code := d.signup(t, d.mails, bobMail, "bob's own password 1")
@@ -409,6 +433,8 @@ func TestAStartCreatedOwnerPassesTheCheck(t *testing.T) {
 
 // Roles test 8 (F7c): `init --owner` with an address runs the declaration with identity's lookup (here in a child process, the app's binary);
 // a start with that address in Z0_OWNER then writes nothing.
+//
+//testhygiene:serial writes os.Args, the process's; t.Setenv of Z0_OWNER: the environment is the process's
 func TestInitOwnerIsTheDeclaration(t *testing.T) {
 	if db := os.Getenv("Z0_TEST_INIT_DB"); db != "" { // the child: the app's binary runs init --owner
 		cfg, err := pgxpool.ParseConfig(os.Getenv("Z0_TEST_INIT_URL"))
@@ -448,6 +474,8 @@ func TestInitOwnerIsTheDeclaration(t *testing.T) {
 // F1 (probe P1): the owner ann activates a table of user without the module's row (identity-writes-user): the activation is refused with a 422
 // naming the handler and the Need, and the table in force stays. A version that keeps the row activates. The hand-over to a new address
 // and to an existing verified user both start: an old owner cannot block the recovery.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestAnActivationThatDropsAHandlersNeedIsRefused(t *testing.T) {
 	d := newDeploy(t, annMail)
 	annTok := d.codeLogin(t, d.tokRig, annMail)
@@ -494,6 +522,8 @@ func poisoned(t *testing.T) (d *deployRig, b *tokRig, ann, annTok string) {
 // 18.2e, D-1: ann edits the live table of user so that the module's create of an address is denied; the deploy that names bob is judged by the
 // shipped table (the app's WithSeed, which admits the create), so it is not blocked: bob is made, the nine tables name him and not ann, and
 // ann's management write is 403.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestAHandOverIsJudgedByTheShippedTableNotTheLiveOne(t *testing.T) {
 	d, b, ann, annTok := poisoned(t)
 	bob := liveID(t, d.pool, bobMail)
@@ -507,6 +537,8 @@ func TestAHandOverIsJudgedByTheShippedTableNotTheLiveOne(t *testing.T) {
 
 // 18.2e: the shipped-table key changes no other question: after the hand-over a sign-up (the module's create of a user outside the declaration)
 // is judged by the live table, and ann's deny refuses it.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestTheShippedTableKeyChangesNoOtherQuestion(t *testing.T) {
 	d, b, _, _ := poisoned(t)
 	c, out, _ := b.do(t, "POST", "/auth/signup", "", jsonOf(map[string]string{"email": "carol@example.com", "password": "carol's own password 1"}))
@@ -521,6 +553,8 @@ func TestTheShippedTableKeyChangesNoOtherQuestion(t *testing.T) {
 // 18.2e, Lean D10 (a) and (b): the live table of user admits the module's create (the first deploy's seed), but the app that now deploys ships
 // a table that denies it, or none: a new address is refused ("forbidden", closed with no fallback to the live table) and nothing is written;
 // an existing user is not asked of the table, so the hand-over to carol starts. (The same start with ann's set again is no declaration.)
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestAHandOverIsRefusedWhenTheShippedTableDeniesTheCreate(t *testing.T) {
 	for name, shipped := range map[string]string{
 		"a shipped table that denies": tableOf("user", "", ownUserRow, moduleWritesUser, deniedWithKey),
@@ -551,6 +585,8 @@ func TestAHandOverIsRefusedWhenTheShippedTableDeniesTheCreate(t *testing.T) {
 // F4 (D2), F2: an unverified user with one credential set by SQL (its sign-up's password removed), and a disabled verified user, by its
 // address and by its id in upper case: each refuses the start that declares it, and nothing is written. With no credential, or a token that
 // has expired, the user starts as the owner.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestEveryCredentialOfAnUnverifiedOwnerRefusesTheStart(t *testing.T) {
 	const token = `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at)
 		VALUES (sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), '%s', gen_random_uuid(), $1::uuid, '{}', '{}', now(), '{pwd}', now() + interval '%s')`
@@ -606,6 +642,8 @@ func TestEveryCredentialOfAnUnverifiedOwnerRefusesTheStart(t *testing.T) {
 // The activation key (internal/decision, set only for the Needs callback of the table being activated) changes no other question: a version
 // that is refused at its activation is never read by a request. With the candidate (no row for the module) refused, a sign-up outside the
 // activation, the module's create of a user on the same resource, is judged by the table in force and is accepted; the candidate would deny it.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestTheActivationKeyChangesNoOtherQuestion(t *testing.T) {
 	d := newDeploy(t, annMail)
 	annTok := d.codeLogin(t, d.tokRig, annMail)

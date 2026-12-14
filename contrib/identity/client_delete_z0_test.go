@@ -129,6 +129,8 @@ func TestAClientDeleteEndsEachLiveGrantWithAnOutboxRow(t *testing.T) {
 }
 
 // A row of the app that refuses the delete of one grant fails the client's delete, loudly, and leaves the client, every grant and every token as they were.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAClientDeleteAGrantRowRefusesFailsLoudly(t *testing.T) {
 	m, pool, c, _ := deleteRig(t, `{"key":"keep-bobs","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor","eq":"BOB"}]},"then":{"effect":"deny"}}`)
 	live := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id)
@@ -212,8 +214,9 @@ func manyGrants(t *testing.T, pool *pgxpool.Pool, actor, clientID string, n int)
 }
 
 // More than one page of grants (200) is all listed: every one ends.
+//
+//testhygiene:serial one write of 450 grants; under the load of the parallel tests it ended in SQLSTATE 40001 ("too many concurrent writes")
 func TestAClientDeleteEndsMoreGrantsThanOnePageHolds(t *testing.T) {
-	// Not parallel: one write of 450 grants; under the load of the parallel tests it ended in SQLSTATE 40001 ("too many concurrent writes").
 	m, pool, c, ann := deleteRig(t)
 	manyGrants(t, pool, ann, c.id, 450)
 	if err := deleteClientAsModule(t, m, c.id); err != nil {
@@ -229,8 +232,9 @@ func TestAClientDeleteEndsMoreGrantsThanOnePageHolds(t *testing.T) {
 
 // With more live grants than one delete ends (the writes a chain may queue) the delete is refused, before anything is written, and says to end the
 // grants first; EndGrantsOf ends them in batches, and the delete that follows succeeds.
+//
+//testhygiene:serial writes of 1202 grants; under the load of the parallel tests it ended in SQLSTATE 40001 ("too many concurrent writes")
 func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *testing.T) {
-	// Not parallel: writes of 1202 grants; under the load of the parallel tests it ended in SQLSTATE 40001 ("too many concurrent writes").
 	m, pool, c, ann := deleteRig(t, personEndsAnyGrant)
 	manyGrants(t, pool, ann, c.id, 1200)
 	err := deleteClientAsPerson(t, m, ann, c.id) // a person is told the reason; a module is given the answer of a missing record
@@ -427,6 +431,8 @@ func TestPruneDeletesClientsWhoseGrantsAreRevokedInBatchesThatFitTheCap(t *testi
 
 // A row of the app that refuses the module's delete of a client makes the eviction fail loudly (the registration that wanted room is undone, the
 // client that was to go stays) and makes Prune return the error, the clients staying.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestARowThatRefusesTheModulesDeleteOfAClientFailsTheEvictionAndPrune(t *testing.T) {
 	m, pool, _ := pm(t)
 	refuse := `{"key":"keep","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"name","eq":"Protected"}]},"then":{"effect":"deny"}}`

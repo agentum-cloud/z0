@@ -99,6 +99,8 @@ func (c *credRig) live(t *testing.T) int {
 
 // A reset of 1,500 keys ends none in its own Do: all the deletes run after the commit, here made to fail. At the commit of the reset NO key of
 // before authenticates; the 1,500 left are deleted by the next Prune, and a key made after the reset authenticates before and after it.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAResetWhoseFollowUpFailsLeavesNoKeyAuthenticating(t *testing.T) {
 	out := logInto(t)
 	c := newCreds(t, 1497, nil)
@@ -301,8 +303,9 @@ func TestAKeyMadeAtTheStampIsRefusedAndPruned(t *testing.T) {
 }
 
 // With the normal deadline the reset ends every key of the user, more than one Do ends, before it answers.
+//
+//testhygiene:serial it holds the reset to the normal deadline, which the other tests of the package would eat into
 func TestAResetEndsMoreKeysThanOneDo(t *testing.T) {
-	// not parallel: it holds the reset to the normal deadline, which the other tests of the package would eat into
 	c := newCreds(t, 1197, nil)
 	if code, body := c.reset(t, "a brand new password"); code != 200 {
 		t.Fatalf("the reset: %d %v", code, body)
@@ -403,6 +406,7 @@ func digestOfToken(token string) []byte { d := sha256.Sum256([]byte(token)); ret
 // refuses nothing of it. The reset commits (200), the new password logs in, the old one does not, the keys stop and the user has its stamp, with
 // no row of the application for the proof at all.
 func TestADenyRowCannotRefuseTheModulesProofOfTheUser(t *testing.T) {
+	t.Parallel()
 	c := newCreds(t, 0, nil)
 	deny := `{"key":"no-facts","when":{"all":[{"field":"$request.action","in":["proof","change","confirm_factor","remove_factor"]}]},"then":{"effect":"deny"}}`
 	setTable(t, c.r.srv.URL, "user", rowsTable("", deny, ownUserRow, moduleWritesUser))
@@ -427,6 +431,8 @@ func TestADenyRowCannotRefuseTheModulesProofOfTheUser(t *testing.T) {
 
 // The deletes of the keys run after the commit, so a row that refuses the module's delete of a key does NOT fail the reset: it answers 200, the stamp
 // is set so no old key authenticates, the refusal is logged at error level with the user and the count, and Prune answers the refusal too.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAResetSucceedsWhenTheRowsRefuseTheModulesDeleteOfAKey(t *testing.T) {
 	out := logInto(t)
 	c := newCreds(t, 0, nil)
@@ -459,6 +465,8 @@ func TestAResetSucceedsWhenTheRowsRefuseTheModulesDeleteOfAKey(t *testing.T) {
 }
 
 // With the deletes made to fail the reset ends no key of the 600 in its own Do: the stamp stopped them all, they stay for the follow-up and Prune.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAResetLeavesTheDeletesOfItsKeysToTheFollowUp(t *testing.T) {
 	out := logInto(t)
 	c := newCreds(t, 597, nil)

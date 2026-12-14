@@ -601,6 +601,7 @@ func open(table, resource string, actions ...string) func(*testing.T) []byte {
 // closed resource) and wants the rows of the matrix that rest on it to fail: a row that stays green without its group proves nothing. Rows 14, 16
 // and 17 have no test (see the handoff).
 func TestEveryIsolationRowMatters(t *testing.T) {
+	t.Parallel()
 	muts := []struct {
 		name string
 		seed func(*testing.T) []byte
@@ -662,6 +663,7 @@ func TestEveryIsolationRowMatters(t *testing.T) {
 }
 
 func TestIsolation(t *testing.T) {
+	t.Parallel()
 	f := isolation(t, seed)
 	for _, n := range f.notes {
 		t.Log(n)

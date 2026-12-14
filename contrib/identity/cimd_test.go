@@ -793,6 +793,8 @@ func TestTheRefreshBudgetIsNotTheBudgetOfNewDocuments_Spec_CIMD26(t *testing.T) 
 
 // When the reserved slots are used up as well, the stale document is the last resort: served (and logged) only until stale_until and no longer than
 // stale_limit past its expiry. Spec CIMD-26, 6.2.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestStaleServedOnOurOwnLimitsIsBoundedAndLogged_Spec_CIMD26(t *testing.T) {
 	r, _ := newDocRig(t, true)
 	_, chal := pkce()

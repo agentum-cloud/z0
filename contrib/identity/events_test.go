@@ -29,6 +29,8 @@ next:
 
 // A login that fails or passes, a throttled one, a refused and an issued token and a revocation for reuse each write one record, and no
 // record holds a password or a token. Not parallel: it reads the default logger.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestSecurityEventsAreLogged_Spec_ASVS_16_3(t *testing.T) {
 	m, pool, _, _, _ := twoClients(t)
 	signed(t, m, "bob@example.com", goodPassword, true)
@@ -81,6 +83,8 @@ func TestSecurityEventsAreLogged_Spec_ASVS_16_3(t *testing.T) {
 }
 
 // The other records of docs/identity.md "Security events", each from the route that writes it. Not parallel: it reads the default logger.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestEveryOtherSecurityEventIsLogged_Spec_ASVS_16_3(t *testing.T) {
 	m, pool, _ := pm(t)
 	mailed, box := mailedModule(t, nil)

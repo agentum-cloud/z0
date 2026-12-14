@@ -19,6 +19,7 @@ import (
 	"time"
 )
 
+//testhygiene:serial its medians are measured alone
 func TestBListsBesideTenThousandDocsOfA(t *testing.T) {
 	f := newFx(t, seed)
 	one := func(who string) time.Duration {

@@ -176,6 +176,8 @@ func claimsOfJWS(t *testing.T, jws string) (map[string]any, error) {
 
 // A create the rows refuse is answered as the rows answer before any work: 60 at once (more than the pool holds) are all 403 within
 // seconds, draw no key and sight no horizon.
+//
+//testhygiene:serial writes drawKey, package state other tests share
 func TestARefusedCreateDrawsNoKey(t *testing.T) {
 	r, _, acc := keysRig(t)
 	drawn := identity.CountKeyDraws(t)

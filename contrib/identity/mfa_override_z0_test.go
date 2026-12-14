@@ -103,6 +103,8 @@ func TestOnlyAPersonSeesTheSecretOrTheCodes(t *testing.T) {
 // The secret of an enrolment and the recovery codes are answered once and are in no other place: not in a later read of the user, not
 // in the log (captured with slog, debug level), not in any row of any table of the app or the module (the outbox, the audit, the record's
 // versions, the challenges), and the codes a person typed (a wrong code, a password) are in no answer either. Not parallel: it reads the default logger.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestTheSecretIsInNoTrace(t *testing.T) {
 	r, id, tok := mfaUser(t, "ann@example.com")
 	logs := &poLog{}
@@ -155,6 +157,8 @@ func TestTheSecretIsInNoTrace(t *testing.T) {
 // 18.35 L4 (M15): the security event of a confirm says "refused" only when a wrong code's count was committed. A confirm whose transaction fails
 // after the code check (a trigger of identity.mfa raises) is a 503 and writes no "refused" event; a wrong code still writes one, and the same code
 // goes through once the fault is gone. Not parallel: it reads the default logger.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAConfirmWhoseTransactionFailsWritesNoRefusedEvent(t *testing.T) {
 	r, id, tok := mfaUser(t, "ann@example.com")
 	logs := &poLog{}

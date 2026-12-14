@@ -516,6 +516,8 @@ func (l *logged) String() string {
 
 // The rows of oauth_grant judge the delete of a grant in the transaction that ends it (it was a question put to them before, on a record read
 // before): a deny row refuses it, 403, nothing is ended and the refusal is logged; a person's other act, which no row refuses, goes on.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestADenyRowRefusesTheRevokeOfAGrantAndItIsLogged(t *testing.T) {
 	m, pool, a, b, _ := twoClients(t)
 	h := servedWithRows(t, m, "oauth_grant",
@@ -553,6 +555,8 @@ func TestADenyRowRefusesTheRevokeOfAGrantAndItIsLogged(t *testing.T) {
 
 // A deny row that reads the record (here its client) hides the grant from the person: z0's rule that who may not read a record is not told it
 // exists, so the revoke answers 404 as for an unknown id, nothing is ended and it is logged. A grant of another client is ended.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestADenyRowThatReadsTheGrantAnswers404AndIsLogged(t *testing.T) {
 	m, pool, a, b, _ := twoClients(t)
 	h := servedWithRows(t, m, "oauth_grant",

@@ -291,6 +291,8 @@ func TestLoginAnswersAreAlike(t *testing.T) {
 }
 
 // The hash string, its salt and the password are in no response and no log line. Not parallel: it swaps the default logger.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestNoHashInOutput(t *testing.T) {
 	var logs bytes.Buffer
 	var mu sync.Mutex

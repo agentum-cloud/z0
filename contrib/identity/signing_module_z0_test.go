@@ -80,6 +80,8 @@ func TestAddNextKeyAndRotateLeaveTheirOutboxRows(t *testing.T) {
 // A write the rows refuse at run time (a deny that names a field of the record, so the activation cannot see it) is an error of AddNextKey or
 // Rotate, never a silent skip, and it is logged with the module; nothing is written, and a rotate that cannot retire the active key leaves both
 // keys as they were.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestARefusedAddNextKeyOrRotateIsAnErrorAndIsLogged(t *testing.T) {
 	for name, c := range map[string]struct {
 		deny   string // the action the deny row refuses
@@ -154,6 +156,7 @@ func (l *keyLog) String() string {
 // A version of the signing_key table that has no row for one of the module's writes (create, rotate, retire) is refused when it is activated
 // (phase 2c: one rule at the start and at the activation), so the rows in force still admit the module.
 func TestAVersionWithoutARowOfTheModulesWriteIsRefusedAtItsActivation(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		keep   string // the actions the module's row still has
 		rotate bool   // the call: Rotate after a next key was added, else AddNextKey

@@ -342,6 +342,7 @@ func (w *world) run() {
 }
 
 func TestScenario(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t, seed)
 	w.run()
 	for _, n := range w.notes {
@@ -384,6 +385,7 @@ func without(t *testing.T, which string) []byte {
 // TestEveryRowGroupMatters removes one group of rows and wants the checks that rest on it to fail: an assertion that stays green without its row
 // proves nothing.
 func TestEveryRowGroupMatters(t *testing.T) {
+	t.Parallel()
 	for _, m := range []struct {
 		row    string
 		checks []string

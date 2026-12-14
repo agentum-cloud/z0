@@ -16,6 +16,7 @@ import (
 // mark when that is not above it, so a mark equal to the instant (or ahead of it) still rises and a token made one second after the stored
 // mark is under the new one. A mark far behind the instant takes the instant.
 func TestAMarkEqualToTheStoredOneStillRises(t *testing.T) {
+	t.Parallel()
 	hook := identity.User{}.Hook()
 	for _, action := range []string{"end_sessions", "disable", "factor_reset"} {
 		mark := map[string]string{"end_sessions": "sessions_valid_after", "disable": "sessions_valid_after", "factor_reset": "factors_reset_at"}[action]

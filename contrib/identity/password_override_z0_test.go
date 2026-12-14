@@ -80,6 +80,8 @@ func (r *tokRig) hashOf(t *testing.T, id string) string {
 // The passwords of a change (the current, the new, a wrong one, one refused for its size) are in no table (the record, the outbox, the audit,
 // the challenges), no answer (the 400 and 403 bodies, the headers) and no log line. Not parallel: it reads the
 // default logger.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestThePasswordsOfAChangeAreInNoTrace(t *testing.T) {
 	r := newTokRig(t)
 	id, tk := r.user(t, "ann@example.com")

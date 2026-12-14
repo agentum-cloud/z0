@@ -61,6 +61,8 @@ func TestAConsentLeavesTheOutboxRowOfTheCreateAndOfTheWidening(t *testing.T) {
 }
 
 // With no row that lets the person create (or widen) a grant the consent fails loudly: a 403 page, a log line, no grant written, no code, no outbox row.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAConsentTheRowsRefuseFailsLoudly(t *testing.T) {
 	for name, tc := range map[string]struct {
 		rows   []string

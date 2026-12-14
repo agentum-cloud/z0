@@ -391,6 +391,8 @@ func TestPasswordChangeEndsOpenChallenges(t *testing.T) {
 
 // A wrong and a right current password of a change are each recorded (ASVS V16.3.1), never the password. Not parallel: it reads the
 // default logger.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestTheCurrentPasswordOfAChangeIsLogged_Spec_ASVS_16_3_1(t *testing.T) {
 	r := newTokRig(t)
 	id, tk := r.user(t, "ann@example.com")

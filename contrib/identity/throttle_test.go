@@ -289,6 +289,7 @@ func TestRefusedStrangerDoesNotSpendTheAccount(t *testing.T) {
 
 // 64 attackers hammer one (email, address) while the owner logs in from elsewhere with the right password: the owner never gets a 503, always a token.
 func TestNoVictimContention(t *testing.T) {
+	t.Parallel()
 	m, _ := newCounting(t)
 	signed(t, m, "victim@example.com", goodPassword, true)
 	served(m) // the app first, once: 64 first requests would race to make it (publicApp)
@@ -344,8 +345,9 @@ func TestNoVictimContention(t *testing.T) {
 // What a login does with the throttle table, in order: the blind inserts and their counts first, then the account is read, and a success
 // takes its own rows back with one DELETE by their ids (a success is not counted); it reads nothing of the table. The two transactions of
 // one attempt are separate: the insert commits before the count begins.
+//
+//testhygiene:serial as every test that records the statements: under load the outbox runner's claim falls into the recording
 func TestSuccessIsNotCounted(t *testing.T) {
-	// Not parallel (as every test that records the statements): under load the outbox runner's claim falls into the recording.
 	rec := &recorder{}
 	m := newModule(t, newDB(t, rec), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -419,8 +421,9 @@ func TestSuccessIsNotCounted(t *testing.T) {
 // The rows of the throttle are pruned after two hours and the newer ones stay. The prune of the attempts is a write like any other:
 // SERIALIZABLE (only the claims, ends and purges of z0_outbox run outside it), in batches of pruneBatch rows, so a backlog is one
 // statement of at most that many.
+//
+//testhygiene:serial as every test that records the statements: under load the outbox runner's claim falls into the recording
 func TestPruneRunsSerializableInBatches(t *testing.T) {
-	// Not parallel (as every test that records the statements): under load the outbox runner's claim falls into the recording.
 	rec := &recorder{}
 	m := newModule(t, newDB(t, rec), nil)
 	key := keyOf("batches")

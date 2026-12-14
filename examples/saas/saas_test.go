@@ -112,6 +112,7 @@ func start(t *testing.T, seed []byte) error {
 // TestTheStartJudgesTheTables: seed.json is put in force at the first start, which checks every table against the schema (an unknown field,
 // a wrong kind, a read no index narrows): an error here is a table the app cannot run with.
 func TestTheStartJudgesTheTables(t *testing.T) {
+	t.Parallel()
 	if err := start(t, seed); err != nil {
 		t.Fatalf("the start refuses seed.json: %v", err)
 	}
@@ -141,6 +142,7 @@ func probe(resource, input, when string) []byte {
 
 // TestV1V2V3 records, for the plan (saas-orgs-plan.md section 8, phase 1), what the save answers; the answers are logged, not asserted.
 func TestV1V2V3(t *testing.T) {
+	t.Parallel()
 	ids := `{"name":"x","value":{"values":{"resource":"member","field":"org_id","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}}]}}}}`
 	for name, seed := range map[string][]byte{
 		// V1: a values input over member whose where has user_id eq $actor.id: is the read narrowed (no unindexed_read)?

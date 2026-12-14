@@ -147,6 +147,7 @@ func TestVerifyBindsEverything(t *testing.T) {
 // and 8 hashes run at once (a slot not free in a second is a 503 with Retry-After 1, by design, not judged and nothing spent): that answer is
 // allowed here; any other 503 (the database) is not.
 func TestVerifyConcurrentGuesses(t *testing.T) {
+	t.Parallel()
 	m, b := mailedModule(t, nil)
 	ctx := context.Background()
 	signed(t, m, "ann@example.com", goodPassword, true)
@@ -272,8 +273,9 @@ func TestVerifyEffects(t *testing.T) {
 }
 
 // A refused code of a known and of an unknown address run the same statements and answer the same.
+//
+//testhygiene:serial as every test that records the statements: under load the outbox runner's claim falls into the recording
 func TestVerifyRefusalDoesNotTellWhoIsKnown(t *testing.T) {
-	// Not parallel (as every test that records the statements): under load the outbox runner's claim falls into the recording.
 	rec := &recorder{}
 	m, b := mailedOn(t, newDB(t, rec), nil)
 	signed(t, m, "known@example.com", goodPassword, true)

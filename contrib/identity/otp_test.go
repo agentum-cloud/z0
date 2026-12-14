@@ -85,6 +85,8 @@ var codeRe = regexp.MustCompile(`^[0-9]{8}$`)
 
 // A signup of a new address sends a verify code; of a taken one, a message with no code to the address the user has. The Sender runs after
 // the commit (the row is there when it is called), the answer holds the challenge and not the code, the logs hold neither.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestSignupSendsTheMail(t *testing.T) {
 	out := logs(t)
 	m, b := mailedModule(t, nil)
@@ -138,8 +140,9 @@ func TestSignupSendsTheMail(t *testing.T) {
 
 // POST /otp answers a known and an unknown address with the same status and body shape, runs the same statements and takes the same time
 // class; only the known one gets a mail; the row of an unknown one has no user.
+//
+//testhygiene:serial as every test that records the statements: under load the outbox runner's claim falls into the recording
 func TestOTPDoesNotTellWhoIsKnown(t *testing.T) {
-	// Not parallel (as every test that records the statements): under load the outbox runner's claim falls into the recording.
 	rec := &recorder{}
 	m, b := mailedOn(t, newDB(t, rec), nil)
 	signed(t, m, "known@example.com", goodPassword, false)

@@ -173,6 +173,7 @@ func leaky(l *leak) func(*world) z0.Option {
 }
 
 func TestRow16Matters(t *testing.T) {
+	t.Parallel()
 	l := &leak{}
 	f := newFx(t, seed, leaky(l))
 	l.arm(f.id["B.org"], f.id["B.child"], f.uid["aB"])
@@ -319,6 +320,7 @@ func (f *fx) r17(variant string) {
 
 // TestRow17: the flow as shipped holds, a flow written wrong is stopped by the row on the starter, and without that row it leaks.
 func TestRow17(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		variant string
 		holds   bool
@@ -344,6 +346,7 @@ func TestRow17(t *testing.T) {
 // user_id to the actor of the write, which is the flow, never the starter, and a step reads no starter: the flow cannot seat its starter. The test
 // pins what a run does today; when core lets a step name its starter, it fails, and the fixture seats by claim again.
 func TestF6ByFlow(t *testing.T) {
+	t.Parallel()
 	f := newFx(t, seed)
 	f.owner()
 	f.signup("invB") // the address of B's pending invite

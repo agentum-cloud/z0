@@ -114,6 +114,8 @@ func TestAChangedDocumentLeavesTheOutboxRowOfEachDelete(t *testing.T) {
 
 // A deny row for the module refuses the revocation loudly: the document is not stored as changed, the grant and its tokens stand, nothing is left
 // in the outbox, and the refusal is logged with the module.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAChangedDocumentTheModuleMayNotEndFailsLoudlyAndEndsNothing(t *testing.T) {
 	// the row names the client: the start's own probe of the module's row (a record with no client) is not refused, a delete of this client's grant is
 	r, access := changedDoc(t, func(id string) string {
@@ -143,8 +145,9 @@ func TestAChangedDocumentTheModuleMayNotEndFailsLoudlyAndEndsNothing(t *testing.
 
 // A client with more grants than one transaction may end (the engine caps the writes of one Do) is ended in several: every grant, one outbox row
 // each, and the changed document is stored only after the last.
+//
+//testhygiene:serial writes of more than a thousand grants; under the load of the parallel tests it ended in SQLSTATE 40001 (a 503)
 func TestAChangedDocumentEndsMoreGrantsThanOneTransactionMay(t *testing.T) {
-	// Not parallel: writes of more than a thousand grants; under the load of the parallel tests it ended in SQLSTATE 40001 (a 503).
 	r, _ := changedDoc(t)
 	exec(t, r.pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor, client_id, scopes, audience, consent_kind)
 		SELECT gen_random_uuid(), 1, now(), now(), 'bulk-' || n, $1, 'notes:read', 'https://api.example.com', 'person' FROM generate_series(1, $2) n`, r.id, clientGrantsBatch+1)

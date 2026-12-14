@@ -171,6 +171,8 @@ func TestMFAWrongCodesAreCounted(t *testing.T) {
 }
 
 // A second factor that is judged writes one record, at the second step and at the remove. Not parallel: it reads the default logger.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestSecondFactorEventsAreLogged_Spec_ASVS_16_3(t *testing.T) {
 	r := enrolledUser(t)
 	old := slog.Default()

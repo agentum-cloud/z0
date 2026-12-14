@@ -262,6 +262,8 @@ func TestFirstKeyStartSurvivesSlowDeadlocks(t *testing.T) {
 // An algorithm added to a running app (the horizon row exists, so a new key waits for the max-age the JWKS announced): the start ends OK with the
 // next key made and published, logs the algorithm and the instant it can sign, and an issue with that algorithm fails loudly with the error of no
 // active key, never with another algorithm's key; a start again changes nothing, and the key is not rotated before its time.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAnAlgorithmAddedLaterStartsWithItsNextKeyPublishedAndUnsigned(t *testing.T) {
 	pool := newDB(t, nil)
 	ctx := context.Background()

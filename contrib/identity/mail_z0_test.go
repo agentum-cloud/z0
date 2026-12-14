@@ -16,6 +16,7 @@ import (
 // finds the plugin; the answer for a known and an unknown address is the same; the mail exists only for the known one; an app that does not list
 // the plugin sends nothing and answers the same.
 func TestMailGoesThroughThePlugin(t *testing.T) {
+	t.Parallel()
 	got := make(chan mail.Message, 4)
 	r := newMailRig(t, func(_ context.Context, m mail.Message) error { got <- m; return nil })
 	if _, err := identity.AddUser(context.Background(), r.pool, "known@example.com", "correct horse battery"); err != nil {
