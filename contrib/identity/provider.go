@@ -41,7 +41,7 @@ var secretOverlap = dur("identity.client.secret_overlap", "How long the old secr
 
 func newProviderSettings() providerSettings {
 	return providerSettings{
-		code:           dur("identity.provider.code_ttl", "How long an authorization code can be redeemed.", time.Minute, 10*time.Second, 10*time.Minute),
+		code:            dur("identity.provider.code_ttl", "How long an authorization code can be redeemed.", time.Minute, 10*time.Second, 10*time.Minute),
 		request:         dur("identity.provider.request_ttl", "How long the login and the consent of one authorization request may take.", 10*time.Minute, time.Minute, time.Hour),
 		browserIdle:     dur("identity.browser.idle_ttl", "How long a browser session lives unused.", 2*time.Hour, time.Minute, 30*day),
 		browserAbsolute: dur("identity.browser.absolute_ttl", "How long a browser session lives at most, counted from the login.", 8*time.Hour, time.Minute, 90*day),

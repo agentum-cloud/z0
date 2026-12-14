@@ -24,7 +24,7 @@ const maxSub = 255 // bytes, OpenID Connect Core section 2
 // types of decoded JSON. run_id, key and node are the claims of a flow's run (core reads them to fence a run's token: its run, the key of its
 // call and its step), trigger_key those of the read that starts a run. Exported so that identity's Linked strips the same names from the Principal
 // of a verifier it did not make: this is the one list.
-var OwnClaims =[]string{"token_kind", "token_id", "run_id", "key", "node", "trigger_key"}
+var OwnClaims = []string{"token_kind", "token_id", "run_id", "key", "node", "trigger_key"}
 
 // principal checks the claims of a token whose signature is good and makes the Principal of it.
 func (v *verifier) principal(payload []byte) (z0.Principal, error) {

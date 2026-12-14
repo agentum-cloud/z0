@@ -379,6 +379,7 @@ func TestALinkDiesAtACredentialChange(t *testing.T) {
 		id, tk := r.user(t, "ann@example.com")
 		<-mails
 		r.linked(t, d, id, s(tk, "access_token"), "s1")
+		mails.next(t) // the notice of the link
 		ch, code := r.ask(t, mails, "ann@example.com", "reset")
 		c, out := r.prove(t, ch, "ann@example.com", "reset", code, "a brand new password")
 		if c != 200 {
@@ -403,6 +404,7 @@ func TestALinkDiesAtACredentialChange(t *testing.T) {
 		}
 		id := r.userID(t, "bob@example.com")
 		r.linked(t, d, id, s(tk, "access_token"), "mallory")
+		mails.next(t) // the notice of the link
 		ch, code := r.ask(t, mails, "bob@example.com", "verify")
 		if c, out := r.prove(t, ch, "bob@example.com", "verify", code, ""); c != 200 {
 			t.Fatalf("the owner's proof: %d %v", c, out)

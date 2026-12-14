@@ -11,36 +11,44 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// A change of password ends the person's other sign-ins and keeps the tokens of the applications they consented to; with
-// identity.password_change.revoke_clients on it ends those too (their grants stay either way).
-func TestAPasswordChangeEndsTheTokensOfApplicationsOnlyWhenTheSettingSays(t *testing.T) {
+// G5 F1: a change of password (the real POST /auth/password) is a credential change (Accounts.credReset): it ends the person's other sign-ins and
+// their consents (the grants older than the change), and the trigger of a deleted grant revokes every token hung on it, an application's access and
+// refresh tokens included. The setting identity.password_change.revoke_clients that once chose otherwise is retired.
+func TestAPasswordChangeEndsTheGrantsAndSoTheApplicationsTokens(t *testing.T) {
 	t.Parallel()
-	for _, on := range []bool{false, true} {
-		kek := make([]byte, 32)
-		_, _ = rand.Read(kek)
-		r := newCfgRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, identity.WithKeyEncryptionKey(kek))
-		r.m.SetRevokeClients(on)
-		id, tk := r.user(t, "ann@example.com")
-		_, other := r.do2(t, "ann@example.com")
-		for _, kind := range []string{"access", "refresh"} {
-			if _, err := r.pool.Exec(context.Background(), `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id)
-				VALUES (sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), $2, gen_random_uuid(), $1::uuid, '{notes:read}', '{x}', now(), '{pwd}', now() + interval '1 hour', 'person', 'app1')`, id, kind); err != nil {
-				t.Fatal(err)
-			}
+	kek := make([]byte, 32)
+	_, _ = rand.Read(kek)
+	r := newCfgRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, identity.WithKeyEncryptionKey(kek))
+	id, tk := r.user(t, "ann@example.com")
+	_, other := r.do2(t, "ann@example.com")
+	ctx := context.Background()
+	var gid string
+	if err := r.pool.QueryRow(ctx, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor, client_id, scopes, audience, consent_kind, consent_amr, consent_auth_time)
+		VALUES (gen_random_uuid(), 1, now() - interval '1 minute', now() - interval '1 minute', $1, 'app1', 'notes:read', 'x', 'person', 'pwd', now()) RETURNING id::text`, id).Scan(&gid); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"access", "refresh"} {
+		if _, err := r.pool.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id)
+			VALUES (sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), $2, gen_random_uuid(), $1::uuid, '{notes:read}', '{x}', now(), '{pwd}', now() + interval '1 hour', 'person', 'app1', $3::uuid)`, id, kind, gid); err != nil {
+			t.Fatal(err)
 		}
-		if c, _, _ := r.do(t, "POST", "/auth/password", s(tk, "access_token"), `{"current":"correct horse battery","new":"a brand new password"}`); c != 204 {
-			t.Fatalf("revoke_clients=%v: the change: %d", on, c)
-		}
-		var clients, logins int
-		_ = r.pool.QueryRow(context.Background(), `SELECT count(*) FILTER (WHERE client_id IS NOT NULL), count(*) FILTER (WHERE client_id IS NULL) FROM identity.token WHERE actor = $1::uuid AND revoked_at IS NULL AND kind IN ('access','refresh')`, id).Scan(&clients, &logins)
-		if want := map[bool]int{false: 2, true: 0}[on]; clients != want {
-			t.Errorf("revoke_clients=%v: %d live tokens of applications, want %d", on, clients, want)
-		}
-		if logins != 2 { // the caller's pair only: the other login ended
-			t.Errorf("revoke_clients=%v: %d live tokens of logins, want 2 (the caller's access and refresh)", on, logins)
-		}
-		if c, _, _ := r.do(t, "GET", "/sessions", other, ""); c != 401 {
-			t.Errorf("revoke_clients=%v: the other login: %d", on, c)
-		}
+	}
+	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE grant_id = '`+gid+`' AND revoked_at IS NULL`); n != 2 {
+		t.Fatalf("%d live tokens of the application before the change, want 2", n)
+	}
+	if c, _, _ := r.do(t, "POST", "/auth/password", s(tk, "access_token"), `{"current":"correct horse battery","new":"a brand new password"}`); c != 204 {
+		t.Fatalf("the change: %d", c)
+	}
+	eventually(t, "the grant is ended", func() bool {
+		return r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND deleted_at IS NULL`) == 0
+	})
+	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE grant_id = '`+gid+`' AND revoked_at IS NULL`); n != 0 {
+		t.Errorf("%d live tokens of the application after the change, want 0 (the grant ended)", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+id+`' AND client_id IS NULL AND revoked_at IS NULL AND kind IN ('access','refresh')`); n != 2 {
+		t.Errorf("%d live tokens of logins, want 2 (the caller's access and refresh)", n)
+	}
+	if c, _, _ := r.do(t, "GET", "/sessions", other, ""); c != 401 {
+		t.Errorf("the other login: %d, want 401", c)
 	}
 }

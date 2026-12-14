@@ -86,6 +86,8 @@ type tokRig struct {
 	kind atomic.Value // z0.Kind: when set, the Verifier lowers every token to it (an app's own wrapper that narrows a login)
 	edit atomic.Value // func(z0.Principal) z0.Principal: when set, the Verifier hands the Principal on through it (a verifier of another issuer)
 	say  func(bool)   // policyRig's: the grants' rows say yes or no
+	// foreign is a z0.Verifier tried when the module says the token is not its own (the Linked verifier of another provider: its ID token as a bearer)
+	foreign atomic.Value
 }
 
 func newTokRig(t *testing.T, opts ...identity.Option) *tokRig { return newMailRig(t, nil, opts...) }
@@ -126,6 +128,9 @@ func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config),
 	r := &tokRig{pool: pool, m: m}
 	verify := func(ctx context.Context, tok string) (z0.Principal, error) {
 		p, err := m.Verify(ctx, tok)
+		if f, ok := r.foreign.Load().(z0.Verifier); ok && errors.Is(err, z0.ErrInvalidToken) {
+			p, err = f(ctx, tok)
+		}
 		if k, ok := r.kind.Load().(z0.Kind); ok {
 			p.Kind = k
 		}
