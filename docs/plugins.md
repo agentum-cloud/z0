@@ -11,7 +11,8 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   word of every key of `Settings` (`shop` for `shop.api.page`).
 - `Schemas`: the plugin's resources. They join the app's list after the app's own and before core's, so the app lists only its own. A type of
   the app that embeds one of them replaces it.
-- `Routes`: the routes the plugin serves itself, each a `z0.Route{Method, Path, ID, Summary, Public, Authorization, CrossOrigin, Form, Body,
+- `Routes`: the routes the plugin serves itself, each a `z0.Route{Method, Path, ID, Summary, Public, Authorization, CrossOrigin, CrossSite, Form,
+  Body,
   Answer, Status, Calls, Handler}`. It is the one way to mount an `http.Handler`: the route has its operationId, its way of authenticating and
   its OpenAPI entry, declared once. A path is exact and served by its method (another method is 405 with `Allow`, HEAD is served by GET); one
   public GET route may end in `{name...}` and serve every clean path below its prefix (a bundle of files). A route whose ID, method and path are
@@ -19,7 +20,8 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   (403 `insufficient_scope`), an `Approval-Request` and an `Idempotency-Key` (400), and calls the handler, which writes with `z0.Do`, so the rows
   judge it; `/batch` and MCP refuse the action. A route behind the token that overrides no action needs the scope `routes:<ID>` from every token, one z0
   does not check against the catalogue too (403 `insufficient_scope` before the handler; listed by `z0.Scopes(schemas, plugin)`); core answers the CORS preflight of a
-  `CrossOrigin` route itself and no handler sees a preflight. A `Form` route's `Body.Read` reads an `application/x-www-form-urlencoded` form
+  `CrossOrigin` route itself and no handler sees a preflight. A `CrossSite` route (a form another site posts as a top-level navigation, such as an OAuth
+  authorization request) only skips the origin check: core answers no preflight for it and sets no CORS header; a route is never both. A `Form` route's `Body.Read` reads an `application/x-www-form-urlencoded` form
   (each member once, text only) and runs the same check as a JSON body. `Body` and `Answer` are `z0.Body` values: the fields, written with the schema builders, give
   the check, the size bound of the read and the OpenAPI schema. The start refuses a route with no or a bad ID, an ID or a (method, path) given
   twice, a core path, an unknown `Calls` entry, a bad body and an override of an action the plugin does not own.
