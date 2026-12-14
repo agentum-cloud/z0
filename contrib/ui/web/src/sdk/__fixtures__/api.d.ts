@@ -1683,11 +1683,16 @@ export interface components {
             one_run_per_record?: boolean;
             /**
              * Format: date-time
+             * @description The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.
+             */
+            scan_reach?: string;
+            /**
+             * Format: date-time
              * @description The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.
              */
             scanned_until?: string;
             title?: string;
-            /** @description The operation event the definition in force is triggered by, <resource>.<op|action>; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
+            /** @description The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at: string;
@@ -1725,11 +1730,16 @@ export interface components {
             one_run_per_record?: boolean;
             /**
              * Format: date-time
+             * @description The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.
+             */
+            scan_reach?: string;
+            /**
+             * Format: date-time
              * @description The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.
              */
             scanned_until?: string;
             title?: string;
-            /** @description The operation event the definition in force is triggered by, <resource>.<op|action>; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
+            /** @description The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at?: string;
@@ -1754,11 +1764,16 @@ export interface components {
             one_run_per_record?: boolean | null;
             /**
              * Format: date-time
+             * @description The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.
+             */
+            scan_reach?: string | null;
+            /**
+             * Format: date-time
              * @description The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.
              */
             scanned_until?: string | null;
             title?: string | null;
-            /** @description The operation event the definition in force is triggered by, <resource>.<op|action>; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
+            /** @description The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string | null;
         };
         flow_replace: {
@@ -1791,11 +1806,16 @@ export interface components {
             one_run_per_record?: boolean;
             /**
              * Format: date-time
+             * @description The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.
+             */
+            scan_reach?: string;
+            /**
+             * Format: date-time
              * @description The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.
              */
             scanned_until?: string;
             title?: string;
-            /** @description The operation event the definition in force is triggered by, <resource>.<op|action>; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
+            /** @description The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at?: string;
@@ -2233,7 +2253,7 @@ export interface components {
             flow_id?: string;
             /** Format: uuid */
             readonly id: string;
-            /** @description The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client. Set by z0 or the module, never by a client. */
+            /** @description The event the definition is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at: string;
@@ -2262,7 +2282,7 @@ export interface components {
              * @description optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409
              */
             id?: string;
-            /** @description The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client. Set by z0 or the module, never by a client. */
+            /** @description The event the definition is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at?: string;
@@ -2278,7 +2298,7 @@ export interface components {
              * @description Immutable: set on create, never changed.
              */
             flow_id?: string | null;
-            /** @description The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client. Set by z0 or the module, never by a client. */
+            /** @description The event the definition is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string | null;
         };
         flow_version_replace: {
@@ -2299,7 +2319,7 @@ export interface components {
             flow_id: string;
             /** Format: uuid */
             readonly id?: string;
-            /** @description The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client. Set by z0 or the module, never by a client. */
+            /** @description The event the definition is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
             /** Format: date-time */
             readonly updated_at?: string;
