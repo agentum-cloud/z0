@@ -749,7 +749,7 @@ func TestAllowsAreRead_TheHookFillsTheClient(t *testing.T) {
 // seedFamily makes a grant and a live family of a client for a user, as a code redemption would.
 func seedFamily(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, c cfx) (refresh, gid string) {
 	t.Helper()
-	if err := m.writeGrant(appCtx(m), bsession{actor: uid, kind: z0.KindPerson}, client{id: c.id, ceiling: "person"}, []string{"notes:read", "notes:write", "offline_access"}, []string{apiRes}); err != nil {
+	if err := m.writeGrant(appCtx(m), bsession{actor: uid, kind: z0.KindPerson}, client{id: c.id, ceiling: "person", scopes: []string{"notes:read", "notes:write", "offline_access"}}, []string{"notes:read", "notes:write", "offline_access"}, []string{apiRes}); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND revoked_at IS NULL`, uid, c.id).Scan(&gid); err != nil {

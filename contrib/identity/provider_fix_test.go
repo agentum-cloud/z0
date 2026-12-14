@@ -740,7 +740,7 @@ func TestAGrantRemembersItsKindAndARaisedCeilingAsksAgain(t *testing.T) {
 	}
 	// a ceiling raised between the question and the code: the code is not made
 	exec(t, pool, `UPDATE oauth_clients SET kind_ceiling = 'service' WHERE client_id = $1`, c.id)
-	if err := m.writeGrant(appCtx(m), a.bs(), client{id: c.id, ceiling: "service"}, []string{"notes:read"}, []string{apiRes}); err != nil {
+	if err := m.writeGrant(appCtx(m), a.bs(), client{id: c.id, ceiling: "service", scopes: []string{"notes:read"}}, []string{"notes:read"}, []string{apiRes}); err != nil {
 		t.Fatal(err)
 	}
 	id, _ := m.storeRequest(ctx, areq{client: c.id, redirect: cb, scopes: []string{"notes:read"}, audience: []string{apiRes}, challenge: chal}, nil)

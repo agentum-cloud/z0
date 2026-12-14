@@ -680,9 +680,10 @@ func TestRevokeRoute(t *testing.T) {
 	if w.Code != 400 {
 		t.Errorf("a 1 MiB body: %d", w.Code)
 	}
-	// the limit is 16 KiB: a body of exactly that size is read, one byte more is refused
+	// the limit is 16 KiB: a body of exactly that size is read, one byte more is refused (the filler is a member the form does not name, which
+	// is ignored: a token member this long is refused by its own bound)
 	for n, want := range map[int]int{16 << 10: 200, 16<<10 + 1: 400} {
-		req := httptest.NewRequest("POST", "/auth/revoke", strings.NewReader("token="+strings.Repeat("a", n-len("token="))))
+		req := httptest.NewRequest("POST", "/auth/revoke", strings.NewReader("token=x&pad="+strings.Repeat("a", n-len("token=x&pad="))))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		w := httptest.NewRecorder()
 		publicApp(m).ServeHTTP(w, req)

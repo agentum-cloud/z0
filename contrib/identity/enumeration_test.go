@@ -92,7 +92,8 @@ func TestRefusedEmails(t *testing.T) {
 		if c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr(email, goodPassword)); c != 400 || !strings.Contains(body, "invalid_record") {
 			t.Errorf("signup %q: %d %s", email, c, body)
 		}
-		if c, body, _ := post(m, "/auth/login", "192.0.2.2:1", cr(email, goodPassword)); c != 401 && c != 429 {
+		// the 400 is the declared Body's static refusal (a control character, more than 254 characters): it says nothing of any account and counts nothing
+		if c, body, _ := post(m, "/auth/login", "192.0.2.2:1", cr(email, goodPassword)); c != 401 && c != 429 && (c != 400 || !strings.Contains(body, "invalid_record")) {
 			t.Errorf("login %q: %d %s", email, c, body)
 		}
 	}
