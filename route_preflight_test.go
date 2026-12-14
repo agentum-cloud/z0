@@ -128,6 +128,62 @@ func TestCoreAnswersEveryPreflightAndNoHandlerSeesOne(t *testing.T) {
 	}
 }
 
+// Core's own refusal (401, 403) at a CrossOrigin route carries Access-Control-Allow-Origin: *, so that a browser client can read why it was
+// refused (G3 ruling); the answer of the handler carries the CORS headers it sets (here none) and a route that is not CrossOrigin carries none.
+func TestEveryAnswerOfACrossOriginRouteCarriesTheCORSOrigin(t *testing.T) {
+	t.Parallel()
+	verify := func(_ context.Context, tok string) (Principal, error) {
+		p := Principal{Actor: "u1", Audience: []string{"http://127.0.0.1"}}
+		switch tok {
+		case "noscope":
+			p.CheckScopes, p.Scopes = true, []string{"mailbags:list"}
+		case "with":
+			p.Scopes = []string{"routes:act"}
+		default:
+			return Principal{}, ErrInvalidToken
+		}
+		return p, nil
+	}
+	_, ts := postgresApp(t, []Interface{Mailbag{}}, WithAuth("http://127.0.0.1", verify, "https://idp.example.com"), routedPlugin(
+		Route{Method: "POST", Path: "/act", ID: "act", CrossOrigin: true, Handler: text("act")},
+		Route{Method: "GET", Path: "/act", ID: "act_get", Handler: text("act_get")},
+		Route{Method: "POST", Path: "/open", ID: "open", Public: true, CrossOrigin: true, Handler: text("open")},
+		Route{Method: "POST", Path: "/shut", ID: "shut", Public: true, Handler: text("shut")},
+	))
+	cross := []string{"Origin", "https://spa.example.com", "Sec-Fetch-Site", "cross-site"}
+	for _, c := range []struct {
+		name, method, path string
+		h                  []string
+		code               int
+		origin             string
+	}{
+		{"core 401 at a CrossOrigin route", "POST", "/act", cross, 401, "*"},
+		{"core 403 at a CrossOrigin route", "POST", "/act", append([]string{"Authorization", "Bearer noscope"}, cross...), 403, "*"},
+		{"the handler's answer is its own", "POST", "/act", append([]string{"Authorization", "Bearer with"}, cross...), 200, ""},
+		{"a public CrossOrigin route, the handler's answer", "POST", "/open", cross, 200, ""},
+		{"core 401 at a route that is not CrossOrigin", "GET", "/act", nil, 401, ""},
+		{"core 403 at a route that is not CrossOrigin", "GET", "/act", []string{"Authorization", "Bearer noscope"}, 403, ""},
+		{"a public route that is not CrossOrigin", "POST", "/shut", nil, 200, ""},
+	} {
+		req, err := http.NewRequest(c.method, ts.URL+c.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < len(c.h); i += 2 {
+			req.Header.Set(c.h[i], c.h[i+1])
+		}
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		_ = r.Body.Close()
+		if got := r.Header.Get("Access-Control-Allow-Origin"); r.StatusCode != c.code || got != c.origin {
+			t.Errorf("%s: %d with Access-Control-Allow-Origin %q, want %d with %q", c.name, r.StatusCode, got, c.code, c.origin)
+		}
+	}
+}
+
 // A token that holds only the scope of one route is a checked token (rg3a2-2): it gets 403 insufficient_scope at another route, and at every
 // resource operation (where an unchecked token is judged by the table alone).
 func TestATokenOfOneRouteScopeIsCheckedEverywhereElse(t *testing.T) {

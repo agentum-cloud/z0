@@ -70,10 +70,22 @@ func plugRoutes(plugin string, routes []Route) Option {
 // served is the handler a request reaches: for a Form route the declared one, with the request marked as a form (Body.Read reads it). The
 // declared Route is never changed.
 func (d routeDecl) served() http.Handler {
-	if !d.Form || d.Handler == nil {
-		return d.Handler
+	h := d.Handler
+	if h == nil {
+		return nil
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { d.Handler.ServeHTTP(w, rest.AsForm(req)) })
+	if d.Form {
+		inner := h
+		h = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { inner.ServeHTTP(w, rest.AsForm(req)) })
+	}
+	if d.CrossOrigin { // the any-origin header [answerPreflight] set is for core's own refusals: the handler's answer carries the CORS headers it sets
+		inner := h
+		h = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Del("Access-Control-Allow-Origin")
+			inner.ServeHTTP(w, req)
+		})
+	}
+	return h
 }
 
 var routeID = regexp.MustCompile(`^[a-z][a-z0-9_]{0,99}$`)
@@ -343,20 +355,24 @@ func isPreflight(r *http.Request) bool {
 // answerPreflight answers the preflight of every operation in cross (by method and path) itself, before anything else of z0 or of a plugin
 // sees it: a preflight carries no credentials (Fetch), so no handler, middleware or token check is its to run, and none can be tricked into
 // running a route's handler for it. The answer is 204 with the CORS headers of a bearer client: any origin, the method asked, the request headers z0 reads
-// (rest.RequestHeaders, never the ones the preflight asks for), and never Access-Control-Allow-Credentials (a bearer token is no ambient credential). The response to the
-// request itself carries the headers its handler sets.
+// (rest.RequestHeaders, never the ones the preflight asks for), and never Access-Control-Allow-Credentials (a bearer token is no ambient credential).
+// Every other answer core itself gives at an operation in cross (a 401 or a 403 before the handler) carries Access-Control-Allow-Origin: *, set
+// here in the one place that serves a cross-origin route, so that a browser client can read why it was refused; once the handler runs (see
+// [routeDecl.served]) the CORS headers of the answer are the ones it sets, which may be none (a client's own origins only).
 func answerPreflight(h http.Handler, cross map[string]bool) http.Handler {
 	if len(cross) == 0 {
 		return h
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isPreflight(r) && rest.Crossed(cross, r) {
+		if rest.Crossed(cross, r) {
 			hd := w.Header()
 			hd.Set("Access-Control-Allow-Origin", "*")
-			hd.Set("Access-Control-Allow-Methods", r.Header.Get("Access-Control-Request-Method"))
-			hd.Set("Access-Control-Allow-Headers", rest.RequestHeaders)
-			w.WriteHeader(http.StatusNoContent)
-			return
+			if isPreflight(r) {
+				hd.Set("Access-Control-Allow-Methods", r.Header.Get("Access-Control-Request-Method"))
+				hd.Set("Access-Control-Allow-Headers", rest.RequestHeaders)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 		}
 		h.ServeHTTP(w, r)
 	})
