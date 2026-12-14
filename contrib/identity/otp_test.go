@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"sync"
@@ -349,9 +350,31 @@ func TestOTPSkipsDisabledAndDeleted(t *testing.T) {
 		}
 		b.none(t, e)
 	}
-	post(m, "/auth/otp", "192.0.2.2:1", otpBodyOf("on@example.com", "reset"), "Accept-Language", strings.Repeat("x", 300))
-	if msg := b.next(t); len(msg.Locale) != 100 {
-		t.Errorf("locale of %d bytes", len(msg.Locale))
+	post(m, "/auth/otp", "192.0.2.2:1", otpBodyOf("on@example.com", "reset"), "Accept-Language", strings.Repeat("fr-CA, ", 100))
+	if msg := b.next(t); len(msg.Locale) == 0 || len(msg.Locale) > 100 || strings.HasSuffix(msg.Locale, ",") || strings.HasSuffix(msg.Locale, "-") {
+		t.Errorf("locale %q of %d bytes", msg.Locale, len(msg.Locale))
+	}
+}
+
+// The locale of a mail is the Accept-Language parsed as BCP 47 tags and written again, best first: what is not a tag (a bidirectional or C1
+// control, a long run of letters, a list with a bad member) is "", the app's default, and never copied (W5-M delta review DH1).
+func TestLocaleIsParsedNeverCopied(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"":                          "",
+		"vi-VN":                     "vi-VN",
+		"fr-CA, en;q=0.8, de;q=0.9": "fr-CA,de,en",
+		"en\u202eus":                "",
+		"en\u0085us":                "",
+		"en-US,\u202e":              "",
+		strings.Repeat("x", 300):    "",
+		"*":                         "",
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Accept-Language", in)
+		if got := locale(r); got != want {
+			t.Errorf("locale(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

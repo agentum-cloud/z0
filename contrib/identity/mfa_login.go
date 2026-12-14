@@ -109,7 +109,7 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 		if e != nil {
 			return e
 		}
-		if e = m.noticesOf(dtx, userID, j, locale(r)); e != nil { // in this transaction: a login the rows refuse rolls the spent code and its notice back together
+		if e = m.usedNotice(dtx, j, locale(r)); e != nil { // in this transaction: a login the rows refuse rolls the spent code and its notice back together
 			return e
 		}
 		if !j.ok {
@@ -126,6 +126,9 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 		done = true
 		return issue(dtx, userID, joinedAMR(amr))
 	})
+	if err == nil {
+		m.lockedNotice(ctx, userID, j, locale(r)) // the count is committed: the lock never waits for its notice
+	}
 	switch {
 	case errors.Is(err, errSessionRefused): // rolled back: the challenge, the code and the recovery code are as they were
 		return "", loginForbidden, 0, nil

@@ -30,13 +30,15 @@ func matchOffboard(_ context.Context, r z0.Request) []string {
 // (at least once). The action ended its credentials AT the commit, by the marks every verifier reads (sessions_valid_after, factors_reset_at), and the
 // trigger users_cut_tokens revoked the tokens (and so ended the records of their sessions) in the same transaction: this only deletes the rest (the open
 // codes, the factor and its recovery codes, the keys and grants a credential change ended) and mails. It reads the marks now, never the event's action, so
-// a repeated, late or reordered delivery removes only what is dead at that moment and a newer login, key or factor stays; no once-table is needed. A
-// redelivery may mail twice.
+// a repeated, late or reordered delivery removes only what is dead at that moment and a newer login, key or factor stays; no once-table is needed. The
+// notice of a factor reset is a row of mail of a Do after the deletes' commit: a notice that fails never keeps the garbage, and a redelivery finds the
+// factor gone and mails nothing.
 func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error {
 	id, action := e.RecordID, e.Action
-	err := z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error { // a Do, not a bare transaction: the notice is a row of mail in it, so a full slot or a crash never loses it
+	var address string // the factor that was deleted: the one the notice is for
+	err := z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		tx := dtx.SQL()
-		var address string
+		address = ""
 		if _, e := tx.Exec(ctx, `DELETE FROM identity.otp WHERE user_id = $1 AND used_at IS NULL AND created_at <= `+cutS("$1::uuid"), id); e != nil {
 			return e
 		}
@@ -58,13 +60,13 @@ func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error 
 		if _, e = tx.Exec(ctx, `DELETE FROM identity.recovery WHERE user_id = $1 AND NOT EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND `+confirmedLive+`)`, id); e != nil {
 			return e
 		}
-		if address != "" && action == "factor_reset" {
-			return m.notice(dtx, Message{To: address, Purpose: PurposeFactorReset})
-		}
 		return nil
 	})
 	if err != nil {
 		return err
+	}
+	if address != "" && action == "factor_reset" { // after the commit: the garbage is collected whatever the notice does (a failure is an error in the log)
+		m.noticeAfter(ctx, Message{To: address, Purpose: PurposeFactorReset})
 	}
 	m.endLeftKeys(ctx, id) // the keys and grants a credential change or a factor reset ended: they stopped authenticating at the commit
 	if action != "" {

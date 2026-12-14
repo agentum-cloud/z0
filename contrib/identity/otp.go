@@ -14,9 +14,11 @@ import (
 	"math/big"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/text/language"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -99,13 +101,26 @@ func (m *Module) sendGate(w http.ResponseWriter, r *http.Request, key string) bo
 	return refuse(w, ok, retry, err)
 }
 
-// locale is the Accept-Language of the request, cut so that a client cannot make the mail carry a megabyte.
+// locale is the Accept-Language of the request as BCP 47 tags, best first, joined by commas and cut at a tag to 100 bytes: what the client wrote
+// is parsed and written again, never copied, so no byte of it reaches the mail row. A header that is not a list of tags gives "", the app's own
+// default.
 func locale(r *http.Request) string {
-	l := r.Header.Get("Accept-Language")
-	if len(l) > 100 {
-		l = l[:100]
+	tags, _, err := language.ParseAcceptLanguage(r.Header.Get("Accept-Language"))
+	if err != nil {
+		return ""
 	}
-	return l
+	var b strings.Builder
+	for _, t := range tags {
+		s := t.String()
+		if base, _ := t.Base(); base.String() == "und" || base.String() == "mul" || b.Len()+len(s)+1 > 100 { // no language, or the wildcard "*": no preference
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(s)
+	}
+	return b.String()
 }
 
 // mailRecord is msg as the record of the resource mail.
@@ -123,7 +138,7 @@ func mailRecord(msg Message) map[string]any {
 	return rec
 }
 
-// notice writes msg, a notice of a change of the account (no code), as a record of the resource mail IN the transaction of that change, as the
+// notice writes msg, a notice of a change of the account that the person asked for (no code), as a record of the resource mail IN the transaction of that change, as the
 // handler of tx: it is queued at the commit and never before it, so it is never lost for a busy slot or a crash, and a change that rolls back
 // tells nothing. The plugin's handler delivers it with retries. No mail plugin (no setting mail.send.enabled in the app) sends nothing. A refusal
 // of the rows (no row lets the module create a mail) fails the change, as the Do says, and is logged by it.
@@ -137,6 +152,15 @@ func (m *Module) notice(tx z0.Tx, msg Message) error {
 	}
 	_, err := tx.Create("mail", mailRecord(msg))
 	return err
+}
+
+// noticeAfter writes msg as [Module.notice] does, in a [z0.Do] of its own, for a notice that follows the commit of the security write it reports
+// (a wrong code's count, a lock, the garbage of a factor reset): that write never rolls back for its notice. A failure is an error in the log.
+func (m *Module) noticeAfter(ctx context.Context, msg Message) {
+	err := z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error { return m.notice(dtx, msg) })
+	if err != nil {
+		slog.Error("identity: the notice was not queued (does a row let the module create a mail: $request.handler = identity, create, on mail?)", "purpose", msg.Purpose, "error", err)
+	}
 }
 
 // mail writes msg, a code to an address that is not proven yet (a sign-in, a sign-up), as a record of the resource mail, as the module itself,

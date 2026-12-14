@@ -30,6 +30,7 @@ func TestEmailKey(t *testing.T) {
 		"ip":                 "ann@127.0.0.1",
 		"space":              "ann @example.com",
 		"leading dot":        ".ann@example.com",
+		"leading hyphen":     "-ann@example.com", // the pattern of mail.to refuses it, so the key must too: no change of such a user could carry a notice
 		"double dot":         "a..b@example.com",
 		"quote":              `"ann"@example.com`,
 		"hyphen label":       "ann@-example.com",

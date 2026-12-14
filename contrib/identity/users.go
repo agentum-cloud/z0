@@ -269,7 +269,7 @@ type Account struct {
 }
 
 // EmailKey returns the match key of an address, or [ErrInvalidEmail]. The rule is the narrowest that is safe: an address of
-// printable ASCII only, one @, a dot-atom local part of at most 64 characters and a domain of letters, digits and hyphens with at
+// printable ASCII only, one @, a dot-atom local part of at most 64 characters that does not begin with a hyphen (the pattern of `mail.to` refuses it) and a domain of letters, digits and hyphens with at
 // least two labels, at most 254 characters in all; the key is that address in ASCII lower case. So an address with a bidirectional
 // control, a default-ignorable, zero-width or fullwidth character, a lookalike letter or any other non-ASCII rune is refused
 // by construction, and two spellings of one key can differ in ASCII case only. Addresses with non-ASCII characters (internationalized
@@ -284,7 +284,7 @@ func EmailKey(email string) (string, error) {
 		return "", ErrInvalidEmail
 	}
 	local, domain := email[:at], email[at+1:]
-	if local[0] == '.' || local[len(local)-1] == '.' || strings.Contains(local, "..") {
+	if local[0] == '.' || local[0] == '-' || local[len(local)-1] == '.' || strings.Contains(local, "..") { // a leading hyphen is the mail's own rule: a Transport may hand the address to a command line
 		return "", ErrInvalidEmail
 	}
 	for i := 0; i < len(local); i++ {
