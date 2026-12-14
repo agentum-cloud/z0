@@ -116,16 +116,17 @@ func (m *Module) audiences() []string { return []string{m.cfg.Resource, m.cfg.Re
 func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err error) {
 	write := m.pairWriter(newUUID(), &p)
 	var challenge, enrol string
+	ttl := m.acct.pendingTTL.Get(ctx) // once: the row and the answer say the same
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) (e error) {
 		p = pair{}
-		challenge, enrol, e = m.issueLogin(dtx, actor, []string{amr}, write)
+		challenge, enrol, e = m.issueLogin(dtx, actor, []string{amr}, ttl, write)
 		return e
 	})
 	switch {
 	case err == nil && challenge != "":
-		err = pendingLogin{challenge}
+		err = pendingLogin{challenge, ttl}
 	case err == nil && enrol != "":
-		err = enrolRequired{enrol}
+		err = enrolRequired{enrol, ttl}
 	}
 	return p, err
 }
@@ -133,12 +134,12 @@ func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err 
 // issueLogin is the one body of every login that issues from a first factor, in the transaction that issues: the second step is asked first
 // (a challenge, and nothing is written), then write makes the session or the tokens (it asks the rows of session first), and a refusal of
 // the rows that a factor would lift is answered with the enrolment's challenge (enrolStep, whose other errors it returns).
-func (m *Module) issueLogin(dtx z0.Tx, user string, amr []string, write func(z0.Tx, string, []string) error) (challenge, enrol string, err error) {
-	if challenge, err = m.pendingStep(dtx.Context(), dtx.SQL(), user, amr); err != nil || challenge != "" {
+func (m *Module) issueLogin(dtx z0.Tx, user string, amr []string, ttl time.Duration, write func(z0.Tx, string, []string) error) (challenge, enrol string, err error) {
+	if challenge, err = m.pendingStep(dtx.Context(), dtx.SQL(), user, amr, ttl); err != nil || challenge != "" {
 		return challenge, "", err
 	}
 	if err = write(dtx, user, amr); errors.Is(err, errSessionRefused) {
-		enrol, err = m.enrolStep(dtx.Context(), dtx.SQL(), user, amr, err)
+		enrol, err = m.enrolStep(dtx.Context(), dtx.SQL(), user, amr, err, ttl)
 	}
 	return "", enrol, err
 }

@@ -211,12 +211,12 @@ func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr str
 	var enrol enrolRequired
 	switch {
 	case errors.As(err, &step):
-		mfaRequired(w, step.challenge, m.acct.pendingTTL.Get(r.Context()))
+		mfaRequired(w, step.challenge, step.ttl)
 		return
 	case errors.As(err, &enrol): // the rows want a second factor of a user who has none: no token until one is enrolled
 		m.event(r, "login", "enrol_required", "user", userID, "amr", amr)
 		challenged(w, "mfa_enrollment_required", "set up a second factor: POST "+m.cfg.Prefix+"/login/mfa/enrol, then "+m.cfg.Prefix+"/login/mfa/enrol/confirm, with this challenge",
-			enrol.challenge, m.acct.pendingTTL.Get(r.Context()))
+			enrol.challenge, enrol.ttl)
 		return
 	case errors.Is(err, errPasswordLogin): // a code of a mail never makes a second factor
 		m.event(r, "login", "denied", "user", userID, "amr", amr)

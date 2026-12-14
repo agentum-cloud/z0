@@ -114,17 +114,18 @@ func sessionCookie(value string, maxAge int) *http.Cookie {
 func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr string) error {
 	write, set := m.newBrowser(r)
 	var challenge, enrol string
+	ttl := m.acct.pendingTTL.Get(r.Context())
 	err := z0.Do(r.Context(), z0.AsHandler(m.self), func(dtx z0.Tx) (e error) {
-		challenge, enrol, e = m.issueLogin(dtx, actor, []string{amr}, write)
+		challenge, enrol, e = m.issueLogin(dtx, actor, []string{amr}, ttl, write)
 		return e
 	})
 	switch {
 	case err != nil:
 		return err
 	case challenge != "":
-		return pendingLogin{challenge}
+		return pendingLogin{challenge, ttl}
 	case enrol != "":
-		return enrolRequired{enrol}
+		return enrolRequired{enrol, ttl}
 	}
 	set(w)
 	return nil

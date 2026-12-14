@@ -29,7 +29,10 @@ import (
 const prefixEnrol = "z0en_"
 
 // enrolRequired is what loginPair returns instead of tokens for a user who must enrol first.
-type enrolRequired struct{ challenge string }
+type enrolRequired struct {
+	challenge string
+	ttl       time.Duration // as [pendingLogin]'s
+}
 
 func (enrolRequired) Error() string {
 	return "identity: the login needs a second factor to be enrolled first"
@@ -45,8 +48,8 @@ var (
 // enrolStep is asked, in the transaction that issues, when the rows of session refused a login of a user with no confirmed factor
 // (refused is that refusal). It returns the challenge it wrote, or an error: refused itself when nothing a factor adds would lift it (the rows
 // decided nothing, or deny the login with a factor too), errPasswordLogin, errNoMFA or the database's. The lifted question is the same with the
-// methods `pwd otp mfa` at age 0, as askCode asks it.
-func (m *Module) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []string, refused error) (challenge string, err error) {
+// methods `pwd otp mfa` at age 0, as askCode asks it. ttl is the life of the row, as pendingStep's.
+func (m *Module) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []string, refused error, ttl time.Duration) (challenge string, err error) {
 	if errors.Is(refused, z0.ErrUndetermined) { // never a challenge for a question no row decided (StepUp.lean undetermined_never_challenges)
 		return "", refused
 	}
@@ -63,7 +66,7 @@ func (m *Module) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []
 	tok, d := newToken(prefixEnrol)
 	err = wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
 		SELECT $1, gen_random_uuid(), 'enrol', $2, $3::uuid, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6 WHERE `+canActSQL("$3"),
-		d, newUUID(), userID, amr, m.acct.pendingTTL.Get(ctx).Seconds(), z0.At(ctx)))
+		d, newUUID(), userID, amr, ttl.Seconds(), z0.At(ctx)))
 	return tok, err
 }
 

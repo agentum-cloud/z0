@@ -399,9 +399,10 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a areq, c client, bs bsession, none string, enrol bool) {
 	var challenge, enrolment string
 	var stale bool
+	ttl := m.acct.pendingTTL.Get(r.Context())
 	err := m.serializable(r.Context(), false, func(tx pgx.Tx) (e error) {
 		enrolment, stale = "", false
-		if challenge, e = m.pendingStep(r.Context(), tx, bs.actor, bs.amr); e != nil || challenge != "" || !enrol {
+		if challenge, e = m.pendingStep(r.Context(), tx, bs.actor, bs.amr, ttl); e != nil || challenge != "" || !enrol {
 			return e
 		}
 		// Enrolling a factor is a credential change, as a new password is: it needs a login of the last reauthWindow, not an old session's say-so.
@@ -409,7 +410,7 @@ func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a are
 		if e = tx.QueryRow(r.Context(), `SELECT $1::timestamptz <= now() - $2::float8 * interval '1 second'`, bs.authTime, reauthWindow.Seconds()).Scan(&stale); e != nil || stale {
 			return e
 		}
-		enrolment, e = m.enrolStep(r.Context(), tx, bs.actor, bs.amr, errSessionRefused) // askCode said a factor lifts the refusal
+		enrolment, e = m.enrolStep(r.Context(), tx, bs.actor, bs.amr, errSessionRefused, ttl) // askCode said a factor lifts the refusal
 		return e
 	})
 	switch {
