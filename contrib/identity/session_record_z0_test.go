@@ -271,7 +271,7 @@ func TestTheSessionDeleteAnswersInTheLawsOrder(t *testing.T) {
 		t.Errorf("own other session, fresh, under a deny row: %d %v", c, out)
 	}
 	// a fresh login with an agent behind it (a Via) is no fresh login of the person: the 401 step-up, and the family stays; without the Via it ends
-	setTable(t, r.srv.URL, "session", rowsTable("", seedIssue, `{"key":"end-own","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"user","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`))
+	setTable(t, r.srv.URL, "session", rowsTable("", seedIssue, `{"key":"own","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"user","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`))
 	r.edit.Store(func(p z0.Principal) z0.Principal { p.Via = "an-agent"; return p })
 	if c, out, _ := r.do(t, "DELETE", "/sessions/"+other, a1, ""); c != 401 || s(out, "code") != "insufficient_user_authentication" {
 		t.Errorf("own other session, fresh login with a Via: %d %v, want the 401 step-up", c, out)
