@@ -107,6 +107,7 @@ CREATE TABLE "flows" (
   "trigger_type" text NULL,
   "one_run_per_record" boolean NULL,
   "scanned_until" timestamptz NULL,
+  "scan_reach" timestamptz NULL,
   "active_version_id" uuid NULL,
   PRIMARY KEY ("id")
 );

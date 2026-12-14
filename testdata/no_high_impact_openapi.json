@@ -1390,6 +1390,11 @@
             "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
             "type": "boolean"
           },
+          "scan_reach": {
+            "description": "The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.",
+            "format": "date-time",
+            "type": "string"
+          },
           "scanned_until": {
             "description": "The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.",
             "format": "date-time",
@@ -1400,7 +1405,7 @@
             "type": "string"
           },
           "trigger_type": {
-            "description": "The operation event the definition in force is triggered by, \u003cresource\u003e.\u003cop|action\u003e; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client.",
+            "description": "The event the definition in force is triggered by, \u003cresource\u003e.\u003cop|action\u003e, or at:\u003cresource\u003e for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": "string"
@@ -1489,6 +1494,11 @@
             "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
             "type": "boolean"
           },
+          "scan_reach": {
+            "description": "The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.",
+            "format": "date-time",
+            "type": "string"
+          },
           "scanned_until": {
             "description": "The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.",
             "format": "date-time",
@@ -1499,7 +1509,7 @@
             "type": "string"
           },
           "trigger_type": {
-            "description": "The operation event the definition in force is triggered by, \u003cresource\u003e.\u003cop|action\u003e; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client.",
+            "description": "The event the definition in force is triggered by, \u003cresource\u003e.\u003cop|action\u003e, or at:\u003cresource\u003e for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": "string"
@@ -1568,6 +1578,14 @@
               "null"
             ]
           },
+          "scan_reach": {
+            "description": "The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "scanned_until": {
             "description": "The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.",
             "format": "date-time",
@@ -1584,7 +1602,7 @@
             ]
           },
           "trigger_type": {
-            "description": "The operation event the definition in force is triggered by, \u003cresource\u003e.\u003cop|action\u003e; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client.",
+            "description": "The event the definition in force is triggered by, \u003cresource\u003e.\u003cop|action\u003e, or at:\u003cresource\u003e for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": [
@@ -1654,6 +1672,11 @@
             "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
             "type": "boolean"
           },
+          "scan_reach": {
+            "description": "The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.",
+            "format": "date-time",
+            "type": "string"
+          },
           "scanned_until": {
             "description": "The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.",
             "format": "date-time",
@@ -1664,7 +1687,7 @@
             "type": "string"
           },
           "trigger_type": {
-            "description": "The operation event the definition in force is triggered by, \u003cresource\u003e.\u003cop|action\u003e; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client.",
+            "description": "The event the definition in force is triggered by, \u003cresource\u003e.\u003cop|action\u003e, or at:\u003cresource\u003e for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": "string"
@@ -2671,7 +2694,7 @@
             "type": "string"
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|action\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
+            "description": "The event the definition is triggered by, \u003cresource\u003e.\u003cop|action\u003e, or at:\u003cresource\u003e for an `at` trigger; written by the save, never by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": "string"
@@ -2747,7 +2770,7 @@
             "type": "string"
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|action\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
+            "description": "The event the definition is triggered by, \u003cresource\u003e.\u003cop|action\u003e, or at:\u003cresource\u003e for an `at` trigger; written by the save, never by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": "string"
@@ -2791,7 +2814,7 @@
             ]
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|action\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
+            "description": "The event the definition is triggered by, \u003cresource\u003e.\u003cop|action\u003e, or at:\u003cresource\u003e for an `at` trigger; written by the save, never by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": [
@@ -2847,7 +2870,7 @@
             "type": "string"
           },
           "trigger_type": {
-            "description": "The operation event the definition is triggered by, \u003cresource\u003e.\u003cop|action\u003e; written by the save, never by a client. Set by z0 or the module, never by a client.",
+            "description": "The event the definition is triggered by, \u003cresource\u003e.\u003cop|action\u003e, or at:\u003cresource\u003e for an `at` trigger; written by the save, never by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
             "type": "string"
