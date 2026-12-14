@@ -287,7 +287,7 @@ func (m *Module) staleOr(ctx context.Context, id string, usable bool, err error)
 		return err
 	}
 	return m.serializable(ctx, false, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE client_metadata SET failed_at = now() WHERE url = $1`, id)
+		_, err := tx.Exec(ctx, `UPDATE client_metadata SET failed_at = now(), version = version + 1, updated_at = now() WHERE url = $1`, id)
 		return err
 	})
 }
@@ -299,7 +299,7 @@ func (m *Module) staleOr(ctx context.Context, id string, usable bool, err error)
 // prune deletes such a row only when the client holds no live grant or token.
 func (m *Module) dropDocument(ctx context.Context, id string, failure error, revoke bool) error {
 	if err := m.storeDocument(ctx, id, func(pgx.Tx) (bool, error) { return revoke, nil }, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE client_metadata SET expires_at = now(), stale_until = now() WHERE url = $1`, id)
+		_, err := tx.Exec(ctx, `UPDATE client_metadata SET expires_at = now(), stale_until = now(), version = version + 1, updated_at = now() WHERE url = $1`, id)
 		return err
 	}); err != nil {
 		return err

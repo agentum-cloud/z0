@@ -569,10 +569,10 @@ const (
 	pruneBatch = 1000
 	prunePause = 100 * time.Millisecond // between two full batches: a backlog of dead rows does not hold the database
 	// pruneBudget is how long a batch of the prune that PostgreSQL could not serialize is run again (the prune's own runs only: [Module.endLeftKeys] runs inside
-	// a request and keeps the request's budget). A request's write has two seconds (the client waits);
+	// a request and keeps the request's budget): the module's startupBudget, as the rewrap has it. A request's write has two seconds (the client waits);
 	// The prune has no client, and one batch (a thousand rows, or clients with the grants of each, up to the cap of a Do) alone may run longer than that
 	// on a loaded database: a try that has outlasted the budget is never run again, so a conflict with any other writer would end the whole prune.
-	pruneBudget = time.Minute
+	pruneBudget = startupBudget
 )
 
 // prune is the module's job, the Plugin.Prune of the app's hourly loop (core calls it on every instance, with the context of the app): it deletes
@@ -582,64 +582,65 @@ const (
 // expires_at, a refresh token that was used stays until then so that its reuse is still seen, and a revoked token stays until its own
 // expiry. A provider's registered clients go through the engine, as the module
 // (z0.Do, one outbox row each, the app's row for $request.handler = identity): a row of the app that refuses the delete makes prune return the
-// error with the clients left, and the next hour tries again.
-func (m *Module) prune(ctx context.Context) (int64, error) {
-	var total int64
-	for _, q := range []string{
-		`DELETE FROM identity.token WHERE digest IN (SELECT digest FROM identity.token WHERE expires_at <= now() LIMIT $1)`,
-		`DELETE FROM identity.auth_request WHERE digest IN (SELECT digest FROM identity.auth_request WHERE expires_at <= now() LIMIT $1)`,
-		// a proof of a door whose end has passed is refused by its own end: its digest is no more needed
-		`DELETE FROM identity.proof_used WHERE digest IN (SELECT digest FROM identity.proof_used WHERE expires_at <= now() LIMIT $1)`,
-		// a client metadata document past its use stays while a grant or a live token stands on it: its redirect addresses are what a document that
-		// returns is compared with
-		deadDocuments,
-		// who registered a client that is gone
-		`DELETE FROM identity.registration WHERE client_id IN (SELECT r.client_id FROM identity.registration r WHERE NOT EXISTS
-			(SELECT 1 FROM public.oauth_clients c WHERE c.client_id = r.client_id AND c.deleted_at IS NULL) LIMIT $1)`,
-	} {
-		for {
-			var n int64
-			err := m.serializableWithin(ctx, pruneBudget, false, func(tx pgx.Tx) error {
-				tag, e := tx.Exec(ctx, q, pruneBatch)
-				n = tag.RowsAffected()
-				return e
-			})
-			if err != nil {
-				return total, err
-			}
-			total += n
-			if n < pruneBatch {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return total, ctx.Err()
-			case <-time.After(prunePause):
-			}
+// error with the clients left, and the next hour tries again. The steps are independent: each runs whatever an earlier one returned (a row of the app
+// that refuses the delete of one expired key must not stop the scheduled rotation, hour after hour), and the error is the join of the steps' own, each
+// naming its step.
+func (m *Module) prune(ctx context.Context) (total int64, err error) {
+	step := func(name string, f func() (int64, error)) {
+		n, e := f()
+		total += n
+		if e != nil {
+			err = errors.Join(err, fmt.Errorf("%s: %w", name, e))
 		}
 	}
-	n, err := m.pruneKeys(ctx)
-	total += n
-	if err != nil {
-		return total, err
+	for _, s := range []struct{ name, query string }{
+		{"tokens", `DELETE FROM identity.token WHERE digest IN (SELECT digest FROM identity.token WHERE expires_at <= now() LIMIT $1)`},
+		{"authorization requests", `DELETE FROM identity.auth_request WHERE digest IN (SELECT digest FROM identity.auth_request WHERE expires_at <= now() LIMIT $1)`},
+		// a proof of a door whose end has passed is refused by its own end: its digest is no more needed
+		{"proofs", `DELETE FROM identity.proof_used WHERE digest IN (SELECT digest FROM identity.proof_used WHERE expires_at <= now() LIMIT $1)`},
+		// a client metadata document past its use stays while a grant or a live token stands on it: its redirect addresses are what a document that
+		// returns is compared with
+		{"client metadata documents", deadDocuments},
+		// who registered a client that is gone
+		{"registrations", `DELETE FROM identity.registration WHERE client_id IN (SELECT r.client_id FROM identity.registration r WHERE NOT EXISTS
+			(SELECT 1 FROM public.oauth_clients c WHERE c.client_id = r.client_id AND c.deleted_at IS NULL) LIMIT $1)`},
+	} {
+		step(s.name, func() (int64, error) { return m.pruneRows(ctx, s.query) })
 	}
-	n, err = m.pruneLinks(ctx)
-	total += n
-	if err != nil {
-		return total, err
-	}
+	step("keys", func() (int64, error) { return m.pruneKeys(ctx) })
+	step("links", func() (int64, error) { return m.pruneLinks(ctx) })
 	if m.provider() {
-		n, err = m.pruneLive(ctx, "oauth_grants", "oauth_grant", grantsToPrune)
-		total += n
+		step("grants", func() (int64, error) { return m.pruneLive(ctx, "oauth_grants", "oauth_grant", grantsToPrune) })
+	}
+	step("clients", func() (int64, error) { return m.pruneClients(ctx) })
+	step("scheduled rotation", func() (int64, error) { return 0, m.rotateDue(ctx) })
+	return total, err
+}
+
+// pruneRows runs the delete q ($1 is pruneBatch) in transactions of its own until a batch is not full, with the pause after a full one, and returns how many
+// rows went.
+func (m *Module) pruneRows(ctx context.Context, q string) (int64, error) {
+	var total int64
+	for {
+		var n int64
+		err := m.serializableWithin(ctx, pruneBudget, false, func(tx pgx.Tx) error {
+			tag, e := tx.Exec(ctx, q, pruneBatch)
+			n = tag.RowsAffected()
+			return e
+		})
 		if err != nil {
 			return total, err
 		}
+		total += n
+		if n < pruneBatch {
+			return total, nil
+		}
+		select {
+		case <-ctx.Done():
+			return total, ctx.Err()
+		case <-time.After(prunePause):
+		}
 	}
-	n, err = m.pruneClients(ctx)
-	if err != nil {
-		return total + n, err
-	}
-	return total + n, m.rotateDue(ctx)
 }
 
 // keysToPrune picks the live keys the prune deletes: a key that has expired, and a key made before the last change of its owner's credentials (the

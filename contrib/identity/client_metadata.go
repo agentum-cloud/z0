@@ -44,7 +44,11 @@ func (ClientMetadata) Indexes() []z0.Index {
 	return []z0.Index{z0.Fields("stale_until"), z0.Fields("requester")}
 }
 
-// Hook refuses every write but the eviction: the cache is the module's, written by SQL, and a restore would serve an evicted row again.
+// Immutable: the one write of the API is the eviction, so the catalogue has no update, patch or restore of a row (no route, scope or control for what
+// cannot happen), and an evicted row is never restored: the next fetch of its document brings it back. Its create stays in the catalogue, and the Hook refuses it.
+func (ClientMetadata) Immutable() bool { return true }
+
+// Hook refuses a create: the cache is the module's, written by SQL, and only the eviction is the API's.
 func (ClientMetadata) Hook() z0.Hook {
 	return func(_ context.Context, req z0.Request, _ map[string]any) error {
 		if req.Op == z0.OpDelete {

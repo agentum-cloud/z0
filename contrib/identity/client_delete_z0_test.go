@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -231,8 +232,8 @@ func TestAClientDeleteEndsMoreGrantsThanOnePageHolds(t *testing.T) {
 }
 
 // With more live grants than one delete ends (the writes a chain may queue) the delete is refused, before anything is written, and says to end the
-// grants first through the API (a /batch of their deletes: endGrantsInBatches does the same deletes, as the module, a transaction at a time); the
-// delete that follows succeeds. There is no method of the module for it any more.
+// grants first through the API (a person's /batch of their deletes: endGrantsInBatches makes them, a hundred a request); the delete that follows
+// succeeds. There is no method of the module for it any more.
 //
 //testhygiene:serial writes of 1202 grants; under the load of the parallel tests it ended in SQLSTATE 40001 ("too many concurrent writes")
 func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *testing.T) {
@@ -252,7 +253,9 @@ func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *tes
 	if n := countWhere(t, pool, "oauth_grants", clientLiveGrants, c.id); n != 1202 {
 		t.Errorf("%d live grants after the refusal, want 1202", n)
 	}
-	endGrantsInBatches(t, m, c.id)
+	if n := endGrantsInBatches(t, m, ann, c.id); n != 13 { // 1202 grants, a hundred a request
+		t.Errorf("%d requests of grant deletes, want 13", n)
+	}
 	if n := countWhere(t, pool, "oauth_grants", clientLiveGrants, c.id); n != 0 {
 		t.Errorf("%d live grants after the batches", n)
 	}
@@ -300,18 +303,34 @@ func TestAClientWithExactlyTheCapOfGrantsIsRefusedWithTheBatchError(t *testing.T
 	}
 }
 
-// endGrantsInBatches ends the live grants of the client, and the tokens it holds, as the module through the engine, clientGrantsBatch grants a
-// transaction: the deletes a person's /batch makes, under the rows that let the module end them.
-func endGrantsInBatches(t *testing.T, m *Module, clientID string) {
+// endGrantsInBatches ends the live grants of the client as the advice of the 409 says: a person's POST /batch of their deletes, a hundred operations a
+// request (the most a batch holds), each request one transaction of the engine as that person, under the rows that let them end any grant. It is the
+// engine's own path of a batch (the rows judge every delete, the Hook and the outbox row of each are made); the rig has no token to send it over HTTP.
+func endGrantsInBatches(t *testing.T, m *Module, uid, clientID string) (requests int) {
 	t.Helper()
-	for more := true; more; {
-		err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
-			more, e = endClientGrants(tx.Context(), tx, clientID)
-			return e
-		})
+	for {
+		rows, err := m.pool.Query(context.Background(), `SELECT id::text FROM oauth_grants WHERE client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL ORDER BY created_at, id LIMIT 100`, clientID)
 		if err != nil {
 			t.Fatal(err)
 		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ids) == 0 {
+			return requests
+		}
+		if err := z0.Do(appCtx(m), z0.As(z0.Principal{Actor: uid, Kind: z0.KindPerson}), func(tx z0.Tx) error {
+			for _, id := range ids {
+				if _, err := tx.Delete("oauth_grant", id); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("request %d of the batches: %v", requests+1, err)
+		}
+		requests++
 	}
 }
 

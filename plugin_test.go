@@ -53,8 +53,8 @@ func TestAPluginIsOneHandler(t *testing.T) {
 	}
 }
 
-// A plugin's schemas join the app's: after them, before core's; an app type that embeds a plugin's type replaces it; any other clash is
-// today's error.
+// A plugin's schemas join the app's: after them, before core's; an app type that embeds a plugin's type, or is the same type, replaces it; any
+// other clash is today's error.
 func TestAPluginsSchemasJoinTheApps(t *testing.T) {
 	t.Parallel()
 	_, o := WithPlugin(Plugin{Name: "mod", Schemas: []Interface{Tidbit{}}})
@@ -79,8 +79,9 @@ func TestAPluginsSchemasJoinTheApps(t *testing.T) {
 	if code != 0 || strings.Count(out, `CREATE TABLE "tidbits"`) != 1 {
 		t.Errorf("an app type that embeds the plugin's: exit %d, %d tables, %q", code, strings.Count(out, `CREATE TABLE "tidbits"`), e)
 	}
-	if code, _, e := ddlOf([]Interface{base{}}, o); code == 0 || !strings.Contains(e, "tidbit") {
-		t.Errorf("the same type listed by the app and by the plugin: exit %d %q, want today's error", code, e)
+	code, out, e = ddlOf([]Interface{base{}}, o)
+	if code != 0 || strings.Count(out, `CREATE TABLE "tidbits"`) != 1 { // the same type: the app's list replaces the plugin's, no second declaration (G7 review M1)
+		t.Errorf("the same type listed by the app and by the plugin: exit %d, %d tables, %q, want the one resource", code, strings.Count(out, `CREATE TABLE "tidbits"`), e)
 	}
 }
 

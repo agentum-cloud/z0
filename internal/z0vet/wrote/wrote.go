@@ -38,7 +38,7 @@ type exception struct{ Phase, Why string }
 
 // tables are the tables of the declared resources whose rows only the engine writes, with the module that declares each.
 var tables = map[string]string{
-	"users": "identity", "api_keys": "identity", "oauth_clients": "identity", "oauth_grants": "identity", "signing_keys": "identity",
+	"users": "identity", "api_keys": "identity", "oauth_clients": "identity", "oauth_grants": "identity", "signing_keys": "identity", "client_metadata": "identity",
 	"settings": "core", "flows": "core", "flow_versions": "core", "flow_runs": "core", "flow_steps": "core", "flow_waits": "core", "flow_scans": "core",
 	"decisions": "core", "decision_versions": "core",
 }
@@ -46,6 +46,11 @@ var tables = map[string]string{
 // exceptions are the writes that go round the engine today.
 var exceptions = map[string]exception{
 	"contrib/identity/tokens.go: (package): api_keys": {"stays", "touchKey: the usage tracking of a key (last_used_at), one statement on the path of every request, not a write of a person's"},
+	// the cache of the client metadata documents: the module's fetch, refresh and prune write it (a cache row is no record anybody edits; the API reads it and evicts one)
+	"contrib/identity/cimd.go: refreshClient: client_metadata": {"stays", "the fetch stores a document (the upsert; an evicted row of the address comes back): a cache, written on the path of /authorize and /token, outside any transaction of a request's write"},
+	"contrib/identity/cimd.go: staleOr: client_metadata":       {"stays", "the cache notes a failed fetch (failed_at): a cache, no record of a person's"},
+	"contrib/identity/cimd.go: dropDocument: client_metadata":  {"stays", "the cache ends the use of a document that went bad: a cache, no record of a person's"},
+	"contrib/identity/cimd.go: (package): client_metadata":     {"stays", "deadDocuments and oldestDocument: the cache's own deletes that make room (a row nothing stands on); the API's delete is an eviction, a soft one"},
 }
 
 // write finds the statements: the verb, then the table, with the schema public or none.

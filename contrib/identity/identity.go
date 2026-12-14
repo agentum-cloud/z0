@@ -276,8 +276,8 @@ func (m *Module) Close() {
 	}
 }
 
-// Resources are the schema types the module declares: add them to the list given to z0.New or z0.Run, or declare your own User
-// that embeds [User] instead.
+// Resources are the schema types the module declares. [Module.Plugin] brings them to the app (z0.Plugin.Schemas), so the app need not list them; one
+// it lists, or declares as its own User that embeds [User], is the app's and replaces the module's.
 func (m *Module) Resources() []z0.Interface {
 	if m.provider() {
 		return []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}, LoginIdentity{}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{}, ClientMetadata{}}
@@ -325,7 +325,8 @@ func (m *Module) plugin() z0.Plugin {
 		only = slices.Concat(only, signingOnly, grantOnly)
 	}
 	p := z0.Plugin{
-		Name: moduleName,
+		Name:    moduleName,
+		Schemas: m.Resources(), // the plugin declares its resources: the maker of a seed record is the plugin that declares the resource (an app that lists a type of them, or embeds it, replaces it)
 		// Func collects the garbage of an administrator's disable, end_sessions or factor_reset after its commit (useractions.go); Match gives it those three.
 		Handler:      z0.Handler{Needs: m.needs(), Only: only, Confirms: slices.Concat(userConfirms, inviteOnly), Func: m.collect, Resources: []string{"user"}, Match: matchOffboard},
 		OwnerKey:     ownerKey,

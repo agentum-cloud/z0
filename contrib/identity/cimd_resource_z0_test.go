@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ import (
 
 const (
 	evictorRow = `{"key":"person-evicts","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
-	patcherRow = `{"key":"person-patches","when":{"all":[{"field":"$request.action","in":["create","patch","update","restore"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
+	creatorRow = `{"key":"person-creates","when":{"all":[{"field":"$request.action","in":["create"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
 )
 
 // metadataSeed is the table of client_metadata with the rows given (the app writes them: the module ships none).
@@ -124,11 +125,12 @@ func TestARowThatRefusesTheEvictionLeavesTheDocumentUsable(t *testing.T) {
 	}
 }
 
-// Go test: no write but the eviction reaches the cache through the API, whatever the rows admit: the Hook refuses a patch, a replace and a restore (a
-// restore would serve an evicted row again), and the row is as it was.
+// Go test: no write but the eviction reaches the cache through the API, whatever the rows admit (the resource is Immutable: no row can name an update, a
+// patch or a restore, and the engine refuses them for a Do as well; the one write a row can admit besides the delete is a create, which the Hook refuses),
+// and the row is as it was.
 func TestTheCacheIsNeverWrittenThroughTheAPI(t *testing.T) {
 	t.Parallel()
-	r, uid, _ := evictRig(t, evictorRow, patcherRow)
+	r, uid, _ := evictRig(t, evictorRow, creatorRow)
 	id := r.rowID(t)
 	for name, write := range map[string]func(tx z0.Tx) error{
 		"patch": func(tx z0.Tx) error {
@@ -156,5 +158,51 @@ func TestTheCacheIsNeverWrittenThroughTheAPI(t *testing.T) {
 	}
 	if n := countWhere(t, r.pool, "client_metadata", "name = 'Hijacked' OR url = 'https://other.example/c'"); n != 0 {
 		t.Errorf("%d rows written through the API", n)
+	}
+}
+
+// Go test (G7 review L5): the resource is Immutable, so no update, patch or restore of a cache row is in the catalogue: no scope names them (the list and the
+// read and the eviction are the API's), and a write of them is refused by the engine whatever the rows say.
+func TestTheCatalogueHasNoUpdatePatchOrRestoreOfTheCache(t *testing.T) {
+	t.Parallel()
+	scopes, err := z0.Scopes([]z0.Interface{ClientMetadata{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"client_metadata:read", "client_metadata:list", "client_metadata:delete"} {
+		if !slices.Contains(scopes, want) {
+			t.Errorf("the scope %s is not in the catalogue", want)
+		}
+	}
+	for _, dead := range []string{"client_metadata:update", "client_metadata:patch", "client_metadata:restore"} {
+		if slices.Contains(scopes, dead) {
+			t.Errorf("the scope %s names an operation that cannot happen", dead)
+		}
+	}
+}
+
+// Go test (G7 review L6): the cache's own writes to a row (a failed fetch, a document gone bad) raise its version and updated_at, as every write of a
+// resource does, so the ETag an API client holds does not outlive the change.
+func TestTheCachesOwnUpdatesRaiseTheVersionOfTheRow(t *testing.T) {
+	t.Parallel()
+	r, _, _ := evictRig(t, evictorRow)
+	state := func() (version int, moved bool) {
+		if err := r.pool.QueryRow(context.Background(), `SELECT version, updated_at > created_at FROM client_metadata WHERE url = $1`, r.id).Scan(&version, &moved); err != nil {
+			t.Fatal(err)
+		}
+		return version, moved
+	}
+	v0, _ := state()
+	if err := r.m.staleOr(appCtx(r.m), r.id, true, errors.New("the server of the document is down")); err != nil {
+		t.Fatal(err)
+	}
+	if v, moved := state(); v != v0+1 || !moved {
+		t.Errorf("after a failed fetch: version %d (was %d), updated_at moved %v", v, v0, moved)
+	}
+	if err := r.m.dropDocument(appCtx(r.m), r.id, errors.New("the document is bad"), false); err == nil {
+		t.Fatal("dropDocument did not give back the failure")
+	}
+	if v, _ := state(); v != v0+2 {
+		t.Errorf("after the document went bad: version %d, want %d", v, v0+2)
 	}
 }

@@ -313,7 +313,9 @@ func (j *Judge) patchSeed(ctx context.Context, tx model.Tx, peers map[string]mod
 			switch {
 			case t.Definition != nil && flows:
 				err = j.patchFlow(ctx, tx, peers, by, t)
-			case t.Definition == nil && t.Record == nil && !flows: // a record is first data: a later seed never makes it again
+			case t.Record != nil && !flows: // a record is first data: a later seed never makes it again, and each start says so
+				slog.Info("policy: a seed record is first-install data and is made at the first install only; a record added by a later release, or lost since, is made through the API", "record", t.Name, "resource", t.Resource)
+			case t.Definition == nil && t.Record == nil && !flows:
 				err = j.patchTable(ctx, tx, peers, by, t)
 			}
 			if err != nil { // the owners' data (a table they renamed or deleted) never stops a later start: the entry is skipped and said
@@ -412,13 +414,20 @@ func seedOf(docs [][]byte) []seedTable {
 	return out
 }
 
-// RecordResources are the resources the record entries of the documents name, in the order given (a document that does not parse names none:
-// [CheckSeeds] says it).
-func RecordResources(docs [][]byte) []string {
-	var out []string
+// SeedRecord is one record entry of the documents of [z0.WithSeed]: its name, the resource it is a first record of, and the members it names, sorted.
+type SeedRecord struct {
+	Name, Resource string
+	Members        []string
+}
+
+// Records are the record entries of the documents, in the order given (a document that does not parse names none: [CheckSeeds] says it).
+func Records(docs [][]byte) []SeedRecord {
+	var out []SeedRecord
 	for _, t := range seedOf(docs) {
 		if t.Record != nil {
-			out = append(out, t.Resource)
+			var members map[string]json.RawMessage
+			_ = json.Unmarshal(t.Record, &members) // CheckSeeds has checked it is an object
+			out = append(out, SeedRecord{t.Name, t.Resource, slices.Sorted(maps.Keys(members))})
 		}
 	}
 	return out

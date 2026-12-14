@@ -73,16 +73,24 @@ func isCoreSchema(name string) bool {
 	return slices.ContainsFunc(append([]Interface{outboxMessage{}}, coreSchemas...), func(s Interface) bool { r, _, _ := resourceOf(s); return r.Name == name })
 }
 
-// seedRecordFault is the fault of a seed record whose resource is no resource of the app, or that no plugin, or more than one, declares (Schemas) or
-// writes as itself (its Handler's Needs, Only or Confirms): a record is made as that one plugin. The app's own and core's resources have none.
+// seedRecordFault is the fault of a seed record whose resource is no resource of the app, or that no plugin, or more than one, declares (Schemas):
+// a record is made as that one plugin, whatever its Handler needs. The app's own and core's resources have none. A record names no secret: a member
+// that is a Secret or a Digest field of its resource, or the hint of one, is refused, so no secret value sits in the seed (the repository) or in a column.
 func (c config) seedRecordFault(rs []model.Resource) error {
 	var errs []error
-	for _, name := range dec.RecordResources(c.decisions.Seed) {
-		switch hs := c.seedMakers[name]; {
-		case len(hs) == 0 || !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Name == name }):
-			errs = append(errs, fmt.Errorf("WithSeed: a record of the resource %q: no plugin of the app declares it (a seed record is made as the plugin that declares or writes its resource)", name))
+	for _, rec := range dec.Records(c.decisions.Seed) {
+		at := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == rec.Resource })
+		switch hs := c.seedMakers[rec.Resource]; {
+		case len(hs) == 0 || at < 0:
+			errs = append(errs, fmt.Errorf("WithSeed: the record %q of the resource %q: no plugin of the app declares it (a seed record is made as the plugin that declares its resource in Schemas)", rec.Name, rec.Resource))
+			continue
 		case len(hs) > 1:
-			errs = append(errs, fmt.Errorf("WithSeed: a record of the resource %q: %d plugins declare or write it, and a record is made as one", name, len(hs)))
+			errs = append(errs, fmt.Errorf("WithSeed: the record %q of the resource %q: %d plugins declare it, and a record is made as one", rec.Name, rec.Resource, len(hs)))
+		}
+		for _, f := range rs[at].Fields {
+			if (f.Secret || f.Digest || f.Hint != "") && slices.Contains(rec.Members, f.Name) {
+				errs = append(errs, fmt.Errorf("WithSeed: the record %q of the resource %q names %q, a secret value (a Secret or Digest field, or its hint): the seed holds none, it is made through the API", rec.Name, rec.Resource, f.Name))
+			}
 		}
 	}
 	return errors.Join(errs...)
@@ -107,7 +115,9 @@ func plugLoginMethods(names ...string) Option {
 // table of that start, else left a draft; and of {"name", "resource", "record"}, a first record of a resource a [Plugin] declares (identity's
 // static client): made once at the first install, in the declaration's transaction, as the Handler of that plugin and judged by the app's own tables
 // of this seed (never the live ones), so the seed holds a row that admits `$request.handler` of the plugin to create it. A record names no table or
-// definition and no other record: a secret or a link to another record is made through the API. A resource no plugin declares is refused (exit 2).
+// definition and no other record: a secret or a link to another record is made through the API, and a record that names a Secret or Digest field is refused
+// (exit 2). A resource that no plugin declares in its [Plugin].Schemas is refused (exit 2): the plugin that declares it is the maker, and no other. A record
+// is first data: one added by a later release is never made (each later start logs the entry), and is made through the API.
 // A table may name a seed flow by {"flow": name}. A table that does not check stops the start. It may be given more than once, by the app and by each module that keeps a resource of its own (identity
 // seeds its `session`): the entries are taken in the order given. A resource or a name given twice is refused (exit 2) with both
 // entries named. A seed is a first table only: a table in force is never replaced by a later seed. A later start whose seed has changed saves

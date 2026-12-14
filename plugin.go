@@ -23,7 +23,8 @@ type Plugin struct {
 	// every key of Settings.
 	Name string
 	// Schemas are the plugin's resources. They join the app's list, after the app's own and before core's, so the app lists only its own. An
-	// app type of any name that embeds one of them replaces it.
+	// app type of any name that embeds one of them replaces it, and so does the same type in the app's list. The plugin that declares a
+	// resource here is the maker of its seed records (see [WithSeed]): no other plugin is, whatever its Handler's Needs.
 	Schemas []Interface
 	// Seed is the first permission tables of the plugin, as [WithSeed] takes them, and the first records of the plugin's own Schemas
 	// ({"name", "resource", "record"}: made once at the first install as the plugin's Handler).
@@ -171,11 +172,13 @@ func WithPlugin(p Plugin) (Handler, Option) {
 		if p.Prune != nil {
 			opts = append(opts, plugPrune(p.Name, p.Prune))
 		}
-		for _, name := range p.seedResources() { // a seed record of a resource is made as the plugin that declares or writes it (WithSeed)
-			if c.seedMakers == nil {
-				c.seedMakers = map[string][]Handler{}
+		for _, s := range p.Schemas { // a seed record of a resource is made as the plugin that declares it (WithSeed), and as no other
+			if r, _, _ := resourceOf(s); r.Name != "" {
+				if c.seedMakers == nil {
+					c.seedMakers = map[string][]Handler{}
+				}
+				c.seedMakers[r.Name] = append(c.seedMakers[r.Name], h)
 			}
-			c.seedMakers[name] = append(c.seedMakers[name], h)
 		}
 		for _, o := range opts {
 			o(c)
@@ -183,30 +186,15 @@ func WithPlugin(p Plugin) (Handler, Option) {
 	}
 }
 
-// seedResources are the resources a seed record may name for this plugin, each once: the ones it declares (Schemas) and the ones its Handler
-// writes as itself (Needs, Only, Confirms: identity's types are listed by the app, and its Handler is the one that writes them).
-func (p Plugin) seedResources() []string {
-	var names []string
-	for _, s := range p.Schemas {
-		if r, _, _ := resourceOf(s); r.Name != "" {
-			names = append(names, r.Name)
-		}
-	}
-	for _, list := range [][]Need{p.Handler.Needs, p.Handler.Only, p.Handler.Confirms} {
-		for _, n := range list {
-			names = append(names, n.Resource)
-		}
-	}
-	slices.Sort(names)
-	return slices.Compact(names)
-}
-
 // resources is [resources] of the app's schemas joined with those of the plugins: the app's, then the plugins' in the order given, then core's.
-// A plugin's schema is left out when a type of the app embeds it (identity's User that an app extends): the app's type is the resource.
+// A plugin's schema is left out when the app lists the same type, or a type of the app embeds it (identity's User that an app extends): the app's
+// type is the resource.
 func (c config) resources(app []Interface) ([]model.Resource, error) {
 	all := slices.Clone(app)
 	for _, s := range c.pluginSchemas {
-		if !slices.ContainsFunc(app, func(a Interface) bool { return embeds(reflect.TypeOf(a), reflect.TypeOf(s), map[reflect.Type]bool{}) }) {
+		if !slices.ContainsFunc(app, func(a Interface) bool {
+			return reflect.TypeOf(a) == reflect.TypeOf(s) || embeds(reflect.TypeOf(a), reflect.TypeOf(s), map[reflect.Type]bool{})
+		}) {
 			all = append(all, s)
 		}
 	}

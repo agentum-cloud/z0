@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -108,7 +109,7 @@ func TestASeedRecordIsMadeAtTheFirstInstallOnly(t *testing.T) {
 }
 
 // Go test 2: an entry that holds a record and a table is refused (exit 2) by every command that reads the seed, and so is a record of a resource that
-// no plugin declares or writes (an app's own, core's, or none).
+// no plugin declares (an app's own, core's, or none).
 func TestASeedRecordIsRefusedWhenItsEntryOrItsResourceIsWrong(t *testing.T) {
 	t.Parallel()
 	schemas := []Interface{Mailing{}, Lobby{}}
@@ -154,5 +155,89 @@ func TestASeedRecordTheSeedTablesRefuseStopsTheInstall(t *testing.T) {
 		if got := badgeCodes(t, u); len(got) != 0 {
 			t.Errorf("%s: the refused install left %v", name, got)
 		}
+	}
+}
+
+// Go test 4 (G7 review M1): the maker of a seed record is the plugin that declares the resource in Schemas, and no other. A plugin whose Handler
+// only Needs an app's own resource, with a row in the seed that admits it, does not become the author of a record of that resource: the start is refused.
+func TestAPluginThatOnlyNeedsAResourceIsNotItsSeedMaker(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Mailing{}}
+	readerCreates := `{"key":"reader-creates","when":{"all":[{"field":"$request.handler","eq":"reader"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+	table := `{"name":"mailings","resource":"mailing","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + readerCreates + `]}}`
+	_, reader := WithPlugin(Plugin{Name: "reader", Handler: Handler{Needs: []Need{{Resource: "mailing", Op: OpCreate}}}})
+	opts := []Option{reader, WithSeed([]byte("[" + table + `,{"name":"first","resource":"mailing","record":{"title":"t"}}]`))}
+	err := startOn(t, pgDB(t, schemas, opts...), schemas, opts)
+	if err == nil || !strings.Contains(err.Error(), "no plugin of the app declares it") || !strings.Contains(err.Error(), "first") {
+		t.Errorf("err = %v, want the record of an app's own resource refused, naming the entry, though a plugin Needs the resource", err)
+	}
+}
+
+// seedVault is a resource of the plugin vaulter below: a label and a Secret pin.
+type seedVault struct{ Schema }
+
+func (seedVault) Fields() []Field {
+	return []Field{String("label").MaxLen(20), String("pin").MaxLen(20).Secret().Optional()}
+}
+
+// Go test 5 (G7 review M2): a seed record that carries a value for a Secret field is refused at start (exit 2) naming the entry and the field, so no secret
+// sits in the seed document; the same record without it installs.
+func TestASeedRecordNamesNoSecretField(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Mailing{}}
+	vaultCreates := `{"key":"vaulter-creates","when":{"all":[{"field":"$request.handler","eq":"vaulter"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+	table := `{"name":"vaults","resource":"seed_vault","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + vaultCreates + `]}}`
+	optsWith := func(record string) []Option {
+		_, plug := WithPlugin(Plugin{Name: "vaulter", Schemas: []Interface{seedVault{}}})
+		return []Option{plug, WithSeed([]byte("[" + table + `,{"name":"first-vault","resource":"seed_vault","record":` + record + `}]`))}
+	}
+	bad := optsWith(`{"label":"a","pin":"1234-plain"}`)
+	for _, args := range [][]string{{"ddl"}, {"init", "--owner", "ann"}} {
+		var o, e syncBuffer
+		if code := run(context.Background(), args, pgEnv(t, schemas), nil, &o, &e, schemas, bad...); code != 2 || !strings.Contains(e.String(), "first-vault") || !strings.Contains(e.String(), `"pin"`) {
+			t.Errorf("%v: exit %d, %q, want 2 naming the entry first-vault and the field pin", args, code, e.String())
+		}
+	}
+	good := optsWith(`{"label":"a"}`)
+	if err := startOn(t, pgDB(t, schemas, good...), schemas, good); err != nil {
+		t.Errorf("the record without the secret: %v", err)
+	}
+}
+
+// Go test 6 (G7 review M1): the same type in the app's list and in a plugin's Schemas is one resource: the app's, with no second declaration; the plugin is
+// still the maker of its records.
+func TestAPluginSchemaTheAppListsItselfIsOneResource(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Mailing{}, seedBadge{}}
+	opts := badgerOpts(badgeTable(badgerCreates), badgeRecord)
+	u := pgDB(t, schemas, opts...)
+	if err := startOn(t, u, schemas, opts); err != nil {
+		t.Fatalf("the same type in both lists: %v", err)
+	}
+	if got := badgeCodes(t, u); len(got) != 1 || got[0] != "A-1" {
+		t.Errorf("the record of a resource the app lists too: %v, want [A-1]", got)
+	}
+}
+
+// Go test 7 (G7 review L7): a later start names each seed record as first-install data that it does not make again, so a record added by a later release
+// is not skipped silently.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestALaterStartSaysItDoesNotMakeEachSeedRecordAgain(t *testing.T) {
+	schemas := []Interface{Mailing{}}
+	opts := badgerOpts(badgeTable(badgerCreates), badgeRecord)
+	u := pgDB(t, schemas, opts...)
+	if err := startOn(t, u, schemas, opts); err != nil {
+		t.Fatal(err)
+	}
+	var logs syncBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	if err := startOn(t, u, schemas, opts); err != nil {
+		t.Fatal(err)
+	}
+	if out := logs.String(); !strings.Contains(out, "first-install data") || !strings.Contains(out, "first-badge") {
+		t.Errorf("the later start logged %q, want a line naming the record first-badge as first-install data", out)
 	}
 }
