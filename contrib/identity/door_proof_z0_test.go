@@ -210,40 +210,42 @@ func TestResendCarriesNoPair(t *testing.T) {
 	}
 }
 
-// Law: Accounts.link_needs_both. With no row for the module's get of a user (identity-reads-users) the link a door makes can never be written: a sign-up
-// with a proof answers 403 at the sign-up itself, taken address or new, and writes no user, no challenge and no mail; an accept with a proof answers 403
-// and leaves the invitation pending. With the row back, the same sign-up is 202.
-func TestDoorsWithoutTheUsersRowRefuseAtTheDoor(t *testing.T) {
+// Law: Accounts.link_needs_both. With no row for the module's get of a user (identity-reads-users) the link a door makes can never be written: the verify of
+// a sign-up with a proof answers 403, verifies nothing, links nothing and leaves the code unspent; an accept with a proof answers 403 and leaves the invitation
+// pending. With the row back, the same code verifies and links.
+func TestDoorsWithoutTheUsersRowRefuseTheLink(t *testing.T) {
 	t.Parallel()
 	r := newProviderInviteRig(t)
-	d, _ := linkWorld(r.tokRig)
-	bob, _ := r.user(t, "bob@example.com")
-	r.mails.next(t)
+	d, lv := linkWorld(r.tokRig)
 	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleEndsOthers))
-	for what, email := range map[string]string{"a new address": "new@example.com", "a taken address": "bob@example.com"} {
-		if c, out := r.signupProof(t, email, d.token(idpIssuer, "s-"+email, ""), ""); c != 403 || s(out, "code") != "forbidden" {
-			t.Errorf("a sign-up with a proof for %s: %d %v, want 403 forbidden", what, c, out)
-		}
+	const email = "new@example.com"
+	c, out := r.signupProof(t, email, d.token(idpIssuer, "s-new", ""), "")
+	if c != 202 {
+		t.Fatalf("a sign-up with a proof: %d %v, want 202", c, out)
 	}
-	if n, o := r.userCount(t, "new@example.com"), r.otpRows(t, "new@example.com"); n != 0 || o != 0 {
-		t.Errorf("the refused sign-up wrote %d users and %d challenges", n, o)
+	code := r.mails.next(t).Code
+	id := r.userID(t, email)
+	if c, ans := r.prove(t, s(out, "challenge"), email, "verify", code, ""); c != 403 || s(ans, "code") != "forbidden" {
+		t.Errorf("the verify without the row: %d %v, want 403 forbidden", c, ans)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE link_issuer IS NOT NULL`); n != 0 {
-		t.Errorf("the refused sign-ups kept %d pairs", n)
+	if n := r.count(t, `SELECT count(*) FROM users WHERE id = '`+id+`' AND email_verified_at IS NULL`); n != 1 || r.liveLinks(t, id) != 0 {
+		t.Errorf("the refused verify verified the address (%d unverified) or linked (%d)", n, r.liveLinks(t, id))
 	}
-	r.mails.none(t, "the refused sign-ups")
-	id, tok := r.invite(t, "inv@example.com")
+	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE email = '`+email+`' AND (used_at IS NOT NULL OR attempts <> 0)`); n != 0 {
+		t.Error("the refused verify spent or counted the code")
+	}
+	inv, tok := r.invite(t, "inv@example.com")
 	if c, out := r.acceptVia(t, tok, rigClientID, d.token(idpIssuer, "s-inv", "")); c != 403 || s(out, "code") != "forbidden" {
 		t.Errorf("an accept with a proof: %d %v, want 403 forbidden", c, out)
 	}
-	if st, h := r.state(t, id); st != "pending" || !h || r.userCount(t, "inv@example.com") != 0 {
+	if st, h := r.state(t, inv); st != "pending" || !h || r.userCount(t, "inv@example.com") != 0 {
 		t.Errorf("the refused accept wrote: %s %v", st, h)
 	}
-	if r.liveLinks(t, bob) != 0 {
-		t.Error("a refused door linked an account")
-	}
 	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleEndsOthers, moduleReadsUsers))
-	if c, out := r.signupProof(t, "new@example.com", d.token(idpIssuer, "s-new", ""), ""); c != 202 {
-		t.Errorf("a sign-up with a proof once the row is back: %d %v, want 202", c, out)
+	if c, ans := r.prove(t, s(out, "challenge"), email, "verify", code, ""); c != 200 {
+		t.Fatalf("the verify once the row is back: %d %v, want 200", c, ans)
+	}
+	if r.liveLinks(t, id) != 1 || !actsAs(t, lv, d.token(idpIssuer, "s-new", ""), id) {
+		t.Error("the pair is not linked after the verify")
 	}
 }

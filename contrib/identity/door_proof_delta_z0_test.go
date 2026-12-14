@@ -15,7 +15,6 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -209,8 +208,8 @@ const (
 	ownCreatesUser        = `{"key":"identity-creates-own-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 )
 
-// Law: Accounts.link_needs_both. The probe a sign-up with a proof makes before it keeps anything judges as the sign-up does: rows that let the module create an
-// unverified user only as that person (and the get of a user the link names) let the sign-up through, the code verifies and the pair is linked. No 503.
+// Law: Accounts.link_needs_both. Rows that let the module create an unverified user only as that person (and the get of a user the link names) let a sign-up
+// with a proof through, the code verifies and the pair is linked. No 503.
 func TestProofSignupWithRowsThatAllowOnlyThePersonsOwnCreate(t *testing.T) {
 	t.Parallel()
 	r := newProviderInviteRig(t)
@@ -229,32 +228,4 @@ func TestProofSignupWithRowsThatAllowOnlyThePersonsOwnCreate(t *testing.T) {
 	if r.liveLinks(t, id) != 1 || !actsAs(t, lv, d.token(idpIssuer, "s-own", ""), id) {
 		t.Error("the pair is not linked after the verify")
 	}
-}
-
-// Law: Accounts.link_needs_both. The probe's answer cannot depend on which addresses have users: under a row that lets the module get a user only when its
-// address is verified (a condition on the record), a taken address (verified) and a new one answer alike, as the synthetic user the probe makes would, and
-// nothing is written.
-func TestProofSignupAnswersAlikeForATakenAndANewAddress(t *testing.T) {
-	t.Parallel()
-	r := newProviderInviteRig(t)
-	d, _ := linkWorld(r.tokRig)
-	bob, _ := r.user(t, "bob@example.com")
-	r.mails.next(t)
-	readsVerified := `{"key":"identity-reads-verified-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"get"},{"field":"email_verified_at","ne":null}]},"then":{"effect":"allow"}}`
-	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleEndsOthers, readsVerified))
-	var answers []string
-	for _, email := range []string{"bob@example.com", "new@example.com"} {
-		c, out := r.signupProof(t, email, d.token(idpIssuer, "s-"+email, ""), "")
-		answers = append(answers, fmt.Sprint(c, " ", s(out, "code")))
-	}
-	if answers[0] != answers[1] {
-		t.Errorf("a taken address answers %q and a new one %q: the answer tells them apart", answers[0], answers[1])
-	}
-	if !strings.HasPrefix(answers[1], "403 ") {
-		t.Errorf("the answer is %q, want 403 (the synthetic user is unverified: the row refuses its get)", answers[1])
-	}
-	if n, o := r.userCount(t, "new@example.com"), r.otpRows(t, "new@example.com"); n != 0 || o != 0 || r.liveLinks(t, bob) != 0 {
-		t.Errorf("the refused sign-ups wrote %d users, %d challenges, %d links", n, o, r.liveLinks(t, bob))
-	}
-	r.mails.none(t, "the refused sign-ups")
 }

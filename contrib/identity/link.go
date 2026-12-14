@@ -100,52 +100,6 @@ type proofOf struct {
 // errProofUsed rolls the Do of a door back: the proof was used before, so nothing is written.
 var errProofUsed = errors.New("identity: the proof was used before")
 
-// errNoUserRead is the answer of [Module.canLink] when the rows of the app give the module no get of the user a link names.
-var errNoUserRead = errors.New("identity: the rows do not let the module get the user")
-
-// errLinkProbe ends the Do of canLink: it is always rolled back.
-var errLinkProbe = errors.New("identity: the link probe is rolled back")
-
-// canLink asks the rows, before a sign-up with a proof keeps anything, what the sign-up and its verify will ask of them. Its answer depends on the rows alone,
-// never on the request's address (a synthetic one is used, so a new and a taken address are asked alike). Two Dos, each ended in [errLinkProbe] so that nothing
-// is committed and no outbox row is left:
-//   - the create of a user, as the sign-up makes it: the module's handler for the new person (the user's own id), the same record shape;
-//   - the create of a link of this pair to that user, as the verify makes it: the module with no person (the check of the reference to the user asks for the
-//     module's get of it, which no read of the module can ask for itself: Tx.Get is raw, Allowed drops the handler's mark). The user is written raw in this
-//     Do: its create was judged in the first one, as the person, which a row of the app may admit only so.
-//
-// It answers [errNoUserRead] when the reference is refused; a pair that is linked already (a conflict) is for the sign-up's own path to answer, and any
-// other error is the database's or the rows'.
-func (m *Module) canLink(ctx context.Context, pr proofOf) error {
-	id := newUUID()
-	email := "probe-" + id + "@probe.invalid" // lower case already: it is its own key
-	err := m.asPerson(ctx, id, func(tx z0.Tx) error {
-		if _, _, e := createUser(tx, id, email, email, false); e != nil {
-			return e
-		}
-		return errLinkProbe
-	})
-	if !errors.Is(err, errLinkProbe) {
-		return err
-	}
-	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
-		if _, e := tx.SQL().Exec(tx.Context(), `INSERT INTO users (id, version, created_at, updated_at, email, email_key) VALUES ($1, 1, now(), now(), $2, $2)`, id, email); e != nil {
-			return e
-		}
-		if _, e := tx.Create("login_identity", map[string]any{"issuer": pr.iss, "subject": pr.sub, "user_id": id}); e != nil {
-			return e
-		}
-		return errLinkProbe
-	})
-	switch {
-	case errors.Is(err, errLinkProbe), conflict(err):
-		return nil
-	case z0.Code(err) == codeUnknownReference:
-		return errNoUserRead
-	}
-	return err
-}
-
 // proofDigest is the digest a used proof is kept under: of what the verifier vouched for (issuer, subject, token id and issue time), never of the token's
 // bytes, which can be spelled twice (an ECDSA signature (r, s) is valid as (r, n-s)), and never stored itself. Two tokens of one person issued in the same
 // second and with no jti are one proof: the second is refused, which is harmless.

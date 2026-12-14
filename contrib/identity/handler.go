@@ -65,9 +65,8 @@ func hashFailed(w http.ResponseWriter, err error) {
 // invitation, unknown or registered client answers 404, as a closed sign-up does, before a proof is verified or a password hashed). The body carries a
 // password or an identity proof, never both: a proof must be fresh and works once (doorProof, spendProof), its pair (issuer, subject) is kept with the
 // challenge of a new user and linked to it when the code is verified (win), and the code mailed to the address is what proves the address. A pair that is
-// linked already takes the path of a taken address: no user, a dead challenge, the same 202 and no mail. Before anything is kept, a proof's sign-up
-// asks the rows what the verify will ask (canLink): an app with no row for the module's get of the user a link names is refused here (403), with nothing
-// written, and not after a code that could never verify.
+// linked already takes the path of a taken address: no user, a dead challenge, the same 202 and no mail. An app whose rows give the module no get of
+// the user a link names (identity-reads-users) can never verify such a sign-up: the verify answers 403, and the rows must not depend on the user record.
 //
 // Law: Accounts.account_through_admitted_door, Accounts.door_names_new_account
 func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
@@ -121,18 +120,6 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ch := m.challenge(ctx)
-	if pr.sub != "" { // before anything is kept: the verify will make a link, and the rows must let it
-		e := m.canLink(ctx, pr)
-		if errors.Is(e, errNoUserRead) {
-			slog.Error("identity: the rows of the application do not let the module get the user a link names: the sign-up with a proof is refused", "error", e)
-			problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let this sign-up link a sign-in", 0)
-			return
-		}
-		if e != nil {
-			busy(w, "signup failed", e)
-			return
-		}
-	}
 	// One Do as the new user itself (the person of the event): the mode of the client, create-if-absent through the engine, then the one statement
 	// of signupSQL, the same for a new and a taken address, so what the transaction asks of the database does not tell them apart. Only the module
 	// learns made.
