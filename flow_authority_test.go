@@ -593,12 +593,11 @@ func TestARunWithNoStarterIsNeverDirect(t *testing.T) {
 func pgBoot(t *testing.T, schemas []Interface, opts ...Option) func() (*flowWorld, *httptest.Server) {
 	t.Helper()
 	pollOf(t)
-	u := scratch(t)
 	var out, errs syncBuffer
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(allowAllSeed(schemas), opts...)...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
 	}
-	exec(t, u, out.String())
+	u := fromDDL(t, out.String())
 	return func() (*flowWorld, *httptest.Server) {
 		t.Helper()
 		pool, err := pgxpool.New(context.Background(), u)

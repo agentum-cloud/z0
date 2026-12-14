@@ -40,8 +40,7 @@ func init() {
 // trashApp serves the schemas on PostgreSQL, over their tables.
 func trashApp(t *testing.T, schemas ...Interface) *App {
 	t.Helper()
-	url := scratch(t)
-	exec(t, url, seededDDL(t, schemas))
+	url := fromDDL(t, seededDDL(t, schemas))
 	a, err := newEnv(envOf("DATABASE_URL", url), schemas, allowAllSeed(schemas)...)
 	if err != nil {
 		t.Fatal(err)

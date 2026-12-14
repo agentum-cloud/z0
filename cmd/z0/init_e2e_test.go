@@ -143,21 +143,10 @@ func builtInit(t *testing.T) (dir, exe string) {
 	return dir, filepath.Join(dir, "app")
 }
 
-// pgFor makes a new database with the tables of the app (testdb.Scratch), and returns its URL.
+// pgFor makes a new database with the tables of the app (testdb.FromDDL), and returns its URL.
 func pgFor(t *testing.T, dir string) string {
 	t.Helper()
-	u := testdb.Scratch(t, "")
-	ctx := context.Background()
-	d, err := pgx.Connect(ctx, u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close(ctx) })
-	s := sqlOf(t, dir, quickstart[2])
-	if _, err := d.Exec(ctx, s); err != nil {
-		t.Fatalf("%v\n%.300s", err, s)
-	}
-	return u
+	return testdb.FromDDL(t, sqlOf(t, dir, quickstart[2]))
 }
 
 type api struct {

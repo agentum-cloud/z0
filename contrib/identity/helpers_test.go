@@ -5,8 +5,6 @@ package identity
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -22,6 +20,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // recorder is a pgx tracer that keeps the SQL of every statement, in order.
@@ -126,32 +126,6 @@ func newDB(t *testing.T, tr pgx.QueryTracer) *pgxpool.Pool {
 // column).
 func newDBAt(t *testing.T, tr pgx.QueryTracer, schemaFile, last string) *pgxpool.Pool {
 	t.Helper()
-	ctx := context.Background()
-	admin, err := pgx.Connect(ctx, adminURL())
-	if err != nil {
-		t.Fatalf("no PostgreSQL: %v", err)
-	}
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	name := "z0_identity_" + hex.EncodeToString(b[:])
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { // registered first, so it runs last: after the pool is closed
-		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
-		_ = admin.Close(ctx)
-	})
-	cfg, err := pgxpool.ParseConfig(adminURL())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.ConnConfig.Database = name
-	cfg.MaxConns = 12 // GOMAXPROCS tests at once, each with this pool and one admin connection, must fit max_connections=300 (tools/gate-pg.compose.yaml) with the other module's job
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
 	schema, err := os.ReadFile(schemaFile) // what "z0 ddl" prints for User and APIKey
 	if err != nil {
 		t.Fatal(err)
@@ -169,19 +143,17 @@ func newDBAt(t *testing.T, tr pgx.QueryTracer, schemaFile, last string) *pgxpool
 		}
 		sqls = append(sqls, string(mig))
 	}
-	for _, sql := range sqls {
-		if _, err := pool.Exec(ctx, sql); err != nil {
-			t.Fatal(err)
-		}
+	cfg, err := pgxpool.ParseConfig(testdb.FromDDL(t, sqls...)) // a copy of a template built once per list: the module's tests share it
+	if err != nil {
+		t.Fatal(err)
 	}
-	if tr != nil { // after the setup: the recorder sees the module's statements only
-		pool.Close()
-		cfg.ConnConfig.Tracer = tr
-		if pool, err = pgxpool.NewWithConfig(ctx, cfg); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
+	cfg.MaxConns = 12          // GOMAXPROCS tests at once, each with this pool and one admin connection, must fit max_connections=300 (tools/gate-pg.compose.yaml) with the other module's job
+	cfg.ConnConfig.Tracer = tr // the setup ran elsewhere: the recorder sees the module's statements only
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(pool.Close)
 	return pool
 }
 

@@ -66,12 +66,11 @@ var mugSchemas = []Interface{Mug{}, Scribe{}}
 func mugStores(t *testing.T, test func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool), opts ...Option) {
 	opts = append([]Option{WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(writeSeed()), WithAnonymous()}, opts...)
 	t.Run("postgres", func(t *testing.T) {
-		u := scratch(t)
 		var out, errs syncBuffer
 		if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, mugSchemas, append(allowAllSeed(mugSchemas), opts...)...); code != 0 {
 			t.Fatalf("ddl: %d %s", code, errs.String())
 		}
-		exec(t, u, out.String())
+		u := fromDDL(t, out.String())
 		pool, err := pgxpool.New(context.Background(), u)
 		if err != nil {
 			t.Fatal(err)

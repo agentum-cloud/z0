@@ -192,13 +192,12 @@ func modNew(t *testing.T, opts ...Option) (*App, *pgxpool.Pool, error) {
 	modSeen.keys, modSeen.lines, modSeen.asked, modSeen.askers, modSeen.gated = nil, nil, nil, nil, nil
 	modSeen.readID, modSeen.readFound = "", false
 	modSeen.mu.Unlock()
-	u := scratch(t)
 	schemas := []Interface{ModNote{}, ModLine{}, ModBox{}, ModRowed{}, ModBare{}, ModDeny{}, ModInternal{}, ModHooked{}, ModGated{}, ModClosed{}}
 	var out, errs syncBuffer
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(modSeed(), opts...)...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
 	}
-	exec(t, u, out.String())
+	u := fromDDL(t, out.String())
 	pool, err := pgxpool.New(context.Background(), u)
 	if err != nil {
 		t.Fatal(err)

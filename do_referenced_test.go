@@ -17,12 +17,11 @@ import (
 // referencedApp is an app over a scratch database holding schemas, every row allowed, and the context a Do needs.
 func referencedApp(t *testing.T, schemas []Interface) context.Context {
 	t.Helper()
-	u := scratch(t)
 	var out, errs syncBuffer
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, allowTables(schemas...)...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
 	}
-	exec(t, u, out.String())
+	u := fromDDL(t, out.String())
 	pool, err := pgxpool.New(context.Background(), u)
 	if err != nil {
 		t.Fatal(err)

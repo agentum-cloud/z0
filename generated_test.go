@@ -41,20 +41,15 @@ func saleServer(t *testing.T, withTrigger bool) string {
 	}
 	var h http.Handler
 	if withTrigger {
-		pool, err := pgxpool.New(t.Context(), scratch(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
 		ddl, err := migrate.DDL(rs)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, s := range []string{ddl, saleTrigger} {
-			if _, err := pool.Exec(t.Context(), s); err != nil {
-				t.Fatal(err)
-			}
+		pool, err := pgxpool.New(t.Context(), fromDDL(t, ddl, saleTrigger))
+		if err != nil {
+			t.Fatal(err)
 		}
+		t.Cleanup(pool.Close)
 		store, err := postgres.New(t.Context(), pool, rs)
 		if err != nil {
 			t.Fatal(err)

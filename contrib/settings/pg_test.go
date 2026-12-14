@@ -9,17 +9,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/settings"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // pg is the database of one test: its url, and the option that makes an App use a pool of it.
@@ -31,40 +29,17 @@ type pg struct {
 // newPG makes a database of its own with the table of the overrides and a pool of it, closed with the test. With no PostgreSQL it fails.
 func newPG(t *testing.T) pg {
 	t.Helper()
-	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
-	if u := os.Getenv("Z0_TEST_PG"); u != "" {
-		admin = u
-	}
-	ctx := context.Background()
-	c, err := pgx.Connect(ctx, admin)
-	if err != nil {
-		t.Fatalf("no PostgreSQL: %v", err)
-	}
-	name := fmt.Sprintf("settings_%d", time.Now().UnixNano())
-	if _, err := c.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = c.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); _ = c.Close(ctx) })
-	u, _ := url.Parse(admin)
-	u.Path = "/" + name
-	d, err := pgx.Connect(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = d.Close(ctx) }()
 	schema, err := os.ReadFile("testdata/schema.sql") // what "z0 ddl" prints for Setting
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Exec(ctx, string(schema)); err != nil {
-		t.Fatal(err)
-	}
-	pool, err := pgxpool.New(ctx, u.String())
+	u := testdb.FromDDL(t, string(schema))
+	pool, err := pgxpool.New(context.Background(), u)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	return pg{u.String(), z0.WithPool(pool)}
+	return pg{u, z0.WithPool(pool)}
 }
 
 // release is one App of a deployment: the bounds of its release for the live setting page, the restart setting fixed and rate.

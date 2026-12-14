@@ -49,18 +49,15 @@ func cartServer(t *testing.T) (string, *pgxpool.Pool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, err := pgxpool.New(t.Context(), scratch(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
 	ddl, err := migrate.DDL(rs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(t.Context(), ddl); err != nil {
+	pool, err := pgxpool.New(t.Context(), fromDDL(t, ddl))
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(pool.Close)
 	store, err := postgres.New(t.Context(), pool, rs)
 	if err != nil {
 		t.Fatal(err)

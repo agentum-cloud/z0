@@ -92,14 +92,13 @@ func (*sqlLog) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) 
 // log of the statements.
 func absentApp(t *testing.T, opts ...Option) (*App, *pgxpool.Pool, *sqlLog) {
 	t.Helper()
-	u := scratch(t)
 	schemas := []Interface{AbsentUser{}, AbsentSeat{}, AbsentNone{}, AbsentTwo{}}
 	seed := seedTables(table{AbsentUser{}, absentUserRows}, table{AbsentSeat{}, "[" + allowRow + "]"}, table{AbsentNone{}, "[" + allowRow + "]"}, table{AbsentTwo{}, "[" + allowRow + "]"})
 	var out, errs syncBuffer
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(slices.Clone(seed), opts...)...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
 	}
-	exec(t, u, out.String(), `CREATE TABLE absent_audit (n int)`,
+	u := fromDDL(t, out.String(), `CREATE TABLE absent_audit (n int)`,
 		`CREATE FUNCTION absent_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO absent_audit VALUES (1); RETURN NEW; END $$`,
 		`CREATE TRIGGER absent_upd BEFORE UPDATE ON absent_users FOR EACH ROW EXECUTE FUNCTION absent_note()`)
 	cfg, err := pgxpool.ParseConfig(u)

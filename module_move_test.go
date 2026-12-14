@@ -22,13 +22,12 @@ func (ModStep) Actions() []Action { return []Action{Act("finish").Sets("status",
 // stepNew is an App of ModStep with the rows given, on a scratch PostgreSQL database, and the error New answered.
 func stepNew(t *testing.T, rows string, opts ...Option) (*App, *pgxpool.Pool, error) {
 	t.Helper()
-	u := scratch(t)
 	schemas := []Interface{ModStep{}}
 	var out, errs syncBuffer
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(seedTables(table{ModStep{}, rows}), opts...)...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
 	}
-	exec(t, u, out.String())
+	u := fromDDL(t, out.String())
 	pool, err := pgxpool.New(context.Background(), u)
 	if err != nil {
 		t.Fatal(err)

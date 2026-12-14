@@ -45,6 +45,9 @@ func (s *syncBuffer) String() string {
 // scratch is testdb.Scratch: a database of its own, dropped with the test; it returns its URL.
 func scratch(t testing.TB) string { return testdb.Scratch(t, "") }
 
+// fromDDL is testdb.FromDDL: a database of its own with what the statements ddl make, copied from a template built once per list.
+func fromDDL(t testing.TB, ddl ...string) string { return testdb.FromDDL(t, ddl...) }
+
 // scratchWith is scratch with options of CREATE DATABASE.
 func scratchWith(t *testing.T, options string) string { return testdb.Scratch(t, options) }
 
@@ -147,9 +150,7 @@ func (a *app) post(t *testing.T, path, body string) int {
 // applied is a scratch database with the tables of the DDL that ddl printed.
 func applied(t *testing.T) string {
 	t.Helper()
-	u := scratch(t)
-	exec(t, u, seededDDL(t, []Interface{Order{}}))
-	return u
+	return fromDDL(t, seededDDL(t, []Interface{Order{}}))
 }
 
 func TestServeRefusesAnEmptyDatabaseAndSaysWhatToDo(t *testing.T) {

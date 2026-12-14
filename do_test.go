@@ -94,13 +94,12 @@ func doApp(t *testing.T, opts ...Option) (*App, *pgxpool.Pool) {
 	doSeen.mu.Lock()
 	doSeen.lines, doSeen.inHook, doSeen.asked, doSeen.moves = nil, nil, nil, nil
 	doSeen.mu.Unlock()
-	u := scratch(t)
 	schemas := []Interface{DoNote{}, DoLine{}, DoKey{}}
 	var out, errs syncBuffer
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(allowAllSeed(schemas), opts...)...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
 	}
-	exec(t, u, out.String(), `CREATE TABLE do_private (id text PRIMARY KEY)`)
+	u := fromDDL(t, out.String(), `CREATE TABLE do_private (id text PRIMARY KEY)`)
 	pool, err := pgxpool.New(context.Background(), u)
 	if err != nil {
 		t.Fatal(err)

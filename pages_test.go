@@ -196,13 +196,12 @@ func newPages(t *testing.T, opts ...Option) *pageFix {
 		plugPages("/app", pages, Session{Cookie: sidCookie, Verify: sessionVerifier(f.sess, &f.tokens), Login: "/login"})}, allowAllSeed([]Interface{Order{}})...)
 	all = append(all, opts...)
 	// the database of the test gets the tables of this very app, as `ddl` prints them
-	url := scratch(t)
-	env := envOf("Z0_TRUSTED_ORIGINS", "https://evil.example", "DATABASE_URL", url)
 	var out, errs syncBuffer
-	if code := run(t.Context(), []string{"ddl"}, env, nil, &out, &errs, []Interface{Order{}}, all...); code != 0 {
+	if code := run(t.Context(), []string{"ddl"}, envOf("Z0_TRUSTED_ORIGINS", "https://evil.example"), nil, &out, &errs, []Interface{Order{}}, all...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
 	}
-	exec(t, url, out.String())
+	url := fromDDL(t, out.String())
+	env := envOf("Z0_TRUSTED_ORIGINS", "https://evil.example", "DATABASE_URL", url)
 	a, err := newApp(context.Background(), resourcesOf(t, Order{}), env, io.Discard, newConfig(all))
 	if err != nil {
 		t.Fatal(err)

@@ -22,9 +22,7 @@ var initSchemas = []Interface{Alpha{}}
 // initDB is a database with the tables of the DDL of initSchemas.
 func initDB(t *testing.T) string {
 	t.Helper()
-	u := scratch(t)
-	exec(t, u, seededDDL(t, initSchemas))
-	return u
+	return fromDDL(t, seededDDL(t, initSchemas))
 }
 
 // initRun runs `init args` over the database u, with the app's own table (Alpha) as its seed, and resolve as the resolve of a lookup whose

@@ -54,18 +54,15 @@ func appOver(t *testing.T, wrap func(http.Handler) http.Handler, schemas ...Inte
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, err := pgxpool.New(t.Context(), scratch(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
 	ddl, err := migrate.DDL(rs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(t.Context(), ddl); err != nil {
+	pool, err := pgxpool.New(t.Context(), fromDDL(t, ddl))
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(pool.Close)
 	if store, err = postgres.New(t.Context(), pool, rs); err != nil {
 		t.Fatal(err)
 	}
@@ -84,14 +81,11 @@ func appOver(t *testing.T, wrap func(http.Handler) http.Handler, schemas ...Inte
 // seededOver is appOver for schemas whose tables are seeded: New serves them, so the judge answers with the rows of seed.
 func seededOver(t *testing.T, wrap func(http.Handler) http.Handler, schemas []Interface, seed []Option) (string, model.Store) {
 	t.Helper()
-	pool, err := pgxpool.New(t.Context(), scratch(t))
+	pool, err := pgxpool.New(t.Context(), fromDDL(t, seededDDL(t, schemas)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(t.Context(), seededDDL(t, schemas)); err != nil {
-		t.Fatal(err)
-	}
 	a, err := New(schemas, append(seed, WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)

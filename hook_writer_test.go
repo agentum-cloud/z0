@@ -62,8 +62,7 @@ func (VoucherLine) Hook() Hook {
 func writerServer(t *testing.T, schemas ...Interface) string {
 	t.Helper()
 	// the assembly, as an app runs it (its tables seeded: the rule of a resource is its table, S32), over a scratch database
-	url := scratch(t)
-	exec(t, url, seededDDL(t, schemas))
+	url := fromDDL(t, seededDDL(t, schemas))
 	a, err := newEnv(envOf("DATABASE_URL", url), schemas, allowAllSeed(schemas)...)
 	if err != nil {
 		t.Fatal(err)

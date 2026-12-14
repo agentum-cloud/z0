@@ -17,20 +17,17 @@ import (
 // emptyPG is a new database with the tables of the file ddl, and the pool of the apps of the test (z0.WithPool; no ambient DATABASE_URL).
 func emptyPG(t *testing.T, ddl string) (*pgx.Conn, *pgxpool.Pool) {
 	t.Helper()
-	u := testdb.Scratch(t, "")
+	schema, err := os.ReadFile(ddl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := testdb.FromDDL(t, string(schema))
 	ctx := context.Background()
 	d, err := pgx.Connect(ctx, u)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close(ctx) })
-	schema, err := os.ReadFile(ddl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := d.Exec(ctx, string(schema)); err != nil {
-		t.Fatal(err)
-	}
 	cfg, err := pgxpool.ParseConfig(u)
 	if err != nil {
 		t.Fatal(err)

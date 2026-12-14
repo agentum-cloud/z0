@@ -24,7 +24,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -520,21 +519,8 @@ func itemDBOf(t *testing.T, ddl string) {
 	t.Setenv("DATABASE_URL", u)
 }
 
-// newItemDB makes a database of its own with the DDL ddl (testdb.Scratch), dropped when the test ends, and returns its URL.
-func newItemDB(t *testing.T, ddl string) string {
-	t.Helper()
-	u := testdb.Scratch(t, "")
-	ctx := context.Background()
-	d, err := pgx.Connect(ctx, u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close(ctx) })
-	if _, err := d.Exec(ctx, ddl); err != nil {
-		t.Fatal(err)
-	}
-	return u
-}
+// newItemDB makes a database of its own with the DDL ddl (testdb.FromDDL), dropped when the test ends, and returns its URL.
+func newItemDB(t *testing.T, ddl string) string { t.Helper(); return testdb.FromDDL(t, ddl) }
 
 func (w *World) Call(tok, method, path, body string, hdr ...string) (int, []byte) {
 	w.T.Helper()

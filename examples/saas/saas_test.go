@@ -5,14 +5,13 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
-	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +22,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/audit"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // TestMain lets the test binary print the DDL of the app: the database of a test is made from it, as a team makes theirs.
@@ -42,51 +42,13 @@ func init() {
 // pool on it. The test fails when no PostgreSQL answers.
 func postgres(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("Z0_TEST_PG")
-	if dsn == "" {
-		dsn = "postgres://z0:z0@127.0.0.1:5464/postgres"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	admin, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatalf("no PostgreSQL: %v", err)
-	}
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	name := fmt.Sprintf("z0_saas_%x", b)
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = admin.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)")
-		_ = admin.Close(context.Background())
-	})
-	if os.Getenv("SAAS_AUTOEXPLAIN") != "" { // the app's own statements and plans, in the server log: every session of this database loads auto_explain (the pool's tracer sees none)
-		for _, set := range []string{"session_preload_libraries = 'auto_explain'", "auto_explain.log_min_duration = 0", "auto_explain.log_analyze = on", "auto_explain.log_buffers = on", "auto_explain.log_nested_statements = on", "auto_explain.log_format = 'text'"} {
-			if _, err := admin.Exec(ctx, "ALTER DATABASE "+name+" SET "+set); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/" + name
 	cmd := exec.Command(os.Args[0], "ddl")
 	cmd.Env = append(os.Environ(), "SAAS_DDL=1")
 	ddl, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("ddl: %v", err)
 	}
-	c, err := pgx.Connect(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.Exec(ctx, string(ddl)); err != nil {
-		t.Fatalf("apply the ddl: %v", err)
-	}
+	sqls := []string{string(ddl)}
 	files, _ := filepath.Glob("../../contrib/identity/migrations/*.sql") // the module's files come after the tables, in their order
 	slices.Sort(files)
 	for _, f := range files {
@@ -94,12 +56,29 @@ func postgres(t *testing.T) *pgxpool.Pool {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.Exec(ctx, string(b)); err != nil {
-			t.Fatalf("%s: %v", filepath.Base(f), err)
+		sqls = append(sqls, string(b))
+	}
+	u := testdb.FromDDL(t, sqls...) // a copy of a template built once for these statements
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if os.Getenv("SAAS_AUTOEXPLAIN") != "" { // the app's own statements and plans, in the server log: every session of this database loads auto_explain (the pool's tracer sees none)
+		admin, err := pgx.Connect(ctx, testdb.DSN())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = admin.Close(ctx) }()
+		pu, err := url.Parse(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := pgx.Identifier{strings.TrimPrefix(pu.Path, "/")}.Sanitize()
+		for _, set := range []string{"session_preload_libraries = 'auto_explain'", "auto_explain.log_min_duration = 0", "auto_explain.log_analyze = on", "auto_explain.log_buffers = on", "auto_explain.log_nested_statements = on", "auto_explain.log_format = 'text'"} {
+			if _, err := admin.Exec(ctx, "ALTER DATABASE "+name+" SET "+set); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
-	_ = c.Close(ctx)
-	cfg, err := pgxpool.ParseConfig(u.String())
+	cfg, err := pgxpool.ParseConfig(u)
 	if err != nil {
 		t.Fatal(err)
 	}

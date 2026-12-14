@@ -344,14 +344,11 @@ func portalServer(t *testing.T) (http.Handler, *pgxpool.Pool) {
 	t.Helper()
 	portalAnswers.got = map[string]error{}
 	schemas := []Interface{Verdict{}, Portal{}}
-	pool, err := pgxpool.New(t.Context(), scratch(t))
+	pool, err := pgxpool.New(t.Context(), fromDDL(t, seededDDL(t, schemas)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(t.Context(), seededDDL(t, schemas)); err != nil {
-		t.Fatal(err)
-	}
 	a, err := New(schemas, append(allowAllSeed(schemas), WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)

@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -18,12 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/ui"
 	"github.com/agentum-cloud/z0/contrib/ui/theme"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 const aud = "https://api.test"
@@ -137,35 +136,11 @@ func newPG(t *testing.T, schemaFile ...string) {
 	if len(schemaFile) > 0 {
 		file = schemaFile[0]
 	}
-	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
-	if u := os.Getenv("Z0_TEST_PG"); u != "" {
-		admin = u
-	}
-	ctx := context.Background()
-	c, err := pgx.Connect(ctx, admin)
-	if err != nil {
-		t.Fatalf("no PostgreSQL: %v", err)
-	}
-	name := fmt.Sprintf("ui_%d", time.Now().UnixNano())
-	if _, err := c.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = c.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); _ = c.Close(ctx) })
-	u, _ := url.Parse(admin)
-	u.Path = "/" + name
-	d, err := pgx.Connect(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = d.Close(ctx) }()
 	schema, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Exec(ctx, string(schema)); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("DATABASE_URL", u.String()) //testhygiene:ok the app opens this database by DATABASE_URL, as the other modules' tests do
+	t.Setenv("DATABASE_URL", testdb.FromDDL(t, string(schema))) //testhygiene:ok the app opens this database by DATABASE_URL, as the other modules' tests do
 }
 
 // call sends one request and returns the status, the body and the headers.

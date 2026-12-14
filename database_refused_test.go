@@ -43,16 +43,11 @@ func refusalServer(t *testing.T) (url string, logs *logBuffer) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, err := pgxpool.New(t.Context(), scratch(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
 	ddl, err := migrate.DDL(rs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{ddl, string(m[1]), `
+	pool, err := pgxpool.New(t.Context(), fromDDL(t, ddl, string(m[1]), `
 ALTER TABLE postings ADD CONSTRAINT amount_small CHECK (amount < 1000000);
 CREATE FUNCTION postings_extra() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
   IF NEW.amount = 777 THEN RAISE EXCEPTION 'seven is refused' USING DETAIL = NEW.pin, HINT = NEW.pin; END IF;
@@ -62,11 +57,11 @@ CREATE TRIGGER postings_extra BEFORE INSERT OR UPDATE ON postings FOR EACH ROW E
 CREATE FUNCTION postings_balanced() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
   IF NEW.amount = 555 THEN RAISE EXCEPTION 'the ledger does not balance' USING DETAIL = NEW.pin; END IF;
   RETURN NEW; END $$;
-CREATE CONSTRAINT TRIGGER postings_balanced AFTER INSERT ON postings DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION postings_balanced();`} {
-		if _, err := pool.Exec(t.Context(), s); err != nil {
-			t.Fatal(err)
-		}
+CREATE CONSTRAINT TRIGGER postings_balanced AFTER INSERT ON postings DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION postings_balanced();`))
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(pool.Close)
 	store, err := postgres.New(t.Context(), pool, rs)
 	if err != nil {
 		t.Fatal(err)

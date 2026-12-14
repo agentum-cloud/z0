@@ -4,12 +4,15 @@
 package testdb_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -70,6 +73,43 @@ func TestScratchPoolsFitMaxConnections(t *testing.T) {
 	procs := runtime.GOMAXPROCS(0)
 	if need := procs*testdb.MaxConns*jobs + procs*jobs; need > limit {
 		t.Errorf("%d parallel tests x %d connections x %d jobs + %d administrative = %d, over max_connections %d", procs, testdb.MaxConns, jobs, procs*jobs, need, limit)
+	}
+}
+
+// Parallel FromDDL calls of one new list build its template once and each get a copy of their own; a template dropped meanwhile (as
+// tools/pg-clean-testdbs does) is built again.
+func TestFromDDLCopiesOneTemplateAndRebuildsADroppedOne(t *testing.T) {
+	ddl := []string{"CREATE TABLE t (n int)", fmt.Sprintf("INSERT INTO t VALUES (%d)", time.Now().UnixNano())} // a list no earlier run built
+	urls := make([]string, 8)
+	var wg sync.WaitGroup
+	for i := range urls {
+		wg.Go(func() { urls[i] = testdb.FromDDL(t, ddl...) })
+	}
+	wg.Wait()
+	admin, err := pgx.Connect(t.Context(), testdb.DSN())
+	if err != nil {
+		testdb.NoPostgres(t, testdb.DSN(), err)
+	}
+	defer func() { _ = admin.Close(t.Context()) }()
+	tpl := testdb.TemplateName(ddl)
+	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+tpl+" WITH (FORCE)") })
+	var tmps int
+	if err := admin.QueryRow(t.Context(), "SELECT count(*) FROM pg_database WHERE datname LIKE $1", tpl+`\_%`).Scan(&tmps); err != nil || tmps != 0 {
+		t.Errorf("%d temporary databases left, %v", tmps, err)
+	}
+	if _, err := admin.Exec(t.Context(), "DROP DATABASE "+tpl+" WITH (FORCE)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range append(urls, testdb.FromDDL(t, ddl...)) { // the last one after the drop
+		c, err := pgx.Connect(t.Context(), u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n int64
+		if err := c.QueryRow(t.Context(), "SELECT count(*) FROM t").Scan(&n); err != nil || n != 1 {
+			t.Errorf("%s: %d rows, %v", u, n, err)
+		}
+		_ = c.Close(t.Context())
 	}
 }
 
