@@ -250,7 +250,7 @@ func TestAnAppUserHookCannotOpenAMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.pool.Exec(context.Background(), `UPDATE users SET mfa_confirmed_at = now(), credentials_changed_at = now(), external_id = 'ext-0' WHERE id = $1`, ann.ID); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `UPDATE users SET mfa_confirmed_at = now(), credentials_changed_at = now() WHERE id = $1`, ann.ID); err != nil {
 		t.Fatal(err)
 	}
 	tok := "p-" + ann.ID
@@ -366,7 +366,7 @@ func TestOpenAPI(t *testing.T) {
 		}
 	}
 	props := doc.Components.Schemas["user"].Properties
-	for _, f := range []string{"email", "email_key", "email_verified_at", "disabled_at", "external_id"} {
+	for _, f := range []string{"email", "email_key", "email_verified_at", "disabled_at"} {
 		if _, ok := props[f]; !ok {
 			t.Errorf("user has no %s: %v", f, props)
 		}

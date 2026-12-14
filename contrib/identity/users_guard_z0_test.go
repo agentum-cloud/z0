@@ -24,7 +24,7 @@ func guardRig(t *testing.T) (r *tokRig, id, access string) {
 	id, tk := r.user(t, "ann@example.com")
 	access = s(tk, "access_token")
 	r.confirmed(t, access)
-	r.sql(t, `UPDATE users SET credentials_changed_at = '2000-01-01T00:00:00Z', external_id = 'ext-0' WHERE id = $1`, id)
+	r.sql(t, `UPDATE users SET credentials_changed_at = '2000-01-01T00:00:00Z' WHERE id = $1`, id)
 	return r, id, access
 }
 
@@ -38,7 +38,7 @@ func (r *tokRig) snapshot(t *testing.T, id string) (md5 string) {
 }
 
 // memberPatches are PATCHes of the members of a user that are the module's, each with the code the engine refuses it with: Immutable (only the
-// module's actions change them) or HookSet (only the application's own SQL sets external_id, and only the Hook stamps mfa_confirmed_at). The address goes with its key, which the Hook keeps.
+// module's actions change them) or HookSet (only the Hook stamps mfa_confirmed_at). The address goes with its key, which the Hook keeps.
 var memberPatches = map[string]string{
 	`{"email_verified_at":null}`:                                      "immutable",
 	`{"email_verified_at":"2001-01-01T00:00:00Z"}`:                    "immutable",
@@ -50,8 +50,6 @@ var memberPatches = map[string]string{
 	`{"credentials_changed_at":null}`:                                 "immutable",
 	`{"credentials_changed_at":"2001-01-01T00:00:00Z"}`:               "immutable",
 	`{"email":"victim@example.com","email_key":"victim@example.com"}`: "immutable",
-	`{"external_id":"x-1"}`:                                           "generated",
-	`{"external_id":null}`:                                            "generated",
 	`{"disabled_at":"2001-01-01T00:00:00Z"}`:                          "immutable",
 	`{"sessions_valid_after":"2001-01-01T00:00:00Z"}`:                 "immutable",
 	`{"factors_reset_at":"2001-01-01T00:00:00Z"}`:                     "immutable",

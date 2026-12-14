@@ -475,7 +475,7 @@ func TestSignupMatchReadsAField(t *testing.T) {
 	}
 }
 
-// A Match that branches on a field the sign-up leaves NULL (req.New["email_verified_at"] == nil, and the same for disabled_at, external_id and
+// A Match that branches on a field the sign-up leaves NULL (req.New["email_verified_at"] == nil, and the same for disabled_at and
 // mfa_confirmed_at) does the same work for a new and a taken address: the pad has no value for them, as the stored row has none, where a
 // placeholder for every field would send the taken address down the other branch.
 func TestSignupMatchReadsNullField(t *testing.T) {
@@ -486,7 +486,7 @@ func TestSignupMatchReadsNullField(t *testing.T) {
 	r := eventRig(t, ev, log, withHandler(z0.Handler{Name: "nulls", Resources: []string{"user"},
 		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(ctx context.Context, req z0.Request) []string {
-			if req.New["email_verified_at"] == nil && req.New["disabled_at"] == nil && req.New["external_id"] == nil && req.New["mfa_confirmed_at"] == nil {
+			if req.New["email_verified_at"] == nil && req.New["disabled_at"] == nil && req.New["mfa_confirmed_at"] == nil {
 				null.Add(1)
 				if _, err := z0.ReaderFrom(ctx).List("user", 1); err != nil {
 					panic(err)

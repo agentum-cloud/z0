@@ -544,8 +544,8 @@ func (m *Module) liveKeys(ctx context.Context, userID string) (n int64, err erro
 	return n, err
 }
 
-// revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the keys and the caller's family (familyID): a password
-// change. The families of the applications the user consented to are kept, unless clients is set (identity.password_change.revoke_clients): a
+// revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the caller's family (familyID): a password change (which
+// stamps credentials_changed_at, so the keys, consents and links of before end by their own cut). The families of the applications the user consented to are kept, unless clients is set (identity.password_change.revoke_clients): a
 // grant is withdrawn by its own revoke, so their consents stay either way. The pending rows of the user (a second step, an enrolment) are other
 // families and go too: a password change ends the challenges made with the old password (SET2 S07). It answers how many live sessions it ended:
 // the login families (access, refresh, browser) with a token that was live after the last mark, the pending rows not counted.

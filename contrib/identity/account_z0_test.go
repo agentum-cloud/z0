@@ -48,8 +48,9 @@ func (r *tokRig) stale(t *testing.T, id string) {
 	}
 }
 
-// A password change needs the current password or a login within 10 minutes; it revokes the other sessions and keeps the caller's family
-// and the keys; a key and a refresh token cannot change it; the user is told.
+// A password change needs the current password or a login within 10 minutes; it revokes the other sessions and keeps the caller's family;
+// it is a credential change (Accounts.lean credReset), so the keys made before it end at the change; a key and a refresh token cannot change
+// it; the user is told.
 func TestPasswordChange(t *testing.T) {
 	t.Parallel()
 	mails := make(inbox, 20)
@@ -98,14 +99,15 @@ func TestPasswordChange(t *testing.T) {
 	if m := mails.next(t); m.Purpose != identity.PurposePasswordChanged || m.To != "ann@example.com" || m.Code != "" {
 		t.Errorf("message: %+v", m)
 	}
-	// the other session is revoked; this one, its refresh family and the key are not
+	// the other session is revoked and the key made before the change ends with it (credentials_changed_at cuts keys); this session is not
 	if c, _, _ := r.do(t, "GET", "/users/"+id, other, ""); c != 401 {
 		t.Errorf("the other session after a change: %d", c)
 	}
-	for name, tok := range map[string]string{"this session": access, "the key": key} {
-		if c, _, _ := r.do(t, "GET", "/users/"+id, tok, ""); c != 200 {
-			t.Errorf("%s after a change: %d", name, c)
-		}
+	if c, _, _ := r.do(t, "GET", "/users/"+id, key, ""); c != 401 {
+		t.Errorf("the key made before the change: %d, want 401", c)
+	}
+	if c, _, _ := r.do(t, "GET", "/users/"+id, access, ""); c != 200 {
+		t.Errorf("this session after a change: %d", c)
 	}
 	if c, _, _ := r.do(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"correct horse battery"}`); c != 401 {
 		t.Errorf("the old password after a change: %d", c)
