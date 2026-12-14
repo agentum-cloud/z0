@@ -50,7 +50,7 @@ add, so diff then finds nothing); diff first writes a `NOT NULL` column and a un
 ## Users
 
 The resource `users` (declared by the module, in `public`): `email` (as typed, `Filter`), `email_key` (the match key, unique),
-`email_verified_at`, `disabled_at`, `external_id` (unique, optional), `mfa_confirmed_at` (the module's, read-only: set when a second factor is confirmed), and the state of the second factor as Generated fields kept by a trigger: `recovery_left`, `mfa_pending_until` and `mfa_locked_until` (instants: one that has passed means not pending, not locked). Each of the module's writes of the table leaves its outbox event ([docs/identity.md](../../docs/identity.md), "Events of the user"); `CreateUser` needs the context of a request of the app for it (a handler's, a public path's or `App.Context`; not a Hook's: a `Do` inside a Hook is refused) and makes the user as the module's handler, so the app's row `identity-writes-user` judges it (its proofs and its factor are its own confirmed facts, `Handler.Confirms`: no row; [docs/identity.md](../../docs/identity.md), "The rows the module needs"). `email`, `email_key`, `email_verified_at`, `mfa_confirmed_at` and `credentials_changed_at` are `Immutable` and `external_id` is `Generated`: the API never sets them. An app that declares its own `Hook` on its `User` calls `identity.User{}.Hook()` in it. The resource is closed with no table: an app that wants a user to `GET /users/{id}` of **their own** record says it with a row on `id`
+`email_verified_at`, `disabled_at`, `mfa_confirmed_at` (the module's, read-only: set when a second factor is confirmed), and the state of the second factor as Generated fields kept by a trigger: `recovery_left`, `mfa_pending_until` and `mfa_locked_until` (instants: one that has passed means not pending, not locked). Each of the module's writes of the table leaves its outbox event ([docs/identity.md](../../docs/identity.md), "Events of the user"); `CreateUser` needs the context of a request of the app for it (a handler's, a public path's or `App.Context`; not a Hook's: a `Do` inside a Hook is refused) and makes the user as the module's handler, so the app's row `identity-writes-user` judges it (its proofs and its factor are its own confirmed facts, `Handler.Confirms`: no row; [docs/identity.md](../../docs/identity.md), "The rows the module needs"). `email`, `email_key`, `email_verified_at`, `mfa_confirmed_at` and `credentials_changed_at` are `Immutable`: the API never sets them. An app that declares its own `Hook` on its `User` calls `identity.User{}.Hook()` in it. The resource is closed with no table: an app that wants a user to `GET /users/{id}` of **their own** record says it with a row on `id`
 (`{"field": "id", "eq": {"ref": "$actor.id"}}`; an owner-only row on `created_by` misses a user the module made), as `examples/identity/seed.json` does; the API never lists, creates, changes or deletes users, in REST, batch or MCP. The module writes
 the table through its own pool; `id.CreateUser(ctx, email, true)` (the last argument: the address is verified) makes a user the way the API would have
 (UUID v4, version 1, timestamps), so the API reads it like any other row. The password hash is **not** a column of any resource.
@@ -99,14 +99,17 @@ is not revoked or expired and its user is not disabled or deleted (one statement
 (and an agent key sets `Principal.Via` to the key's id), and `z0.KindUnknown` for a key made before the kind existed (a NULL `kind`): it must be made again, see "Upgrading from v0.3.0" in docs/identity.md. A key's `last_used_at` is written at most once a
 minute, never waiting for a lock, so a hot key is not a hot row. **WithAuth's issuer**: `id.Issuer()` is `Resource + Prefix`; the module
 serves no RFC 8414 metadata there, so a client that tries to discover an authorization server finds none until a module for that exists.
-Next to an identity provider (the package [`oidc`](oidc/README.md)), dispatch on the prefix and never fall through, so an outage of one side is not a 503 of the other:
+Next to an identity provider (the package [`oidc`](oidc/README.md)), dispatch on the prefix and never fall through, so an outage of one side is not a 503 of the other. The provider's token acts as the account a link names, never as a string of its own: wrap its verifier with `id.Linked`:
 
 ```go
+linked := id.Linked(idp) // idp is oidc.New(...); a token whose (iss, sub) has no live link is z0.ErrInvalidToken
 verify := func(ctx context.Context, t string) (z0.Principal, error) {
     if identity.Owns(t) { return id.Verify(ctx, t) }
-    return idp(ctx, t) // built with oidc.WithActorPrefix("idp:"): module actors are lower-case UUIDs, never "idp:..."
+    return linked(ctx, t) // Principal.Actor is the account's id, the same string id.Verify gives
 }
 ```
+
+A person makes the link themselves (`POST /users/{id}/start_link`, then `POST /users/{id}/link`): "Sign-in through another provider" in [docs/identity.md](../../docs/identity.md). Call `Linked` before the app runs: until then both routes answer 404.
 
 `POST {Prefix}/token`, form body `grant_type=refresh_token&refresh_token=...[&resource=...]`: 200 as the login, `Cache-Control: no-store`; a
 refusal is 400 `{"error":"invalid_grant"}` (`invalid_target` for a `resource` that is not an audience of the token; the token is then not
@@ -226,11 +229,12 @@ and `/email`, and the same for an address that has no user. A later send never c
   the proof, and the code is spent.
 - `POST /users/{id}/change_password` (Bearer, an access token of the module: a key, a token issued to a client or a refresh token is refused; `{id}` is the caller's own, any other is 404; an override of the action `change_password`, judged by the row `identity-own-user`) `{"current"?,"new"}`: needs the current
   password OR a login within the last 10 minutes (`auth_time`, which a refresh copies and never renews; a token with none is stale; 401
-  `insufficient_user_authentication`, the step-up of RFC 9470 with `max_age="600"`). It revokes the user's **other** sessions (the caller's family and the keys stay), ends the user's open codes, tells the
+  `insufficient_user_authentication`, the step-up of RFC 9470 with `max_age="600"`). It sets `credentials_changed_at` as a reset does (Lean `credReset`), so the user's API keys, OAuth grants and links to other providers' sign-ins made before it end; it revokes the user's **other** sessions (the caller's family stays), ends the user's open codes, tells the
   address (`password_changed`) and answers 204. A user with no password sets one this way when the login is fresh.
 - `POST /users/{id}/change_email` (Bearer, access token; the override of `change_email`, the same row and the same id rule) `{"email","current"?}`, the same freshness rule: 202 `{"challenge","expires_in"}` whether the new
   address is free or taken (for a taken one the row has no user and no mail is sent). The code goes to the NEW address; `POST /otp/verify`
   with purpose `change` completes it, but only while the session that asked for it is alive.
+- `POST /users/{id}/start_link` and `POST /users/{id}/link` (Bearer, an access token of the person's own login, as `change_password`; the overrides of the actions `start_link` and `link`, judged by the rows; 404 until `Linked` was called): `start_link` `{"current"?}` answers 202 `{"challenge","expires_in"}`, the nonce once; `link` `{"proof","current"?}` verifies the provider's token (`proof`) and answers 201 `{"id"}` of the new `login_identity`. A refused proof is 401 `invalid_proof`, a pair that is linked already 409 `conflict`. Both want the current password or a login within the last 10 minutes.
 
 **The pre-hijack.** Whoever signs up with someone else's address and a password of their own must not keep an account the owner then
 proves. So the proof of an address that was not verified, by any code except the one the sign-up answered and except a change of address (the one who asks for it is logged in and proves the NEW address, so a change clears nothing and ends only the other open codes), deletes the password set before

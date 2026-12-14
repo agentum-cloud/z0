@@ -67,7 +67,7 @@ signatures of the allowed algorithms and curves, `{"keys":[]}` included; an RSA 
 
 | Field | From |
 |---|---|
-| `Actor` | `sub`, with `WithActorPrefix(p)` before it |
+| `Actor` | `sub`, as it is: it names no account until identity's `Linked` maps the pair (`iss`, `sub`) to the user a link holds |
 | `Scopes` | `scope` (a string of words, RFC 9068; Auth0 and Keycloak), else `scp` (a string or an array; Entra) |
 | `Audience` | `aud`, a string or an array, as it is |
 | `Claims` | every claim but `token_kind` and `token_id` (z0's own facts, never taken from an issuer; `WithClaims` may set them), so a rule reads `groups`, `roles` or `org_id` through `z0.PrincipalFrom(ctx)` |
@@ -95,9 +95,11 @@ client acting for them, which the provider tells by its own claims, for example 
 ## Two issuers
 
 `New` is one issuer. For two, make two verifiers and give `z0.WithAuth` a function of your own that tries the first and, on an error that wraps
-`z0.ErrInvalidToken`, the second (any other error is an outage: return it). Give every issuer but the first `WithActorPrefix("google:")`, so
-that the `sub` of two providers never meets in `created_by`; the first issuer keeps the bare `sub`. Pass every issuer to `WithAuth`, which
-lists them in its metadata document.
+`z0.ErrInvalidToken`, the second (any other error is an outage: return it). The `sub` of two providers is not told apart by a prefix any more
+(`WithActorPrefix` is gone): wrap each verifier with identity's `Linked` (`id.Linked(idp)`), which looks the pair (`iss`, `sub`) up in the
+links of the accounts and acts as the account's id, so two providers never meet in `created_by`, and a pair with no link is `z0.ErrInvalidToken`.
+One module keeps one provider's verifier for the proofs of a link ("Sign-in through another provider" in `docs/identity.md`): the one given to the
+last `Linked`. Pass every issuer to `WithAuth`, which lists them in its metadata document.
 
 ## What it does not do
 
