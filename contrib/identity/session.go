@@ -511,9 +511,13 @@ func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 	dctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	var err error
-	for _, t := range tables {
-		for more := true; more && err == nil; {
-			err = z0.Do(dctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { _, more, e = endLiveRows(tx, t[0], t[1], t[2], userID); return e })
+	for _, t := range tables { // a table that fails does not hold the next one back: each failure is joined and logged below
+		for more := true; more; {
+			e := z0.Do(dctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { _, more, e = endLiveRows(tx, t[0], t[1], t[2], userID); return e })
+			if e != nil {
+				err = errors.Join(err, e)
+				break
+			}
 		}
 	}
 	if err == nil {
@@ -541,8 +545,7 @@ func (m *Module) liveKeys(ctx context.Context, userID string) (n int64, err erro
 
 // revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the caller's family (familyID): a password change (which
 // stamps credentials_changed_at, so the keys, consents and links of before end by their own cut). The tokens of the applications are not touched
-// here: a password change deletes the grants (the cut), and the trigger grant_ended revokes every token hung on a deleted grant; end_other_sessions
-// leaves the applications alone. The pending rows of the user (a second step, an enrolment) are other
+// here (end_other_sessions leaves the applications alone): a password change adds [revokeClientTokens] in its own transaction. The pending rows of the user (a second step, an enrolment) are other
 // families and go too: a password change ends the challenges made with the old password (SET2 S07). It answers how many live sessions it ended:
 // the login families (access, refresh, browser) with a token that was live after the last mark, the pending rows not counted.
 func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string) (ended int, err error) {
@@ -551,6 +554,14 @@ func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string) (ende
 		SELECT count(DISTINCT family) FROM r WHERE client_id IS NULL AND kind IN ('access', 'refresh', 'browser') AND expires_at > now() AND created_at > `+cutS("$1::uuid"),
 		userID, familyID).Scan(&ended)
 	return ended, err
+}
+
+// revokeClientTokens revokes, in tx, every live token an application holds for a user (client_id set): a password change ends the consents, and the
+// cut must hold at the commit, not after it, so the tokens do not wait for the deletes of [Module.endLeftKeys] (the grant delete and its trigger
+// grant_ended only tidy what this already ended).
+func revokeClientTokens(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND client_id IS NOT NULL AND revoked_at IS NULL`, userID)
+	return err
 }
 
 const (
@@ -607,6 +618,13 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 	if err != nil {
 		return total, err
 	}
+	if m.provider() {
+		n, err = m.pruneLive(ctx, "oauth_grants", "oauth_grant", grantsToPrune)
+		total += n
+		if err != nil {
+			return total, err
+		}
+	}
 	n, err = m.pruneClients(ctx)
 	if err != nil {
 		return total + n, err
@@ -630,6 +648,10 @@ func (m *Module) pruneKeys(ctx context.Context) (int64, error) {
 // already: a crash or a deadline between the commit of a change and [Module.endLeftKeys] leaves such a link, which would hold its pair, a 409 to
 // any account that links it, until its person deleted it).
 var linksToPrune = `created_at <= ` + cutK("login_identities.user_id")
+
+// grantsToPrune picks the live grants Prune deletes: one at or below the last change of its person's credentials or factor reset (it is dead for
+// every reader already, as a key is; the deletes after the commit of the change that failed or were cut short left it).
+var grantsToPrune = `revoked_at IS NULL AND updated_at <= ` + cutK("oauth_grants.actor::uuid")
 
 // pruneLinks is pruneKeys for the links a credential change left.
 func (m *Module) pruneLinks(ctx context.Context) (int64, error) {

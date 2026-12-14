@@ -5,22 +5,14 @@ package identity_test
 
 import (
 	"context"
-	"crypto/rand"
 	"testing"
-
-	"github.com/agentum-cloud/z0/contrib/identity"
+	"time"
 )
 
-// G5 F1: a change of password (the real POST /auth/password) is a credential change (Accounts.credReset): it ends the person's other sign-ins and
-// their consents (the grants older than the change), and the trigger of a deleted grant revokes every token hung on it, an application's access and
-// refresh tokens included. The setting identity.password_change.revoke_clients that once chose otherwise is retired.
-func TestAPasswordChangeEndsTheGrantsAndSoTheApplicationsTokens(t *testing.T) {
-	t.Parallel()
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
-	r := newCfgRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, identity.WithKeyEncryptionKey(kek))
-	id, tk := r.user(t, "ann@example.com")
-	_, other := r.do2(t, "ann@example.com")
+// appGrant makes a grant of the user id, a minute old, with an access and a refresh token of the application hung on it, and
+// returns the grant's id.
+func appGrant(t *testing.T, r *tokRig, id string) string {
+	t.Helper()
 	ctx := context.Background()
 	var gid string
 	if err := r.pool.QueryRow(ctx, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor, client_id, scopes, audience, consent_kind, consent_amr, consent_auth_time)
@@ -36,6 +28,18 @@ func TestAPasswordChangeEndsTheGrantsAndSoTheApplicationsTokens(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE grant_id = '`+gid+`' AND revoked_at IS NULL`); n != 2 {
 		t.Fatalf("%d live tokens of the application before the change, want 2", n)
 	}
+	return gid
+}
+
+// G5 F1: a change of password (the real POST /auth/password) is a credential change (Accounts.credReset): it ends the person's other sign-ins and
+// their consents (the grants older than the change), and the tokens hung on a deleted grant end with it, an application's access and
+// refresh tokens included. The setting identity.password_change.revoke_clients that once chose otherwise is retired.
+func TestAPasswordChangeEndsTheGrantsAndSoTheApplicationsTokens(t *testing.T) {
+	t.Parallel()
+	r := providerRig(t)
+	id, tk := r.user(t, "ann@example.com")
+	_, other := r.do2(t, "ann@example.com")
+	gid := appGrant(t, r, id)
 	if c, _, _ := r.do(t, "POST", "/auth/password", s(tk, "access_token"), `{"current":"correct horse battery","new":"a brand new password"}`); c != 204 {
 		t.Fatalf("the change: %d", c)
 	}
@@ -50,5 +54,30 @@ func TestAPasswordChangeEndsTheGrantsAndSoTheApplicationsTokens(t *testing.T) {
 	}
 	if c, _, _ := r.do(t, "GET", "/sessions", other, ""); c != 401 {
 		t.Errorf("the other login: %d, want 401", c)
+	}
+}
+
+// G5 scan finding (session.go revokeOthers): the cut holds in the change's own transaction. A change whose deletes after the commit all fail (the
+// deadline of a nanosecond) leaves no live token of an application at the commit, and the next Prune ends the grant the cut left.
+func TestAPasswordChangeEndsTheApplicationsTokensEvenIfTheCleanupFails(t *testing.T) {
+	t.Parallel()
+	r := providerRig(t)
+	r.m.SetLeftKeysDeadline(time.Nanosecond)
+	id, tk := r.user(t, "ann@example.com")
+	gid := appGrant(t, r, id)
+	if c, _, _ := r.do(t, "POST", "/auth/password", s(tk, "access_token"), `{"current":"correct horse battery","new":"a brand new password"}`); c != 204 {
+		t.Fatalf("the change: %d", c)
+	}
+	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE grant_id = '`+gid+`' AND revoked_at IS NULL`); n != 0 {
+		t.Errorf("%d live tokens of the application after a change whose cleanup failed, want 0", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND deleted_at IS NULL`); n != 1 {
+		t.Fatalf("%d live grants after the failed cleanup, want 1 (the test needs the cleanup to have failed)", n)
+	}
+	if _, err := r.m.Prune(r.app.Context(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND deleted_at IS NULL`); n != 0 {
+		t.Errorf("%d live grants after Prune, want 0 (the grant the change's cut left)", n)
 	}
 }

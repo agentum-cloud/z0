@@ -47,16 +47,6 @@ func (LoginIdentity) Indexes() []z0.Index {
 	return []z0.Index{z0.Unique("issuer", "subject")}
 }
 
-// Hook refuses a restore: a link that was deleted is made again by the person, with both proofs.
-func (LoginIdentity) Hook() z0.Hook {
-	return func(_ context.Context, req z0.Request, _ map[string]any) error {
-		if req.Op == z0.OpRestore {
-			return errors.New("a link that was deleted is not restored: link again")
-		}
-		return nil
-	}
-}
-
 // linkOnly is the one write of a link the module alone makes: the create, inside the person's action link.
 var linkOnly = []z0.Need{{Resource: "login_identity", Op: z0.OpCreate}}
 

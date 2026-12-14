@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,8 +53,8 @@ func TestADirectCreateOfALinkIsRefusedWhateverTheRowsSay(t *testing.T) {
 }
 
 // F8 and S4 (Accounts L7): a link that was deleted is never restored. The resource is Immutable, so the catalogue has no restore row for it: the route
-// does not exist (404 or 405), whatever rows say, and the pair stays free. The Hook's own refusal of a restore is behind that (the engine refuses a
-// Tx.Restore of an Immutable resource first), so no test can reach it alone.
+// does not exist (404 or 405), whatever rows say, and the pair stays free. Off HTTP the engine refuses a Tx.Restore of an Immutable resource for every
+// caller (before the Hook and the rows are asked), so the resource has no Hook of its own: a module's z0.Do that restores a link is refused too.
 func TestARestoreOfAnUnlinkIsRefused(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
@@ -69,6 +70,14 @@ func TestARestoreOfAnUnlinkIsRefused(t *testing.T) {
 	v := r.count(t, `SELECT version FROM login_identities WHERE id = '`+lid+`'`)
 	if c, out, _ := r.do(t, "POST", "/login_identities/"+lid+"/restore", access, `{}`, "If-Match", fmt.Sprintf(`"%d"`, v)); c != 404 && c != 405 {
 		t.Errorf("the restore of an unlinked pair: %d %v, want 404 or 405 (no such route)", c, out)
+	}
+	// through a tx, as the module: the engine refuses it (the resource is Immutable), before the Hook and the rows are asked
+	err := z0.Do(r.app.Context(context.Background()), z0.AsHandler(r.m.Self()), func(tx z0.Tx) error {
+		_, e := tx.Restore("login_identity", lid)
+		return e
+	})
+	if err == nil || !strings.Contains(err.Error(), "Immutable") {
+		t.Errorf("a tx restore of an unlinked pair: %v, want the engine's refusal (Immutable)", err)
 	}
 	if n := r.liveLinks(t, id); n != 0 {
 		t.Errorf("%d live links after a refused restore", n)
