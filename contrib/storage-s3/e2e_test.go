@@ -7,21 +7,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 type Doc struct{ z0.Schema }
@@ -37,35 +34,12 @@ var docSeed = []byte(`[{"name":"doc","resource":"doc","table":{"hit":"PRIORITY",
 // newPG makes a database of its own with the tables of Doc and returns the pool of the app of the test (z0.WithPool).
 func newPG(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
-	if u := os.Getenv("Z0_TEST_PG"); u != "" {
-		admin = u
-	}
 	ctx := context.Background()
-	c, err := pgx.Connect(ctx, admin)
-	if err != nil {
-		t.Fatalf("no PostgreSQL: %v", err)
-	}
-	name := fmt.Sprintf("storage_s3_%d", time.Now().UnixNano())
-	if _, err := c.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = c.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); _ = c.Close(ctx) })
-	u, _ := url.Parse(admin)
-	u.Path = "/" + name
-	d, err := pgx.Connect(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = d.Close(ctx) }()
 	schema, err := os.ReadFile("testdata/schema.sql") // what "z0 ddl" prints for Doc
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Exec(ctx, string(schema)); err != nil {
-		t.Fatal(err)
-	}
-	pool, err := pgxpool.New(ctx, u.String())
+	pool, err := pgxpool.New(ctx, pgtest.FromDDL(t, string(schema)))
 	if err != nil {
 		t.Fatal(err)
 	}

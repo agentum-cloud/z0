@@ -10,18 +10,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/audit"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 type Note struct{ z0.Schema }
@@ -113,22 +112,7 @@ func newRig(t *testing.T, seed []byte, off ...string) *rig {
 // newRigWith is newRig with more options for the app (a handler, say).
 func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig {
 	t.Helper()
-	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
-	if u := os.Getenv("Z0_TEST_PG"); u != "" {
-		admin = u
-	}
 	ctx := context.Background()
-	c, err := pgx.Connect(ctx, admin)
-	if err != nil {
-		t.Fatalf("no PostgreSQL: %v", err)
-	}
-	name := fmt.Sprintf("audit_%d", time.Now().UnixNano())
-	if _, err := c.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = c.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); _ = c.Close(ctx) })
-	u, _ := url.Parse(admin)
-	u.Path = "/" + name
 	ddl, err := os.ReadFile("testdata/schema.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -137,28 +121,9 @@ func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The statements run on a connection of their own that ends before the app starts: building the 10 indexes of audits counts 10 seq scans
-	// of it, which the backend reports to pg_stat_user_tables when it is idle or ends, a second or more later. A backend that has ended has
-	// reported (pg_stat_activity no longer lists it), so the counters are reset after it and hold the app's own scans only.
-	dc, err := pgx.Connect(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dc.Exec(ctx, string(ddl)+trail); err != nil {
-		t.Fatal(err)
-	}
-	_ = dc.Close(ctx)
-	gone := time.Now().Add(10 * time.Second)
-	for n := 1; n > 0; {
-		if time.Now().After(gone) {
-			t.Fatalf("the backend of the DDL connection to %s was still in pg_stat_activity 10 s after Close (%d backends)", name, n)
-		}
-		if err := c.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = $1`, name).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(5 * time.Millisecond) //testhygiene:ok the backend of dc ends a moment after Close, and nothing says it has but its absence from the view
-	}
-	pool, err := pgxpool.New(ctx, u.String())
+	// A copy of a template built once per DDL list, under a name of its own: the copy's statistics start at zero (they are kept per
+	// database), so the index builds of the DDL count no scan of audits here, and parallel rigs never pick one name.
+	pool, err := pgxpool.New(ctx, pgtest.FromDDL(t, string(ddl)+trail))
 	if err != nil {
 		t.Fatal(err)
 	}

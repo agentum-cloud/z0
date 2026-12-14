@@ -150,7 +150,9 @@ func build(tpl string, ddl []string) error {
 	}
 	_, err = admin.Exec(ctx, "ALTER DATABASE "+tmp+" RENAME TO "+tpl)
 	var pe *pgconn.PgError
-	if errors.As(err, &pe) && pe.Code == "42P04" { // duplicate_database: another process's template is the same
+	// duplicate_database: another process's template is the same. Two renames to one name at once pass the existence check together and
+	// the second then fails on the catalog's unique index (23505 on pg_database_datname_index): the same case.
+	if errors.As(err, &pe) && (pe.Code == "42P04" || pe.Code == "23505") {
 		return nil
 	}
 	renamed = err == nil

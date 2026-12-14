@@ -26,6 +26,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // mailbox holds what the app printed as mail: "mail to=<address> purpose=<purpose> code=<code>".
@@ -91,26 +93,8 @@ func (l *logbuf) String() string              { l.mu.Lock(); defer l.mu.Unlock()
 func startApp(t *testing.T, extra ...string) (base string, mail *mailbox, logs *logbuf, db *pgx.Conn) {
 	t.Helper()
 	ctx := context.Background()
-	admin := os.Getenv("Z0_TEST_PG")
-	if admin == "" {
-		admin = "postgres://z0:z0@127.0.0.1:5464/postgres"
-	}
-	dbName := fmt.Sprintf("z0_identity_e2e_%d", time.Now().UnixNano())
-	u, err := url.Parse(admin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := pgx.Connect(ctx, admin)
-	if err != nil {
-		t.Fatalf("no PostgreSQL at %s: %v", admin, err)
-	}
-	t.Cleanup(func() { _ = conn.Close(ctx) })
-	if _, err := conn.Exec(ctx, "CREATE DATABASE "+dbName); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = conn.Exec(ctx, "DROP DATABASE "+dbName+" WITH (FORCE)") })
-	u.Path = "/" + dbName
-	dbURL := u.String()
+	dbURL := pgtest.Scratch(t, "")
+	var err error
 
 	// the migrations as the README applies them: every file of z0/migrations, in the order of their names
 	db, err = pgx.Connect(ctx, dbURL)
