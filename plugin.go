@@ -25,7 +25,8 @@ type Plugin struct {
 	// Schemas are the plugin's resources. They join the app's list, after the app's own and before core's, so the app lists only its own. An
 	// app type of any name that embeds one of them replaces it.
 	Schemas []Interface
-	// Seed is the first permission tables of the plugin, as [WithSeed] takes them.
+	// Seed is the first permission tables of the plugin, as [WithSeed] takes them, and the first records of the plugin's own Schemas
+	// ({"name", "resource", "record"}: made once at the first install as the plugin's Handler).
 	Seed []byte
 	// Handler is the plugin's handler; its Name is Name. A plugin that needs no handler leaves it empty: the plugin is then only the
 	// authority of its Name. A Handler with a Func makes every successful write of Handler.Resources (of every resource when none is named)
@@ -119,6 +120,12 @@ type Plugin struct {
 	// must not keep it for work after the start, which would get the minute too. An error stops the start: New and Run return it. Given by several plugins, in
 	// the order given. The start checks of the Needs of the handlers run first.
 	Start func(ctx context.Context) error
+	// Prune is the plugin's hourly job (Experimental): the loop that purges the Idempotency-Keys calls it every hour, on every instance of the
+	// app, after that purge and the pass of retention, with the context of [App.Context] (so it may call [Do]) and no deadline. It deletes what a
+	// window has made useless, the windows being the plugin's own settings; it must be safe to run on every instance at once and again, and
+	// to stop when ctx ends. An error is one line on stderr naming the plugin, and the next hour runs it again. Nothing calls it from a cron:
+	// there is no other caller.
+	Prune func(ctx context.Context) error
 }
 
 // WithPlugin adds a plugin to the app (Experimental). It registers the plugin's Handler under its Name as [Plugin].Handler says and returns it
@@ -161,10 +168,37 @@ func WithPlugin(p Plugin) (Handler, Option) {
 		if p.Start != nil {
 			opts = append(opts, plugStart(p.Start))
 		}
+		if p.Prune != nil {
+			opts = append(opts, plugPrune(p.Name, p.Prune))
+		}
+		for _, name := range p.seedResources() { // a seed record of a resource is made as the plugin that declares or writes it (WithSeed)
+			if c.seedMakers == nil {
+				c.seedMakers = map[string][]Handler{}
+			}
+			c.seedMakers[name] = append(c.seedMakers[name], h)
+		}
 		for _, o := range opts {
 			o(c)
 		}
 	}
+}
+
+// seedResources are the resources a seed record may name for this plugin, each once: the ones it declares (Schemas) and the ones its Handler
+// writes as itself (Needs, Only, Confirms: identity's types are listed by the app, and its Handler is the one that writes them).
+func (p Plugin) seedResources() []string {
+	var names []string
+	for _, s := range p.Schemas {
+		if r, _, _ := resourceOf(s); r.Name != "" {
+			names = append(names, r.Name)
+		}
+	}
+	for _, list := range [][]Need{p.Handler.Needs, p.Handler.Only, p.Handler.Confirms} {
+		for _, n := range list {
+			names = append(names, n.Resource)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // resources is [resources] of the app's schemas joined with those of the plugins: the app's, then the plugins' in the order given, then core's.

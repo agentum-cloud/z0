@@ -50,6 +50,8 @@ type config struct {
 	decisionsErr   error                         // a login method WithLoginMethods refuses
 	marks          []*handlerMark                // WithHandler, in the order given: the name and the needs of each; checked by config.check
 	starts         []func(context.Context) error // WithStart, in the order given
+	prunes         []pruneJob                    // Plugin.Prune, in the order given
+	seedMakers     map[string][]Handler          // the Handlers of the plugins that declare or write each resource, by name: a seed record is made as its one
 
 	// ownerLookup is what WithOwnerLookup gives the declaration (nil: an owner is an actor id as given), and ownerLookups how many were
 	// given (a second is refused)
@@ -289,6 +291,7 @@ func (c config) check(rs []model.Resource) error {
 		func() error { return c.decisionsErr },
 		func() error { return c.pluginErrs },
 		func() error { return dec.CheckSeeds(c.decisions.Seed) },
+		func() error { return c.seedRecordFault(rs) },
 		func() error {
 			if c.ownerLookups > 1 {
 				return errors.New("WithOwnerLookup is given more than once: one module turns the owner of init into an id")

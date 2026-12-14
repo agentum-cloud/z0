@@ -73,6 +73,21 @@ func isCoreSchema(name string) bool {
 	return slices.ContainsFunc(append([]Interface{outboxMessage{}}, coreSchemas...), func(s Interface) bool { r, _, _ := resourceOf(s); return r.Name == name })
 }
 
+// seedRecordFault is the fault of a seed record whose resource is no resource of the app, or that no plugin, or more than one, declares (Schemas) or
+// writes as itself (its Handler's Needs, Only or Confirms): a record is made as that one plugin. The app's own and core's resources have none.
+func (c config) seedRecordFault(rs []model.Resource) error {
+	var errs []error
+	for _, name := range dec.RecordResources(c.decisions.Seed) {
+		switch hs := c.seedMakers[name]; {
+		case len(hs) == 0 || !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Name == name }):
+			errs = append(errs, fmt.Errorf("WithSeed: a record of the resource %q: no plugin of the app declares it (a seed record is made as the plugin that declares or writes its resource)", name))
+		case len(hs) > 1:
+			errs = append(errs, fmt.Errorf("WithSeed: a record of the resource %q: %d plugins declare or write it, and a record is made as one", name, len(hs)))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // plugLoginMethods: see Plugin.LoginMethods.
 func plugLoginMethods(names ...string) Option {
 	return func(c *config) {
@@ -89,7 +104,11 @@ func plugLoginMethods(names ...string) Option {
 // WithSeed gives first permission tables (Experimental), put in force beside core's by the declaration of the owners (Z0_OWNER):
 // data is a JSON array of {"name", "resource", "table"}, each table checked against the app's resources, and of {"name", "definition"}, a flow:
 // made once at the first install, its definition saved as a version after the tables, and put in force when every resource it calls has a
-// table of that start, else left a draft. A table may name a seed flow by {"flow": name}. A table that does not check stops the start. It may be given more than once, by the app and by each module that keeps a resource of its own (identity
+// table of that start, else left a draft; and of {"name", "resource", "record"}, a first record of a resource a [Plugin] declares (identity's
+// static client): made once at the first install, in the declaration's transaction, as the Handler of that plugin and judged by the app's own tables
+// of this seed (never the live ones), so the seed holds a row that admits `$request.handler` of the plugin to create it. A record names no table or
+// definition and no other record: a secret or a link to another record is made through the API. A resource no plugin declares is refused (exit 2).
+// A table may name a seed flow by {"flow": name}. A table that does not check stops the start. It may be given more than once, by the app and by each module that keeps a resource of its own (identity
 // seeds its `session`): the entries are taken in the order given. A resource or a name given twice is refused (exit 2) with both
 // entries named. A seed is a first table only: a table in force is never replaced by a later seed. A later start whose seed has changed saves
 // the new table or flow definition as a draft of the same decision or flow, once, for the owners to activate or delete (docs/policy.md).
@@ -154,7 +173,18 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 				return id, err
 			}
 		}
-		if inserted, last, err = c.judge.Declare(ctx, tx, owners, a.peers, resolve); err != nil {
+		makeRecord := func(rctx context.Context, resource string, rec map[string]any) error { // a seed record is made as the plugin that declares its resource
+			hs := c.seedMakers[resource]
+			if len(hs) != 1 { // check has refused it
+				return wrongSetup(fmt.Errorf("no one plugin of the app declares the resource %q", resource))
+			}
+			actx, ok := AsHandler(hs[0]).ctx(rctx)
+			if !ok {
+				return wrongSetup(fmt.Errorf("the Handler of the plugin that declares %q is not one this app registered", resource))
+			}
+			return inTx(actx, a.peers, raw, tx, func(t Tx) error { _, err := t.Create(resource, rec); return err })
+		}
+		if inserted, last, err = c.judge.Declare(ctx, tx, owners, a.peers, resolve, makeRecord); err != nil {
 			return err
 		}
 		closed, err = c.judge.Start(tx)

@@ -269,7 +269,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	}
 	go func() {
 		defer close(a.purged)
-		purgeKeys(pctx, store, rs, c.tune.purge(), c.tune, stderr, func(ctx context.Context) { a.retain(ctx, stderr) })
+		purgeKeys(pctx, store, rs, c.tune.purge(), c.tune, stderr, func(ctx context.Context) { a.retain(ctx, stderr); a.prune(ctx, c.prunes, stderr) })
 	}()
 	return a, nil
 }
@@ -562,7 +562,7 @@ func refuseQuestion(next http.Handler) http.Handler {
 }
 
 // purgeKeys forgets the Idempotency-Keys older than rest.KeyTTL every period, until ctx ends, by rest.PurgeKeys or by the function a test
-// stores in tune.purgeStore (read at each tick), and runs retain (the pass of retention.go). A failure is a line on stderr; the next tick tries again.
+// stores in tune.purgeStore (read at each tick), and runs retain (the pass of retention.go and the Prune of each plugin). A failure is a line on stderr; the next tick tries again.
 func purgeKeys(ctx context.Context, s model.Store, rs []model.Resource, period time.Duration, tune *tuning, stderr io.Writer, retain func(context.Context)) {
 	t := time.NewTicker(period)
 	defer t.Stop()

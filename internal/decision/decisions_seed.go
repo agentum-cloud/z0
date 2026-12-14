@@ -55,8 +55,11 @@ func OwnerSet(ids []string) []string {
 // code), core's tables for the owners (those of a resource the app's tables do not rule: the developer's table wins). Any error rolls the row back with the rest, so a refused set is not burnt. resolve, when not nil,
 // turns each key of owners into the actor id core's tables name, after the app's own tables are in force; every key must resolve to an id
 // (D5). The context it is given makes the rules judge its writes by the app's own tables ([z0.WithSeed]) and never by the live ones, which
-// the departing owners can edit: a resource the app seeds no table for is closed to it (18.2e).
-func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers map[string]model.Resource, resolve func(ctx context.Context, key string) (string, error)) (inserted, last bool, err error) {
+// the departing owners can edit: a resource the app seeds no table for is closed to it (18.2e). makeRecord, when not nil, makes each record
+// entry of the seed (a first record of a resource: {"name", "resource", "record"}), in the same transaction and the same mode of judging as
+// resolve, at the first install only (no decision ever was) and after the tables and the flows; an error rolls the install back, naming the entry.
+func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers map[string]model.Resource, resolve func(ctx context.Context, key string) (string, error),
+	makeRecord func(ctx context.Context, resource string, rec map[string]any) error) (inserted, last bool, err error) {
 	ever, err := tx.List(ResDecision, model.Query{IncludeDeleted: true, SortField: "created_at", SortType: model.Time, Limit: 1})
 	if err != nil {
 		return false, false, err
@@ -75,7 +78,10 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 		if err = j.putTables(ctx, tx, peers, j.seed, nil, by, seedReason); err != nil {
 			return false, false, err
 		}
-		return false, false, j.putFlows(ctx, tx, peers, ids, resourcesOf(j.seed), by)
+		if err = j.putFlows(ctx, tx, peers, ids, resourcesOf(j.seed), by); err != nil {
+			return false, false, err
+		}
+		return false, false, j.putRecords(ctx, makeRecord)
 	}
 	list, err := json.Marshal(owners)
 	if err != nil {
@@ -135,6 +141,9 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 		if err := j.putFlows(ctx, tx, peers, ids, core, by); err != nil {
 			return false, false, err
 		}
+		if err := j.putRecords(ctx, makeRecord); err != nil {
+			return false, false, err
+		}
 	}
 	if len(ever) > 0 {
 		if err := cancelRequests(ctx, tx, peers, by); err != nil {
@@ -144,6 +153,29 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	}
 	slog.Info("policy: the owners are declared; the decision tables are managed by: " + strings.Join(owners, ", "))
 	return true, true, nil
+}
+
+// putRecords makes each record entry of the seed through makeRecord, in the order given, judged by the app's own tables ([z0.WithSeed]) and never
+// by the live ones, as the owner resolve is (18.2e): a resource the app seeds no table for is closed to it. The first refusal ends the install and
+// names the entry. It runs at the first install only.
+func (j *Judge) putRecords(ctx context.Context, makeRecord func(context.Context, string, map[string]any) error) error {
+	rctx := context.WithValue(ctx, activatingKey{}, shipped(resourcesOf(j.seed)))
+	for _, t := range j.seed {
+		if t.Record == nil {
+			continue
+		}
+		var rec map[string]any
+		if err := wirejson.Unmarshal(t.Record, &rec); err != nil {
+			return fmt.Errorf("policy: the seed record %s of %s: %w", t.Name, t.Resource, err)
+		}
+		if makeRecord == nil {
+			return fmt.Errorf("policy: the seed record %s of %s: no plugin makes records here", t.Name, t.Resource)
+		}
+		if err := makeRecord(rctx, t.Resource, rec); err != nil {
+			return fmt.Errorf("policy: the seed record %s of %s: %w", t.Name, t.Resource, err)
+		}
+	}
+	return nil
 }
 
 // cancelRequests cancels each open approval request of core's own resource (a hand-over: the votes were given to the owners that are gone),
@@ -178,7 +210,7 @@ func cancelRequests(ctx context.Context, tx model.Tx, peers map[string]model.Res
 func resourcesOf(tables []seedTable) map[string]seedTable {
 	out := map[string]seedTable{}
 	for _, t := range tables {
-		if t.Definition == nil { // a flow rules no resource
+		if t.Definition == nil && t.Record == nil { // a flow rules no resource, nor does a record
 			out[t.Resource] = t
 		}
 	}
@@ -191,12 +223,13 @@ func seedHandle(ctx context.Context, tx model.Tx, peers map[string]model.Resourc
 	return engine.SeedDirect(ctx, tx, peers, by, model.Request{Resource: ResDecision, Op: model.OpCreate})
 }
 
-// seedTable is one entry of a seed document: a table (resource and table) or a flow (definition), named.
+// seedTable is one entry of a seed document: a table (resource and table), a flow (definition) or a record (resource and record), named.
 type seedTable struct {
 	Name       string          `json:"name"`
 	Resource   string          `json:"resource"`
 	Table      json.RawMessage `json:"table"`
 	Definition json.RawMessage `json:"definition"`
+	Record     json.RawMessage `json:"record"`
 }
 
 // resFlowVersion is the resource of the versions of a flow, as resFlow is of the flows.
@@ -280,7 +313,7 @@ func (j *Judge) patchSeed(ctx context.Context, tx model.Tx, peers map[string]mod
 			switch {
 			case t.Definition != nil && flows:
 				err = j.patchFlow(ctx, tx, peers, by, t)
-			case t.Definition == nil && !flows:
+			case t.Definition == nil && t.Record == nil && !flows: // a record is first data: a later seed never makes it again
 				err = j.patchTable(ctx, tx, peers, by, t)
 			}
 			if err != nil { // the owners' data (a table they renamed or deleted) never stops a later start: the entry is skipped and said
@@ -379,12 +412,24 @@ func seedOf(docs [][]byte) []seedTable {
 	return out
 }
 
+// RecordResources are the resources the record entries of the documents name, in the order given (a document that does not parse names none:
+// [CheckSeeds] says it).
+func RecordResources(docs [][]byte) []string {
+	var out []string
+	for _, t := range seedOf(docs) {
+		if t.Record != nil {
+			out = append(out, t.Resource)
+		}
+	}
+	return out
+}
+
 // CheckSeeds refuses the documents of [z0.WithSeed], in the order given, when one does not parse, an entry has not the shape of its kind (a flow
-// has a name and a definition; a table a name, a resource and a table), or one resource, or one name, is seeded twice: the error names both
-// entries. It is the one check of the seeds: the judge takes what it lets through as it is.
+// has a name and a definition; a table a name, a resource and a table; a record a name, a resource and a record), or one resource, or one name, is
+// seeded twice (a record's name is its own key, and a resource may have many records): the error names both entries. It is the one check of the seeds: the judge takes what it lets through as it is.
 func CheckSeeds(docs [][]byte) error {
 	type entry struct{ name, at string }
-	byResource, byName, byFlow := map[string]entry{}, map[string]entry{}, map[string]entry{}
+	byResource, byName, byFlow, byRecord := map[string]entry{}, map[string]entry{}, map[string]entry{}, map[string]entry{}
 	for i, doc := range docs {
 		tables, err := parseSeed(doc)
 		if err != nil {
@@ -392,6 +437,16 @@ func CheckSeeds(docs [][]byte) error {
 		}
 		for k, t := range tables {
 			e := entry{t.Name, fmt.Sprintf("WithSeed %d, entry %d", i+1, k+1)}
+			if t.Record != nil { // a record has a name, a resource and a record (a JSON object), and no table and no definition; its name is its own key
+				if t.Name == "" || t.Resource == "" || t.Table != nil || t.Definition != nil || !bytes.HasPrefix(bytes.TrimSpace(t.Record), []byte("{")) {
+					return fmt.Errorf("WithSeed: %s: a record has a name, a resource and a record (an object) and no table or definition, not name %q resource %q", e.at, t.Name, t.Resource)
+				}
+				if first, ok := byRecord[t.Name]; ok {
+					return fmt.Errorf("WithSeed: the record %q is given twice, by %s and by %s", t.Name, first.at, e.at)
+				}
+				byRecord[t.Name] = e
+				continue
+			}
 			if t.Definition != nil { // a flow name is its own key: a table may carry the same name
 				if t.Name == "" || t.Resource != "" || t.Table != nil {
 					return fmt.Errorf("WithSeed: %s: a flow has a name and a definition, not name %q resource %q", e.at, t.Name, t.Resource)
@@ -428,7 +483,7 @@ const seedReason = "put in force by the start"
 // those of the resources keep says (all, when nil).
 func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]model.Resource, tables []seedTable, keep func(string) bool, by model.Stamp, reason string) error {
 	for _, t := range tables {
-		if t.Definition != nil { // a flow: put in force by putFlows, with no resource and no table of its own
+		if t.Definition != nil || t.Record != nil { // a flow: put in force by putFlows, with no resource and no table of its own; a record is made by putRecords
 			continue
 		}
 		if keep != nil && !keep(t.Resource) {

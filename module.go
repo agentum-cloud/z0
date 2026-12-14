@@ -72,6 +72,28 @@ func plugStart(f func(ctx context.Context) error) Option {
 	return func(c *config) { c.starts = append(c.starts, f) }
 }
 
+// pruneJob is the Prune of one plugin, with its name for the line a failure writes.
+type pruneJob struct {
+	name string
+	f    func(ctx context.Context) error
+}
+
+// plugPrune: see Plugin.Prune.
+func plugPrune(name string, f func(ctx context.Context) error) Option {
+	return func(c *config) { c.prunes = append(c.prunes, pruneJob{name, f}) }
+}
+
+// prune runs the Prune of each plugin, in the order given, on the app's own context: an error (or a refusal of the rules) is one line on
+// stderr and the next job still runs.
+func (a *App) prune(ctx context.Context, jobs []pruneJob, stderr io.Writer) {
+	pctx := a.carry(ctx)
+	for _, j := range jobs {
+		if err := j.f(pctx); err != nil && ctx.Err() == nil {
+			_, _ = fmt.Fprintf(stderr, "z0: pruning for %s: %v\n", j.name, err)
+		}
+	}
+}
+
 // Context is ctx with this app in it: the context a module's code outside a request (a purge, a cron job, the command line) gives to [Do]
 // and [Allowed] (Experimental). It carries no actor and no Principal.
 func (a *App) Context(ctx context.Context) context.Context { return a.carry(ctx) }
