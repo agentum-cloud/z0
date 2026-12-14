@@ -70,7 +70,7 @@ func rowsInForce(t *testing.T, pool *pgxpool.Pool, k []byte) {
 		t.Fatal(err)
 	}
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-	app, err := z0.New(m.Resources(), append(m.options(), z0.WithSeed([]byte(sessionSeed)), z0.WithSeed([]byte(grantSeed)), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...) // no start: no first key
+	app, err := z0.New(m.Resources(), append(m.options(), z0.WithSeed([]byte(sessionSeed)), z0.WithSeed([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...) // no start: no first key
 	if err != nil {
 		t.Fatal(err)
 	}
