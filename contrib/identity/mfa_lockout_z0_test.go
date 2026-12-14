@@ -103,7 +103,36 @@ func TestAFutureFailedAtKeepsTheCount(t *testing.T) {
 // remove asks POST /users/{id}/remove_factor (the shim of DELETE {Prefix}/mfa) with a TOTP code, past the throttle.
 func (r *tokRig) remove(t *testing.T, token, code string, status int, answer string) {
 	t.Helper()
-	r.call(t, "DELETE", "/auth/mfa", token, `{"code":"`+code+`"}`, status, answer)
+	r.call(t, "POST", poPath(r.tokenUser(t, token), "remove_factor"), token, `{"code":"`+code+`"}`, status, answer)
+}
+
+// A lock that ended shows a PAST mfa_locked_until (no clock moves a row, so the instant stays) and refuses nothing: the next attempt is judged, and a
+// wrong code that does not reach the cap starts a new count and clears the instant; the right code then works.
+func TestALockThatEndedShowsAPastInstantAndRefusesNothing(t *testing.T) {
+	t.Parallel()
+	r := enrolledUser(t)
+	r.setFailures(t, 10)
+	if !r.locked(t, r.login) {
+		t.Fatal("ten wrong codes: not locked")
+	}
+	r.remove(t, r.login, r.code(t, r.secret, 0), 403, "factor_locked")
+	r.sql(t, `UPDATE identity.mfa SET failed_at = now() - interval '61 minutes', locked_until = now() - interval '1 minute'`) // the lock ends an hour after failed_at
+	out := r.call(t, "GET", "/users/"+r.id, r.login, "", 200, "")
+	if until := instant(out, "mfa_locked_until"); until.IsZero() || !until.Before(time.Now()) {
+		t.Fatalf("a lock that ended shows mfa_locked_until %q, want a past instant", s(out, "mfa_locked_until"))
+	}
+	if r.locked(t, r.login) {
+		t.Fatal("a lock that ended reads as locked")
+	}
+	r.remove(t, r.login, r.code(t, r.secret, 3), 403, "invalid_code") // judged, not refused as locked
+	if n := r.failures(t); n != 6 {                                   // 10 halved by the hour, and one more
+		t.Fatalf("a wrong code after the lock ended: %d failures, want 6", n)
+	}
+	if out := r.call(t, "GET", "/users/"+r.id, r.login, "", 200, ""); s(out, "mfa_locked_until") != "" {
+		t.Errorf("a new count below the cap left mfa_locked_until %q", s(out, "mfa_locked_until"))
+	}
+	r.midStep(t)
+	r.remove(t, r.login, r.code(t, r.secret, 0), 204, "")
 }
 
 // Both callers of the judge count a compared and refused TOTP code, a right code of a spent step too; a recovery code starts the count

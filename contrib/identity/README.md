@@ -35,7 +35,7 @@ identity.otp        (id_digest bytea PRIMARY KEY, code_digest bytea, user_id uui
                                                                                                    -- partial index (user_id) WHERE used_at IS NULL
 identity.client_metadata (url text PRIMARY KEY, name, redirect_uris jsonb, scopes, fetched_at, expires_at, stale_until, requester)   -- the cache of the client metadata documents
 identity.registration (client_id text PRIMARY KEY, requester text)   -- the address that registered a client (the limit per address)
-identity.mfa        (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE CASCADE, sealed text, last_step bigint, confirmed_at, created_at, failures)   -- the TOTP secret, sealed
+identity.mfa        (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE CASCADE, sealed text, last_step bigint, confirmed_at, created_at, failures, failed_at, locked_until, pending_until)   -- the TOTP secret, sealed
 identity.recovery   (user_id uuid, digest bytea, used_at, PRIMARY KEY (user_id, digest))   -- the recovery codes, as SHA-256
 ```
 
@@ -50,7 +50,7 @@ add, so diff then finds nothing); diff first writes a `NOT NULL` column and a un
 ## Users
 
 The resource `users` (declared by the module, in `public`): `email` (as typed, `Filter`), `email_key` (the match key, unique),
-`email_verified_at`, `disabled_at`, `external_id` (unique, optional), `mfa_confirmed_at` (the module's, read-only: set when a second factor is confirmed). Each of the module's writes of the table leaves its outbox event ([docs/identity.md](../../docs/identity.md), "Events of the user"); `CreateUser` needs the context of a request of the app for it (a handler's, a public path's or `App.Context`; not a Hook's: a `Do` inside a Hook is refused) and makes the user as the module's handler, so the app's row `identity-writes-user` judges it (its proofs and its factor are its own confirmed facts, `Handler.Confirms`: no row; [docs/identity.md](../../docs/identity.md), "The rows the module needs"). `email`, `email_key`, `email_verified_at`, `mfa_confirmed_at` and `credentials_changed_at` are `Immutable` and `external_id` is `Generated`: the API never sets them. An app that declares its own `Hook` on its `User` calls `identity.User{}.Hook()` in it. The resource is closed with no table: an app that wants a user to `GET /users/{id}` of **their own** record says it with a row on `id`
+`email_verified_at`, `disabled_at`, `external_id` (unique, optional), `mfa_confirmed_at` (the module's, read-only: set when a second factor is confirmed), and the state of the second factor as Generated fields kept by a trigger: `recovery_left`, `mfa_pending_until` and `mfa_locked_until` (instants: one that has passed means not pending, not locked). Each of the module's writes of the table leaves its outbox event ([docs/identity.md](../../docs/identity.md), "Events of the user"); `CreateUser` needs the context of a request of the app for it (a handler's, a public path's or `App.Context`; not a Hook's: a `Do` inside a Hook is refused) and makes the user as the module's handler, so the app's row `identity-writes-user` judges it (its proofs and its factor are its own confirmed facts, `Handler.Confirms`: no row; [docs/identity.md](../../docs/identity.md), "The rows the module needs"). `email`, `email_key`, `email_verified_at`, `mfa_confirmed_at` and `credentials_changed_at` are `Immutable` and `external_id` is `Generated`: the API never sets them. An app that declares its own `Hook` on its `User` calls `identity.User{}.Hook()` in it. The resource is closed with no table: an app that wants a user to `GET /users/{id}` of **their own** record says it with a row on `id`
 (`{"field": "id", "eq": {"ref": "$actor.id"}}`; an owner-only row on `created_by` misses a user the module made), as `examples/identity/seed.json` does; the API never lists, creates, changes or deletes users, in REST, batch or MCP. The module writes
 the table through its own pool; `id.CreateUser(ctx, email, true)` (the last argument: the address is verified) makes a user the way the API would have
 (UUID v4, version 1, timestamps), so the API reads it like any other row. The password hash is **not** a column of any resource.
@@ -243,7 +243,7 @@ password) keeps the password: that is the honest path. A reset replaces the pass
 
 ## The second factor
 
-TOTP and recovery codes, asked on every path that ends in a login. The routes, the answers, `amr`, the written deviations and the admin's reset of a factor (`factor_reset`) are in
+TOTP and recovery codes, asked on every path that ends in a login. A person manages their factor with four overrides of the user, `POST /users/{id}/enrol_factor`, `confirm_factor`, `remove_factor` and `regenerate_recovery` (only a person's own login; `confirm_factor` and `regenerate_recovery` answer `recovery_codes`), and reads its state on the user. The routes, the answers, `amr`, the written deviations and the admin's reset of a factor (`factor_reset`) are in
 [docs/identity.md](../../docs/identity.md#the-second-factor).
 
 There is no command: the end of a person's sessions is the admin's action `end_sessions` (with `factor_reset`, `disable` and `enable`: `POST /users/{id}/{action}`, judged by the admin's rows), and the rewrap after a change

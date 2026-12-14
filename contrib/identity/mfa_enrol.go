@@ -140,7 +140,8 @@ func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) 
 				}
 			}
 		}
-		applied, e := pendingFactor(ctx, tx, userID, sealed, d, z0.At(ctx))
+		at := z0.At(ctx)
+		applied, e := pendingFactor(ctx, tx, userID, sealed, d, at, at.Add(m.acct.confirmTTL.Get(ctx)))
 		enabled = e == nil && !applied
 		return e
 	})

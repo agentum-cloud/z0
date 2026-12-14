@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
@@ -99,6 +100,12 @@ func (r *tokRig) judge(t *testing.T, userID, code, recovery string) bool {
 	return ok
 }
 
+// instant reads a time member of a user as the API shows it: the zero time when it is empty.
+func instant(out map[string]any, field string) time.Time {
+	v, _ := time.Parse(time.RFC3339Nano, s(out, field))
+	return v
+}
+
 func (r *tokRig) factor(t *testing.T, token, state string, left int) {
 	t.Helper()
 	out := r.call(t, "GET", "/users/"+r.tokenUser(t, token), token, "", 200, "")
@@ -106,7 +113,7 @@ func (r *tokRig) factor(t *testing.T, token, state string, left int) {
 	switch {
 	case s(out, "mfa_confirmed_at") != "":
 		got = "on"
-	case out["mfa_pending"] == true:
+	case instant(out, "mfa_pending_until").After(time.Now()): // a past instant is not pending: the reader compares it with now
 		got = "pending"
 	}
 	if v, ok := out["recovery_left"].(float64); ok {
@@ -160,10 +167,16 @@ func TestMFAEnrollPendingUntilProven(t *testing.T) {
 	confirm("000000x", 403)
 	confirm(r.code(t, secret, 2), 403)
 	r.factor(t, tok, "pending", 0)
-	r.sql(t, `UPDATE identity.mfa SET created_at = now() - interval '11 minutes'`)
+	// a trigger cannot fire when time passes: the lapsed enrolment shows a PAST mfa_pending_until, which is not pending, and no row was rewritten for it
+	r.sql(t, `UPDATE identity.mfa SET created_at = now() - interval '11 minutes', pending_until = now() - interval '1 minute'`)
 	confirm(r.code(t, secret, 0), 403)
-	r.factor(t, tok, "pending", 0) // mfa_pending is the row's, kept by a trigger that does not know confirm_ttl (a setting): it reads true after the code lapsed
-	r.sql(t, `UPDATE identity.mfa SET created_at = now() - interval '9 minutes'`)
+	out := r.call(t, "GET", "/users/"+r.tokenUser(t, tok), tok, "", 200, "")
+	if until := instant(out, "mfa_pending_until"); until.IsZero() || !until.Before(time.Now()) {
+		t.Fatalf("a lapsed enrolment shows mfa_pending_until %q, want a past instant", s(out, "mfa_pending_until"))
+	}
+	r.factor(t, tok, "none", 0)
+	r.sql(t, `UPDATE identity.mfa SET created_at = now() - interval '9 minutes', pending_until = now() + interval '1 minute'`)
+	r.factor(t, tok, "pending", 0)
 	code := r.code(t, secret, 0)
 	confirm(code, 200)
 	r.factor(t, tok, "on", 10)

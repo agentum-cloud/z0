@@ -37,9 +37,10 @@ const newestMigration = marksMigration
 // database that still has an earlier function (20261220000000, which holds nothing, or 20261231000003, which ties an activate to the key's actor).
 const keyMinterMigration = "20261231000004_identity_key_activator_check.sql"
 
-// mfaFieldsMigration is the file that adds the columns recovery_left, mfa_pending and mfa_locked_until of users, identity.mfa.locked_until and the trigger
-// function that keeps them: New refuses a database without them, or the resource User reads columns that are not there.
-const mfaFieldsMigration = "20261231000005_identity_mfa_fields.sql"
+// mfaFieldsMigration is the file after 20261231000005_identity_mfa_fields.sql that gives users the columns recovery_left, mfa_pending_until and
+// mfa_locked_until, identity.mfa the columns locked_until and pending_until, and the trigger function that keeps them: New refuses a database without
+// them, or the resource User reads columns that are not there.
+const mfaFieldsMigration = "20261231000006_identity_mfa_pending_until.sql"
 
 // sessionsMigration is the file that makes the table sessions and the triggers that end a family with its record (identity.session_deleted):
 // New refuses a database without them, or a delete of a session would end nothing.
@@ -136,7 +137,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.key_minter_check') AND prosrc LIKE '%TG_OP%'),
 		to_regproc('identity.mfa_fields') IS NOT NULL
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'locked_until')
-		  AND (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name IN ('recovery_left', 'mfa_pending', 'mfa_locked_until')) = 3`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter, &mfaFields); err != nil {
+		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'pending_until')
+		  AND (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name IN ('recovery_left', 'mfa_pending_until', 'mfa_locked_until')) = 3`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter, &mfaFields); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	if !migrated {
@@ -164,7 +166,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		return nil, errors.New("identity: the function identity.key_minter_check is not the one that holds a key within its minter's token and lets a person activate it, which no code checks now: apply " + keyMinterMigration + " of identity.Migrations() (core makes the key; the trigger holds its scopes and audience within the minter's, and an activate asks only a live token)")
 	}
 	if !mfaFields {
-		return nil, errors.New("identity: the columns public.users.recovery_left, mfa_pending and mfa_locked_until, identity.mfa.locked_until or the function identity.mfa_fields do not exist: apply " + mfaFieldsMigration + " of identity.Migrations() (the second factor of a user reads them)")
+		return nil, errors.New("identity: the columns public.users.recovery_left, mfa_pending_until and mfa_locked_until, identity.mfa.locked_until and pending_until or the function identity.mfa_fields do not exist: apply " + mfaFieldsMigration + " of identity.Migrations() (the second factor of a user reads them)")
 	}
 	if len(opt.clients) > 0 && cfg.Issuer == "" {
 		return nil, errors.New("identity: WithClients needs Config.Issuer: the clients are the provider's")

@@ -171,7 +171,8 @@ func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 		if err := lockUser(r.Context(), dtx.SQL(), c.id); err != nil {
 			return nil, err
 		}
-		applied, err := pendingFactor(r.Context(), dtx.SQL(), c.id, sealed, nil, z0.At(dtx.Context()))
+		at := z0.At(dtx.Context())
+		applied, err := pendingFactor(r.Context(), dtx.SQL(), c.id, sealed, nil, at, at.Add(m.acct.confirmTTL.Get(r.Context())))
 		switch {
 		case err != nil:
 			return nil, err
@@ -208,9 +209,9 @@ func replaceRecovery(ctx context.Context, tx pgx.Tx, userID string, digests [][]
 
 // pendingFactor writes the unconfirmed factor of the user, replacing an older unconfirmed one (or one the user's last mark cut). challenge is
 // the enrolment's digest (nil: NULL, the factor of POST /mfa/totp). applied is false when a confirmed factor is on.
-func pendingFactor(ctx context.Context, tx pgx.Tx, user, sealed string, challenge []byte, at time.Time) (applied bool, err error) {
-	tag, err := tx.Exec(ctx, `INSERT INTO identity.mfa AS f (user_id, sealed, challenge, created_at) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = excluded.created_at, challenge = excluded.challenge, confirmed_at = NULL, failures = 0, failed_at = NULL, locked_until = NULL WHERE f.confirmed_at IS NULL OR f.confirmed_at <= `+cutF("f.user_id"), user, sealed, challenge, at)
+func pendingFactor(ctx context.Context, tx pgx.Tx, user, sealed string, challenge []byte, at, until time.Time) (applied bool, err error) {
+	tag, err := tx.Exec(ctx, `INSERT INTO identity.mfa AS f (user_id, sealed, challenge, created_at, pending_until) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = excluded.created_at, pending_until = excluded.pending_until, challenge = excluded.challenge, confirmed_at = NULL, failures = 0, failed_at = NULL, locked_until = NULL WHERE f.confirmed_at IS NULL OR f.confirmed_at <= `+cutF("f.user_id"), user, sealed, challenge, at, until)
 	return tag.RowsAffected() == 1, err
 }
 
