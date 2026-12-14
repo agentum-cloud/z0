@@ -44,7 +44,7 @@ func newAccountSettings(cfg Config, o options) accountSettings {
 		a.signupOpen = on("identity.signup.open", "Whether anyone may sign up (POST /signup). Off: the route answers 404. Only without the provider: with it, the mode of each client decides.", cfg.SignupOpen)
 	} else { // only a provider has doors that take another provider's proof
 		a.proofMaxAge = dur("identity.proof.max_age", "How far from now the issue time (iat) of another provider's ID token may lie for a sign-up or an accept of an invitation to take it as a proof; a proof also works once. A longer time leaves a stolen live token usable longer.",
-			5*time.Minute, time.Minute, time.Hour)
+			5*time.Minute, time.Minute, proofMaxAgeMax)
 	}
 	return a
 }

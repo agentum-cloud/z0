@@ -203,9 +203,10 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 
 const purposeChange = "change"
 
-// win does what a right code is for, in the transaction that spent it. old is the address a change leaves, as it was stored. A sign-up's code first asks
-// the mode of the client the sign-up went through again (the first read of the Do after the code was judged): a client that is not open now admits no
-// verify, the Do ends with [errDoorClosed] and nothing, the spent code included, is kept. Then, for a code that kept the pair of an identity proof, it
+// win does what a right code is for, in the transaction that spent it. old is the address a change leaves, as it was stored. A verify's code that holds a
+// client (the sign-up's own, or one sent again for the user it made) first asks the mode of that client again (the first read of the Do after the code was
+// judged): a client that is not open now admits no verify, the Do ends with [errDoorClosed] and nothing, the spent code included, is kept. A reset is of an
+// account that exists: it holds none and works whatever the client's mode. Then, for a code that kept the pair of an identity proof, it
 // links the pair to the new user, the one create of a link of a door. Only the sign-up's own challenge keeps a pair: a code sent again (POST /otp) keeps
 // none, so whoever signed up with another person's address and his own proof is not linked to the account its owner verifies.
 //
@@ -226,7 +227,7 @@ func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string
 		if v != nil || emailKey != key { // a code never logs a verified user in; and the address of the code is the user's own
 			return refusedCode, "", nil
 		}
-		if signup && k.client != "" {
+		if k.client != "" { // the sign-up's own code, and a code sent again for that user (otpSQL copies the client)
 			if open, e := admits(dtx, k.client, modeOpen); e != nil || !open {
 				return refusedCode, "", cmp.Or(e, errDoorClosed)
 			}

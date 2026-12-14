@@ -50,7 +50,10 @@ func WithJWKS(url string) Option { return func(c *config) { c.jwks = url } }
 // RFC 7518 are known: RS256 RS384 RS512 ES256 ES384 ES512 PS256 PS384 PS512 EdDSA. "none" and HS256 ... are refused by New.
 func WithAlgorithms(algs ...string) Option { return func(c *config) { c.algs = algs } }
 
-// WithClockSkew is how much the clock of the provider may differ from this one for exp and nbf (default 30 s, at most 5 minutes).
+// MaxClockSkew is the most [WithClockSkew] allows: a token is taken until its exp plus the skew.
+const MaxClockSkew = 5 * time.Minute
+
+// WithClockSkew is how much the clock of the provider may differ from this one for exp and nbf (default 30 s, at most [MaxClockSkew]: 5 minutes).
 func WithClockSkew(d time.Duration) Option { return func(c *config) { c.skew = d } }
 
 // WithKeyRefresh is the least time between two requests for the key set (default 10 s; 0 asks for no limit). A token of a key
@@ -110,7 +113,7 @@ func New(ctx context.Context, issuer string, opts ...Option) (z0.Verifier, error
 		o(&c)
 	}
 	switch {
-	case c.skew < 0 || c.skew > 5*time.Minute:
+	case c.skew < 0 || c.skew > MaxClockSkew:
 		return nil, errors.New("oidc: the clock skew is from 0 to 5 minutes")
 	case c.refresh < 0:
 		return nil, errors.New("oidc: the key refresh time is not negative")

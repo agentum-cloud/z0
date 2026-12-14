@@ -122,7 +122,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	}
 	ch := m.challenge(ctx)
 	if pr.sub != "" { // before anything is kept: the verify will make a link, and the rows must let it
-		e := m.canLink(ctx, pr, s.Email, key)
+		e := m.canLink(ctx, pr)
 		if errors.Is(e, errNoUserRead) {
 			slog.Error("identity: the rows of the application do not let the module get the user a link names: the sign-up with a proof is refused", "error", e)
 			problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let this sign-up link a sign-in", 0)

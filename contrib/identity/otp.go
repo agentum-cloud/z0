@@ -84,12 +84,17 @@ WITH p AS (INSERT INTO identity.password (user_id, hash, changed_at) SELECT $1::
 SELECT email FROM users WHERE id = $1::uuid`
 
 // otpSQL makes a challenge for an address, bound to the purpose: a user it is for (a live one: for a verify, an unverified one; for a
-// reset, any), or none, in the same one statement. It returns the user and the address to mail, NULL for none.
+// reset, any), or none, in the same one statement. It returns the user and the address to mail, NULL for none. A verify's challenge for a user that signed up
+// through a client carries the client of the sign-up's challenge (signup_client, never the pair: a resend links nobody), so that its verify asks the
+// client's mode again as the sign-up's own code does; a reset is of an account that exists and carries none.
 const otpSQL = `
 WITH u AS (SELECT id, email FROM users WHERE email_key = $3 AND deleted_at IS NULL AND disabled_at IS NULL
            AND ($4::text = 'reset' OR email_verified_at IS NULL))
-INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at, created_at)
-SELECT $1, $2, (SELECT id FROM u), $3, $4::text, now() + $5::float8 * interval '1 second', $6
+INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, signup_client, expires_at, created_at)
+SELECT $1, $2, (SELECT id FROM u), $3, $4::text,
+       CASE WHEN $4::text = 'verify' THEN (SELECT s.signup_client FROM identity.otp s WHERE s.user_id = (SELECT id FROM u) AND s.signup_client IS NOT NULL
+                                           ORDER BY s.created_at DESC LIMIT 1) END,
+       now() + $5::float8 * interval '1 second', $6
 RETURNING user_id::text, (SELECT email FROM u)`
 
 // sendGate throttles a send of a code to the address with this key, counted before anything is made: it answers 429 or 503 itself and

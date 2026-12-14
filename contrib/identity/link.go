@@ -4,16 +4,17 @@
 package identity
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
+	"github.com/agentum-cloud/z0/contrib/identity/oidc"
 )
 
 // The nonce start_link draws is a challenge of the purpose link, bound to the login family that asked for it. It is spent by the action link only;
@@ -87,13 +88,13 @@ func (m *Module) linkVerifiers() []z0.Verifier {
 	return slices.Clone(m.proofVs)
 }
 
-// proofOf is the pair and the nonce an identity proof holds, with its issue time and end (zero when the token has none: the verifier checked exp already),
-// and, for a proof of a door, the digest it is kept under once used and the instant that digest may go.
+// proofOf is the pair and the nonce an identity proof holds, with its issue time, end (zero when the token has none: the verifier checked exp already) and
+// token id (jti, empty when none), and, for a proof of a door, the digest it is kept under once used and the instant that digest may go.
 type proofOf struct {
-	iss, sub, nonce string
-	iat, exp        time.Time
-	digest          []byte
-	until           time.Time
+	iss, sub, nonce, jti string
+	iat, exp             time.Time
+	digest               []byte
+	until                time.Time
 }
 
 // errProofUsed rolls the Do of a door back: the proof was used before, so nothing is written.
@@ -105,19 +106,33 @@ var errNoUserRead = errors.New("identity: the rows do not let the module get the
 // errLinkProbe ends the Do of canLink: it is always rolled back.
 var errLinkProbe = errors.New("identity: the link probe is rolled back")
 
-// canLink asks the rows, before a sign-up with a proof keeps anything, what the verify will ask of them: the create of a link of this pair to the user of
-// the address, as the module with no person (the check of the reference to the user asks for the module's get of it, which no read of the module can
-// ask for itself: Tx.Get is raw, Allowed drops the handler's mark). It is one Do that makes the user (or finds the one that has the address, as the
-// sign-up does, so a new and a taken address are asked alike) and the link, and always ends in [errLinkProbe]: nothing is committed, no outbox row is
-// left. It answers [errNoUserRead] when the reference is refused; a pair that is linked already (a conflict) is for the sign-up's own path to answer,
-// and any other error is the database's or the rows'.
-func (m *Module) canLink(ctx context.Context, pr proofOf, email, key string) error {
-	err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
-		id, _, e := createUser(tx, newUUID(), email, key, false)
-		if e != nil {
+// canLink asks the rows, before a sign-up with a proof keeps anything, what the sign-up and its verify will ask of them. Its answer depends on the rows alone,
+// never on the request's address (a synthetic one is used, so a new and a taken address are asked alike). Two Dos, each ended in [errLinkProbe] so that nothing
+// is committed and no outbox row is left:
+//   - the create of a user, as the sign-up makes it: the module's handler for the new person (the user's own id), the same record shape;
+//   - the create of a link of this pair to that user, as the verify makes it: the module with no person (the check of the reference to the user asks for the
+//     module's get of it, which no read of the module can ask for itself: Tx.Get is raw, Allowed drops the handler's mark). The user is written raw in this
+//     Do: its create was judged in the first one, as the person, which a row of the app may admit only so.
+//
+// It answers [errNoUserRead] when the reference is refused; a pair that is linked already (a conflict) is for the sign-up's own path to answer, and any
+// other error is the database's or the rows'.
+func (m *Module) canLink(ctx context.Context, pr proofOf) error {
+	id := newUUID()
+	email := "probe-" + id + "@probe.invalid" // lower case already: it is its own key
+	err := m.asPerson(ctx, id, func(tx z0.Tx) error {
+		if _, _, e := createUser(tx, id, email, email, false); e != nil {
 			return e
 		}
-		if _, e = tx.Create("login_identity", map[string]any{"issuer": pr.iss, "subject": pr.sub, "user_id": id}); e != nil {
+		return errLinkProbe
+	})
+	if !errors.Is(err, errLinkProbe) {
+		return err
+	}
+	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
+		if _, e := tx.SQL().Exec(tx.Context(), `INSERT INTO users (id, version, created_at, updated_at, email, email_key) VALUES ($1, 1, now(), now(), $2, $2)`, id, email); e != nil {
+			return e
+		}
+		if _, e := tx.Create("login_identity", map[string]any{"issuer": pr.iss, "subject": pr.sub, "user_id": id}); e != nil {
 			return e
 		}
 		return errLinkProbe
@@ -131,11 +146,21 @@ func (m *Module) canLink(ctx context.Context, pr proofOf, email, key string) err
 	return err
 }
 
-// proofDigest is the digest a used proof is kept under: the token is never stored.
-func proofDigest(token string) []byte {
-	d := sha256.Sum256([]byte("z0.proof\x00" + token))
-	return d[:]
+// proofDigest is the digest a used proof is kept under: of what the verifier vouched for (issuer, subject, token id and issue time), never of the token's
+// bytes, which can be spelled twice (an ECDSA signature (r, s) is valid as (r, n-s)), and never stored itself. Two tokens of one person issued in the same
+// second and with no jti are one proof: the second is refused, which is harmless.
+func proofDigest(pr proofOf) []byte {
+	h := sha256.New()
+	h.Write([]byte("z0.proof\x00"))
+	for _, part := range []string{pr.iss, pr.sub, pr.jti} {
+		fmt.Fprintf(h, "%d:%s", len(part), part) // length first: no two lists of parts spell alike
+	}
+	fmt.Fprintf(h, "%d", pr.iat.UnixNano())
+	return h.Sum(nil)
 }
+
+// proofMaxAgeMax is the upper bound of identity.proof.max_age: the longest a proof's iat may lie from now.
+const proofMaxAgeMax = time.Hour
 
 // proof verifies token with the verifiers [Module.Linked] kept, in turn: the first that accepts it gives the pair (the others are asked only when one
 // refuses). When none accepts, the answer is the verifier's outage if one had it, else a refusal. It reads what a link needs of the Principal: the pair
@@ -159,7 +184,7 @@ func (m *Module) proof(ctx context.Context, verifiers []z0.Verifier, token strin
 	if err != nil {
 		return pr, err
 	}
-	pr = proofOf{iss: asString(p.Claims["iss"]), sub: asString(p.Claims["sub"]), nonce: asString(p.Claims["nonce"])}
+	pr = proofOf{iss: asString(p.Claims["iss"]), sub: asString(p.Claims["sub"]), nonce: asString(p.Claims["nonce"]), jti: asString(p.Claims["jti"])}
 	if t, ok := numericDate(p.Claims["iat"]); ok {
 		pr.iat = t
 	}
@@ -188,7 +213,13 @@ func (m *Module) doorProof(ctx context.Context, token string) (proofOf, error) {
 	if pr.iat.IsZero() || z0.At(ctx).Sub(pr.iat).Abs() > age {
 		return proofOf{}, invalidToken()
 	}
-	pr.digest, pr.until = proofDigest(token), cmp.Or(pr.exp, pr.iat.Add(age))
+	// The digest is kept until no verifier takes the proof any more: its exp, or the latest iat + max_age the setting allows (the setting may be raised
+	// later), and the clock skew a verifier allows past exp, so a use inside the skew finds the record.
+	pr.digest, pr.until = proofDigest(pr), pr.iat.Add(proofMaxAgeMax)
+	if pr.exp.After(pr.until) {
+		pr.until = pr.exp
+	}
+	pr.until = pr.until.Add(oidc.MaxClockSkew)
 	return pr, nil
 }
 
