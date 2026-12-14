@@ -36,6 +36,10 @@ const newestMigration = marksMigration
 // link_subject: New refuses a database without the pair columns.
 const signupMigration = "20270101000001_identity_signup_mode.sql"
 
+// doorProofMigration is the file that adds the table identity.proof_used (a proof of a door works once) and identity.otp.signup_client (the client a
+// sign-up went through, whose mode the verify asks again): New refuses a database without them.
+const doorProofMigration = "20270101000002_identity_door_proof.sql"
+
 // keyMinterMigration is the file whose trigger function holds a key's scopes and audience within its minter's token at the mint, and at an
 // activate asks only that the activator's token is live: core makes and activates the key, the Hook no longer checks it. New refuses a
 // database that still has an earlier function (20261220000000, which holds nothing, or 20261231000003, which ties an activate to the key's actor).
@@ -111,7 +115,8 @@ type Module struct {
 	leftKeys  time.Duration // how long the deletes of the keys a reset left (more than one Do ends) may run after its commit
 }
 
-// probeSQL is the one probe of [New], eleven booleans in the order of its Scan (the last: the pair columns of identity.otp): the index of the newest migration of the module, valid (the earlier ones
+// probeSQL is the one probe of [New], twelve booleans in the order of its Scan (the last two: the pair columns of identity.otp, then the table of used
+// proofs and the client column): the index of the newest migration of the module, valid (the earlier ones
 // come before it, and the table users and api_keys, which its first file references, with them), the key trigger of 20261216000000 where the key
 // table has one (the publication wait lives only there) and the column kind of the resource APIKey, which the app generates; then one flag for each
 // later migration (the keys, the credential stamp, the marks, the sessions, the key minter, the second factor and the links).
@@ -142,7 +147,9 @@ const probeSQL = `SELECT
 		to_regclass('public.login_identities') IS NOT NULL
 		  AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('identity.otp') AND conname = 'otp_purpose_check' AND pg_get_constraintdef(oid) LIKE '%link%')
 		  AND EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.issued_max') AND prosrc LIKE '%login_identities%'),
-		(SELECT count(*) FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'otp' AND column_name IN ('link_issuer', 'link_subject')) = 2`
+		(SELECT count(*) FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'otp' AND column_name IN ('link_issuer', 'link_subject')) = 2,
+		to_regclass('identity.proof_used') IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'otp' AND column_name = 'signup_client')`
 
 // New checks that the tables exist in the database of pool (the table users and the schema identity: see [Migrations]) and
 // starts the module. pool must be the primary: the throttle counts its own commits.
@@ -155,8 +162,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if err != nil {
 		return nil, err
 	}
-	var migrated, keyKind, keyDigest, credentials, failedAt, marks, sessions, keyMinter, mfaFields, logins, signupPairs bool
-	if err := pool.QueryRow(ctx, probeSQL).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter, &mfaFields, &logins, &signupPairs); err != nil {
+	var migrated, keyKind, keyDigest, credentials, failedAt, marks, sessions, keyMinter, mfaFields, logins, signupPairs, doorProofs bool
+	if err := pool.QueryRow(ctx, probeSQL).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter, &mfaFields, &logins, &signupPairs, &doorProofs); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	if !migrated {
@@ -191,6 +198,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	if !signupPairs {
 		return nil, errors.New("identity: the columns link_issuer and link_subject of identity.otp do not exist: apply " + signupMigration + " of identity.Migrations() (a sign-up with an identity proof keeps its pair until the code is verified)")
+	}
+	if !doorProofs {
+		return nil, errors.New("identity: the table identity.proof_used or the column signup_client of identity.otp do not exist: apply " + doorProofMigration + " of identity.Migrations() (a proof of a sign-up or an accept works once, and a verify asks its client's mode again)")
 	}
 	if cfg.SignupOpen && cfg.Issuer != "" {
 		return nil, errors.New("identity: Config.SignupOpen is the global switch of a module without the provider: with Config.Issuer the mode of each client (ClientSpec.Signup, the field signup of oauth_clients) decides who may sign up")

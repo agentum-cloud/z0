@@ -32,6 +32,7 @@ func newProviderInviteRig(t *testing.T) *invRig {
 	_, tk := r.user(t, "admin@example.com")
 	r.admin = s(tk, "access_token")
 	setTable(t, r.srv.URL, "invitation", rowsTable("", inviteFlowRows, inviteAdminRow))
+	r.mails.next(t) // the verify code of the admin's own sign-up: the inbox is empty for the test
 	return r
 }
 

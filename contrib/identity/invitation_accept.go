@@ -33,9 +33,10 @@ const inviteSQL = `SELECT id::text, email FROM invitations WHERE token_hash = $1
 // throttle counted before anything is read, and the whole accept is one SERIALIZABLE Do: of two accepts of one token the loser finds no
 // pending invitation. A disabled user's address is refused with nothing written.
 //
-// With the provider the body names the client the accept goes through, and its mode must be invitation or open (anything else is the same 401).
-// A body that carries a proof (another provider's token holding this API's audience) links the user the accept MADE to its sign-in; for an
-// address that already has a user the accept links nothing and answers the same 204. A pair that is linked already is a 409 with nothing written.
+// With the provider the body names the client the accept goes through, and its mode must be invitation or open (anything else is the same 401,
+// before a proof is verified). A body that carries a proof (another provider's token holding this API's audience, fresh and never used before:
+// doorProof, spendProof; a stale or used one is the same 401) links the user the accept MADE to its sign-in; for an address that already has a user
+// the accept links nothing and answers the same 204. A pair that is linked already is a 409 with nothing written.
 //
 // Law: Invite.invite_once, Invite.accept_no_role, Invite.accept_refusal_uniform, Accounts.account_through_admitted_door, Accounts.link_needs_both
 func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +47,17 @@ func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
 	h := inviteDigest(asString(b["token"]))
 	if !m.gate(w, r, "invite", h, false) { // counted before judged
 		return
+	}
+	if m.provider() { // the cheap look first, from the pool: a client that admits no accept costs no call to a verifier (the read in the Do decides)
+		switch ok, e := admitted(r.Context(), m.pool, asString(b["client_id"]), modeInvitation, modeOpen); {
+		case e != nil:
+			busy(w, "the invitation could not be accepted", e)
+			return
+		case !ok:
+			m.event(r, "invite", "refused")
+			badInvitation(w)
+			return
+		}
 	}
 	var pr proofOf
 	if token := asString(b["proof"]); token != "" {
@@ -65,8 +77,13 @@ func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
 		uid, ended = "", ""
 		ctx, db := tx.Context(), tx.SQL()
 		if m.provider() {
-			if admitted, e := admits(tx, asString(b["client_id"]), modeInvitation, modeOpen); e != nil || !admitted { // first: a patch of the mode that commits first is a conflict
+			if open, e := admits(tx, asString(b["client_id"]), modeInvitation, modeOpen); e != nil || !open { // first: the mode of the door's snapshot
 				return cmp.Or(e, errInviteRefused)
+			}
+		}
+		if pr.sub != "" {
+			if e := spendProof(tx, pr); e != nil {
+				return e
 			}
 		}
 		var id, email string
@@ -111,7 +128,7 @@ func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
 		m.endLeftKeys(r.Context(), ended) // more keys than one Do ends: they stopped authenticating at the commit
 	}
 	switch {
-	case errors.Is(err, errInviteRefused):
+	case errors.Is(err, errInviteRefused), errors.Is(err, errProofUsed):
 		m.event(r, "invite", "refused")
 		badInvitation(w)
 	case conflict(err): // the pair is linked already (the unique index): nothing was written, the invitation stays pending

@@ -3,7 +3,22 @@
 
 package identity
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
+
+// The freshness of the proof of a door is a setting of the provider alone, 5 minutes by default (no value is hard-coded in the check).
+func TestTheProofFreshnessIsASettingOfTheProvider(t *testing.T) {
+	t.Parallel()
+	if a := newAccountSettings(Config{}, options{}); a.proofMaxAge != nil {
+		t.Error("identity.proof.max_age is a setting of a module with no provider")
+	}
+	p := newAccountSettings(Config{Issuer: "http://localhost"}, options{}).proofMaxAge
+	if p == nil || p.Key != "identity.proof.max_age" || p.Default != 5*time.Minute || p.Min != time.Minute || p.Max != time.Hour {
+		t.Errorf("the setting of the provider is %+v, want identity.proof.max_age, 5 minutes in 1 minute to 1 hour", p)
+	}
+}
 
 // The floor of a password (AddUser, the CLI, the wire) and the bounds of a code are the bounds of their settings: one source each.
 func TestTheSettingsBoundsAreTheWireConstants(t *testing.T) {

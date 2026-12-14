@@ -42,7 +42,7 @@ const maxRedirects = 10
 
 // The sign-in modes of a client (its field signup): what an outside sign-in or an invitation may do through the client. closed admits neither,
 // invitation admits an accepted invitation, open admits that and a sign-up. There is no default and no mapping from a purpose to a mode: the
-// admin or the owner picks one for each client. A registered (dynamic) client has none (NULL), which admits nothing.
+// admin (or the deploy, by [ClientSpec.Signup]) picks one for each client. A registered (dynamic) client has none (NULL), which admits nothing.
 const (
 	modeClosed     = "closed"
 	modeInvitation = "invitation"
@@ -52,20 +52,26 @@ const (
 // errDoorClosed rolls the Do of a door back when the client's mode does not admit it: nothing is written.
 var errDoorClosed = errors.New("identity: the client's sign-in mode does not admit this door")
 
-// admits reads the client in the transaction of a door (the first statement of its Do, so a concurrent patch of the mode is a serialization
-// conflict, never a stale read) and says whether its mode is one of modes. An unknown, deleted, registered or metadata-document client has no
-// mode and admits nothing.
+// admits reads the client in the transaction of a door (the first statement of its Do, so the mode is the one the door's snapshot sees: a patch is
+// in effect for every door that starts after it commits) and says whether its mode is one of modes. An unknown, deleted, registered or
+// metadata-document client has no mode and admits nothing.
 //
 // Law: Accounts.account_through_admitted_door
 func admits(tx z0.Tx, clientID string, modes ...string) (bool, error) {
-	c, found, err := readClient(tx.Context(), tx.SQL(), clientID)
+	return admitted(tx.Context(), tx.SQL(), clientID, modes...)
+}
+
+// admitted is admits for any reader: a door looks at it from the pool before it spends a hash or a call to a verifier (the Do's read is the one that
+// decides), and the verify of a sign-up looks again in its own transaction.
+func admitted(ctx context.Context, q queryer, clientID string, modes ...string) (bool, error) {
+	c, found, err := readClient(ctx, q, clientID)
 	return found && slices.Contains(modes, c.signup), err
 }
 
 // OAuthClient is the resource of the OAuth clients of the provider, the table oauth_clients: who may write one (register it, change its
 // redirect addresses, its scopes, its ceiling) is for the rows of the policy, with the kind and the actor of the requester and the record
 // as it is. The module's Hook fills client_id (random) and owner (the requester). What widens a client (trusted, pkce_required false, a person
-// ceiling, a resource, an actor, a way of authenticating but none) is for the rows: a registrant's rows state the safe values in their
+// ceiling, a resource, an actor, a way of authenticating but none, a sign-in mode but closed) is for the rows: a registrant's rows state the safe values in their
 // conditions on a create and list the fields a patch may change. A confidential client's secret is not here: it is the row of [OAuthClientSecret]
 // (a public, dynamic or CIMD client has none). The Hook of a delete ends every live grant of the client through the engine
 // (a delete of oauth_grant for each, as an inner write of the delete): the rows of oauth_grant must let the actor of the delete end them,
@@ -93,7 +99,7 @@ func (OAuthClient) Fields() []z0.Field {
 		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the module's own write; a registrant's rows leave it out."),
 		z0.String("actor").MaxLen(36).Optional().Immutable().Comment("The id of the user a machine acts as: a client with one signs in as itself (client_credentials) and has no redirect address. Set by the module's own write (WithClients); a registrant's rows leave it out."),
 		z0.String("owner").MaxLen(255).Optional().Immutable().Filter().Comment("The id of the user who registered the client."),
-		z0.Enum("signup").Values(modeClosed, modeInvitation, modeOpen).Optional().Filter().Comment("What a sign-in through this client may do for a person with no account: closed admits nothing, invitation admits the accept of an invitation, open admits that and a sign-up. Required at a create, with no default: the admin or the owner picks it. A registered client has none, which admits nothing; clearing it fails closed."),
+		z0.Enum("signup").Values(modeClosed, modeInvitation, modeOpen).Optional().Filter().Comment("What a sign-in through this client may do for a person with no account: closed admits nothing, invitation admits the accept of an invitation, open admits that and a sign-up. Required at a create, with no default: the admin (or the deploy) picks it; a registrant's rows admit closed only. A registered client has none, which admits nothing; clearing it fails closed."),
 	}
 }
 
@@ -141,7 +147,7 @@ func (o OAuthClient) Hook() z0.Hook {
 			return z0.FieldError{Field: "/signup", Code: "required", Detail: "a client has a sign-in mode, picked at its create: closed, invitation or open"}
 		}
 		// What widens a client past what a registrant should give it (trusted, pkce_required false, a person ceiling, a resource, an
-		// actor) is for the rows of the app: a row names the who and, in its `fields` (a patch) or its conditions on the record (a create), the
+		// actor, a sign-in mode but closed) is for the rows of the app: a row names the who and, in its `fields` (a patch) or its conditions on the record (a create), the
 		// values it admits (docs/identity.md "The rows of the module").
 		if o.declared != nil {
 			as, _ := rec["allowed_scopes"].(string)

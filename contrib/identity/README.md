@@ -88,7 +88,7 @@ The lifetimes (`WithAccessTTL`, `WithRefreshTTL`, `WithReuseGrace`) are the defa
 `identity.token.absolute_ttl` and `identity.token.reuse_grace` (whole milliseconds), which `Plugin()` declares: with `contrib/settings` wired, a stored value
 changes them live and wins over the option; without it the options are the values. The account settings are declared the same way:
 `identity.signup.open` (without the provider only), `identity.login.allow_unverified`, `identity.otp.ttl`, `identity.otp.attempts`, `identity.otp.digits`, `identity.otp.send_rate`,
-`identity.password.min_length`, `identity.mfa.pending_ttl`, `identity.mfa.pending_attempts`, `identity.mfa.confirm_ttl`, `identity.invite.ttl` and `identity.api_key.max_ttl`
+`identity.password.min_length`, `identity.mfa.pending_ttl`, `identity.mfa.pending_attempts`, `identity.mfa.confirm_ttl`, `identity.invite.ttl`, `identity.proof.max_age` (with the provider only) and `identity.api_key.max_ttl`
 (defaults and bounds: docs/identity.md, "Account settings").
 
 **Verify** (`id.Verify`, a `z0.Verifier`) takes an access token or a key. A refresh token and a token with another prefix are refused before

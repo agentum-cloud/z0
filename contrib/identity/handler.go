@@ -62,10 +62,12 @@ func hashFailed(w http.ResponseWriter, err error) {
 // in both cases, for a taken address with no user, so that nobody can use it.
 //
 // Who may sign up: without the provider, the setting identity.signup.open; with it, the mode of the client the body names (open only: a closed,
-// invitation, unknown or registered client answers 404, as a closed sign-up does). The body carries a password or an identity proof, never both:
-// a proof's pair (issuer, subject) is kept with the challenge of a new user and linked to it when the code is verified (win), and the code mailed
-// to the address is what proves the address. A pair that is linked already takes the path of a taken address: no user, a dead challenge, the same
-// 202 and no mail.
+// invitation, unknown or registered client answers 404, as a closed sign-up does, before a proof is verified or a password hashed). The body carries a
+// password or an identity proof, never both: a proof must be fresh and works once (doorProof, spendProof), its pair (issuer, subject) is kept with the
+// challenge of a new user and linked to it when the code is verified (win), and the code mailed to the address is what proves the address. A pair that is
+// linked already takes the path of a taken address: no user, a dead challenge, the same 202 and no mail. Before anything is kept, a proof's sign-up
+// asks the rows what the verify will ask (canLink): an app with no row for the module's get of the user a link names is refused here (403), with nothing
+// written, and not after a code that could never verify.
 //
 // Law: Accounts.account_through_admitted_door, Accounts.door_names_new_account
 func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +79,16 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	s, ok := readSignup(w, r)
 	if !ok {
 		return
+	}
+	if m.provider() { // the cheap look first, from the pool; the read in the Do below is the one that decides
+		switch open, e := admitted(ctx, m.pool, s.ClientID, modeOpen); {
+		case e != nil:
+			busy(w, "signup failed", e)
+			return
+		case !open:
+			problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
+			return
+		}
 	}
 	if s.Password != "" && !m.passwordOK(ctx, s.Password) { // before the address is looked at: the answer says nothing about it
 		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(ctx), 0)
@@ -109,6 +121,18 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ch := m.challenge(ctx)
+	if pr.sub != "" { // before anything is kept: the verify will make a link, and the rows must let it
+		e := m.canLink(ctx, pr, s.Email, key)
+		if errors.Is(e, errNoUserRead) {
+			slog.Error("identity: the rows of the application do not let the module get the user a link names: the sign-up with a proof is refused", "error", e)
+			problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let this sign-up link a sign-in", 0)
+			return
+		}
+		if e != nil {
+			busy(w, "signup failed", e)
+			return
+		}
+	}
 	// One Do as the new user itself (the person of the event): the mode of the client, create-if-absent through the engine, then the one statement
 	// of signupSQL, the same for a new and a taken address, so what the transaction asks of the database does not tell them apart. Only the module
 	// learns made.
@@ -118,12 +142,15 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	err = m.asPerson(ctx, newID, func(tx z0.Tx) error {
 		made, to = false, ""
 		if m.provider() {
-			if open, e := admits(tx, s.ClientID, modeOpen); e != nil || !open { // first: a patch of the mode that commits first is a conflict, never a stale read
+			if open, e := admits(tx, s.ClientID, modeOpen); e != nil || !open { // first: the mode of the door's snapshot
 				return cmp.Or(e, errDoorClosed)
 			}
 		}
 		id, linked := newID, false
 		if pr.sub != "" {
+			if e := spendProof(tx, pr); e != nil {
+				return e
+			}
 			if e := tx.SQL().QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM login_identities WHERE issuer = $1 AND subject = $2 AND deleted_at IS NULL)`, pr.iss, pr.sub).Scan(&linked); e != nil {
 				return e
 			}
@@ -134,18 +161,25 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 				return e
 			}
 		}
-		var issuer, subject *string // kept with the challenge of a new user only, and linked when its code is verified
+		var issuer, subject, client *string // kept with the challenge of a new user only: the pair is linked, and the client's mode asked again, when its code is verified
 		if made && pr.sub != "" {
 			issuer, subject = &pr.iss, &pr.sub
 		}
-		e := tx.SQL().QueryRow(tx.Context(), signupSQL, id, hash, made, ch.id, ch.digest, key, ch.ttl.Seconds(), z0.At(tx.Context()), issuer, subject).Scan(&to)
+		if made && m.provider() {
+			client = &s.ClientID
+		}
+		e := tx.SQL().QueryRow(tx.Context(), signupSQL, id, hash, made, ch.id, ch.digest, key, ch.ttl.Seconds(), z0.At(tx.Context()), issuer, subject, client).Scan(&to)
 		if errors.Is(e, pgx.ErrNoRows) { // a linked pair made no user: the challenge is dead and nothing is mailed
 			return nil
 		}
 		return e
 	})
-	if errors.Is(err, errDoorClosed) {
+	switch {
+	case errors.Is(err, errDoorClosed):
 		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
+		return
+	case errors.Is(err, errProofUsed):
+		problem(w, linkBad.status, linkBad.code, linkBad.detail, 0)
 		return
 	}
 	if err != nil {

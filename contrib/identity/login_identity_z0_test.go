@@ -22,17 +22,26 @@ import (
 // idp is the double of another provider: a z0.Verifier that knows the tokens it issued, with the claims of a verified ID token (iss, sub, nonce, iat)
 // and this API's audience. The signature and the discovery are oidc's own tests; what a link asks of the verifier is the claims.
 type idp struct {
-	mu   sync.Mutex
-	toks map[string]z0.Principal
+	mu    sync.Mutex
+	toks  map[string]z0.Principal
+	calls int // how many tokens the verifier was asked about
 }
 
 const idpIssuer = "https://idp.example"
 
 func newIdP() *idp { return &idp{toks: map[string]z0.Principal{}} }
 
+// asked is how many tokens the verifier has been asked about.
+func (d *idp) asked() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.calls
+}
+
 func (d *idp) verify(_ context.Context, tok string) (z0.Principal, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.calls++
 	p, ok := d.toks[tok]
 	if !ok {
 		return z0.Principal{}, fmt.Errorf("idp double: unknown token: %w", z0.ErrInvalidToken)

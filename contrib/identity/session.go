@@ -575,7 +575,7 @@ const (
 	pruneBudget = time.Minute
 )
 
-// Prune deletes the tokens that have expired, found by their expiry (an index), the authorization requests that have expired (consumed or not), and deletes the keys that have expired or that a change of their owner's credentials left, and the registered clients nobody uses (as the module, through the engine, see pruneKeys and
+// Prune deletes the tokens that have expired, found by their expiry (an index), the authorization requests that have expired (consumed or not), the digests of the proofs of a door that have ended, and deletes the keys that have expired or that a change of their owner's credentials left, and the registered clients nobody uses (as the module, through the engine, see pruneKeys and
 // pruneClients; the rows stay, soft-deleted), pruneBatch rows a statement with a short pause after a full one, and returns how many. It never deletes a live token: a token is live until its
 // expires_at, a refresh token that was used stays until then so that its reuse is still seen, and a revoked token stays until its own
 // expiry. Call it now and then (a cron, a timer): nothing runs it for you. A provider's registered clients go through the engine, as the module
@@ -586,6 +586,8 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 	for _, q := range []string{
 		`DELETE FROM identity.token WHERE digest IN (SELECT digest FROM identity.token WHERE expires_at <= now() LIMIT $1)`,
 		`DELETE FROM identity.auth_request WHERE digest IN (SELECT digest FROM identity.auth_request WHERE expires_at <= now() LIMIT $1)`,
+		// a proof of a door whose end has passed is refused by its own end: its digest is no more needed
+		`DELETE FROM identity.proof_used WHERE digest IN (SELECT digest FROM identity.proof_used WHERE expires_at <= now() LIMIT $1)`,
 		// a client metadata document past its use stays while a grant or a live token stands on it: its redirect addresses are what a document that
 		// returns is compared with
 		deadDocuments,

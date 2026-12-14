@@ -20,6 +20,7 @@ type accountSettings struct {
 	pendingAttempts             *z0.Setting[int]
 	maxKeyTTL                   *z0.Setting[time.Duration]
 	inviteTTL                   *z0.Setting[time.Duration]
+	proofMaxAge                 *z0.Setting[time.Duration] // the provider's only: how far from now the iat of a door's proof may lie
 }
 
 func newAccountSettings(cfg Config, o options) accountSettings {
@@ -41,6 +42,9 @@ func newAccountSettings(cfg Config, o options) accountSettings {
 	}
 	if cfg.Issuer == "" { // with the provider the mode of the client decides who may sign up, never a global switch
 		a.signupOpen = on("identity.signup.open", "Whether anyone may sign up (POST /signup). Off: the route answers 404. Only without the provider: with it, the mode of each client decides.", cfg.SignupOpen)
+	} else { // only a provider has doors that take another provider's proof
+		a.proofMaxAge = dur("identity.proof.max_age", "How far from now the issue time (iat) of another provider's ID token may lie for a sign-up or an accept of an invitation to take it as a proof; a proof also works once. A longer time leaves a stolen live token usable longer.",
+			5*time.Minute, time.Minute, time.Hour)
 	}
 	return a
 }
@@ -55,6 +59,9 @@ func (a accountSettings) all() []z0.AnySetting {
 	var all []z0.AnySetting
 	if a.signupOpen != nil { // none with the provider
 		all = append(all, a.signupOpen)
+	}
+	if a.proofMaxAge != nil { // none without the provider
+		all = append(all, a.proofMaxAge)
 	}
 	return append(all, a.allowUnverified, a.otpTTL, a.otpAttempts, a.otpDigits, a.otpSendRate, a.passwordMin, a.pendingTTL, a.pendingAttempts, a.confirmTTL, a.maxKeyTTL, a.inviteTTL)
 }

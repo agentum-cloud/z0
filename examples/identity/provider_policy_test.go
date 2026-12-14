@@ -439,6 +439,53 @@ func TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest(t *testing.T) 
 	}
 }
 
+// TestARegistrantCannotOpenSignup: the sign-in mode of a client is the admin's to pick. The shipped row `register` admits a create whose signup is
+// closed and no other, so a person (or an agent) cannot make a client through which anyone may sign up; the admin the row admin-writes-clients names can.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestARegistrantCannotOpenSignup(t *testing.T) {
+	r := newRig(t, nil)
+	if _, err := r.pool.Exec(context.Background(), `WITH p AS (UPDATE identity.password SET user_id = $1::uuid WHERE user_id = (SELECT id FROM users WHERE email = $2)) UPDATE users SET id = $1::uuid WHERE email = $2`, adminID, bobMail); err != nil {
+		t.Fatal(err)
+	}
+	ann, admin := r.login(annMail), r.login(bobMail)
+	create := func(token, mode string) (int, string) {
+		return r.api(token, "POST", "/oauth_clients", fmt.Sprintf(`{"name":"mode-%s","redirect_uris":[%q],"allowed_scopes":"notes:read","kind_ceiling":"agent","signup":%q}`, mode, appCallback, mode))
+	}
+	for _, mode := range []string{"open", "invitation"} {
+		if st, out := create(ann, mode); st != 403 {
+			t.Errorf("a person creates a client with the mode %s: %d %s, want 403", mode, st, out)
+		}
+	}
+	if n := r.count(`SELECT count(*) FROM oauth_clients WHERE signup IN ('open', 'invitation')`); n != 0 {
+		t.Errorf("a refused create left %d clients that admit a sign-up", n)
+	}
+	if st, out := create(ann, "closed"); st != 201 {
+		t.Errorf("a person creates a closed client: %d %s, want 201", st, out)
+	}
+	if st, out := create(admin, "open"); st != 201 {
+		t.Errorf("the admin creates an open client: %d %s, want 201", st, out)
+	}
+	if n := r.count(`SELECT count(*) FROM oauth_clients WHERE signup = 'open'`); n != 1 {
+		t.Errorf("%d open clients, want the admin's one", n)
+	}
+	// a patch of the person's own client may not open it either: own-change lists no signup in its fields
+	st, out, id := r.apiClient(ann, "Ann's closed app", "agent")
+	if st != 201 {
+		t.Fatalf("register: %d %s", st, out)
+	}
+	req := httptest.NewRequest("GET", "/oauth_clients/"+rowID(r, id), nil)
+	req.Header.Set("Authorization", "Bearer "+ann)
+	etag := r.serve(req).Header().Get("ETag")
+	req = httptest.NewRequest("PATCH", "/oauth_clients/"+rowID(r, id), strings.NewReader(`{"signup":"open"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+ann)
+	req.Header.Set("If-Match", etag)
+	if w := r.serve(req); w.Code < 400 {
+		t.Errorf("an owner opens their own client: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func rowID(r *rig, clientID string) (id string) {
 	r.t.Helper()
 	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_clients WHERE client_id = $1`, clientID).Scan(&id); err != nil {

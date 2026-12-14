@@ -73,7 +73,8 @@
               {"field": "pkce_required", "eq": true},
               {"field": "token_endpoint_auth_method", "eq": "none"},
               {"field": "resource", "eq": null},
-              {"field": "actor", "eq": null}
+              {"field": "actor", "eq": null},
+              {"field": "signup", "eq": "closed"}
             ]
           }
         },

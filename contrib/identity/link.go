@@ -4,10 +4,13 @@
 package identity
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
@@ -84,8 +87,55 @@ func (m *Module) linkVerifiers() []z0.Verifier {
 	return slices.Clone(m.proofVs)
 }
 
-// proofOf is the pair and the nonce an identity proof holds.
-type proofOf struct{ iss, sub, nonce string }
+// proofOf is the pair and the nonce an identity proof holds, with its issue time and end (zero when the token has none: the verifier checked exp already),
+// and, for a proof of a door, the digest it is kept under once used and the instant that digest may go.
+type proofOf struct {
+	iss, sub, nonce string
+	iat, exp        time.Time
+	digest          []byte
+	until           time.Time
+}
+
+// errProofUsed rolls the Do of a door back: the proof was used before, so nothing is written.
+var errProofUsed = errors.New("identity: the proof was used before")
+
+// errNoUserRead is the answer of [Module.canLink] when the rows of the app give the module no get of the user a link names.
+var errNoUserRead = errors.New("identity: the rows do not let the module get the user")
+
+// errLinkProbe ends the Do of canLink: it is always rolled back.
+var errLinkProbe = errors.New("identity: the link probe is rolled back")
+
+// canLink asks the rows, before a sign-up with a proof keeps anything, what the verify will ask of them: the create of a link of this pair to the user of
+// the address, as the module with no person (the check of the reference to the user asks for the module's get of it, which no read of the module can
+// ask for itself: Tx.Get is raw, Allowed drops the handler's mark). It is one Do that makes the user (or finds the one that has the address, as the
+// sign-up does, so a new and a taken address are asked alike) and the link, and always ends in [errLinkProbe]: nothing is committed, no outbox row is
+// left. It answers [errNoUserRead] when the reference is refused; a pair that is linked already (a conflict) is for the sign-up's own path to answer,
+// and any other error is the database's or the rows'.
+func (m *Module) canLink(ctx context.Context, pr proofOf, email, key string) error {
+	err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
+		id, _, e := createUser(tx, newUUID(), email, key, false)
+		if e != nil {
+			return e
+		}
+		if _, e = tx.Create("login_identity", map[string]any{"issuer": pr.iss, "subject": pr.sub, "user_id": id}); e != nil {
+			return e
+		}
+		return errLinkProbe
+	})
+	switch {
+	case errors.Is(err, errLinkProbe), conflict(err):
+		return nil
+	case z0.Code(err) == codeUnknownReference:
+		return errNoUserRead
+	}
+	return err
+}
+
+// proofDigest is the digest a used proof is kept under: the token is never stored.
+func proofDigest(token string) []byte {
+	d := sha256.Sum256([]byte("z0.proof\x00" + token))
+	return d[:]
+}
 
 // proof verifies token with the verifiers [Module.Linked] kept, in turn: the first that accepts it gives the pair (the others are asked only when one
 // refuses). When none accepts, the answer is the verifier's outage if one had it, else a refusal. It reads what a link needs of the Principal: the pair
@@ -109,7 +159,13 @@ func (m *Module) proof(ctx context.Context, verifiers []z0.Verifier, token strin
 	if err != nil {
 		return pr, err
 	}
-	pr = proofOf{asString(p.Claims["iss"]), asString(p.Claims["sub"]), asString(p.Claims["nonce"])}
+	pr = proofOf{iss: asString(p.Claims["iss"]), sub: asString(p.Claims["sub"]), nonce: asString(p.Claims["nonce"])}
+	if t, ok := numericDate(p.Claims["iat"]); ok {
+		pr.iat = t
+	}
+	if t, ok := numericDate(p.Claims["exp"]); ok {
+		pr.exp = t
+	}
 	if pr.iss == "" || pr.sub == "" || needNonce && pr.nonce == "" || len(pr.iss) > 255 || len(pr.sub) > 255 || !slices.Contains(p.Audience, m.cfg.Resource) {
 		return proofOf{}, invalidToken()
 	}
@@ -117,12 +173,34 @@ func (m *Module) proof(ctx context.Context, verifiers []z0.Verifier, token strin
 }
 
 // doorProof is the proof a door of the provider (signup, accept) takes: only a provider has clients, whose modes admit an outside identity, so
-// a module without the provider refuses every proof. The proof is verified before anything is read or written.
+// a module without the provider refuses every proof. The proof is verified before anything is read or written, and it must be fresh: its iat lies
+// within identity.proof.max_age of now (either side), else it is refused as every refusal is. It carries no nonce, so a live token a thief has would
+// work again and again: [spendProof] makes it work once (ASVS 5.0 V10.5.1).
 func (m *Module) doorProof(ctx context.Context, token string) (proofOf, error) {
 	if !m.provider() {
 		return proofOf{}, invalidToken()
 	}
-	return m.proof(ctx, m.linkVerifiers(), token, false)
+	pr, err := m.proof(ctx, m.linkVerifiers(), token, false)
+	if err != nil {
+		return proofOf{}, err
+	}
+	age := m.acct.proofMaxAge.Get(ctx)
+	if pr.iat.IsZero() || z0.At(ctx).Sub(pr.iat).Abs() > age {
+		return proofOf{}, invalidToken()
+	}
+	pr.digest, pr.until = proofDigest(token), cmp.Or(pr.exp, pr.iat.Add(age))
+	return pr, nil
+}
+
+// spendProof makes the proof of a door work once: it keeps its digest until the proof's end, in the transaction of the door, so a door that writes
+// nothing spends nothing. A digest that is kept already is [errProofUsed]. Two doors that use one proof at once meet in the primary key: one is run
+// again (40001) and finds the digest.
+func spendProof(tx z0.Tx, pr proofOf) error {
+	tag, err := tx.SQL().Exec(tx.Context(), `INSERT INTO identity.proof_used (digest, expires_at) VALUES ($1, $2) ON CONFLICT DO NOTHING`, pr.digest, pr.until)
+	if err == nil && tag.RowsAffected() == 0 {
+		return errProofUsed
+	}
+	return err
 }
 
 // link is the override of the action link of the user, POST /users/{id}/link (a person's own login, no Via): the identity proof is verified first,
