@@ -199,6 +199,7 @@ func (c config) specOptions(rs []model.Resource) []rest.Option {
 		o = append(o, rest.WithDocs(d))
 	}
 	o = append(o, c.overrideOptions(rs)...)
+	o = append(o, c.outboxOverrides(rs, nil)...) // the document only: the handlers are made with the store (newAPI)
 	if d, ok := c.settingsDocs(); ok {
 		o = append(o, rest.WithDocs(d))
 	}

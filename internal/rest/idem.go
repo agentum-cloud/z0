@@ -347,6 +347,9 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 		}
 	}
 	if body != nil && etag != "" {
+		if h.r.OnOutbox() { // the version of the view repeats for other contents (a wait gives an attempt back): a weak validator (RFC 9110 8.8.1); the moves of its rows ignore If-Match, and ifMatch never matches a weak tag
+			etag = "W/" + etag
+		}
 		w.Header().Set("ETag", etag)
 	}
 	if res.location != "" {

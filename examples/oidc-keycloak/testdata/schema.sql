@@ -118,10 +118,14 @@ CREATE TABLE "z0_outbox" (
   "internal_by" text NULL,
   "kind" text NULL,
   "via" text NULL,
+  "message_id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "enqueued_at" timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY ("id", "handler")
 );
 
 CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
+
+CREATE UNIQUE INDEX "z0_outbox_message_id_key" ON "z0_outbox" ("message_id");
 
 CREATE TABLE "decision_versions" (
   "id" uuid NOT NULL,
@@ -436,3 +440,9 @@ CONSTRAINT "flow_scans_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REF
 
 ALTER TABLE "approvals" ADD
 CONSTRAINT "approvals_approval_request_id_fkey" FOREIGN KEY ("approval_request_id") REFERENCES "approval_requests" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+CREATE OR REPLACE VIEW outbox_messages AS SELECT
+  message_id AS id, (attempts * 4 + CASE status WHEN 'pending' THEN 1 WHEN 'claimed' THEN 2 WHEN 'dead' THEN 3 ELSE 4 END)::bigint AS version, created_at, created_at AS updated_at, actor AS created_by, kind AS created_kind, via AS created_via,
+  NULL::text AS updated_by, NULL::timestamptz AS deleted_at, NULL::text AS deleted_by,
+  handler, resource, record_id::text AS record_id, op, status, attempts::bigint AS attempts, due_at, last_error, action, request_id, id::text AS event_id
+FROM z0_outbox;

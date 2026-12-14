@@ -39,8 +39,13 @@ func TestMigrateDownWritesTheWayBack(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("down of both, allowed: %d %q %s", code, out, errs)
 	}
-	if b, err := os.ReadFile(strings.TrimSpace(out)); err != nil || !strings.Contains(string(b), "-- DESTRUCTIVE: DS102") {
+	b, err := os.ReadFile(strings.TrimSpace(out))
+	if err != nil || !strings.Contains(string(b), "-- DESTRUCTIVE: DS102") {
 		t.Errorf("the file: %v\n%s", err, b)
+	}
+	// every app has the flow handler, so the first file holds the view of the outbox: the undo drops it before the table it reads
+	if v, tbl := strings.Index(string(b), "DROP VIEW IF EXISTS outbox_messages"), strings.Index(string(b), `DROP TABLE "z0_outbox"`); v < 0 || tbl < v {
+		t.Errorf("the undo of the first file does not drop the view before the outbox:\n%s", b)
 	}
 	for _, n := range []string{"0", "-1", "3"} { // a real directory, so the exit 2 is the -n
 		if code, _, errs := do(t, g, one, "migrate", "down", "-dir", dir, "-n", n, "x"); code != 2 {

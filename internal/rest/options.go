@@ -56,8 +56,9 @@ type override struct {
 // WithOverride makes the handler serve the row with the operationId id by h, and the OpenAPI document describe it by doc (an operation
 // object: its operationId is the row's, and it needs a "responses" member). The row keeps its path, its method and its scope: h is called
 // under the checks of override (no Idempotency-Key, no Approval-Request, the token's scope for this row alone) and then does the rest,
-// through z0.Do, so the rows of the table judge what it writes. The row's own run, its If-Match and its body are not used, and /batch and
-// MCP, which never reach h, refuse the row as they refuse any action of Only. An id that is no row of the service is ignored here: the
+// through z0.Do, so the rows of the table judge what it writes. The row's own run, its If-Match and its body are not used, and /batch
+// never reaches h: it refuses the row. MCP's run reaches h through the control of the document, which a plugin's action of Only has none of (so
+// MCP refuses it) and core's outbox_message actions have (so MCP runs them as REST does). An id that is no row of the service is ignored here: the
 // root package's start check refuses it.
 func WithOverride(id string, h http.Handler, doc map[string]any) Option {
 	return func(o *options) {

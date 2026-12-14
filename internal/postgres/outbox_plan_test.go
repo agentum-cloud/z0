@@ -55,8 +55,8 @@ func seedOutbox(dueAt string) string { return seedTagged(dueAt, "NULL") }
 
 // seedTagged is seedOutbox with the tags column set to tags, an expression of g.
 func seedTagged(dueAt, tags string) string {
-	return `INSERT INTO z0_outbox (id, handler, resource, record_id, op, version, created_at, status, attempts, due_at, tags)
-		SELECT gen_random_uuid(), 'h', 'order', gen_random_uuid(), 'create', 1, now(), 'pending', 0, ` + dueAt + `, ` + tags + ` FROM generate_series(1, 100000) g`
+	return `INSERT INTO z0_outbox (id, handler, resource, record_id, op, version, created_at, status, attempts, due_at, tags, message_id, enqueued_at)
+		SELECT gen_random_uuid(), 'h', 'order', gen_random_uuid(), 'create', 1, now(), 'pending', 0, ` + dueAt + `, ` + tags + `, gen_random_uuid(), clock_timestamp() FROM generate_series(1, 100000) g`
 }
 
 // claimPlan is the plan of the claim over the rows seed inserts, all due long ago, in a transaction that is rolled back.

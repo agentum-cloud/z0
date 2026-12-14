@@ -49,7 +49,39 @@ func TestRunDeliversAndStops(t *testing.T) {
 	}
 }
 
-// contended refuses every write transaction the way a Store does after its own tries.
+// G7 M3 (Runner.orphan_discard_keeps_live_lease): the handler's deadline is no later than the claimed_until the claim wrote, so a discard of an
+// orphan whose lease ran out never deletes the row of a handler still running. The clock reads 10 s later after the claim: the deadline is then 50 s
+// from now, not 60 s (before the fix it was Lease from the moment after the claim, past claimed_until).
+func TestTheHandlersDeadlineIsNoLaterThanItsLease(t *testing.T) {
+	t.Parallel()
+	s := testdb.NewStore(t)
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		return tx.EnqueueAll([]model.Message{{ID: model.NewID(), Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	var reads, calls atomic.Int32
+	r := outbox.New(s, "h", func(ctx context.Context, m model.Message) error {
+		calls.Add(1)
+		if d, ok := ctx.Deadline(); !ok || d.After(m.ClaimedUntil) || m.ClaimedUntil.IsZero() {
+			t.Errorf("the handler's deadline is %v (set %v), claimed_until is %v: want a deadline no later than the lease", d, ok, m.ClaimedUntil)
+		}
+		return nil
+	})
+	r.Now = func() time.Time {
+		if reads.Add(1) == 1 {
+			return t0
+		}
+		return t0.Add(10 * time.Second)
+	}
+	if worked, err := r.Step(t.Context()); !worked || err != nil || calls.Load() != 1 {
+		t.Fatalf("step: %v %v, %d calls", worked, err, calls.Load())
+	}
+}
+
+// contended refuses every transaction the way a Store does after its own tries. The runner's claim, end and purge run at READ COMMITTED,
+// through ReadCommitted: Do is refused as well, so a runner that fell back to it would be counted.
 type contended struct {
 	model.Store
 	calls atomic.Int32
@@ -60,7 +92,12 @@ func (c *contended) Do(context.Context, func(model.Tx) error) error {
 	return model.ErrContention
 }
 
-// one transaction is one call of Store.Do: the Store retries inside, the runner does not run it again (it was up to 20 times).
+func (c *contended) ReadCommitted(context.Context, func(model.OutboxTx) error) error {
+	c.calls.Add(1)
+	return model.ErrContention
+}
+
+// one transaction is one call of Store.ReadCommitted: the Store retries inside, the runner does not run it again (it was up to 20 times).
 func TestARunnerDoesNotRetryAContendedStore(t *testing.T) {
 	t.Parallel()
 	c := &contended{Store: testdb.NewStore(t)}
@@ -69,7 +106,7 @@ func TestARunnerDoesNotRetryAContendedStore(t *testing.T) {
 		t.Fatalf("Step = %v, %v; want false and ErrContention", worked, err)
 	}
 	if n := c.calls.Load(); n != 1 {
-		t.Errorf("Store.Do called %d times for one claim, want 1", n)
+		t.Errorf("the Store was called %d times for one claim, want 1", n)
 	}
 }
 

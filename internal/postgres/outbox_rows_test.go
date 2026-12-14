@@ -38,8 +38,8 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the table as v0.3.0 made it: key (id), no handler column, the index on (due_at, id)
-	if _, err := db.Exec(t.Context(), `DROP INDEX z0_outbox_due_idx;
-		ALTER TABLE z0_outbox DROP CONSTRAINT z0_outbox_pkey, DROP COLUMN handler, DROP COLUMN tags, ADD PRIMARY KEY (id);
+	if _, err := db.Exec(t.Context(), `DROP VIEW outbox_messages; DROP INDEX z0_outbox_due_idx;
+		ALTER TABLE z0_outbox DROP CONSTRAINT z0_outbox_pkey, DROP COLUMN handler, DROP COLUMN tags, DROP COLUMN message_id, DROP COLUMN enqueued_at, ADD PRIMARY KEY (id);
 		CREATE INDEX z0_outbox_due_idx ON z0_outbox (due_at, id) WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]))`); err != nil {
 		t.Fatal(err)
 	}
@@ -170,60 +170,18 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 			t.Errorf("purge: %d %v, want the 1 delivered", n, err)
 		}
 	})
-	// the documented SQL that runs a dead message again (docs/outbox.md)
-	if _, err := db.Exec(t.Context(), `UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = $1, claimed_by = NULL, claimed_until = NULL WHERE id = $2 AND handler = 'h'`, at(10, 0), expired); err != nil {
+	// the action of docs/outbox.md that runs a dead message again (Store.Requeue), on a row the upgrade gave its message_id
+	var judged postgres.OutboxJudged
+	var due time.Time
+	if err := db.QueryRow(t.Context(), `SELECT message_id::text, status, attempts, last_error, due_at FROM z0_outbox WHERE id = $1::uuid AND handler = 'h'`, expired).Scan(&judged.MessageID, &judged.Status, &judged.Attempts, &judged.LastError, &due); err != nil {
+		t.Fatal(err)
+	}
+	judged.Due = model.TimeText(due)
+	if err := s.(*postgres.Store).Requeue(t.Context(), judged); err != nil {
 		t.Fatal(err)
 	}
 	if m, ok := claim(now.Add(time.Hour)); !ok || m.ID != expired || m.Attempts != 1 {
 		t.Errorf("a dead message run again: %v %+v", ok, m)
-	}
-}
-
-// The "run all the dead rows again" SQL of docs/outbox.md (the line is read from the page and run) makes a buried row pending, and the claim takes it.
-func TestTheRequeueSQLOfTheOutboxPageRunsABuriedRowAgain(t *testing.T) {
-	t.Parallel()
-	s := newStore(t, Resources()).(*postgres.Store)
-	now := time.Now().UTC().Add(time.Hour) // ahead of the clock of the database: its now() in the requeue may be ahead of this clock
-	m := model.Message{Handler: "h", Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: now.Add(-2 * time.Hour)}}
-	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.EnqueueAll([]model.Message{m}) }); err != nil {
-		t.Fatal(err)
-	}
-	// what the runner does with a handler that fails (internal/outbox may not be imported here: it is a higher layer): claim, then Retry or Bury with the error text
-	step := func(end func(tx model.Tx) (bool, error)) {
-		t.Helper()
-		if err := s.Do(t.Context(), func(tx model.Tx) error {
-			if _, ok, err := tx.Claim("r1", "h", now, time.Minute); !ok || err != nil {
-				t.Fatalf("claim: %v %v", ok, err)
-			}
-			held, err := end(tx)
-			if !held {
-				t.Fatal("the runner does not hold the row")
-			}
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	last := func() (got model.Message) {
-		t.Helper()
-		if err := s.View(t.Context(), func(tx model.Tx) (err error) { got, _, err = tx.Message(m.ID, "h"); return err }); err != nil {
-			t.Fatal(err)
-		}
-		return got
-	}
-	step(func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, "h", "r1", "boom") })
-	if got := last(); got.Status != model.MsgDead || got.LastError != "boom" {
-		t.Fatalf("after the burial: %+v, want dead with last_error boom", got)
-	}
-	all, err := os.ReadFile("testdata/requeue-dead.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RunForTest(t.Context(), func(tx pgx.Tx) error { _, err := tx.Exec(t.Context(), string(all)); return err }); err != nil {
-		t.Fatal(err)
-	}
-	if got := last(); got.Status != model.MsgPending {
-		t.Errorf("the page's requeue left the buried row %s", got.Status)
 	}
 }
 

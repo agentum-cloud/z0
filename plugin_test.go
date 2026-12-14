@@ -66,7 +66,7 @@ func TestAPluginsSchemasJoinTheApps(t *testing.T) {
 	for _, r := range rs {
 		names = append(names, r.Name)
 	}
-	if i, j, k := slices.Index(names, "scrap"), slices.Index(names, "tidbit"), slices.Index(names, "decision"); i != 0 || j != 1 || k != 2 {
+	if i, j, k := slices.Index(names, "scrap"), slices.Index(names, "tidbit"), slices.Index(names, "outbox_message"); i != 0 || j != 1 || k != 2 { // core's own: the outbox's, then the decisions
 		t.Errorf("the resources %v: want the app's, the plugin's, core's", names)
 	}
 	if code, out, e := ddlOf([]Interface{Scrap{}}, o); code != 0 || !strings.Contains(out, `"tidbits"`) {

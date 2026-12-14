@@ -25,6 +25,8 @@
     {"key":"ends-with-version","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$input.version_live","eq":0}]},"then":{"effect":"allow"}}]}},
  {"name":"approval-requests-access","resource":"approval_request","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","cancel"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}}]}},
+ {"name":"outbox-messages-access","resource":"outbox_message","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","retry","discard"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}}]}},
  {"name":"approvals-access","resource":"approval","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
     {"key":"approve-person-only","when":{"all":[{"field":"$request.action","in":["create"]},{"any":[{"field":"$request.kind","ne":"person"},{"field":"$actor.via","intersects":{"ref":"$actor.via"}}]}]},"then":{"effect":"deny"}},

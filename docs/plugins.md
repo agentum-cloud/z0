@@ -18,7 +18,7 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   public GET route may end in `{name...}` and serve every clean path below its prefix (a bundle of files). A route whose ID, method and path are
   those of an action of the plugin's `Handler.Only` is that action's *override*: core authenticates, refuses a token without the action's scope
   (403 `insufficient_scope`), an `Approval-Request` and an `Idempotency-Key` (400), and calls the handler, which writes with `z0.Do`, so the rows
-  judge it; `/batch` and MCP refuse the action. A route behind the token that overrides no action needs the scope `routes:<ID>` from every token, one z0
+  judge it; `/batch` refuses the action, and so does MCP: the document of the record has no control for an action of `Handler.Only`, so `run` finds none (core's own two overrides, the retry and the discard of `outbox_message`, are no action of an `Only`: MCP's `run` reaches their handler as REST does, see [outbox.md](outbox.md)). A route behind the token that overrides no action needs the scope `routes:<ID>` from every token, one z0
   does not check against the catalogue too (403 `insufficient_scope` before the handler; listed by `z0.Scopes(schemas, plugin)`); core answers the CORS preflight of a
   `CrossOrigin` route itself and no handler sees a preflight. A `CrossSite` route (a form another site posts as a top-level navigation, such as an OAuth
   authorization request) only skips the origin check: core answers no preflight for it and sets no CORS header; a route is never both. A `Form` route's `Body.Read` reads an `application/x-www-form-urlencoded` form

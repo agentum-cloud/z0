@@ -39,7 +39,11 @@ resource that is not named leaves no row in it. A restore of a record that is no
   Any number of instances on one database may run; each message is held by one runner at a time within its lease. The lease
   is timed by the clocks of the instances (a claim writes the end of the lease from its own clock, and another instance
   compares it with its own), so a clock that runs ahead shortens the lease and makes a second delivery more frequent; each
-  step of `h` must be safe to run again (see "One key for each step").
+  step of `h` must be safe to run again (see "One key for each step"). `h`'s context ends no later than the end of the lease the
+  claim wrote (the lease less the time the claim took). **PostgreSQL's clock must not run ahead of the clock of a claiming
+  runner by more than the lease's margin** (the time a handler leaves unused before its lease ends): the discard of an orphan
+  (below) compares the end of a lease, written from the runner's clock, with the database's `now()`, and a database clock that
+  is further ahead lets it delete the row of a handler that is still inside its lease.
 - **A success is never lost.** When `h` returns nil the message is delivered, even if its lease ended meanwhile and another
   runner holds it, has put it back to `pending` or has buried it: a `dead` message can still become `delivered` by a late
   success. Whatever counts, alerts on or runs again `dead` messages must expect that. A failure of a runner that lost its
@@ -64,8 +68,8 @@ resource that is not named leaves no row in it. A restore of a record that is no
   takes it. The handler's context is not cancelled at `Close`: a handler that is still running goes on, with the lease as its
   only deadline.
 - **Housekeeping.** The runner deletes `delivered` messages older than 7 days, hourly. `dead` messages are never deleted
-  (they are what you look at and run again), so a handler that fails for good makes the table grow; delete them yourself when
-  you have read them. The Idempotency-Keys are purged by the app as before.
+  (they are what you look at and run again), so a handler that fails for good makes the table grow; discard them yourself when
+  you have read them (`discard` of `outbox_message`, below). The Idempotency-Keys are purged by the app as before. The purge deletes 1,000 rows a transaction and asks again until fewer go.
 
 ## CloudEvents
 
@@ -178,26 +182,32 @@ A module's own SQL on the table of a declared resource leaves no outbox row: wri
 ## The table
 
 With a handler the database needs the table `z0_outbox` (id, handler, resource, record_id, op, version, actor, created_at, status,
-attempts, due_at, claimed_by, claimed_until, last_error, action, request_id, tags, internal_by, kind, via, and a partial index on `(handler, due_at, id)` of the messages still to deliver:
+attempts, due_at, claimed_by, claimed_until, last_error, action, request_id, tags, internal_by, kind, via, `message_id`, `enqueued_at`, a unique index on `message_id`, and a partial index on `(handler, due_at, id)` of the messages still to deliver:
 the claim takes the rows of one handler in that order, and an index without `handler` first makes the database sort every due row for each claim). The key is `(id, handler)`: one row for each handler of an event, and `id` is `Event.ID`.
-`internal_by` is `text`, NULL for a write that was not made through a handler's `api` (`Event.InternalBy`). `kind` and `via` are `text`, NULL when the write had no kind or no agent (`Event.Kind`, `Event.Via`). `tags` is `text[]`, NULL when the `Match` of the handler returned none or the handler has none (an empty list is stored as NULL, and `Event.Tags` is nil either way). `<app> ddl` and `<app> migrate diff NAME` print and write it when the program passes the option, as `main` does; the start
+`message_id` (default `gen_random_uuid()`) names the one row, a message of one handler, and `enqueued_at` is the database's clock at the insert (default `clock_timestamp()`, never the Go clock that `created_at` carries); an insert names neither. The view `outbox_messages` (made by `<app> ddl`, after the table) shows the rows as the records of the core resource `outbox_message`, below. `internal_by` is `text`, NULL for a write that was not made through a handler's `api` (`Event.InternalBy`). `kind` and `via` are `text`, NULL when the write had no kind or no agent (`Event.Kind`, `Event.Via`). `tags` is `text[]`, NULL when the `Match` of the handler returned none or the handler has none (an empty list is stored as NULL, and `Event.Tags` is nil either way). `<app> ddl` and `<app> migrate diff NAME` print and write it when the program passes the option, as `main` does; the start
 check refuses a database without it (`table "z0_outbox" is missing`) and does not ask for it when there is no handler. z0
 never runs DDL. `<app> mcp` delivers too, since its writes leave messages.
 
-To run a dead message again, by hand, or all of them at once. A row is one handler's: name the handler, or the rows of the event's other handlers, which were delivered, are called again too.
+### Run a dead message again, or forget one
 
-```text
-UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = now(), claimed_by = NULL, claimed_until = NULL WHERE id = '...' AND handler = '...';
-UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = now(), claimed_by = NULL, claimed_until = NULL WHERE status = 'dead';
-```
+The core resource `outbox_message` (the view `outbox_messages`, read-only) shows each row: `handler`, `resource`, `record_id`, `op`, `status`, `attempts`, `due_at`, `last_error`, `action`, `request_id` and `event_id`, and its `id` is the row's `message_id`. It is judged by the permission table in force like any resource, and it is closed until a table opens it: the first tables of an app with owners give the owners `get`, `list`, `retry` and `discard`. It exists only in an app with a handler. A row the table hides is a 404.
 
-The second sets one `due_at` on every dead row, and the claim of a handler takes its rows in `(due_at, id)` order: with the index each claim
+- `POST /outbox_messages/{id}/retry` puts a `dead` row back to `pending` with no attempt, so a runner claims it again (scope `outbox_messages:retry`). Its `due_at` stays: a dead row was claimed, so it is due. It is one statement at READ COMMITTED on that one row, and it writes no outbox row, so no handler hears of it. A late success of a holder that outlived its lease still delivers.
+- `POST /outbox_messages/{id}/discard` deletes a `dead` row, or an **orphan** (scope `outbox_messages:discard`): a row of a handler this instance does not run (an instance with no handler discards none), that is not `claimed` or whose lease has run out (its holder is gone, and no runner of a removed handler takes it back), and that was enqueued before this instance started (both instants are the database's clock). This is how a removed or renamed handler's rows are forgotten.
+- Both answer 204. A row that is as it was judged but that the action may not change (not dead, or not dead and not an orphan) is 409 `not_dead`. The statement carries the values the policy judged (`status`, `attempts`, `last_error`, `due_at`) in its `WHERE`: a row that changed since is 409 `stale` (read it again). Equal values are what the policy judged, so a row that went dead, was retried and went dead again with the same values is the same row to it.
+- REST serves them, and so does MCP's `run`, which reaches the same handler (the scope and the policy are judged as for any request); `/batch` refuses an override, as it refuses every one. An AI acts through REST or MCP with its own key and the scopes of the two actions.
+
+A message is called again only when it is dead; never a `claimed` one. Its `version`, and so its ETag, is derived from `attempts` and the status, so a retry changes it; the ETag is weak (`W/"…"`), since the same version can come back with other contents (a wait gives an attempt back), and the two actions ignore `If-Match`: the values the policy judged are their guard. The one window left is a mixed deploy: an older version that starts after a newer one wrote rows sees the newer handler's rows as orphans (a scale-out of the old version, a restart, a rollback), and a pending row of a handler that a new version removes is an orphan to the new instances while old ones may still serve it. Discard orphans after every instance runs the same version.
+
+The claim of a handler takes its rows in `(due_at, id)` order: with the index each claim
 costs a fraction of a millisecond whatever the number of rows (measured: 100,000 rows due at one instant, 32 ms per claim with
 an index on `due_at` alone, which sorts them on disk, 0.06 ms with `(due_at, id)` after the handler). A database made with another index
 is reported as drift by the check of the schema: replace the index by hand
 (`DROP INDEX z0_outbox_due_idx`, then create it on `(handler, due_at, id)` with the same `WHERE`, as `<app> ddl` prints).
 
-A handler that is removed or renamed leaves its rows pending and unclaimed for ever, and the purge never deletes them: `DELETE FROM z0_outbox WHERE handler = '<old name>'`.
+A handler that is removed or renamed leaves its rows pending and unclaimed, and the purge never deletes them: discard them as above.
+
+The runner claims, ends and purges at READ COMMITTED (the exception of the rule that a write runs at SERIALIZABLE, which only these and the two actions above have): no SERIALIZABLE transaction reads `z0_outbox`, so a runner never makes a write of the app fail with 40001. For the same reason `outbox_message` is read only in a read-only transaction (the REST get and list, and the two actions): a read of it in a write is refused (`z0.Do`'s `Get` and `List`, a Hook's reader, a step of a flow), and a permission table whose aggregate or list names it is refused when it is saved.
 
 ## Upgrading from v0.3.0
 
@@ -210,7 +220,7 @@ The delivered rows are forgotten. The new version refuses to start until `<app> 
 ```sql
 BEGIN;
 DROP INDEX z0_outbox_due_idx;
-ALTER TABLE z0_outbox DROP CONSTRAINT z0_outbox_pkey, ADD COLUMN handler text, ADD COLUMN tags text[];
+ALTER TABLE z0_outbox DROP CONSTRAINT z0_outbox_pkey, ADD COLUMN handler text, ADD COLUMN tags text[], ADD COLUMN message_id uuid NOT NULL DEFAULT gen_random_uuid(), ADD COLUMN enqueued_at timestamptz NOT NULL DEFAULT clock_timestamp();
 INSERT INTO z0_outbox (id, handler, resource, record_id, op, version, actor, created_at, status, attempts, due_at, last_error, action, request_id)
   SELECT id, '<handler>', resource, record_id, op, version, actor, created_at, CASE status WHEN 'dead' THEN 'dead' ELSE 'pending' END,
          CASE status WHEN 'dead' THEN attempts ELSE 0 END, now(), last_error, action, request_id
@@ -218,9 +228,17 @@ INSERT INTO z0_outbox (id, handler, resource, record_id, op, version, actor, cre
 -- repeat the INSERT for each other handler, then:
 DELETE FROM z0_outbox WHERE handler IS NULL;
 ALTER TABLE z0_outbox ALTER COLUMN handler SET NOT NULL, ADD PRIMARY KEY (id, handler);
+CREATE UNIQUE INDEX z0_outbox_message_id_key ON z0_outbox (message_id);
 CREATE INDEX z0_outbox_due_idx ON z0_outbox (handler, due_at, id) WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
+CREATE OR REPLACE VIEW outbox_messages AS SELECT
+  message_id AS id, (attempts * 4 + CASE status WHEN 'pending' THEN 1 WHEN 'claimed' THEN 2 WHEN 'dead' THEN 3 ELSE 4 END)::bigint AS version, created_at, created_at AS updated_at, actor AS created_by, kind AS created_kind, via AS created_via,
+  NULL::text AS updated_by, NULL::timestamptz AS deleted_at, NULL::text AS deleted_by,
+  handler, resource, record_id::text AS record_id, op, status, attempts::bigint AS attempts, due_at, last_error, action, request_id, id::text AS event_id
+FROM z0_outbox;
 COMMIT;
 ```
+
+`message_id`, `enqueued_at`, the unique index and the view `outbox_messages` are new in v0.5.0. A database at v0.4.0 has the `handler` key already: it needs only the `ADD COLUMN message_id uuid NOT NULL DEFAULT gen_random_uuid()` and `ADD COLUMN enqueued_at timestamptz NOT NULL DEFAULT clock_timestamp()` (PostgreSQL fills the rows that are there, so `<app> migrate diff` writes the same on a live table and an older instance that is still running keeps writing: its inserts take the defaults), the unique index and the view. The `ADD COLUMN` of a volatile default rewrites the table under an exclusive lock, so every write of the app waits for its length. The file `<app> migrate diff` writes for the outbox runs with no transaction (`-- atlas:txmode none`, because of the `CREATE INDEX CONCURRENTLY`) and begins with `DROP VIEW IF EXISTS outbox_messages`, so the view is absent while it runs, and after a failed statement until the file is run again (it is idempotent): `GET /outbox_messages` answers 500 meanwhile.
 
 ## What the rows guarantee
 
@@ -230,7 +248,7 @@ COMMIT;
 - The forgetting of old rows is for each row: it deletes the delivered rows older than a week, one by one, so the delivered row of one handler goes while a pending or dead row of another stays. A dead row is never forgotten.
 - An erase ([schema](schema.md), "Erase") removes the record, not its rows: the retention pass waits 8 days after the delete, a day past the week a delivered row is kept, but a pending or dead row can outlive it, and a handler that then reads the record finds it gone (404). Treat a missing record as done.
 - A runner claims one row at a time: there is no claim of a batch.
-- Only a handler that exists claims: a removed or renamed one leaves its rows (see above).
+- Only a handler that exists claims: a removed or renamed one leaves its rows, which `discard` deletes as orphans (see above).
 - Every statement of a runner names the row, `(id, handler)`, and each one that ends a claim (but a success) names the runner that holds it too, so the end of one handler's delivery never changes the row of another or of a runner that took the message after a lease.
 
 ## Example
@@ -335,6 +353,6 @@ patch task
   A backlog of `pending` messages grows whenever the writes outrun that rate, until they stop. A second and a fourth
   instance made it worse (1 runner 2,122 a second, 2 runners 1,895, 4 runners 1,515): under SERIALIZABLE `FOR UPDATE SKIP
   LOCKED` does not keep two claims apart, and each runner met 30 to 65 serialization failures a second at the claim and at
-  the commit. More instances give safety (a crashed one is recovered by another), not throughput.
+  the commit. (Measured when the claim ran at SERIALIZABLE; since v0.5.0 it runs at READ COMMITTED and is not measured again here.) More instances give safety (a crashed one is recovered by another), not throughput.
 - **No data in the message, no ordering, no per-message settings.** The poll (1 s)
   is fixed; the attempts, the lease and the runners are those of each handler.

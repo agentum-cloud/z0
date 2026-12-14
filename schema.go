@@ -271,6 +271,9 @@ func marks(v any, r *model.Resource) {
 	if a, ok := v.(interface{ Actor() bool }); ok {
 		r.Actor = a.Actor()
 	}
+	if a, ok := v.(interface{ readOnly() bool }); ok { // unexported: only a core schema is a view
+		r.ReadOnly = a.readOnly()
+	}
 }
 
 // splitIndexes is the unique tuples and the names of the plain ones of xs, and the faults of how they were built: a limit or a

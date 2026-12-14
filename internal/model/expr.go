@@ -680,6 +680,9 @@ func (r Resource) checkAggregate(e *Expr, size *scopeSize) (*Expr, error) {
 	if !ok {
 		return nil, fmt.Errorf("the scope asks for records of %q, which is not a resource of the app", e.Resource)
 	}
+	if t.OnOutbox() {
+		return nil, fmt.Errorf("the scope asks for records of %q, whose rows are the outbox's: no SERIALIZABLE transaction reads it", e.Resource)
+	}
 	if err := size.add(1, 0); err != nil {
 		return nil, err
 	}
@@ -721,6 +724,9 @@ func (r Resource) checkList(e *Expr, size *scopeSize) (*Expr, error) {
 	t, ok := r.Peers[e.Resource]
 	if !ok {
 		return nil, fmt.Errorf("the scope asks for records of %q, which is not a resource of the app", e.Resource)
+	}
+	if t.OnOutbox() {
+		return nil, fmt.Errorf("the scope asks for records of %q, whose rows are the outbox's: no SERIALIZABLE transaction reads it", e.Resource)
 	}
 	if err := size.add(1, 0); err != nil {
 		return nil, err

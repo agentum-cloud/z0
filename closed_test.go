@@ -42,6 +42,10 @@ const coreClosed = "decisions, decision_versions, flows, flow_versions, flow_run
 const coreNote = "z0: closed, no rule: " + coreClosed + "\n  every request to them is refused; to open them write " +
 	"a permission table for each (docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` puts the first tables in force)\n"
 
+// serveNote is coreNote of a served app: serve runs the flow engine, a handler, so core's outbox_message resource is listed first of core's.
+const serveNote = "z0: closed, no rule: outbox_messages, " + coreClosed + "\n  every request to them is refused; to open them write " +
+	"a permission table for each (docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` puts the first tables in force)\n"
+
 // TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt: it starts (serve and mcp too), says on stderr which resources are closed and how
 // to give them a rule, and nothing is refused at start any more.
 func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {

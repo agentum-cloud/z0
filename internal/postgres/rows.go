@@ -37,6 +37,20 @@ func (s *Store) table(resource string) (*table, error) {
 	return t, nil
 }
 
+// ErrOutboxRead is the refusal of a read of a resource whose rows are the outbox's (model.Resource.OnOutbox) in a write transaction: no
+// SERIALIZABLE transaction reads z0_outbox (Calvin 2026-12-04), because its predicate locks would make the runners and the writes of the app
+// abort each other. A View (REPEATABLE READ, READ ONLY) takes no such lock and reads it. This is the one guard every path goes through: z0.Do,
+// a Hook's Reader, a flow step and a Match all read through Get and List.
+var ErrOutboxRead = errors.New("postgres: the rows of this resource are the outbox's, which no SERIALIZABLE transaction reads; read it in a View")
+
+// readable is nil when the transaction may read t.
+func (tx *pgTx) readable(t *table) error {
+	if tx.write && t.r.OnOutbox() {
+		return ErrOutboxRead
+	}
+	return nil
+}
+
 func (tx *pgTx) Get(resource, id string) (model.Record, bool, error) {
 	return tx.getBy(resource, id, "")
 }
@@ -50,6 +64,9 @@ func (tx *pgTx) GetForShare(resource, id string) (model.Record, bool, error) {
 func (tx *pgTx) getBy(resource, id, lock string) (model.Record, bool, error) {
 	t, err := tx.s.table(resource)
 	if err != nil {
+		return nil, false, err
+	}
+	if err := tx.readable(t); err != nil {
 		return nil, false, err
 	}
 	u, ok := model.UUIDBytes(id)

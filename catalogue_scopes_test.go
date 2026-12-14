@@ -20,7 +20,7 @@ import (
 func TestCatalogueIsTheOneSourceOfScopes(t *testing.T) {
 	t.Parallel()
 	schemas := []Interface{Purchase{}, Rot{}, Claim{}, Chronicle{}}
-	rs, err := resources(schemas)
+	rs, err := newConfig(nil).resources(schemas) // as Scopes has them: core's resources are there, outbox_message too
 	if err != nil {
 		t.Fatal(err)
 	}

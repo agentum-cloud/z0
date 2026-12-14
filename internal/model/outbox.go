@@ -22,7 +22,10 @@ const (
 )
 
 // OutboxTable is the table of the outbox. It exists only in an app that registered a handler: Realm, DDL, Drift and
-// the PostgreSQL Store take it as an extra table.
+// the PostgreSQL Store take it as an extra table. A row is one (message, handler): id is the event's, shared by the handlers, and message_id
+// (gen_random_uuid, unique) names this row alone: the resource outbox_message, its actions and the statements of an operator name it so, never by id,
+// which would reach the rows of the event's other handlers. enqueued_at is the database's clock at the insert (clock_timestamp), never the Go clock
+// that created_at carries (Event.At): it says whether a row was written before an instance started (OutboxDiscard).
 var OutboxTable = Table{
 	Name: "z0_outbox",
 	Columns: []Column{
@@ -31,12 +34,36 @@ var OutboxTable = Table{
 		{"status", "text", false}, {"attempts", "integer", false}, {"due_at", "timestamptz", false},
 		{"claimed_by", "text", true}, {"claimed_until", "timestamptz", true}, {"last_error", "text", true},
 		{"action", "text", true}, {"request_id", "text", true}, {"tags", "text[]", true}, {"internal_by", "text", true},
-		{"kind", "text", true}, {"via", "text", true},
+		{"kind", "text", true}, {"via", "text", true}, {"message_id", "uuid", false}, {"enqueued_at", "timestamptz", false},
 	},
 	PrimaryKey: []string{"id", "handler"},
+	Defaults:   map[string]string{"message_id": "gen_random_uuid()", "enqueued_at": "clock_timestamp()"}, // PostgreSQL fills them: an insert names neither, and a column added to a live table fills its rows
 	Indexes: []Index{{Name: "z0_outbox_due_idx", Columns: []string{"handler", "due_at", "id"},
-		Where: "(status = ANY (ARRAY['pending'::text, 'claimed'::text]))"}}, // the rows still to deliver: the table's tail
+		Where: "(status = ANY (ARRAY['pending'::text, 'claimed'::text]))"}, // the rows still to deliver: the table's tail
+		{Name: "z0_outbox_message_id_key", Columns: []string{"message_id"}, Unique: true}},
 }
+
+// OutboxViewName is the view the resource outbox_message reads: the rows of OutboxTable as records (id is message_id, the event's id is event_id).
+const OutboxViewName = "outbox_messages"
+
+// PurgeBatch is the most rows one PurgeOutbox deletes: the runner asks again while it deletes that many, one transaction for each batch.
+const PurgeBatch = 1000
+
+// OnOutbox says the rows of the resource live on z0_outbox (core's outbox_message, read through OutboxView). No SERIALIZABLE transaction reads that
+// table (Calvin 2026-12-04), so the store refuses a read of it in a write and no rule's aggregate or list may name it.
+func (r Resource) OnOutbox() bool { return r.ReadOnly && r.Plural == OutboxViewName } // ReadOnly is set by core's own marker only: an app resource of that plural is no outbox
+
+// OutboxView creates OutboxViewName. It is raw SQL, written beside the table by migrate.DDL and at the end of every migrate diff that creates or
+// alters the table: Atlas plans tables only, so the statement is OR REPLACE (one text for a new app and for an upgrade). A view has no
+// column of its own, so the fields of the resource are its columns, in the order of Resource.Columns (the system columns, then the fields).
+// The system columns that a view has no source for are constants: updated_at the creation, no update and no delete; version is derived from what
+// changes (attempts, and a rank of the status), so the ETag of a row changes with a retry (RFC 9110 8.8.3). A column
+// has the type the field reads (an Int is bigint, a String is text), so attempts and the uuids that are text are cast here.
+const OutboxView = `CREATE OR REPLACE VIEW outbox_messages AS SELECT
+  message_id AS id, (attempts * 4 + CASE status WHEN 'pending' THEN 1 WHEN 'claimed' THEN 2 WHEN 'dead' THEN 3 ELSE 4 END)::bigint AS version, created_at, created_at AS updated_at, actor AS created_by, kind AS created_kind, via AS created_via,
+  NULL::text AS updated_by, NULL::timestamptz AS deleted_at, NULL::text AS deleted_by,
+  handler, resource, record_id::text AS record_id, op, status, attempts::bigint AS attempts, due_at, last_error, action, request_id, id::text AS event_id
+FROM z0_outbox`
 
 // Event is what a write did: ids and metadata, never the record's data. It is the first block of a Message, and the public
 // z0.Event is an alias of it, so a new member is written here once. Build one with keyed literals only and never compare
@@ -125,7 +152,8 @@ func CheckTags(tags []string) error {
 }
 
 // OutboxTx is the part of a Tx that keeps the outbox. Every time is a parameter, never the database's clock, so a test
-// controls it. A row is named by (id, handler) everywhere.
+// controls it; the one exception is enqueued_at, which says when the database saw the row. A row is named by (id, handler) everywhere
+// the runner reads it, and by message_id for an operator's retry or discard.
 type OutboxTx interface {
 	// EnqueueAll writes the rows ms (the ID and Handler of each set by the caller) as pending with no attempt, due at their At, in
 	// this transaction, with one statement.
@@ -149,6 +177,7 @@ type OutboxTx interface {
 	Bury(id, handler, runner, lastErr string) (held bool, err error)
 	// Message returns the row (id, handler), whatever its status.
 	Message(id, handler string) (m Message, ok bool, err error)
-	// PurgeOutbox forgets the delivered rows written before the given time and says how many.
+	// PurgeOutbox forgets delivered rows written before the given time, at most PurgeBatch of them, and says how many: a caller that got
+	// PurgeBatch asks again, in a transaction of its own.
 	PurgeOutbox(before time.Time) (int, error)
 }

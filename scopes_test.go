@@ -91,6 +91,8 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 		"purchases:list", "purchases:create", "purchases:read", "purchases:update", "purchases:patch", "purchases:delete", "purchases:restore", "purchases:erase", "purchases:pay", "purchases:ship", "purchases:cancel", "purchases:reopen",
 		"billing:audit", // the one Purchase declares by Scopes(): it follows the names of its resource
 		"ledgers:list", "ledgers:create", "ledgers:read", "ledgers:update", "ledgers:patch", "ledgers:delete", "ledgers:restore", "ledgers:erase",
+		// core's outbox_message, in every app: read only, so list, read, and its two actions
+		"outbox_messages:list", "outbox_messages:read", "outbox_messages:retry", "outbox_messages:discard",
 		// core's two decision resources, in every app
 		"decisions:list", "decisions:create", "decisions:read", "decisions:update", "decisions:patch", "decisions:delete", "decisions:restore", "decisions:erase", "decisions:activate", "decisions:evaluate",
 		// a version is Immutable: no :update and no :restore, as its catalogue has no such row

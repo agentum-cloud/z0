@@ -70,7 +70,7 @@ var coreSchemas = []Interface{decision{}, decisionVersion{}, flow{}, flowVersion
 
 // isCoreSchema says name is a resource of [coreSchemas], never an app's or a plugin's.
 func isCoreSchema(name string) bool {
-	return slices.ContainsFunc(coreSchemas, func(s Interface) bool { r, _, _ := resourceOf(s); return r.Name == name })
+	return slices.ContainsFunc(append([]Interface{outboxMessage{}}, coreSchemas...), func(s Interface) bool { r, _, _ := resourceOf(s); return r.Name == name })
 }
 
 // plugLoginMethods: see Plugin.LoginMethods.

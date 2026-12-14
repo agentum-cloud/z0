@@ -12,7 +12,7 @@ import (
 
 // Column is one column of a table, as data: its name, the PostgreSQL type
 // (one of text, bigint, boolean, timestamptz, uuid, bytea, integer) and whether
-// it may be NULL. The tables carry no default, so there is no field for one.
+// it may be NULL. A default is the table's (Table.Defaults).
 type Column struct {
 	Name, Type string
 	Null       bool
@@ -64,6 +64,9 @@ type Table struct {
 	ForeignKeys []ForeignKey
 	// Checks are CHECK constraints, each as PostgreSQL prints the expression (so a drift check compares equal); the name is the table's, a dash and the index.
 	Checks []string
+	// Defaults is the DEFAULT of a column by its name, as PostgreSQL prints it (gen_random_uuid()): the one native way to fill a column of the
+	// rows that are there when it is added, and of an insert that does not name it (a statement of the store leaves such a column out).
+	Defaults map[string]string
 }
 
 // ForeignKey says that Column holds the id of a row of RefTable. It is the second line of defence: the engine checks a
@@ -73,13 +76,13 @@ type ForeignKey struct {
 	Cascade                bool // ON DELETE CASCADE instead of NO ACTION
 }
 
-// Tables is the Table of each resource of rs that is not Unstored, with the foreign keys of its Ref fields.
+// Tables is the Table of each resource of rs that is not Unstored and not ReadOnly (a view: OutboxView, written beside the table), with the foreign keys of its Ref fields.
 func Tables(rs []Resource) []Table {
 	plural := map[string]string{}
 	for _, r := range rs {
 		plural[r.Name] = r.Plural
 	}
-	rs = slices.DeleteFunc(slices.Clone(rs), func(r Resource) bool { return r.Unstored })
+	rs = slices.DeleteFunc(slices.Clone(rs), func(r Resource) bool { return r.Unstored || r.ReadOnly })
 	out := make([]Table, len(rs))
 	for i, r := range rs {
 		out[i] = r.Table()

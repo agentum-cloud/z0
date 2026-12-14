@@ -164,7 +164,31 @@ func (d concurrent) PlanChanges(ctx context.Context, name string, changes []sche
 			break
 		}
 	}
+	if touchesOutbox(changes) { // Atlas plans tables only: the view the outbox_message resource reads goes first (a view that reads a column keeps it from a change of its type or its drop), and is written after the tables, from the one const
+		p.Changes = append([]*migrate.Change{{Cmd: dropOutboxView, Comment: "drop view " + model.OutboxViewName}}, p.Changes...)
+		p.Changes = append(p.Changes, &migrate.Change{Cmd: model.OutboxView, Comment: "create or replace view " + model.OutboxViewName})
+	}
 	return p, nil
+}
+
+// dropOutboxView is the first statement of a diff or an undo that touches the outbox: the view is made again after the tables.
+const dropOutboxView = "DROP VIEW IF EXISTS " + model.OutboxViewName
+
+// touchesOutbox says the changes create or alter the table of the outbox.
+func touchesOutbox(changes []schema.Change) bool {
+	for _, c := range changes {
+		switch c := c.(type) {
+		case *schema.AddTable:
+			if c.T.Name == model.OutboxTable.Name {
+				return true
+			}
+		case *schema.ModifyTable:
+			if c.T.Name == model.OutboxTable.Name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // session is the migration directory, checked, and the development database of a Config.

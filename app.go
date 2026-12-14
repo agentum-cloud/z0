@@ -517,6 +517,13 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		return nil, err
 	}
 	ropts = append(ropts, c.overrideOptions(rs)...)
+	if slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Name == outboxResource }) {
+		pg, ok := store.(*postgres.Store) // its statements (Requeue, Discard) are the PostgreSQL store's
+		if !ok {
+			return nil, fmt.Errorf("the outbox needs the PostgreSQL store, not %T", store)
+		}
+		ropts = append(ropts, c.outboxOverrides(rs, pg)...)
+	}
 	ropts = append(ropts, rest.WithPage("service-desc", "GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(spec)
@@ -642,6 +649,13 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 	if err != nil {
 		closePool()
 		return nil, nil, err
+	}
+	if err := pool.QueryRow(cctx, "SELECT now()").Scan(&s.Started); err != nil { // the database's clock, as enqueued_at is: Discard compares the two
+		closePool()
+		return nil, nil, fmt.Errorf("the database clock cannot be read: %w", err)
+	}
+	for _, h := range c.outboxHandlers() {
+		s.Handlers = append(s.Handlers, h.Name)
 	}
 	s.ListTimeout = listTimeout.Get // the context of a request carries the settings of the app
 	s.PathDepth = pathDepth.Get

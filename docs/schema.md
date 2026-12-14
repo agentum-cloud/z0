@@ -859,6 +859,8 @@ Not in the catalogue: the settings of a flow node (its place on a canvas, notes,
 Only the names of `go doc github.com/agentum-cloud/z0` are public. The handler, the stores, the documents, the MCP server
 and the migration code are in `internal/` and can change. A store or handler cannot be added yet.
 
+A resource that is a database view, read-only, with no create, replace, patch (but its own actions), delete, Hook or Writers, exists in core and is not declarable: `outbox_message` is the one, the rows of the outbox as records (an app with a handler has it; `<app> ddl` makes its view; [outbox.md](outbox.md), "Run a dead message again, or forget one"). It is judged by a permission table like any resource, and closed until one opens it.
+
 ## 8. Where z0 differs from ent
 
 - One builder type, `FieldBuilder`, has every method; ent has one builder type per field type. A method that does not apply

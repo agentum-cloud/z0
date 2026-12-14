@@ -84,6 +84,12 @@ type Resource struct {
 	// patch or restore row, so no route (a request answers 405), no OpenAPI path, no control and no /mcp reach for them, and the engine
 	// refuses them as well for a Do and a Hook's Writer (see Changes). It declares no action and no Digest field.
 	Immutable bool
+	// ReadOnly says the resource is a view that z0 never writes (core's outbox_message over z0_outbox): the catalogue has get, list and its
+	// moves, and no row that creates, changes, deletes, restores or erases a record, so no route, no control and no /mcp reach for them, and the
+	// engine refuses them for a Do and a Hook's Writer as well (see Changes). Its moves are served by a module's override, never by the engine,
+	// which refuses a move of it like any change. It has no table (Tables), no Hook, no Writers, no File and no Digest field (check). Core's own
+	// resources only: the unexported method readOnly of a core schema sets it, so no public name carries it.
+	ReadOnly bool
 	// Actor says the id of a record of the resource becomes a Principal's Actor or Via (a flow, a user, a key): z0 draws it, and a create
 	// that names an id is refused (400 invalid_id) unless it is a Do's own write.
 	Actor bool
@@ -98,6 +104,9 @@ func (r Resource) String() string { return r.Name }
 // changed: for it an update, a patch, a restore, an action (a patch) and the activate of a Digest field are no row of the catalogue (Catalogue)
 // and no write of the engine (finish); New refuses a declaration that could not run (check). This is the one place of that rule.
 func (r Resource) Changes(op Op) bool {
+	if r.ReadOnly { // a view: get and list only; its moves are the catalogue's own rows (Catalogue), served by an override
+		return op == OpGet || op == OpList
+	}
 	return !r.Immutable || op != OpUpdate && op != OpPatch && op != OpRestore
 }
 
@@ -341,8 +350,11 @@ func (r Resource) check() (ps []*Problem) {
 	if len(moves) == 0 { // a bad move is told once: its catalogue row is not the scope's fault
 		ps = append(ps, r.checkScopes()...)
 	}
-	if _, digest := r.DigestField(); !r.Changes(OpPatch) && (len(r.Moves) > 0 || digest) { // the one write of either is a patch, which Changes refuses
+	if _, digest := r.DigestField(); !r.ReadOnly && !r.Changes(OpPatch) && (len(r.Moves) > 0 || digest) { // the one write of either is a patch, which Changes refuses
 		ps = append(ps, bad(r.Name, "", "resource %q is Immutable: a record of it is created and deleted, never changed, so it can declare no action and no Digest field (their one write is a patch)", r.Name))
+	}
+	if _, digest := r.DigestField(); r.ReadOnly && (r.Hook != nil || r.Writers || len(r.FileFields()) > 0 || digest) { // a view nothing writes: a Hook, the writers, a file and a key's value have no write to belong to
+		ps = append(ps, bad(r.Name, "", "resource %q is ReadOnly: no write reaches it, so it can have no Hook, no Writers, no File field and no Digest field", r.Name))
 	}
 	// the filter parameters are made from sound fields only
 	params := map[string]bool{}

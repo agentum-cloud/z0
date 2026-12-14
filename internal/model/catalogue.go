@@ -186,8 +186,8 @@ func (op Operation) Key(r Resource) string { return r.Name + "." + op.Name }
 // Catalogue lists the operations of r, in a fixed order: the table, then the moves.
 func Catalogue(r Resource) []Operation {
 	rows := table(r)
-	var moves []Move // an action and the activate are patches: an Immutable resource has none (Changes)
-	if r.Changes(OpPatch) {
+	var moves []Move // an action and the activate are patches: an Immutable resource has none (Changes); a ReadOnly one keeps its moves, which a module serves
+	if r.Changes(OpPatch) || r.ReadOnly {
 		moves = r.Moves
 		if _, digest := r.DigestField(); digest && !slices.ContainsFunc(moves, func(m Move) bool { return m.Name == ActivateMove }) {
 			moves = append(slices.Clone(moves), Move{Name: ActivateMove}) // the core move of a Digest resource: it makes the value of a pending record

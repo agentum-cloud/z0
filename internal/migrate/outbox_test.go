@@ -76,7 +76,7 @@ func TestDriftOfTheOutbox(t *testing.T) {
 		t.Errorf("the old index (due_at) alone went unseen: %v, %v", got, err)
 	}
 	// a column of another type and a missing index
-	for _, s := range []string{`ALTER TABLE z0_outbox ALTER COLUMN attempts TYPE text`, `DROP INDEX z0_outbox_due_idx`} {
+	for _, s := range []string{`DROP VIEW outbox_messages`, `ALTER TABLE z0_outbox ALTER COLUMN attempts TYPE text`, `DROP INDEX z0_outbox_due_idx`} {
 		if _, err := db.Exec(s); err != nil {
 			t.Fatal(err)
 		}

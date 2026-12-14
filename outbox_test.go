@@ -167,7 +167,7 @@ func TestServeOnADatabaseWithoutTheOutboxTableRefusesWhenAHandlerIsRegistered(t 
 	u := applied(t)
 	h := withHandler(th("h4", func(context.Context, http.Handler, Event) error { return nil }))
 	var o, e syncBuffer
-	exec(t, u, "DROP TABLE z0_outbox") // the seeded DDL has it: core's own handler of the flow runs needs it where tables are wired
+	exec(t, u, "DROP TABLE z0_outbox CASCADE") // (the view outbox_messages goes with it) // the seeded DDL has it: core's own handler of the flow runs needs it where tables are wired
 	code := run(context.Background(), nil, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), h)...)
 	if code != 1 || !strings.Contains(e.String(), `table "z0_outbox" is missing`) || !strings.Contains(e.String(), "ddl") {
 		t.Fatalf("%d %s", code, e.String())

@@ -418,6 +418,9 @@ func CheckSeeds(docs [][]byte) error {
 	return nil
 }
 
+// outboxMessages is the resource of core's view of the outbox, which exists only in an app with a handler: putTables leaves its table out when it is not there.
+const outboxMessages = "outbox_message"
+
 // seedReason is the reason of a version the start puts in force with no declaration; with one it is the start of the reason that names it.
 const seedReason = "put in force by the start"
 
@@ -429,6 +432,9 @@ func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]mod
 			continue
 		}
 		if keep != nil && !keep(t.Resource) {
+			continue
+		}
+		if _, ok := peers[t.Resource]; !ok && t.Resource == outboxMessages { // core's table of a resource only an app with a handler has
 			continue
 		}
 		if err := putInForce(ctx, tx, peers, t, by, reason); err != nil {

@@ -3,7 +3,8 @@
 
 // Package postgres is the PostgreSQL Store of z0. Its tables are the ones
 // migrate.DDL writes. Every write transaction runs at SERIALIZABLE and is run again
-// when PostgreSQL asks for it.
+// when PostgreSQL asks for it. The one exception is the outbox: the claim, the end and the purge of z0_outbox rows, and Requeue and Discard,
+// run at READ COMMITTED (Store.ReadCommitted, RunOptions.ReadCommitted), and no SERIALIZABLE transaction reads that table.
 package postgres
 
 import (
@@ -41,6 +42,13 @@ type Store struct {
 
 	// PathDepth is K, the most steps a path walks, asked with the context of the request (a setting of the app); nil is model.DefaultPathDepth.
 	PathDepth func(context.Context) int
+
+	// Started is the database's now() at the moment this instance started, and Handlers the names of the handlers this instance runs: what
+	// Discard calls an orphan by (a row of another handler, not held by a live lease, enqueued before Started). Both are the instance's own, set once by the start
+	// before any request, and never come from a request. A Store with no Handlers discards no orphan (Discard asks for at least one: in SQL
+	// every handler differs from every member of an empty list).
+	Started  time.Time
+	Handlers []string
 }
 
 // depth is K for the reads of ctx.
@@ -222,6 +230,14 @@ func WithSerialRead(ctx context.Context) context.Context {
 // SerialRead says the reads of ctx run at SERIALIZABLE READ ONLY ([WithSerialRead]).
 func SerialRead(ctx context.Context) bool { v, _ := ctx.Value(serialReadKey{}).(bool); return v }
 
+// ReadCommitted runs fn in one READ COMMITTED transaction and hands it the outbox part of a Tx: the claim, the end and the purge of a runner,
+// and the two statements of an operator on one row (Requeue, Discard). It is Run with RunOptions.ReadCommitted, so the 40P01 retry and the
+// outcome-unknown rule are the ones of Do; PostgreSQL gives no 40001 at this level. No other table is read by it: a SERIALIZABLE transaction
+// never reads z0_outbox, so the runners never abort a write of the app.
+func (s *Store) ReadCommitted(ctx context.Context, fn func(tx model.OutboxTx) error) error {
+	return s.runWith(ctx, RunOptions{ReadCommitted: true}, func(tx pgx.Tx) error { return fn(&pgTx{ctx: ctx, s: s, q: tx, write: true}) })
+}
+
 // withActor tells the database who acts, for a trigger or a row-level security policy of the user: the setting z0.actor, local to the
 // transaction (the third argument true), so it ends at COMMIT or ROLLBACK and is safe behind a pooler in transaction mode. It is context, not
 // a security boundary: any session can set it. The setting rides the BEGIN: pgx sends TxOptions.BeginQuery over the simple protocol, so
@@ -279,6 +295,8 @@ func (s *Store) runWith(ctx context.Context, o RunOptions, fn func(tx pgx.Tx) er
 type RunOptions struct {
 	// ReadOnly runs fn as REPEATABLE READ READ ONLY, which cannot abort and waits for nothing: a read of one snapshot that still carries z0.actor.
 	ReadOnly bool
+	// ReadCommitted runs fn at READ COMMITTED, for the outbox rows alone (Store.ReadCommitted); the retry of a deadlock and the outcome-unknown rule stay.
+	ReadCommitted bool
 	// Budget is how long a failed serialization is run again; 0 is the budget the context carries ([WithBudget]: the start's), else RetryBudget.
 	// The context's deadline cuts it.
 	Budget time.Duration
@@ -311,8 +329,11 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 		deadline = d
 	}
 	opts := pgx.TxOptions{IsoLevel: pgx.Serializable, BeginQuery: withActor(ctx, "BEGIN ISOLATION LEVEL SERIALIZABLE")}
-	if o.ReadOnly {
+	switch {
+	case o.ReadOnly:
 		opts = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly, BeginQuery: withActor(ctx, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")}
+	case o.ReadCommitted:
+		opts = pgx.TxOptions{IsoLevel: pgx.ReadCommitted, BeginQuery: withActor(ctx, "BEGIN ISOLATION LEVEL READ COMMITTED")}
 	}
 	for {
 		committing := false // fn is done: what fails next is COMMIT

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -21,12 +22,21 @@ import (
 	"ariga.io/atlas/sql/schema"
 	"ariga.io/atlas/sql/sqlcheck"
 	"ariga.io/atlas/sql/sqlclient"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// irreversible is what Atlas does not inspect or plan: the values of an enum, views, functions, procedures, DO blocks and the data
+// irreversible is what Atlas does not inspect or plan: the values of an enum, views (but z0's own, see outboxView), functions, procedures, DO blocks and the data
 // (a WITH starts a statement that writes rows). A file of the
 // undone ones that holds one has no complete undo, so Down refuses instead of writing a file that looks complete.
 var irreversible = regexp.MustCompile(`(?is)^\s*(alter\s+type\s+\S+\s+add\s+value|(create|alter|drop)\s+(or\s+replace\s+)?((temp|temporary|recursive|materialized)\s+)*(view|function|procedure)\b|insert\b|update\b|delete\b|truncate\b|with\b|do\b)`)
+
+// outboxView is the statement of the view z0 owns (model.OutboxView, in whatever text a release wrote it): derived from z0_outbox, so Down
+// reverses it itself (undoView) and is not stopped by it.
+var outboxView = regexp.MustCompile(`(?is)^\s*create\s+(or\s+replace\s+)?view\s+` + model.OutboxViewName + `\b`)
+
+// outboxViewDrop is the DROP VIEW IF EXISTS that a diff of the outbox starts with (dropOutboxView).
+var outboxViewDrop = regexp.MustCompile(`(?is)^\s*drop\s+view\s+(if\s+exists\s+)?` + model.OutboxViewName + `\b`)
 
 // errNoUndo: Atlas sees no change, or has no statement for one, so there is no file to write that would look complete.
 var errNoUndo = errors.New("migrate down: Atlas has no statement that undoes these files (a trigger, a policy, a grant, a sequence, a domain, an extension and a statement that changes no table are not planned); write the way back by hand")
@@ -108,6 +118,9 @@ func Down(ctx context.Context, cfg Config, name string, n int, allow bool) (stri
 	if len(p.Changes) == 0 {
 		return "", nil, errNoUndo
 	}
+	if err := undoView(p, changes, files[:keep]); err != nil {
+		return "", nil, err
+	}
 	var undone []string
 	for _, f := range files[keep:] {
 		undone = append([]string{f.Name()}, undone...)
@@ -155,6 +168,48 @@ func Down(ctx context.Context, cfg Config, name string, n int, allow bool) (stri
 	return path, nil, err
 }
 
+// undoView makes the plan p of the undo carry the view outbox_messages with the table it reads: a plan that changes or drops z0_outbox starts
+// with DROP VIEW IF EXISTS (the table cannot change under a view that reads its columns), and when the table remains ends with the view as the
+// files before the undone ones last wrote it (none when they wrote none: it did not exist then). Atlas plans tables only.
+func undoView(p *migrate.Plan, changes []schema.Change, before []migrate.File) error {
+	if !touchesOutbox(changes) && !dropsOutbox(changes) {
+		return nil
+	}
+	// PlanChanges wrote a DROP and the current text of the view for a changed table: the undo has its own, the text the earlier files wrote
+	p.Changes = slices.DeleteFunc(p.Changes, func(c *migrate.Change) bool { return c.Cmd == dropOutboxView || c.Cmd == model.OutboxView })
+	drop := &migrate.Change{Cmd: dropOutboxView, Comment: "drop view " + model.OutboxViewName}
+	p.Changes = append([]*migrate.Change{drop}, p.Changes...)
+	if dropsOutbox(changes) {
+		return nil
+	}
+	var last string
+	for _, f := range before {
+		stmts, err := f.StmtDecls()
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrSetup, err)
+		}
+		for _, st := range stmts {
+			if outboxView.MatchString(st.Text) {
+				last = strings.TrimSuffix(strings.TrimSpace(st.Text), ";")
+			}
+		}
+	}
+	if last != "" {
+		p.Changes = append(p.Changes, &migrate.Change{Cmd: last, Comment: "create or replace view " + model.OutboxViewName})
+	}
+	return nil
+}
+
+// dropsOutbox says the changes drop the table of the outbox.
+func dropsOutbox(changes []schema.Change) bool {
+	for _, c := range changes {
+		if d, ok := c.(*schema.DropTable); ok && d.T.Name == model.OutboxTable.Name {
+			return true
+		}
+	}
+	return false
+}
+
 // refuseIrreversible is an error when one of the files holds a statement Atlas does not plan the undo of.
 func refuseIrreversible(files []migrate.File) error {
 	for _, f := range files {
@@ -163,7 +218,7 @@ func refuseIrreversible(files []migrate.File) error {
 			return fmt.Errorf("%w: %w", ErrSetup, err)
 		}
 		for _, st := range stmts {
-			if irreversible.MatchString(st.Text) {
+			if irreversible.MatchString(st.Text) && !outboxView.MatchString(st.Text) && !outboxViewDrop.MatchString(st.Text) {
 				return fmt.Errorf("migrate down cannot undo %s: it holds %.60q, and a view, a function, an enum value or a change of data is not planned; write that part by hand", f.Name(), strings.Join(strings.Fields(st.Text), " "))
 			}
 		}

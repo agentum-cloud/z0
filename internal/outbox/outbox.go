@@ -72,8 +72,12 @@ func (r *Runner) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		if now := r.Now(); r.Purge && now.Sub(purged) >= purgeEvery {
 			purged = now
-			if err := r.Store.Do(ctx, func(tx model.Tx) error { _, err := tx.PurgeOutbox(now.Add(-keep)); return err }); err != nil {
-				slog.Error("outbox: purge failed", "err", err)
+			for n := model.PurgeBatch; n == model.PurgeBatch && ctx.Err() == nil; { // a batch for each transaction
+				err := r.Store.ReadCommitted(ctx, func(tx model.OutboxTx) (err error) { n, err = tx.PurgeOutbox(now.Add(-keep)); return err })
+				if err != nil {
+					slog.Error("outbox: purge failed", "err", err)
+					break
+				}
 			}
 		}
 		worked, err := r.Step(ctx)
@@ -90,24 +94,29 @@ func (r *Runner) Run(ctx context.Context) {
 }
 
 // Step claims one due message and delivers it; worked is false when there was none. Every transaction here is one call of
-// Store.Do, which already asks again while PostgreSQL refuses to serialize: a runner adds no loop of its own (a failed Done costs one more delivery after the lease).
+// Store.ReadCommitted (READ COMMITTED, one row at a time: no SERIALIZABLE transaction reads the outbox), which already asks again after a deadlock: a runner adds no loop of its own (a failed Done costs one more delivery after the lease).
 // Law: Runner.lease_exclusive_per_handler
 func (r *Runner) Step(ctx context.Context) (worked bool, err error) {
 	now := r.Now()
 	var m model.Message
-	if err := r.Store.Do(ctx, func(tx model.Tx) (err error) { m, worked, err = tx.Claim(r.ID, r.Handler, now, r.Lease); return err }); err != nil || !worked {
+	if err := r.Store.ReadCommitted(ctx, func(tx model.OutboxTx) (err error) {
+		m, worked, err = tx.Claim(r.ID, r.Handler, now, r.Lease)
+		return err
+	}); err != nil || !worked {
 		return false, err
 	}
 	// The handler runs as the system: no actor of its own (its write-backs through the API are under policy). ctx is the app's, not the request's, and its cancel does not cut
 	// a delivery that has begun; the lease does.
-	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.Lease)
+	// The handler's deadline is the end of the lease the claim wrote (now+Lease on this runner's clock), not Lease from here: the claim took
+	// time, and a handler that outlived claimed_until could have its row discarded as an orphan whose lease ran out (Runner.orphan_discard_keeps_live_lease).
+	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.Lease-r.Now().Sub(now))
 	defer cancel()
 	herr := errLeaseEnded // a claim past the last attempt: the runner of the last one died, so the handler is not called again
 	if m.Attempts <= r.Max {
 		m.Attempt = m.Attempts // a wait gives its attempt back, so the next delivery has the same number
 		herr = r.deliver(hctx, m)
 	}
-	end := func(tx model.Tx) (held bool, err error) { return tx.Done(m.ID, r.Handler, r.ID) }
+	end := func(tx model.OutboxTx) (held bool, err error) { return tx.Done(m.ID, r.Handler, r.ID) }
 	var wait *WaitError
 	switch {
 	case herr == nil:
@@ -117,17 +126,17 @@ func (r *Runner) Step(ctx context.Context) (worked bool, err error) {
 			due = now.Add(r.Poll)
 		}
 		slog.Debug("outbox: the handler asked to wait", "id", m.ID, "attempt", m.Attempts, "due", due)
-		end = func(tx model.Tx) (bool, error) { return tx.Wait(m.ID, r.Handler, r.ID, due) }
+		end = func(tx model.OutboxTx) (bool, error) { return tx.Wait(m.ID, r.Handler, r.ID, due) }
 	case m.Attempts >= r.Max:
 		slog.Error("outbox: the message is dead", "id", m.ID, "attempt", m.Attempts, "err", herr)
-		end = func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, r.Handler, r.ID, clip(herr.Error())) }
+		end = func(tx model.OutboxTx) (bool, error) { return tx.Bury(m.ID, r.Handler, r.ID, clip(herr.Error())) }
 	default:
 		slog.Error("outbox: delivery failed", "id", m.ID, "attempt", m.Attempts, "err", herr)
 		due := r.Now().Add(time.Duration(math.Pow(float64(m.Attempts), 4)) * time.Second) // 1 s, 16 s, 81 s, ...
-		end = func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, r.Handler, r.ID, due, clip(herr.Error())) }
+		end = func(tx model.OutboxTx) (bool, error) { return tx.Retry(m.ID, r.Handler, r.ID, due, clip(herr.Error())) }
 	}
 	var held bool
-	if err := r.Store.Do(context.WithoutCancel(ctx), func(tx model.Tx) (err error) { held, err = end(tx); return err }); err != nil {
+	if err := r.Store.ReadCommitted(context.WithoutCancel(ctx), func(tx model.OutboxTx) (err error) { held, err = end(tx); return err }); err != nil {
 		return true, err
 	}
 	if !held && herr == nil { // a success is never lost: Done matches nothing only when the message is delivered already (or purged)

@@ -123,6 +123,10 @@ type Store interface {
 	Do(ctx context.Context, fn func(tx Tx) error) error
 	// View runs fn for reading; a write through its Tx returns ErrReadOnly.
 	View(ctx context.Context, fn func(tx Tx) error) error
+	// ReadCommitted runs fn in one READ COMMITTED transaction for the outbox alone: the claim, the end and the purge of a runner, which
+	// lock one row at a time and take no read lock that a SERIALIZABLE write of the app could clash with (Calvin 2026-12-04: no
+	// SERIALIZABLE transaction reads z0_outbox). Only the OutboxTx is handed over. Like Do, the Store may run fn again.
+	ReadCommitted(ctx context.Context, fn func(tx OutboxTx) error) error
 }
 
 // Tx is what a transaction can do. A Record handed to Insert or Update is

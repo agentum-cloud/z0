@@ -121,6 +121,18 @@ func TestARouteScopeIsARowOfOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Operations is of the schemas alone; core's outbox_message (an app has it with its handlers) adds its own scopes, which Scopes lists
+	rs, err := newConfig(nil).resources(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rs {
+		if r.OnOutbox() {
+			for _, s := range r.ScopeNames() {
+				column[s] = true
+			}
+		}
+	}
 	got := map[string]bool{}
 	for _, s := range scopes {
 		got[s] = true

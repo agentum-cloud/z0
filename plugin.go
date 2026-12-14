@@ -176,6 +176,9 @@ func (c config) resources(app []Interface) ([]model.Resource, error) {
 			all = append(all, s)
 		}
 	}
+	if len(all) > 0 && len(c.handlers) > 0 { // the outbox, and the view of it, exist only with a handler (config.extra); no schema at all is still refused by resources
+		all = append(all, outboxMessage{})
+	}
 	return resources(all)
 }
 

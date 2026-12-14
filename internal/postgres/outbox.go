@@ -14,7 +14,8 @@ import (
 )
 
 // The statements of the outbox are built from model.OutboxTable and name every column they use (see keys.go). Every time is
-// a parameter, never now(), so a test controls the clock.
+// a parameter, never now(), so a test controls the clock; enqueued_at is the one the database sets (its default, clock_timestamp()), and message_id is
+// its default gen_random_uuid(): the key of a row for an operator's retry or discard (outbox_admin.go). The insert names neither (model.OutboxTable.Defaults).
 var (
 	outboxName = `"` + model.OutboxTable.Name + `"`
 	outboxSel  = selectList(model.OutboxTable)
@@ -184,12 +185,14 @@ func (tx *pgTx) Message(id, handler string) (model.Message, bool, error) {
 	return m, err == nil, err
 }
 
-// PurgeOutbox scans the table: the partial index holds only the rows still to deliver.
+// PurgeOutbox deletes at most model.PurgeBatch delivered rows, so one transaction holds a bounded number of row locks and a bounded WAL record;
+// the caller asks again while it deletes that many. It scans the table: the partial index holds only the rows still to deliver.
 // ponytail: an index on created_at where delivered if the scan of a big table shows in the hourly purge.
 func (tx *pgTx) PurgeOutbox(before time.Time) (int, error) {
 	if !tx.write {
 		return 0, model.ErrReadOnly
 	}
-	tag, err := tx.q.Exec(tx.ctx, `DELETE FROM `+outboxName+` WHERE status = 'delivered' AND created_at < $1`, before)
+	tag, err := tx.q.Exec(tx.ctx, `DELETE FROM `+outboxName+` WHERE (id, handler) IN (SELECT id, handler FROM `+outboxName+
+		` WHERE status = 'delivered' AND created_at < $1 LIMIT $2)`, before, model.PurgeBatch)
 	return int(tag.RowsAffected()), err
 }

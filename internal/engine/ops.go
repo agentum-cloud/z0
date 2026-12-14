@@ -251,8 +251,19 @@ func done(rec model.Record, err error) (model.Record, bool, error) {
 	return rec, rec != nil, err
 }
 
+// notChanged is the refusal of a write the resource does not take (Resource.Changes): an Immutable resource is created and deleted, a ReadOnly one never written.
+func notChanged(r model.Resource) error {
+	if r.ReadOnly {
+		return &HookRefusal{Msg: "the " + r.Name + " resource is ReadOnly: no write reaches it", fault: true}
+	}
+	return &HookRefusal{Msg: "the " + r.Name + " resource is Immutable: a record of it is created and deleted, never changed", fault: true}
+}
+
 // OpCreate stamps rec as new, runs the hook on it, asks the rule with the result (there is no old record) and commits it.
 func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record, by model.Stamp) (model.Record, error) {
+	if !r.Changes(model.OpCreate) { // a ReadOnly view
+		return nil, notChanged(r)
+	}
 	holder := model.HolderFrom(ctx) // the value of a Digest field goes to the holder of the REST row, and to nothing the engine calls
 	ctx = model.WithoutHolder(begin(ctx, by))
 	if holder != nil {
@@ -411,7 +422,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 // of the decision (end gets the reader the rule asked, which keeps it).
 func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, mk func(model.Record) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
 	if !r.Changes(op) { // the catalogue has no such row, so no route reaches here (Resource.Changes): z0.Do and a Hook's Writer do
-		return nil, false, &HookRefusal{Msg: "the " + r.Name + " resource is Immutable: a record of it is created and deleted, never changed", fault: true}
+		return nil, false, notChanged(r)
 	}
 	rd := &reader{tx: tx, peers: r.Peers}
 	old, rec, ok, err := target(ctx, tx, r, op, id, mk, rd)

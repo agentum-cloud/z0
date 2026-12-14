@@ -1,0 +1,612 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package postgres_test
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
+)
+
+// Tests of Store.Requeue and Store.Discard, the two statements of an operator on one outbox row (HANDOFF-lean-w5-g7, "Go test list (P1)").
+
+type admin struct {
+	t  *testing.T
+	db *pgxpool.Pool
+	st *postgres.Store
+}
+
+// outboxResource is core's outbox_message as the store sees it: a ReadOnly resource over the view outbox_messages (the fields of the root's
+// outboxMessage, in the order of model.OutboxView).
+func outboxResource() model.Resource {
+	return model.Resource{Name: "outbox_message", Plural: model.OutboxViewName, ReadOnly: true, Fields: []model.Field{
+		{Name: "handler", Type: model.String, MaxLength: 100}, {Name: "resource", Type: model.String, MaxLength: 40}, {Name: "record_id", Type: model.String, MaxLength: 36},
+		{Name: "op", Type: model.String, MaxLength: 20}, {Name: "status", Type: model.String, Enum: []string{"pending", "claimed", "delivered", "dead"}},
+		{Name: "attempts", Type: model.Int}, {Name: "due_at", Type: model.Time}, {Name: "last_error", Type: model.String, MaxLength: 500, Optional: true},
+		{Name: "action", Type: model.String, MaxLength: 100, Optional: true}, {Name: "request_id", Type: model.String, MaxLength: 100, Optional: true},
+		{Name: "event_id", Type: model.String, MaxLength: 36},
+	}}
+}
+
+// newAdmin is a store that runs the handlers "h" and "g", started now (the database's clock, as openStore reads it), with outbox_message among its resources.
+func newAdmin(t *testing.T) admin {
+	t.Helper()
+	rs := model.Link(append(Resources(), outboxResource()))
+	db := newDB(t, rs)
+	a := admin{t, db, newStoreOver(t, db, rs...).(*postgres.Store)}
+	a.st.Handlers = []string{"h", "g"}
+	a.restart()
+	return a
+}
+
+// restart sets the start of the instance to the database's now(): the rows written before are older than it, those written after are newer.
+func (a admin) restart() {
+	a.t.Helper()
+	if err := a.db.QueryRow(a.t.Context(), `SELECT now()`).Scan(&a.st.Started); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+// rows writes one event for the handlers (one row each, the same event id), sets each row to status, and answers the event id and the
+// message_id of each row.
+func (a admin) rows(status string, handlers ...string) (event string, ids []string) {
+	a.t.Helper()
+	event = model.NewID()
+	var ms []model.Message
+	for _, h := range handlers {
+		ms = append(ms, model.Message{Handler: h, Event: model.Event{ID: event, Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: base}})
+	}
+	if err := a.st.ReadCommitted(a.t.Context(), func(tx model.OutboxTx) error { return tx.EnqueueAll(ms) }); err != nil {
+		a.t.Fatal(err)
+	}
+	for _, h := range handlers {
+		var id string
+		if err := a.db.QueryRow(a.t.Context(), `UPDATE z0_outbox SET status = $3::text, attempts = CASE WHEN $3::text = 'pending' THEN 0 ELSE 3 END,
+			last_error = CASE WHEN $3::text = 'dead' THEN 'boom' END, claimed_by = CASE WHEN $3::text = 'claimed' THEN 'r1' END,
+			claimed_until = CASE WHEN $3::text = 'claimed' THEN now() + interval '1 hour' END WHERE id = $1::uuid AND handler = $2 RETURNING message_id::text`, event, h, status).Scan(&id); err != nil {
+			a.t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	return event, ids
+}
+
+// judged is what the policy would have judged of the row now.
+func (a admin) judged(id string) postgres.OutboxJudged {
+	a.t.Helper()
+	j, due := postgres.OutboxJudged{MessageID: id}, time.Time{}
+	if err := a.db.QueryRow(a.t.Context(), `SELECT status, attempts, last_error, due_at FROM z0_outbox WHERE message_id = $1::uuid`, id).Scan(&j.Status, &j.Attempts, &j.LastError, &due); err != nil {
+		a.t.Fatal(err)
+	}
+	j.Due = model.TimeText(due)
+	return j
+}
+
+// snap is the whole row as JSON ("" when it is gone), to show that a refusal changed nothing.
+func (a admin) snap(id string) string {
+	a.t.Helper()
+	var s string
+	if err := a.db.QueryRow(a.t.Context(), `SELECT to_jsonb(o)::text FROM z0_outbox o WHERE message_id = $1::uuid`, id).Scan(&s); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		a.t.Fatal(err)
+	}
+	return s
+}
+
+func (a admin) total() (n int) {
+	a.t.Helper()
+	if err := a.db.QueryRow(a.t.Context(), `SELECT count(*) FROM z0_outbox`).Scan(&n); err != nil {
+		a.t.Fatal(err)
+	}
+	return n
+}
+
+func (a admin) statusOf(id string) string {
+	a.t.Helper()
+	if s := a.snap(id); s == "" {
+		return "gone"
+	}
+	var s string
+	if err := a.db.QueryRow(a.t.Context(), `SELECT status FROM z0_outbox WHERE message_id = $1::uuid`, id).Scan(&s); err != nil {
+		a.t.Fatal(err)
+	}
+	return s
+}
+
+// Requeue: a dead row is pending with no attempt and no holder; a pending, claimed or delivered one is ErrOutboxNotDead and the row is as it was;
+// one that is not there is ErrOutboxGone. No outbox row is written.
+func TestRequeueChangesADeadRowOnly(t *testing.T) {
+	t.Parallel()
+	a := newAdmin(t)
+	_, dead := a.rows("dead", "h")
+	before := a.total()
+	if err := a.st.Requeue(t.Context(), a.judged(dead[0])); err != nil {
+		t.Fatalf("requeue of a dead row: %v", err)
+	}
+	var s string
+	var n int
+	var by *string
+	if err := a.db.QueryRow(t.Context(), `SELECT status, attempts, claimed_by FROM z0_outbox WHERE message_id = $1::uuid`, dead[0]).Scan(&s, &n, &by); err != nil || s != "pending" || n != 0 || by != nil {
+		t.Errorf("after a requeue: %q, %d attempts, holder %v, %v; want pending, 0, none", s, n, by, err)
+	}
+	for _, status := range []string{"pending", "claimed", "delivered"} {
+		_, ids := a.rows(status, "h")
+		was := a.snap(ids[0])
+		if err := a.st.Requeue(t.Context(), a.judged(ids[0])); !errors.Is(err, postgres.ErrOutboxNotDead) {
+			t.Errorf("requeue of a %s row: %v, want ErrOutboxNotDead", status, err)
+		}
+		if a.snap(ids[0]) != was {
+			t.Errorf("a refused requeue of a %s row changed it", status)
+		}
+	}
+	if err := a.st.Requeue(t.Context(), postgres.OutboxJudged{MessageID: model.NewID(), Status: "dead", Due: model.TimeText(base)}); !errors.Is(err, postgres.ErrOutboxGone) {
+		t.Errorf("requeue of no row: %v, want ErrOutboxGone", err)
+	}
+	if a.total() != before+3 {
+		t.Errorf("%d rows, want %d: a requeue wrote an outbox row", a.total(), before+3)
+	}
+}
+
+// expire ends the lease of the claimed row id a day ago (its holder is gone), by the database's clock.
+func (a admin) expire(id string) {
+	a.t.Helper()
+	if _, err := a.db.Exec(a.t.Context(), `UPDATE z0_outbox SET claimed_until = now() - interval '1 day' WHERE message_id = $1::uuid`, id); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+// Discard: a dead row goes; a pending row of a handler this instance does not run, written before the start, goes, and so does a claimed one whose
+// lease ran out; a row of a live handler that is not dead (an expired claim included), a claimed row of another handler with a live lease and a
+// row of another handler written after the start (an expired claim included) stay (ErrOutboxNotDead), with claimed_by, attempts and claimed_until as
+// they were (the snapshot is the whole row).
+func TestDiscardDeletesADeadRowOrAnOrphanOnly(t *testing.T) {
+	t.Parallel()
+	a := newAdmin(t)
+	_, dead := a.rows("dead", "h")
+	_, orphan := a.rows("pending", "x") // "x" is run by no instance
+	_, claimedOrphan := a.rows("claimed", "x")
+	_, expired := a.rows("claimed", "x") // its holder is gone: the lease ran out a day ago, and no runner of "x" takes it back (G7 M3)
+	a.expire(expired[0])
+	var live []string
+	for _, status := range []string{"pending", "claimed", "delivered"} {
+		_, ids := a.rows(status, "h")
+		live = append(live, ids...)
+	}
+	_, liveExpired := a.rows("claimed", "h") // a handler this instance runs: its own runner takes the expired claim back, a discard does not (M3)
+	a.expire(liveExpired[0])
+	live = append(live, liveExpired...)
+	a.restart()
+	_, newer := a.rows("pending", "x") // written after the start: a newer version's handler
+	_, newerExpired := a.rows("claimed", "x")
+	a.expire(newerExpired[0]) // an expired orphan written after the start is no orphan of this instance either
+	newer = append(newer, newerExpired...)
+	before := a.total()
+	for _, id := range []string{dead[0], orphan[0], expired[0]} {
+		if err := a.st.Discard(t.Context(), a.judged(id)); err != nil || a.statusOf(id) != "gone" {
+			t.Errorf("discard of a dead row, an orphan or an orphan whose lease ran out: %v, now %s", err, a.statusOf(id))
+		}
+	}
+	for _, id := range append(append(live, claimedOrphan[0]), newer...) {
+		was := a.snap(id)
+		if err := a.st.Discard(t.Context(), a.judged(id)); !errors.Is(err, postgres.ErrOutboxNotDead) || a.snap(id) != was {
+			t.Errorf("discard of %s: %v, want ErrOutboxNotDead and the row kept", was, err)
+		}
+	}
+	if a.total() != before-3 {
+		t.Errorf("%d rows, want %d: a discard wrote an outbox row", a.total(), before-3)
+	}
+	// an instance that runs no handler has no orphan: in SQL every handler differs from each member of an empty list (G7 L5)
+	_, none := a.rows("pending", "x")
+	a.restart()
+	a.st.Handlers = nil
+	was := a.snap(none[0])
+	if err := a.st.Discard(t.Context(), a.judged(none[0])); !errors.Is(err, postgres.ErrOutboxNotDead) || a.snap(none[0]) != was {
+		t.Errorf("discard of a pending row by a Store with no handler: %v, want ErrOutboxNotDead and the row kept", err)
+	}
+	if err := a.st.Discard(t.Context(), a.judged(live[0])); err == nil {
+		t.Errorf("a second try on a live row passed")
+	}
+	if err := a.st.Discard(t.Context(), postgres.OutboxJudged{MessageID: dead[0], Status: "dead", Due: model.TimeText(base)}); !errors.Is(err, postgres.ErrOutboxGone) {
+		t.Errorf("discard of a row already gone: %v, want ErrOutboxGone", err)
+	}
+}
+
+// G7 M3 (Outbox.requeue_only_dead): a requeue takes dead rows only, an expired orphan claim included: a retried orphan would be pending with no
+// instance to run it, and a live handler's runner takes back its own expired claims.
+func TestARequeueNeverTakesAnExpiredOrphan(t *testing.T) {
+	t.Parallel()
+	a := newAdmin(t)
+	_, orphan := a.rows("claimed", "x") // written before the start, a handler no instance runs
+	a.expire(orphan[0])
+	a.restart()
+	_, newer := a.rows("claimed", "x")
+	a.expire(newer[0])
+	for _, id := range append(orphan, newer...) {
+		was := a.snap(id)
+		if err := a.st.Requeue(t.Context(), a.judged(id)); !errors.Is(err, postgres.ErrOutboxNotDead) || a.snap(id) != was {
+			t.Errorf("requeue of %s: %v, want ErrOutboxNotDead and the row kept", was, err)
+		}
+	}
+}
+
+// G7 M3 (Runner.orphan_discard_two_orders; run with -count=20 and -race): a Discard of an expired orphan racing a runner that claims it. Whichever
+// statement comes first, the row is gone and the claim took nothing of it (the discard is nil), or the claim holds it under a lease that is live
+// and the discard is a 409 (stale: the claim counted an attempt; or not dead): a discard never deletes a row a claim holds.
+func TestADiscardRacingAClaimOfAnExpiredOrphan(t *testing.T) {
+	t.Parallel()
+	a := newAdmin(t)
+	const n = 8
+	events, ids := make([]string, n), make([]string, n)
+	js := make([]postgres.OutboxJudged, n)
+	for i := range ids {
+		e, id := a.rows("claimed", "x")
+		a.expire(id[0])
+		events[i], ids[i], js[i] = e, id[0], a.judged(id[0])
+	}
+	a.restart() // the rows were written before this instance started
+	var wg sync.WaitGroup
+	derrs := make([]error, n)
+	var mu sync.Mutex
+	took := map[string]bool{} // the events a claim took
+	for i := range ids {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			derrs[i] = a.st.Discard(t.Context(), js[i])
+		}()
+		go func() {
+			defer wg.Done()
+			err := a.st.ReadCommitted(t.Context(), func(tx model.OutboxTx) error {
+				m, ok, err := tx.Claim("r-claim", "x", time.Now(), time.Minute)
+				if ok {
+					mu.Lock()
+					took[m.ID] = true
+					mu.Unlock()
+				}
+				return err
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	for i := range ids {
+		var held bool
+		if err := a.db.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM z0_outbox WHERE message_id = $1::uuid AND status = 'claimed' AND claimed_by = 'r-claim' AND claimed_until > now())`, ids[i]).Scan(&held); err != nil {
+			t.Fatal(err)
+		}
+		switch gone := a.statusOf(ids[i]) == "gone"; {
+		case gone && derrs[i] == nil && !took[events[i]]:
+		case held && took[events[i]] && (errors.Is(derrs[i], postgres.ErrOutboxStale) || errors.Is(derrs[i], postgres.ErrOutboxNotDead)):
+		default:
+			t.Errorf("row %d: gone %v, held by the claim %v, claimed %v, discard %v: want gone with no claim and a nil discard, or held by the claim and a 409", i, gone, held, took[events[i]], derrs[i])
+		}
+	}
+}
+
+// G7 M3: the guard of an orphan whose lease ran out compares claimed_until with the database's now(), strictly (Runner.orphan_discard_clock_ahead_loses
+// is the control for another clock): no Go time enters the statement, a lease that ended a moment ago is over, one that ends in the future is not. Equality
+// of the two instants cannot be made through the store, so the strict < is pinned in the text of the statement.
+func TestTheOrphanGuardIsTheDatabaseClockAndStrict(t *testing.T) {
+	t.Parallel()
+	a := newAdmin(t)
+	_, past := a.rows("claimed", "x")
+	_, future := a.rows("claimed", "x")
+	ids := []string{past[0], future[0]}
+	if _, err := a.db.Exec(t.Context(), `UPDATE z0_outbox SET claimed_until = clock_timestamp() WHERE message_id = $1::uuid`, ids[0]); err != nil { // a moment ago, by the next statement
+		t.Fatal(err)
+	}
+	if _, err := a.db.Exec(t.Context(), `UPDATE z0_outbox SET claimed_until = clock_timestamp() + interval '1 minute' WHERE message_id = $1::uuid`, ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	a.restart() // both rows are older than this instance
+	if err := a.st.Discard(t.Context(), a.judged(ids[1])); !errors.Is(err, postgres.ErrOutboxNotDead) || a.statusOf(ids[1]) != "claimed" {
+		t.Errorf("discard of an orphan whose lease ends in a minute: %v, now %s, want ErrOutboxNotDead and the claim kept", err, a.statusOf(ids[1]))
+	}
+	if err := a.st.Discard(t.Context(), a.judged(ids[0])); err != nil || a.statusOf(ids[0]) != "gone" {
+		t.Errorf("discard of an orphan whose lease ended a moment ago: %v, now %s", err, a.statusOf(ids[0]))
+	}
+	src, err := os.ReadFile("outbox_admin.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), "claimed_until < now()") || strings.Contains(string(src), "claimed_until <= now()") {
+		t.Errorf("the guard of Discard is not `claimed_until < now()`: the database's clock, strictly")
+	}
+}
+
+// Two handlers on one event, both dead: a requeue or a discard of one row leaves the other as it was (the statement names its row by message_id).
+func TestTwoHandlersOnOneEventAreTwoRows(t *testing.T) {
+	t.Parallel()
+	a := newAdmin(t)
+	_, ids := a.rows("dead", "h", "g")
+	if ids[0] == ids[1] {
+		t.Fatalf("the two rows of one event have one message_id %s", ids[0])
+	}
+	other := a.snap(ids[1])
+	if err := a.st.Requeue(t.Context(), a.judged(ids[0])); err != nil || a.snap(ids[1]) != other || a.statusOf(ids[0]) != "pending" {
+		t.Errorf("requeue of one row: %v; the other changed: %v", err, a.snap(ids[1]) != other)
+	}
+	if err := a.st.Discard(t.Context(), a.judged(ids[1])); err != nil || a.statusOf(ids[1]) != "gone" || a.statusOf(ids[0]) != "pending" {
+		t.Errorf("discard of one row: %v; the first row is %s", err, a.statusOf(ids[0]))
+	}
+}
+
+// A value that changed after the policy judged the row (attempts, last_error, due_at, status) is ErrOutboxStale for both statements, and the
+// row is unchanged; a value that is equal is what the policy saw.
+func TestAChangedRowIsStale(t *testing.T) {
+	t.Parallel()
+	a := newAdmin(t)
+	for _, set := range []string{`attempts = 4`, `last_error = 'other'`, `last_error = NULL`, `due_at = due_at + interval '1 minute'`, `status = 'delivered'`} {
+		_, ids := a.rows("dead", "h")
+		j := a.judged(ids[0])
+		if _, err := a.db.Exec(t.Context(), `UPDATE z0_outbox SET `+set+` WHERE message_id = $1::uuid`, ids[0]); err != nil {
+			t.Fatal(err)
+		}
+		was := a.snap(ids[0])
+		if err := a.st.Requeue(t.Context(), j); !errors.Is(err, postgres.ErrOutboxStale) {
+			t.Errorf("requeue after %s: %v, want ErrOutboxStale", set, err)
+		}
+		if err := a.st.Discard(t.Context(), j); !errors.Is(err, postgres.ErrOutboxStale) {
+			t.Errorf("discard after %s: %v, want ErrOutboxStale", set, err)
+		}
+		if a.snap(ids[0]) != was {
+			t.Errorf("a stale refusal after %s changed the row", set)
+		}
+	}
+}
+
+// A late Done racing a requeue (run with -count=20): the row ends delivered, whichever statement won, and the requeue is nil, stale or not dead;
+// the row never ends claimed or dead. A success is never lost.
+func TestALateDoneRacingARequeueDelivers(t *testing.T) {
+	t.Parallel()
+	a := newAdmin(t)
+	const n = 8
+	events := make([]string, n)
+	ids := make([]string, n)
+	for i := range events {
+		e, id := a.rows("dead", "h")
+		events[i], ids[i] = e, id[0]
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	for i := range events {
+		j := a.judged(ids[i])
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			errs[i] = a.st.Requeue(t.Context(), j)
+		}()
+		go func() {
+			defer wg.Done()
+			if err := a.st.ReadCommitted(t.Context(), func(tx model.OutboxTx) error { _, err := tx.Done(events[i], "h", "r-late"); return err }); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	for i := range ids {
+		if err := errs[i]; err != nil && !errors.Is(err, postgres.ErrOutboxStale) && !errors.Is(err, postgres.ErrOutboxNotDead) {
+			t.Errorf("requeue %d: %v", i, err)
+		}
+		if s := a.statusOf(ids[i]); s != "delivered" {
+			t.Errorf("row %d ended %s, want delivered", i, s)
+		}
+	}
+}
+
+// A retried row is claimed again from attempt 0 (the claim counts one), a retry of a row that is not dead leaves its attempts as they are, a
+// purge keeps a dead row and forgets a delivered one, a discarded row is never claimed, and message_id is never reused.
+func TestARetriedRowIsClaimedFromZeroAndAPurgeKeepsTheDead(t *testing.T) {
+	t.Parallel()
+	a := newAdmin(t)
+	event, dead := a.rows("dead", "h")
+	if err := a.st.Requeue(t.Context(), a.judged(dead[0])); err != nil {
+		t.Fatal(err)
+	}
+	var m model.Message
+	var ok bool
+	if err := a.st.ReadCommitted(t.Context(), func(tx model.OutboxTx) (err error) {
+		m, ok, err = tx.Claim("r1", "h", time.Now().Add(time.Hour), time.Minute)
+		return err
+	}); err != nil || !ok || m.ID != event || m.Attempts != 1 {
+		t.Fatalf("claim after a requeue: %+v %v %v, want the row at attempt 1", m, ok, err)
+	}
+	_, other := a.rows("pending", "h")
+	if err := a.st.Requeue(t.Context(), a.judged(other[0])); !errors.Is(err, postgres.ErrOutboxNotDead) {
+		t.Fatalf("requeue of a pending row: %v", err)
+	}
+	_, delivered := a.rows("delivered", "h")
+	_, dead2 := a.rows("dead", "h")
+	var purged int
+	if err := a.st.ReadCommitted(t.Context(), func(tx model.OutboxTx) (err error) {
+		purged, err = tx.PurgeOutbox(time.Now().Add(time.Hour))
+		return err
+	}); err != nil || purged < 1 {
+		t.Fatalf("purge: %d rows, %v", purged, err)
+	}
+	if a.statusOf(delivered[0]) != "gone" || a.statusOf(dead2[0]) != "dead" {
+		t.Errorf("after a purge: delivered row %s, dead row %s; want gone and dead", a.statusOf(delivered[0]), a.statusOf(dead2[0]))
+	}
+	if err := a.st.Discard(t.Context(), a.judged(dead2[0])); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.Requeue(t.Context(), postgres.OutboxJudged{MessageID: dead2[0], Status: "dead", Due: model.TimeText(base)}); !errors.Is(err, postgres.ErrOutboxGone) {
+		t.Errorf("requeue of a discarded row: %v, want ErrOutboxGone", err)
+	}
+	if _, fresh := a.rows("dead", "h"); fresh[0] == dead2[0] || fresh[0] == dead[0] {
+		t.Errorf("message_id %s was used before", fresh[0])
+	}
+}
+
+// The clocks: enqueued_at is the database's, never the Go clock that created_at (Event.At) carries; the start is read with the database's now().
+func TestEnqueuedAtIsTheDatabaseClock(t *testing.T) {
+	t.Parallel()
+	a := newAdmin(t)
+	var before time.Time
+	if err := a.db.QueryRow(t.Context(), `SELECT clock_timestamp()`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	_, ids := a.rows("pending", "h") // its Event.At is base, in 2026-11
+	var created, enqueued, after time.Time
+	if err := a.db.QueryRow(t.Context(), `SELECT created_at, enqueued_at, clock_timestamp() FROM z0_outbox WHERE message_id = $1::uuid`, ids[0]).Scan(&created, &enqueued, &after); err != nil {
+		t.Fatal(err)
+	}
+	if !created.Equal(base) || enqueued.Before(before) || enqueued.After(after) {
+		t.Errorf("created_at %v enqueued_at %v, database clock %v to %v: want created_at the event's and enqueued_at the database's", created, enqueued, before, after)
+	}
+	if a.st.Started.IsZero() || a.st.Started.Before(before.Add(-time.Minute)) {
+		t.Errorf("Started %v is no database instant near %v", a.st.Started, before)
+	}
+}
+
+// The statements of an operator, and the claim, the end and the purge of a runner, run at READ COMMITTED: a trigger notes the isolation level of
+// every change of z0_outbox that the store makes.
+func TestTheOutboxStatementsRunAtReadCommitted(t *testing.T) {
+	t.Parallel()
+	a := newAdmin(t)
+	_, dead := a.rows("dead", "h")
+	_, dead2 := a.rows("dead", "h")
+	a.rows("pending", "h")
+	if _, err := a.db.Exec(t.Context(), `CREATE TABLE iso_log (op text, iso text);
+		CREATE FUNCTION iso_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO iso_log VALUES (TG_OP, current_setting('transaction_isolation')); RETURN NULL; END $$;
+		CREATE TRIGGER iso_note AFTER INSERT OR UPDATE OR DELETE ON z0_outbox FOR EACH ROW EXECUTE FUNCTION iso_note()`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err := a.st.Requeue(ctx, a.judged(dead[0])); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.Discard(ctx, a.judged(dead2[0])); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.ReadCommitted(ctx, func(tx model.OutboxTx) error {
+		if _, _, err := tx.Claim("r1", "h", time.Now().Add(time.Hour), time.Minute); err != nil {
+			return err
+		}
+		_, err := tx.Done(model.NewID(), "h", "r1")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := a.db.Query(ctx, `SELECT op, iso FROM iso_log`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var op, iso string
+		if err := rows.Scan(&op, &iso); err != nil {
+			t.Fatal(err)
+		}
+		if iso != "read committed" {
+			t.Errorf("a %s of z0_outbox ran at %s, want read committed", op, iso)
+		}
+		n++
+	}
+	if n < 3 { // the requeue, the discard and the claim
+		t.Errorf("%d changes noted, want at least 3", n)
+	}
+}
+
+// No SERIALIZABLE transaction reads z0_outbox (Calvin 2026-12-04): while a SERIALIZABLE transaction of the app stays open, the runner's statements,
+// the two statements of an operator and every read of the view outbox_messages that a write makes leave no predicate lock on the table, which a
+// SERIALIZABLE read of it does (the control: without it a missing lock would prove nothing). A Get and a List of the resource in a write are
+// refused by the store (ErrOutboxRead): a z0.Do, a Hook's Reader and a step of a flow read through those two, so the root's tests of each end
+// in this refusal; a View still reads it. A rule's aggregate or list that names the resource is refused when the table is made (the model's test).
+func TestNoSerializableTransactionReadsTheOutbox(t *testing.T) {
+	t.Parallel()
+	a := newAdmin(t)
+	_, dead := a.rows("dead", "h")
+	_, dead2 := a.rows("dead", "h")
+	a.rows("pending", "h")
+	app, err := a.db.BeginTx(t.Context(), pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = app.Rollback(t.Context()) }()
+	if _, err := app.Exec(t.Context(), `SELECT txid_current()`); err != nil { // a snapshot, and a read-write transaction, so the locks of the others stay
+		t.Fatal(err)
+	}
+	locks := func() (n int) {
+		if err := a.db.QueryRow(t.Context(), `SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE l.mode = 'SIReadLock' AND c.relname LIKE 'z0_outbox%' AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	ctx := t.Context()
+	if err := a.st.ReadCommitted(ctx, func(tx model.OutboxTx) error {
+		if _, _, err := tx.Claim("r1", "h", time.Now().Add(time.Hour), time.Minute); err != nil {
+			return err
+		}
+		if _, _, err := tx.Message(model.NewID(), "h"); err != nil {
+			return err
+		}
+		_, err := tx.PurgeOutbox(base)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.Requeue(ctx, a.judged(dead[0])); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.Discard(ctx, a.judged(dead2[0])); err != nil {
+		t.Fatal(err)
+	}
+	if n := locks(); n != 0 {
+		t.Fatalf("%d predicate locks on z0_outbox after the runner's and the operator's statements: one of them ran SERIALIZABLE", n)
+	}
+	for name, read := range map[string]func(tx model.Tx) error{
+		"a get": func(tx model.Tx) error { _, _, err := tx.Get("outbox_message", dead[0]); return err },
+		"a get for share": func(tx model.Tx) error {
+			_, _, err := tx.(interface {
+				GetForShare(string, string) (model.Record, bool, error)
+			}).GetForShare("outbox_message", dead[0])
+			return err
+		},
+		"a list": func(tx model.Tx) error { _, err := tx.List("outbox_message", newest()); return err },
+	} {
+		if err := a.st.Do(ctx, read); !errors.Is(err, postgres.ErrOutboxRead) {
+			t.Errorf("%s of outbox_message in a write: %v, want ErrOutboxRead", name, err)
+		}
+		if n := locks(); n != 0 {
+			t.Fatalf("%d predicate locks on z0_outbox after %s in a write", n, name)
+		}
+	}
+	var seen int
+	if err := a.st.View(ctx, func(tx model.Tx) error { // a View (REPEATABLE READ, READ ONLY) takes no predicate lock and reads it
+		if _, ok, err := tx.Get("outbox_message", dead[0]); err != nil || !ok {
+			return errors.Join(err, errors.New("the get found no row"))
+		}
+		recs, err := tx.List("outbox_message", newest())
+		seen = len(recs)
+		return err
+	}); err != nil || seen < 2 {
+		t.Fatalf("a View reads outbox_message: %d rows, %v", seen, err)
+	}
+	if n := locks(); n != 0 {
+		t.Fatalf("%d predicate locks on z0_outbox after a View read", n)
+	}
+	if err := a.st.Do(ctx, func(tx model.Tx) error { // the control: a read of the app's own
+		if _, _, err := tx.Message(model.NewID(), "h"); err != nil {
+			return err
+		}
+		return tx.EnqueueAll([]model.Message{{Handler: "h", Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: base}}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if locks() == 0 {
+		t.Errorf("a SERIALIZABLE read of z0_outbox left no predicate lock: the test cannot see one")
+	}
+}

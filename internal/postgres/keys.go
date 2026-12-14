@@ -46,7 +46,7 @@ func receivers(t model.Table, by map[string]any) []any {
 }
 
 // insertStmt is the INSERT of one row of t: vals gives the SQL of the value of a column by its name ("$1", "'pending'"), and a
-// column it does not name is NULL.
+// column it does not name is NULL, unless the table has a default for it (Table.Defaults): the column is then left out, and the database fills it.
 func insertStmt(t model.Table, vals map[string]string) string {
 	names, vs := insertParts(t, vals)
 	return `INSERT INTO "` + t.Name + `" (` + names + `) VALUES (` + vs + `)`
@@ -59,12 +59,16 @@ func insertSelect(t model.Table, vals map[string]string, from string) string {
 }
 
 func insertParts(t model.Table, vals map[string]string) (names, values string) {
-	ns, vs := make([]string, len(t.Columns)), make([]string, len(t.Columns))
-	for i, c := range t.Columns {
-		ns[i], vs[i] = `"`+c.Name+`"`, "NULL"
-		if v, ok := vals[c.Name]; ok {
-			vs[i] = v
+	var ns, vs []string
+	for _, c := range t.Columns {
+		v, named := vals[c.Name]
+		if _, dflt := t.Defaults[c.Name]; dflt && !named {
+			continue
 		}
+		if !named {
+			v = "NULL"
+		}
+		ns, vs = append(ns, `"`+c.Name+`"`), append(vs, v)
 	}
 	return strings.Join(ns, ", "), strings.Join(vs, ", ")
 }

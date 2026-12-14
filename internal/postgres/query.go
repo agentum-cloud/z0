@@ -210,6 +210,9 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := tx.readable(t); err != nil {
+		return nil, err
+	}
 	var where []string
 	var args []any
 	arg := params(&args)
