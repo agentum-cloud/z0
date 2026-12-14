@@ -514,7 +514,7 @@ func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 	var err error
 	for _, t := range tables { // a table that fails does not hold the next one back: each failure is joined and logged below
 		for more := true; more; {
-			e := z0.Do(dctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { _, more, e = endLiveRows(tx, t[0], t[1], t[2], userID); return e })
+			e := z0.Do(dctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { _, more, e = endLiveRows(tx, t[0], t[1], t[2], userID); return e }, z0.RetryFor(pruneBudget))
 			if e != nil {
 				err = errors.Join(err, e)
 				break
@@ -568,6 +568,10 @@ func revokeClientTokens(ctx context.Context, tx pgx.Tx, userID string) error {
 const (
 	pruneBatch = 1000
 	prunePause = 100 * time.Millisecond // between two full batches: a backlog of dead rows does not hold the database
+	// pruneBudget is how long a batch of Prune that PostgreSQL could not serialize is run again. A request's write has two seconds (the client waits);
+	// Prune has no client, and one batch (a thousand rows, or clients with the grants of each, up to the cap of a Do) alone may run longer than that
+	// on a loaded database: a try that has outlasted the budget is never run again, so a conflict with any other writer would end the whole Prune.
+	pruneBudget = time.Minute
 )
 
 // Prune deletes the tokens that have expired, found by their expiry (an index), the authorization requests that have expired (consumed or not), and deletes the keys that have expired or that a change of their owner's credentials left, and the registered clients nobody uses (as the module, through the engine, see pruneKeys and
@@ -590,7 +594,7 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 	} {
 		for {
 			var n int64
-			err := m.serializable(ctx, false, func(tx pgx.Tx) error {
+			err := m.serializableWithin(ctx, pruneBudget, false, func(tx pgx.Tx) error {
 				tag, e := tx.Exec(ctx, q, pruneBatch)
 				n = tag.RowsAffected()
 				return e
@@ -669,7 +673,7 @@ func (m *Module) pruneLive(ctx context.Context, table, resource, cond string) (i
 	for {
 		var n int64
 		var more bool
-		err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { n, more, e = endLiveRows(tx, table, resource, cond); return e })
+		err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { n, more, e = endLiveRows(tx, table, resource, cond); return e }, z0.RetryFor(pruneBudget))
 		if err != nil {
 			return total, err
 		}
@@ -703,6 +707,7 @@ func (m *Module) pruneClients(ctx context.Context) (int64, error) {
 		var n int
 		var more bool
 		err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
+			n = 0 // the function runs again after a serialization failure: the count is of the run that commits
 			// The Hook of a client's delete ends every grant of it that is not deleted, a revoked one included (a release before the engine ended
 			// them left such grants), and those writes count against the cap of the Do: take clients while their deletes and grants fit.
 			rows, err := tx.SQL().Query(tx.Context(), `SELECT c.id::text, (SELECT count(*) FROM public.oauth_grants g WHERE g.client_id = c.client_id AND g.deleted_at IS NULL)
@@ -734,7 +739,7 @@ func (m *Module) pruneClients(ctx context.Context) (int64, error) {
 				n++
 			}
 			return nil
-		})
+		}, z0.RetryFor(pruneBudget))
 		if err != nil {
 			return total, err
 		}
