@@ -642,7 +642,7 @@ func TestTheContextOfAQuestionReachesNoMiddleware(t *testing.T) {
 		p, ok := PrincipalFrom(r.Context())
 		seen <- map[bool]string{true: "public:" + p.Actor, false: ""}[ok]
 	})
-	ceo := Principal{Actor: "ceo", Kind: KindPerson, Scopes: []string{"identity:keys"}, Claims: map[string]any{"token_id": "forged"}}
+	ceo := Principal{Actor: "ceo", Kind: KindPerson, Scopes: []string{"any:scope"}, Claims: map[string]any{"token_id": "forged"}}
 	for name, opts := range map[string][]Option{
 		"no auth":            {WithMiddleware(probe), plugPublic(public, "/pub")},
 		"auth and anonymous": {WithAuth(authRes, verdictVerifier, "https://idp.example.com"), WithAnonymous(), WithMiddleware(probe), plugPublic(public, "/pub")},
@@ -731,7 +731,7 @@ func TestAPublicPathSeesNoPrincipalOfTheContext(t *testing.T) {
 		}
 		t.Cleanup(a.Close)
 		for _, path := range paths {
-			ctx := authConfig{}.into(t.Context(), Principal{Actor: "ceo", Kind: KindPerson, Scopes: []string{"identity:keys"}, Claims: map[string]any{"token_id": "forged"}})
+			ctx := authConfig{}.into(t.Context(), Principal{Actor: "ceo", Kind: KindPerson, Scopes: []string{"any:scope"}, Claims: map[string]any{"token_id": "forged"}})
 			req := httptest.NewRequestWithContext(ctx, "GET", path, nil)
 			req.Host = "localhost"
 			a.ServeHTTP(httptest.NewRecorder(), req)

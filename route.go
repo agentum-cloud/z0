@@ -42,8 +42,14 @@ type Route struct {
 	// checks credentials of its own, such as an OAuth token endpoint), and needs Public. CrossOrigin leaves the requests a browser sends from
 	// another origin to the handler, which sends the CORS headers of its answer; core answers the OPTIONS preflight itself (204, any origin, the
 	// method asked, the request headers z0 reads, no credentials) and no handler ever sees one. NEVER set it on a route whose
-	// handler takes a cookie as the proof of who asks. Form says the body is application/x-www-form-urlencoded, in the document.
-	Public, Authorization, CrossOrigin, Form bool
+	// handler takes a cookie as the proof of who asks. Every answer of core itself at the route (a 401 or a 403 before the handler, a refusal of
+	// Body.Read) carries Access-Control-Allow-Origin: * and Access-Control-Expose-Headers: WWW-Authenticate, Retry-After, so that the script
+	// reads why it was refused; once the handler runs, the CORS headers are the ones it sets.
+	// CrossSite is for a form another site posts as a top-level navigation (an authorization request, an RP-initiated logout): it exempts the
+	// route from the Origin check of the Guard and from that only. Core answers no preflight for it and sends no CORS header, so a script of another
+	// origin reads nothing (RFC 9700 section 2.6: no CORS at the authorization endpoint); its handler reads no cookie as the proof of who
+	// asks. A route is not both CrossSite and CrossOrigin. Form says the body is application/x-www-form-urlencoded, in the document.
+	Public, Authorization, CrossOrigin, CrossSite, Form bool
 	// Body is the request body and Answer the answer, as the document states them; Status is the status of the answer (200 when 0).
 	Body, Answer Body
 	Status       int
@@ -78,11 +84,11 @@ func (d routeDecl) served() http.Handler {
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { inner.ServeHTTP(w, rest.AsForm(req)) })
 	}
-	if d.CrossOrigin { // the any-origin header [answerPreflight] set is for core's own refusals: the handler's answer carries the CORS headers it sets
+	if d.CrossOrigin { // the any-origin headers [answerPreflight] set are for core's own refusals: the handler's answer carries the CORS headers it sets
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			w.Header().Del("Access-Control-Allow-Origin")
-			inner.ServeHTTP(w, req)
+			rest.OwnOrigin(w.Header())
+			inner.ServeHTTP(w, rest.AsCross(req)) // Body.Read's refusals are core's: they carry the any-origin headers again
 		})
 	}
 	return h
@@ -250,12 +256,24 @@ func (c config) bearerTable(rs []model.Resource) map[string]map[string]http.Hand
 	return t
 }
 
-// crossSet is the operations a browser may write from another origin, by [rest.CrossKey]: the routes' with CrossOrigin by their method and
-// path, never by the path alone.
+// crossSet is the operations that answer CORS, by [rest.CrossKey]: the routes' with CrossOrigin by their method and path, never by the
+// path alone.
 func (c config) crossSet() map[string]bool {
 	m := map[string]bool{}
 	for _, d := range c.routes {
 		if d.CrossOrigin {
+			m[rest.CrossKey(d.Method, d.Path)] = true
+		}
+	}
+	return m
+}
+
+// siteSet is the operations a browser may write from another origin, by [rest.CrossKey]: crossSet and the routes' with CrossSite. It is
+// what the Guard exempts from its Origin check; only crossSet gets a preflight answer and any CORS header.
+func (c config) siteSet() map[string]bool {
+	m := c.crossSet()
+	for _, d := range c.routes {
+		if d.CrossSite {
 			m[rest.CrossKey(d.Method, d.Path)] = true
 		}
 	}
@@ -356,9 +374,10 @@ func isPreflight(r *http.Request) bool {
 // sees it: a preflight carries no credentials (Fetch), so no handler, middleware or token check is its to run, and none can be tricked into
 // running a route's handler for it. The answer is 204 with the CORS headers of a bearer client: any origin, the method asked, the request headers z0 reads
 // (rest.RequestHeaders, never the ones the preflight asks for), and never Access-Control-Allow-Credentials (a bearer token is no ambient credential).
-// Every other answer core itself gives at an operation in cross (a 401 or a 403 before the handler) carries Access-Control-Allow-Origin: *, set
-// here in the one place that serves a cross-origin route, so that a browser client can read why it was refused; once the handler runs (see
-// [routeDecl.served]) the CORS headers of the answer are the ones it sets, which may be none (a client's own origins only).
+// Every other answer core itself gives at an operation in cross (a 401 or a 403 before the handler) carries [rest.AnyOrigin]: Access-Control-Allow-Origin: *
+// and Access-Control-Expose-Headers: WWW-Authenticate, Retry-After, set here in the one place that serves a cross-origin route, so that a
+// browser client can read why it was refused; once the handler runs (see [routeDecl.served]) the CORS headers of the answer are the ones it
+// sets, which may be none (a client's own origins only).
 func answerPreflight(h http.Handler, cross map[string]bool) http.Handler {
 	if len(cross) == 0 {
 		return h
@@ -366,7 +385,7 @@ func answerPreflight(h http.Handler, cross map[string]bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if rest.Crossed(cross, r) {
 			hd := w.Header()
-			hd.Set("Access-Control-Allow-Origin", "*")
+			rest.AnyOrigin(hd)
 			if isPreflight(r) {
 				hd.Set("Access-Control-Allow-Methods", r.Header.Get("Access-Control-Request-Method"))
 				hd.Set("Access-Control-Allow-Headers", rest.RequestHeaders)
@@ -480,6 +499,9 @@ func (c config) oneRoute(d routeDecl, rows map[string]catalogueRow, known, taken
 	if d.Authorization && !d.Public {
 		fault("Authorization needs Public: a route behind the token is given no Authorization header")
 	}
+	if d.CrossSite && d.CrossOrigin {
+		fault("CrossSite and CrossOrigin are two ways to leave the Origin check: CrossOrigin answers CORS, CrossSite never does; give one")
+	}
 	if d.Form && len(d.Body) == 0 {
 		fault("Form needs a Body")
 	}
@@ -538,8 +560,8 @@ func (c config) overrideFault(d routeDecl, row catalogueRow) (out []string) {
 	}):
 		fault("the action %s of %s is not in the Only of the plugin's Handler: only its owner may serve it", row.op.Move.Name, row.res.Name)
 	}
-	if d.Public || d.Authorization || d.CrossOrigin {
-		fault("an override is behind the token: it is neither Public nor Authorization nor CrossOrigin")
+	if d.Public || d.Authorization || d.CrossOrigin || d.CrossSite {
+		fault("an override is behind the token: it is neither Public nor Authorization nor CrossOrigin nor CrossSite")
 	}
 	return out
 }

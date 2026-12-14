@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -37,10 +36,6 @@ import (
 //		return []z0.Field{z0.String("number").MaxLen(100).Unique(), z0.Int("total").Optional()}
 //	}
 type Schema struct{}
-
-// scopeNameRE is a scope name as RFC 6749 §3.3 writes a scope-token (%x21 / %x23-5B / %x5D-7E: printable ASCII, no space, `"` or `\`), 1 to
-// 255 bytes: a name the WWW-Authenticate challenge (RFC 6750 §3) carries unescaped can break out of its quoted string with none other.
-var scopeNameRE = regexp.MustCompile(`^[\x21\x23-\x5b\x5d-\x7e]{1,255}$`)
 
 // Interface is what a list of schemas holds: a type that embeds [Schema] and has a Fields method. It cannot be implemented
 // without embedding Schema, so a type that does not is refused when the program is compiled.
@@ -209,7 +204,7 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	}
 	if s, ok := v.(interface{ Scopes() []string }); ok {
 		for _, sc := range s.Scopes() {
-			if !scopeNameRE.MatchString(sc) {
+			if !ValidScope(sc) {
 				errs = append(errs, wrongSetup(w.at("", fmt.Sprintf("resource %q: Scopes(): %q is not a scope name (one word of at most 255 bytes, printable ASCII with no quote or backslash)", r.Name, sc)))) // exit 2, as the option it replaces
 			} else if slices.Contains([]string{"openid", "profile", "email", "offline_access"}, sc) { // an IdP's own: a token holding it is checked against it, and refused everywhere
 				errs = append(errs, wrongSetup(w.at("", fmt.Sprintf("resource %q: Scopes(): %q is an OpenID Connect scope, an identity provider's own: name a scope of the resource", r.Name, sc))))

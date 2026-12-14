@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -418,9 +419,19 @@ func (e *StepUpError) Error() string {
 	return "the request needs a login at most " + strconv.Itoa(e.MaxAge) + " seconds old"
 }
 
+// ScopeChars is the one place the scope-token of RFC 6749 section 3.3 is written: the characters of a scope as a regular expression class
+// (%x21 / %x23-5B / %x5D-7E: printable ASCII, no space, quote or backslash; a name that carried a quote could break out of the quoted
+// string of the WWW-Authenticate challenge of RFC 6750 section 3). [ValidScope] and every pattern of a list of scopes are made from it.
+const ScopeChars = `[\x21\x23-\x5B\x5D-\x7E]`
+
+var scopeToken = regexp.MustCompile("^" + ScopeChars + "{1,255}$")
+
+// ValidScope says s is a scope-token (see [ScopeChars]) of 1 to 255 bytes.
+func ValidScope(s string) bool { return scopeToken.MatchString(s) }
+
 // ScopesOf returns the scopes of the *ScopeError inside err (found through wrapping), nil when there is none or when its
-// scopes cannot be sent in a challenge: none at all, or one that is empty or holds a space, a quote, a backslash, a control
-// character or a byte outside ASCII (the scope-token of RFC 6749 section 3.3), one that is offline_access or openid (never in a
+// scopes cannot be sent in a challenge: none at all, or one that is no [ValidScope] (empty, or with a space, a quote, a backslash, a
+// control character or a byte outside ASCII, or over 255 bytes), one that is offline_access or openid (never in a
 // challenge: neither is a requirement of a resource), or more than [MaxScopes] of them once repeated ones are dropped (the first of
 // each stays, in the author's order). Such a refusal is a plain denial.
 func ScopesOf(err error) []string {
@@ -429,7 +440,7 @@ func ScopesOf(err error) []string {
 		return nil
 	}
 	for _, s := range se.Scopes {
-		if s == "" || s == "offline_access" || s == "openid" || strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r >= 0x7f || r == '"' || r == '\\' }) {
+		if !ValidScope(s) || s == "offline_access" || s == "openid" {
 			return nil
 		}
 	}

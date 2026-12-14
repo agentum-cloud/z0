@@ -4,6 +4,7 @@
 package rest
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/netip"
@@ -16,9 +17,10 @@ import (
 // port; no wildcard): a page of another site that makes the browser resolve its own name to the address of this service (DNS
 // rebinding) is then read as same-origin, and would read and delete every record. A deploy behind a proxy that forwards the Host
 // of its public name lists that name. Every connection also has the cross-origin protection of net/http: a write that a browser
-// sends from another origin is refused (but for the exact origins of origins, from Z0_TRUSTED_ORIGINS), a request without Origin or Sec-Fetch-Site (curl, a program, an MCP client) is not. The exact paths of cross
-// have the Host check only: their handler judges another origin itself. cross is keyed by [CrossKey], the method and the path of an operation.
-func Guard(h http.Handler, hosts []string, cross map[string]bool, origins ...string) http.Handler {
+// sends from another origin is refused (but for the exact origins of origins, from Z0_TRUSTED_ORIGINS), a request without Origin or Sec-Fetch-Site (curl, a program, an MCP client) is not. The operations of site
+// have the Host check only: their handler judges another origin itself (a route with CrossOrigin, whose script of another origin the
+// handler answers, and one with CrossSite, a form another site posts). site is keyed by [CrossKey], the method and path of an operation.
+func Guard(h http.Handler, hosts []string, site map[string]bool, origins ...string) http.Handler {
 	cop := http.NewCrossOriginProtection()
 	for _, o := range origins { // validated by the caller: a bad one is a start error, never a silent drop
 		_ = cop.AddTrustedOrigin(o)
@@ -35,7 +37,7 @@ func Guard(h http.Handler, hosts []string, cross map[string]bool, origins ...str
 	})
 	guarded := cop.Handler(hosted)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if Crossed(cross, r) {
+		if Crossed(site, r) {
 			hosted.ServeHTTP(w, r)
 			return
 		}
@@ -43,18 +45,51 @@ func Guard(h http.Handler, hosts []string, cross map[string]bool, origins ...str
 	})
 }
 
-// CrossKey is the key of an operation in the set Guard takes: its method and path. An empty method is any method.
+// CrossKey is the key of an operation in the set Guard takes: its method and path.
 func CrossKey(method, path string) string { return method + " " + path }
 
-// Crossed says r is a request of an operation in cross: its method and path, or any method of its path. A preflight (OPTIONS with an
+// Crossed says r is a request of an operation in cross: its method and path. A preflight (OPTIONS with an
 // Access-Control-Request-Method) is the preflight of the method it asks for, so that one method opened never opens another.
 func Crossed(cross map[string]bool, r *http.Request) bool {
 	method := r.Method
 	if asked := r.Header.Get("Access-Control-Request-Method"); method == http.MethodOptions && asked != "" {
 		method = asked
 	}
-	return cross[CrossKey(method, r.URL.Path)] || cross[CrossKey("", r.URL.Path)]
+	return cross[CrossKey(method, r.URL.Path)]
 }
+
+// AnyOrigin sets the CORS headers of an answer core itself gives at a cross-origin route: any origin may read it, and the two headers a
+// client reads to see why it was refused (RFC 6750 section 3, RFC 9470, Retry-After) are exposed to it.
+func AnyOrigin(h http.Header) {
+	h.Set("Access-Control-Allow-Origin", "*")
+	h.Set("Access-Control-Expose-Headers", "WWW-Authenticate, Retry-After")
+}
+
+// OwnOrigin removes what [AnyOrigin] set: the answer of a handler carries the CORS headers the handler sets, which may be none.
+func OwnOrigin(h http.Header) {
+	h.Del("Access-Control-Allow-Origin")
+	h.Del("Access-Control-Expose-Headers")
+}
+
+type crossKey struct{}
+
+// AsCross marks req as one of a cross-origin route whose handler sets its own CORS headers: a refusal of the body that [ReadBody] writes
+// then carries [AnyOrigin] unless the handler set an origin already.
+func AsCross(req *http.Request) *http.Request {
+	return req.WithContext(context.WithValue(req.Context(), crossKey{}, true))
+}
+
+// anyOriginOnRefusal gives the refusal of a body the CORS headers of core's own answers when no origin header is there yet.
+type anyOriginOnRefusal struct{ http.ResponseWriter }
+
+func (w anyOriginOnRefusal) WriteHeader(status int) {
+	if h := w.Header(); h.Get("Access-Control-Allow-Origin") == "" {
+		AnyOrigin(h)
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w anyOriginOnRefusal) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // RequestHeaders is the one list of the request headers z0 itself reads (docs/stability.md): the Access-Control-Allow-Headers of the
 // preflight core answers. Nothing is reflected from Access-Control-Request-Headers. The MCP-Protocol-Version, Mcp-Session-Id, Mcp-Method,

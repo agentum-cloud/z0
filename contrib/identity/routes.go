@@ -164,10 +164,11 @@ func (m *Module) protocolRoutes() []z0.Route {
 	get, post := http.MethodGet, http.MethodPost
 	introspect := public(post, introspectPath, "introspect", "Ask whether a token is valid for this resource server (RFC 7662); a confidential client authenticates as at /token", 0, write(m.logged("introspect", false, m.introspect)))
 	introspect.Authorization, introspect.Form, introspect.Body = true, true, introspectForm
-	// the two forms are not behind cop: a client and a relying party post them from their own site; each answers with a 303 to its own GET and reads no cookie
+	// the two forms are not behind cop: a client and a relying party post them from their own site as a navigation; each answers with a 303 to
+	// its own GET and reads no cookie. CrossSite, never CrossOrigin: no CORS at the authorization endpoint (RFC 9700 section 2.6)
 	authorize := public(post, authorizePath, "authorize_post", "The authorization request sent as a form (OpenID Connect Core 3.1.2.1)", 0, read(m.authorizePost))
 	end := public(post, endSessionPath, "end_session_post", "RP-Initiated Logout as a form", 0, read(m.endSessionPost))
-	authorize.CrossOrigin, end.CrossOrigin = true, true
+	authorize.CrossSite, end.CrossSite = true, true
 	rs := []z0.Route{
 		introspect,
 		public(post, registerPath, "register", "Register a client (RFC 7591)", http.StatusCreated, write(m.register), "create_oauth_client"),

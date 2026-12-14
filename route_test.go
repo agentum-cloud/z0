@@ -181,6 +181,8 @@ func TestStartRefusesABadRoute(t *testing.T) {
 		"unknown Calls":          {[]Route{{Method: "POST", Path: "/a", ID: "a", Public: true, Handler: ok, Calls: []string{"nope"}}}, `Calls names "nope"`},
 		"bearer Calls":           {[]Route{{Method: "GET", Path: "/a", ID: "a", Handler: ok, Calls: []string{"seal_mailbag"}}}, "overrides no action"},
 		"authorization":          {[]Route{{Method: "POST", Path: "/a", ID: "a", Authorization: true, Handler: ok}}, "Authorization needs Public"},
+		"cross site and origin":  {[]Route{{Method: "POST", Path: "/a", ID: "a", Public: true, CrossSite: true, CrossOrigin: true, Handler: ok}}, "CrossSite and CrossOrigin are two ways"},
+		"override cross site":    {[]Route{{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", CrossSite: true, Handler: ok}}, "an override is behind the token"},
 		"bad body":               {[]Route{{Method: "POST", Path: "/a", ID: "a", Handler: ok, Body: Body{JSON("x")}}}, "a value of a bounded type"},
 		"bad answer":             {[]Route{{Method: "POST", Path: "/a", ID: "a", Handler: ok, Answer: Body{String("x"), String("x")}}}, "Answer:"},
 		"ID of batch":            {[]Route{pub("batch", "/a")}, "is another operation's"},

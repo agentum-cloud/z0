@@ -161,8 +161,8 @@ func TestEveryAnswerOfTheProviderRefusesFramingAndLeaksNoReferrer_Spec_RFC9700_4
 	if cases["login page"].Code != 200 || cases["consent page"].Code != 200 || cases["cross-origin POST"].Code != 403 {
 		t.Errorf("the cases are not the pages they name: %d %d %d", cases["login page"].Code, cases["consent page"].Code, cases["cross-origin POST"].Code)
 	}
-	// /authorize is in the cross-origin set (a client posts it from its own site): core answers the preflight, any origin, no credentials
-	if w := a.do("OPTIONS", "/authorize", nil, "Origin", "https://evil.example", "Access-Control-Request-Method", "POST"); w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != "*" || w.Header().Get("Access-Control-Allow-Credentials") != "" {
+	// /authorize is CrossSite (a client posts it from its own site as a navigation), never CrossOrigin: its preflight gets no CORS header (RFC 9700 2.6)
+	if w := a.do("OPTIONS", "/authorize", nil, "Origin", "https://evil.example", "Access-Control-Request-Method", "POST"); len(corsHeaders(w)) != 0 {
 		t.Errorf("a preflight at /authorize: %d %v", w.Code, w.Header())
 	}
 }

@@ -28,18 +28,14 @@ type APIKey struct {
 // Actor: the id of a key is the Via of an agent's token, so a create names none.
 func (APIKey) Actor() bool { return true }
 
-// scopeList is the pattern of a list of RFC 6749 §3.3 tokens (visible ASCII but the quote and the backslash) separated by one space; an
-// audience is an address of the same characters.
-const scopeList = `[\x21\x23-\x5B\x5D-\x7E]+(?: [\x21\x23-\x5B\x5D-\x7E]+)*`
-
 // Fields: the member `actor` is the id of the user the key acts as; it, minted_by_family and minted_by_token are the Hook's.
 func (APIKey) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("name").MinLen(1).MaxLen(100).Comment("What the key is for."),
 		z0.String("actor").MaxLen(255).Filter().Immutable().HookSet().Comment("The id of the user the key acts as: the minter's, set by the Hook."),
 		z0.String("prefix").HintOf("digest", 10).Comment("The first characters of the key, to tell keys apart; none while the key is pending."),
-		z0.String("scopes").MinLen(1).MaxLen(2000).Pattern(scopeList).Immutable().Comment("The scopes of the key, separated by spaces: within the minter's."),
-		z0.String("audience").MinLen(1).MaxLen(2000).Pattern(scopeList).Immutable().Comment("The addresses the key is for, separated by spaces: within the minter's."),
+		z0.String("scopes").MinLen(1).MaxLen(2000).Pattern(z0.ScopeListPattern).Immutable().Comment("The scopes of the key, separated by spaces: within the minter's."),
+		z0.String("audience").MinLen(1).MaxLen(2000).Pattern(z0.ScopeListPattern).Immutable().Comment("The addresses the key is for, separated by spaces: within the minter's."),
 		z0.Time("expires_at").Optional().Immutable().Comment("When the key stops working; none: the longest life the setting identity.api_key.max_ttl gives, or no end when that is 0."),
 		z0.Time("last_used_at").Generated().Comment("The last use, to the minute: usage tracking written by the verifier, so a use changes no version and no ETag."),
 		z0.String("minted_by_family").MaxLen(36).Optional().Immutable().HookSet().Comment("The family of tokens the key was made from; informational, revoking the family does not revoke the key."),

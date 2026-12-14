@@ -24,8 +24,12 @@ func AsForm(req *http.Request) *http.Request {
 
 // ReadBody reads the request body as one JSON object of at most limit bytes (a form, for a request AsForm marked: every member once, a
 // text) and holds it to check (a route's declared fields): it answers 413, 415 or 400 itself, a fault of check as the 400 invalid_record
-// of a record with one item for each fault, and reports false then.
+// of a record with one item for each fault, and reports false then (with [AnyOrigin] at a request [AsCross] marked, if the handler has set no
+// Access-Control-Allow-Origin).
 func ReadBody(w http.ResponseWriter, req *http.Request, limit int64, check func(model.Record) error) (model.Record, bool) {
+	if req.Context().Value(crossKey{}) != nil { // a refusal of core at a cross-origin route is readable by the script that sent the body
+		w = anyOriginOnRefusal{w}
+	}
 	read := readObject
 	if req.Context().Value(formKey{}) != nil {
 		read = readForm

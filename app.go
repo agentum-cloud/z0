@@ -125,7 +125,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 		})
 	}
 	h = answerPreflight(h, cross) // a preflight carries no token and reaches no handler, middleware or token check: core answers it
-	a.h = rest.RequestID(rest.Guard(h, hosts, cross, origins...), c.requestID)
+	a.h = rest.RequestID(rest.Guard(h, hosts, c.siteSet(), origins...), c.requestID)
 	return a, nil
 }
 

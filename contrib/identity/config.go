@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // Config is what [New] needs. The zero value is not valid: Prefix is required, and so is Resource or Tokens.
@@ -159,7 +161,7 @@ func newOptions(opts []Option) (options, error) {
 	seen := map[string]bool{}
 	scopes := []string{} // never nil: a login with no WithScopes stores '{}', and the column is NOT NULL
 	for _, s := range o.scopes {
-		if !validScope(s) {
+		if !z0.ValidScope(s) {
 			return o, fmt.Errorf("identity: %q is not a scope (printable ASCII without a space, a quote or a backslash)", s)
 		}
 		if !seen[s] {
@@ -180,17 +182,4 @@ func newOptions(opts []Option) (options, error) {
 		return o, errors.New("identity: WithSigningAlgorithms must include RS256 (OpenID Connect requires it)")
 	}
 	return o, nil
-}
-
-// validScope is the scope-token of RFC 6749 §3.3: visible ASCII but the quote and the backslash.
-func validScope(s string) bool {
-	if s == "" || len(s) > 255 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; c < 0x21 || c > 0x7e || c == '"' || c == '\\' {
-			return false
-		}
-	}
-	return true
 }

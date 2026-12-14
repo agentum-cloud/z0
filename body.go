@@ -72,6 +72,11 @@ func (b Body) Check(rec map[string]any) error {
 	if err != nil {
 		return err
 	}
+	return checkFields(fs, rec)
+}
+
+// checkFields is [Body.Check] for fields built already.
+func checkFields(fs []model.Field, rec map[string]any) error {
 	seen := maps.Clone(rec) // a field left out with a Default is the Default: checked as such, and rec stays as sent
 	if seen == nil {
 		seen = map[string]any{}
@@ -129,7 +134,7 @@ func (b Body) Read(w http.ResponseWriter, r *http.Request) (map[string]any, bool
 		http.Error(w, "the body of this route is declared wrongly", http.StatusInternalServerError)
 		return nil, false
 	}
-	rec, ok := rest.ReadBody(w, r, bodyLimit(fs), func(rec model.Record) error { return b.Check(rec) })
+	rec, ok := rest.ReadBody(w, r, bodyLimit(fs), func(rec model.Record) error { return checkFields(fs, rec) })
 	return rec, ok
 }
 

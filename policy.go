@@ -140,6 +140,15 @@ func InsufficientScope(scopes ...string) error {
 	return &model.ScopeError{Scopes: slices.Clone(scopes)}
 }
 
+// ValidScope says s is a scope-token of RFC 6749 section 3.3: 1 to 255 bytes of printable ASCII with no space, quote or backslash. It is
+// the one check of z0 for a scope name (a schema's Scopes, WithResourceScopes, InsufficientScope, a module's own list), and a module that
+// takes scopes from its caller calls it instead of writing the rule again. Experimental.
+func ValidScope(s string) bool { return model.ValidScope(s) }
+
+// ScopeListPattern is the Pattern of a String field that holds scopes separated by single spaces, made from the same characters as
+// [ValidScope] (a member of the list may be longer than 255 bytes there: bound the field with MaxLen). Experimental.
+const ScopeListPattern = model.ScopeChars + `+(?: ` + model.ScopeChars + `+)*`
+
 // StepUp is the error a [Hook] returns when the request needs a login at most maxAge seconds old (negative: any age): the answer is the
 // 401 insufficient_user_authentication of RFC 9470 with max_age, and the client signs in again and repeats the request. It refuses
 // like [Deny] everywhere (nothing is written), but the rows come first: a record the actor cannot get stays 404, a request a row

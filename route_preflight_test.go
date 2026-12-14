@@ -178,8 +178,90 @@ func TestEveryAnswerOfACrossOriginRouteCarriesTheCORSOrigin(t *testing.T) {
 		}
 		_, _ = io.Copy(io.Discard, r.Body)
 		_ = r.Body.Close()
-		if got := r.Header.Get("Access-Control-Allow-Origin"); r.StatusCode != c.code || got != c.origin {
-			t.Errorf("%s: %d with Access-Control-Allow-Origin %q, want %d with %q", c.name, r.StatusCode, got, c.code, c.origin)
+		expose := ""
+		if c.origin == "*" { // the challenge is readable by the script only when exposed (rg3s-3)
+			expose = "WWW-Authenticate, Retry-After"
+		}
+		if got := r.Header.Get("Access-Control-Allow-Origin"); r.StatusCode != c.code || got != c.origin || r.Header.Get("Access-Control-Expose-Headers") != expose {
+			t.Errorf("%s: %d with Access-Control-Allow-Origin %q and Expose-Headers %q, want %d with %q and %q", c.name, r.StatusCode, got, r.Header.Get("Access-Control-Expose-Headers"), c.code, c.origin, expose)
+		}
+	}
+}
+
+// crossPost sends a POST as a page of another origin does (body empty), with the headers h (key, value pairs), and gives the response.
+func crossPost(t *testing.T, url string, h ...string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", "https://spa.example.com")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	for i := 0; i < len(h); i += 2 {
+		req.Header.Set(h[i], h[i+1])
+	}
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, r.Body)
+	_ = r.Body.Close()
+	return r
+}
+
+// CrossSite leaves the Guard's Origin check and nothing else (rg3s-1, RFC 9700 2.6): a form another site posts is served, and no preflight,
+// no GET of the path and no answer carries a CORS header; a route that is neither CrossSite nor CrossOrigin refuses the same post (403).
+func TestACrossSiteRouteLeavesTheOriginCheckAndAnswersNoCORS(t *testing.T) {
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{Mailbag{}}, routedPlugin(
+		Route{Method: "POST", Path: "/form", ID: "form", Public: true, CrossSite: true, Handler: text("form")},
+		Route{Method: "GET", Path: "/form", ID: "form_get", Public: true, Handler: text("form_get")},
+		Route{Method: "POST", Path: "/shut", ID: "shut", Public: true, Handler: text("shut")},
+	))
+	cors := func(r *http.Response) (n []string) {
+		for k := range r.Header {
+			if strings.HasPrefix(k, "Access-Control-") {
+				n = append(n, k)
+			}
+		}
+		return n
+	}
+	if r := crossPost(t, ts.URL+"/form"); r.StatusCode != 200 || len(cors(r)) != 0 {
+		t.Errorf("a cross-site post of a CrossSite route: %d %v, want 200 and no CORS header", r.StatusCode, r.Header)
+	}
+	if r := crossPost(t, ts.URL+"/shut"); r.StatusCode != 403 {
+		t.Errorf("a cross-site post of another route: %d, want 403", r.StatusCode)
+	}
+	if r := preflightOf(t, ts.URL+"/form", "POST"); r.StatusCode != 405 || len(cors(r)) != 0 {
+		t.Errorf("the preflight of a CrossSite route: %d %v, want 405 and no CORS header", r.StatusCode, r.Header)
+	}
+	if r := preflightOf(t, ts.URL+"/form", "GET"); r.StatusCode != 405 || len(cors(r)) != 0 {
+		t.Errorf("a preflight of the GET of that path: %d %v, want 405 and no CORS header", r.StatusCode, r.Header)
+	}
+}
+
+// A refusal of the body that core writes inside the handler (Body.Read: 415) at a CrossOrigin route carries the any-origin headers too
+// (rg3c-11), unless the handler has set an origin header itself; at a route that is not CrossOrigin it carries none.
+func TestABodyRefusalAtACrossOriginRouteCarriesTheCORSOrigin(t *testing.T) {
+	t.Parallel()
+	body := Body{String("a")}
+	read := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := body.Read(w, r); ok {
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
+	own := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "https://spa.example.com")
+		read.ServeHTTP(w, r)
+	})
+	_, ts := postgresApp(t, []Interface{Mailbag{}}, routedPlugin(
+		Route{Method: "POST", Path: "/open", ID: "open", Public: true, CrossOrigin: true, Body: body, Handler: read},
+		Route{Method: "POST", Path: "/own", ID: "own", Public: true, CrossOrigin: true, Body: body, Handler: own},
+	))
+	for path, want := range map[string]string{"/open": "*", "/own": "https://spa.example.com"} {
+		r := crossPost(t, ts.URL+path, "Content-Type", "text/plain")
+		if got := r.Header.Get("Access-Control-Allow-Origin"); r.StatusCode != 415 || got != want {
+			t.Errorf("%s: %d with Access-Control-Allow-Origin %q, want 415 with %q", path, r.StatusCode, got, want)
 		}
 	}
 }
