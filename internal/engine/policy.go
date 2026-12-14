@@ -229,7 +229,9 @@ func AsOperation(ctx context.Context, r model.Resource, scope string) (context.C
 
 // UnderOverride is ctx, whose actor a Do has just rebuilt (z0.As, z0.AsHandlerFor), with the check of the token off when ctx is the request
 // of an override route (model.WithCovered) and the actor has that actor and that Via: the Do of an override is the row's own operation,
-// whose scope AsOperation asked. Any other actor stays checked.
+// whose scope AsOperation asked. Any other actor stays checked. The mark keys on the actor and the Via alone, so a principal a module builds with
+// them is unchecked too, whatever its scopes and CheckScopes: it widens nothing, a module's code chooses the principal it acts as and the rows
+// judge every write.
 // Law: Replay.override_do_is_inner
 func UnderOverride(ctx context.Context) context.Context {
 	a := model.ActorFrom(ctx)

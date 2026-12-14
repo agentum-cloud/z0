@@ -46,7 +46,10 @@ type Authority struct {
 // auth_time and amr of p are dropped: only a verifier of a request says a login happened, so no module's code acts as a login (a row on
 // $request.token does not match, $request.amr and $request.auth_age are NULL). The request has no Handler. The zero Principal acts as a visitor. In the
 // handler of an override route, a Do as the request's own actor and Via (PrincipalFrom of its context) is the row's own operation: its writes ask no scope of the
-// token, which the rows judge (the scope names stay in $request.scopes); any other actor or Via stays checked (Experimental).
+// token, which the rows judge (the scope names stay in $request.scopes); any other actor or Via stays checked. The mark keys on the actor and the Via
+// alone: a Principal the module builds with that actor and Via runs unchecked too, whatever its Scopes and CheckScopes. That widens nothing: the
+// module's code already chooses the Principal it acts as (a checked one could carry any scopes it invents), it is the request's own identity, and
+// the rows still judge every write. A Hook's Allowed(ctx, ..., PrincipalFrom(ctx)) inside such a Do stays checked (it fails closed) (Experimental).
 func As(p Principal) Authority {
 	return Authority{func(ctx context.Context) (context.Context, bool) {
 		ctx, ok := asPrincipal(model.Unmarked(ctx), withoutLogin(p))
