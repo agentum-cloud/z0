@@ -166,6 +166,10 @@ func (TurnLog) Fields() []Field { return []Field{String("text").MaxLen(20)} }
 
 func TestAHookScopeRefusalAfterARealSerializationFailureIsRetried(t *testing.T) {
 	t.Parallel()
+	// the Turnstile hook reads package globals; this is their only test, so each run makes them new (a second run closed the closed channels)
+	r18Attempts.Store(0)
+	r18Wait, r18Ready = make(chan struct{}), make(chan struct{})
+	r18ReaderErr.Store("")
 	url := writerServer(t, Turnstile{}, TurnLog{})
 	batch := func(tag string) (int, string) {
 		c, _, b := saleCall(t, "POST", url+"/batch", "", fmt.Sprintf(`{"operations":[{"resource":"turn_logs","op":"create","body":{"text":"%s"}},{"resource":"turnstiles","op":"create","body":{"text":"%s"}}]}`, tag, tag))
@@ -185,7 +189,7 @@ func TestAHookScopeRefusalAfterARealSerializationFailureIsRetried(t *testing.T) 
 	wg.Wait()
 	t.Logf("t2: %d %s", c2, b2)
 	t.Logf("t1: %d %s; attempts %d; reader error %v", c1, b1, r18Attempts.Load(), r18ReaderErr.Load())
-	if r18ReaderErr.Load() == nil {
+	if v, _ := r18ReaderErr.Load().(string); v == "" {
 		t.Skip("no 40001 met by the reader")
 	}
 	if c1 != 200 || r18Attempts.Load() != 2 {

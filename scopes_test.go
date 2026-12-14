@@ -82,6 +82,8 @@ func wantScope(t *testing.T, what string, code int, h http.Header, body, scope s
 
 // TestTheScopeNamesComeFromTheSchema: one scope per action endpoint and the ones a schema declares, listable from Go, and "read" cannot be a move.
 func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
+	wrongMoves = nil // the moves of Wrong are a package global: start clean and leave it clean, so a second run (-count) sees no move
+	t.Cleanup(func() { wrongMoves = nil })
 	got, err := Scopes([]Interface{Purchase{}, Ledger{}})
 	want := []string{
 		"purchases:list", "purchases:create", "purchases:read", "purchases:update", "purchases:patch", "purchases:delete", "purchases:restore", "purchases:erase", "purchases:pay", "purchases:ship", "purchases:cancel", "purchases:reopen",

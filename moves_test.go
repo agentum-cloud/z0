@@ -263,6 +263,7 @@ var wrongMoves []Action
 func (Wrong) Actions() []Action { return wrongMoves }
 
 func TestBadMovesAreRefusedAtStart(t *testing.T) {
+	t.Cleanup(func() { wrongMoves = nil })
 	for want, ms := range map[string][]Action{
 		"the name is one of the operations":                    {Act("patch").Sets("s", "b").From("a")},
 		"the name is used by another action":                   {Act("proceed").Sets("s", "b").From("a"), Act("proceed").Sets("s", "a").From("b")},
