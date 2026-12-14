@@ -122,7 +122,7 @@ as at `/token` (`client_id`, and its secret) and revokes only the tokens it was 
 token ends its family, an access token of a client that token only, one of a login its family; a key is deleted. It answers 503 when the write failed. With
 the provider on, core's `GET /oauth_grants?expand=oauth_client` and `DELETE /oauth_grants/{id}` list and end the person's consents, and `GET /account` is the page for the same (docs/identity.md). A person ends their other logins with `POST /users/{id}/end_other_sessions` (the module's first route override; the app's `user` table needs the row `identity-own-user`, which admits `change_password` and `change_email` too), and the page ends a session as the handler `identity` for the person: its row is one of `session` (`$request.handler` `identity`, kind `person`), and `$request.auth_age` is not set there.
 The revoke route is public (no `Authorization`), described in `/openapi.json` (with a token, like every path under `WithAuth`),
-and its body is at most 16 KiB; the query string is never read.
+and its body is a declared form (the members of RFC 7009 §2.1, each bounded; an unnamed member is ignored, an over-long one is 400 `invalid_request`) of at most 16 KiB; the query string is never read.
 
 A key is made by core's create, `POST /api_keys` `{"name","kind":"agent"|"service","scopes":"a b","audience":"x y","expires_at"?}` (`scopes` and `audience` are strings, the names separated by spaces), and a pending one is
 activated by `POST /api_keys/{id}/activate`: 201 `{"id","digest","prefix","kind","status",...}`; **the key is in the member `digest` of this answer only**. `kind` is required (a missing one is a 422 naming `/kind`, `person` or

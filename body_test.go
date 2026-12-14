@@ -32,18 +32,20 @@ func TestBodyRead(t *testing.T) {
 		body, ct string
 		code     int
 	}{
-		"ok":            {`{"name":"abc","n":3,"kind":"b","code":"xy"}`, "application/json", 200},
-		"415":           {`{"name":"abc"}`, "text/plain", 415},
-		"no type":       {`{"name":"abc"}`, "", 415},
-		"member twice":  {`{"name":"abc","name":"abd"}`, "application/json", 400},
-		"case variant":  {`{"Name":"abc"}`, "application/json", 400},
-		"trailing data": {`{"name":"abc"} {}`, "application/json", 400},
-		"unknown":       {`{"name":"abc","other":1}`, "application/json", 400},
-		"missing":       {`{"n":2}`, "application/json", 400},
-		"too long":      {`{"name":"abcdef"}`, "application/json", 400},
-		"pattern":       {`{"name":"abc","code":"X1"}`, "application/json", 400},
-		"not an object": {`[1]`, "application/json", 400},
-		"413":           {`{"name":"abc","pad":"` + strings.Repeat("x", 1<<16) + `"}`, "application/json", 413},
+		"ok":                 {`{"name":"abc","n":3,"kind":"b","code":"xy"}`, "application/json", 200},
+		"415":                {`{"name":"abc"}`, "text/plain", 415},
+		"no type":            {`{"name":"abc"}`, "", 415},
+		"member twice":       {`{"name":"abc","name":"abd"}`, "application/json", 400},
+		"case variant":       {`{"Name":"abc"}`, "application/json", 400},
+		"trailing data":      {`{"name":"abc"} {}`, "application/json", 400},
+		"unknown":            {`{"name":"abc","other":1}`, "application/json", 400},
+		"missing":            {`{"n":2}`, "application/json", 400},
+		"too long":           {`{"name":"abcdef"}`, "application/json", 400},
+		"pattern":            {`{"name":"abc","code":"X1"}`, "application/json", 400},
+		"not an object":      {`[1]`, "application/json", 400},
+		"413":                {`{"name":"abc","pad":"` + strings.Repeat("x", 1<<16) + `"}`, "application/json", 413},
+		"413 by white space": {`{"name":"abc"}` + strings.Repeat(" ", 1<<16), "application/json", 413}, // past the cap is past the cap
+		"truncated":          {`{"name":"abc"`, "application/json", 400},                               // under the cap and malformed: 400, not 413
 	} {
 		w, rec, ok := readBody(c.body, c.ct)
 		if c.code == 200 {
@@ -54,6 +56,9 @@ func TestBodyRead(t *testing.T) {
 		}
 		if ok || w.Code != c.code {
 			t.Errorf("%s: ok %v, status %d, want %d: %s", name, ok, w.Code, c.code, w.Body.String())
+		}
+		if cc := w.Header().Get("Cache-Control"); cc != "no-store" { // the refusal describes what was sent: never kept by a cache
+			t.Errorf("%s: Cache-Control %q, want no-store", name, cc)
 		}
 		if strings.Contains(w.Body.String(), "X1") || strings.Contains(w.Body.String(), "xxxxxxxx") {
 			t.Errorf("%s: the answer echoes a value: %s", name, w.Body.String())

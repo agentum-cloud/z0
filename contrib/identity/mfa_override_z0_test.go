@@ -152,6 +152,31 @@ func TestTheSecretIsInNoTrace(t *testing.T) {
 	}
 }
 
+// 18.35 L4 (M15): the security event of a confirm says "refused" only when a wrong code's count was committed. A confirm whose transaction fails
+// after the code check (a trigger of identity.mfa raises) is a 503 and writes no "refused" event; a wrong code still writes one, and the same code
+// goes through once the fault is gone. Not parallel: it reads the default logger.
+func TestAConfirmWhoseTransactionFailsWritesNoRefusedEvent(t *testing.T) {
+	r, id, tok := mfaUser(t, "ann@example.com")
+	logs := &poLog{}
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	const refused = "event=enrol outcome=refused"
+	secret := secretOf(t, r.call(t, "POST", poPath(id, "enrol_factor"), tok, `{}`, 201, ""))
+	r.call(t, "POST", poPath(id, "confirm_factor"), tok, `{"code":"Zq7wrongcode"}`, 403, "invalid_code")
+	if n := strings.Count(logs.String(), refused); n != 1 {
+		t.Fatalf("a wrong code wrote %d refused events, want 1: %s", n, logs)
+	}
+	r.sql(t, `CREATE FUNCTION zz_boom() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'boom'; END $$;
+		CREATE TRIGGER zz_mfa BEFORE UPDATE ON identity.mfa FOR EACH ROW EXECUTE FUNCTION zz_boom()`)
+	r.call(t, "POST", poPath(id, "confirm_factor"), tok, `{"code":"`+r.code(t, secret, 0)+`"}`, 503, "")
+	if n := strings.Count(logs.String(), refused); n != 1 {
+		t.Errorf("a confirm whose transaction failed wrote a refused event: %d in all\n%s", n, logs)
+	}
+	r.sql(t, `DROP TRIGGER zz_mfa ON identity.mfa`)
+	r.call(t, "POST", poPath(id, "confirm_factor"), tok, `{"code":"`+r.code(t, secret, 0)+`"}`, 200, "")
+}
+
 // Each enrolment draws a new secret and replaces the unconfirmed one: the first secret confirms nothing, the second confirms, and a factor that is
 // on refuses a third (409, nothing drawn).
 func TestTwoEnrolsDrawTwoSecrets(t *testing.T) {

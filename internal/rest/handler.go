@@ -565,24 +565,27 @@ func readObject(w http.ResponseWriter, req *http.Request, limit int64) (model.Re
 		return nil, false
 	}
 	if !jsonBody(req) {
-		problem(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "Content-Type must be application/json (application/merge-patch+json also for PATCH)")
+		refuseBody(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "Content-Type must be application/json (application/merge-patch+json also for PATCH)", nil)
 		return nil, false
 	}
 	dec := jsontext.NewDecoder(http.MaxBytesReader(w, req.Body, limit))
 	var rec model.Record
-	if err := model.Decode(dec, &rec); err != nil || rec == nil { // null decodes to a nil map
-		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-			problem(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", limit))
+	err := model.Decode(dec, &rec)
+	if err == nil && rec != nil { // null decodes to a nil map
+		if _, err = dec.ReadToken(); errors.Is(err, io.EOF) {
+			return rec, true
+		}
+		if _, ok := errors.AsType[*http.MaxBytesError](err); !ok { // white space past the cap is past the cap: 413 below
+			refuseBody(w, http.StatusBadRequest, codeInvalidBody, "body must be one JSON object and nothing after it", nil)
 			return nil, false
 		}
-		problem(w, http.StatusBadRequest, codeInvalidBody, syntaxDetail(err))
+	}
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		refuseBody(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", limit), nil)
 		return nil, false
 	}
-	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
-		problem(w, http.StatusBadRequest, codeInvalidBody, "body must be one JSON object and nothing after it")
-		return nil, false
-	}
-	return rec, true
+	refuseBody(w, http.StatusBadRequest, codeInvalidBody, syntaxDetail(err), nil)
+	return nil, false
 }
 
 // syntaxDetail says which rule of JSON (RFC 8259, with the names and UTF-8 of RFC 7493) a body broke and where, by JSON

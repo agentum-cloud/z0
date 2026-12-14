@@ -35,7 +35,7 @@ func ReadBody(w http.ResponseWriter, req *http.Request, limit int64, check func(
 		return nil, false
 	}
 	if err := check(rec); err != nil {
-		problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
+		refuseBody(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
 		return nil, false
 	}
 	return rec, true
@@ -48,23 +48,23 @@ func readForm(w http.ResponseWriter, req *http.Request, limit int64) (model.Reco
 		return nil, false
 	}
 	if mt, _, err := mime.ParseMediaType(req.Header.Get("Content-Type")); err != nil || mt != "application/x-www-form-urlencoded" {
-		problem(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "Content-Type must be application/x-www-form-urlencoded")
+		refuseBody(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "Content-Type must be application/x-www-form-urlencoded", nil)
 		return nil, false
 	}
 	b, err := io.ReadAll(http.MaxBytesReader(w, req.Body, limit))
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		problem(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", limit))
+		refuseBody(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", limit), nil)
 		return nil, false
 	}
 	vals, perr := url.ParseQuery(string(b))
 	if err != nil || perr != nil {
-		problem(w, http.StatusBadRequest, codeInvalidBody, "body is not a valid form")
+		refuseBody(w, http.StatusBadRequest, codeInvalidBody, "body is not a valid form", nil)
 		return nil, false
 	}
 	rec := model.Record{}
 	for k, vs := range vals {
 		if len(vs) != 1 {
-			problem(w, http.StatusBadRequest, codeInvalidBody, "a form member must be sent once")
+			refuseBody(w, http.StatusBadRequest, codeInvalidBody, "a form member must be sent once", nil)
 			return nil, false
 		}
 		rec[k] = vs[0]

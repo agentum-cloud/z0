@@ -137,6 +137,25 @@ func TestABodyOverTheLimitAnswers413(t *testing.T) {
 	}
 }
 
+// A body that is over the cap only by its trailing white space is 413 as well; one under the cap that is malformed is 400. Every refusal
+// of a body (413, 415, 400) is Cache-Control no-store: it describes what the client sent.
+func TestABodyRefusalIsNoStoreAndTheCapHoldsPastTheObject(t *testing.T) {
+	h := ticketServer(t)
+	for name, c := range map[string]struct {
+		body, ctype string
+		status      int
+	}{
+		"white space past the cap": {`{"title":"fine"}` + strings.Repeat(" ", maxBody), "application/json", 413},
+		"truncated under the cap":  {`{"title":"fine"`, "application/json", 400},
+		"text":                     {`{"title":"fine"}`, "text/plain", 415},
+	} {
+		w := withType(h, "POST", "/tickets", c.body, c.ctype)
+		if w.Code != c.status || w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d, Cache-Control %q, want %d and no-store: %.200s", name, w.Code, w.Header().Get("Cache-Control"), c.status, w.Body)
+		}
+	}
+}
+
 // A body of thousands of unknown members is answered with the first 20 faults and their count.
 func TestErrorsAreCappedAt20(t *testing.T) {
 	var b strings.Builder

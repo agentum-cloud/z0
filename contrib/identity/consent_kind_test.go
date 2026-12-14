@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -103,12 +104,67 @@ func TestAClientNarrowedAfterTheRequestIsNotAskedAgainForWhatItLost(t *testing.T
 	c := newClient(t, pool, nil)
 	issued(t, m, c, "ann@example.com", "scope", "notes:read") // the grant holds notes:read
 	a := newAgent(t, m)
-	_, chal := pkce()
+	verifier, chal := pkce()
 	w := a.do("GET", authz(c, chal, "scope", "notes:read notes:write"), nil)
 	id := reqID(w)
 	exec(t, pool, `UPDATE oauth_clients SET allowed_scopes = 'notes:read' WHERE client_id = $1`, c.id) // narrowed while the user signs in
 	w = a.login(id, "ann@example.com", goodPassword)                                                   // the login sends the user to the consent address, which goes on by itself when the grant covers the request
 	if w = a.do("GET", w.Header().Get("Location"), nil); !strings.Contains(w.Header().Get("Location"), "code=") {
 		t.Fatalf("the grant holds what the client may still carry, yet the page is shown: %d %v", w.Code, w.Header().Get("Location"))
+	}
+	// 18.9 L3: the code is redeemed for what the client may still carry, notes:read alone
+	u, _ := url.Parse(w.Header().Get("Location"))
+	if st, out, _ := a.token(exchange(u.Query().Get("code"), verifier, c)); st != 200 || out["scope"] != "notes:read" {
+		t.Errorf("the redemption: %d scope %v, want 200 and notes:read alone", st, out["scope"])
+	}
+}
+
+// 18.9 L1: a request that no page may ask about (prompt=none) whose client has lost every scope it asked since the request was stored is the
+// error invalid_scope at the client's address, never a consent page or a code with no scope (OpenID Connect Core 3.1.2.6).
+func TestAPromptNoneRequestOfAClientNarrowedToNothingIsInvalidScope(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	a := signedIn(t, m, c, "ann@example.com")
+	before := countWhere(t, pool, "oauth_grants", "client_id = $1", c.id)
+	_, chal := pkce()
+	id, err := m.storeRequest(context.Background(), areq{client: c.id, redirect: cb, scopes: []string{"notes:read"}, audience: []string{m.cfg.Resource}, challenge: chal, state: "st-1", none: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `UPDATE oauth_clients SET allowed_scopes = 'notes:write' WHERE client_id = $1`, c.id) // nothing of what was asked is left
+	w := a.do("GET", "/consent?request="+url.QueryEscape(id), nil)
+	loc := w.Header().Get("Location")
+	if w.Code != http.StatusSeeOther || !strings.Contains(loc, "error=invalid_scope") || strings.Contains(loc, "code=") || strings.HasPrefix(loc, "/consent") {
+		t.Errorf("a prompt=none request of a client with no scope left: %d %v %.100s", w.Code, loc, w.Body.String())
+	}
+	if n := countWhere(t, pool, "oauth_grants", "client_id = $1", c.id); n != before {
+		t.Errorf("%d grants, %d before: one was written", n, before)
+	}
+}
+
+// 18.9 L2: a consent given for a request the client was narrowed after stores the scopes the client may still have, not the ones it lost.
+func TestAConsentStoresNoScopeTheClientLostSinceTheRequest(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	a := newAgent(t, m)
+	_, chal := pkce()
+	id := reqID(a.do("GET", authz(c, chal, "scope", "notes:read notes:write"), nil))
+	exec(t, pool, `UPDATE oauth_clients SET allowed_scopes = 'notes:read' WHERE client_id = $1`, c.id)
+	w := a.login(id, "ann@example.com", goodPassword)
+	if w = a.do("GET", w.Header().Get("Location"), nil); w.Code != http.StatusOK {
+		t.Fatalf("no consent page: %d %v", w.Code, w.Header())
+	}
+	if strings.Contains(w.Body.String(), "notes:write") {
+		t.Errorf("the page asks for the scope the client lost")
+	}
+	if done := a.do("POST", "/consent", a.consentForm(id, "approve")); !strings.Contains(done.Header().Get("Location"), "code=") {
+		t.Fatalf("the consent: %d %v", done.Code, done.Header())
+	}
+	if n := countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND scopes = 'notes:read'", c.id); n != 1 {
+		t.Errorf("%d grants with notes:read alone", n)
 	}
 }
