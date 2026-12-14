@@ -92,8 +92,14 @@ func TestTheActivateOfAKeyHasTheGateOfTheMint(t *testing.T) {
 func TestAKeyIsNotActivatedByATokenRevokedBeforeTheWriteEnds(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable))
-	_, tk := r.user(t, "ann@example.com") // the minter
+	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, moduleEndsKeys), noteTable))
+	botID, tk := r.user(t, "bot@example.com") // the minter: an agent, whose key a person may activate (a person's own key is its actor's alone)
+	r.edit.Store(func(p z0.Principal) z0.Principal {
+		if p.Actor == botID {
+			p.Kind = z0.KindAgent
+		}
+		return p
+	})
 	acc := s(tk, "access_token")
 	bobID, tk2 := r.user(t, "bob@example.com") // the person who activates: another person's session, revoked while the write waits
 	bob := s(tk2, "access_token")
