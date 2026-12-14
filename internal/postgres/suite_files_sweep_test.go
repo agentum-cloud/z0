@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
 // failDelete is a Storage whose Delete fails while on is set.
@@ -38,13 +39,15 @@ func RunFileSweep(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	store := mk(t, rs)
 	rows := store.(model.FileStore)
 	st := &failDelete{Storage: rows.DefaultStorage()}
-	ctx := t.Context()
+	// A request's write is run again for two seconds (postgres.RetryBudget); the suite runs beside every other test of the gate on one
+	// PostgreSQL, where a write that PostgreSQL cannot serialize may need longer: it has the minute the start of an app has.
+	ctx := postgres.WithBudget(t.Context(), time.Minute)
 	const day = 24 * time.Hour
 	const maxSize = 1 << 10
 	png := []byte("\x89PNG\r\n\x1a\n0123456789")
 
 	// file makes a file of age ago: stored, or pending, with its bytes
-	file := func(age time.Duration, state string) string {
+	file := func(t *testing.T, age time.Duration, state string) string {
 		t.Helper()
 		id := model.NewID()
 		if err := rows.NewFile(ctx, model.FileRow{ID: id, Name: "f", ContentType: "image/png", CreatedBy: "ann", CreatedAt: time.Now().Add(-age)}); err != nil {
@@ -62,19 +65,24 @@ func RunFileSweep(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		return id
 	}
 	var owners sync.Map // file id -> its record id
-	claimOf := func(id string) bool {
+	// claimOf says whether the claim won. A claim that lost the race is no error (ClaimFile answers false); a write PostgreSQL could not
+	// serialize in the budget is, and it is told: it must not pass as a lost claim (t.Error, for a goroutine of the test calls it too).
+	claimOf := func(t *testing.T, id string) bool {
 		rec := model.NewID()
-		ok := store.Do(ctx, func(tx model.Tx) error {
+		err := store.Do(ctx, func(tx model.Tx) error {
 			got, err := tx.(model.FileTx).ClaimFile(id, "ann", "receipt", rec, "scan", []string{"image/png"}, maxSize)
 			if got {
 				owners.Store(id, rec)
 			}
 			return err
-		}) == nil
+		})
+		if err != nil {
+			t.Error(err)
+		}
 		_, held := owners.Load(id)
-		return ok && held
+		return err == nil && held
 	}
-	releaseOf := func(id string, at time.Time) {
+	releaseOf := func(t *testing.T, id string, at time.Time) {
 		t.Helper()
 		rec, _ := owners.Load(id)
 		err := store.Do(ctx, func(tx model.Tx) error {
@@ -85,7 +93,7 @@ func RunFileSweep(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		}
 	}
 	// bytes says the storage still has the bytes of id
-	bytesOf := func(id string) bool {
+	bytesOf := func(t *testing.T, id string) bool {
 		t.Helper()
 		rc, err := st.Open(ctx, id)
 		if err == nil {
@@ -96,19 +104,19 @@ func RunFileSweep(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		return err == nil
 	}
 	// there says the row is live (stored: a doomed row is served to nobody) and its bytes are there
-	there := func(id string) bool {
+	there := func(t *testing.T, id string) bool {
 		t.Helper()
 		var meta map[string]model.FileMeta
 		if err := store.Do(ctx, func(tx model.Tx) (err error) { meta, err = tx.(model.FileTx).FileMeta([]string{id}); return err }); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := meta[id]; ok && !bytesOf(id) {
+		if _, ok := meta[id]; ok && !bytesOf(t, id) {
 			t.Fatalf("file %s is live and has no bytes", id)
 		}
 		_, ok := meta[id]
 		return ok
 	}
-	sweep := func(maxSize int64) int {
+	sweep := func(t *testing.T, maxSize int64) int {
 		t.Helper()
 		n, err := model.SweepFiles(ctx, rows, st, time.Now(), maxSize)
 		if err != nil {
@@ -118,51 +126,51 @@ func RunFileSweep(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	}
 
 	t.Run("UnclaimedStoredIsDeletedAfterTheTTL", func(t *testing.T) { // the row and the chunks go; a younger one stays
-		old, young := file(day+time.Hour, model.FileStored), file(day-time.Hour, model.FileStored)
-		sweep(maxSize)
-		if there(old) || bytesOf(old) {
+		old, young := file(t, day+time.Hour, model.FileStored), file(t, day-time.Hour, model.FileStored)
+		sweep(t, maxSize)
+		if there(t, old) || bytesOf(t, old) {
 			t.Error("a stored file nobody claimed for over 24 hours is still there")
 		}
-		if !there(young) {
+		if !there(t, young) {
 			t.Error("a stored file of 23 hours was swept")
 		}
 	})
 	t.Run("ClaimedIsNeverTouched", func(t *testing.T) { // of any age
-		id := file(1000*day, model.FileStored)
-		if !claimOf(id) {
+		id := file(t, 1000*day, model.FileStored)
+		if !claimOf(t, id) {
 			t.Fatal("the claim failed")
 		}
-		sweep(maxSize)
-		if !there(id) {
+		sweep(t, maxSize)
+		if !there(t, id) {
 			t.Error("a held file was swept")
 		}
 		if ids, err := rows.DoomFiles(ctx, time.Now(), time.Now(), 1000); err != nil || contains(ids, id) {
 			t.Errorf("the doom returned a held file: %v %v", ids, err)
 		}
-		if !there(id) {
+		if !there(t, id) {
 			t.Error("a held file was doomed")
 		}
 	})
 	t.Run("ReleasedAgeStartsAtTheRelease", func(t *testing.T) { // created long before, released 1 hour ago or 25 hours ago
-		fresh, aged := file(1000*day, model.FileStored), file(1000*day, model.FileStored)
+		fresh, aged := file(t, 1000*day, model.FileStored), file(t, 1000*day, model.FileStored)
 		for _, id := range []string{fresh, aged} {
-			if !claimOf(id) {
+			if !claimOf(t, id) {
 				t.Fatal("the claim failed")
 			}
 		}
-		releaseOf(fresh, time.Now().Add(-time.Hour))
-		releaseOf(aged, time.Now().Add(-25*time.Hour))
-		sweep(maxSize)
-		if !there(fresh) {
+		releaseOf(t, fresh, time.Now().Add(-time.Hour))
+		releaseOf(t, aged, time.Now().Add(-25*time.Hour))
+		sweep(t, maxSize)
+		if !there(t, fresh) {
 			t.Error("a file released an hour ago was swept: its age came from created_at")
 		}
-		if there(aged) || bytesOf(aged) {
+		if there(t, aged) || bytesOf(t, aged) {
 			t.Error("a file released 25 hours ago is still there")
 		}
 	})
 	t.Run("PendingTTLFollowsMaxSize", func(t *testing.T) { // 24 hours; for a field of 4 GiB at 16 KiB/s, 72 hours and one more
-		short, young, long := file(day+time.Hour, model.FilePending), file(day-time.Hour, model.FilePending), file(30*day, model.FilePending)
-		sweep(maxSize)
+		short, young, long := file(t, day+time.Hour, model.FilePending), file(t, day-time.Hour, model.FilePending), file(t, 30*day, model.FilePending)
+		sweep(t, maxSize)
 		if err := rows.StoreFile(ctx, short, 1, "x"); !errors.Is(err, model.ErrFileNotPending) {
 			t.Errorf("a pending upload of 25 hours survived a 24 hour limit: %v", err)
 		}
@@ -172,8 +180,8 @@ func RunFileSweep(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		if err := rows.StoreFile(ctx, long, 1, "x"); !errors.Is(err, model.ErrFileNotPending) {
 			t.Errorf("a pending upload of 30 days survived: %v", err)
 		}
-		youngBig, oldBig := file(30*time.Hour, model.FilePending), file(80*time.Hour, model.FilePending)
-		sweep(4 << 30)
+		youngBig, oldBig := file(t, 30*time.Hour, model.FilePending), file(t, 80*time.Hour, model.FilePending)
+		sweep(t, 4<<30)
 		if err := rows.StoreFile(ctx, youngBig, 18, "x"); err != nil {
 			t.Errorf("a pending upload of 30 hours was swept under a limit of 73: %v", err)
 		}
@@ -182,29 +190,29 @@ func RunFileSweep(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		}
 	})
 	t.Run("DoomedIsNotClaimable", func(t *testing.T) {
-		id := file(2*day, model.FileStored)
+		id := file(t, 2*day, model.FileStored)
 		ids, err := rows.DoomFiles(ctx, time.Now().Add(-day), time.Now().Add(-day), 1000)
 		if err != nil || !contains(ids, id) {
 			t.Fatalf("the doom missed an old file: %v %v", ids, err)
 		}
-		if claimOf(id) {
+		if claimOf(t, id) {
 			t.Error("a doomed file was claimed")
 		}
-		if there(id) {
+		if there(t, id) {
 			t.Error("a doomed file is served")
 		}
-		sweep(maxSize)
+		sweep(t, maxSize)
 	})
 	t.Run("DeleteOnlyWhatTheDoomReturned", func(t *testing.T) { // a row that is not doomed is not deleted by id
-		id := file(2*day, model.FileStored)
+		id := file(t, 2*day, model.FileStored)
 		gone, err := rows.DeleteDoomed(ctx, []string{id})
-		if err != nil || len(gone) != 0 || !there(id) {
+		if err != nil || len(gone) != 0 || !there(t, id) {
 			t.Fatalf("DeleteDoomed took an undoomed row: %v %v", gone, err)
 		}
-		sweep(maxSize)
+		sweep(t, maxSize)
 	})
 	t.Run("StorageDeleteErrorLeavesTheRow", func(t *testing.T) {
-		id := file(2*day, model.FileStored)
+		id := file(t, 2*day, model.FileStored)
 		st.on.Store(true)
 		n, err := model.SweepFiles(ctx, rows, st, time.Now(), maxSize)
 		st.on.Store(false)
@@ -214,13 +222,13 @@ func RunFileSweep(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		if !contains(mustDoom(t, rows), id) { // the row is left (doomed), so the next doom returns it again
 			t.Error("the row of the failed delete is gone")
 		}
-		if n := sweep(maxSize); n != 1 || bytesOf(id) {
-			t.Errorf("the next run deleted %d rows and the bytes are %v", n, bytesOf(id))
+		if n := sweep(t, maxSize); n != 1 || bytesOf(t, id) {
+			t.Errorf("the next run deleted %d rows and the bytes are %v", n, bytesOf(t, id))
 		}
 	})
 	t.Run("TwoSweepsDeleteEachRowOnce", func(t *testing.T) {
 		for range 20 {
-			file(2*day, model.FileStored)
+			file(t, 2*day, model.FileStored)
 		}
 		var wg sync.WaitGroup
 		var total atomic.Int32
@@ -245,29 +253,33 @@ func RunFileSweep(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 				t.Fatal(err)
 			}
 		}
-		if n, m := sweep(maxSize), sweep(maxSize); n != model.SweepLimit || m != 1 { // pending rows of 48 hours
+		if n, m := sweep(t, maxSize), sweep(t, maxSize); n != model.SweepLimit || m != 1 { // pending rows of 48 hours
 			t.Errorf("the runs deleted %d and %d rows", n, m)
 		}
 	})
 	t.Run("ClaimAgainstSweepNeverLosesBytes", func(t *testing.T) { // 200 races on one file each
 		var claimed, swept int
 		for range 200 {
-			id := file(2*day, model.FileStored)
+			id := file(t, 2*day, model.FileStored)
 			var ok bool
 			var wg sync.WaitGroup
-			wg.Go(func() { ok = claimOf(id) })
-			wg.Go(func() { sweep(maxSize) })
+			wg.Go(func() { ok = claimOf(t, id) })
+			wg.Go(func() {
+				if _, err := model.SweepFiles(ctx, rows, st, time.Now(), maxSize); err != nil {
+					t.Error(err) // not Fatal: this is not the test's goroutine
+				}
+			})
 			wg.Wait()
 			if ok {
 				claimed++
-				if !there(id) {
+				if !there(t, id) {
 					t.Fatalf("file %s is held and has no bytes", id)
 				}
 				owners.Delete(id)
 				continue
 			}
 			swept++
-			if there(id) || bytesOf(id) { // a lost claim means the sweep doomed it, and its bytes are gone with it
+			if there(t, id) || bytesOf(t, id) { // a lost claim means the sweep doomed it, and its bytes are gone with it
 				t.Fatalf("file %s lost its claim and is still there", id)
 			}
 		}
