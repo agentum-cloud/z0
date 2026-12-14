@@ -488,6 +488,22 @@ func TestAnIDTokenWithTheClientIDAsAudience(t *testing.T) {
 	refuse(t, v, k.sign(t, p.claims("aud", "another-client")))
 }
 
+// S1 (G5): the aud of an ID token is the client it was issued to, so WithIDTokens without WithAudience would pass the token of ANY client of the
+// provider, once a mapper has set Audience to this API's. New refuses it; with WithAudience the check runs on the token's own aud, before the mapper.
+func TestIDTokensNeedTheAudienceOfTheClient(t *testing.T) {
+	k := newKey(t, "k", "RS256")
+	p := newProvider(t, k)
+	if _, err := New(context.Background(), p.srv.URL, WithIDTokens()); err == nil {
+		t.Fatal("WithIDTokens without WithAudience was accepted")
+	}
+	v, _ := verifierOf(t, p, WithIDTokens(), WithAudience("mine"), WithClaims(func(_ map[string]any, pr z0.Principal) (z0.Principal, error) {
+		pr.Audience = []string{"https://api.example.com"}
+		return pr, nil
+	}))
+	accept(t, v, k.sign(t, p.claims("aud", "mine", "scope", nil, "nonce", "n")))
+	refuse(t, v, k.sign(t, p.claims("aud", "another-client", "scope", nil, "nonce", "n"))) // the mapper never widens aud
+}
+
 // RFC 9068 section 4: an access token is at+jwt; most providers send JWT or nothing, so those pass, and a token of another kind does not.
 func TestTheTokenType(t *testing.T) {
 	k := newKey(t, "k", "RS256")
@@ -525,7 +541,7 @@ func TestAnIDTokenIsToldByItsClaims(t *testing.T) {
 	}
 	accept(t, v, k.sign(t, p.claims("scope", nil))) // no scope and no marker: still an access token
 
-	ids, _ := verifierOf(t, p, WithIDTokens())
+	ids, _ := verifierOf(t, p, WithIDTokens(), WithAudience("https://api.example.com"))
 	accept(t, ids, k.sign(t, p.claims("scope", nil, "nonce", "x")))
 	accept(t, ids, k.signTyp(t, "id_token+jwt", p.claims()))
 	refuse(t, ids, k.signTyp(t, "logout+jwt", p.claims())) // the others stay refused

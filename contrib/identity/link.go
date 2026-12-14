@@ -32,7 +32,7 @@ var linkBad = &factorNo{http.StatusUnauthorized, "invalid_proof", "the proof is 
 // the identity proof must carry, keeps its digest in a challenge of purpose link bound to the caller's login family, and answers it once as
 // {challenge, expires_in}. The current password or a fresh login; the rows judge the action. 404 until [Module.Linked] was called.
 func (m *Module) startLink(w http.ResponseWriter, r *http.Request) {
-	if m.proofV.Load() == nil {
+	if len(m.linkVerifiers()) == 0 {
 		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
 		return
 	}
@@ -73,14 +73,37 @@ func (m *Module) startLink(w http.ResponseWriter, r *http.Request) {
 const spendLink = `UPDATE identity.otp SET used_at = now() WHERE id_digest = $1 AND purpose = 'link' AND family = $2::uuid AND user_id = $3::uuid
 	AND used_at IS NULL AND expires_at > now() AND created_at > ` + cutSHead + "$3::uuid" + cutTail
 
+// linkDead is the one read of a link's instant against the user's cut ($1 the instant, $2 the user): true when a link made at $1 would be at or
+// below cutK, so that it could never act (selLinked refuses it): such a link is refused, not made.
+const linkDead = `SELECT $1::timestamptz <= ` + cutKHead + "$2::uuid" + cutTail
+
+// linkVerifiers is a copy of the verifiers [Module.Linked] kept: one for each provider whose sign-in may be linked.
+func (m *Module) linkVerifiers() []z0.Verifier {
+	m.proofMu.Lock()
+	defer m.proofMu.Unlock()
+	return slices.Clone(m.proofVs)
+}
+
 // proofOf is the pair and the nonce an identity proof holds.
 type proofOf struct{ iss, sub, nonce string }
 
-// proof verifies token with the verifier [Module.Linked] kept and reads what a link needs of it: the pair from the claims (not Actor: a mapper may
-// rewrite it), the nonce, and this API's audience among the token's (Config.Resource, which a claim mapper sets for an ID token). A refusal wraps
-// [z0.ErrInvalidToken]; any other error is the verifier's outage.
-func (m *Module) proof(ctx context.Context, verify z0.Verifier, token string) (pr proofOf, err error) {
-	p, err := verify(ctx, token)
+// proof verifies token with the verifiers [Module.Linked] kept, in turn: the first that accepts it gives the pair (the others are asked only when one
+// refuses). When none accepts, the answer is the verifier's outage if one had it, else a refusal. It reads what a link needs of the Principal: the pair
+// from the claims (not Actor: a mapper may rewrite it), the nonce, and this API's audience among the token's (Config.Resource, which a claim mapper
+// sets for an ID token). A refusal wraps [z0.ErrInvalidToken]; any other error is a verifier's outage.
+func (m *Module) proof(ctx context.Context, verifiers []z0.Verifier, token string) (pr proofOf, err error) {
+	var p z0.Principal
+	err = invalidToken()
+	for _, verify := range verifiers {
+		var e error
+		if p, e = verify(ctx, token); e == nil {
+			err = nil
+			break
+		}
+		if !errors.Is(e, z0.ErrInvalidToken) {
+			err = e // an outage: kept unless a later verifier accepts the token
+		}
+	}
 	if err != nil {
 		return pr, err
 	}
@@ -98,8 +121,8 @@ func (m *Module) proof(ctx context.Context, verify z0.Verifier, token string) (p
 //
 // Law: Accounts.link_needs_both
 func (m *Module) link(w http.ResponseWriter, r *http.Request) {
-	verify := m.proofV.Load()
-	if verify == nil {
+	verifiers := m.linkVerifiers()
+	if len(verifiers) == 0 {
 		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
 		return
 	}
@@ -116,7 +139,7 @@ func (m *Module) link(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	pr, err := m.proof(ctx, *verify, asString(b["proof"]))
+	pr, err := m.proof(ctx, verifiers, asString(b["proof"]))
 	switch {
 	case errors.Is(err, z0.ErrInvalidToken):
 		m.event(r, "link", "refused", "user", c.id)
@@ -131,6 +154,14 @@ func (m *Module) link(w http.ResponseWriter, r *http.Request) {
 		id = ""
 		if e := lockUser(ctx, dtx.SQL(), c.id); e != nil {
 			return nil, e
+		}
+		// A link made at or below the user's cut (a credential change committed first and this Do ran again) could never act: it is the step-up again,
+		// with nothing written (the nonce is not spent either), not a 201.
+		var dead bool
+		if e := dtx.SQL().QueryRow(ctx, linkDead, z0.At(ctx), c.id).Scan(&dead); e != nil {
+			return nil, e
+		} else if dead {
+			return callerStale, nil
 		}
 		tag, e := dtx.SQL().Exec(ctx, spendLink, idDigest(pr.nonce), t.family, c.id)
 		switch {
@@ -154,6 +185,7 @@ func (m *Module) link(w http.ResponseWriter, r *http.Request) {
 		m.event(r, "link", "refused", "user", c.id)
 	case done:
 		m.event(r, "link", "ok", "user", c.id, "link", id)
+		m.mail(ctx, Message{To: c.email, Purpose: PurposeLinked, Locale: locale(r)}) // a new way to sign in: the owner is told (ASVS V6.3.7)
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusCreated, map[string]string{"link_id": id})
 	}

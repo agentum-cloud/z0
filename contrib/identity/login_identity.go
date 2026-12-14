@@ -6,11 +6,13 @@ package identity
 import (
 	"context"
 	"errors"
+	"maps"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity/oidc"
 )
 
 // LoginIdentity is the resource of one link: the pair (issuer, subject) of a sign-in at another provider, bound to one account. One account is one
@@ -76,17 +78,26 @@ const selLinked = `SELECT u.id::text FROM login_identities l JOIN users u ON u.i
 // first, then the exact pair (iss, sub) of its claims is read in the links, in one statement that refuses a link that ended (selLinked) and a token
 // issued at or before the last mark of the account. The Principal keeps Kind, Via, Scopes, Audience, CheckScopes and Claims of v and has Actor =
 // the account's id; a pair with no live link is [z0.ErrInvalidToken], so no sign-in names or makes an account by itself. A token with no iss, sub
-// or iat is refused. The Principal has no token_kind: the module's own routes of an account (bearer) refuse it, since an account's own login is the
-// module's. Linked also keeps v, which the action link asks to verify the identity proof; it is called before the app runs, and the action
-// answers 404 until it is.
+// or iat is refused. The Principal has no token_kind (oidc.OwnClaims are dropped from a copy of its Claims, whatever verifier v is): the module's
+// own routes of an account (bearer) refuse it, since an account's own login is the module's. Linked also keeps v, which the action link asks to
+// verify the identity proof; call it once for each provider (Google and Microsoft: both can be linked, a proof is taken when one of them verifies
+// it). It is called before the app runs, and the action answers 404 until it is.
 //
 // Law: Accounts.actor_of_account, Accounts.unlinked_never_acts
 func (m *Module) Linked(v z0.Verifier) z0.Verifier {
-	m.proofV.Store(&v)
+	m.proofMu.Lock()
+	m.proofVs = append(m.proofVs, v)
+	m.proofMu.Unlock()
 	return func(ctx context.Context, token string) (z0.Principal, error) {
 		p, err := v(ctx, token)
 		if err != nil {
 			return p, err
+		}
+		// z0's own facts about a token (its kind and id, a flow run's names) are never an outside verifier's to set: the claims are copied and
+		// those names dropped, so that a verifier that is not oidc's cannot pass a sign-in off as the module's own login or a run's token.
+		p.Claims = maps.Clone(p.Claims)
+		for _, k := range oidc.OwnClaims {
+			delete(p.Claims, k)
 		}
 		iss, _ := p.Claims["iss"].(string) // read from Claims, not Actor: a claim mapper may rewrite Actor
 		sub, _ := p.Claims["sub"].(string)

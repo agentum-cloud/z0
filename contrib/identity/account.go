@@ -176,7 +176,8 @@ var passwordBody = z0.Body{
 // (the rows of the app judge it) with the instant of the credential change (credentials_changed_at, as a reset: Accounts.credReset), sets the hash and
 // revokes the user's other sessions (the caller's family stays). The keys, the consents and the links to other providers' sign-ins made before the
 // instant stop authenticating at the commit, and are deleted after it ([Module.endLeftKeys]): a password changed because another held it must not
-// leave that one's key or sign-in. The address is told through the Sender. 204. The password is in no record, event, outbox row or error.
+// leave that one's key or sign-in. The deleted grants revoke every token of an application hung on them (the trigger grant_ended), so the
+// applications' tokens end too and the person consents again. The address is told through the Sender. 204. The password is in no record, event, outbox row or error.
 func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownBearer(w, r)
 	if !ok {
@@ -201,7 +202,6 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	clients := m.prov.revokeClients.Get(ctx) // read once: the transaction can run again
 	if done, _ := m.callerTx(w, r, c, true, "the database could not answer", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
 		tx := dtx.SQL()
 		// the token is read before this lock by a plain SELECT, which takes none: the order of deleteOpenCodes holds
@@ -221,7 +221,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 			ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`, c.id, hash); e != nil {
 			return nil, e
 		}
-		if _, e := revokeOthers(ctx, tx, c.id, t.family, clients); e != nil {
+		if _, e := revokeOthers(ctx, tx, c.id, t.family); e != nil {
 			return nil, e
 		}
 		return nil, deleteOpenCodes(ctx, tx, c.id)

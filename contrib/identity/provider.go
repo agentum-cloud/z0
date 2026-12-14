@@ -33,7 +33,6 @@ const (
 type providerSettings struct {
 	code, request, browserIdle, browserAbsolute, idToken *z0.Setting[time.Duration]
 	rate                                                 *z0.Setting[int]
-	revokeClients                                        *z0.Setting[bool]
 }
 
 // secretOverlap is how long a client's old secret still opens after a regenerate. One package-level setting, as the Fields of
@@ -42,9 +41,7 @@ var secretOverlap = dur("identity.client.secret_overlap", "How long the old secr
 
 func newProviderSettings() providerSettings {
 	return providerSettings{
-		revokeClients: on("identity.password_change.revoke_clients", "Whether a change of password also ends the tokens of the applications the person consented to (their consents stay). Off: it ends the person's other sign-ins only; a reset by mail always ends every token.",
-			false),
-		code:            dur("identity.provider.code_ttl", "How long an authorization code can be redeemed.", time.Minute, 10*time.Second, 10*time.Minute),
+		code:           dur("identity.provider.code_ttl", "How long an authorization code can be redeemed.", time.Minute, 10*time.Second, 10*time.Minute),
 		request:         dur("identity.provider.request_ttl", "How long the login and the consent of one authorization request may take.", 10*time.Minute, time.Minute, time.Hour),
 		browserIdle:     dur("identity.browser.idle_ttl", "How long a browser session lives unused.", 2*time.Hour, time.Minute, 30*day),
 		browserAbsolute: dur("identity.browser.absolute_ttl", "How long a browser session lives at most, counted from the login.", 8*time.Hour, time.Minute, 90*day),
@@ -55,7 +52,7 @@ func newProviderSettings() providerSettings {
 }
 
 func (p providerSettings) all() []z0.AnySetting {
-	return []z0.AnySetting{p.code, p.request, p.browserIdle, p.browserAbsolute, p.idToken, secretOverlap, p.rate, p.revokeClients}
+	return []z0.AnySetting{p.code, p.request, p.browserIdle, p.browserAbsolute, p.idToken, secretOverlap, p.rate}
 }
 
 // secure sets what a page of the provider needs: not cached, no referrer (the request id and a code are in addresses), not framed (a consent

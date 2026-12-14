@@ -479,11 +479,6 @@ func endLiveRows(tx z0.Tx, table, resource, cond string, args ...any) (n int64, 
 	return int64(len(ids)), more, nil
 }
 
-// endKeys is endLiveRows on the keys that cond picks.
-func endKeys(tx z0.Tx, cond string, args ...any) (int64, bool, error) {
-	return endLiveRows(tx, "api_keys", "api_key", cond, args...)
-}
-
 // revokeTokensOf revokes every access and refresh token of a user, in tx: a password reset (the lost password may have been used). The pending rows
 // of the user (a second step, an enrolment) are tokens of the actor and go with them. The keys are not here: the patch of the user that stamps
 // credentials_changed_at, in the same transaction, stops every key made before it at the commit, whatever their number, and [Module.endLeftKeys]
@@ -545,15 +540,16 @@ func (m *Module) liveKeys(ctx context.Context, userID string) (n int64, err erro
 }
 
 // revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the caller's family (familyID): a password change (which
-// stamps credentials_changed_at, so the keys, consents and links of before end by their own cut). The families of the applications the user consented to are kept, unless clients is set (identity.password_change.revoke_clients): a
-// grant is withdrawn by its own revoke, so their consents stay either way. The pending rows of the user (a second step, an enrolment) are other
+// stamps credentials_changed_at, so the keys, consents and links of before end by their own cut). The tokens of the applications are not touched
+// here: a password change deletes the grants (the cut), and the trigger grant_ended revokes every token hung on a deleted grant; end_other_sessions
+// leaves the applications alone. The pending rows of the user (a second step, an enrolment) are other
 // families and go too: a password change ends the challenges made with the old password (SET2 S07). It answers how many live sessions it ended:
 // the login families (access, refresh, browser) with a token that was live after the last mark, the pending rows not counted.
-func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string, clients bool) (ended int, err error) {
-	err = tx.QueryRow(ctx, `WITH r AS (UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND family::text <> $2 AND (client_id IS NULL OR $3) AND revoked_at IS NULL
+func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string) (ended int, err error) {
+	err = tx.QueryRow(ctx, `WITH r AS (UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND family::text <> $2 AND client_id IS NULL AND revoked_at IS NULL
 		RETURNING family, kind, client_id, expires_at, created_at)
 		SELECT count(DISTINCT family) FROM r WHERE client_id IS NULL AND kind IN ('access', 'refresh', 'browser') AND expires_at > now() AND created_at > `+cutS("$1::uuid"),
-		userID, familyID, clients).Scan(&ended)
+		userID, familyID).Scan(&ended)
 	return ended, err
 }
 
@@ -606,6 +602,11 @@ func (m *Module) Prune(ctx context.Context) (int64, error) {
 	if err != nil {
 		return total, err
 	}
+	n, err = m.pruneLinks(ctx)
+	total += n
+	if err != nil {
+		return total, err
+	}
 	n, err = m.pruneClients(ctx)
 	if err != nil {
 		return total + n, err
@@ -622,15 +623,30 @@ var keysToPrune = `(expires_at < now() OR created_at <= ` + cutK("api_keys.actor
 // owner's credentials_changed_at), and returns how many. The delete is a soft delete, as any delete of the engine. A row that refuses it is an
 // error and the keys stay. It needs a ctx that is one of an app ([z0.App.Context]) only when such a key exists.
 func (m *Module) pruneKeys(ctx context.Context) (int64, error) {
+	return m.pruneLive(ctx, "api_keys", "api_key", keysToPrune)
+}
+
+// linksToPrune picks the live links Prune deletes: one made before the last change of its user's credentials or factor reset (selLinked refuses it
+// already: a crash or a deadline between the commit of a change and [Module.endLeftKeys] leaves such a link, which would hold its pair, a 409 to
+// any account that links it, until its person deleted it).
+var linksToPrune = `created_at <= ` + cutK("login_identities.user_id")
+
+// pruneLinks is pruneKeys for the links a credential change left.
+func (m *Module) pruneLinks(ctx context.Context) (int64, error) {
+	return m.pruneLive(ctx, "login_identities", "login_identity", linksToPrune)
+}
+
+// pruneLive deletes, as the module (see pruneKeys), the live rows of table (of the resource) that cond picks, and returns how many.
+func (m *Module) pruneLive(ctx context.Context, table, resource, cond string) (int64, error) {
 	var live bool
-	if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM api_keys WHERE deleted_at IS NULL AND `+keysToPrune+`)`).Scan(&live); err != nil || !live {
+	if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+table+` WHERE deleted_at IS NULL AND `+cond+`)`).Scan(&live); err != nil || !live {
 		return 0, err
 	}
 	var total int64
 	for {
 		var n int64
 		var more bool
-		err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { n, more, e = endKeys(tx, keysToPrune); return e })
+		err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { n, more, e = endLiveRows(tx, table, resource, cond); return e })
 		if err != nil {
 			return total, err
 		}

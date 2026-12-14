@@ -97,7 +97,8 @@ type Module struct {
 	spy       atomic.Pointer[func(z0.Request, z0.Principal)] // a test's double (export_test.go) told of each question the module puts to the rows; nil in an app
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
 	live      atomic.Bool
-	proofV    atomic.Pointer[z0.Verifier]                           // the other provider's verifier [Module.Linked] was given: the action link verifies the identity proof with it; nil until then
+	proofMu   sync.Mutex
+	proofVs   []z0.Verifier                                         // every verifier of another provider [Module.Linked] was given (under proofMu): the action link verifies the identity proof with each in turn; none until the first
 	allowed   func(context.Context, z0.Request, z0.Principal) error // z0.Allowed: the questions the module puts to the rows as the person (an issue and an end of session, their own grants, the get of a client); a unit test with no app sets a double
 	enqueue   func(context.Context, Message)                        // a unit test's double of the mail plugin (the app has none); nil in an app
 	self      z0.Handler                                            // the handle of z0.WithPlugin: the module's writes as itself (z0.AsHandler(m.self)); plug registers it

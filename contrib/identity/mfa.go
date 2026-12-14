@@ -83,7 +83,9 @@ func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, need
 		return err
 	})
 	switch {
-	case errors.Is(err, z0.ErrForbidden): // the rows of the app refuse the write the person asked for
+	// The rows of the app refuse the write the person asked for, or the check of a reference refuses it (z0.ErrInvalid: the module builds each body
+	// itself, so the only fault one can have is a target the person may not get, such as their own user when no row lets them): a refusal is not "try again".
+	case errors.Is(err, z0.ErrForbidden), errors.Is(err, z0.ErrInvalid):
 		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you do this", 0)
 	case conflict(err): // a unique index refused the write, still there after the one run again: 409, never a 503 (the link of a pair that is linked)
 		problem(w, http.StatusConflict, "conflict", "a record with these values already exists", 0)

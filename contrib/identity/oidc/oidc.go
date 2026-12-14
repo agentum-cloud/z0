@@ -79,7 +79,9 @@ func WithAudience(audience string) Option { return func(c *config) { c.audience 
 func WithRequireTokenType(typ string) Option { return func(c *config) { c.typ, c.typSet = typ, true } }
 
 // WithIDTokens lets through what looks like an ID token (a nonce, at_hash or c_hash claim and no scope, or the typ id_token+jwt), which
-// is refused by default: for a provider whose tokens for an API are ID tokens, Google's.
+// is refused by default: for a provider whose tokens for an API are ID tokens, Google's. It needs [WithAudience] (the client id): New refuses
+// it without, since the aud of an ID token names the client it was issued to, and the check runs on the token's own aud, before any
+// [WithClaims] mapper can replace it.
 func WithIDTokens() Option { return func(c *config) { c.idTokens = true } }
 
 // WithKindClaim names the claim that says what kind of caller a token is: its string value "person", "agent" or "service" gives the
@@ -118,6 +120,9 @@ func New(ctx context.Context, issuer string, opts ...Option) (z0.Verifier, error
 		return nil, errors.New("oidc: WithRequireTokenType needs a type, such as at+jwt")
 	case len(c.algs) == 0:
 		return nil, errors.New("oidc: no signature algorithm")
+	case c.idTokens && c.audience == "":
+		// An ID token's aud is the client it was issued to: with no WithAudience a token minted for ANY client of the provider passes (OIDC Core 3.1.3.7, RFC 8725 3.9).
+		return nil, errors.New("oidc: WithIDTokens needs WithAudience(the client id)")
 	}
 	known := []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512", "EdDSA"}
 	for _, a := range c.algs {

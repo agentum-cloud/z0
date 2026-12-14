@@ -240,9 +240,6 @@ func (m *Module) SetRegistration(on bool, rate, maxClients int) {
 // SetRegistrationPerAddress sets how many registered clients one address may have.
 func (m *Module) SetRegistrationPerAddress(n int) { m.reg.dcrPerAddr.Default = n }
 
-// SetRevokeClients sets identity.password_change.revoke_clients before an app is built on the module.
-func (m *Module) SetRevokeClients(on bool) { m.prov.revokeClients.Default = on }
-
 // Judge runs the judge of a second factor in a transaction of its own and, after the commit, tells a spent recovery code as every
 // caller of secondFactor does (NIST SP 800-63B-4 4.2).
 func (m *Module) Judge(ctx context.Context, userID, code, recovery string) (ok bool, err error) {

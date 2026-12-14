@@ -22,8 +22,9 @@ const maxSub = 255 // bytes, OpenID Connect Core section 2
 // id from the IdP would pass for z0's own. A [WithClaims] mapper may still set them on purpose. List every such name here. amr and auth_time
 // are not listed: they are the issuer's own claims too, and core reads them only in the Go types contrib/identity sets, never in the
 // types of decoded JSON. run_id, key and node are the claims of a flow's run (core reads them to fence a run's token: its run, the key of its
-// call and its step), trigger_key those of the read that starts a run.
-var ownClaims = []string{"token_kind", "token_id", "run_id", "key", "node", "trigger_key"}
+// call and its step), trigger_key those of the read that starts a run. Exported so that identity's Linked strips the same names from the Principal
+// of a verifier it did not make: this is the one list.
+var OwnClaims =[]string{"token_kind", "token_id", "run_id", "key", "node", "trigger_key"}
 
 // principal checks the claims of a token whose signature is good and makes the Principal of it.
 func (v *verifier) principal(payload []byte) (z0.Principal, error) {
@@ -76,7 +77,7 @@ func (v *verifier) principal(payload []byte) (z0.Principal, error) {
 			}
 		}
 	}
-	for _, k := range ownClaims {
+	for _, k := range OwnClaims {
 		delete(claims, k)
 	}
 	// The Actor is the bare sub: the pair (iss, sub) names no account until identity's Linked maps it to the user a link holds.

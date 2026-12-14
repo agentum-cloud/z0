@@ -925,7 +925,9 @@ func TestARevokeRacingARefreshLeavesNothingLive(t *testing.T) {
 	}
 }
 
-func TestAPasswordChangeKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *testing.T) {
+// revokeOthers alone (what end_other_sessions runs) keeps the applications' families; a reset ends them. A password change through its route also ends
+// the grants and so their tokens: TestAPasswordChangeEndsTheGrantsAndSoTheApplicationsTokens.
+func TestRevokeOthersKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
@@ -939,7 +941,7 @@ func TestAPasswordChangeKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *tes
 		_ = pool.QueryRow(ctx, `SELECT family::text FROM identity.token WHERE digest = $1`, digestOf(tok)).Scan(&f)
 		return f
 	}
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := revokeOthers(ctx, tx, uid, famOf(mine.access), false); return e }); err != nil {
+	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := revokeOthers(ctx, tx, uid, famOf(mine.access)); return e }); err != nil {
 		t.Fatal(err)
 	}
 	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != 2 {
