@@ -17,6 +17,7 @@ import (
 // The outbox table is part of the DDL, the diff and the drift check only when it is passed: an app with no handler
 // has no table and its DDL is what it was.
 func TestOutboxTableExistsOnlyWhenAskedFor(t *testing.T) {
+	t.Parallel()
 	plain, err := migrate.DDL(fixture)
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +37,7 @@ func TestOutboxTableExistsOnlyWhenAskedFor(t *testing.T) {
 }
 
 func TestDriftOfTheOutbox(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, u := scratch(t)
 	plain, _ := migrate.DDL(fixture)
@@ -90,6 +92,7 @@ func TestDriftOfTheOutbox(t *testing.T) {
 }
 
 func TestDiffWritesTheOutbox(t *testing.T) {
+	t.Parallel()
 	_, u := scratch(t)
 	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: u}
 	ctx := context.Background()

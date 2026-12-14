@@ -77,6 +77,7 @@ func pooled(t *testing.T, direct *pgxpool.Pool) *pgxpool.Pool {
 
 // TestStoreThroughPgBouncer runs the tests of every Store, and of the API over it, with the database behind the pooler.
 func TestStoreThroughPgBouncer(t *testing.T) {
+	t.Parallel()
 	mk := func(t *testing.T, rs []model.Resource) model.Store {
 		s, err := postgres.New(context.Background(), pooled(t, newDB(t, rs)), rs, model.OutboxTable)
 		if err != nil {
@@ -91,6 +92,7 @@ func TestStoreThroughPgBouncer(t *testing.T) {
 }
 
 func TestThroughPgBouncer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rs := Resources()
 	direct := newDB(t, rs)
@@ -191,6 +193,7 @@ func (c commitDropper) Write(b []byte) (int, error) {
 // TestALostCommitIsOutcomeUnknown: a connection that drops after COMMIT was sent leaves a write that may be done, so it is not run again
 // and the API answers 503 outcome_unknown; the same, through the pooler.
 func TestALostCommitIsOutcomeUnknown(t *testing.T) {
+	t.Parallel()
 	rs := Resources()
 	direct := newDB(t, rs)
 	pooler := os.Getenv("Z0_TEST_PGBOUNCER")
@@ -238,6 +241,7 @@ func TestALostCommitIsOutcomeUnknown(t *testing.T) {
 // TestAKilledBackendAtCommitIsOutcomeUnknown: the backend dies after the transaction's last statement and before COMMIT (a restart, a
 // fail-over); the client hears a FATAL from the server or from the pooler, not silence, and the write is still not run again.
 func TestAKilledBackendAtCommitIsOutcomeUnknown(t *testing.T) {
+	t.Parallel()
 	rs := Resources()
 	direct := newDB(t, rs)
 	pooler := os.Getenv("Z0_TEST_PGBOUNCER")
@@ -290,6 +294,7 @@ func TestAKilledBackendAtCommitIsOutcomeUnknown(t *testing.T) {
 // TestAContextDoneBeforeCommitIsNotOutcomeUnknown: COMMIT was never sent, so the write is not done and the caller is told the
 // request ended, not that the outcome is unknown.
 func TestAContextDoneBeforeCommitIsNotOutcomeUnknown(t *testing.T) {
+	t.Parallel()
 	rs := Resources()
 	pool := poolOf(t, newDB(t, rs), "", nil)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -307,6 +312,7 @@ func TestAContextDoneBeforeCommitIsNotOutcomeUnknown(t *testing.T) {
 // TestAnErrorAtCommitThatIsNoLostConnectionIsFinal: a deferred foreign key fails at COMMIT with a PgError of its own; it is returned
 // as it is, not as an unknown outcome, and the transaction is not run again.
 func TestAnErrorAtCommitThatIsNoLostConnectionIsFinal(t *testing.T) {
+	t.Parallel()
 	rs := Resources()
 	direct := newDB(t, rs)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

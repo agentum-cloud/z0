@@ -39,6 +39,7 @@ var skipDirs = map[string]bool{".git": true, "testdata": true, "examples": true,
 
 // TestHeaders: every source file has the current header; with -update it writes the header instead.
 func TestHeaders(t *testing.T) {
+	t.Parallel()
 	root := "../.."
 	var stale []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -192,6 +193,7 @@ func withHTMLHeader(src string) string {
 const head = "// Copyright 2026 Agentum Cloud, LLC\n// SPDX-License-Identifier: Apache-2.0\n\n"
 
 func TestAGoFileGetsTheHeaderOnceAndKeepsItsDocumentation(t *testing.T) {
+	t.Parallel()
 	src := "// Package p does a thing.\npackage p\n"
 	got, ok := transform("p/p.go", src)
 	if !ok || got != head+src {
@@ -207,6 +209,7 @@ func TestAGoFileGetsTheHeaderOnceAndKeepsItsDocumentation(t *testing.T) {
 }
 
 func TestAnOlderHeaderOfAnyLengthIsReplaced(t *testing.T) {
+	t.Parallel()
 	old := "// Copyright 2020 Somebody\n//\n// Licensed under the Apache License, Version 2.0 (the \"License\");\n// you may not use this file except in compliance with the License.\n\n"
 	body := "//go:build linux\n\npackage p\n"
 	got, _ := transform("p/p.go", old+body)
@@ -216,6 +219,7 @@ func TestAnOlderHeaderOfAnyLengthIsReplaced(t *testing.T) {
 }
 
 func TestABuildConstraintAndAGeneratedFile(t *testing.T) {
+	t.Parallel()
 	got, _ := transform("p/p.go", "//go:build linux\n\npackage p\n")
 	if !strings.HasPrefix(got, head+"//go:build linux\n\npackage p") {
 		t.Errorf("the constraint must stay a comment line before the package clause: %q", got)
@@ -226,6 +230,7 @@ func TestABuildConstraintAndAGeneratedFile(t *testing.T) {
 }
 
 func TestAShellScriptKeepsItsShebangFirst(t *testing.T) {
+	t.Parallel()
 	src := "#!/bin/sh\n# bin/x: does a thing.\nset -eu\n"
 	got, ok := transform("bin/x", src)
 	want := "#!/bin/sh\n# Copyright 2026 Agentum Cloud, LLC\n# SPDX-License-Identifier: Apache-2.0\n\n# bin/x: does a thing.\nset -eu\n"
@@ -238,6 +243,7 @@ func TestAShellScriptKeepsItsShebangFirst(t *testing.T) {
 }
 
 func TestAnHTMLFileGetsTheHeaderAfterTheDoctype(t *testing.T) {
+	t.Parallel()
 	src := "<!doctype html>\n<html></html>\n"
 	got, ok := transform("internal/explorer/explorer.html", src)
 	want := "<!doctype html>\n<!-- Copyright 2026 Agentum Cloud, LLC\n     SPDX-License-Identifier: Apache-2.0 -->\n<html></html>\n"
@@ -250,6 +256,7 @@ func TestAnHTMLFileGetsTheHeaderAfterTheDoctype(t *testing.T) {
 }
 
 func TestATypeScriptSourceGetsTheHeaderAndAGeneratedOneDoesNot(t *testing.T) {
+	t.Parallel()
 	src := "// The client of the service.\nimport { a } from './a'\n"
 	got, ok := transform("contrib/ui/web/src/sdk/client.ts", src)
 	if !ok || got != head+src {
@@ -273,6 +280,7 @@ func TestATypeScriptSourceGetsTheHeaderAndAGeneratedOneDoesNot(t *testing.T) {
 }
 
 func TestTheOtherScriptsAndStylesheetsOfTheWebPackageGetTheHeader(t *testing.T) {
+	t.Parallel()
 	for _, rel := range []string{"contrib/ui/web/vite.config.ts", "contrib/ui/web/eslint.config.js", "contrib/ui/web/.dependency-cruiser.cjs", "contrib/ui/web/scripts/licenses.mjs", "contrib/ui/web/eslint-rules/index.js"} {
 		got, ok := transform(rel, "export {}\n")
 		if !ok || got != head+"export {}\n" {
@@ -290,6 +298,7 @@ func TestTheOtherScriptsAndStylesheetsOfTheWebPackageGetTheHeader(t *testing.T) 
 }
 
 func TestOtherFilesAreNotTouched(t *testing.T) {
+	t.Parallel()
 	for _, rel := range []string{"README.md", "go.mod", "LICENSE", "testdata/order.sql", "docs/schema.md"} {
 		if _, ok := transform(rel, "x\n"); ok {
 			t.Errorf("%s must be left alone", rel)

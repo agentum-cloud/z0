@@ -16,6 +16,7 @@ import (
 
 // z0 adds frame-ancestors 'none' beside the policy of the page, and a page of a person is never kept: both hold of the handler alone.
 func TestThePageAddsItsPolicyBesideAnotherAndIsNeverCached(t *testing.T) {
+	t.Parallel()
 	u, err := New([]z0.Interface{UITheme{}}, WithSession(session()))
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +36,7 @@ func TestThePageAddsItsPolicyBesideAnotherAndIsNeverCached(t *testing.T) {
 // The language of the page is the best of the languages the application has text for, for what the browser asks; no language is written in
 // the bundle, and English is the default only because it is the text the bundle ships.
 func TestThePageIsInTheBestOfTheSupportedLanguagesAndEnglishByDefault(t *testing.T) {
+	t.Parallel()
 	u, err := New([]z0.Interface{UITheme{}}, WithSession(session()))
 	if err != nil {
 		t.Fatal(err)

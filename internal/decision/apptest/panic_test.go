@@ -19,6 +19,8 @@ import (
 
 // A panic of the judge (15.7 sec L3) is a 500 problem `internal_error` and one log line that names the type of the panic and never its
 // value; the connection is not reset, and the next request is served.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAPanicOfTheJudgeIsA500Problem(t *testing.T) {
 	var log bytes.Buffer
 	was := slog.Default()
@@ -48,6 +50,8 @@ func TestAPanicOfTheJudgeIsA500Problem(t *testing.T) {
 
 // A panic of the judge inside a decision hook (15.7 delta L1: the hook asks the rule of its own resource) is recovered by the hook: the
 // request is refused (fails closed) and the log names the type of the panic, never its value.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAPanicOfTheJudgeInAHookLogsItsTypeOnly(t *testing.T) {
 	var log bytes.Buffer
 	was := slog.Default()

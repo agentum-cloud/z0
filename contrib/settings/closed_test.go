@@ -18,6 +18,8 @@ import (
 
 // The module has no rule of its own: with no policy the settings are closed over every road, a token with every scope included, so that
 // who may read, write or reveal is only ever the rows of a policy.
+//
+//testhygiene:serial writes maxPage, package state other tests share
 func TestWithNoPolicyTheSettingsAreClosed(t *testing.T) {
 	db := newPG(t)
 	app, err := z0.New([]z0.Interface{},
@@ -51,6 +53,7 @@ func TestWithNoPolicyTheSettingsAreClosed(t *testing.T) {
 // a delete and a restore are refused and the row stays. The control is an app whose own rule admits everyone: its write applies, so the
 // refusals above are the kernel's closed default and not a missing row.
 func TestWithNoRulesNothingChangesAnOverride(t *testing.T) {
+	t.Parallel()
 	db := newPG(t)
 	ctx := context.Background()
 	c, err := pgx.Connect(ctx, db.url)

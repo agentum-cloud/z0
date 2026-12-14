@@ -35,6 +35,7 @@ func codes(t DecisionTable) (out []string) {
 
 // person_not_direct and handler_alone (18.4a, RT82): an atom scan of each allow row warns at save, and saves the table.
 func TestTheRowWarnings(t *testing.T) {
+	t.Parallel()
 	cat := AppOf([]model.Resource{warnItem})
 	person := `{"field":"$request.kind","eq":"person"}`
 	direct := `{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`
@@ -70,6 +71,8 @@ func TestTheRowWarnings(t *testing.T) {
 // handler_unknown (RT83 A3): the handler names are the catalogue's. A version that names one no handler registers is refused at save, as an
 // unknown scope is (the same fault, at the same pointer); a registered name saves; a version in force whose handler left the code keeps its
 // resource open and is said at start.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAnUnknownHandlerIsRefusedAtSaveAndWarnedAtStart(t *testing.T) {
 	cat := AppOf([]model.Resource{warnItem})
 	cat.Handlers = []string{"z0_flow", "z0_identity"}

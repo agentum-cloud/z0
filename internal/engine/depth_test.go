@@ -48,6 +48,7 @@ func tooDeep(err error) bool {
 
 // A create under a record K steps from its root is refused; one under a record K - 1 steps from it passes (U + 1 <= K).
 func TestACreateThatPassesKIsRefused(t *testing.T) {
+	t.Parallel()
 	r, s := staff(t)
 	err := s.Do(t.Context(), func(tx model.Tx) error {
 		ids := chain(t, tx, r, depthK+1) // the last is K steps below the root: exactly K
@@ -63,6 +64,7 @@ func TestACreateThatPassesKIsRefused(t *testing.T) {
 
 // A subtree moved under a parent that pushes its deepest leaf to K + 1 is refused by an update and by a patch, and one that lands at exactly K passes.
 func TestAMoveThatPassesKIsRefused(t *testing.T) {
+	t.Parallel()
 	r, s := staff(t)
 	err := s.Do(t.Context(), func(tx model.Tx) error {
 		b := chain(t, tx, r, 3) // b[2] is 2 steps below b[0]

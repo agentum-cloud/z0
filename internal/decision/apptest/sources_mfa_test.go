@@ -43,6 +43,7 @@ func claimsOf(authAt time.Time, amr ...string) map[string]any {
 
 // T17: old 12.9, "a person confirmed", as a row of data.
 func TestMFAExampleAMoveOnlyAFreshSecondFactorMakes(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("testdata/tables/confirm-mfa.json")
 	if err != nil {
 		t.Fatal(err)
@@ -89,6 +90,7 @@ func TestMFAExampleAMoveOnlyAFreshSecondFactorMakes(t *testing.T) {
 // 15.7 S04 item 4: the example's deny row pay-needs-mfa refuses a pay without mfa on its own, with an allow-all row beside it: a person
 // without mfa is refused, with mfa allowed, and a key (amr NULL, the row undetermined) refused.
 func TestMFAExampleDenyRow(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("testdata/tables/confirm-mfa.json")
 	if err != nil {
 		t.Fatal(err)
@@ -134,6 +136,7 @@ func TestMFAExampleDenyRow(t *testing.T) {
 
 // T18: the two sources are NULL when the token says nothing, a NULL denies and never allows, and a method that is none is refused at save.
 func TestSourcesAMRAndAuthAge(t *testing.T) {
+	t.Parallel()
 	cat := itemCatalogue(t)
 	parse := func(doc string) decision.Table {
 		t.Helper()

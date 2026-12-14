@@ -13,6 +13,7 @@ import (
 // Interop: a token of every algorithm made by another library (testdata/gojose.json says which and how) verifies under its key set,
 // and does not with one bit of the signature flipped.
 func TestForeignVerifiesTheTokensOfAnotherLibrary(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("testdata/gojose.json")
 	if err != nil {
 		t.Fatal(err)

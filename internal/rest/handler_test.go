@@ -44,6 +44,7 @@ func do(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 }
 
 func TestCRUD(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 
 	w := do(h, "POST", "/orders", `{"number":"A-1","total":10}`)
@@ -82,6 +83,7 @@ func TestCRUD(t *testing.T) {
 }
 
 func TestBadBodies(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	for name, body := range map[string]string{
 		"not json":        `nope`,
@@ -107,6 +109,7 @@ func TestBadBodies(t *testing.T) {
 }
 
 func TestProblemShape(t *testing.T) {
+	t.Parallel()
 	w := do(newServer(t), "GET", "/orders/nope", "")
 	var p struct {
 		Status int
@@ -119,6 +122,7 @@ func TestProblemShape(t *testing.T) {
 }
 
 func TestEmail(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	for email, want := range map[string]int{
 		"a@example.com":         201,
@@ -137,6 +141,7 @@ func TestEmail(t *testing.T) {
 }
 
 func TestPhoneAndURL(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	cases := []struct {
 		field, value string
@@ -166,6 +171,7 @@ func TestPhoneAndURL(t *testing.T) {
 }
 
 func TestDomain(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	long := strings.Repeat("a", 63)
 	for domain, want := range map[string]int{
@@ -218,6 +224,7 @@ func send(h http.Handler, method, path, body, key, value string) *httptest.Respo
 }
 
 func TestETagAndIfMatch(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"A","total":1}`)
 	var c model.Record
@@ -281,6 +288,7 @@ func TestETagAndIfMatch(t *testing.T) {
 // the same time on the same version, are not all taken: one wins, the others are
 // refused with 412 and none is half done.
 func TestConcurrentPatches(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	patches := []string{`{"total":7}`, `{"paid":true}`, `{"contact":"a@example.com"}`, `{"phone":"+84901234567"}`,
@@ -309,6 +317,7 @@ func TestConcurrentPatches(t *testing.T) {
 }
 
 func TestHandlerRejectsBadResources(t *testing.T) {
+	t.Parallel()
 	if _, err := Handler([]model.Resource{order, order}, testdb.NewStore(t, order)); err == nil {
 		t.Fatal("want error for duplicate resources")
 	}
@@ -317,6 +326,7 @@ func TestHandlerRejectsBadResources(t *testing.T) {
 // TestHandlerMatchesSpec sends a request for every operation in the spec and
 // requires the answer to be a status the spec documents for that operation.
 func TestHandlerMatchesSpec(t *testing.T) {
+	t.Parallel()
 	raw, err := OpenAPI([]model.Resource{order})
 	if err != nil {
 		t.Fatal(err)
@@ -354,6 +364,7 @@ func TestHandlerMatchesSpec(t *testing.T) {
 }
 
 func TestPagination(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	if w := do(h, "GET", "/orders", ""); !strings.Contains(w.Body.String(), `"items":[]`) {
 		t.Fatalf("empty list: %s", w.Body)
@@ -413,6 +424,7 @@ func TestPagination(t *testing.T) {
 }
 
 func TestPatch(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"A","total":10,"paid":true}`)
 	var c model.Record
@@ -464,6 +476,7 @@ func create(t *testing.T, h http.Handler, body string) string {
 }
 
 func TestSoftDeleteAndRestore(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	create(t, h, `{"number":"n1"}`)
 	id2 := create(t, h, `{"number":"n2"}`)
@@ -521,6 +534,7 @@ func asActor(h http.Handler, id string) http.Handler {
 }
 
 func TestSystemFields(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	ann, bob := asActor(h, "ann"), asActor(h, "bob")
 	get := func(id string) model.Record {
@@ -579,6 +593,7 @@ func withType(h http.Handler, method, path, body, contentType string) *httptest.
 }
 
 func TestContentTypeAndBodyShape(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	const body = `{"number":"A"}`
 	for ct, want := range map[string]int{
@@ -634,6 +649,7 @@ type failing struct{ model.Store }
 
 func (failing) View(context.Context, func(model.Tx) error) error { return errors.New("disk on fire") }
 
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestStoreErrorsAreLoggedNotShown(t *testing.T) {
 	var logs bytes.Buffer
 	old := slog.Default()
@@ -660,6 +676,7 @@ func TestStoreErrorsAreLoggedNotShown(t *testing.T) {
 
 // TestAnIntKeepsToWhatJSONReadersKeep: RFC 7493 numbers, ±(2^53−1), in a body, a filter, a bound and the spec.
 func TestAnIntKeepsToWhatJSONReadersKeep(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	for body, want := range map[string]int{
 		`{"number":"a","total":9007199254740991}`:    201,
@@ -690,6 +707,7 @@ func TestAnIntKeepsToWhatJSONReadersKeep(t *testing.T) {
 }
 
 func TestClientID(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	const id = "3f2b8c1e-5d4a-4b7e-9a60-1c2d3e4f5a6b"
 	if got := create(t, h, `{"number":"A","id":"`+id+`"}`); got != id {

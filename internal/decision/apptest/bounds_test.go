@@ -51,6 +51,7 @@ func randomRequest(rng *rand.Rand, action string) (z0.Request, decision.Credenti
 // the scope of every request that asks it, in nodes and in correlated reads; and the count of the save for get bounds each condition of
 // the field mask of every request (the fields a get of the record shows, whatever the action).
 func TestBoundsTheSaveCountBoundsTheRunCountOnRandomTables(t *testing.T) {
+	t.Parallel()
 	cat := itemCatalogue(t)
 	res := cat.Resources["item"]
 	rng := rand.New(rand.NewPCG(157, 8))
@@ -110,6 +111,7 @@ func TestBoundsTheSaveCountBoundsTheRunCountOnRandomTables(t *testing.T) {
 // A row binds for an action with the action alone known: one that does not hold for the action is FALSE and adds nothing; one whose
 // action sits in an any beside a record atom, or whose action is a not_in, counts for every action it may hold for.
 func TestBoundsARowCountsForTheActionsItMayHoldFor(t *testing.T) {
+	t.Parallel()
 	cat := itemCatalogue(t)
 	count := func(when string) map[string]int {
 		doc := Checked(t, cat, "item", TableJSON("", RowJSON("r", "allow", when)))
@@ -144,6 +146,7 @@ func TestBoundsARowCountsForTheActionsItMayHoldFor(t *testing.T) {
 // 15.7 S10: a permission table has no row limit (its size is bounded per action and by the bytes of a document, not by the 256 members
 // the reader once took of a list); a value table keeps 64.
 func TestBoundsAPermissionTableHasNoRowLimit(t *testing.T) {
+	t.Parallel()
 	item := itemCatalogue(t)
 	var perm, value []string
 	for i := range 1000 {
@@ -207,6 +210,7 @@ func BenchmarkBigTableBind(b *testing.B) {
 
 // A table at core's bounds for an action saves; one condition or one correlated read more is refused, naming the action.
 func TestBoundsATableAtTheBoundsOfAnActionSaves(t *testing.T) {
+	t.Parallel()
 	item := itemCatalogue(t)
 	atoms := func(k, from int) string { // an any of k atoms
 		var as []string

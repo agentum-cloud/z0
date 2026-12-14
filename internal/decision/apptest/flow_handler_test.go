@@ -18,6 +18,7 @@ import (
 // does not bury its bookkeeping, and lets nobody else write them: not another handler, not a client of
 // any kind. The evaluator and the compiled decision say the same. The resources are core's.
 func TestTheShippedFlowTemplateLetsTheEnginesHandlerWriteItsOwnRows(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("testdata/tables/flow-approval.json")
 	if err != nil {
 		t.Fatal(err)

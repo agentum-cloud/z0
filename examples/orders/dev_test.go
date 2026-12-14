@@ -60,6 +60,7 @@ const here = "127.0.0.1:5000"
 
 // The trial login signs alice and bob in as persons, shows each their own records, and refuses what is not a direct caller on this machine.
 func TestTheTrialLogin(t *testing.T) {
+	t.Parallel()
 	a := newTrial(t, "1")
 	if c, b, _ := a.do(here, "alice", "POST", "/customers", `{"name":"Acme"}`); c != 201 {
 		t.Fatalf("alice creates: %d %s", c, b)
@@ -90,6 +91,7 @@ func TestTheTrialLogin(t *testing.T) {
 
 // With no ORDERS_DEV_LOGIN there is no login at all: the name of a user opens nothing.
 func TestTheTrialLoginIsOffByDefault(t *testing.T) {
+	t.Parallel()
 	a := newTrial(t, "")
 	for _, token := range []string{"alice", ""} {
 		if c, b, _ := a.do(here, token, "GET", "/customers", ""); c != 403 {
@@ -100,6 +102,7 @@ func TestTheTrialLoginIsOffByDefault(t *testing.T) {
 
 // The trial login refuses to start when the app would listen beyond this machine.
 func TestTheTrialLoginRefusesToStartBeyondLoopback(t *testing.T) {
+	t.Parallel()
 	for listen, ok := range map[string]bool{"": true, "127.0.0.1:9000": true, "localhost:9000": true, "[::1]:9000": true, ":9000": false, "0.0.0.0:9000": false, "[::]:9000": false, "192.0.2.1:9000": false, "9000": false} {
 		if _, err := trialLogin(listen); (err == nil) != ok {
 			t.Errorf("Z0_LISTEN=%q: %v", listen, err)
@@ -113,6 +116,7 @@ func TestTheTrialLoginRefusesToStartBeyondLoopback(t *testing.T) {
 // A signed-in person drafts a new version of a table (everyone reads the products), the other activates it, and the answers change: the
 // demo can change its policy.
 func TestTheTrialPeopleCanChangeThePolicy(t *testing.T) {
+	t.Parallel()
 	a := newTrial(t, "1")
 	if c, b, _ := a.do(here, "alice", "POST", "/products", `{"sku":"s1","title":"t","price":1}`); c != 201 {
 		t.Fatalf("create: %d %s", c, b)

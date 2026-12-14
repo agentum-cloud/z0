@@ -23,6 +23,7 @@ var sqlBlock = regexp.MustCompile("(?s)```sql\n(CREATE SCHEMA identity;.*?)```")
 // when a resource it points to changes later and when the module adds a file in a later version; the same table in
 // `public` is dropped.
 func TestAModuleShipsItsTablesInASchemaOfItsOwn(t *testing.T) {
+	t.Parallel()
 	doc, err := os.ReadFile("../../docs/schema.md")
 	if err != nil {
 		t.Fatal(err)

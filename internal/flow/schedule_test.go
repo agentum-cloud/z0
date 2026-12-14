@@ -19,6 +19,7 @@ func mustCron(t *testing.T, expr, tz string) Schedule {
 
 // TestCronThursday9Paris: 9:00 on Thursdays in Paris is 9:00 on the wall before and after both changes of a year, one due each week.
 func TestCronThursday9Paris(t *testing.T) {
+	t.Parallel()
 	paris, _ := time.LoadLocation("Europe/Paris")
 	s := mustCron(t, "0 9 * * 4", "Europe/Paris")
 	var n int
@@ -53,6 +54,7 @@ func TestCronThursday9Paris(t *testing.T) {
 // TestCronGapAndRepeat: 02:30 does not exist on 29 March 2026 in Paris (the clock jumps from 02:00 to 03:00): the run is at the jump, once. 02:30 happens
 // twice on 25 October: the run is at the first, once.
 func TestCronGapAndRepeat(t *testing.T) {
+	t.Parallel()
 	s := mustCron(t, "30 2 * * *", "Europe/Paris")
 	day := func(y int, m time.Month, d int) []time.Time {
 		var out []time.Time
@@ -78,6 +80,7 @@ func TestCronGapAndRepeat(t *testing.T) {
 
 // TestEveryIsOneSequence: the dues are the multiples of the interval from the Unix epoch, whoever asks and from whenever.
 func TestEveryIsOneSequence(t *testing.T) {
+	t.Parallel()
 	s, err := NewEvery(7 * time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -99,6 +102,7 @@ func TestEveryIsOneSequence(t *testing.T) {
 }
 
 func TestCronRefusals(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ expr, tz string }{
 		{"", "UTC"}, {"* * * *", "UTC"}, {"* * * * * *", "UTC"}, {"60 * * * *", "UTC"}, {"* 24 * * *", "UTC"}, {"* * 0 * *", "UTC"}, {"* * * 13 *", "UTC"},
 		{"* * * * 8", "UTC"}, {"5-1 * * * *", "UTC"}, {"*/0 * * * *", "UTC"}, {"a * * * *", "UTC"}, {"+5 * * * *", "UTC"}, {"1,,2 * * * *", "UTC"},
@@ -120,6 +124,7 @@ func TestCronRefusals(t *testing.T) {
 
 // TestCronDayFields: both day fields restricted, a day matches if either does; a `*` field leaves the other to decide.
 func TestCronDayFields(t *testing.T) {
+	t.Parallel()
 	either := mustCron(t, "0 0 13 * 5", "UTC") // the 13th, or a Friday
 	var days []int
 	for at := time.Date(2026, 2, 28, 12, 0, 0, 0, time.UTC); ; {

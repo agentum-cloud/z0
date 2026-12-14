@@ -14,6 +14,8 @@ import (
 )
 
 // A person who may not list a resource gets neither its path nor its title anywhere in the page, whatever the page holds besides the menu.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestAPersonWhoMayNotListAResourceGetsNeitherItsPathNorItsTitle(t *testing.T) {
 	s := newMenuSite(t)
 	body, doc := s.page("clerk")
@@ -32,6 +34,8 @@ func TestAPersonWhoMayNotListAResourceGetsNeitherItsPathNorItsTitle(t *testing.T
 
 // The config of a request is a copy: two people asking at the same time, many times, each get their own menu and never a part of the other's
 // (the test is run with the race detector).
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestTwoPeopleAskingTogetherNeverShareAMenu(t *testing.T) {
 	s := newMenuSite(t)
 	want := map[string][]string{

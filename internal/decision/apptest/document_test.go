@@ -93,6 +93,7 @@ func replace(old, new string) string {
 }
 
 func TestDocumentGoldenIsValid(t *testing.T) {
+	t.Parallel()
 	d := Checked(t, catalogue(t), "order", goldenDoc)
 	if len(d.Rows) != 4 || d.Rows[1].Then.Fields[0] != "note" {
 		t.Fatalf("read wrong: %+v", d)
@@ -100,6 +101,7 @@ func TestDocumentGoldenIsValid(t *testing.T) {
 }
 
 func TestDocumentStrictDecoder(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	when := "/rows/0/when"
 	for name, c := range map[string]struct{ doc, code, ptr string }{
@@ -128,6 +130,7 @@ func TestDocumentStrictDecoder(t *testing.T) {
 }
 
 func TestDocumentNamesAreThoseOfTheRunningCatalogue(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	refusedOn(t, "nothing", goldenDoc, cat, decision.FaultUnknownName, "") // a resource
 	for name, c := range map[string]struct{ doc, code, ptr string }{
@@ -144,6 +147,7 @@ func TestDocumentNamesAreThoseOfTheRunningCatalogue(t *testing.T) {
 }
 
 func TestDocumentAtomsSuitTheirFields(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	own := `{"field":"created_by","eq":{"ref":"$actor.id"}}`
 	for name, c := range map[string]struct{ doc, code, ptr string }{
@@ -160,6 +164,7 @@ func TestDocumentAtomsSuitTheirFields(t *testing.T) {
 }
 
 func TestDocumentTheWritersAreOnAResourceThatKeepsWriters(t *testing.T) {
+	t.Parallel()
 	row := `[{"key":"r","when":{"field":"$request.writers","has":{"ref":"$actor.id"}},"then":{"effect":"deny"}}]`
 	refusedOn(t, "tag", golden(row), catalogue(t), decision.FaultUnknownName, "/rows/0/when")
 }
@@ -170,6 +175,7 @@ func goldenIn(inputs, rows string) string {
 }
 
 func TestDocumentBoundsAreRefusedAtSave(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	n := func(k int, f string) string {
 		var s []string
@@ -195,6 +201,7 @@ func (Vault) Fields() []z0.Field {
 }
 
 func TestDocumentASecretAndAJSONFieldAreNotColumns(t *testing.T) {
+	t.Parallel()
 	cat, err := appOf([]z0.Interface{Vault{}})
 	if err != nil {
 		t.Fatal(err)
@@ -217,6 +224,7 @@ func TestDocumentASecretAndAJSONFieldAreNotColumns(t *testing.T) {
 }
 
 func TestDocumentAnEffectIsRequired(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	refused(t, replace(`,"then":{"effect":"allow"}},
  {"key":"small"`, `},
@@ -224,6 +232,7 @@ func TestDocumentAnEffectIsRequired(t *testing.T) {
 }
 
 func TestDocumentTheConditionBoundIsExact(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	row := `{"key":"%s","when":{"all":[{"field":"$request.action","in":["get","list"]},%s]},"then":{"effect":"allow"}}`
 	n := func(k int) string { // five rows of an all (1) of an any (1) of 60 atoms, and one of k; the action folds away
@@ -246,6 +255,7 @@ func rushAny(k int) string {
 }
 
 func TestDocumentARequestAnonymousFieldTakesABoolean(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	row := func(atom string) string {
 		return `[{"key":"r","when":` + atom + `,"then":{"effect":"deny"}}]`
@@ -259,6 +269,7 @@ func TestDocumentARequestAnonymousFieldTakesABoolean(t *testing.T) {
 
 // 18.49: the member "anonymous" is a boolean on an allow row; a deny row refuses it whatever its value, and a value table has no such member.
 func TestDocumentTheAnonymousMemberIsABooleanOnAnAllowRow(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	row := func(effect, member string) string {
 		return `[{"key":"r",` + member + `"then":{"effect":"` + effect + `"}}]`
@@ -276,6 +287,7 @@ func TestDocumentTheAnonymousMemberIsABooleanOnAnAllowRow(t *testing.T) {
 }
 
 func TestDocumentTheListOfFaultsIsBounded(t *testing.T) {
+	t.Parallel()
 	var rs []string
 	for i := range 60 {
 		rs = append(rs, fmt.Sprintf(`{"key":"r%d","then":{"effect":"allow"},"x":1,"y":2}`, i))
@@ -302,6 +314,7 @@ func count(resource, ref, field string, value any) string {
 }
 
 func TestDocumentACountNamesAResourceAndAReferenceThatAreThere(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	row := `[{"key":"r","when":{"field":"$input.m","gte":1},"then":{"effect":"allow"}}]`
 	for _, effect := range []string{"allow", "deny"} { // a deny row reads a count too: a record it cannot count is NULL there and the row fires

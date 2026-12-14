@@ -15,6 +15,7 @@ import (
 
 // A request is made for the version the setting has when it is asked: a change of the record after it leaves it refused.
 func TestARequestOfAnEarlierVersionIsRefused(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	id := g.listed("30")
 	early := g.ask("alice", "patch_setting", id, `{"value":"50"}`)
@@ -34,6 +35,7 @@ func TestARequestOfAnEarlierVersionIsRefused(t *testing.T) {
 
 // A vote is never changed or restored, and one account votes once. Only who made it withdraws it, and a withdrawn vote counts nothing.
 func TestAVoteIsAppendOnlyAndWithdrawn(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	id := g.listed("30")
 	r := g.ask("alice", "patch_setting", id, `{"value":"60"}`)
@@ -66,6 +68,7 @@ func TestAVoteIsAppendOnlyAndWithdrawn(t *testing.T) {
 
 // One account votes once on a request, a predicate read in the transaction of the vote: eight votes sent at once by one account leave one.
 func TestAVoteOncePerAccountAtOnce(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	id := g.listed("30")
 	r := g.ask("alice", "patch_setting", id, `{"value":"60"}`)
@@ -93,6 +96,7 @@ func TestAVoteOncePerAccountAtOnce(t *testing.T) {
 
 // A listed key is never written directly: not by a create, a patch or a delete; another key is.
 func TestNeedsApprovalRow(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	c, b, _ := g.do("alice", "POST", "/settings", `{"key":"shop.api.burst","value":"9"}`)
 	// A create the rows refuse is answered as the rows judge the record before the Hook stamps it (the Hook returns z0.ErrAsRule): no key, so
@@ -116,6 +120,7 @@ func TestNeedsApprovalRow(t *testing.T) {
 // G4 M3: core's retention keys are as strong as a delete and an erase (a window makes the pass delete or erase every record past it), so the
 // example lists them in its needs-approval row: a request another person voted on makes the window, and a change of it needs another.
 func TestTheRetentionKeysNeedApproval(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	body := `{"key":"z0.data.erase_after@approval","value":"864000000"}`
 	r := g.ask("alice", "create_setting", "", body)
@@ -135,6 +140,7 @@ func TestTheRetentionKeysNeedApproval(t *testing.T) {
 
 // A delete of an override in force resets it, so a listed key takes a request for its delete that another person voted on, run once.
 func TestDeleteOfAListedKeyNeedsApproval(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	id := g.listed("30")
 	r := g.ask("alice", "delete_setting", id, `{}`)
@@ -151,6 +157,7 @@ func TestDeleteOfAListedKeyNeedsApproval(t *testing.T) {
 
 // A restore brings an override back into force, so a listed key's is refused without a request.
 func TestRestoreOfAListedKeyNeedsApproval(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	id := g.listed("30")
 	_, _, h := g.do("alice", "GET", "/settings/"+id, "")
@@ -177,6 +184,7 @@ func (g *rig) scalar(q string, args ...any) (v string) {
 // With no table in force for the settings, nothing of them is judged an allow: a direct write, a delete, a restore and a create are refused
 // whoever asks, a cited request included, and the row stays as it was.
 func TestNoTableInForceForSettingsRefusesEveryRoad(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	id := g.listed("30")
 	r := g.ask("alice", "patch_setting", id, `{"value":"60"}`)

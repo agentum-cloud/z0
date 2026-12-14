@@ -17,6 +17,7 @@ import (
 // A version computed from the body alone (no reader) answers as before 18.12 (differential against d6cb7201): a row on a constant NULL, a
 // body with no record, a decimal given as its string, and a list with a NULL member.
 func TestEvaluateDraftAnswersAsBefore(t *testing.T) {
+	t.Parallel()
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, Folder{}})
 	if err != nil {
 		t.Fatal(err)

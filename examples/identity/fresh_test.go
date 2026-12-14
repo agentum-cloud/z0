@@ -107,6 +107,7 @@ func runZ0(t *testing.T, dev string, args ...string) string {
 // `migrate diff` plans nothing (it used to plan the drop of the hand one, and New then refused to start), and New starts. A database made
 // by the example's older directory, which holds only the hand constraint signing_keys_one_live, starts too.
 func TestAFreshAppKeepsOneKeyConstraintAndStarts(t *testing.T) {
+	t.Parallel()
 	dev := pgURL(t, "z0_idfresh_dev_")
 	dir := filepath.Join(t.TempDir(), "migrations")
 	if got := runZ0(t, dev, "migrate", "diff", "-dir", dir, "init"); !strings.HasSuffix(got, "_init.sql") {

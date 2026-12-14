@@ -32,6 +32,7 @@ func shop(t *testing.T) ([]model.Resource, model.Store) {
 }
 
 func TestReferencesAreChecked(t *testing.T) {
+	t.Parallel()
 	rs, store := shop(t)
 	customer, order, employee := rs[0], rs[1], rs[2]
 	by := model.Stamp{}
@@ -171,6 +172,7 @@ func isLive(t *testing.T, tx model.Tx, resource, id string) bool {
 // edge, and those that name those, each by its own delete: judged by its own rule with the delete of the one above as Outer (a member
 // goes only so), with its own outbox message. A record of another team stays, and a delete with no Outer is still refused.
 func TestACascadeDeletesEachReferrerJudgedAsOuterAndLeavesTheRest(t *testing.T) {
+	t.Parallel()
 	rs, s := cascadeApp(t)
 	at := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	by := model.Stamp{At: at}
@@ -226,6 +228,7 @@ func TestACascadeDeletesEachReferrerJudgedAsOuterAndLeavesTheRest(t *testing.T) 
 // error and the records before the refusing one are alive again. A restrict edge stays the default (C5): a seat refuses the delete as
 // ever, and the members the cascade had queued are not deleted either.
 func TestARefusingChildOrARestrictReferrerFailsTheWholeDelete(t *testing.T) {
+	t.Parallel()
 	rs, s := cascadeApp(t)
 	var team, kept string
 	var members []string
@@ -296,6 +299,7 @@ func TestARefusingChildOrARestrictReferrerFailsTheWholeDelete(t *testing.T) {
 // Law Reference.cascade_is_chain (C2): at most maxInner (1,000) writes follow one delete: a team with 1,000 badges loses them all with it, one
 // with 1,001 is 409 referenced, the detail naming the batch path, and nothing is deleted.
 func TestACascadeOfMoreThanMaxInnerIsReferencedAndTheBoundPasses(t *testing.T) {
+	t.Parallel()
 	rs, s := cascadeApp(t)
 	teamWith := func(n int) (team string) {
 		t.Helper()
@@ -340,6 +344,7 @@ func TestACascadeOfMoreThanMaxInnerIsReferencedAndTheBoundPasses(t *testing.T) {
 // Law Reference.cascade_is_chain (C2, the depth bound): a cascade passes maxDepth (4) levels no further than any Writer chain does: a root
 // with four generations below it goes, one with five is 409 referenced.
 func TestACascadePastMaxDepthIsReferenced(t *testing.T) {
+	t.Parallel()
 	rs := model.Link([]model.Resource{{Name: "employee", Plural: "employees", Fields: []model.Field{
 		{Name: "manager_id", Type: model.Ref, Target: "employee", Optional: true, Filter: true, Cascade: true}}}})
 	s := testdb.NewStore(t, rs...)
@@ -401,6 +406,7 @@ func liveAll(t *testing.T, s model.Store, want bool, pairs ...[2]string) {
 // make the delete of a parent the actor can see 409 referenced, which is a restrict edge's answer: never 404 (the actor would take the
 // team for gone) and never a bare refusal. The answer names the resource and the edge, no record; nothing is deleted.
 func TestAHiddenChildIsReferencedNotNotFoundAndTheParentStays(t *testing.T) {
+	t.Parallel()
 	rs := model.Link([]model.Resource{
 		{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}},
 		{Name: "vault", Plural: "vaults", // the actor can create one and never get, change or delete it
@@ -433,6 +439,7 @@ func TestAHiddenChildIsReferencedNotNotFoundAndTheParentStays(t *testing.T) {
 // Law Reference.cascade_is_chain (a record that names itself): a self edge with Cascade() does not queue the record itself (it would find
 // itself deleted: not found); it goes with the one deleted, and so does the record below it.
 func TestACascadeSelfNamedRecordGoesWithTheDelete(t *testing.T) {
+	t.Parallel()
 	rs := model.Link([]model.Resource{{Name: "employee", Plural: "employees", Fields: []model.Field{
 		{Name: "manager_id", Type: model.Ref, Target: "employee", Optional: true, Filter: true, Cascade: true}}}})
 	s := testdb.NewStore(t, rs...)
@@ -458,6 +465,7 @@ func TestACascadeSelfNamedRecordGoesWithTheDelete(t *testing.T) {
 // delete of the team passes (the member's check B does not take the pin, which the team's cascade has queued, for a live referrer). A
 // record that names the team through two Cascade() edges is one delete too.
 func TestACascadeReachingARecordTwiceDeletesItOnceWhateverTheDeclarationOrder(t *testing.T) {
+	t.Parallel()
 	team := model.Resource{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}}
 	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "team_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true}}}
 	pin := model.Resource{Name: "pin", Plural: "pins", Fields: []model.Field{
@@ -494,6 +502,7 @@ func TestACascadeReachingARecordTwiceDeletesItOnceWhateverTheDeclarationOrder(t 
 // the cascade does not delete a record the same request wrote, and the delete is refused 409 referenced (never left live under a deleted
 // team): nothing is deleted.
 func TestACascadeLeavesNoLiveKidWhenTheRequestAlreadyWroteIt(t *testing.T) {
+	t.Parallel()
 	rs, s := cascadeApp(t)
 	err := s.Do(t.Context(), func(tx model.Tx) error {
 		team := created(t, tx, rs, "team", model.Record{})
@@ -515,6 +524,7 @@ func TestACascadeLeavesNoLiveKidWhenTheRequestAlreadyWroteIt(t *testing.T) {
 // Law Reference.cascade_is_chain (the bound of a request): one bound of maxInner writes serves every client write of a request (a /batch's
 // operations, [engine.WithBudget]): two teams of 600 badges each go one by one, and in one budget the second is 409 referenced.
 func TestTheBoundOfACascadeIsTheRequestsNotEachWrites(t *testing.T) {
+	t.Parallel()
 	rs, s := cascadeApp(t)
 	var teams [2]string
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
@@ -553,6 +563,7 @@ func TestTheBoundOfACascadeIsTheRequestsNotEachWrites(t *testing.T) {
 // Law Reference.cascade_is_chain (Inv under SERIALIZABLE, review of G5-C): a delete of a team that cascades and a create of a badge of the
 // same team, at once: whichever PostgreSQL aborts, the retry sees the other, and no live badge names a deleted team. Run with -count.
 func TestACascadeAgainstANewReferrerLeavesNoOrphan(t *testing.T) {
+	t.Parallel()
 	rs, s := cascadeApp(t)
 	for round := range 30 {
 		var team string
@@ -600,6 +611,7 @@ func TestACascadeAgainstANewReferrerLeavesNoOrphan(t *testing.T) {
 // (declared first); its check B must read past the queued P1 and P2 to P3, which stays live: the delete is 409 referenced naming pin,
 // nothing is deleted. Without the raised limit it reads P1 and P2, skips both, and leaves P3 naming a deleted member.
 func TestACascadeCheckBReadsPastTheQueuedToALiveReferrer(t *testing.T) {
+	t.Parallel()
 	rs := model.Link([]model.Resource{
 		{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}},
 		{Name: "member", Plural: "members", Fields: []model.Field{{Name: "team_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true}}},
@@ -662,6 +674,8 @@ func (l *syncLog) String() string {
 // Law Reference.cascade_is_chain (a Hook that refuses, ruling of G5-C): a child whose Hook refuses its delete makes the delete of the parent
 // 409 referenced, as a hidden child does: not the Hook's 422, no record and no reason in the answer, the team stays; the Hook's reason is
 // logged at error level.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAChildWhoseHookRefusesItsDeleteIsReferencedAndTheReasonIsLogged(t *testing.T) {
 	const reason = "the lock holds the team"
 	rs := model.Link([]model.Resource{
@@ -704,6 +718,7 @@ func TestAChildWhoseHookRefusesItsDeleteIsReferencedAndTheReasonIsLogged(t *test
 // delete did not answer: the delete of the parent fails with the Hook's own fault (a *HookRefusal marked fault, the server's 500 to a
 // client of the API), not 409 referenced, and nothing is deleted.
 func TestAChildWhoseHookPanicsOnItsDeleteIsNotReferenced(t *testing.T) {
+	t.Parallel()
 	rs := model.Link([]model.Resource{
 		{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}},
 		{Name: "lock", Plural: "locks",
@@ -758,6 +773,7 @@ func (x rereadTx) Get(resource, id string) (model.Record, bool, error) {
 // Law Reference.cascade_is_chain (a database error is not a missing kid, review of G5-C): a database error met in a kid's delete (here the
 // re-read of a member whose task went with it) reaches the caller as it is, to be retried on a 40001, and is not turned into 409 referenced.
 func TestADatabaseErrorInAKidsDeleteIsNotTakenForAHiddenKid(t *testing.T) {
+	t.Parallel()
 	rs := model.Link([]model.Resource{
 		{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}},
 		{Name: "member", Plural: "members", Fields: []model.Field{{Name: "team_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true}}},

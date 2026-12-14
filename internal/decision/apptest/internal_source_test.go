@@ -14,6 +14,7 @@ import (
 // A row that reads $request.internal is refused at save, as any unknown field is: the atom is gone (A1), the handler's name says it
 // all and z0_ is core's alone; the same row on $request.handler is saved.
 func TestARowOnRequestInternalIsRefusedAtSave(t *testing.T) {
+	t.Parallel()
 	cat := itemCatalogue(t)
 	for name, c := range map[string]string{
 		"an atom":      `{"field":"$request.internal","eq":true}`,
@@ -35,6 +36,7 @@ func TestARowOnRequestInternalIsRefusedAtSave(t *testing.T) {
 // A row on $request.handler names the handler whose api made the request: the evaluator and the compiled decision agree, a request through
 // another handler and any other request are refused.
 func TestARowOnRequestHandlerNamesTheHandler(t *testing.T) {
+	t.Parallel()
 	doc := TableJSON("", RowJSON("flow", "allow", `{"field":"$request.handler","eq":"flow"}`))
 	list := TableJSON("", RowJSON("some", "allow", `{"field":"$request.handler","in":["flow","audit"]}`))
 	via := func(h string) z0.Request {
@@ -63,6 +65,7 @@ func TestARowOnRequestHandlerNamesTheHandler(t *testing.T) {
 
 // A deny row on the handler is known to the request alone: it refuses that handler's request outright.
 func TestADenyRowOnRequestHandlerRefusesThatHandlersRequestOutright(t *testing.T) {
+	t.Parallel()
 	c := decision.PlanOf(itemCatalogue(t), "item", []byte(TableJSON("",
 		RowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), RowJSON("not_flow", "deny", `{"field":"$request.handler","eq":"flow"}`))))
 	req := z0.Request{Resource: "item", Op: z0.OpCreate, Kind: z0.KindService, Handler: "flow"}
@@ -77,6 +80,7 @@ func TestADenyRowOnRequestHandlerRefusesThatHandlersRequestOutright(t *testing.T
 
 // A cell may compare a record's field with $request.handler.
 func TestARecordFieldCanBeComparedWithRequestHandler(t *testing.T) {
+	t.Parallel()
 	cat := itemCatalogue(t)
 	d := Checked(t, cat, "item", TableJSON("", RowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"field":"owner","eq":{"ref":"$request.handler"}}`)))
 	get := func(h string) z0.Request {

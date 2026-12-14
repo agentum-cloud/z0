@@ -21,6 +21,7 @@ func set(xs ...string) []any {
 // TestSetCmpIsKleene is the Go meaning of the five set comparisons (Lean Intersects, SetTheory pred_twin, subset_iff, eq_iff, eq_empty_iff,
 // null_fires): order and repeats never count, the empty set is a set, and a NULL set or a NULL member on either side is unknown.
 func TestSetCmpIsKleene(t *testing.T) {
+	t.Parallel()
 	T, F, U := model.TriTrue, model.TriFalse, model.TriUnknown
 	null := []any(nil)
 	withNull := []any{"a", nil}
@@ -58,6 +59,7 @@ func TestSetCmpIsKleene(t *testing.T) {
 
 // TestSetValues is union, intersection, difference, size and a chain read: each member once, a NULL operand or member NULL.
 func TestSetValues(t *testing.T) {
+	t.Parallel()
 	a, b := set("a", "b", "b"), set("b", "c")
 	for name, c := range map[string]struct{ got, want []any }{
 		"union":              {model.SetUnion(a, b), set("a", "b", "c")},
@@ -87,6 +89,7 @@ func TestSetValues(t *testing.T) {
 // TestEvalOfASetWhere is the Go meaning of a Where with a set on each side: the chain of a field against a set of ids that may hold a set
 // (flattened), and the same under a Not (the three values stay three).
 func TestEvalOfASetWhere(t *testing.T) {
+	t.Parallel()
 	lit := func(v any) *model.Expr { return &model.Expr{Op: model.ExprLit, Type: model.String, Value: v} }
 	outer := &model.Expr{Op: model.ExprOuter, Type: model.String, Field: "via"}
 	chain := &model.Expr{Op: model.ExprChain, Type: model.String, Args: []*model.Expr{outer}}
@@ -119,6 +122,7 @@ func TestEvalOfASetWhere(t *testing.T) {
 // A chain field is read as a set split by ViaSep, so no client may write one into a String or a Text: the separator is a control character,
 // refused by the type, and only core or a HookSet stores it (Q1 of 18.20). A read of a text with a separator cannot be widened by a client.
 func TestAClientCannotPlantTheChainSeparator(t *testing.T) {
+	t.Parallel()
 	for _, typ := range []model.Type{model.String, model.Text} {
 		check := model.Types[typ].Check
 		if !check("a") || check("a"+model.ViaSep+"b") || check(model.ViaSep) {

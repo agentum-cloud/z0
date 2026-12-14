@@ -14,6 +14,7 @@ import (
 // $request.handler is a value for every request, "" for one through no handler, never NULL: a deny row on the flow handler does not fire for a
 // person (an enforced deny row that cannot be decided refuses), neither in the evaluator nor in the compiled decision.
 func TestADenyRowOnTheHandlerLeavesAPersonAlone(t *testing.T) {
+	t.Parallel()
 	doc := TableJSON("",
 		RowJSON("any", "allow", `{"field":"$request.action","in":["get","create"]}`), RowJSON("not_flow", "deny", `{"field":"$request.handler","eq":"flow"}`))
 	person := z0.Request{Resource: "item", Op: z0.OpCreate, Actor: "mona", Kind: z0.KindPerson}
@@ -33,6 +34,7 @@ func TestADenyRowOnTheHandlerLeavesAPersonAlone(t *testing.T) {
 // it (eq and in) and for an allow row that compares a record's field with it, for a request through no handler, through "flow" and through
 // another handler, with a record whose field is "" and one that has none.
 func TestTheEvaluatorAndTheCompiledDecisionAgreeOnTheHandler(t *testing.T) {
+	t.Parallel()
 	cat := itemCatalogue(t)
 	compiled := func(doc string) (*decision.Plan, decision.Table) {
 		d := Checked(t, cat, "item", doc)

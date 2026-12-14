@@ -30,6 +30,7 @@ func (f failOnce) Insert(resource string, rec model.Record) error {
 // A write the database asks to run again builds its queue anew: the run that fails leaves nothing, the second stores the head and its
 // one line, once.
 func TestAWriteRunAgainAfterA40001WritesItsLineOnce(t *testing.T) {
+	t.Parallel()
 	head := model.Resource{Name: "head", Plural: "heads", Fields: []model.Field{{Name: "n", Type: model.String, Optional: true}}}
 	head.Hook = func(ctx context.Context, _ model.Request, rec map[string]any) error {
 		_, err := model.WriterFrom(ctx).Create("line", map[string]any{"n": "a"})

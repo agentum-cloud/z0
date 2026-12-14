@@ -31,6 +31,7 @@ func nonTestSources(t *testing.T) map[string]string {
 
 // "Live" (not soft-deleted) is decided by IsLive and LiveSQL and nowhere else.
 func TestLiveHasOneHome(t *testing.T) {
+	t.Parallel()
 	for p, src := range nonTestSources(t) {
 		if p == "../model/storekit.go" {
 			continue
@@ -45,6 +46,7 @@ func TestLiveHasOneHome(t *testing.T) {
 
 // A UUID is written as text by UUIDText only, and read by UUIDBytes: any case in, lower case out.
 func TestUUIDHasOneHome(t *testing.T) {
+	t.Parallel()
 	const up = "0A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D"
 	b, ok := UUIDBytes(up)
 	if !ok || UUIDText(b) != strings.ToLower(up) {

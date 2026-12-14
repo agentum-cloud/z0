@@ -329,6 +329,7 @@ func (p *pos) refused(code int, m map[string]any, index int, before map[string]i
 // A two-line checkout with tax (8%) and loyalty (one point per dollar): the batch commits, the flow marks the sale paid, credits the points
 // once and issues the receipt; the run is done.
 func TestCheckoutWithTaxAndLoyalty(t *testing.T) {
+	t.Parallel()
 	p := newPOS(t)
 	s := p.shop()
 	sale, code, m := p.checkout(s, []line{{s.coffee, 2}, {s.bread, 1}}, 1125, 90, 430, 12)
@@ -362,6 +363,7 @@ func TestCheckoutWithTaxAndLoyalty(t *testing.T) {
 
 // Two bread with one in stock: the policy of the sale item refuses the line, and the whole batch (the sale and the first line) is rolled back.
 func TestStockTooLowRollsTheBatchBack(t *testing.T) {
+	t.Parallel()
 	p := newPOS(t)
 	s := p.shop()
 	before := p.counts()
@@ -375,6 +377,7 @@ func TestStockTooLowRollsTheBatchBack(t *testing.T) {
 
 // A tax of 0 on 500: the sale policy refuses the sale (its tax is not 8% half-up), and nothing is written.
 func TestForgedTaxIsRefused(t *testing.T) {
+	t.Parallel()
 	p := newPOS(t)
 	s := p.shop()
 	before := p.counts()

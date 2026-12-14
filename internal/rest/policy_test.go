@@ -50,6 +50,7 @@ func code(t *testing.T, body []byte) string {
 
 // TestDenyByDefault: a resource with no rule answers 403 forbidden once any resource has one; the rule's own resource answers by its rule.
 func TestPolicyForbiddenMapping(t *testing.T) {
+	t.Parallel()
 	h := policyServer(t, noDelete)
 	for _, c := range [][3]string{{"GET", "/tags", ""}, {"POST", "/tags", `{"label":"x"}`}, {"GET", "/tags/" + someID, ""}} {
 		if w := do(h, c[0], c[1], c[2]); w.Code != 403 || code(t, w.Body.Bytes()) != model.CodeRefused {
@@ -78,6 +79,7 @@ func create2(t *testing.T, h http.Handler) string {
 
 // TestBatchIsNotABypass: the delete a rule refuses is refused inside POST /batch too, and the record stays.
 func TestPolicyBatchIsNotABypass(t *testing.T) {
+	t.Parallel()
 	h := policyServer(t, noDelete)
 	id := create2(t, h)
 	code, _, body := batch(h, "notes", `{"op":"delete","id":"`+id+`"}`)
@@ -90,6 +92,8 @@ func TestPolicyBatchIsNotABypass(t *testing.T) {
 }
 
 // TestARuleErrorIsLoggedNotShown: the rule's own error is a 403 with a log line; the body says nothing of it.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestPolicyRuleErrorIsLoggedNotShown(t *testing.T) {
 	var buf bytes.Buffer
 	old := slog.Default()
@@ -113,6 +117,8 @@ func TestPolicyRuleErrorIsLoggedNotShown(t *testing.T) {
 }
 
 // A rule's error in a batch is logged with the resource the rule belongs to, not the name of the batch.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestPolicyRuleErrorInABatchNamesItsResource(t *testing.T) {
 	var buf bytes.Buffer
 	old := slog.Default()
@@ -131,6 +137,7 @@ func TestPolicyRuleErrorInABatchNamesItsResource(t *testing.T) {
 
 // TestPolicyAddsTheForbiddenAnswerOnlyWhenThereIsAPolicy: the document of an app with a policy is the golden; one without is unchanged.
 func TestPolicyOpenAPI(t *testing.T) {
+	t.Parallel()
 	got, err := OpenAPI(policyApp(noDelete))
 	if err != nil {
 		t.Fatal(err)

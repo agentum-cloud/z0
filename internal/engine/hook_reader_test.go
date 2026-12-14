@@ -28,6 +28,7 @@ func (brokenTx) Get(resource, id string) (model.Record, bool, error) {
 // An error of the Reader a hook reads through is the database's: the write returns it as it is, whatever the hook did with it, so the Store
 // may run the transaction again. It is not a 422.
 func TestAnErrorOfTheReaderOfAHookIsTheDatabasesWhateverTheHookDid(t *testing.T) {
+	t.Parallel()
 	for name, swallow := range map[string]bool{"returned": false, "swallowed": true} {
 		t.Run(name, func(t *testing.T) {
 			thing := model.Resource{Name: "thing", Plural: "things", Fields: []model.Field{{Name: "n", Type: model.String, Optional: true}}}
@@ -81,6 +82,7 @@ func (a abortTx) List(resource string, q model.Query) ([]model.Record, error) {
 // stored record (an update, a patch, a delete, a restore): answering the record a refusal hides would read the aborted transaction and
 // return 25P02 in its place and hide the cause from the answer and the log (the retry itself is decided by postgres.Run).
 func TestADatabaseErrorOfTheHookReaderIsNotHiddenByTheAbortItCaused(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"update", "patch", "delete", "restore"} {
 		t.Run(op, func(t *testing.T) {
 			arm := false

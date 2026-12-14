@@ -18,6 +18,7 @@ var strictBodies = []struct{ name, body, rule, at string }{
 }
 
 func TestAStrictBodyIsRefusedWhereverItIsRead(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	for _, c := range strictBodies {
@@ -40,6 +41,7 @@ func TestAStrictBodyIsRefusedWhereverItIsRead(t *testing.T) {
 
 // TestAValidBodyStillPasses: nested objects, a large Int kept to the digit and the one object with nothing after it.
 func TestAValidBodyStillPasses(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"éé😀","total":9007199254740991}`)
 	if w.Code != 201 || !strings.Contains(w.Body.String(), `"total":9007199254740991`) {
@@ -54,6 +56,7 @@ func TestAValidBodyStillPasses(t *testing.T) {
 
 // TestTheDetailDoesNotEchoTheBody: jsontext quotes the text after a lone surrogate; the neighbours of the fault stay out of the answer.
 func TestTheDetailDoesNotEchoTheBody(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"a\ud800b","contact":"S3CRET-NEIGHBOUR"}`)
 	if d := parse(t, w.Body.String()).Detail; w.Code != 400 || strings.Contains(w.Body.String(), "S3CRET") || strings.Contains(d, "`") || !strings.HasSuffix(d, "/number") {

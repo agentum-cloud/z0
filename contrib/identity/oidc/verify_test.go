@@ -29,6 +29,7 @@ import (
 )
 
 func TestValidTokenGivesThePrincipal(t *testing.T) {
+	t.Parallel()
 	for _, alg := range []string{"RS256", "ES256", "EdDSA"} {
 		k := newKey(t, "k-"+alg, alg)
 		p := newProvider(t, k)
@@ -45,6 +46,7 @@ func TestValidTokenGivesThePrincipal(t *testing.T) {
 }
 
 func TestAudienceAndScopeShapes(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
@@ -72,6 +74,7 @@ func TestAudienceAndScopeShapes(t *testing.T) {
 }
 
 func TestTime(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "ES256")
 	p := newProvider(t, k)
 	v, c := verifierOf(t, p)
@@ -100,6 +103,7 @@ func TestTime(t *testing.T) {
 }
 
 func TestIssuerIsExact(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
@@ -112,6 +116,7 @@ func TestIssuerIsExact(t *testing.T) {
 func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
 
 func TestOnlyTheAllowedAlgorithms(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
@@ -151,6 +156,7 @@ func TestOnlyTheAllowedAlgorithms(t *testing.T) {
 }
 
 func TestUnknownKeyRefreshIsLimited(t *testing.T) {
+	t.Parallel()
 	a, b, stranger := newKey(t, "a", "RS256"), newKey(t, "b", "ES256"), newKey(t, "x", "ES256")
 	p := newProvider(t, a)
 	v, c := verifierOf(t, p)
@@ -190,6 +196,7 @@ func TestUnknownKeyRefreshIsLimited(t *testing.T) {
 }
 
 func TestColdStartAsksOnce(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "ES256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
@@ -209,6 +216,7 @@ func TestColdStartAsksOnce(t *testing.T) {
 }
 
 func TestAnOutageIsNotAnInvalidToken(t *testing.T) {
+	t.Parallel()
 	a, b := newKey(t, "a", "RS256"), newKey(t, "b", "ES256")
 	p := newProvider(t, a)
 	v, c := verifierOf(t, p)
@@ -239,6 +247,7 @@ func TestAnOutageIsNotAnInvalidToken(t *testing.T) {
 }
 
 func TestAKeySetThatDoesNotAnswerInTimeOrIsTooBig(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p, WithHTTPClient(&http.Client{Timeout: 50 * time.Millisecond}))
@@ -267,6 +276,7 @@ func (s status) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // OpenID Connect Discovery section 4: only a 200 answer is read, however good the body of another is.
 func TestOnlyA200AnswerIsRead(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	for _, s := range []status{203, 404, 500} {
@@ -280,6 +290,7 @@ func TestOnlyA200AnswerIsRead(t *testing.T) {
 }
 
 func TestCancelledRequestsAreNotAVerdict(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
@@ -294,6 +305,7 @@ func TestCancelledRequestsAreNotAVerdict(t *testing.T) {
 }
 
 func TestDiscovery(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	for _, issuer := range []string{"https://other.example.com", "SELF/", "SELF/x"} {
 		p := newProvider(t, k)
@@ -329,6 +341,7 @@ func TestDiscovery(t *testing.T) {
 }
 
 func TestWhatIsNotAJWT(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
@@ -349,6 +362,7 @@ func TestWhatIsNotAJWT(t *testing.T) {
 }
 
 func TestErrorsNeverHoldTheClaims(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, c := verifierOf(t, p)
@@ -362,6 +376,7 @@ func TestErrorsNeverHoldTheClaims(t *testing.T) {
 }
 
 func TestTheMappersAndOptions(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	tok := k.sign(t, p.claims("realm_access", map[string]any{"roles": []any{"admin", "dev"}}))
@@ -393,6 +408,7 @@ func TestTheMappersAndOptions(t *testing.T) {
 
 // A redirect is not followed, whatever the refresh time: the keys of the other address are not trusted, and it is an outage.
 func TestRedirectsAreNotFollowed(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	for _, refresh := range []time.Duration{0, 10 * time.Second} {
 		other := newProvider(t, k) // it has the keys of the token
@@ -418,6 +434,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 }
 
 func TestTheTokenCap(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "ES256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
@@ -428,6 +445,7 @@ func TestTheTokenCap(t *testing.T) {
 // The keys arrive between the miss in the cache and the request for a fetch, which is then throttled: the cache is looked at again.
 // The clock is read at just that point, so it is where the test puts the keys.
 func TestAThrottledFetchLooksInTheCacheAgain(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "ES256")
 	p := newProvider(t, k)
 	set, err := json.Marshal(map[string]any{"keys": p.published})
@@ -452,6 +470,7 @@ func TestAThrottledFetchLooksInTheCacheAgain(t *testing.T) {
 // The fetch of a request that has gone away fails on its own time: the failure is kept, so that the next tokens within the
 // interval are an outage and not "no key".
 func TestTheGateKeepsTheFailureOfAFetchNobodyWaitsFor(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
@@ -468,6 +487,7 @@ func TestTheGateKeepsTheFailureOfAFetchNobodyWaitsFor(t *testing.T) {
 
 // A Google ID token has the client id as aud: WithAudience asks for it and WithClaims names the audience z0 compares.
 func TestAnIDTokenWithTheClientIDAsAudience(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	const client = "1234987819200.apps.googleusercontent.com"
@@ -506,6 +526,7 @@ func TestIDTokensNeedTheAudienceOfTheClient(t *testing.T) {
 
 // RFC 9068 section 4: an access token is at+jwt; most providers send JWT or nothing, so those pass, and a token of another kind does not.
 func TestTheTokenType(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
@@ -530,6 +551,7 @@ func TestTheTokenType(t *testing.T) {
 
 // An ID token that says JWT in its header is told by its claims: an access token never has a nonce, an at_hash or a c_hash.
 func TestAnIDTokenIsToldByItsClaims(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
@@ -548,6 +570,7 @@ func TestAnIDTokenIsToldByItsClaims(t *testing.T) {
 }
 
 func TestTheSubject(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
@@ -574,6 +597,7 @@ func TestTheSubject(t *testing.T) {
 // An empty key set, one with no key of the allowed kind and one that is not a key set are the provider's fault (503); an unknown kid in a
 // key set that has keys is the token's (401).
 func TestAKeySetWithNoUsableKeyIsAnOutage(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	other := newKey(t, "other", "RS256")
 	enc := k
@@ -651,6 +675,7 @@ func TestAKeySetWithNoUsableKeyIsAnOutage(t *testing.T) {
 
 // What the provider answered must not make a long error; the 503 text of a key set that is not JSON holds a part of it only.
 func TestTheErrorTextOfABadKeySetIsShort(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t)
 	raw := "SECRET" + strings.Repeat("x", 500<<10)
@@ -665,6 +690,7 @@ func TestTheErrorTextOfABadKeySetIsShort(t *testing.T) {
 // With no limit on the requests for the keys every token may start a fetch: an empty key set is an outage for all of them, none is told
 // that its key is unknown. Run with -race -count=5.
 func TestAnEmptyKeySetIsAnOutageForConcurrentTokens(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t)
 	raw := `{"keys":[]}`
@@ -689,6 +715,7 @@ func TestAnEmptyKeySetIsAnOutageForConcurrentTokens(t *testing.T) {
 }
 
 func TestRequireTokenTypeNeedsAType(t *testing.T) {
+	t.Parallel()
 	p := newProvider(t)
 	for _, typ := range []string{"", " "} {
 		if _, err := New(context.Background(), p.srv.URL, WithRequireTokenType(typ)); err == nil {

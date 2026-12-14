@@ -21,6 +21,7 @@ const leadByteActor = `Á\', true); CREATE TABLE pwned(x int); --`
 // Whatever client_encoding the connection has, and whether backslash_quote allows \' or not, the id is the text that was sent: no
 // part of it runs as SQL, and the transaction sees it equal to the id (compared inside the database, which keeps its own encoding).
 func TestTheActorIsNeverSQLWhateverTheClientEncoding(t *testing.T) {
+	t.Parallel()
 	rs := Resources()
 	direct := newDB(t, rs)
 	for _, enc := range []string{"SJIS", "GBK", "BIG5"} {

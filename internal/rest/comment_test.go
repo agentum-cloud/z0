@@ -23,6 +23,7 @@ var noted = model.Resource{
 }
 
 func TestACommentIsTheDescriptionInOpenAPIAndTheForms(t *testing.T) {
+	t.Parallel()
 	raw, err := OpenAPI([]model.Resource{noted})
 	if err != nil {
 		t.Fatal(err)

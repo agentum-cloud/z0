@@ -57,6 +57,7 @@ func parsed(inputs, doc string) ([]Input, Node, error) {
 }
 
 func TestListsRoundTrip(t *testing.T) {
+	t.Parallel()
 	inputs := `[{"name":"up","value":` + pathUp + `},{"name":"groups","value":` + pathJoin + `},{"name":"names","value":` + valueName +
 		`},{"name":"more","value":{"path":{"resource":"folder","edge":"parent_id","from":null}}},{"name":"dn","value":` + pathDown + `}]`
 	doc := `{"all":[{"field":"folder_id","in":{"ref":"$input.up"}},{"field":"name","not_in":{"ref":"$input.names"}},{"field":"name","in":[{"ref":"$input.names"}]}]}`
@@ -73,6 +74,7 @@ func TestListsRoundTrip(t *testing.T) {
 }
 
 func TestListsRefused(t *testing.T) {
+	t.Parallel()
 	up := `[{"name":"x","value":` + pathUp + `}]`
 	value := func(v string) string { return `[{"name":"x","value":` + v + `}]` }
 	path := func(m string) string { return value(`{"path":{` + m + `}}`) }
@@ -133,6 +135,7 @@ func TestListsRefused(t *testing.T) {
 
 // What bind builds for each form, and for the in that reads it.
 func TestListsBound(t *testing.T) {
+	t.Parallel()
 	in, _, err := parsed(`[{"name":"up","value":`+pathUp+`},{"name":"groups","value":`+pathJoin+`},{"name":"names","value":`+valueName+
 		`},{"name":"more","value":{"path":{"resource":"folder","edge":"parent_id","from":{"ref":"$input.up"}}}},{"name":"none","value":{"path":{"resource":"folder","edge":"parent_id","from":null}}},{"name":"dn","value":`+pathDown+`}]`, isNull)
 	if err != nil {
@@ -184,6 +187,7 @@ func TestListsBound(t *testing.T) {
 
 // A list read before it is declared cannot be computed: unknown, never the empty list.
 func TestAListReadBeforeItsDeclarationIsUnknown(t *testing.T) {
+	t.Parallel()
 	in, _, err := parsed(`[{"name":"x","value":{"count":{"resource":"folder","where":{"field":"id","not_in":{"ref":"$input.up"}}}}},{"name":"up","value":`+pathUp+`}]`, isNull)
 	if err != nil {
 		t.Fatal(err)
@@ -200,6 +204,7 @@ func TestAListReadBeforeItsDeclarationIsUnknown(t *testing.T) {
 
 // A flow declares the slot "input": it holds values, and no list.
 func TestAFlowInputIsNoList(t *testing.T) {
+	t.Parallel()
 	_, n, err := parsed(`[]`, `{"field":"$actor.id","in":{"ref":"$input.x"}}`)
 	if err != nil {
 		t.Fatal(err)

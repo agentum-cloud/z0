@@ -13,6 +13,7 @@ import (
 // TestLayers: an import that goes up or sideways, an import of a leaf from a package that is not the root, and a package that is not in
 // the table are reported; a test file may import what the shared table lets it (the shared suite of the stores, the DDL of migrate).
 func TestLayers(t *testing.T) {
+	t.Parallel()
 	if err := layers.Analyzer.Flags.Set("module", "m"); err != nil {
 		t.Fatal(err)
 	}

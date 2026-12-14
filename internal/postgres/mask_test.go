@@ -30,6 +30,7 @@ func sacks(t *testing.T, n, size int) *postgres.Store {
 
 // A list masks in SQL: a hidden value never leaves the database. Twelve bodies of 1 MiB, shown on the open sack only, send about one.
 func TestMaskAHiddenValueIsNeverRead(t *testing.T) {
+	t.Parallel()
 	s := sacks(t, 12, 1<<20)
 	q := model.Query{SortField: "created_at", SortType: model.Time, Limit: 50, Answer: true,
 		Mask: map[string][]model.Where{"body": {{Field: "title", Type: model.String, Cmp: model.Eq, Value: "open"}}}}
@@ -84,6 +85,7 @@ func listSack(t *testing.T, s *postgres.Store, q model.Query) ([]model.Record, i
 // A mask condition SQL cannot compile hides its field (fail closed): no raw value is read to be judged after. Ten bodies of 1 MiB under
 // a condition on a field with no column: every record listed, no body shown, none sent.
 func TestMaskAConditionSQLCannotCompileHidesTheField(t *testing.T) {
+	t.Parallel()
 	s := sacks(t, 10, 1<<20)
 	q := model.Query{SortField: "created_at", SortType: model.Time, Limit: 50, Answer: true,
 		Mask: map[string][]model.Where{"body": {{Field: "nope", Type: model.String, Cmp: model.Eq, Value: "open"}}}}
@@ -104,6 +106,7 @@ func TestMaskAConditionSQLCannotCompileHidesTheField(t *testing.T) {
 // A failed compile leaves nothing behind: the mask of body reads an aggregate (a CTE, read twice so shared, with its own parameter) and
 // then a field with no column; the mask of title reads the same aggregate after it and must get its own CTE and parameters.
 func TestMaskAFailedCompileLeavesNoState(t *testing.T) {
+	t.Parallel()
 	s := sacks(t, 3, 10)
 	open := &model.Expr{Op: model.ExprAgg, Agg: model.AggCount, Resource: "sack",
 		Where: []model.Where{{Field: "title", Type: model.String, Cmp: model.Eq, Value: "open"}}}

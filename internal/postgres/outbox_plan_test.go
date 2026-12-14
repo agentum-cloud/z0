@@ -16,6 +16,7 @@ import (
 // A claim reads the tail of the outbox by its index and never scans the table: a scan of 100,000 rows costs 40 ms, and under
 // SERIALIZABLE it reads a lock on the whole table, so every write of the app that enqueues a message would conflict with every claim.
 func TestAClaimDoesNotScanTheOutboxTable(t *testing.T) {
+	t.Parallel()
 	s := newStore(t, Resources()).(*postgres.Store)
 	stop := errors.New("rolled back")
 	var scans int64
@@ -98,6 +99,7 @@ func claimPlan(t *testing.T, seed string) (plan string) {
 // takes the first by the index and sorts nothing: the index holds (due_at, id), the order of the claim. With the index on
 // due_at alone the plan has a Sort node and each claim sorts every due row (57 ms at 280,000 rows, delivery 19 messages a second).
 func TestAClaimOfManyEqualDueTimesSortsNothing(t *testing.T) {
+	t.Parallel()
 	if plan := claimPlan(t, seedOutbox("now() - interval '1 hour'")); strings.Contains(plan, "Sort") || !strings.Contains(plan, "z0_outbox_due_idx") {
 		t.Errorf("the claim sorts or does not use the index of the rows to deliver:\n%s", plan)
 	}
@@ -106,6 +108,7 @@ func TestAClaimOfManyEqualDueTimesSortsNothing(t *testing.T) {
 // The tags of a row are payload: rows that carry them, of two kinds, are claimed by the same index of (handler, due_at, id) with no
 // sort, and the claim names no tag.
 func TestAClaimOfRowsWithTagsUsesTheSameIndexAndSortsNothing(t *testing.T) {
+	t.Parallel()
 	tags := `CASE WHEN g % 2 = 0 THEN ARRAY['big'] ELSE ARRAY['a', 'b', 'a'] END`
 	plan := claimPlan(t, seedTagged("now() - interval '1 hour'", tags))
 	if strings.Contains(plan, "Sort") || !strings.Contains(plan, "z0_outbox_due_idx") {

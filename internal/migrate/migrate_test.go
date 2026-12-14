@@ -65,6 +65,7 @@ func shape(s *schema.Schema, table string) (cols, idx []string, pk string) {
 }
 
 func TestRealmHasTheColumnsAndIndexesOfTheOldDDL(t *testing.T) {
+	t.Parallel()
 	realm, err := migrate.Realm(fixture)
 	if err != nil {
 		t.Fatal(err)
@@ -96,6 +97,7 @@ func TestRealmHasTheColumnsAndIndexesOfTheOldDDL(t *testing.T) {
 }
 
 func TestDDLRejectsWhatValidateRejects(t *testing.T) {
+	t.Parallel()
 	if _, err := migrate.DDL([]model.Resource{{Name: "Bad"}}); err == nil {
 		t.Error("an invalid resource should be refused")
 	}
@@ -105,6 +107,7 @@ func TestDDLRejectsWhatValidateRejects(t *testing.T) {
 // inspect it back: no difference to the Realm means the tables are the ones the
 // stores need.
 func TestTheDDLMakesTheRealm(t *testing.T) {
+	t.Parallel()
 	db, _ := scratch(t)
 	ctx := context.Background()
 	ddl, err := migrate.DDL(fixture)

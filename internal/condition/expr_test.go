@@ -36,6 +36,7 @@ func exprEnv(inputs []Input) Env {
 const isNull = `{"field":"$input.x","eq":null}`
 
 func TestExprRefused(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ inputs, doc, code string }{
 		"aggregate in a row":   {`[]`, `{"field":"amount","eq":{"count":{"resource":"approval"}}}`, FaultNotScalar},
 		"aggregate in a where": {`[{"name":"x","value":{"count":{"resource":"approval","where":{"field":"n","eq":{"count":{"resource":"approval"}}}}}}]`, isNull, FaultNotScalar},
@@ -65,6 +66,7 @@ func TestExprRefused(t *testing.T) {
 
 // An input read twice by the next one doubles the tree: the scope's bound refuses it, and bind does not walk it.
 func TestExprBounds(t *testing.T) {
+	t.Parallel()
 	in := []Input{{Name: "a0", Value: Value{Kind: Ref, Slot: RecordSlot, Field: "limit"}}}
 	prev := "a0"
 	for i := range 60 {
@@ -82,6 +84,7 @@ func TestExprBounds(t *testing.T) {
 }
 
 func TestInputsRoundTrip(t *testing.T) {
+	t.Parallel()
 	doc := `[{"name":"x","value":{"mean":{"resource":"approval","field":"n","where":{"field":"n","eq":{"+":[null,{"now":"-1h"}]}}}}},{"name":"y","value":null}]`
 	in, err := ParseInputs([]byte(doc))
 	if err != nil {

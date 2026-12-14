@@ -19,6 +19,7 @@ import (
 // grants' index, reach what SigningKey (a deferred exclusion over alg and status) and OAuthGrant (one live grant for a person, a client and
 // a resource) declare: `migrate check` finds nothing to add or drop. Needs PostgreSQL like provider_policy_test.go.
 func TestIdentitySigningKeysHaveNoDrift(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dsn := os.Getenv("Z0_TEST_PG")
 	if dsn == "" {

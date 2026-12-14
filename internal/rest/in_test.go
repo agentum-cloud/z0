@@ -62,6 +62,7 @@ func listOf(t *testing.T, h http.Handler, path string) page {
 }
 
 func TestInFiltersAList(t *testing.T) {
+	t.Parallel()
 	h, teams := inFixture(t)
 	two := teams[0] + "," + teams[1]
 	if got := len(listOf(t, h, "/teams?id_in="+two).Items); got != 2 {
@@ -93,6 +94,7 @@ func TestInFiltersAList(t *testing.T) {
 }
 
 func TestInPagesWithSortAndLimit(t *testing.T) {
+	t.Parallel()
 	h, teams := inFixture(t)
 	q := "team_id_in=" + teams[0] + "," + teams[1] + "&limit=3"
 	for _, sort := range []string{"", "&sort=-created_at"} {
@@ -115,6 +117,7 @@ func TestInPagesWithSortAndLimit(t *testing.T) {
 }
 
 func TestACursorIsBoundToTheValuesOfIn(t *testing.T) {
+	t.Parallel()
 	h, teams := inFixture(t)
 	p := listOf(t, h, "/members?limit=2&team_id_in="+teams[0]+","+teams[1])
 	if p.Next == "" {
@@ -137,6 +140,7 @@ func TestACursorIsBoundToTheValuesOfIn(t *testing.T) {
 }
 
 func TestInRefusesWhatIsNoList(t *testing.T) {
+	t.Parallel()
 	h, teams := inFixture(t)
 	many := func(n int) string {
 		vs := make([]string, n)

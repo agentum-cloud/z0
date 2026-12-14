@@ -43,6 +43,7 @@ func rowsFrom(from, to int) (out []map[string]any) {
 // TestPlanRefusedWithNoVersion: the plan is made from the definition of the run's version; a version that is not there is no definition, and the write is
 // refused (not_found) instead of leaving `planned` true with no plan, which a run would end `compensated` on with its effects in place.
 func TestPlanRefusedWithNoVersion(t *testing.T) {
+	t.Parallel()
 	ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: &pageReader{}})
 	req := model.Request{Old: map[string]any{"id": "r", "status": RunCompensating, "flow_version_id": "v"}}
 	rec := map[string]any{"status": RunCompensating, "planned": true}
@@ -62,6 +63,7 @@ func row(node, status string, code ...string) map[string]any {
 
 // TestUndoTargets: a step is a target when it declares an undo, sends, and has a row that was sent or applied (Lean `mayUndo`); each other case is none.
 func TestUndoTargets(t *testing.T) {
+	t.Parallel()
 	steps := []Step{
 		{ID: "a", Operation: "op", Undo: &Undo{Operation: "u"}},
 		{ID: "plain", Operation: "op"},
@@ -91,6 +93,7 @@ func TestUndoTargets(t *testing.T) {
 
 // TestPlanIsASubsetOfTheTargets (Lean `plan_has_target`): every step the plan undoes is a target, so a run with no target has an empty plan.
 func TestPlanIsASubsetOfTheTargets(t *testing.T) {
+	t.Parallel()
 	call := func(id string, undo bool) any {
 		s := map[string]any{"stepId": id, "operationId": "op"}
 		if undo {
@@ -121,6 +124,7 @@ func TestPlanIsASubsetOfTheTargets(t *testing.T) {
 // TestAllStepsReadsEveryPage: a page that is full is followed by the next, which starts at the time of the last row (so repeats the rows made in that
 // instant), and every row is there once. A full page with nothing new in it is an error, not a list that is cut short.
 func TestAllStepsReadsEveryPage(t *testing.T) {
+	t.Parallel()
 	p := &pageReader{pages: [][]map[string]any{rowsFrom(0, 200), rowsFrom(199, 399), rowsFrom(398, 420)}}
 	got, err := allSteps(p, "r")
 	if err != nil || len(got) != 420 || p.lists != 3 {

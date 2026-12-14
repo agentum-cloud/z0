@@ -31,6 +31,7 @@ func countOrders(t *testing.T, h http.Handler) int {
 }
 
 func TestIdempotentCreateReplays(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	first := keyed(h, "POST", "/orders", `{"number":"A","total":5}`, "key-1")
 	again := keyed(h, "POST", "/orders", `{"number":"A","total":5}`, "key-1")
@@ -65,6 +66,7 @@ func TestIdempotentCreateReplays(t *testing.T) {
 }
 
 func TestIdempotencyKeyWithAnotherRequestIsRefused(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	first := keyed(h, "POST", "/orders", `{"number":"A"}`, "k")
 	id := create(t, h, `{"number":"B"}`)
@@ -84,6 +86,7 @@ func TestIdempotencyKeyWithAnotherRequestIsRefused(t *testing.T) {
 
 // TestKeyOfAFailedRequestCanBeUsedAgain: only an answer that was made is kept.
 func TestKeyOfAFailedRequestCanBeUsedAgain(t *testing.T) {
+	t.Parallel()
 	h := productServer(t)
 	body := func(sku string) string {
 		return `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"` + sku + `"}`
@@ -107,6 +110,7 @@ func TestKeyOfAFailedRequestCanBeUsedAgain(t *testing.T) {
 }
 
 func TestIdempotentPatchAndRestore(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	path := "/orders/" + id
@@ -146,6 +150,7 @@ func TestIdempotentPatchAndRestore(t *testing.T) {
 }
 
 func TestIdempotencyKeysBelongToTheActor(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	ann, bob := asActor(h, "ann"), asActor(h, "bob")
 	a1 := keyed(ann, "POST", "/orders", `{"number":"A"}`, "k")
@@ -163,6 +168,7 @@ func TestIdempotencyKeysBelongToTheActor(t *testing.T) {
 }
 
 func TestIdempotencyKeyShape(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	for name, key := range map[string]string{
 		"too long":  strings.Repeat("k", 256),
@@ -183,6 +189,7 @@ func TestIdempotencyKeyShape(t *testing.T) {
 }
 
 func TestKeysAreForgottenAfterAPurge(t *testing.T) {
+	t.Parallel()
 	store := testdb.NewStore(t, order)
 	h, _ := Handler([]model.Resource{order}, store)
 	keyed(h, "POST", "/orders", `{"number":"A"}`, "k")
@@ -204,6 +211,7 @@ func TestKeysAreForgottenAfterAPurge(t *testing.T) {
 // replay cannot be sent and the write must not be done twice, so the request is refused as outcome_unknown (503), the same until
 // the key is forgotten, and nothing is written. The version this binary writes is still read.
 func TestAKeptAnswerOfALaterVersionRefusesTheRequestAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	store := testdb.NewStore(t, order)
 	h, _ := Handler([]model.Resource{order}, store)
 	first := keyed(h, "POST", "/orders", `{"number":"A"}`, "k")
@@ -239,6 +247,7 @@ func TestAKeptAnswerOfALaterVersionRefusesTheRequestAndWritesNothing(t *testing.
 }
 
 func TestOneKeyAtTheSameTimeWritesOnce(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -265,6 +274,7 @@ func TestOneKeyAtTheSameTimeWritesOnce(t *testing.T) {
 }
 
 func TestSpecDocumentsTheKey(t *testing.T) {
+	t.Parallel()
 	raw, _ := OpenAPI([]model.Resource{order})
 	var spec struct {
 		Paths map[string]map[string]json.RawMessage
@@ -292,6 +302,7 @@ func TestSpecDocumentsTheKey(t *testing.T) {
 // TestEveryWriteOfARecordTakesTheKey: every row that writes a record takes Idempotency-Key, a PUT and a DELETE too; sent twice
 // with one key they write once.
 func TestEveryWriteOfARecordTakesTheKey(t *testing.T) {
+	t.Parallel()
 	for _, op := range operations(order) {
 		if op.Idempotent != op.Writes {
 			t.Errorf("%s %s: the table says it takes the key: %v, it writes a record: %v", op.Method, op.Path, op.Idempotent, op.Writes)
@@ -328,6 +339,7 @@ func TestEveryWriteOfARecordTakesTheKey(t *testing.T) {
 // TestADeleteUnderAKeyThatPatchedIsKeyReused: one key is for one request, so a DELETE under the key of a PATCH is refused and
 // deletes nothing.
 func TestADeleteUnderAKeyThatPatchedIsKeyReused(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	id := create(t, h, `{"number":"K2"}`)
 	if w := keyed(h, "PATCH", "/orders/"+id, `{"total":5}`, "k"); w.Code != 200 {
@@ -357,6 +369,7 @@ func keyedAt(h http.Handler, method, path, body, key, version string) *httptest.
 // TestAKeyUsedForAnotherVersionIsKeyReused: the If-Match is part of the request a key was used with, so a DELETE sent again under
 // its key for a later version is refused, never answered with the 204 of the first one while the record is live.
 func TestAKeyUsedForAnotherVersionIsKeyReused(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	id := create(t, h, `{"number":"V1"}`)
 	path := "/orders/" + id
@@ -383,6 +396,7 @@ func TestAKeyUsedForAnotherVersionIsKeyReused(t *testing.T) {
 // TestAReplayedDeleteAsksTheScopeOfTheToken: a plain-JSON delete replay shows no record and asks no rule, and a token that lacks the
 // delete scope is still refused.
 func TestAReplayedDeleteAsksTheScopeOfTheToken(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	path := "/orders/" + create(t, h, `{"number":"S1"}`)
 	holding := func(scope string) http.Handler {
@@ -405,6 +419,7 @@ func TestAReplayedDeleteAsksTheScopeOfTheToken(t *testing.T) {
 // http.StripPrefix (which the handler reads from the request), and behind a proxy that took the
 // prefix away before the handler saw it, where WithBasePath says it.
 func TestHrefsFollowWhereTheServiceIs(t *testing.T) {
+	t.Parallel()
 	serve := func(opts ...Option) http.Handler {
 		h, err := Handler([]model.Resource{order}, testdb.NewStore(t, order), opts...)
 		if err != nil {
@@ -448,6 +463,7 @@ func TestHrefsFollowWhereTheServiceIs(t *testing.T) {
 // TestAReplayAtAStaleVersionAnswersTheFirstTime: the same keyed write sent again after it changed the record carries an
 // If-Match that is stale now, and still gets the first answer, not 412.
 func TestAReplayAtAStaleVersionAnswersTheFirstTime(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	patch := func() *httptest.ResponseRecorder {
@@ -503,6 +519,7 @@ func (s *rerunStore) Do(ctx context.Context, fn func(tx model.Tx) error) error {
 }
 
 func TestARerunOfAKeyedCreateHasOneWindowAndOneAt(t *testing.T) {
+	t.Parallel()
 	store := &rerunStore{Store: testdb.NewStore(t, order)}
 	h, err := Handler([]model.Resource{order}, store)
 	if err != nil {

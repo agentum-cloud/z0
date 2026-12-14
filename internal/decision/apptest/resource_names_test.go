@@ -29,6 +29,7 @@ func (APIKey) Actions() []z0.Action {
 
 // The catalogue names a resource as z0 does (z0.ResourceName), so an app of such types starts under Decisions and a row on each works.
 func TestDocumentCatalogueNamesResourcesAsCoreDoes(t *testing.T) {
+	t.Parallel()
 	a := newDecisions(t, S3Bucket{}, HTTPLog{}, APIKey{})
 	for _, p := range []string{"/s3buckets", "/http_logs", "/api_keys"} {
 		a.want(201, "POST", p, `{"label":"x"}`, `"label"`)
@@ -47,6 +48,7 @@ func TestDocumentCatalogueNamesResourcesAsCoreDoes(t *testing.T) {
 
 // The judge finds the moves of a resource under the name a request carries (core's), not under one of its own.
 func TestDocumentJudgeKeepsMovesUnderCoreName(t *testing.T) {
+	t.Parallel()
 	cat, err := appOf([]z0.Interface{APIKey{}})
 	if err != nil {
 		t.Fatal(err)

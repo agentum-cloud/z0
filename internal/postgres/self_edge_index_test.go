@@ -15,6 +15,7 @@ import (
 // A join resource with a unique pair of two edges to one resource has an index on each: its walks, and the depth check of a write, read
 // the live links by either edge, and the unique index leads with the first only (15.B sec D1).
 func TestAWalkOverEitherEdgeOfAJoinPairReadsAnIndex(t *testing.T) {
+	t.Parallel()
 	node := model.Resource{Name: "node", Plural: "nodes"}
 	link := model.Resource{Name: "link", Plural: "links", Uniques: []model.Unique{{Names: []string{"child", "parent"}}}, Fields: []model.Field{
 		{Name: "child", Type: model.Ref, Target: "node", Inverse: "ups"}, {Name: "parent", Type: model.Ref, Target: "node", Inverse: "downs"}}}
@@ -62,6 +63,7 @@ func TestAWalkOverEitherEdgeOfAJoinPairReadsAnIndex(t *testing.T) {
 // A walk down a self edge and the read of the children of a moved subtree read deleted rows too, so only a full index of the edge serves
 // them: with the partial ones every step was a scan of the table, and under SERIALIZABLE a lock on all of it (15.B S4, F2).
 func TestAWalkDownAndTheChildrenOfASubtreeReadTheFullIndexOfTheEdge(t *testing.T) {
+	t.Parallel()
 	folder := model.Resource{Name: "folder", Plural: "folders", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder", Optional: true}}}
 	s := newStore(t, []model.Resource{folder}).(*postgres.Store)
 	var roots []any

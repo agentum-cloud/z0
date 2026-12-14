@@ -237,13 +237,20 @@ func vectorsVerify(t *testing.T, prefixes ...string) {
 }
 
 // J1: RFC 7515 appendix A.2 (RS256), A.3 (ES256), A.4 (ES512).
-func TestForeignRFC7515AppendixTokensVerify(t *testing.T) { vectorsVerify(t, "RFC7515-") }
+func TestForeignRFC7515AppendixTokensVerify(t *testing.T) {
+	t.Parallel()
+	vectorsVerify(t, "RFC7515-")
+}
 
 // J2: RFC 7520 sections 4.1 to 4.3 (RS256, PS384, ES512) and RFC 8037 appendix A.4 (EdDSA).
-func TestForeignCookbookSignaturesVerify(t *testing.T) { vectorsVerify(t, "RFC7520-", "RFC8037-") }
+func TestForeignCookbookSignaturesVerify(t *testing.T) {
+	t.Parallel()
+	vectorsVerify(t, "RFC7520-", "RFC8037-")
+}
 
 // J3: HS256 keyed with the public key, none, an empty signature.
 func TestForeignRefusesHMACNoneAndNoSignature(t *testing.T) {
+	t.Parallel()
 	_, rfc := vectors(t)
 	k := rsaKeys[0]()
 	set := parsed(t, jwkOf(t, k, nil))
@@ -277,6 +284,7 @@ func TestForeignRefusesHMACNoneAndNoSignature(t *testing.T) {
 
 // J4: no critical header is understood (RFC 7515 section 4.1.11), b64 of RFC 7797 among them.
 func TestForeignRefusesCrit(t *testing.T) {
+	t.Parallel()
 	k := rsaKeys[0]()
 	set := parsed(t, jwkOf(t, k, nil))
 	for _, h := range []string{
@@ -293,6 +301,7 @@ func TestForeignRefusesCrit(t *testing.T) {
 
 // J5: unknown members are ignored: the header of an Entra access token.
 func TestForeignIgnoresUnknownHeaderMembers(t *testing.T) {
+	t.Parallel()
 	k := rsaKeys[0]()
 	set := parsed(t, jwkOf(t, k, map[string]any{"kid": "k1", "x5t": "k1", "x5t#S256": "a", "x5c": []string{"MII="}, "issuer": "https://x"}))
 	tok := sign(t, k, "RS256", `{"typ":"JWT","alg":"RS256","x5t":"k1","kid":"k1","x5t#S256":"a","nonce":"n","foo":{"a":1}}`, `{"a":1}`)
@@ -318,6 +327,7 @@ func TestForeignIgnoresUnknownHeaderMembers(t *testing.T) {
 
 // J6, D3: a key the token brings (jwk), or points at (jku, x5u), is never used and never fetched.
 func TestForeignNeverTakesAKeyFromTheToken(t *testing.T) {
+	t.Parallel()
 	var asked atomic.Int32
 	attacker := rsaKeys[1]()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -344,6 +354,7 @@ func TestForeignNeverTakesAKeyFromTheToken(t *testing.T) {
 
 // J7: nothing but a compact JWS of three canonical base64url parts.
 func TestForeignRefusesOtherSerializations(t *testing.T) {
+	t.Parallel()
 	k := rsaKeys[0]()
 	set := parsed(t, jwkOf(t, k, nil))
 	tok := sign(t, k, "RS256", `{"alg":"RS256"}`, `{"a":1}`)
@@ -376,6 +387,7 @@ func TestForeignRefusesOtherSerializations(t *testing.T) {
 
 // J8: an ECDSA signature is R and S at the width of the curve of its algorithm; a key of another curve or off its curve verifies nothing.
 func TestForeignECDSAIsBoundToItsCurve(t *testing.T) {
+	t.Parallel()
 	for alg, c := range map[string]elliptic.Curve{"ES256": elliptic.P256(), "ES384": elliptic.P384(), "ES512": elliptic.P521()} {
 		k := newEC(t, c)
 		set := parsed(t, jwkOf(t, k, nil))
@@ -413,6 +425,7 @@ func TestForeignECDSAIsBoundToItsCurve(t *testing.T) {
 
 // J9: the salt of RSASSA-PSS is as long as the hash (RFC 7518 section 3.5).
 func TestForeignPSSSaltIsTheHashLength(t *testing.T) {
+	t.Parallel()
 	k := rsaKeys[0]()
 	set := parsed(t, jwkOf(t, k, nil))
 	for alg, h := range map[string]crypto.Hash{"PS256": crypto.SHA256, "PS384": crypto.SHA384, "PS512": crypto.SHA512} {
@@ -436,6 +449,7 @@ func TestForeignPSSSaltIsTheHashLength(t *testing.T) {
 
 // J10: an RSA key under 2048 bits, or with an exponent that is even or under 3, is skipped.
 func TestForeignSkipsWeakRSAKeys(t *testing.T) {
+	t.Parallel()
 	small, err := rsa.GenerateKey(rand.Reader, 1024)
 	if err != nil {
 		t.Fatal(err)
@@ -450,6 +464,7 @@ func TestForeignSkipsWeakRSAKeys(t *testing.T) {
 
 // K1: keys of a kind, curve or use this package does not verify with are skipped, never fatal (RFC 7517 section 5).
 func TestForeignSkipsUnsupportedKeys(t *testing.T) {
+	t.Parallel()
 	k, e, ed := rsaKeys[1](), newEC(t, elliptic.P256()), newEd(t)
 	for name, jwk := range map[string]any{
 		"ES256K":          jwkOf(t, e, map[string]any{"crv": "secp256k1", "alg": "ES256K"}),
@@ -489,6 +504,7 @@ func TestForeignSkipsUnsupportedKeys(t *testing.T) {
 
 // K2: a set with nothing to verify with is the issuer's failure, not a verdict on a token.
 func TestForeignAKeySetWithNoUsableKeyIsNotAnInvalidToken(t *testing.T) {
+	t.Parallel()
 	for _, d := range []string{``, `<html>`, `[]`, `null`, `{}`, `{"keys":null}`, `{"keys":[]}`, `{"keys":"x"}`, `{"keys":[{"kty":"oct","k":"AA"}]}`} {
 		k, err := ParseForeignJWKS([]byte(d), every)
 		if err == nil || errors.Is(err, ErrInvalid) || len(k.keys) != 0 {
@@ -499,6 +515,7 @@ func TestForeignAKeySetWithNoUsableKeyIsNotAnInvalidToken(t *testing.T) {
 
 // K3: the alg of a key pins it.
 func TestForeignTheAlgOfAKeyPinsIt(t *testing.T) {
+	t.Parallel()
 	k := rsaKeys[0]()
 	pinned := parsed(t, jwkOf(t, k, map[string]any{"alg": "RS256"}))
 	verifies(t, pinned, sign(t, k, "RS256", `{"alg":"RS256"}`, `{}`))
@@ -514,6 +531,7 @@ func TestForeignTheAlgOfAKeyPinsIt(t *testing.T) {
 
 // K4: the keys of the kid of the token, all of them when it has none; the kid is case-sensitive.
 func TestForeignKidSelectsTheCandidates(t *testing.T) {
+	t.Parallel()
 	a, b := rsaKeys[0](), rsaKeys[1]()
 	set := parsed(t, jwkOf(t, a, map[string]any{"kid": "k1"}), jwkOf(t, b, map[string]any{"kid": "k1"}))
 	for _, k := range []*rsa.PrivateKey{a, b} {
@@ -531,6 +549,7 @@ func TestForeignKidSelectsTheCandidates(t *testing.T) {
 
 // K5: a JWK with a private member verifies nothing.
 func TestForeignSkipsPrivateKeys(t *testing.T) {
+	t.Parallel()
 	k := rsaKeys[1]()
 	for _, member := range []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"} {
 		unusable(t, member, jwkOf(t, k, map[string]any{member: "AQAB"}))
@@ -540,6 +559,7 @@ func TestForeignSkipsPrivateKeys(t *testing.T) {
 
 // P5: what the relying party reads does not widen the provider.
 func TestTheProviderIsNotWidened(t *testing.T) {
+	t.Parallel()
 	k, ed := rsaKeys[0](), newEd(t)
 	for name, jwk := range map[string]map[string]any{
 		"RS384": jwkOf(t, k, map[string]any{"kid": "k", "alg": "RS384"}),

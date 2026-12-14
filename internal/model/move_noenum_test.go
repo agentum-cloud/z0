@@ -12,6 +12,7 @@ import (
 // 18.27a G2: an action whose Input is a field no body writes (Generated, HookSet, a Digest, a hint), or whose own field is a HookSet one, can
 // never run (every route answers 400 generated), so the declaration is refused.
 func TestAMoveOfAFieldNoBodyWritesIsRefused(t *testing.T) {
+	t.Parallel()
 	state := Field{Name: "s", Type: String, MaxLength: 5, Enum: []string{"a", "b"}, Default: "a"}
 	for name, c := range map[string]struct {
 		fields []Field
@@ -37,6 +38,7 @@ func TestAMoveOfAFieldNoBodyWritesIsRefused(t *testing.T) {
 // An action with no Field (18.2a) is a legal declaration, Offered on every record and never derived: Derive names it only when the route
 // does, and refuses it with another action. On a Digest resource the activate must say its field: the key's value comes with it.
 func TestAMoveWithNoFieldIsLegalAndNamedOnly(t *testing.T) {
+	t.Parallel()
 	r := Resource{Name: "doc", Fields: []Field{
 		{Name: "s", Type: String, MaxLength: 5, Enum: []string{"a", "b"}, Default: "a"},
 		{Name: "ref", Type: String, MaxLength: 5, Optional: true, Immutable: true},

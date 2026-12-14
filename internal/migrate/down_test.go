@@ -52,6 +52,7 @@ func readFile(t *testing.T, path string) string {
 // TestDownTheUndoOfATableIsRefusedUntilAllowed: a dropped table loses data, so nothing is written without the flag; with it the
 // statement carries its mark.
 func TestDownTheUndoOfATableIsRefusedUntilAllowed(t *testing.T) {
+	t.Parallel()
 	cfg, _ := downDir(t, "20261201000000_a.sql", createT)
 	path, found, err := migrate.Down(context.Background(), cfg, "back", 1, false)
 	if err != nil || path != "" || len(found) != 1 || !strings.Contains(found[0].Text, "DS102") {
@@ -74,6 +75,7 @@ func TestDownTheUndoOfATableIsRefusedUntilAllowed(t *testing.T) {
 
 // TestDownTheUndoOfAColumnIsDestructive: the data in an added nullable column is lost by dropping it.
 func TestDownTheUndoOfAColumnIsDestructive(t *testing.T) {
+	t.Parallel()
 	cfg, _ := downDir(t, "20261201000000_a.sql", createT, "20261201000001_b.sql", addNote)
 	_, found, err := migrate.Down(context.Background(), cfg, "back", 1, false)
 	if err != nil || len(found) != 1 || !strings.Contains(found[0].Text, "DS103") {
@@ -83,6 +85,7 @@ func TestDownTheUndoOfAColumnIsDestructive(t *testing.T) {
 
 // TestDownTheUndoOfAnIndexIsWrittenWithoutTheFlag: dropping an index loses no data.
 func TestDownTheUndoOfAnIndexIsWrittenWithoutTheFlag(t *testing.T) {
+	t.Parallel()
 	cfg, _ := downDir(t, "20261201000000_a.sql", createT, "20261201000001_b.sql", addIdx)
 	path, found, err := migrate.Down(context.Background(), cfg, "back", 1, false)
 	if err != nil || len(found) != 0 || path == "" {
@@ -95,6 +98,7 @@ func TestDownTheUndoOfAnIndexIsWrittenWithoutTheFlag(t *testing.T) {
 
 // TestDownTwoFilesAtOnce: -n 2 goes back over both, and names them newest first.
 func TestDownTwoFilesAtOnce(t *testing.T) {
+	t.Parallel()
 	cfg, _ := downDir(t, "20261201000000_a.sql", createT, "20261201000001_b.sql", addNote, "20261201000002_c.sql", addIdx)
 	path, _, err := migrate.Down(context.Background(), cfg, "back", 2, true)
 	if err != nil {
@@ -109,6 +113,7 @@ func TestDownTwoFilesAtOnce(t *testing.T) {
 // TestDownLeavesTheDirectoryAndTheDevelopmentDatabaseAsFound: the files, atlas.sum and the hash check are unchanged, and the
 // development database holds no table afterwards.
 func TestDownLeavesTheDirectoryAndTheDevelopmentDatabaseAsFound(t *testing.T) {
+	t.Parallel()
 	cfg, db := downDir(t, "20261201000000_a.sql", createT, "20261201000001_b.sql", addNote)
 	before := map[string]string{}
 	for _, n := range []string{"20261201000000_a.sql", "20261201000001_b.sql", "atlas.sum"} {
@@ -134,6 +139,7 @@ func TestDownLeavesTheDirectoryAndTheDevelopmentDatabaseAsFound(t *testing.T) {
 // TestDownApplyingTheFileGoesBack: the file applied to a database at the state of all files gives the state of the files before the
 // undone one.
 func TestDownApplyingTheFileGoesBack(t *testing.T) {
+	t.Parallel()
 	cfg, _ := downDir(t, "20261201000000_a.sql", createT, "20261201000001_b.sql", addNote, "20261201000002_c.sql", addIdx)
 	path, _, err := migrate.Down(context.Background(), cfg, "back", 2, true)
 	if err != nil {
@@ -172,6 +178,7 @@ func TestDownApplyingTheFileGoesBack(t *testing.T) {
 
 // TestDownRefusesAWrongCount: -n 0 and -n above the number of files are setup errors, as is a directory whose atlas.sum is wrong.
 func TestDownRefusesAWrongCount(t *testing.T) {
+	t.Parallel()
 	cfg, _ := downDir(t, "20261201000000_a.sql", createT)
 	for _, n := range []int{0, -1, 2} {
 		if _, _, err := migrate.Down(context.Background(), cfg, "back", n, true); !errors.Is(err, migrate.ErrSetup) {
@@ -189,6 +196,7 @@ func TestDownRefusesAWrongCount(t *testing.T) {
 // TestDownNoChangeAtlasSeesIsAnError: a file that changes no table, or only what Atlas does not inspect (a trigger, a grant, a
 // sequence, a domain, an extension), is not "no changes" at exit 0: the operator would believe it is undone.
 func TestDownNoChangeAtlasSeesIsAnError(t *testing.T) {
+	t.Parallel()
 	for what, up := range map[string]string{
 		"select":    "SELECT 1;\n",
 		"trigger":   "CREATE TRIGGER tg BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION tf();\n",
@@ -214,6 +222,7 @@ func TestDownNoChangeAtlasSeesIsAnError(t *testing.T) {
 // TestDownEveryTypeChangeIsMarked: Atlas's analyzers see no type change, so Down marks each one and refuses it without the flag:
 // the undo of a widening is a narrowing that rounds (numeric), rejects (bigint, varchar) or reinterprets (timestamp) the data.
 func TestDownEveryTypeChangeIsMarked(t *testing.T) {
+	t.Parallel()
 	for _, c := range [][2]string{{"numeric(12,4)", "numeric(20,8)"}, {"integer", "bigint"}, {"varchar(10)", "varchar(255)"}, {"timestamp", "timestamptz"}} {
 		t.Run(c[0]+" to "+c[1], func(t *testing.T) {
 			cfg, _ := downDir(t, "20261201000000_a.sql", "CREATE TABLE t (id uuid PRIMARY KEY, v "+c[0]+");\n",
@@ -237,6 +246,7 @@ func TestDownEveryTypeChangeIsMarked(t *testing.T) {
 // TestDownMarksSitOnTheirOwnStatements: the analyzers report by kind (drop, then may-fail), not by line; the marks must still land
 // on the statement each is about.
 func TestDownMarksSitOnTheirOwnStatements(t *testing.T) {
+	t.Parallel()
 	cfg, _ := downDir(t, "20261201000000_a.sql", "CREATE TABLE t (id uuid PRIMARY KEY, n text NOT NULL, CONSTRAINT t_n_key UNIQUE (n));\n",
 		"20261201000001_b.sql", "ALTER TABLE t ALTER COLUMN n DROP NOT NULL;\nCREATE TABLE u (id uuid PRIMARY KEY);\nALTER TABLE t ADD COLUMN z text;\nALTER TABLE t DROP CONSTRAINT t_n_key;\n")
 	path, _, err := migrate.Down(context.Background(), cfg, "back", 1, true)
@@ -269,6 +279,7 @@ func TestDownMarksSitOnTheirOwnStatements(t *testing.T) {
 
 // TestDownDoesNotOverwrite: a second undo in the same second under the same name is an error, and the first file is as it was.
 func TestDownDoesNotOverwrite(t *testing.T) {
+	t.Parallel()
 	cfg, _ := downDir(t, "20261201000000_a.sql", createT, "20261201000001_b.sql", addIdx)
 	down := filepath.Join(cfg.Dir, "down")
 	if err := os.MkdirAll(down, 0o755); err != nil {
@@ -295,6 +306,7 @@ func TestDownDoesNotOverwrite(t *testing.T) {
 // TestDownRefusesWhatAtlasCannotUndo: a view, a function, an enum value and data are not in the plan, so no file is written that looks
 // complete: it is an error (exit 1), not a header with no statement or `no changes`.
 func TestDownRefusesWhatAtlasCannotUndo(t *testing.T) {
+	t.Parallel()
 	for what, up := range map[string]string{
 		"enum value": "ALTER TYPE e ADD VALUE 'c';\n",
 		"view":       "CREATE VIEW v AS SELECT 1 AS x;\n",

@@ -24,6 +24,7 @@ var sealed = model.Resource{
 }
 
 func TestAnImmutableFieldIsSaidInOpenAPIAndTheForms(t *testing.T) {
+	t.Parallel()
 	raw, err := OpenAPI([]model.Resource{sealed})
 	if err != nil {
 		t.Fatal(err)

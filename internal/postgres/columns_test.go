@@ -15,6 +15,7 @@ import (
 // the table definition (a scratch copy of it here) moves the SELECT list, the receivers and the INSERT together, and the
 // values stay with their names.
 func TestStatementsFollowTheTableDefinitionByName(t *testing.T) {
+	t.Parallel()
 	orig := model.OutboxTable
 	cp := orig
 	cp.Columns = slices.Concat([]model.Column{{Name: "front", Type: "text", Null: true}}, orig.Columns[:4],

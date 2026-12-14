@@ -15,6 +15,7 @@ import (
 // key, the qualifier and the value (in the bounds or out of them), a Redacted key and one that is not declared at all get the same status
 // and body. A caller the rows admit is held to the bounds as before (the control).
 func TestARefusedWriterLearnsNothingOfTheKey(t *testing.T) {
+	t.Parallel()
 	h := scoped(t, table(
 		`{"key":"no-mallory","when":{"field":"$actor.id","eq":"mallory"},"then":{"effect":"deny"}}`,
 		`{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}`,
@@ -49,6 +50,7 @@ func TestARefusedWriterLearnsNothingOfTheKey(t *testing.T) {
 // an undeclared key, a qualified one) all answer the same status and body: the 403 names the first row the declared record meets (hide: redacted is
 // still its default), so the refusal does not tell her which keys are Redacted. A test that refuses through an actor-wide deny row misses it.
 func TestAWriterAllowedOnOneBaseLearnsNothingOfTheOthers(t *testing.T) {
+	t.Parallel()
 	other := &z0.Setting[int]{Key: "shop.api.other", Default: 5, Min: 1, Max: 9, Live: true}
 	h := scoped(t, table(
 		`{"key":"hide","when":{"all":[{"field":"redacted","eq":true},{"field":"$actor.id","ne":"carol"}]},"then":{"effect":"deny"}}`,

@@ -47,6 +47,7 @@ func codes(ds []migrate.Diagnostic) []string {
 }
 
 func TestLintFindsWhatAtlasFinds(t *testing.T) {
+	t.Parallel()
 	dev, devURL := scratch(t)
 	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}
 	ctx := context.Background()
@@ -83,6 +84,7 @@ func TestLintFindsWhatAtlasFinds(t *testing.T) {
 }
 
 func TestLintRefusesAHandEditedFileAndAnUncleanDatabase(t *testing.T) {
+	t.Parallel()
 	dev, devURL := scratch(t)
 	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}
 	ctx := context.Background()
@@ -151,6 +153,7 @@ func readOnly(t *testing.T, u string) *sql.DB {
 }
 
 func TestDriftOfADatabaseMadeFromTheDDLIsEmpty(t *testing.T) {
+	t.Parallel()
 	_, u := ddlDB(t)
 	// i: a read-only connection is enough
 	got, err := migrate.Drift(context.Background(), readOnly(t, u), fixture)
@@ -160,6 +163,7 @@ func TestDriftOfADatabaseMadeFromTheDDLIsEmpty(t *testing.T) {
 }
 
 func TestDriftNamesWhatDiffers(t *testing.T) {
+	t.Parallel()
 	db, u := ddlDB(t)
 	for _, s := range []string{
 		`ALTER TABLE orders DROP COLUMN phone`,
@@ -205,6 +209,7 @@ func TestDriftNamesWhatDiffers(t *testing.T) {
 }
 
 func TestAMissingUniqueIndexBlocksAndAMissingPlainOneDoesNot(t *testing.T) {
+	t.Parallel()
 	db, u := ddlDB(t)
 	var uniq string
 	if err := db.QueryRow(`SELECT indexname FROM pg_indexes WHERE tablename = 'products' AND indexdef LIKE 'CREATE UNIQUE%' AND indexname NOT LIKE '%pkey'`).Scan(&uniq); err != nil {
@@ -221,6 +226,7 @@ func TestAMissingUniqueIndexBlocksAndAMissingPlainOneDoesNot(t *testing.T) {
 
 // A NOT NULL column the declarations lack refuses every create, unless its domain gives it a default.
 func TestAnExtraNotNullColumnOfADomainWithADefaultDoesNotBlock(t *testing.T) {
+	t.Parallel()
 	db, u := ddlDB(t)
 	for _, s := range []string{`CREATE DOMAIN plain_n AS int`, `CREATE DOMAIN dflt_n AS int DEFAULT 7`,
 		`ALTER TABLE orders ADD COLUMN a plain_n NOT NULL DEFAULT 1`, // its own default

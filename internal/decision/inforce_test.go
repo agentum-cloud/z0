@@ -27,6 +27,7 @@ func (r inForceReads) List(string, int, ...model.Cond) ([]map[string]any, error)
 // RT98 F4: the version in force is the one the decision points at, whatever its status (a version has none); the version must be the
 // decision's own, and a pointer that names no version leaves the resource with no rule.
 func TestInForceIsThePointerAlone(t *testing.T) {
+	t.Parallel()
 	d := map[string]map[string]any{"d": {"id": "d-id", "name": "d", "active_version_id": "v1"}}
 	versions := map[string]map[string]any{
 		"v1": {"id": "v1", "decision_id": "d-id", "table": "T1"},

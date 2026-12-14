@@ -17,6 +17,8 @@ var listCost = flag.String("listcost", "", "a label (postgres) that has TestHype
 // control only when the table would not deny it now"). It is a measure, not a check of the gate: it runs only with
 // `go test -run TestHypermediaListCost -args -listcost=postgres`, and logs the time of one list of 20 and of 200 rows
 // (3 to 4 controls per row, each a question to the judge).
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestHypermediaListCost(t *testing.T) {
 	store := *listCost
 	if store == "" {

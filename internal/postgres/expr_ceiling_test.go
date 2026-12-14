@@ -15,6 +15,7 @@ import (
 // The documented ceiling (docs/policy.md, "expressions"): a number past MaxDecimalText characters cannot be computed by the Go check, which
 // get and a write use, while PostgreSQL computes on, so a list judges by the value. At the ceiling the two agree.
 func TestTheCeilingOfANumberInGoAndInPostgreSQL(t *testing.T) {
+	t.Parallel()
 	s := newStore(t, Resources())
 	ctx := context.Background()
 	rec := model.NewRecord(model.Record{}, model.Stamp{At: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)})

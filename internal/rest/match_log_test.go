@@ -16,6 +16,8 @@ import (
 
 // A Match that panics, or answers a tag the store cannot keep, fails the write with one log line that names the handler and holds no
 // value of the app: not the panic's value, not the tag. The write path does not log the same failure a second time.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAFailingMatchIsLoggedOnceWithoutAppData(t *testing.T) {
 	for name, match := range map[string]func(context.Context, model.Request) []string{
 		"panic": func(_ context.Context, r model.Request) []string { panic("LEAK-" + r.New["number"].(string)) },

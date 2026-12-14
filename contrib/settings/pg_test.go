@@ -63,6 +63,7 @@ func release(t *testing.T, db pg, maxPage int) hi {
 }
 
 func TestTwoInstancesOnePostgreSQL(t *testing.T) {
+	t.Parallel()
 	db := newPG(t)
 	a := release(t, db, 100)
 	b := release(t, db, 100)
@@ -126,6 +127,7 @@ func releaseHosts(t *testing.T, db pg, mode string) string {
 // The visibility of a value follows the declaration of the release that serves the read: a row written when the key was open is stamped
 // redacted at the start of a release that marks it Redacted, or no longer declares the key, and the Q4 row hides it.
 func TestAStoredRowFollowsTheDeclarationNow(t *testing.T) {
+	t.Parallel()
 	db := newPG(t)
 	old := releaseHosts(t, db, "open")
 	code, body := do(t, old, "admin", "POST", "/settings", `{"key":"shop.net.hosts@eu","value":"\"`+secret+`\""}`)

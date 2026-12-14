@@ -24,6 +24,7 @@ import (
 // and the field codes of invalid_record (action_refused ...) are not listed by any row.
 
 func TestEveryCatalogueErrorIsAProblemCode(t *testing.T) {
+	t.Parallel()
 	rows := append(model.Catalogue(order), model.BatchOperation(newPbWorld(t).rs))
 	rows = append(rows, model.Catalogue(model.Resource{Name: "job", Plural: "jobs", Moves: []model.Move{{Name: "go", Field: "s", To: "x"}}})...)
 	for _, o := range rows {
@@ -278,6 +279,7 @@ func (w *pbWorld) probe(res string, row model.Operation, code string) *httptest.
 }
 
 func TestTheServerAnswersTheCodesOfARowAndOnlyThose(t *testing.T) {
+	t.Parallel()
 	candidates := []string{"invalid_body", "unsupported_media", "precondition_required", "precondition_failed", "invalid_header", "key_reused", "contention",
 		"outcome_unknown", "timeout", "too_many_parameters", "database_refused", "hook_refused", "not_found", "invalid_query", "referenced", "invalid_record", "unknown_reference", "unique_conflict"}
 	for _, res := range []string{"client", "deal", "tag"} {
@@ -350,6 +352,7 @@ func (w *pbWorld) resource(name string) model.Resource {
 
 // The batch lists the union of the codes of its operations, and each is answered by a probe of POST /batch.
 func TestTheServerAnswersTheCodesOfTheBatchAndOnlyThose(t *testing.T) {
+	t.Parallel()
 	op := func(s string) string { return `{"operations":[` + s + `]}` }
 	del := func(w *pbWorld, res, id, rest string) string {
 		return op(`{"resource":"` + res + `","op":"delete","id":"` + id + `"` + rest + `}`)

@@ -14,6 +14,7 @@ import (
 // cell may name are closed: a typo is refused at save and, in a version already in force, closes the resource. With none declared the cell is
 // an open string (an app on an outside issuer alone).
 func TestAMRIsClosedWhenDeclared(t *testing.T) {
+	t.Parallel()
 	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "title", Type: model.String, Optional: true}}}
 	open := AppOf([]model.Resource{item})
 	declared := AppOf([]model.Resource{item})

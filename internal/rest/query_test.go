@@ -76,6 +76,7 @@ func get(t *testing.T, h http.Handler, query string) page {
 }
 
 func TestListFiltersAndSort(t *testing.T) {
+	t.Parallel()
 	h := productServer(t)
 	for query, want := range map[string]string{
 		"":                                    "p1 p2 p3 p4 p5",
@@ -143,6 +144,7 @@ func TestListFiltersAndSort(t *testing.T) {
 }
 
 func TestListRejectsBadQueries(t *testing.T) {
+	t.Parallel()
 	h := productServer(t)
 	byPrice := get(t, h, "limit=1&sort=price").Next
 	for name, query := range map[string]string{
@@ -173,6 +175,7 @@ func TestListRejectsBadQueries(t *testing.T) {
 // TestSpecParamsAreAccepted sends every query parameter the spec documents and
 // requires the handler to take it, so the spec cannot promise a filter that does not exist.
 func TestSpecParamsAreAccepted(t *testing.T) {
+	t.Parallel()
 	raw, err := OpenAPI([]model.Resource{product})
 	if err != nil {
 		t.Fatal(err)
@@ -247,6 +250,7 @@ func TestSpecParamsAreAccepted(t *testing.T) {
 }
 
 func TestUniqueOverHTTP(t *testing.T) {
+	t.Parallel()
 	h := productServer(t)
 	post := func(sku string) *httptest.ResponseRecorder {
 		return do(h, "POST", "/products", `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"`+sku+`"}`)
@@ -291,6 +295,7 @@ func TestUniqueOverHTTP(t *testing.T) {
 }
 
 func TestSpecDocuments409OnlyWhereUniqueExists(t *testing.T) {
+	t.Parallel()
 	has409 := func(r model.Resource) map[string]bool {
 		raw, _ := OpenAPI([]model.Resource{r})
 		var spec struct {
@@ -327,6 +332,7 @@ func TestSpecDocuments409OnlyWhereUniqueExists(t *testing.T) {
 }
 
 func TestUniqueRules(t *testing.T) {
+	t.Parallel()
 	with := func(f model.Field) model.Resource {
 		return model.Resource{Name: "t", Plural: "ts", Fields: []model.Field{f}}
 	}
@@ -344,6 +350,7 @@ func TestUniqueRules(t *testing.T) {
 }
 
 func TestEmailIsKeptInLowerCase(t *testing.T) {
+	t.Parallel()
 	h := productServer(t)
 	body := func(login, contact string) string {
 		return `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","login":"` + login + `","contact":"` + contact + `"}`
@@ -382,6 +389,7 @@ func TestEmailIsKeptInLowerCase(t *testing.T) {
 }
 
 func TestQueryStringIsNeverHalfRead(t *testing.T) {
+	t.Parallel()
 	h := productServer(t)
 	for _, query := range []string{"name=a%zz", "name=a;b", "price=%", "name=%0"} {
 		if w := do(h, "GET", "/products?"+query, ""); w.Code != 400 {
@@ -391,6 +399,7 @@ func TestQueryStringIsNeverHalfRead(t *testing.T) {
 }
 
 func TestStringsPostgreSQLCannotHoldAreRefused(t *testing.T) {
+	t.Parallel()
 	h := productServer(t)
 	for name, body := range map[string]string{
 		"NUL": `{"name":"a\u0000b","price":1,"listed_at":"2026-11-01T08:00:00Z"}`,
@@ -407,6 +416,7 @@ func TestStringsPostgreSQLCannotHoldAreRefused(t *testing.T) {
 }
 
 func TestTimeIsCanonicalAndInRange(t *testing.T) {
+	t.Parallel()
 	h := productServer(t)
 	post := func(listed string) *httptest.ResponseRecorder {
 		return do(h, "POST", "/products", `{"name":"t","price":1,"listed_at":"`+listed+`"}`)
@@ -434,6 +444,7 @@ func TestTimeIsCanonicalAndInRange(t *testing.T) {
 }
 
 func TestRouterErrorsAreProblems(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	for name, c := range map[string]struct {
 		method, path string
@@ -456,6 +467,7 @@ func TestRouterErrorsAreProblems(t *testing.T) {
 }
 
 func TestIdsAreCanonical(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	if w := do(h, "GET", "/orders/"+strings.ToUpper(id), ""); w.Code != 200 {
@@ -469,6 +481,7 @@ func TestIdsAreCanonical(t *testing.T) {
 }
 
 func TestLocationAndCacheControl(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	w := do(h, "POST", "/orders", `{"number":"A"}`)
 	var rec model.Record
@@ -502,6 +515,7 @@ func TestLocationAndCacheControl(t *testing.T) {
 }
 
 func TestSpecDocumentsEveryAnswer(t *testing.T) {
+	t.Parallel()
 	raw, _ := OpenAPI([]model.Resource{order})
 	var spec struct {
 		Paths map[string]map[string]json.RawMessage
@@ -534,6 +548,7 @@ func TestSpecDocumentsEveryAnswer(t *testing.T) {
 }
 
 func TestIndexNamesAndClashes(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("a", 40)
 	r := model.Resource{Name: "x", Plural: long, Fields: []model.Field{{Name: long, Type: model.String, MaxLength: 100, Optional: true, Unique: true}, {Name: long[:39] + "b", Type: model.String, MaxLength: 100, Optional: true, Unique: true}}}
 	idx := r.UniqueIndexes()

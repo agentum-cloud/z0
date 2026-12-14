@@ -189,6 +189,7 @@ func firstDifference(now, was string) string {
 // recorded exchange has the shape of the committed one: its status, the codes and the paths of keys of its body (ids, times and cursors
 // change at every recording and are not compared). The test fails when one differs. Z0_UI_FIXTURES=1 writes the document and the exchanges.
 func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
+	t.Parallel()
 	pool := database(t)
 	app, err := z0.New(schema.All, z0.WithSeed(uiSeed(t)), z0.WithPool(pool), z0.WithAuth(aud, verify, "https://idp.test"))
 	if err != nil {

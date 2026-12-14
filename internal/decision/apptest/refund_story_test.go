@@ -15,6 +15,8 @@ import (
 // list and a get give the same answer on PostgreSQL (a correlated subquery): a count of 2 or more admits the
 // owner's items, a sum is not computed over a NULL (so the records of that owner are hidden, never let in), and one item with no owner
 // leaves every count of an owner's items unknown (Cond3 null_field_refuses) unless the where says `owner ne null`.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestRefundStoryACountAndASumReadOtherRecordsOnBothStores(t *testing.T) {
 	sameOwner := `"where":{"field":"owner","eq":{"ref":"$record.owner"}}`
 	owned := `"where":{"all":[{"field":"owner","ne":null},{"field":"owner","eq":{"ref":"$record.owner"}}]}` // FALSE on no owner
@@ -67,6 +69,7 @@ func TestRefundStoryACountAndASumReadOtherRecordsOnBothStores(t *testing.T) {
 
 // The bounds of a table: the conditions (nodes), the aggregates and the nesting are counted once by Check and by compile.
 func TestBoundsFaultCountsNodesAggregatesAndDepth(t *testing.T) {
+	t.Parallel()
 	cat := itemCatalogue(t)
 	count := func(i int) string {
 		return fmt.Sprintf(`{"name":"e%d","value":{"count":{"resource":"item","where":{"field":"owner","eq":{"ref":"$record.owner"}}}}}`, i)

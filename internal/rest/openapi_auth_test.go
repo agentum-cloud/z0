@@ -16,6 +16,7 @@ import (
 // TestBearerOpenAPI: the document of a service behind a bearer token is the golden; one without is the one it was (the other goldens
 // and the check below that it holds none of these words).
 func TestBearerOpenAPI(t *testing.T) {
+	t.Parallel()
 	got, err := OpenAPI([]model.Resource{order}, WithBearer())
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +86,7 @@ func TestBearerOpenAPI(t *testing.T) {
 
 // TestBearerOpenAPIDescribesTheScopeChallenge: with a bearer token and a policy the WWW-Authenticate header of every 403 is in the document too; a service with no policy lists neither the code nor the member.
 func TestBearerOpenAPIDescribesTheScopeChallenge(t *testing.T) {
+	t.Parallel()
 	got, err := OpenAPI(policyApp(noDelete), WithBearer())
 	if err != nil {
 		t.Fatal(err)

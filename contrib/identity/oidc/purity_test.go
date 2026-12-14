@@ -14,6 +14,7 @@ import (
 // The verifier rests on the standard library, z0 and internal/jose: no third party but what z0 itself brings, and the module asks for
 // nothing it did not ask for before.
 func TestNoThirdParty(t *testing.T) {
+	t.Parallel()
 	deps := func(pkg string) []string {
 		t.Helper()
 		out, err := exec.Command("go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", pkg).Output()

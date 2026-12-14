@@ -47,6 +47,7 @@ func tableOf(t *testing.T, tables []map[string]any, name string) map[string]any 
 // A deny row of the app's own refuses a run that a request has approved: the votes are one condition among the rows, never a pass. The row
 // names who it refuses (an agent's patch) and the run of a person is not what it names.
 func TestAnAppsDenyRowRefusesAnApprovedRun(t *testing.T) {
+	t.Parallel()
 	g := variant(t, func(tables []map[string]any) {
 		tbl := tableOf(t, tables, "settings-access")
 		tbl["rows"] = append(tbl["rows"].([]any), map[string]any{"key": "no-agent-patches", "then": map[string]any{"effect": "deny"}, "when": map[string]any{"all": []any{
@@ -71,6 +72,7 @@ func TestAnAppsDenyRowRefusesAnApprovedRun(t *testing.T) {
 // A company of one: with no condition that keeps the requester from voting on their own request, the requester votes and runs their own
 // change, and the vote is still needed.
 func TestACompanyOfOneVotesOnItsOwnRequest(t *testing.T) {
+	t.Parallel()
 	g := variant(t, func(tables []map[string]any) {
 		in := tableOf(t, tables, "settings-access")["inputs"].([]any)[0].(map[string]any)
 		where := in["value"].(map[string]any)["count"].(map[string]any)["where"].(map[string]any)
@@ -92,6 +94,7 @@ func TestACompanyOfOneVotesOnItsOwnRequest(t *testing.T) {
 
 // Only the requester cancels a request, and a cancelled one is closed: no vote is taken and no run is let through.
 func TestTheRequesterCancelsAndTheRunIsRefused(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	id := g.listed("30")
 	r := g.ask("alice", "patch_setting", id, `{"value":"60"}`)

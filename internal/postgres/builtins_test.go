@@ -131,6 +131,7 @@ func builtinRows() []fnRow {
 }
 
 func TestBuiltinsAgreeOnGoAndPostgreSQL(t *testing.T) {
+	t.Parallel()
 	s := newStore(t, Resources())
 	for i, row := range builtinRows() {
 		t.Run(row.name, func(t *testing.T) {
@@ -171,6 +172,7 @@ func TestBuiltinsAgreeOnGoAndPostgreSQL(t *testing.T) {
 
 // Controls: what the twins are written against, as PostgreSQL 18 gives it (the header of Z0laws.Builtins, "Assumed of PostgreSQL 18").
 func TestPostgreSQLIsWhatTheTwinsAssume(t *testing.T) {
+	t.Parallel()
 	db := newDB(t, Resources())
 	for query, want := range map[string]string{
 		"SELECT round(2.345::numeric, 2)::text":        "2.35", // pg_round_breaks: a tie goes away from zero
@@ -210,6 +212,7 @@ func builtinScope(e *model.Expr) error {
 
 // The save check: the S of a round is a literal whole number from 0 to 12 (review M2), and each argument has its type.
 func TestBuiltinsAreCheckedAtSave(t *testing.T) {
+	t.Parallel()
 	d, s := model.Decimal, model.String
 	for name, e := range map[string]*model.Expr{
 		"round S=0":                 round(fld("v_decimal", d), "0"),

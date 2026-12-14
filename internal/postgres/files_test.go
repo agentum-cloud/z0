@@ -53,6 +53,7 @@ func chunks(t *testing.T, db *pgxpool.Pool, id string) (n int) {
 
 // every Storage adapter passes the contract of z0/storagetest; here each new id comes with a pending row, as the core makes it
 func TestFilesContract(t *testing.T) {
+	t.Parallel()
 	storagetest.Run(t, func(t *testing.T) (storagetest.Storage, func() string) {
 		f, db := filesOver(t)
 		return f, func() string { return fileRow(t, db, model.FilePending) }
@@ -61,6 +62,7 @@ func TestFilesContract(t *testing.T) {
 
 // bytes land only while the row is pending: a chunk after the row is doomed writes nothing, and nor does one for a row that is not there
 func TestFilesNoBytesAfterPending(t *testing.T) {
+	t.Parallel()
 	f, db := filesOver(t)
 	id := fileRow(t, db, model.FileDoomed)
 	if _, _, err := f.Put(t.Context(), id, bytes.NewReader([]byte("x"))); !errors.Is(err, model.ErrFileNotPending) {
@@ -80,6 +82,7 @@ func TestFilesNoBytesAfterPending(t *testing.T) {
 
 // the chunks of a file go with its row (ON DELETE CASCADE)
 func TestFilesCascade(t *testing.T) {
+	t.Parallel()
 	f, db := filesOver(t)
 	id := fileRow(t, db, model.FilePending)
 	if _, _, err := f.Put(t.Context(), id, bytes.NewReader(random(model.ChunkSize+5))); err != nil {
@@ -98,6 +101,7 @@ func TestFilesCascade(t *testing.T) {
 
 // Delete removes the bytes and says nothing of a file that has none; Open of a file with no row is fs.ErrNotExist
 func TestFilesDeleteAndOpenMissing(t *testing.T) {
+	t.Parallel()
 	f, db := filesOver(t)
 	id := fileRow(t, db, model.FilePending)
 	if _, _, err := f.Put(t.Context(), id, bytes.NewReader(random(10))); err != nil {
@@ -117,6 +121,7 @@ func TestFilesDeleteAndOpenMissing(t *testing.T) {
 // a chunk's transaction that PostgreSQL could not serialize (40001) is run again with the bytes it holds: the body is read once, and the
 // stored bytes are the sent ones
 func TestFilesRerunWritesTheSameBytes(t *testing.T) {
+	t.Parallel()
 	f, db := filesOver(t)
 	for _, q := range []string{
 		`CREATE SEQUENCE hit`,

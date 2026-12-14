@@ -14,6 +14,7 @@ import (
 // the approval_request the request cites ($request.approval_request), by_author false, and denies the activation with none or no vote. A
 // misspelt field of the vote is refused at save.
 func TestFourEyesExampleSaves(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/examples/decisions-four-eyes.json")
 	if err != nil {
 		t.Fatal(err)

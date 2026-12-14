@@ -10,6 +10,7 @@ import (
 
 // TestChain: a chain holds the ids of its parts in order, a part may itself be a chain, and an empty part adds nothing.
 func TestChain(t *testing.T) {
+	t.Parallel()
 	c := Chain(Chain("bot", "ann"), "", "flow")
 	if got := ViaIDs(c); !slices.Equal(got, []string{"bot", "ann", "flow"}) {
 		t.Errorf("ViaIDs(%q) = %q", c, got)

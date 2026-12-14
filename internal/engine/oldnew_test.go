@@ -26,6 +26,7 @@ func (a *app) patchDoc(ctx context.Context, id string, rec model.Record) (ok boo
 
 // A denied write of a record the actor can get is a refusal; of one it cannot get, the answer of an absent id.
 func TestRefusalOfAnInvisibleRecordIsNotFound(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	a.deny[model.OpPatch] = true
 	ctx := as(t, "alice") // team a
@@ -60,6 +61,7 @@ func TestRefusalOfAnInvisibleRecordIsNotFound(t *testing.T) {
 
 // A create is always a refusal; a deleted record counts as one the actor can get when the get scope shows its stored row.
 func TestRefusalOfACreateAndARestore(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	a.deny[model.OpCreate], a.deny[model.OpRestore] = true, true
 	restore := func(user string) (bool, error) {
@@ -90,6 +92,7 @@ func TestRefusalOfACreateAndARestore(t *testing.T) {
 // The rule is asked once, with the record before (as stored) and after; nothing for a get or a list; and it is not asked
 // about an id that has no record.
 func TestRuleSeesOldAndNew(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
 	last := func() model.Request { return a.seen[len(a.seen)-1] }
@@ -152,6 +155,7 @@ func TestRuleSeesOldAndNew(t *testing.T) {
 
 // A rule that changes the records it is given changes neither the store nor the write.
 func TestRuleCannotChangeTheWrite(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	inner := a.doc.Policy
 	a.doc.Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
@@ -174,6 +178,7 @@ func TestRuleCannotChangeTheWrite(t *testing.T) {
 
 // The locked document and the comments under it: the rule reads Old and New, and the document through the Reader.
 func TestLockedDocumentAndItsComments(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	locked := func(rd model.Reader, id any) bool {
 		s, _ := id.(string)
@@ -225,6 +230,7 @@ func TestLockedDocumentAndItsComments(t *testing.T) {
 // refuses any request that includes them) a deleted record is as an absent id, for a restore as well; when the get scope
 // with the deleted shows it, a refused restore is a 403, and a restore the rule allows works.
 func TestRestoreOfADeletedRecordAsAGetAnswersIt(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice") // team a: the deleted doc "gone" is of her team
 	absent := "11111111-2222-4333-8444-555555555555"
@@ -277,6 +283,8 @@ func TestRestoreOfADeletedRecordAsAGetAnswersIt(t *testing.T) {
 }
 
 // An error of the rule on a write to a record the actor cannot get answers not found, and is logged all the same.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestARuleErrorUnderANotFoundIsLogged(t *testing.T) {
 	a := newApp(t, true)
 	inner := a.doc.Policy

@@ -18,6 +18,7 @@ import (
 // TestMergePatchMergesObjects is the example of RFC 7396 §3: an object member is
 // merged, any other value replaces, and null removes below the top.
 func TestMergePatchMergesObjects(t *testing.T) {
+	t.Parallel()
 	target := map[string]any{"a": "b", "c": map[string]any{"d": "e", "f": "g"}}
 	patch := map[string]any{"a": "z", "c": map[string]any{"f": nil}}
 	got := MergePatch(target, patch, true)
@@ -49,6 +50,8 @@ func (f listFailsTx) List(string, model.Query) ([]model.Record, error) { return 
 
 // A Match that panics with the error of its failed read (the flow engine's does, on purpose) gets the database's error back, which the Store
 // retries, and no "panicked" line: that line is for a Match that fails by itself, which is a *MatchFailed (the control).
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAMatchThatPanicsOnAFailedReadLogsNoPanicLine(t *testing.T) { //nolint:paralleltest // slog.SetDefault
 	var logged bytes.Buffer
 	prev := slog.Default()
@@ -77,6 +80,7 @@ func TestAMatchThatPanicsOnAFailedReadLogsNoPanicLine(t *testing.T) { //nolint:p
 
 // A record that was read in the transaction and is gone on update is a broken invariant, not a 404.
 func TestUpdateOfAReadRecordThatIsGoneIsNotNotFound(t *testing.T) {
+	t.Parallel()
 	_, _, err := OpDelete(t.Context(), goneTx{}, model.Resource{Name: "order", Plural: "orders"}, "x", model.Stamp{}, 0)
 	if err == nil || errors.Is(err, model.ErrNotFound) {
 		t.Errorf("OpDelete: %v, want an error that is not ErrNotFound", err)

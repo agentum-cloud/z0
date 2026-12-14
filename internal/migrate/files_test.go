@@ -15,6 +15,7 @@ import (
 // The two file tables are in the DDL only when they are passed (an app with a File field passes them): the state is a CHECK, the chunks
 // carry the foreign key that cascades, and a File field's column has a key to the files.
 func TestFileTablesExistOnlyWhenAskedFor(t *testing.T) {
+	t.Parallel()
 	plain, err := migrate.DDL(fixture)
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +37,7 @@ func TestFileTablesExistOnlyWhenAskedFor(t *testing.T) {
 
 // a database made from the DDL of the file tables has no drift (the check and the cascade read back as written)
 func TestDriftOfTheFileTables(t *testing.T) {
+	t.Parallel()
 	db, u := scratch(t)
 	ddl, err := migrate.DDL(fixture, model.FilesTable, model.FileChunksTable)
 	if err != nil {

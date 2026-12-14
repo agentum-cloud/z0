@@ -55,6 +55,8 @@ func (w *world) status(path string) any { return w.get("admin", path)["status"] 
 
 // TestScenario2PurchaseOrderAndMatch: an approved requisition makes its purchase order once, by a flow; the vendor's bill is approved only for what
 // was received, a row that sums the receipts of the order (the three-way match, by totals).
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestScenario2PurchaseOrderAndMatch(t *testing.T) {
 	w := newWorld(t)
 	fid := w.start("po", `{"trigger":{"type":"requisition.approve"},"steps":[{"stepId":"po","operationId":"create_purchase_order","requestBody":{"requisition_id":"$input.id","amount":"$input.amount"}}]}`,
@@ -92,6 +94,8 @@ func TestScenario2PurchaseOrderAndMatch(t *testing.T) {
 // TestScenario13AccessThatExpires: an approved access request gives a membership, and the same run revokes it after the time; a revoke by hand
 // meanwhile is not an incident: the step lists action_refused, so the run is done. The hand revoke waits for the delay step of the run to be made,
 // and the delay is longer than a loaded gate needs to get there, so it always lands inside the time.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestScenario13AccessThatExpires(t *testing.T) {
 	w := newWorld(t)
 	fid := w.start("access", `{"trigger":{"type":"access_request.approve"},"steps":[
@@ -133,6 +137,8 @@ func TestScenario13AccessThatExpires(t *testing.T) {
 
 // TestScenario16RequireASecondFactor: a group that needs a second factor is data: a row denies a create to a member of the group whose login has no
 // mfa, and a member that is removed is free again. No flow: a row and a record.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestScenario16RequireASecondFactor(t *testing.T) {
 	w := newWorld(t)
 	w.put("vault_entry", tableJSON(peopleRow+`,{"key":"mfa-group","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","eq":"create"},`+

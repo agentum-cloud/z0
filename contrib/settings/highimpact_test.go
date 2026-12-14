@@ -176,6 +176,7 @@ func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 // A change the bounds refuse is the 422 whoever sends it, and a write in the bounds is in force at once: with the allow-all rows of the
 // test, who may write is not in question (the rows of the policy, and a change that cites an approval_request: approval_test.go).
 func TestAWriteIsHeldToTheBoundsAndInForceAtOnce(t *testing.T) {
+	t.Parallel()
 	h := newHI(t)
 	h.must(422, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"1000"}`)
 	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"50"}`), "id")

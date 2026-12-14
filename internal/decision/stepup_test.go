@@ -13,6 +13,7 @@ import (
 // 15.7 S18, the laws of Z0laws StepUp (L3) on the table's answer: a refusal `forbidden` of a token with a non-empty amr is asked again,
 // one fact changed at a time (amr `pwd otp mfa`, then age 0, then both); the first that allows names the 401 challenge.
 func TestStepUpReask(t *testing.T) {
+	t.Parallel()
 	cat := AppOf([]model.Resource{{Name: "item", Plural: "items", Fields: []model.Field{{Name: "title", Type: model.String, Optional: true}}}})
 	table := func(rows string) *Plan {
 		t.Helper()

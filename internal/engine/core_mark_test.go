@@ -12,6 +12,7 @@ import (
 // Go-must (Lean L5 routed, hook_write_not_routed, other_record_not_routed): the core bit comes from withActivate alone, names that
 // record alone, and a question (withoutChain) does not carry it; OpMove's withAction never sets it; Request.Handler stays empty.
 func TestTheCoreBitNamesOneRecordAndIsCleared(t *testing.T) {
+	t.Parallel()
 	r := model.Resource{Name: "key"}
 	k1, k2 := model.Record{"id": "k1"}, model.Record{"id": "k2"}
 	ctx := withActivate(t.Context(), r, "k1")

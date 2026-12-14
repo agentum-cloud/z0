@@ -58,6 +58,7 @@ func ofSet(ids ...string) string {
 // intersects is the OR of has over the members (Lean Intersects inter_true_iff, inter_false_iff, inter_is_any_has), and NULL when the set
 // is NULL (inter_null_iff), on every set the request can hold.
 func TestIntersectsIsTheOrOfHas(t *testing.T) {
+	t.Parallel()
 	sets := map[string]any{"null": nil, "empty": []string{}, "a": []string{"a"}, "ab": []string{"a", "b"}, "c": []string{"c"}, "cc": []string{"c", "c"}}
 	for name, a := range sets {
 		for _, b := range [][]string{{"a"}, {"a", "b"}, {"z"}, {"c", "z"}} {
@@ -81,6 +82,7 @@ func TestIntersectsIsTheOrOfHas(t *testing.T) {
 // An empty chain does not intersect itself, so `not (via intersects via)` says "no agent in between"; a request with no chain at all is the
 // empty set, never a NULL, and no actor is a NULL (Lean empty_is_not_self_intersect; review L2).
 func TestEmptyIsNotSelfIntersect(t *testing.T) {
+	t.Parallel()
 	self := setAtomDoc("$actor.via", "intersects", `{"ref":"$actor.via"}`)
 	for name, tc := range map[string]struct {
 		via  any
@@ -103,6 +105,7 @@ func TestEmptyIsNotSelfIntersect(t *testing.T) {
 // The five comparisons and the four values, as sets: order and repeats never count; a NULL on either side is NULL (Lean subset_iff, eq_iff,
 // eq_empty_iff, mem_union, mem_meet, mem_diff, size_twin, witness).
 func TestSetTheoryWitness(t *testing.T) {
+	t.Parallel()
 	T, F, N := model.TriTrue, model.TriFalse, model.TriUnknown
 	ab, a := []string{"a", "b"}, []string{"a"}
 	for _, tc := range []struct {
@@ -186,6 +189,7 @@ func TestSetTheoryWitness(t *testing.T) {
 
 // The grammar writes and reads back: the canonical form of every set document parses to the same tree.
 func TestSetGrammarRoundTrips(t *testing.T) {
+	t.Parallel()
 	for _, doc := range []string{
 		`{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"},"x"]}}`,
 		`{"field":"created_via","subset":{"union":[{"set":[]},{"ref":"$actor.via"}]}}`,
@@ -210,6 +214,7 @@ func TestSetGrammarRoundTrips(t *testing.T) {
 
 // What a set document may not say, each at its pointer.
 func TestSetFaults(t *testing.T) {
+	t.Parallel()
 	e := setEnv([]string{"a"}, []string{"b"})
 	parse := func(doc string) []string {
 		_, err := ParseNode([]byte(doc))
@@ -264,6 +269,7 @@ func TestSetFaults(t *testing.T) {
 
 // A text read as a chain of ids (Q1): the record's String field holds ids split by ViaSep, in a scope that judges the record.
 func TestAChainColumnIsASet(t *testing.T) {
+	t.Parallel()
 	e := setEnv(nil, []string{"agent"})
 	sep := model.ViaSep
 	for _, tc := range []struct {
@@ -300,6 +306,7 @@ func TestAChainColumnIsASet(t *testing.T) {
 // a not_in of a NULL stays NULL (Lean M1 composition: x in {"union": [a, NULL]} is NULL). eq and ne of two sets are set equality, in the
 // grammar's own names; the doc round-trips as written.
 func TestSetValueUnderIn(t *testing.T) {
+	t.Parallel()
 	T, F, N := model.TriTrue, model.TriFalse, model.TriUnknown
 	id := "$actor.id"
 	union := `{"union":[{"ref":"$request.writers"},{"set":["u1"]}]}`

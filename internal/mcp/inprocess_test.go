@@ -18,6 +18,7 @@ import (
 // TestInProcessCallsTheHandlerLikeAProxyAndKeepsEveryRule runs the rules of the address, of the redirects and of the headers over a handler
 // that sees paths without the base path.
 func TestInProcessCallsTheHandlerLikeAProxyAndKeepsEveryRule(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var paths []string
 	var auth []string
@@ -97,6 +98,7 @@ func TestInProcessCallsTheHandlerLikeAProxyAndKeepsEveryRule(t *testing.T) {
 	}
 }
 
+//testhygiene:serial writes SetOutput, package state other tests share
 func TestAPanickingHandlerAnswers500AndTheProcessLives(t *testing.T) {
 	log.SetOutput(io.Discard)
 	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") })
@@ -121,6 +123,8 @@ func TestAPanickingHandlerAnswers500AndTheProcessLives(t *testing.T) {
 }
 
 // The log line of a panicking handler names the type of the value, never the value: it may hold the app's data (a token, a record).
+//
+//testhygiene:serial writes SetOutput, package state other tests share
 func TestAPanickingHandlerIsLoggedByTypeNotByValue(t *testing.T) {
 	var out strings.Builder
 	old := log.Writer()
@@ -148,6 +152,7 @@ func TestAPanickingHandlerIsLoggedByTypeNotByValue(t *testing.T) {
 	}
 }
 
+//testhygiene:serial writes SetOutput, package state other tests share
 func TestAHandlerThatPanicsAfterWritingAnswersACleanProblem(t *testing.T) {
 	log.SetOutput(io.Discard)
 	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

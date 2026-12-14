@@ -40,6 +40,7 @@ func pay(actor, via string, writers ...z0.Author) z0.Request {
 // A NULL set fires a deny row and closes an allow row, on both evaluators: no recorded writer, no requester (Lean inter_null_iff, null_fires).
 // `not intersects` is the disjoint test and NULL stays NULL under it, so it closes an allow row too.
 func TestIntersectsNullFires(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	deny := Checked(t, cat, "order", TableJSON("", RowJSON("ok", "allow", `{"field":"$request.action","in":["pay","get"]}`), RowJSON("self", "deny", onPay+","+byWriter)))
 	only := Checked(t, cat, "order", TableJSON("", RowJSON("others", "allow", onPay+`,{"not":`+byWriter+`}`)))
@@ -70,6 +71,7 @@ func TestIntersectsNullFires(t *testing.T) {
 // the requester and every agent behind them against every id of every writer's chain. An agent at the start, the middle or the end of the
 // writer's chain, or of the approver's, is refused; a stranger is not.
 func TestFourEyesThroughAChain(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	d := Checked(t, cat, "order", TableJSON("", RowJSON("ok", "allow", `{"field":"$request.action","in":["pay","get"]}`), RowJSON("self", "deny", onPay+","+byWriter)))
 	c := decision.Compile(cat, cat.Resources["order"], d)
@@ -101,6 +103,7 @@ func TestFourEyesThroughAChain(t *testing.T) {
 // A chain field is a set too: created_via read as its ids (the settings row on proposed_via has the same shape). The agent in the middle of
 // the proposer's chain is refused.
 func TestFourEyesOnAChainField(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	const sep = "\x1e"
 	d := Checked(t, cat, "order", TableJSON("", RowJSON("ok", "allow", `{"field":"$request.action","in":["pay","get"]}`),
@@ -126,6 +129,8 @@ func TestFourEyesOnAChainField(t *testing.T) {
 
 // Scalar atoms and set predicates under not all[...] (Lean M1 composition, on the SQL list and the Go reference): the list a request makes
 // has no writers, so the set is NULL, and `not all[...]` holds only where a scalar atom is FALSE.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestMixedScalarAndSetUnderNotAll(t *testing.T) {
 	w := seeded(t) // a: new 1; b: open 5; c: closed 9; d: nothing
 	row := func(cells string) string { return TableJSON("", RowJSON("r", "allow", listAll+","+cells)) }
@@ -138,6 +143,8 @@ func TestMixedScalarAndSetUnderNotAll(t *testing.T) {
 
 // x in S and x not_in S with S a set value, on the SQL list and the Go reference: three-valued, so x in {"union": [a, NULL]} is NULL
 // (Lean M1: a NULL operand poisons the value).
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestSetValueUnderIn(t *testing.T) {
 	w := seeded(t) // a: new; b: open; c: closed; d: no status
 	row := func(cell string) string { return TableJSON("", RowJSON("r", "allow", listAll+","+cell)) }
@@ -184,6 +191,7 @@ func (w *World) listAgrees(doc string) []string {
 // The save check reads a set value like any other value (18.20 sites 32): a ref inside a set is a ref ($request.writers of a resource that
 // keeps none is refused), a literal member is of the domain of the field it is compared with, and a scope or a method is a name of the app.
 func TestSetValuesAreCheckedAtSave(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	row := func(cells string) string { return TableJSON("", RowJSON("r", "allow", cells)) }
 	get := `{"field":"$request.action","eq":"get"},`

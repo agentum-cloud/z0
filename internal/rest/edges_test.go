@@ -51,6 +51,7 @@ func hrefOf(d map[string]any, rel string) string {
 }
 
 func TestAnEdgeIsALinkBothWays(t *testing.T) {
+	t.Parallel()
 	h := edgeServer(t, WithBasePath("/api"))
 	c := newCustomer(t, h)
 	w := call(h, "POST", "/purchases", `{"customer_id":"`+c+`"}`, asHyper)
@@ -83,6 +84,7 @@ func TestAnEdgeIsALinkBothWays(t *testing.T) {
 }
 
 func TestTheReferenceRulesAnswerAsTheyShould(t *testing.T) {
+	t.Parallel()
 	h := edgeServer(t)
 	ghost := "7b1f6d52-0c1e-4c3a-9e0b-2f6f4f3a9d11"
 	w := call(h, "POST", "/purchases", `{"customer_id":"`+ghost+`"}`, nil)
@@ -103,6 +105,7 @@ func TestTheReferenceRulesAnswerAsTheyShould(t *testing.T) {
 
 // The document of a service with an edge names the edge's codes and answers, and one without names none.
 func TestTheSpecOfAnEdge(t *testing.T) {
+	t.Parallel()
 	got, err := OpenAPI(edgeSet)
 	if err != nil {
 		t.Fatal(err)
@@ -134,6 +137,7 @@ func TestTheSpecOfAnEdge(t *testing.T) {
 // A batch writes across resources: a customer with an id of its own and the purchase that names it, both
 // or neither. The purchase's reference is checked against what the batch has done so far.
 func TestABatchWritesAcrossResources(t *testing.T) {
+	t.Parallel()
 	h := edgeServer(t)
 	const c1, c2 = "5f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b", "6a2d3b4c-5e6f-4071-9b8c-0d1e2f3a4b5c"
 	cust := func(id string) string {

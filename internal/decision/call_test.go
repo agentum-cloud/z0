@@ -15,6 +15,7 @@ import (
 // A text a concat makes is bounded by what a String holds: 25 inputs, each the concat of the one before with itself, would be 2^25 times a
 // literal, and are refused at the save, fast (review H1).
 func TestConcatChainIsBounded(t *testing.T) {
+	t.Parallel()
 	cat := AppOf([]model.Resource{{Name: "item", Plural: "items", Fields: []model.Field{{Name: "title", Type: model.String, Optional: true}}}})
 	inputs := []string{fmt.Sprintf(`{"name":"x0","value":{"concat":["%s","%[1]s"]}}`, strings.Repeat("a", 1000))}
 	const n = 25
@@ -37,6 +38,7 @@ func TestConcatChainIsBounded(t *testing.T) {
 // fold and date are computed by Go alone (design 18.53): fold takes a literal or a fact and never a field of the record, and date is no
 // function of a permission table; the functions with a SQL twin stand over a field.
 func TestFoldAndDateInAPermissionTable(t *testing.T) {
+	t.Parallel()
 	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{
 		{Name: "title", Type: model.String, Optional: true},
 		{Name: "due", Type: model.Date, Optional: true},

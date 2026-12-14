@@ -16,6 +16,7 @@ import (
 // operation of a /batch together: two customers of 600 lines each go in two batches, and in one batch the second is 409 referenced and
 // the batch is undone whole.
 func TestABatchBoundsTheCascadesOfAllItsOperationsTogether(t *testing.T) {
+	t.Parallel()
 	cust := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String}}}
 	line := model.Resource{Name: "line", Plural: "lines", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer", Filter: true, Cascade: true}}}
 	rs := []model.Resource{cust, line}

@@ -20,6 +20,7 @@ import (
 // of docs/outbox.md "Upgrading from v0.3.0" (testdata/upgrade-v0.3.0.sql, the same text: internal/repo checks it), on a table in the shape of v0.3.0; after it the store must claim, retry, bury,
 // deliver and purge them as the page says.
 func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
+	t.Parallel()
 	db := newDB(t, Resources())
 	const indexdef = `SELECT indexdef FROM pg_indexes WHERE indexname = 'z0_outbox_due_idx'`
 	var want string
@@ -180,6 +181,7 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 
 // The "run all the dead rows again" SQL of docs/outbox.md (the line is read from the page and run) makes a buried row pending, and the claim takes it.
 func TestTheRequeueSQLOfTheOutboxPageRunsABuriedRowAgain(t *testing.T) {
+	t.Parallel()
 	s := newStore(t, Resources()).(*postgres.Store)
 	now := time.Now().UTC().Add(time.Hour) // ahead of the clock of the database: its now() in the requeue may be ahead of this clock
 	m := model.Message{Handler: "h", Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: now.Add(-2 * time.Hour)}}
@@ -227,6 +229,7 @@ func TestTheRequeueSQLOfTheOutboxPageRunsABuriedRowAgain(t *testing.T) {
 
 // An empty list of tags is stored as NULL, as docs/outbox.md says: a read cannot tell, so the column is asked.
 func TestAnEmptyListOfTagsIsStoredAsNULL(t *testing.T) {
+	t.Parallel()
 	s := newStore(t, Resources()).(*postgres.Store)
 	m := model.Message{Handler: "h", Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: time.Now(), Tags: []string{}}}
 	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.EnqueueAll([]model.Message{m}) }); err != nil {

@@ -18,6 +18,7 @@ func vocabularyResource() Resource {
 // TestTheVocabularyListsTheFieldsAWhereAccepts: every field the vocabulary lists builds a scope with each comparison it lists, and a name
 // the model refuses (a Secret, a name that is not a field, a comparison the type has no order for) is not listed.
 func TestTheVocabularyListsTheFieldsAWhereAccepts(t *testing.T) {
+	t.Parallel()
 	r := vocabularyResource()
 	sample := map[string]any{"id": someID, "created_at": "2026-01-02T03:04:05Z", "updated_at": "2026-01-02T03:04:05Z", "created_by": "a", "updated_by": "a", "created_kind": "person", "created_via": "a",
 		"version": 2, "title": "x", "team": "a", "owner_id": someID, "pages": 3, "public": true}
@@ -75,6 +76,7 @@ func TestTheVocabularyListsTheFieldsAWhereAccepts(t *testing.T) {
 // read), so the vocabulary, and so the catalogue and a table's save check, list it as an int with an order; a JSON field is listed with no
 // comparison.
 func TestTheVocabularyListsVersion(t *testing.T) {
+	t.Parallel()
 	r := vocabularyResource()
 	r.Fields = append(r.Fields, Field{Name: "extra", Type: JSON, Optional: true})
 	listed := map[string]FieldVocab{}
@@ -91,6 +93,7 @@ func TestTheVocabularyListsVersion(t *testing.T) {
 
 // TestTheVocabularyListsEveryComparisonThereIs: a comparison added to Cmps and not to the order of the catalogue fails here.
 func TestTheVocabularyListsEveryComparisonThereIs(t *testing.T) {
+	t.Parallel()
 	if len(cmpOrder) != len(Cmps) {
 		t.Fatalf("the catalogue orders %d comparisons, Cmps has %d", len(cmpOrder), len(Cmps))
 	}
@@ -105,6 +108,7 @@ func TestTheVocabularyListsEveryComparisonThereIs(t *testing.T) {
 // answer is the rebuilt one); what a caller changes in an answer never reaches the next one; a resource whose Fields changed after Link is
 // built again, never answered from a list of the old fields.
 func TestTheLinkedVocabularyIsBuiltOnceAndIsTheCallersOwn(t *testing.T) {
+	t.Parallel()
 	r := Resource{Name: "doc", Plural: "docs", Fields: []Field{
 		{Name: "status", Type: String, Enum: []string{"new", "paid"}, Filter: true},
 		{Name: "price", Type: Int, Optional: true},

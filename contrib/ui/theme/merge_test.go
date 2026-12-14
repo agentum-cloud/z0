@@ -23,6 +23,7 @@ var (
 )
 
 func TestTheOrderOfTheLayers(t *testing.T) {
+	t.Parallel()
 	stored := Theme{
 		Light:  Tokens{"primary": "#050501"},
 		Shared: Tokens{"primary": "#060601", "ring": "#060602", "radius": "0.25rem"},
@@ -51,6 +52,7 @@ func TestTheOrderOfTheLayers(t *testing.T) {
 // A value of the light mode is never used in the dark mode, and the other way: a dark mode with no primary of its own gets the primary of the
 // default's dark mode, not the stored light one.
 func TestAValueNeverCrossesFromOneModeToTheOther(t *testing.T) {
+	t.Parallel()
 	stored := Theme{Light: Tokens{"primary": "#aa0000", "background": "#bb0000"}}
 	got := Merge(stored, Theme{}, defTheme)
 	if got.Light["primary"] != "#aa0000" || got.Light["background"] != "#bb0000" {
@@ -72,6 +74,7 @@ func TestAValueNeverCrossesFromOneModeToTheOther(t *testing.T) {
 }
 
 func TestMergingNothingGivesTheDefault(t *testing.T) {
+	t.Parallel()
 	d := Default()
 	got := Merge(Theme{}, Theme{}, d)
 	for _, m := range []Mode{Light, Dark} {
@@ -88,6 +91,7 @@ func TestMergingNothingGivesTheDefault(t *testing.T) {
 }
 
 func TestMergeDropsKeysOutsideTheClosedSet(t *testing.T) {
+	t.Parallel()
 	stored := Theme{Light: Tokens{"evil": "x", "--primary": "y", "spacing": "0rem"}, Shared: Tokens{"spacing": "0rem"}}
 	got := Merge(stored, Theme{}, defTheme)
 	for _, k := range []string{"evil", "--primary", "spacing"} {
@@ -101,6 +105,7 @@ func TestMergeDropsKeysOutsideTheClosedSet(t *testing.T) {
 }
 
 func TestMergeSharesNothingWithItsArguments(t *testing.T) {
+	t.Parallel()
 	stored := Theme{Light: Tokens{"primary": "#050501"}}
 	app, def := Theme{Dark: Tokens{"ring": "#040402"}}, defTheme
 	keep := [3]Theme{{Light: maps.Clone(stored.Light)}, {Dark: maps.Clone(app.Dark)}, Theme{
@@ -118,6 +123,7 @@ func TestMergeSharesNothingWithItsArguments(t *testing.T) {
 // What a person sees is the merged result, so the contrast of a stored change is checked on it: a stored background alone leaves the
 // default's foreground, and the pair can become unreadable though the stored theme holds no text colour.
 func TestTheContrastOfAStoredChangeIsCheckedOnTheMergedResult(t *testing.T) {
+	t.Parallel()
 	d := Default()
 	stored := Theme{Light: Tokens{"background": d.Light["foreground"]}} // the background becomes the colour of the text
 	fs := Contrast(Merge(stored, Theme{}, d))

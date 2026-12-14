@@ -16,6 +16,7 @@ import (
 // A not is Kleene's NOT (Lean Cond3 neg_sound, not_two_valued_opens): TRUE and FALSE swap, NULL stays NULL, so an allow row that waits on a
 // NULL fact closes and a deny row on it fires. A constant folds at bind; a not of a record's comparison is kept as a node.
 func TestNotIsKleene(t *testing.T) {
+	t.Parallel()
 	decl := []Field{{Name: "kind", Kind: "string"}, {Name: "none", Kind: "string"}}
 	env := Env{At: time.Unix(0, 0), Slots: map[string]Slot{
 		Subject:   {Fields: []Field{{Name: "amount", Kind: "int"}}},
@@ -86,6 +87,7 @@ func TestNotIsKleene(t *testing.T) {
 // A not of a row compiles into the three-valued conditions of the Plan and never wraps an Unless (the lead's ruling on 18.20, with
 // model.TestNotNeverWrapsAnUnless): the grammar has no Unless, so the scope of any bound row has a Not and no Unless in it.
 func TestNotNeverReachesTheScopeRule(t *testing.T) {
+	t.Parallel()
 	e := env(map[string]any{"region": "eu"}, map[string]any{"amount": "5"}, nil)
 	var walk func(ws []model.Where, nots, unless *int)
 	walk = func(ws []model.Where, nots, unless *int) {

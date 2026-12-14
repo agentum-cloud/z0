@@ -65,6 +65,7 @@ func (h hi) patchCiting(tok, id, body, r string) (int, map[string]any) {
 // A change of a key whose row needs approval is an ordinary PATCH that cites an approval_request (core's, not the module's): refused with
 // none, with one nobody voted on, and with one only its requester voted on; passes with the vote of a person who is no author of it, once.
 func TestSettingChangeCitesARequest(t *testing.T) {
+	t.Parallel()
 	h := newHIWith(t, newPG(t), settings.Setting{}, []z0.Option{settings.Plugin(), z0.WithSeed([]byte(fourEyesTables))})
 	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"20"}`), "id") // a create is no patch: the row leaves it open
 	body := `{"value":"50"}`

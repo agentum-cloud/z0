@@ -34,6 +34,8 @@ func archiveRow() operation {
 // TestAMoveIsOneMoreRow is the guard of the table: a row appended to operations, and nothing else, has its route and a
 // handler that runs, its control in the hypermedia document, its path and operationId in OpenAPI, its place in /batch and in
 // the batch enum, its Idempotency-Key replay, and is refused by a Rule that denies what it does.
+//
+//testhygiene:serial writes moreRows, package state other tests share
 func TestAMoveIsOneMoreRow(t *testing.T) {
 	moreRows.Set(func(r model.Resource) []operation {
 		if r.Name != "note" {
@@ -128,6 +130,8 @@ func TestAMoveIsOneMoreRow(t *testing.T) {
 
 // TestTheTableIsBuiltOncePerHandler: the table of a resource is made when the Handler is, not for each record drawn, each
 // control, each item of a batch or each request.
+//
+//testhygiene:serial writes moreRows, package state other tests share
 func TestTheTableIsBuiltOncePerHandler(t *testing.T) {
 	built := 0
 	moreRows.Set(func(model.Resource) []operation { built++; return nil })

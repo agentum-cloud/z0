@@ -17,6 +17,7 @@ import (
 // TestTheExplorerCannotBeMadeToRunWhatTheServerSends: the page puts every value on the
 // page as text, runs only its own script, and reaches only its own origin.
 func TestTheExplorerCannotBeMadeToRunWhatTheServerSends(t *testing.T) {
+	t.Parallel()
 	w := httptest.NewRecorder()
 	Page(w, httptest.NewRequest("GET", "/_explorer", nil))
 	csp := w.Header().Get("Content-Security-Policy")
@@ -67,6 +68,7 @@ func TestTheExplorerCannotBeMadeToRunWhatTheServerSends(t *testing.T) {
 // TestTheFieldsTableHasTheDescription: the Comment of a field is in the form document, so the table of fields has a column for it;
 // the cell is a text node made by el, which is covered by the test above.
 func TestTheFieldsTableHasTheDescription(t *testing.T) {
+	t.Parallel()
 	if !regexp.MustCompile(`"limits", "description"\]`).Match(pageHTML) || !strings.Contains(string(pageHTML), `el("td", {}, f.description || "")`) {
 		t.Error("the Fields table has no description column")
 	}
@@ -74,6 +76,7 @@ func TestTheFieldsTableHasTheDescription(t *testing.T) {
 
 // TestTheFieldsTableShowsImmutable: the table has an immutable column, and its cell says yes for an immutable field and nothing for another.
 func TestTheFieldsTableShowsImmutable(t *testing.T) {
+	t.Parallel()
 	page := string(pageHTML)
 	if !regexp.MustCompile(`"required", "immutable", "default"`).MatchString(page) || !strings.Contains(page, `el("td", {}, f.immutable ? "yes" : "")`) {
 		t.Error("the Fields table has no immutable column that says yes for an immutable field and nothing for another")
@@ -83,6 +86,7 @@ func TestTheFieldsTableShowsImmutable(t *testing.T) {
 // TestAnImmutableFieldIsReadOnlyInTheUpdateForms: the input of an immutable field is locked in the PUT and PATCH controls, and
 // only there (a create sets it). The page is not run here: the test holds the one line and the two methods it names.
 func TestAnImmutableFieldIsReadOnlyInTheUpdateForms(t *testing.T) {
+	t.Parallel()
 	page := string(pageHTML)
 	if !strings.Contains(page, `if (f.immutable && READ_ONLY_ON.includes(c.method)) input[`) {
 		t.Fatal("the form does not lock an immutable field by the method of the control")
@@ -108,6 +112,7 @@ func TestAnImmutableFieldIsReadOnlyInTheUpdateForms(t *testing.T) {
 // TestEveryTypeHasAnInputKind: the page draws a field by the name of its type, so a type
 // added to model.Types without a row in the page's KINDS would be drawn by a guess.
 func TestEveryTypeHasAnInputKind(t *testing.T) {
+	t.Parallel()
 	m := regexp.MustCompile(`(?s)const KINDS = \{(.*?)\}`).FindSubmatch(pageHTML)
 	if m == nil {
 		t.Fatal("the page has no KINDS table")
@@ -125,6 +130,7 @@ func TestEveryTypeHasAnInputKind(t *testing.T) {
 // TestTheTokenFieldIsOnlyForAServiceThatNeedsOne: the marker is in the page of WithAuth and in no other, the token field is a password
 // input, the token goes in an Authorization header and lives in a variable, and a problem is drawn as text.
 func TestTheTokenFieldIsOnlyForAServiceThatNeedsOne(t *testing.T) {
+	t.Parallel()
 	plain, auth := httptest.NewRecorder(), httptest.NewRecorder()
 	Page(plain, httptest.NewRequest("GET", "/_explorer", nil))
 	AuthPage(auth, httptest.NewRequest("GET", "/_explorer", nil))
@@ -155,6 +161,7 @@ func TestTheTokenFieldIsOnlyForAServiceThatNeedsOne(t *testing.T) {
 // and no field of the record, and does not fill them with the record's values (a move sends what the user typed). The page is not run
 // here: the test holds the two lines that say it.
 func TestAControlThatNamesItsFieldsDrawsThoseAndStartsThemEmpty(t *testing.T) {
+	t.Parallel()
 	page := string(pageHTML)
 	for _, line := range []string{
 		`const fs = c.fields || (!asQuery && c.type ? fields || [] : []);`,
@@ -170,6 +177,7 @@ func TestAControlThatNamesItsFieldsDrawsThoseAndStartsThemEmpty(t *testing.T) {
 // (the server's flag, read from the control and nowhere else), and asks before anything is sent. The page is not
 // run here: the test holds the lines that say it, and that no other member decides it.
 func TestAHighImpactControlAsksBeforeItRuns(t *testing.T) {
+	t.Parallel()
 	page := string(pageHTML)
 	ask := `if (c.high_impact === true && !confirm(name + " (" + c.method + " " + c.href + ") pays, deletes or sends outside. Run it?")) return;`
 	send := `const r = await send(c.method, href,`

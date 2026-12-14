@@ -16,6 +16,7 @@ type fakeWriter struct{ noWriter }
 // TestHookedIsTheOneKeyOfAHooksServices: InHook is true only where a Reader of a write in flight is carried (a Hook, a Match), false in a
 // plain context (a Do) and in a question's, and each service answers what it was given or, outside a Hook, ErrNoReader and ErrNoWriter.
 func TestHookedIsTheOneKeyOfAHooksServices(t *testing.T) {
+	t.Parallel()
 	var stepped string
 	hooked := WithHooked(context.Background(), &Hooked{
 		Reader: fakeReader{}, Writer: fakeWriter{},

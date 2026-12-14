@@ -76,6 +76,7 @@ func sourceHash(root string) (string, error) {
 // `bin/check --web` builds again and compares both); the hash of the sources it was built from is committed, and a source, the lockfile or a
 // build setting that changed without a new build fails here, on any machine.
 func TestTheBundleIsTheBuildOfTheSources(t *testing.T) {
+	t.Parallel()
 	want, err := os.ReadFile("dist.hash")
 	if err != nil {
 		t.Fatal(err)
@@ -115,6 +116,7 @@ func distSums(fsys fs.FS) (string, error) {
 // dist.hash binds the sources and not the files of dist: this binds the files. The bundle this module embeds is what the build wrote, byte
 // for byte; a dist edited by hand, or built from packages other than the lockfile's, fails here with no Node.
 func TestTheEmbeddedBundleIsTheFilesTheBuildWrote(t *testing.T) {
+	t.Parallel()
 	want, err := os.ReadFile("dist.sums")
 	if err != nil {
 		t.Fatal(err)
@@ -169,6 +171,7 @@ func hashOf(t *testing.T, root string) string {
 
 // A checkout on a machine that writes CRLF (core.autocrlf) must hash like one that writes LF; a binary file is read as it is.
 func TestTheHashOfTheSourcesIsTheSameForLFAndCRLFCheckouts(t *testing.T) {
+	t.Parallel()
 	lf := webTree(t, map[string]string{"src/b.ts": "x\ny\n", "src/f.bin": "a\x00b\ny\n"})
 	crlf := webTree(t, map[string]string{
 		"index.html": "<html>\r\n</html>\r\n", "package.json": "{}\r\n", "pnpm-lock.yaml": "a: 1\r\n", "pnpm-workspace.yaml": "b: 2\r\n",
@@ -185,6 +188,7 @@ func TestTheHashOfTheSourcesIsTheSameForLFAndCRLFCheckouts(t *testing.T) {
 
 // What the build reads is in the hash, and what it does not read is not.
 func TestTheHashOfTheSourcesHoldsWhatTheBuildReads(t *testing.T) {
+	t.Parallel()
 	base := hashOf(t, webTree(t, nil))
 	for name, extra := range map[string]map[string]string{
 		"an .env.production file": {".env.production": "X=1\n"},
@@ -213,6 +217,7 @@ func TestTheHashOfTheSourcesHoldsWhatTheBuildReads(t *testing.T) {
 
 // The Node walk skips a symbolic link and a Go walk would read through it: both refuse one (scripts/repro.sh tries the Node side).
 func TestASymbolicLinkInTheSourcesIsRefused(t *testing.T) {
+	t.Parallel()
 	for name, link := range map[string]string{"src/link.ts": "src/a.ts", "package.json": "tsconfig.json", ".env": "tsconfig.json"} {
 		root := webTree(t, nil)
 		path := filepath.Join(root, filepath.FromSlash(name))

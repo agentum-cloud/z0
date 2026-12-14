@@ -125,7 +125,10 @@ func propAgrees(t *testing.T, store string, trials int) {
 	t.Logf("%s: %d documents, %d answers that keep some records and drop others, %d writes allowed and %d denied; skipped as invalid: %v", store, used, mixed, wr.allowed, wr.denied, skipped)
 }
 
-func TestCompileAgreesWithEvalOnRandomTablesPostgreSQL(t *testing.T) { propAgrees(t, "postgres", 100) }
+func TestCompileAgreesWithEvalOnRandomTablesPostgreSQL(t *testing.T) {
+	t.Parallel()
+	propAgrees(t, "postgres", 100)
+}
 
 type writeTally struct{ allowed, denied int }
 

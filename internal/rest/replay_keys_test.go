@@ -42,6 +42,7 @@ func replayedBy(w *httptest.ResponseRecorder) bool {
 // TestReplayOfAWriteThatFalsifiedItsRule (Lean Replay.lean, law 1): a rule that allows a write of a draft only is not asked again by the
 // replay, which would find the record no longer a draft and refuse its own write: the client would retry with a new key and write twice.
 func TestReplayOfAWriteThatFalsifiedItsRule(t *testing.T) {
+	t.Parallel()
 	draftOnly := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
 		if (req.Op == model.OpPatch || req.Op == model.OpDelete) && req.Old["title"] != "draft" {
 			return model.Deny(), nil
@@ -73,6 +74,7 @@ func TestReplayOfAWriteThatFalsifiedItsRule(t *testing.T) {
 // of a delete shows the record it hid, so its replay asks the get of the deleted records, which a rule may hide (a 403); the plain 204
 // shows none, and asks the names kept alone.
 func TestHyperReplayOfDeleteAsksGetWithDeleted(t *testing.T) {
+	t.Parallel()
 	hideTrash := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
 		if req.Op == model.OpGet && req.IncludeDeleted {
 			return model.Deny(), nil
@@ -111,6 +113,7 @@ func TestHyperReplayOfDeleteAsksGetWithDeleted(t *testing.T) {
 // TestKeyOwner: the internal handler's owner is a name no client has, and a client's is its actor and the Via, the empty actor included; an
 // actor that starts with the separator is escaped, so no two owners are one.
 func TestKeyOwner(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ handler, by, via, want string }{
 		{"h", "by", "via", "\x1fz0:internal:h:by"},
 		{"", "", "", model.ViaSep},
@@ -126,6 +129,7 @@ func TestKeyOwner(t *testing.T) {
 // TestOnlyTheOpenRowIsInline: the open of a File field is the one row that shows the bytes inline, whatever the names are: a File field
 // called open_scan and a move called open_case change nothing.
 func TestOnlyTheOpenRowIsInline(t *testing.T) {
+	t.Parallel()
 	r := model.Resource{Name: "job", Plural: "jobs", Moves: []model.Move{{Name: "open_case", Field: "s", To: "x"}},
 		Fields: []model.Field{{Name: "s", Type: model.String, MaxLength: 5, Optional: true}, {Name: "open_scan", Type: model.File, Accept: []string{"image/png"}, MaxSize: 100}}}
 	inline := map[string]bool{}
@@ -149,6 +153,7 @@ func TestOnlyTheOpenRowIsInline(t *testing.T) {
 // TestAgentTokenDoesNotReplayPersonsKey (Lean Replay.lean, law 4): a key is kept under the actor and its Via, so the agent that sends the
 // person's key with the same request writes again, and each one's own retry replays.
 func TestAgentTokenDoesNotReplayPersonsKey(t *testing.T) {
+	t.Parallel()
 	h, err := Handler([]model.Resource{order}, testdb.NewStore(t, order))
 	if err != nil {
 		t.Fatal(err)

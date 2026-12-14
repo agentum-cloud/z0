@@ -30,6 +30,7 @@ func faultsOf(err error) []pc {
 }
 
 func TestParseTable(t *testing.T) {
+	t.Parallel()
 	deep := func(n int) string { // n nested alls around one atom
 		return strings.Repeat(`{"all":[`, n) + `{"field":"a","eq":1}` + strings.Repeat(`]}`, n)
 	}
@@ -131,6 +132,7 @@ func TestParseTable(t *testing.T) {
 
 // Marshal writes the canonical form, and parsing it again and writing it gives the same bytes.
 func TestRoundTripCanonical(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		`{ "eq" : 5 , "field" : "a" }`:                                    `{"field":"a","eq":5}`,
 		`{"field":"a","gt":500.00}`:                                       `{"field":"a","gt":500.00}`,
@@ -165,6 +167,7 @@ func TestRoundTripCanonical(t *testing.T) {
 
 // Every atom of the table, inside a node and alone: the same atom, the same codes.
 func TestAtomAloneEqualsAtomInNode(t *testing.T) {
+	t.Parallel()
 	atoms := []string{
 		`"eq":5`, `"gt":500.00`, `"lte":"x"`, `"eq":true`, `"in":["create","ship"]`, `"in":[{"ref":"$actor.id"}]`,
 		`"eq":{"ref":"$request.action"}`, `"gte":{"now":"-72h"}`, `"lt":{"now":"1h30m"}`,
@@ -199,6 +202,7 @@ func TestAtomAloneEqualsAtomInNode(t *testing.T) {
 }
 
 func TestValuesAreRead(t *testing.T) {
+	t.Parallel()
 	n, err := ParseNode([]byte(`{"field":"a","in":["s",12.50,false,{"ref":"$steps.calc.value"},{"ref":"$actor.region"},{"now":"-72h"}]}`))
 	if err != nil {
 		t.Fatal(err)
@@ -226,6 +230,7 @@ func TestValuesAreRead(t *testing.T) {
 
 // The error is the shape of the errors of a 400 invalid_record.
 func TestErrorJSON(t *testing.T) {
+	t.Parallel()
 	_, err := ParseNode([]byte(`{"all":[{"field":"a","eq":1,"eq":2},{"field":"b"}]}`))
 	b, _ := json.Marshal(err)
 	want := `{"errors":[{"field":"/all/0/eq","code":"duplicate_key","detail":"the member \"eq\" is given twice"},` +
@@ -241,6 +246,7 @@ func TestErrorJSON(t *testing.T) {
 
 // A document with a pointer-hostile name: the pointer is escaped and cut.
 func TestPointerEscapeAndCut(t *testing.T) {
+	t.Parallel()
 	_, err := ParseNode([]byte(`{"a/b~c":1,"field":"a","eq":1}`))
 	if got := faultsOf(err); !slices.Equal(got, []pc{{"/a~1b~0c", FaultUnknownKey}}) {
 		t.Errorf("escape: %v", got)
@@ -255,6 +261,7 @@ func TestPointerEscapeAndCut(t *testing.T) {
 
 // Hostile documents are refused fast and with bounded work.
 func TestHostileDocuments(t *testing.T) {
+	t.Parallel()
 	big := `{"field":"a","eq":"` + strings.Repeat("x", MaxBytes) + `"}`
 	if got := faultsOf(parseErr(big)); !slices.Equal(got, []pc{{"", FaultTooLarge}}) {
 		t.Errorf("a document over MaxBytes: %v", got)
@@ -303,6 +310,7 @@ func hasCode(got []pc, code string) bool {
 	return false
 }
 
+//testhygiene:serial testing.AllocsPerRun panics while a parallel test runs
 func TestHostileAllocationIsBounded(t *testing.T) {
 	docs := []string{
 		strings.Repeat("[", MaxBytes),
@@ -322,6 +330,7 @@ func TestHostileAllocationIsBounded(t *testing.T) {
 }
 
 func TestDuration(t *testing.T) {
+	t.Parallel()
 	ok := map[string]time.Duration{"72h": 72 * time.Hour, "-72h": -72 * time.Hour, "+15m": 15 * time.Minute, "1h30m": 90 * time.Minute, "90s": 90 * time.Second, "0s": 0}
 	for s, want := range ok {
 		d, code, _ := ParseDuration(s)

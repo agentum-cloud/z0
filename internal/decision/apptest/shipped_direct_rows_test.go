@@ -17,6 +17,7 @@ import (
 // An `eq true` was an allow row's conjunct and an `ne true` or `eq false` a deny row's: the first form stays in allow rows, the second in deny
 // rows, in every seed and table the repository ships. The check reads the JSON.
 func TestShippedDirectRowsKeepPolarity(t *testing.T) {
+	t.Parallel()
 	files := []string{
 		"examples/identity/seed.json", "examples/identity/testdata/seed.json", "examples/settings-approval/policy/seed.json",
 		"contrib/identity/testdata/tables.json", "internal/decision/seeds/decisions.json",

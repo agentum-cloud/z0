@@ -19,6 +19,7 @@ var shareRes = Resource{Name: "share", Plural: "shares", Uniques: []Unique{{Name
 }}
 
 func TestWhatIsIndexedIsTheLeadingColumnOfAnIndexZ0Declares(t *testing.T) {
+	t.Parallel()
 	for field, want := range map[string]bool{
 		"id": true, "doc_id": true, "code": true, "level": true, "team": true, "created_at": true, "updated_at": true,
 		"status": false, "deleted_at": false, "nothing": false,
@@ -35,6 +36,7 @@ func TestWhatIsIndexedIsTheLeadingColumnOfAnIndexZ0Declares(t *testing.T) {
 }
 
 func TestAReadIsNarrowedByATopLevelEqOnAnIndexedColumn(t *testing.T) {
+	t.Parallel()
 	outer := func(f string) *Expr { return &Expr{Op: ExprOuter, Field: f} }
 	lit := &Expr{Op: ExprLit, Type: String, Value: "x"}
 	eq := func(field string, v any) Where { return Where{Field: field, Cmp: Eq, Value: v} }
@@ -70,6 +72,7 @@ func TestAReadIsNarrowedByATopLevelEqOnAnIndexedColumn(t *testing.T) {
 // A self edge has a full index (a walk and the depth check of a write read deleted rows too, 15.B S4); an edge to another resource only
 // its live one, if any.
 func TestASelfEdgeHasAFullIndex(t *testing.T) {
+	t.Parallel()
 	folder := Resource{Name: "folder", Plural: "folders", Fields: []Field{{Name: "parent", Type: Ref, Target: "folder", Optional: true}}}
 	want := Index{Name: "folders_parent_idx", Columns: []string{"parent"}}
 	if ixs := folder.Table().Indexes; !slices.ContainsFunc(ixs, func(ix Index) bool { return reflect.DeepEqual(ix, want) }) {
@@ -83,6 +86,7 @@ func TestASelfEdgeHasAFullIndex(t *testing.T) {
 }
 
 func TestAReadExprIsNarrowedByItsTargetsIndexes(t *testing.T) {
+	t.Parallel()
 	folder := Resource{Name: "folder", Plural: "folders", Fields: []Field{{Name: "parent", Type: Ref, Target: "folder", Optional: true}}}
 	peers := map[string]Resource{"share": shareRes, "folder": folder}
 	by := func(field string) []Where {

@@ -24,6 +24,7 @@ var item = model.Resource{Name: "Item", Fields: []model.Field{
 // TestPrepare drives the rules of a body with no HTTP: system fields dropped, values
 // normalized, defaults given, then every fault listed in field order, unknown members last.
 func TestPrepare(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		rec   model.Record
 		patch bool
@@ -71,6 +72,7 @@ func TestPrepare(t *testing.T) {
 
 // TestCheckOneFaultMessage: a single fault is its own sentence.
 func TestCheckOneFaultMessage(t *testing.T) {
+	t.Parallel()
 	err := Check(item, model.Record{"name": "a", "state": "open", "extra": true})
 	if err == nil || err.Error() != `unknown field "extra"` {
 		t.Errorf("got %v", err)
@@ -80,6 +82,7 @@ func TestCheckOneFaultMessage(t *testing.T) {
 // TestFaultsAreCappedAt20: a body of many unknown members lists the first 20
 // and counts the rest, so the problem document stays small.
 func TestFaultsAreCappedAt20(t *testing.T) {
+	t.Parallel()
 	rec := model.Record{"name": "a"}
 	for i := range 50000 {
 		rec[fmt.Sprintf("x%05d", i)] = i
@@ -95,6 +98,7 @@ func TestFaultsAreCappedAt20(t *testing.T) {
 
 // An Int is written as its number, so a value is stored and read back as the same text; what is no Int stays, for Check to refuse.
 func TestPrepareWritesAnIntAsItsNumber(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{"-0": "0", "+1": "1", "007": "7", "-7": "-7", "0": "0", "1e0": "1e0", "1.5": "1.5"} {
 		rec := model.Record{"name": "n", "count": json.Number(in)}
 		err := Prepare(item, rec, false)

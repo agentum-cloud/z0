@@ -78,6 +78,7 @@ func rowJudge(t *testing.T, doc string, stamp model.Stamp, writers []model.Autho
 }
 
 func TestRowFieldsOfAnAggregatedRecordTwin(t *testing.T) {
+	t.Parallel()
 	T, F, N := model.TriTrue, model.TriFalse, model.TriUnknown
 	W := func(actor string, via ...string) model.Author {
 		return model.Author{Actor: actor, Via: strings.Join(via, rowSep)}
@@ -116,6 +117,7 @@ func TestRowFieldsOfAnAggregatedRecordTwin(t *testing.T) {
 
 // The writers of a resource that keeps none, and a field it has not, are refused when the rule is saved, never read as NULL.
 func TestRowFieldsAreCheckedAtSave(t *testing.T) {
+	t.Parallel()
 	r := specimen
 	r.Peers = map[string]model.Resource{"specimen": specimen, "approval": rowApprovals}
 	agg := func(where model.Cond) model.Cond {

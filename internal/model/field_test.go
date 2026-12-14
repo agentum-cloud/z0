@@ -24,6 +24,7 @@ var ticket = Resource{
 }
 
 func TestFieldRulesAreHeldToTheType(t *testing.T) {
+	t.Parallel()
 	if err := ticket.Validate(); err != nil {
 		t.Fatalf("the ticket is valid: %v", err)
 	}
@@ -63,6 +64,7 @@ func TestFieldRulesAreHeldToTheType(t *testing.T) {
 
 // The message of a MinLength above the effective maximum says which maximum it is.
 func TestMinLengthAboveTheMaximumSaysWhichOne(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		f    Field
 		want string
@@ -78,6 +80,7 @@ func TestMinLengthAboveTheMaximumSaysWhichOne(t *testing.T) {
 
 // A Time Default given as a time.Time is refused with a message that says what to give.
 func TestATimeDefaultThatIsATimeSaysItIsAnRFC3339String(t *testing.T) {
+	t.Parallel()
 	f := Field{Name: "at", Type: Time, Optional: true, Default: time.Now()}
 	if err := f.validateRules(); err == nil || !strings.Contains(err.Error(), "RFC 3339 string") {
 		t.Errorf("got %v, want a message that names an RFC 3339 string", err)

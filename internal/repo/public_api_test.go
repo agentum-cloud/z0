@@ -17,6 +17,7 @@ import (
 // internal/ of the core module. Go allows it, since their import paths lie under the core's, but a module that does it cannot be built
 // by a user of the library and an example that does it teaches an API nobody can call.
 func TestContribAndExamplesUseThePublicAPIOnly(t *testing.T) {
+	t.Parallel()
 	const internal = "github.com/agentum-cloud/z0/internal/"
 	seen := 0
 	for _, dir := range []string{"contrib", "examples"} {

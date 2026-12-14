@@ -103,6 +103,8 @@ var (
 // 15.7 S18, the laws of Z0laws StepUp over HTTP on PostgreSQL, for a row on the request alone: challenge_iff_lift (a refusal the
 // stronger login lifts is the 401 that asks for it, one that nothing lifts the 403), challenge_lifts (the login asked is let in),
 // reask_pure (the challenged write stores nothing) and no_amr_no_challenge (a key, a client_credentials token, an undetermined row).
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestStepUpARowOnTheRequestChallengesListGetAndWrites(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
@@ -137,6 +139,8 @@ func TestStepUpARowOnTheRequestChallengesListGetAndWrites(t *testing.T) {
 
 // challenge_where_row_shows: a row on a record field is a filter: the record it hides is absent from a list and a get of it is 404, with
 // no challenge; a write the re-ask lifts on a record the caller reads is the 401 with the row.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestStepUpARowOnTheRecordFiltersAndAWriteIsChallenged(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {

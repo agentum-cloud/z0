@@ -56,6 +56,7 @@ func oldFingerprint(method, path, body string) []byte {
 }
 
 func TestNoStoredFingerprintIsAHashOfASecretValue(t *testing.T) {
+	t.Parallel()
 	store := testdb.NewStore(t, vault)
 	h := vaultServer(t, store)
 	if w := keyed(h, "POST", "/vaults", `{"label":"a","pin":"1234"}`, "k"); w.Code != 201 {
@@ -69,6 +70,7 @@ func TestNoStoredFingerprintIsAHashOfASecretValue(t *testing.T) {
 }
 
 func TestAReplayWithAnotherSecretValueIsAReplay(t *testing.T) {
+	t.Parallel()
 	store := testdb.NewStore(t, vault)
 	h := vaultServer(t, store)
 	first := keyed(h, "POST", "/vaults", `{"label":"a","pin":"1234"}`, "k")
@@ -94,6 +96,7 @@ func TestAReplayWithAnotherSecretValueIsAReplay(t *testing.T) {
 }
 
 func TestABatchReplayWithAnotherSecretValueIsAReplayToo(t *testing.T) {
+	t.Parallel()
 	h := vaultServer(t, testdb.NewStore(t, vault))
 	op := func(label, pin string) string {
 		return `{"operations":[{"resource":"vaults","op":"create","body":{"label":"` + label + `","pin":"` + pin + `"}}]}`
@@ -113,6 +116,7 @@ func TestABatchReplayWithAnotherSecretValueIsAReplayToo(t *testing.T) {
 // The first format (a bare SHA-256 of the whole body) is read no more (18.30, D192): a row of it is another request than any, so its key
 // is refused for the same body too, and nothing is written twice.
 func TestARowOfTheFirstFormatIsNoReplay(t *testing.T) {
+	t.Parallel()
 	store := testdb.NewStore(t, vault)
 	h := vaultServer(t, store)
 	if first := keyed(h, "POST", "/vaults", `{"label":"a","pin":"1234"}`, "k"); first.Code != 201 {
@@ -145,6 +149,7 @@ func TestARowOfTheFirstFormatIsNoReplay(t *testing.T) {
 
 // Two app instances on one database accept each other's replay: the fingerprint needs no key of the process.
 func TestTwoInstancesAcceptEachOthersReplay(t *testing.T) {
+	t.Parallel()
 	store := testdb.NewStore(t, vault)
 	a, b := vaultServer(t, store), vaultServer(t, store)
 	first := keyed(a, "POST", "/vaults", `{"label":"a","pin":"1234"}`, "k")
@@ -167,6 +172,7 @@ var safe = model.Resource{
 }
 
 func TestAMoveWhoseInputIsASecretKeepsNoHashOfIt(t *testing.T) {
+	t.Parallel()
 	store := testdb.NewStore(t, safe)
 	h, err := Handler([]model.Resource{safe}, store)
 	if err != nil {

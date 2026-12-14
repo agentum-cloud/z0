@@ -14,6 +14,7 @@ import (
 // The reference $request.handler is NULL for no handler wherever it stands, an aggregate's where too, and the name it is bound under is no
 // document's to say.
 func TestTheBoundNameOfTheHandlerReference(t *testing.T) {
+	t.Parallel()
 	in := []byte(`[{"name":"n","value":{"count":{"resource":"item","where":{"field":"owner","eq":{"ref":"$request.handler"}}}}}]`)
 	bound, err := decision.ParseInputs(in)
 	if err != nil {

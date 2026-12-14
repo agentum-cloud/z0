@@ -20,6 +20,7 @@ import (
 // The cases of the switch in parseQuery are exactly the names of model.ListParams,
 // so a parameter added to the handler alone (or to the table alone) fails here.
 func TestParseQueryCasesAreTheListParams(t *testing.T) {
+	t.Parallel()
 	f, err := parser.ParseFile(token.NewFileSet(), "handler_list.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +56,7 @@ func TestParseQueryCasesAreTheListParams(t *testing.T) {
 // Every list parameter is in the OpenAPI document, and in the search control unless the client gets it from a link. The
 // resource has an edge: a resource with none has no expand.
 func TestListParamsAreInTheSpecAndTheSearchControl(t *testing.T) {
+	t.Parallel()
 	in := func(docs []map[string]any, name string) bool {
 		return slices.ContainsFunc(docs, func(d map[string]any) bool { return d["name"] == name })
 	}
@@ -76,6 +78,7 @@ func TestListParamsAreInTheSpecAndTheSearchControl(t *testing.T) {
 // The Enum of a filtered field is one fact: the 400 on a value outside it, the options of the
 // search control and the enum of the OpenAPI parameter all come from model.Param.
 func TestEnumFilterHasOneHome(t *testing.T) {
+	t.Parallel()
 	var enum []string
 	for _, p := range listParams(ticket) {
 		if p["name"] == "status" {
@@ -98,6 +101,7 @@ func TestEnumFilterHasOneHome(t *testing.T) {
 // A write row carries what it does, the same function the route and the batch call: a row with none is refused when the Handler
 // is made, so the batch cannot meet one.
 func TestBatchCoversWrites(t *testing.T) {
+	t.Parallel()
 	rows := batchRows(operations(ticket))
 	for _, row := range rows {
 		if row.run == nil {
@@ -112,6 +116,7 @@ func TestBatchCoversWrites(t *testing.T) {
 // Every answer with a body, an error as well as a record, is written by writeBody and so carries
 // the same Cache-Control; and the not-found error of a Store is the one problemFor maps to 404.
 func TestEveryAnswerWithABodyIsWrittenOnce(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	for _, c := range []struct{ method, path, body string }{
 		{"GET", "/tickets/6f9619ff-8b86-4011-b42d-00c04fc964ff", ""}, // a problem
@@ -132,6 +137,7 @@ func TestEveryAnswerWithABodyIsWrittenOnce(t *testing.T) {
 // The length of an Idempotency-Key is maxKey in the check, in the text of the 400 and in the OpenAPI
 // document; and the Location of a created record starts with the collection URL.
 func TestKeyLengthAndCollectionHaveOneHome(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	w := keyed(h, "POST", "/tickets", `{"title":"abc"}`, strings.Repeat("k", maxKey+1))
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "1 to "+strconv.Itoa(maxKey)+" printable") {

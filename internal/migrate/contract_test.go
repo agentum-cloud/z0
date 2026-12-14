@@ -17,6 +17,7 @@ import (
 // the foreign key that deletes nothing. The text is written here by hand and no golden accepts a change (no Z0_UPDATE).
 
 func TestTheColumnTypePerFieldType(t *testing.T) {
+	t.Parallel()
 	str := func(n string, ty model.Type) model.Field { return model.Field{Name: n, Type: ty, MaxLength: 50} }
 	realm, err := migrate.Realm([]model.Resource{
 		{Name: "customer", Plural: "customers", Fields: []model.Field{str("name", model.String)}},
@@ -38,6 +39,7 @@ func TestTheColumnTypePerFieldType(t *testing.T) {
 }
 
 func TestTheInternalTablesAreWhatTheDocsListAndTheForeignKeyDeletesNothing(t *testing.T) {
+	t.Parallel()
 	realm, err := migrate.Realm(edges, model.OutboxTable)
 	if err != nil {
 		t.Fatal(err)

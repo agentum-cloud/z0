@@ -16,6 +16,7 @@ import (
 )
 
 func TestRun(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := "package shop\n\nimport \"github.com/agentum-cloud/z0\"\n\ntype A struct{ z0.Schema }\n"
 	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte(src), 0o644); err != nil {
@@ -54,6 +55,7 @@ func TestRun(t *testing.T) {
 
 // dir/... reaches the tool: it writes the file of the module packages under dir, with Seed, and -check sees a seed file change.
 func TestRunWalksModules(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	files := map[string]string{
 		"go.mod":                "module example.com/shop\n",
@@ -87,6 +89,7 @@ func TestRunWalksModules(t *testing.T) {
 // TestInitWritesNoPolicyDocument: init writes no policy directory and no document of rows; the generated main.go wires the decision tables
 // (core wires them), names no owner and no policy module, and holds no rule and no devNoLogin.
 func TestInitWritesNoPolicyDocument(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{nil} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/shop\n\ngo 1.27\n\nrequire github.com/agentum-cloud/z0 v0.0.0\n"), 0o644); err != nil {
@@ -115,6 +118,7 @@ func TestInitWritesNoPolicyDocument(t *testing.T) {
 
 // TestInitWritesNothingWhenItCannotStart: an existing z0 directory and an unknown flag (each exit 2) leave the directory as it was.
 func TestInitWritesNothingWhenItCannotStart(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		args []string
 		pre  func(dir string)
@@ -136,6 +140,7 @@ func TestInitWritesNothingWhenItCannotStart(t *testing.T) {
 }
 
 func TestInitExitCodes(t *testing.T) {
+	t.Parallel()
 	write := func(dir, name, content string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
@@ -181,6 +186,7 @@ func TestInitExitCodes(t *testing.T) {
 
 // TestInitQuotesTheModule: a module path is text from the user's go.mod; main.go keeps it inside its import string.
 func TestInitQuotesTheModule(t *testing.T) {
+	t.Parallel()
 	for _, mod := range []string{"example.com/a/v2", `a"b`, `a\b`, "a`b", `a";import"os`} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+mod+" // c\n\nrequire github.com/agentum-cloud/z0 v0.0.0\n"), 0o644); err != nil {
@@ -217,6 +223,7 @@ func countFiles(t *testing.T, dir string) (n int) {
 
 // TestAFlagMistakePrintsTheUsageOnce: `z0 generate -bogus` says what is wrong and prints the usage text once, exit 2.
 func TestAFlagMistakePrintsTheUsageOnce(t *testing.T) {
+	t.Parallel()
 	var out, errb bytes.Buffer
 	if code := run([]string{"generate", "-bogus"}, &out, &errb); code != 2 || strings.Count(errb.String(), "usage:") != 1 || !strings.Contains(errb.String(), "-bogus") {
 		t.Fatalf("exit %d: %q", code, errb.String())

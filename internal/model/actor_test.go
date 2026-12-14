@@ -9,6 +9,7 @@ import (
 )
 
 func TestActorInTheContext(t *testing.T) {
+	t.Parallel()
 	if got := ActorFrom(context.Background()); got != (Actor{}) {
 		t.Errorf("no actor named: %+v", got)
 	}

@@ -48,6 +48,7 @@ func (s *vanishing) Do(ctx context.Context, fn func(model.Tx) error) error {
 // TestAWriteRunAgainForgetsTheFirstRun: the first run found the record, the second finds it gone; the
 // answer is 404, not the first run's result for a change that was rolled back.
 func TestAWriteRunAgainForgetsTheFirstRun(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ method, body string }{{"PATCH", `{"total":7}`}, {"PUT", `{"number":"B","total":7}`}, {"DELETE", ""}} {
 		t.Run(tc.method, func(t *testing.T) {
 			s := &vanishing{Store: testdb.NewStore(t, order)}

@@ -17,6 +17,7 @@ import (
 // The engine's own PATCH (a handler's, a Hook's Writer, a Direct) is held to the HookSet declarations as a client's is: a body that names
 // the try or the mark of a compensation with another value than the stored one is a 400 "generated" (OpPatch is the operation of all of them).
 func TestAnEnginePatchNamingAHookSetFieldIsRefused(t *testing.T) {
+	t.Parallel()
 	rs := model.Link([]model.Resource{{Name: "job", Plural: "jobs", Fields: []model.Field{
 		{Name: "try", Type: model.Int, Optional: true, HookSet: true}, {Name: "undoing", Type: model.Bool, Optional: true, HookSet: true},
 		{Name: "note", Type: model.String, Optional: true}}}})

@@ -194,6 +194,7 @@ func refused(t *testing.T, what string, code int, body, row string) {
 // A key no row lists applies at once; a listed key changes only by a request that cites an approval_request another person voted on (the
 // rows of the seed say four eyes, and only a person votes).
 func TestAListedKeyChangesOnlyByARequestAnotherPersonVotedOn(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	if code, m := g.set("alice", "shop.api.max", "100"); code != 201 || m["status"] != "active" {
 		t.Fatalf("a key that is not listed: %d %v", code, m)
@@ -232,6 +233,7 @@ func TestAListedKeyChangesOnlyByARequestAnotherPersonVotedOn(t *testing.T) {
 // An AI asks and a person votes; the agent never votes, alone or through a person's name, and the person who stands behind it does not
 // count as a second one: the authors of a request are the actor and the agents it acts through.
 func TestAnAgentAsksAndAPersonVotes(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	id := g.listed("30")
 	r := g.ask("bot", "patch_setting", id, `{"value":"40"}`)
@@ -262,12 +264,14 @@ func TestAnAgentAsksAndAPersonVotes(t *testing.T) {
 // The value of a Redacted setting reaches no caller but carol, whom the hide row spares, by REST (list, get, filter, sort, a write), /batch
 // and MCP (the tool open), and carol reads it.
 func TestARedactedValueIsInvisibleExceptToTheActorTheHideRowSpares(t *testing.T) {
+	t.Parallel()
 	redactedIsInvisible(t, false)
 }
 
 // The table refuses a writer on a Redacted key as it refuses a reader: alice, whom the hide row does not spare, cannot create the key or
 // delete carol's row (the deny row hide, 403 on a create), and the answer holds no value. Carol writes.
 func TestTheTableRefusesAWriterOnARedactedKey(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	code, m := g.set("carol", "shop.net.hosts", `"`+secret+`"`)
 	if code != 201 {
@@ -292,11 +296,15 @@ func TestTheTableRefusesAWriterOnARedactedKey(t *testing.T) {
 // The same when the row says redacted=false for a key the release now declares Redacted (a row written by an older release in a rolling
 // deploy): the hide row reads the stamp, so the row is seen, but core hides its value from every caller, carol too, by this release's
 // declaration (it can only hide more), and the value is no filter or sort key.
-func TestAStaleRedactedFlagHidesNothingLess(t *testing.T) { redactedIsInvisible(t, true) }
+func TestAStaleRedactedFlagHidesNothingLess(t *testing.T) {
+	t.Parallel()
+	redactedIsInvisible(t, true)
+}
 
 // A caller who may not read a setting cannot tell by a request whether it exists: a request to change a Redacted setting, by a caller
 // the hide row does not spare, is refused as the request for an id that is not there is, and carol, who may read it, makes it.
 func TestARequestForARedactedSettingIsNoOracle(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	code, m := g.set("carol", "shop.net.hosts", `"`+secret+`"`)
 	if code != 201 {
@@ -323,6 +331,7 @@ func TestARequestForARedactedSettingIsNoOracle(t *testing.T) {
 // A request for a Redacted setting holds no value: bob, whom the hide row does not spare, and so gets a 404 on the setting, reads the request as it
 // is stored and learns nothing of the value, nor its digest. The run of the value passes; another value is a 409.
 func TestARequestForARedactedSettingHoldsNoValue(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	code, m := g.set("carol", "shop.net.hosts", `"a"`)
 	if code != 201 {

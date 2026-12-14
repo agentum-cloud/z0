@@ -32,6 +32,7 @@ func (g *rig) send(method, path, ifMatch string) (int, string) {
 // Test 17 (Law: Audit.erase_scrubs): the erase of a deleted record leaves the rows of its trail names only, with who and when kept, and one
 // erase row with no changes; the rows of another record keep their values.
 func TestEraseScrubsTheTrail(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
 	id := g.create("/notes", `{"title":"gone","body":"b-one","pin":"1234"}`)
 	other := g.create("/notes", `{"title":"stays"}`)
@@ -116,6 +117,7 @@ func allChanges(rs []row) []string {
 
 // A request never erases (or deletes) a row of the trail, whatever the rows say: the handler audit alone does, by core's pass.
 func TestARequestNeverErasesTheTrail(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
 	g.create("/notes", `{"title":"a"}`)
 	var id string
@@ -141,6 +143,7 @@ func TestARequestNeverErasesTheTrail(t *testing.T) {
 // resource and id, or a reference member that holds its id) and of every flow run that names it, to the names of the members; the trigger of this
 // plugin then masks the key `input` of the trail of the requests core masked. The same rows about another record keep their values.
 func TestEraseMasksTheInputOfTheApprovalsAndRunsThatNameIt(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, seedOf(table("order", allowAll), table("audit", allowAll)))
 	id := g.create("/orders", `{"title":"gone"}`)
 	other := g.create("/orders", `{"title":"stays"}`)

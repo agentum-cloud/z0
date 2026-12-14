@@ -7,6 +7,7 @@ import "testing"
 
 // A patch body may name a field unless the database, the module or z0 gives it its value, it never changes, or only a move changes it.
 func TestFieldPatchable(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		f    Field
 		want bool

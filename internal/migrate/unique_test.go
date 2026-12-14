@@ -18,6 +18,7 @@ import (
 // columns; Lint flags it as it flags any new unique index over existing rows (MF101), and the file fails (23505) while two live
 // rows hold the pair, so the duplicates have to be removed first. A pair with a null member, and a deleted row, are no duplicate.
 func TestATupleAddedToATableWithRows(t *testing.T) {
+	t.Parallel()
 	customers := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 100}}}
 	link := model.Resource{Name: "link", Plural: "links", Fields: []model.Field{
 		{Name: "customer_id", Type: model.Ref, Target: "customer", Filter: true},

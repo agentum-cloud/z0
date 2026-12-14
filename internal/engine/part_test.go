@@ -19,6 +19,7 @@ import (
 // enqueued (the part's message says what was written), and the writers of the whole are those of the parts' writes. The hook of a
 // resource that keeps writers sees them as req.Writers and finds no member of that name in the record, on every write.
 func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
+	t.Parallel()
 	var asked, hooked int
 	var hookWriters [][]model.Author
 	var leaked []string
@@ -167,6 +168,7 @@ func actors(ws []model.Author) []string {
 // A chain of parts (order, line, option) is bumped from the bottom to the top, each once, with the writer in every set; two resources that
 // are parts of each other end the walk at the record that was written, and two edges that name one record bump it once.
 func TestAChainOfPartsIsBumpedOnceAndACycleEnds(t *testing.T) {
+	t.Parallel()
 	allow := func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
 	ref := func(name, target string) model.Field {
 		return model.Field{Name: name, Type: model.Ref, Target: target, Part: true, Optional: true}

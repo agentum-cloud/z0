@@ -16,6 +16,7 @@ func edgeFixture() []Resource {
 }
 
 func TestLinkFillsTheOtherEnd(t *testing.T) {
+	t.Parallel()
 	rs := edgeFixture()
 	got := Link(rs)
 	if want := (Inbound{Name: "orders", From: "order", Plural: "orders", Field: "customer_id"}); len(got[0].Inbound) != 1 || got[0].Inbound[0] != want {
@@ -31,6 +32,7 @@ func TestLinkFillsTheOtherEnd(t *testing.T) {
 
 // A peer is the finished resource: its own Peers and Inbound are filled, so no reader copies Peers back before a nested walk.
 func TestAPeerCarriesItsPeersAndInbound(t *testing.T) {
+	t.Parallel()
 	b := Link(edgeFixture())[1].Peers["customer"]
 	if len(b.Peers) != 2 || b.Peers["order"].Peers == nil || len(b.Inbound) != 1 {
 		t.Errorf("the peer customer: %d peers, %d inbound", len(b.Peers), len(b.Inbound))
@@ -38,6 +40,7 @@ func TestAPeerCarriesItsPeersAndInbound(t *testing.T) {
 }
 
 func TestEdgeDeclarationsAreChecked(t *testing.T) {
+	t.Parallel()
 	two := edgeFixture()
 	two[1].Fields = append(two[1].Fields, Field{Name: "payer_id", Type: Ref, Target: "customer", Filter: true})
 	renamed := edgeFixture()
@@ -80,6 +83,7 @@ func TestEdgeDeclarationsAreChecked(t *testing.T) {
 }
 
 func TestARefIsAUUID(t *testing.T) {
+	t.Parallel()
 	r := Types[Ref]
 	if !r.Check("3F2B8C1E-5D4A-4E9B-8A7C-1D2E3F4A5B6C") || r.Check("customer") || r.Check("") {
 		t.Error("a Ref is the text of a UUID, in either case")
@@ -92,6 +96,7 @@ func TestARefIsAUUID(t *testing.T) {
 // C4 of Reference.cascade_is_chain: a Cascade() edge is the engine's delete chain, never the database's: its foreign key is NO ACTION as
 // any edge's, so no delete reaches a child without its own rule and audit row.
 func TestACascadeEdgeHasNoCascadingForeignKey(t *testing.T) {
+	t.Parallel()
 	rs := edgeFixture()
 	rs[1].Fields[0].Cascade = true
 	linked := Link(rs)

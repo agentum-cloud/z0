@@ -21,6 +21,7 @@ func grantRes(us ...Unique) Resource {
 // The predicate of a tuple is written as pg_get_expr prints it, so a drift check finds a hand index by what it enforces; the live
 // predicate follows it. Pinned from a PostgreSQL 18 (CREATE UNIQUE INDEX ... WHERE ...; SELECT pg_get_expr(indpred, indrelid)).
 func TestUniquePredicateIsWrittenAsPostgreSQLPrintsIt(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		u    Unique
 		want string
@@ -44,6 +45,7 @@ func TestUniquePredicateIsWrittenAsPostgreSQLPrintsIt(t *testing.T) {
 }
 
 func TestUniquePredicateFaults(t *testing.T) {
+	t.Parallel()
 	names := []string{"actor", "client_id"}
 	for _, c := range []struct {
 		u    Unique

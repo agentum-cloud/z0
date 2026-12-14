@@ -49,6 +49,7 @@ func table(rows ...string) []z0.Option {
 // Each write of the settings resource needs the one scope the Catalogue names for its operation (a patch is a patch, not an update), and
 // nothing else: with that scope alone it passes, without it the answer is the 403 that names it. The Hook asks no other scope of its own.
 func TestEachSettingsWriteNeedsItsOneScope(t *testing.T) {
+	t.Parallel()
 	h := scoped(t, ungovernedOptions(), rate)
 	tok := func(sc string) string { return "ann.read.list." + sc }
 	all := []string{"create", "update", "patch", "delete", "restore"}
@@ -78,6 +79,7 @@ func TestEachSettingsWriteNeedsItsOneScope(t *testing.T) {
 // Who may write which key is a row on base, which the Hook stamps: ann may write shop.api.rate and not shop.bill.limit, the biller the
 // other way round. The declaration names no scope.
 func TestPerKeyAuthorityIsARow(t *testing.T) {
+	t.Parallel()
 	const writes = `"in":["create","update","patch","delete","restore"]`
 	h := scoped(t, table(
 		`{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}`,

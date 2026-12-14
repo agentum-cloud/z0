@@ -39,6 +39,7 @@ func asValue(t *testing.T, b []byte) any {
 // so a field one side adds or drops fails a gate on the other. Here the file is read into the Go types, refusing a member they do not have,
 // and written back: it must be the same document.
 func TestTheGoConfigIsTheGoldenFile(t *testing.T) {
+	t.Parallel()
 	golden, err := os.ReadFile("testdata/config.golden.json")
 	if err != nil {
 		t.Fatal(err)
@@ -59,6 +60,7 @@ func TestTheGoConfigIsTheGoldenFile(t *testing.T) {
 }
 
 func TestAnApplicationThatDeclaresNothingGetsOneEntryPerResourceAndNeverANull(t *testing.T) {
+	t.Parallel()
 	u, err := New([]z0.Interface{UITheme{}, UIAppearance{}}, WithSession(session()))
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +96,7 @@ func TestAnApplicationThatDeclaresNothingGetsOneEntryPerResourceAndNeverANull(t 
 // What an application declares (a label, a title, a group) is text of any kind: whatever it holds, the config stays one JSON value inside its
 // element and the page has no second element, comment or line terminator from it.
 func TestAHostileStringInTheConfigStaysDataInItsElement(t *testing.T) {
+	t.Parallel()
 	u, err := New([]z0.Interface{UITheme{}}, WithSession(session()))
 	if err != nil {
 		t.Fatal(err)
@@ -132,6 +135,7 @@ func TestAHostileStringInTheConfigStaysDataInItsElement(t *testing.T) {
 }
 
 func TestNewRefusesWhatCannotWork(t *testing.T) {
+	t.Parallel()
 	schemas := []z0.Interface{UITheme{}}
 	cases := []struct {
 		name    string
@@ -169,6 +173,7 @@ func TestNewRefusesWhatCannotWork(t *testing.T) {
 
 // A prefix is the same text in the config and in the URL the browser asks: slash-separated segments of RFC 3986 pchar, with no escape.
 func TestNewTakesAPrefixOfPlainSegments(t *testing.T) {
+	t.Parallel()
 	for _, p := range []string{"/app", "/console", "/a/b", "/my-app_v1.0~x", "/a:b@c", "/a+b,c;d=e", "/(a)!$&'*"} {
 		u, err := New([]z0.Interface{UITheme{}}, WithSession(session()), WithPrefix(p))
 		if err != nil || u.prefix != p {
@@ -180,6 +185,7 @@ func TestNewTakesAPrefixOfPlainSegments(t *testing.T) {
 // The same list is read by the TypeScript side (web/src/config.test.ts, for `prefix` and `logout`): what one side takes the other takes, and
 // what one side refuses the other refuses.
 func TestCleanPrefixAgreesWithTheSharedListOfPaths(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/paths.json")
 	if err != nil {
 		t.Fatal(err)
@@ -204,6 +210,7 @@ func TestCleanPrefixAgreesWithTheSharedListOfPaths(t *testing.T) {
 }
 
 func TestNewNamesEveryFault(t *testing.T) {
+	t.Parallel()
 	_, err := New([]z0.Interface{nil}, WithPrefix("/"))
 	for _, want := range []string{"WithSession is required", "must be a clean path", "schemas[0] is nil"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
@@ -213,6 +220,7 @@ func TestNewNamesEveryFault(t *testing.T) {
 }
 
 func TestABundleIsReadFromItsManifestAndNothingElseIsServed(t *testing.T) {
+	t.Parallel()
 	page := []byte(`<html lang="__Z0_LANG__"><script nonce="__Z0_NONCE__"></script><script type="application/json" id="z0-ui">{}</script></html>`)
 	good := fstest.MapFS{
 		"manifest.json": {Data: []byte(`{"index.html":{"file":"a-1.js","css":["a-1.css"],"assets":["f-1.woff2"],"isEntry":true},"x.ts":{"file":"x-1.js"}}`)},
@@ -271,6 +279,7 @@ func TestABundleIsReadFromItsManifestAndNothingElseIsServed(t *testing.T) {
 }
 
 func TestThePageIsCutAtTheEmptyConfigAndMustHoldTheMarks(t *testing.T) {
+	t.Parallel()
 	const slot = `<script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}</script>`
 	p, err := newPageTemplate(`<html lang="__Z0_LANG__">` + slot + `</html>`)
 	if err != nil || p.before != `<html lang="__Z0_LANG__"><script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">` || p.after != `</script></html>` {

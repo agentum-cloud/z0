@@ -18,6 +18,7 @@ import (
 
 // An MCP client reads a setting and patches it with the version it read: the overrides are an ordinary resource.
 func TestMCPPatchesASetting(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(),
 		&mcp.StreamableClientTransport{Endpoint: g.ts.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer{"admin"}}}, nil)
@@ -53,6 +54,7 @@ func TestMCPPatchesASetting(t *testing.T) {
 
 // The outbox handler on settings receives each change with its ids and metadata, and no value of a Redacted setting.
 func TestTheChangeEventNamesTheChange(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	if code, body := do(t, g.ts.URL, "admin", "PATCH", "/settings/"+g.idSecret, `{"value":"\"a\""}`, "If-Match", `"1.z0"`); code != 200 {
 		t.Fatalf("patch: %d %s", code, body)
@@ -78,6 +80,7 @@ func TestTheChangeEventNamesTheChange(t *testing.T) {
 
 // A client cannot take an override out of force: status is HookSet, so a body that names another value is the 400 generated, on patch.
 func TestAClientCannotSetStatusByPatch(t *testing.T) {
+	t.Parallel()
 	h := newHI(t)
 	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"50"}`), "id")
 	h.must(400, "ann", "PATCH", "/settings/"+id, `{"status":"inactive"}`)
@@ -91,6 +94,7 @@ func TestAClientCannotSetStatusByPatch(t *testing.T) {
 
 // A restore brings an override back held to the bounds of the release that restores it.
 func TestRestoreIsHeldToTheBoundsOfNow(t *testing.T) {
+	t.Parallel()
 	db := newPG(t)
 	a := release(t, db, 100)
 	id := str(a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.page","value":"40"}`), "id")

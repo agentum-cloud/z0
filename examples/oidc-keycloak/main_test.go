@@ -20,6 +20,7 @@ const (
 
 // TestTheRowsOfTheSeed runs what e2e.sh checks of the rows, with a verifier in place of Keycloak.
 func TestTheRowsOfTheSeed(t *testing.T) {
+	t.Parallel()
 	// z0 checks a token that holds a name of the catalogue (18.2d-2), so each token holds every scope of the app; orders:write is the
 	// scope no operation names that the rows test: bob lacks it.
 	writer, err := z0.Scopes(schemas) // Order declares orders:write (Scopes()), so the catalogue holds it

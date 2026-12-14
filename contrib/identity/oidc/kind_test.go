@@ -12,6 +12,7 @@ import (
 // The kind comes from the claim the app names and from nothing else: the words person, agent and service; no option, a missing claim, a
 // number, another word and a different case are unknown, never a person.
 func TestKindClaim(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	// WithClaims runs after the kind claim: it sees the kind read from the claim and may set another.
@@ -62,6 +63,7 @@ const verdictSeed = `[{"name":"verdicts","resource":"verdict","table":{"hit":"PR
 
 // End to end: the Rule sees Request.Kind of the claim, and a token that does not say is not a person.
 func TestKindClaimReachesTheRule(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p, WithKindClaim("kind"))
@@ -84,6 +86,7 @@ func TestKindClaimReachesTheRule(t *testing.T) {
 // A claim of the names z0's own code trusts as facts (the token kind and id) is not copied from the issuer: the Principal reads as though the
 // token had none, and only a WithClaims mapper may set them.
 func TestOwnClaimsAreNotCopied(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)

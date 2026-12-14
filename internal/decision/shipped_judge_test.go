@@ -14,6 +14,7 @@ import (
 // 18.2e (the Go list of Z0laws Kinds D10): under the shipped key the rules judge a seeded resource by its seed table and close one the app
 // seeds no table for, with no look at a table in force (the reader is nil: a read of one would panic); with no key, nothing changes.
 func TestShippedModeJudgesBySeedAndClosesTheRest(t *testing.T) {
+	t.Parallel()
 	item := func(name string) model.Resource {
 		return model.Resource{Name: name, Plural: name + "s", Fields: []model.Field{{Name: "title", Type: model.String, Optional: true}}}
 	}

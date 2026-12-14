@@ -246,6 +246,7 @@ func ops(rs []row) string {
 // Test 2 of the design: a create, a patch, an action, a delete and a restore each leave one row with every member, the actor and the
 // request; a Secret field is {"changed":true} and never its value.
 func TestEveryOperationLeavesOneRow(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
 	id := g.create("/notes", `{"title":"a","pin":"1234"}`)
 	for _, step := range [][3]string{
@@ -281,6 +282,7 @@ func TestEveryOperationLeavesOneRow(t *testing.T) {
 // and reads memo back), whatever the row's condition; a shown field has its values; a write core did not announce is names only, and one that
 // changes no user field leaves no row.
 func TestAFieldSomeGetRowLeavesOutHoldsNoValueWhateverTheWriterSees(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, seedOf(table("note", getAll, getClerk, writeNote), table("audit", allowAll)))
 	id := g.create("/notes", `{"title":"a","memo":"m-secret"}`)
 	if c, b := g.ask("GET", "/notes/"+id, ``); c != 200 || !strings.Contains(b, "m-secret") {
@@ -312,6 +314,7 @@ func TestAFieldSomeGetRowLeavesOutHoldsNoValueWhateverTheWriterSees(t *testing.T
 // W5-C A2: the trigger of an app that made pin a Secret after it printed the trail still says pin is no Secret ("pin":false in its arguments);
 // core's announcement hides every Secret of the live schema, so no value of pin is in any row.
 func TestAStaleSecretFlagKeepsNoValue(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
 	trail, err := audit.SQL(schemas)
 	if err != nil {
@@ -337,6 +340,7 @@ func TestAStaleSecretFlagKeepsNoValue(t *testing.T) {
 // only within a clock skew (W5-RC F1 M1): updated_at is a column a raw writer can set, and the time of its own audit row is not its to
 // choose. A stamp of 2099, of infinity or of the largest timestamp leaves the row within a second of now(), and no later write fails.
 func TestAnUnannouncedWriteIsNeverBeforeTheRecordsStamp(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, coreOpen())
 	// last is whether the newest row of the record is after upd (when upd is within the bound) and within a second of now() (always).
 	last := func(table, id string) (after, bounded bool) {
@@ -378,6 +382,7 @@ func TestAnUnannouncedWriteIsNeverBeforeTheRecordsStamp(t *testing.T) {
 // (b) of the fix round: a get row with a list of fields counts whatever its condition names. This one is for the actor "nobody"; a write
 // by alice, whom it does not match, still leaves memo without a value, and the shown fields keep theirs.
 func TestAGetRowForAnotherActorStillHidesItsFields(t *testing.T) {
+	t.Parallel()
 	const getNobody = `{"key":"get-nobody","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"nobody"}]},"then":{"effect":"allow","fields":["title","body","status"]}}`
 	g := newRig(t, seedOf(table("note", getAll, getNobody, writeNote), table("audit", allowAll)))
 	id := g.create("/notes", `{"title":"a","body":"b-one","memo":"m-secret"}`)
@@ -396,6 +401,7 @@ func TestAGetRowForAnotherActorStillHidesItsFields(t *testing.T) {
 // Test 4: these leave no row: a refused write and a resource switched off. A Part parent's bump leaves a row of its own (RT98: the rows of a
 // record are its versions; history_test.go), with no change in it.
 func TestNoExtraRows(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, seedOf(table("note", allowAll), table("order", allowAll), table("line", allowAll), table("audit", allowAll)), "note")
 	if c, _ := g.ask("POST", "/notes", `{"body":"no title"}`); c != 400 {
 		t.Fatalf("a note with no title: %d", c)
@@ -417,6 +423,7 @@ func TestNoExtraRows(t *testing.T) {
 
 // Test 6 and H3: the resource audit is closed until a row opens it, and no row lets a request create a row or delete one.
 func TestTheAuditResourceIsClosedAndNeverWrittenByARequest(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, seedOf(table("note", allowAll)))
 	g.create("/notes", `{"title":"a"}`)
 	if c, _ := g.ask("GET", "/audits", ``); c != 403 {
@@ -444,6 +451,7 @@ func TestTheAuditResourceIsClosedAndNeverWrittenByARequest(t *testing.T) {
 
 // Test 8: core's SERIALIZABLE paths never read audits: the table is written by the trigger and read by nothing of core, so its scans stay 0.
 func TestNoCorePathReadsTheTrail(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, seedOf(table("note", allowAll)))
 	id := g.create("/notes", `{"title":"a"}`)
 	g.ask("PATCH", "/notes/"+id, `{"title":"b"}`)
@@ -457,6 +465,7 @@ func TestNoCorePathReadsTheTrail(t *testing.T) {
 
 // SQL leaves out the resource audit, a switched-off resource and a resource that has no table, and prints the Secret as true.
 func TestSQLSkipsWhatItShould(t *testing.T) {
+	t.Parallel()
 	s, err := audit.SQL(schemas, "line")
 	if err != nil {
 		t.Fatal(err)

@@ -83,6 +83,7 @@ func sqlFiles(t *testing.T, dir string) []string {
 }
 
 func TestDiffThenCheck(t *testing.T) {
+	t.Parallel()
 	_, devURL := scratch(t)
 	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}
 	ctx := context.Background()
@@ -119,6 +120,7 @@ func TestDiffThenCheck(t *testing.T) {
 }
 
 func TestDiffWritesOnlyTheChange(t *testing.T) {
+	t.Parallel()
 	_, devURL := scratch(t)
 	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}
 	ctx := context.Background()
@@ -148,6 +150,7 @@ func TestDiffWritesOnlyTheChange(t *testing.T) {
 }
 
 func TestCheckRefusesAHandEditedFile(t *testing.T) {
+	t.Parallel()
 	_, devURL := scratch(t)
 	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}
 	ctx := context.Background()
@@ -184,6 +187,7 @@ func tables(t *testing.T, db *sql.DB) []string {
 }
 
 func TestTheDevelopmentDatabaseIsRefusedWhenItHoldsATable(t *testing.T) {
+	t.Parallel()
 	db, devURL := scratch(t)
 	if _, err := db.Exec(`CREATE TABLE mine (a int)`); err != nil {
 		t.Fatal(err)
@@ -202,6 +206,7 @@ func TestTheDevelopmentDatabaseIsRefusedWhenItHoldsATable(t *testing.T) {
 }
 
 func TestABrokenFileNamesItselfAndLeavesTheDatabaseClean(t *testing.T) {
+	t.Parallel()
 	db, devURL := scratch(t)
 	dir := t.TempDir()
 	cfg := migrate.Config{Dir: dir, DevURL: devURL}
@@ -231,6 +236,7 @@ func TestABrokenFileNamesItselfAndLeavesTheDatabaseClean(t *testing.T) {
 }
 
 func TestAnIndexOnAnExistingTableIsBuiltConcurrently(t *testing.T) {
+	t.Parallel()
 	_, devURL := scratch(t)
 	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}
 	ctx := context.Background()

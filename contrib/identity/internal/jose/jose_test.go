@@ -15,6 +15,7 @@ import (
 
 // RFC 7638 section 3.1: the thumbprint of this RSA key.
 func TestThumbprintIsTheRFC7638Vector(t *testing.T) {
+	t.Parallel()
 	n := "0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw"
 	pub := &rsa.PublicKey{N: new(big.Int).SetBytes(dec(n)), E: 65537}
 	got, err := Thumbprint(RS256, pub)
@@ -26,6 +27,7 @@ func TestThumbprintIsTheRFC7638Vector(t *testing.T) {
 // RFC 7515 appendix A.2 (RS256) and A.3 (ES256): the signatures of the RFC verify under the keys of the RFC. The RFC headers carry no
 // kid, so the primitive is checked directly; Set.Verify needs a kid and is tested below.
 func TestTheRFC7515AppendixSignaturesVerify(t *testing.T) {
+	t.Parallel()
 	rsaJWK := `{"kty":"RSA","kid":"a2","n":"ofgWCuLjybRlzo0tZWJjNiuSfb4p4fAkd_wWJcyQoTbji9k0l8W26mPddxHmfHQp-Vaw-4qPCJrcS2mJPMEzP1Pt0Bm4d4QlL-yRT-SFd2lZS-pCgNMsD1W_YpRPEwOWvG6b32690r2jZ47soMZo9wGzjb_7OMg0LOL-bSf63kpaSHSXndS5z5rexMdbBYUsLA9e-KXBdQOS-UTo7WTBEMa2R2CapHg665xsmtdVMTBQY4uDZlxvb3qCo5ZwKh9kG4LT6_I5IhlJH7aGhyxXFvUK-DWNmoudF8NAco9_h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWyuXpoQ","e":"AQAB","alg":"RS256"}`
 	rsaJWS := "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.cC4hiUPoj9Eetdgtv3hF80EGrhuB__dzERat0XF9g2VtQgr9PJbu3XOiZj5RZmh7AAuHIm4Bh-0Qc_lF5YKt_O8W2Fp5jujGbds9uJdbF9CUAr7t1dnZcAcQjbKBYNX4BAynRFdiuB--f_nZLgrnbyTyWzO75vRK5h6xBArLIARNPvkSjtQBMHlb1L07Qe7K0GarZRmB_eSN9383LcOLn6_dO--xi12jzDwusC-eOkHWEsqtFZESc6BfI7noOPqvhJ1phCnvWh6IeYI2w9QOYEUipUTI8np6LbgGY9Fs98rqVt5AXLIhWkWywlVmtVrBp0igcN_IoypGlUPQGe77Rw"
 	ecJWK := `{"kty":"EC","crv":"P-256","kid":"a3","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0","alg":"ES256"}`
@@ -61,6 +63,7 @@ func keys(t *testing.T) (rsaK, ecK *Private, set Set) {
 }
 
 func TestSignAndVerifyRoundTripForBothAlgorithms(t *testing.T) {
+	t.Parallel()
 	r, e, set := keys(t)
 	for _, k := range []*Private{r, e} {
 		tok, err := k.Sign([]byte(`{"sub":"u1"}`), "")
@@ -82,6 +85,7 @@ func TestSignAndVerifyRoundTripForBothAlgorithms(t *testing.T) {
 }
 
 func TestAKidIsTheThumbprintOfItsPublicJWK(t *testing.T) {
+	t.Parallel()
 	r, e, _ := keys(t)
 	for _, k := range []*Private{r, e} {
 		b, err := k.Public().JWK()
@@ -99,6 +103,7 @@ func TestAKidIsTheThumbprintOfItsPublicJWK(t *testing.T) {
 }
 
 func TestVerifyRefusesWhatItMustRefuse(t *testing.T) {
+	t.Parallel()
 	r, e, set := keys(t)
 	good, _ := r.Sign([]byte(`{"sub":"u"}`), "")
 	p := strings.Split(good, ".")
@@ -148,6 +153,7 @@ func TestVerifyRefusesWhatItMustRefuse(t *testing.T) {
 }
 
 func TestASetRefusesADuplicateOrEmptyKid(t *testing.T) {
+	t.Parallel()
 	r, _, _ := keys(t)
 	if _, err := NewSet(r.Public(), r.Public()); err == nil {
 		t.Error("a duplicate kid was accepted")
@@ -165,6 +171,7 @@ func TestASetRefusesADuplicateOrEmptyKid(t *testing.T) {
 }
 
 func TestParseJWKRefusesWhatIsNotAPublicSigningKey(t *testing.T) {
+	t.Parallel()
 	r, _, _ := keys(t)
 	good, _ := r.Public().JWK()
 	var m map[string]any
@@ -210,6 +217,7 @@ func TestParseJWKRefusesWhatIsNotAPublicSigningKey(t *testing.T) {
 }
 
 func TestAPrivateKeyRoundTripsOnlyUnderItsOwnKid(t *testing.T) {
+	t.Parallel()
 	r, e, _ := keys(t)
 	for _, k := range []*Private{r, e} {
 		der, err := k.Marshal()
@@ -239,6 +247,7 @@ func TestAPrivateKeyRoundTripsOnlyUnderItsOwnKid(t *testing.T) {
 }
 
 func TestJWKSHasNoPrivateMember(t *testing.T) {
+	t.Parallel()
 	r, e, _ := keys(t)
 	b, err := JWKS([]Public{r.Public(), e.Public()})
 	if err != nil {
@@ -262,6 +271,7 @@ func TestJWKSHasNoPrivateMember(t *testing.T) {
 
 // A new RSA key has 3072 bits (ASVS V11.2.3); a stored key of 2048 is still read.
 func TestNewRSAKeysAre3072Bits_Spec_ASVS_11_2_3(t *testing.T) {
+	t.Parallel()
 	k, err := Generate(RS256)
 	if err != nil {
 		t.Fatal(err)

@@ -36,6 +36,7 @@ func goRow(t *testing.T, r model.Resource) operation {
 // TestAnOverride: a row served by a module's handler (WithOverride) is held to the scope of the row, takes no Idempotency-Key and no
 // Approval-Request, needs an actor, and runs h with the check of the token off; the OpenAPI document describes it by the module's operation.
 func TestAnOverride(t *testing.T) {
+	t.Parallel()
 	r := overrideJob()
 	row := goRow(t, r)
 	var called int
@@ -127,6 +128,7 @@ func TestAnOverride(t *testing.T) {
 // TestAnEmptyBodyOfAnyFramingPassesAnActionWithNoInput: no body, a body of unknown length that ends at once (chunked), and a body of
 // length 0 are all "no body"; a chunked body that holds a member is still refused.
 func TestAnEmptyBodyOfAnyFramingPassesAnActionWithNoInput(t *testing.T) {
+	t.Parallel()
 	r := overrideJob()
 	h, err := Handler([]model.Resource{r}, testdb.NewStore(t, r))
 	if err != nil {
@@ -157,6 +159,7 @@ func TestAnEmptyBodyOfAnyFramingPassesAnActionWithNoInput(t *testing.T) {
 // TestAHookStepUpIsA401WithNoRow: a Hook's z0.StepUp answers 401 step_up with the max_age, and names no table: the problem has no
 // "decision" and no "row" member.
 func TestAHookStepUpIsA401WithNoRow(t *testing.T) {
+	t.Parallel()
 	r := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "title", Type: model.String, Optional: true}}}
 	r.Hook = func(context.Context, model.Request, map[string]any) error { return &model.StepUpError{MaxAge: 600} }
 	h, err := Handler([]model.Resource{r}, testdb.NewStore(t, r))

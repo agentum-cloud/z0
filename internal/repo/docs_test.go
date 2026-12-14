@@ -45,6 +45,7 @@ func read(t *testing.T, path string) string {
 // Every example file (but the other types) is in the README and in schema.md byte for byte, and every Go block of both is an example file
 // (which go build compiles).
 func TestGoBlocksAreTheExamples(t *testing.T) {
+	t.Parallel()
 	names := examples(t)
 	var files []string
 	for _, e := range names {
@@ -72,6 +73,7 @@ func TestGoBlocksAreTheExamples(t *testing.T) {
 
 // LICENSE is the unmodified standard text of Apache-2.0: its heading, and 201 lines.
 func TestLicenseIsApache(t *testing.T) {
+	t.Parallel()
 	text := read(t, "LICENSE")
 	if got := strings.Count(text, "\n"); got != 201 {
 		t.Errorf("LICENSE has %d lines, want 201", got)
@@ -87,6 +89,7 @@ func (sorted) Fields() []z0.Field { return []z0.Field{z0.Int("total").Optional()
 
 // The error message that schema.md shows for a declaration error is the one z0.New gives (without the file and line it is led by).
 func TestTheDeclarationErrorOfTheDocIsReal(t *testing.T) {
+	t.Parallel()
 	_, err := z0.New([]z0.Interface{sorted{}})
 	if err == nil {
 		t.Fatal("a Sort on an optional Int was accepted")
@@ -104,6 +107,7 @@ func TestTheDeclarationErrorOfTheDocIsReal(t *testing.T) {
 // The one Go block of docs/policy.md is examples/policy/policy.go byte for byte, and its text block is the output of the example
 // that runs it (examples/policy/example_test.go), so what the document shows is what compiles and what happens.
 func TestPolicyDocIsTheExample(t *testing.T) {
+	t.Parallel()
 	doc := read(t, "docs/policy.md")
 	blocks := goBlock.FindAllStringSubmatch(doc, -1)
 	if len(blocks) != 1 {
@@ -125,6 +129,7 @@ func TestPolicyDocIsTheExample(t *testing.T) {
 // The one Go block of docs/outbox.md is examples/outbox/outbox.go byte for byte, and its text block is the output of the example that
 // runs it (examples/outbox/example_test.go).
 func TestOutboxDocIsTheExample(t *testing.T) {
+	t.Parallel()
 	doc := read(t, "docs/outbox.md")
 	blocks := goBlock.FindAllStringSubmatch(doc, -1)
 	if len(blocks) != 1 {
@@ -146,6 +151,7 @@ func TestOutboxDocIsTheExample(t *testing.T) {
 // The one Go block of docs/relations.md is examples/relations/relations.go byte for byte, and its text blocks are the outputs of the
 // examples that run it (examples/relations/example_test.go).
 func TestRelationsDocIsTheExample(t *testing.T) {
+	t.Parallel()
 	doc := read(t, "docs/relations.md")
 	blocks := goBlock.FindAllStringSubmatch(doc, -1)
 	if len(blocks) != 1 {
@@ -169,6 +175,7 @@ func TestRelationsDocIsTheExample(t *testing.T) {
 // TestTheUpgradeSQLOfTheOutboxPageIsTheOneTheStoreTestRuns: v0.4.0 changed z0_outbox (Breaking), and the page tells an operator the
 // SQL that converts the rows of v0.3.0; internal/postgres runs the same text on the rows of the first release.
 func TestTheUpgradeSQLOfTheOutboxPageIsTheOneTheStoreTestRuns(t *testing.T) {
+	t.Parallel()
 	block := regexp.MustCompile("(?s)## Upgrading from v0.3.0.*?```sql\n(.*?)```").FindStringSubmatch(read(t, "docs/outbox.md"))
 	if block == nil {
 		t.Fatal(`docs/outbox.md has no "Upgrading from v0.3.0" with a sql block`)
@@ -181,6 +188,7 @@ func TestTheUpgradeSQLOfTheOutboxPageIsTheOneTheStoreTestRuns(t *testing.T) {
 // TestTheRequeueSQLOfTheOutboxPageIsTheOneTheStoreTestRuns: the page's statement that runs every dead row again;
 // internal/postgres runs the same line.
 func TestTheRequeueSQLOfTheOutboxPageIsTheOneTheStoreTestRuns(t *testing.T) {
+	t.Parallel()
 	if line := read(t, "internal/postgres/testdata/requeue-dead.sql"); !strings.Contains(read(t, "docs/outbox.md"), "\n"+line) {
 		t.Errorf("docs/outbox.md has no line that is internal/postgres/testdata/requeue-dead.sql:\n%s", line)
 	}
@@ -189,6 +197,7 @@ func TestTheRequeueSQLOfTheOutboxPageIsTheOneTheStoreTestRuns(t *testing.T) {
 // Every Go block of docs/who-is-who.md is a file of examples/memberships byte for byte (nothing on the page is typed by hand), both files are
 // on the page, and the page stays under 1,200 words.
 func TestWhoIsWhoDocIsTheExample(t *testing.T) {
+	t.Parallel()
 	doc := read(t, "docs/who-is-who.md")
 	want := []string{"examples/memberships/z0/schema/membership.go", "examples/memberships/z0/schema/doc.go"}
 	blocks := goBlock.FindAllStringSubmatch(doc, -1)

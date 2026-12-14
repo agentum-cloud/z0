@@ -97,6 +97,7 @@ func wantFault(t *testing.T, err error, want ...string) {
 
 // Every refusal of Check and Bind has its code and the pointer of the member at fault.
 func TestFaultsPointAtTheMember(t *testing.T) {
+	t.Parallel()
 	e := env(map[string]any{"region": "eu", "pin": "1234"}, map[string]any{"amount": "12.50", "data": map[string]any{"a": 1}}, nil)
 	for _, c := range []struct {
 		name, doc string
@@ -142,6 +143,7 @@ func TestFaultsPointAtTheMember(t *testing.T) {
 // in and not_in over a literal list of a plain string are the any of eq and the all of ne over the same values, on every record; the
 // other kinds that have no list stay refused.
 func TestInOverPlainStringsIsTheAnyOfEq(t *testing.T) {
+	t.Parallel()
 	for _, rec := range []map[string]any{{"region": "A"}, {"region": "C"}, {"region": nil}, {}} {
 		for doc, as := range map[string]string{
 			`{"field": "region", "in": ["A", "B"]}`:     `{"any": [{"field": "region", "eq": "A"}, {"field": "region", "eq": "B"}]}`,
@@ -171,6 +173,7 @@ func TestInOverPlainStringsIsTheAnyOfEq(t *testing.T) {
 // kind than the declaration says (a release may have changed a type), an object or a list, a Secret declared now, a decimal over
 // the scale.
 func TestBindRefuses(t *testing.T) {
+	t.Parallel()
 	base := func() Env {
 		return env(map[string]any{"region": "eu", "amount": "1.00"}, map[string]any{}, map[string]any{"amount": "2.00"})
 	}
@@ -237,6 +240,7 @@ func TestBindRefuses(t *testing.T) {
 // A NULL from a step that ran binds to a condition that is never true, never a value of Go's zero kind, and a NULL in an in list matches
 // nothing; a declared field absent from a record is NULL too.
 func TestNullBindsNull(t *testing.T) {
+	t.Parallel()
 	rec := map[string]any{"count": json.Number("0"), "region": "", "flag": false, "owner": "11111111-1111-4111-8111-111111111111"}
 	e := env(map[string]any{"region": nil}, map[string]any{}, nil)
 	for _, doc := range []string{
@@ -261,6 +265,7 @@ func TestNullBindsNull(t *testing.T) {
 // One At binds every now of a condition, so a window judges one record one way; the wall clock is never read, and binding again with
 // the same At (a rerun of a transaction) gives the same filter.
 func TestOneInstantBindsTheWindow(t *testing.T) {
+	t.Parallel()
 	doc := `{"all": [{"field": "placed", "gt": {"now": "-72h"}}, {"field": "placed", "lte": {"now": "0s"}}]}`
 	e := env(nil, nil, nil)
 	in := map[string]any{"placed": "2026-12-01T12:00:00Z"}
@@ -288,6 +293,7 @@ func TestOneInstantBindsTheWindow(t *testing.T) {
 
 // A bound condition is not cached: the environment of every call is read again.
 func TestBindReadsTheEnvironmentEveryTime(t *testing.T) {
+	t.Parallel()
 	doc := `{"field": "region", "eq": {"ref": "$actor.region"}}`
 	rec := map[string]any{"region": "eu"}
 	for i, c := range []struct {
@@ -303,6 +309,7 @@ func TestBindReadsTheEnvironmentEveryTime(t *testing.T) {
 // Decimals compare exactly: 1.0 and 1.00 are one value, 500.00 is not 500.01, and no float is on the way; instants compare as
 // instants, whatever their zone.
 func TestDecimalsAndInstantsCompareExactly(t *testing.T) {
+	t.Parallel()
 	e := env(map[string]any{"amount": "1.0", "placed": "2026-12-02T19:00:00+07:00"}, nil, nil)
 	for _, c := range []struct {
 		doc  string
@@ -326,6 +333,7 @@ func TestDecimalsAndInstantsCompareExactly(t *testing.T) {
 // Strings compare as bytes of the one normal form: the engine keeps every string in NFC, and a literal or a reference is read into it,
 // so a decomposed e-acute is the record's composed one, on one side as on the other, and a different letter is never equal.
 func TestStringsCompareAsBytes(t *testing.T) {
+	t.Parallel()
 	composed, decomposed := "café", "café"
 	e := env(map[string]any{"region": decomposed}, nil, nil)
 	for _, c := range []struct {
@@ -346,6 +354,7 @@ func TestStringsCompareAsBytes(t *testing.T) {
 // A hostile condition is refused at the parse, before Check or Bind see it; a document that parses is bounded, so a check of the
 // largest one stays small.
 func TestCheckAndBindOfTheLargestCondition(t *testing.T) {
+	t.Parallel()
 	var subs []string
 	for range 30 {
 		subs = append(subs, `{"field": "owner", "in": [`+strings.TrimSuffix(strings.Repeat(`{"ref": "$actor.owner"},`, model.MaxIn), ",")+`]}`)
@@ -380,6 +389,7 @@ func TestCheckAndBindOfTheLargestCondition(t *testing.T) {
 // A step that ran is read in a flow: Check accepts the path, Bind reads its output as a whole value and an output the step left NULL
 // makes the condition false (no error); where the step did not run it binds too (undetermined, ruling Q1).
 func TestAStepThatRanIsReadAndOneThatDidNotIsUndetermined(t *testing.T) {
+	t.Parallel()
 	const doc = `{"field": "amount", "gt": {"ref": "$steps.calc.amount"}}`
 	e := env(nil, nil, map[string]any{"amount": "100.00"})
 	n, err := ParseNode([]byte(doc))
@@ -444,6 +454,7 @@ const (
 
 // Owner Q1 (2026-12-05): a reference to a step that was skipped or never ran is undetermined, a NULL of policy.
 func TestSkippedStepAloneIsUndetermined(t *testing.T) {
+	t.Parallel()
 	for _, absent := range []bool{false, true} {
 		if got := triOf(t, stepRef, absent); got != model.TriUnknown {
 			t.Errorf("absent %v: %v, want undetermined", absent, got)
@@ -458,6 +469,7 @@ func TestSkippedStepAloneIsUndetermined(t *testing.T) {
 }
 
 func TestSkippedStepInAllWithFalseIsFalse(t *testing.T) {
+	t.Parallel()
 	for _, absent := range []bool{false, true} {
 		if got := triOf(t, `{"all": [`+actorNot+`, `+stepRef+`]}`, absent); got != model.TriFalse {
 			t.Errorf("absent %v: %v, want FALSE", absent, got)
@@ -466,6 +478,7 @@ func TestSkippedStepInAllWithFalseIsFalse(t *testing.T) {
 }
 
 func TestSkippedStepInAnyWithTrueIsTrue(t *testing.T) {
+	t.Parallel()
 	for _, absent := range []bool{false, true} {
 		if got := triOf(t, `{"any": [`+actorIs+`, `+stepRef+`]}`, absent); got != model.TriTrue {
 			t.Errorf("absent %v: %v, want TRUE", absent, got)
@@ -476,6 +489,7 @@ func TestSkippedStepInAnyWithTrueIsTrue(t *testing.T) {
 // A list that holds a reference or a list input is not a list of plain strings: in and not_in over a string stay refused,
 // since a member can be NULL and x IN (..NULL..) is three-valued.
 func TestInOverAStringRefusesAMemberThatIsNotALiteral(t *testing.T) {
+	t.Parallel()
 	e := env(map[string]any{}, map[string]any{}, nil)
 	for doc, want := range map[string]string{
 		`{"field": "region", "in": ["A", {"ref": "$request.region"}]}`: "/in kind_mismatch",

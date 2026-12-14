@@ -137,6 +137,7 @@ var blessedDecisions = permTable("", row("editors", "allow", actionIn(`"get","li
 // activate_judged_by_active: an activation is the action of the decision, judged by the table of decisions in force before it, never by the
 // candidate.
 func TestActivateJudgedByActive(t *testing.T) {
+	t.Parallel()
 	a := newJudged(t)
 	tables := a.governBy(blessedDecisions, permTable("", row("all", "allow", actionIn(versionActions))))
 	seed := a.inForce(tables)
@@ -173,6 +174,8 @@ func TestActivateJudgedByActive(t *testing.T) {
 }
 
 // A refusal of a write of a stored record names the row that refused, and one that cannot be judged says so.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestRefusedRowOfAStoredRecord(t *testing.T) {
 	a := newJudged(t)
 	tables := a.govern(permTable("", row("all", "allow", actionIn(versionActions))+","+
@@ -198,6 +201,7 @@ func TestRefusedRowOfAStoredRecord(t *testing.T) {
 // A patch whose stored record and new record both fall outside the scope is refused with the row of the NEW record, which the caller sent
 // (18.13: the new record is tested first), never the row the stored one fell to.
 func TestRefusedRowOfAPatchWithBothRecordsOutside(t *testing.T) {
+	t.Parallel()
 	a := newJudged(t)
 	deny := func(key string) string {
 		return row(key, "deny", `{"all":[`+actionIn(`"patch"`)+`,{"field":"title","eq":"`+key+`"}]}`)
@@ -211,6 +215,7 @@ func TestRefusedRowOfAPatchWithBothRecordsOutside(t *testing.T) {
 
 // A record that is not stored is core's to judge by the rows, a stored one is judged as stored: what the caller says of it (Old, Writers) is not tested, neither to widen nor to narrow.
 func TestAllowedOfARecordNotStored(t *testing.T) {
+	t.Parallel()
 	a := newJudged(t)
 	a.govern(permTable("", row("all", "allow", actionIn(versionActions))))
 	table := permTable("", row("see", "allow", `{"all":[`+actionIn(`"get","list"`)+`,{"field":"amount","lt":1000}]}`)+","+
@@ -270,6 +275,7 @@ func TestAllowedOfARecordNotStored(t *testing.T) {
 
 // no table, no operation: reads too.
 func TestNoTableClosed(t *testing.T) {
+	t.Parallel()
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, openToAll{}})
 	if err != nil {
 		t.Fatal(err)
@@ -296,6 +302,7 @@ func TestNoTableClosed(t *testing.T) {
 // a decision whose version is in force is not deleted (409): its version names it and is never deleted while in force, so a delete
 // cannot leave its resource with no table.
 func TestActiveDecisionNotDeleted(t *testing.T) {
+	t.Parallel()
 	a := newJudged(t)
 	a.govern(permTable("", row("all", "allow", actionIn(versionActions))))
 	refunds := a.decision("refunds-access", "refund")
@@ -326,6 +333,8 @@ func captureLog(t *testing.T) *bytes.Buffer {
 }
 
 // stale_reference_closes: a table that names what the catalogue no longer has is not activated, and one in force closes its resource.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestStaleReferenceCloses(t *testing.T) {
 	a := newJudged(t)
 	a.govern(permTable("", row("all", "allow", actionIn(versionActions))))
@@ -350,6 +359,8 @@ func TestStaleReferenceCloses(t *testing.T) {
 }
 
 // stale_reference_closes at start: a version in force the catalogue no longer reads is said before the first request, and closes.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestStaleReferenceClosesAtStart(t *testing.T) {
 	db, pool := emptyPG(t, "testdata/schema_decisions.sql")
 	const id, v = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"

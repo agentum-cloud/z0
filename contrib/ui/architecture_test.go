@@ -61,6 +61,7 @@ func fold(e ast.Expr) (string, bool) {
 // database reached through a package the lists above do not name, and a name a file gives to z0 by a dot import (refused here, so it cannot
 // hide a selector).
 func TestTheModuleHasNoSQLAndNoWriterOfItsOwn(t *testing.T) {
+	t.Parallel()
 	sql := regexp.MustCompile(`(?i)\b(select\b.*\bfrom|insert\s+into|update\s+\w+\s+set|delete\s+from|create\s+(table|index)|alter\s+table)\b`)
 	checked := 0
 	err := filepath.WalkDir(".", func(name string, d fs.DirEntry, err error) error {

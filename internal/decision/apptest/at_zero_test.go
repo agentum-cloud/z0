@@ -14,6 +14,7 @@ import (
 // A request reaches the engine with its instant (the handler takes it once); a zero one is a fault of the caller, refused, and never
 // answered from the wall clock.
 func TestAZeroInstantIsRefused(t *testing.T) {
+	t.Parallel()
 	cat := itemCatalogue(t)
 	doc := TableJSON("", RowJSON("all", "allow", `{"field":"$request.action","ne":null}`))
 	d := Checked(t, cat, "item", doc)

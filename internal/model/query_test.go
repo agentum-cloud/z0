@@ -12,6 +12,7 @@ import (
 // digests below are pinned, so a digest that began to hash the number of a Type (a new type before another would then
 // kill the cursors in flight), a Go field name or any other text that moves with the code changes one of them.
 func TestFilterDigestIsStableText(t *testing.T) {
+	t.Parallel()
 	json1 := []Where{{Field: "status", Type: String, Cmp: Eq, Value: "open"}}
 	two := []Where{{Field: "total", Type: Int, Cmp: Gte, Value: json.Number("10")}, {Field: "owner_id", Type: Ref, Cmp: In, Value: []any{"a", "b"}}}
 	for name, c := range map[string]struct {
@@ -51,6 +52,7 @@ func mustDigest(fs []Where) string {
 // TestFilterDigestReturnsItsError (18.30, D232): a filter value that JSON cannot hold is an error of the digest and of the cursor made
 // from it, not the one digest every such list shares.
 func TestFilterDigestReturnsItsError(t *testing.T) {
+	t.Parallel()
 	bad := []Where{{Field: "n", Type: Int, Cmp: Eq, Value: make(chan int)}}
 	if d, err := FilterDigest(bad); err == nil || d != "" {
 		t.Errorf("FilterDigest = %q, %v, want an error", d, err)
@@ -62,6 +64,7 @@ func TestFilterDigestReturnsItsError(t *testing.T) {
 
 // A cursor of one list is refused by another filter, and is the same cursor wherever the Type constants stand.
 func TestCursorRefusesAnotherFilter(t *testing.T) {
+	t.Parallel()
 	fs := []Where{{Field: "status", Type: String, Cmp: Eq, Value: "open"}}
 	last := Record{"n": json.Number("5"), "id": "11111111-1111-4111-8111-111111111111"}
 	c, err := EncodeCursor("n", false, fs, last)
@@ -79,6 +82,7 @@ func TestCursorRefusesAnotherFilter(t *testing.T) {
 
 // ?n=-0 and ?n=0 are one filter, so one cursor digest.
 func TestParamValueWritesAnIntAsItsNumber(t *testing.T) {
+	t.Parallel()
 	a, okA := ParamValue(Int, "-0")
 	b, okB := ParamValue(Int, "0")
 	if !okA || !okB || a != b {

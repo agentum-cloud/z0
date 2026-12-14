@@ -69,6 +69,7 @@ func sourcesOf(t *testing.T, dirs ...string) (all string, names map[string]bool)
 // Every request header the code of core reads is in the one list of the preflight (RequestHeaders) or named here with the reason it is not:
 // a header read and not listed is a script of another origin that cannot send it (If-None-Match of the JWKS was one).
 func TestEveryRequestHeaderZ0ReadsIsListedOrNamed(t *testing.T) {
+	t.Parallel()
 	_, found := sourcesOf(t, "../..", ".", "../mcp")
 	listed := map[string]bool{}
 	for _, n := range strings.Split(RequestHeaders, ", ") {
@@ -92,6 +93,7 @@ func TestEveryRequestHeaderZ0ReadsIsListedOrNamed(t *testing.T) {
 
 // Every name of the list has a reader: z0's own code, or the MCP SDK it serves /mcp with.
 func TestEveryListedRequestHeaderHasAReader(t *testing.T) {
+	t.Parallel()
 	own, _ := sourcesOf(t, "../..", ".", "../mcp")
 	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/modelcontextprotocol/go-sdk").Output()
 	if err != nil {

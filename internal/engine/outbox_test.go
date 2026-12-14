@@ -17,6 +17,7 @@ import (
 // leaves one with the actor and the version, and with a resource that has no outbox nothing is written at all. Nothing here goes
 // through REST: the switch is data on the resource.
 func TestOutboxOfAPolicy(t *testing.T) {
+	t.Parallel()
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 20}},
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
 			if req.Actor == "mallory" {
@@ -91,6 +92,7 @@ func TestOutboxOfAPolicy(t *testing.T) {
 // no_message_without_write at the engine alone: the refusal is the reason there is no message, not the rollback of the caller. Here the
 // caller swallows the refusal (a record outside the scope the rule allows) and commits, and the message of the refused create must not exist.
 func TestARefusedWriteLeavesNoMessageEvenWhenTheCallerCommits(t *testing.T) {
+	t.Parallel()
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 20}},
 		Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) {
 			return model.Allow(model.CondEq("text", "ok")), nil

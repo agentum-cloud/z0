@@ -19,6 +19,7 @@ import (
 // A8 (D209): the create question of a version is asked with the handler's mark of the write (a row on $request.handler answers it as it
 // judged the write), and a no is ErrAsRule.
 func TestMayCreateAsksWithTheMarkOfTheWrite(t *testing.T) {
+	t.Parallel()
 	var got model.Request
 	yes := func(_ context.Context, r model.Request) error { got = r; return nil }
 	req := model.Request{Resource: "decision_version", Op: model.OpCreate, Actor: "pat", Via: "bot", Handler: "z0_mod"}
@@ -75,6 +76,7 @@ func activate(s Spec, old, rec map[string]any) error {
 // RT98 F3: an activation names a version of this very parent that is not the one in force; null, the version in force, another parent's and
 // a version that is not there are refused with the pointer named, and the pointer stays a member of the record (the fault names it).
 func TestParentHookRefusesWhatIsNoActivation(t *testing.T) {
+	t.Parallel()
 	old := map[string]any{"id": "d", "active_version_id": "v1"}
 	for name, ptr := range map[string]any{"null": nil, "the version in force": "v1", "another parent's": "x", "not there": "zzz"} {
 		rec := map[string]any{}
@@ -97,6 +99,7 @@ func TestParentHookRefusesWhatIsNoActivation(t *testing.T) {
 // RT98 F1, F2: an activation of a live version of this parent stamps the instant, copies the version's fields, and runs Check (with the stored
 // parent and the version) and Activating, either of which may refuse it.
 func TestParentHookActivates(t *testing.T) {
+	t.Parallel()
 	old := map[string]any{"id": "d", "active_version_id": "v1"}
 	rec := map[string]any{"active_version_id": "v2"}
 	var checked, needed map[string]any
@@ -143,6 +146,7 @@ func TestParentHookActivates(t *testing.T) {
 // RT98 F1: a write that leaves the pointer as stored (a rename) is no activation; a delete and a restore are not asked; a create naming any
 // version is refused (the record has no stored id yet, so no version is its own).
 func TestParentHookLetsOtherWritesBe(t *testing.T) {
+	t.Parallel()
 	old := map[string]any{"id": "d", "active_version_id": "v1"}
 	same := model.Request{Resource: "decision", Op: model.OpUpdate, Old: old}
 	if err := spec.ParentHook(inTx(world), same, map[string]any{"active_version_id": "v1", "name": "n"}); err != nil {
@@ -165,6 +169,8 @@ func TestParentHookLetsOtherWritesBe(t *testing.T) {
 }
 
 // RT98: VersionHook asks the rules of a create, then Check, and writes the fields Check returns; any other op needs nothing here.
+//
+//testhygiene:serial writes world, package state other tests share
 func TestVersionHookCreateOnly(t *testing.T) {
 	s := spec
 	s.Check = func(context.Context, model.Request, map[string]any, map[string]any) (map[string]any, error) {
@@ -187,6 +193,7 @@ func TestVersionHookCreateOnly(t *testing.T) {
 // where the write of the parent has no such member; ParentHook re-roots each one at the pointer (code kept, inner pointer in the detail), so
 // the engine can resolve it in the record (a pointer that does not resolve is a 500). Other errors pass as they are.
 func TestParentHookRerootsAFaultOfTheVersion(t *testing.T) {
+	t.Parallel()
 	old := map[string]any{"id": "d", "active_version_id": "v1"}
 	inner := model.FieldError{Field: "/table/rows/0/effect", Code: "bad_effect", Detail: "no such effect"}
 	other := model.FieldError{Field: "/table/rows/1", Code: "bad_row", Detail: "no such row"}
@@ -228,6 +235,7 @@ func TestParentHookRerootsAFaultOfTheVersion(t *testing.T) {
 
 // F21 (671): a number is equal by value, whatever its spelling, so a seed that spells 300 as 3e2 is no second draft; other values still differ.
 func TestSameJSONComparesNumbersByValue(t *testing.T) {
+	t.Parallel()
 	num := func(s string) json.Number { return json.Number(s) }
 	for _, c := range []struct {
 		a, b any
@@ -251,6 +259,7 @@ func TestSameJSONComparesNumbersByValue(t *testing.T) {
 // rwf-5: SameJSON fails closed. Two values that do not marshal (a json.Number that is no number, NaN, an infinity) are not known to be the same, as
 // they would be if both marshalled to "".
 func TestSameJSONOfValuesThatDoNotMarshalIsFalse(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ a, b any }{
 		{json.Number("abc"), json.Number("xyz")},
 		{json.Number("abc"), json.Number("abc")},
@@ -267,6 +276,7 @@ func TestSameJSONOfValuesThatDoNotMarshalIsFalse(t *testing.T) {
 
 // F21 (ruling): numbers compare by canonical decimal form, never by expanding the exponent.
 func TestSameJSONNumbersByCanonicalForm(t *testing.T) {
+	t.Parallel()
 	num := func(s string) any { return json.Number(s) }
 	for _, c := range []struct {
 		a, b string
@@ -286,6 +296,7 @@ func TestSameJSONNumbersByCanonicalForm(t *testing.T) {
 
 // A huge exponent compares at once: the mutant (big.Rat.SetString on the number) needs memory and time without bound.
 func TestSameJSONHugeExponentReturnsAtOnce(t *testing.T) {
+	t.Parallel()
 	done := make(chan bool, 1)
 	go func() {
 		done <- SameJSON(json.Number("1e999999999"), json.Number("1")) ||

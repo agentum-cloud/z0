@@ -6,6 +6,7 @@ package model
 import "testing"
 
 func TestValidateListRules(t *testing.T) {
+	t.Parallel()
 	with := func(f ...Field) Resource { return Resource{Name: "t", Plural: "ts", Fields: f} }
 	for name, c := range map[string]struct {
 		r       Resource

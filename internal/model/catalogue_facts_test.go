@@ -19,6 +19,7 @@ func catalogueResource() Resource {
 
 // TestTheScopeOfARowIsWhatTheCheckAsksFor: the scope of every row is the one CheckScopes lacks for the request the row makes.
 func TestTheScopeOfARowIsWhatTheCheckAsksFor(t *testing.T) {
+	t.Parallel()
 	r := catalogueResource()
 	for _, o := range Catalogue(r) {
 		req := Request{Op: Op(o.Name)}
@@ -41,6 +42,7 @@ func TestTheScopeOfARowIsWhatTheCheckAsksFor(t *testing.T) {
 // TestTheEffectAndTheMoveFactsOfARow: read for a get and a list, write for the rest, high_impact for a HighImpact move; a move's From
 // and To are the declaration's.
 func TestTheEffectAndTheMoveFactsOfARow(t *testing.T) {
+	t.Parallel()
 	r := catalogueResource()
 	want := map[string]Effect{"list": EffectRead, "get": EffectRead, "create": EffectWrite, "update": EffectWrite, "patch": EffectWrite,
 		"delete": EffectWrite, "restore": EffectWrite, "erase": EffectWrite, "pay": EffectWrite, "cancel": EffectHighImpact, "reopen": EffectWrite}
@@ -74,6 +76,7 @@ func TestTheEffectAndTheMoveFactsOfARow(t *testing.T) {
 
 // TestTheErrorsOfARowAreTheCodesOfItsOutcomes: every outcome's code is in Errors, once, and what the row implies is too.
 func TestTheErrorsOfARowAreTheCodesOfItsOutcomes(t *testing.T) {
+	t.Parallel()
 	r := catalogueResource()
 	r.Hook = func(context.Context, Request, map[string]any) error { return nil } // a row lists hook_refused only when there is a Hook to refuse
 	rows := append(Catalogue(r), BatchOperation([]Resource{r}))
@@ -96,6 +99,7 @@ func TestTheErrorsOfARowAreTheCodesOfItsOutcomes(t *testing.T) {
 // TestHookAndEdgeCodesAreListedOnlyWhereTheyCanHold: a resource with no Hook lists no hook_refused (nor does the batch of an app with
 // none), and the batch lists referenced and unknown_reference only in an app that has an edge.
 func TestHookAndEdgeCodesAreListedOnlyWhereTheyCanHold(t *testing.T) {
+	t.Parallel()
 	hook := func(context.Context, Request, map[string]any) error { return nil }
 	plain := Resource{Name: "tag", Plural: "tags", Fields: []Field{{Name: "label", Type: String}}}
 	hooked := Resource{Name: "note", Plural: "notes", Hook: hook, Fields: []Field{{Name: "t", Type: String}}}

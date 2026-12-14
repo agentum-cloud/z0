@@ -23,6 +23,7 @@ import (
 
 // go-oidc: TestVerify (issuer, expiry, nbf) and TestVerifyAudience. RFC 7519 sections 4.1.1 to 4.1.5.
 func TestVectorsClaims(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
@@ -56,6 +57,7 @@ func TestVectorsClaims(t *testing.T) {
 
 // go-oidc: "google accounts without scheme". Here iss is exact: the form without a scheme is refused.
 func TestVectorsGoogleIssuerWithoutScheme(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, err := New(context.Background(), "https://accounts.google.com", WithJWKS(p.srv.URL+"/jwks"), withClock(newClock()))
@@ -68,6 +70,7 @@ func TestVectorsGoogleIssuerWithoutScheme(t *testing.T) {
 
 // go-oidc: TestVerifySigningAlg, TestVerifierAlg.
 func TestVectorsAlgorithms(t *testing.T) {
+	t.Parallel()
 	rs, es, ed, ps := newKey(t, "rs", "RS256"), newKey(t, "es", "ES256"), newKey(t, "ed", "EdDSA"), newKey(t, "ps", "PS256")
 	p := newProvider(t, rs, es, ed, ps)
 	for _, c := range []struct {
@@ -94,6 +97,7 @@ func TestVectorsAlgorithms(t *testing.T) {
 
 // go-oidc: TestJWKParseWithIgnoredKeys and the unsupported keys: keys of another kind beside a good one are skipped (RFC 7517 section 5).
 func TestVectorsIgnoredKeys(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t)
 	good := `{"kty":"RSA","kid":"k","use":"sig","n":"` + k.pub.N + `","e":"` + k.pub.E + `"}`
@@ -106,6 +110,7 @@ func TestVectorsIgnoredKeys(t *testing.T) {
 
 // go-oidc: TestMultipleKeysVerify and TestMismatchedKeyID (RFC 7517 section 4.5).
 func TestVectorsKeyIDs(t *testing.T) {
+	t.Parallel()
 	a, b := newKey(t, "same", "ES256"), newKey(t, "same", "ES256")
 	p := newProvider(t, a, b)
 	v, _ := verifierOf(t, p)
@@ -128,6 +133,7 @@ func TestVectorsKeyIDs(t *testing.T) {
 
 // go-oidc: TestRotation (OpenID Connect Core section 10.1.1): the key of the new kid is found with one request and replaces the old one.
 func TestVectorsRotation(t *testing.T) {
+	t.Parallel()
 	old, next := newKey(t, "1", "ES256"), newKey(t, "2", "ES256")
 	p := newProvider(t, old)
 	v, c := verifierOf(t, p)
@@ -151,6 +157,7 @@ func TestVectorsRotation(t *testing.T) {
 
 // go-oidc: TestKeyVerifyContextCanceled and TestCanceledContext: a request that is gone is its context's error and leaves nothing behind.
 func TestVectorsCanceledContext(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
@@ -167,6 +174,7 @@ func TestVectorsCanceledContext(t *testing.T) {
 
 // go-oidc: TestNewProvider (basic, trailing slash, mismatched issuer). Discovery sections 3 and 4.
 func TestVectorsDiscovery(t *testing.T) {
+	t.Parallel()
 	var path, doc string
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -198,6 +206,7 @@ func TestVectorsDiscovery(t *testing.T) {
 
 // RFC 7515 section 4.1 and RFC 8725 section 3.8: a key comes from the key set of the issuer and from nowhere the token says.
 func TestKeysNeverComeFromTheToken(t *testing.T) {
+	t.Parallel()
 	good, mine := newKey(t, "k", "ES256"), newKey(t, "k", "ES256")
 	p := newProvider(t, good)
 	attacker := newProvider(t, mine)
@@ -221,6 +230,7 @@ func TestKeysNeverComeFromTheToken(t *testing.T) {
 // RFC 7519 section 7.2 and RFC 7515 section 7.1: a nested token, a JWE, the JSON serialization and other shapes are refused before any
 // request for a key.
 func TestWhatIsRefusedAsksForNoKey(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p)
@@ -246,6 +256,7 @@ func TestWhatIsRefusedAsksForNoKey(t *testing.T) {
 
 // The algorithms of the caller are copied: changing the slice afterwards changes nothing.
 func TestTheAlgorithmsAreCopied(t *testing.T) {
+	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	algs := []string{"RS256"}

@@ -85,6 +85,7 @@ func batch(ops ...string) string { return `{"operations":[` + strings.Join(ops, 
 // An order names its customer; a client reads across the edge, links two records with a join record, and writes a parent with
 // its children in one request.
 func TestTheExampleOfTheDoc(t *testing.T) {
+	t.Parallel()
 	say, output := collect()
 	c := newClient(t)
 	names := strings.NewReplacer(id(1), "<ada>", id(2), "<a1>", id(3), "<a2>", id(4), "<rush>", id(5), "<link>")
@@ -183,6 +184,7 @@ func TestTheExampleOfTheDoc(t *testing.T) {
 // Tenancy through an edge: a scope cannot cross it, so every record carries its company and the rule of the child compares it
 // with the company of the record its edge names. Ann is in acme and beta, Bob in beta only.
 func TestTenancyThroughAnEdgeOfTheDoc(t *testing.T) {
+	t.Parallel()
 	say, output := collect()
 	c := newClient(t)
 	c.do("ann", "POST", "/clients", `{"id":"`+id(1)+`","company":"acme"}`)
@@ -212,6 +214,7 @@ func TestTenancyThroughAnEdgeOfTheDoc(t *testing.T) {
 
 // The rule of the first four resources is the owner's: a user who did not create a record does not see it, and no user is refused.
 func TestTheOwnerRuleOfTheEdgeResources(t *testing.T) {
+	t.Parallel()
 	c := newClient(t)
 	for _, r := range []string{"customers", "orders", "tags", "order_tags"} {
 		if st, _, _ := c.do("", "GET", "/"+r, ""); st != 403 {
@@ -229,6 +232,7 @@ func TestTheOwnerRuleOfTheEdgeResources(t *testing.T) {
 
 // A job of another company cannot be reached by a filter or an order, and a write that changes the company of a job is judged on the old and the new one.
 func TestAJobOfAnotherCompanyIsNotReachableAndItsCompanyCannotBeChangedByAWrite(t *testing.T) {
+	t.Parallel()
 	c := newClient(t)
 	c.do("ann", "POST", "/clients", `{"id":"`+id(1)+`","company":"acme"}`)
 	c.do("ann", "POST", "/clients", `{"id":"`+id(2)+`","company":"beta"}`)

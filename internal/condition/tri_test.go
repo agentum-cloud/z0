@@ -15,6 +15,7 @@ import (
 // An atom on $request or $actor folds at bind (Cond3 fold_sound, fold_closed): TRUE is an All of none, FALSE an Any of none, NULL the
 // Null node, and all and any simplify as Kleene's logic does. has and lacks follow Cond3 hasV and lacksV.
 func TestFoldSoundAndClosed(t *testing.T) {
+	t.Parallel()
 	decl := []Field{
 		{Name: "kind", Kind: "string"}, {Name: "none", Kind: "string"}, {Name: "n", Kind: "int"},
 		{Name: "writers", Kind: "[]string"}, {Name: "empty", Kind: "[]string"}, {Name: "gone", Kind: "[]string"},

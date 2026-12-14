@@ -37,6 +37,8 @@ func (w *world) runOn(fid, record string) string {
 
 // TestScenario1DiscountApproval: the table says the level a discount needs; a quote of level 0 is approved by the flow, one of a higher level waits
 // in the same run for that many other persons to approve it (a row counts their approvals) and then for a person's approve.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestScenario1DiscountApproval(t *testing.T) {
 	w := newWorld(t)
 	// the outputs of a table are text to a flow: the level is "0", "1" or "2", and a row asks for as many approvals as its level says
@@ -101,6 +103,8 @@ func TestScenario1DiscountApproval(t *testing.T) {
 // TestScenario3ReorderOnce: every issue of stock below the level starts a run; the second run, made after the first is done, asks for the same
 // product and meets the unique index, and its refusal is a result the step listed, not an incident. The two runs go one after the other, so the
 // index is met in order and not by a concurrent pair (that race is the index's own test, TestOneLiveRunIndex in the root package).
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestScenario3ReorderOnce(t *testing.T) {
 	w := newWorld(t)
 	w.valueTable("reorder", `{"hit":"FIRST","inputs":[{"name":"product","type":"string"},
@@ -131,6 +135,8 @@ func TestScenario3ReorderOnce(t *testing.T) {
 
 // TestScenario10TicketEscalation: the table gives the priority, the flow waits the time of it and escalates a ticket nobody answered; one that was
 // answered meanwhile refuses the move, which the step listed, so its run is done and the ticket is as the person left it.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestScenario10TicketEscalation(t *testing.T) {
 	w := newWorld(t)
 	w.valueTable("sla", `{"hit":"FIRST","inputs":[{"name":"tier","type":"string"},{"name":"channel","type":"string"}],"outputs":[{"name":"priority","type":"string"}],
@@ -164,6 +170,8 @@ func TestScenario10TicketEscalation(t *testing.T) {
 
 // TestScenario11LeadNurture: the table grades the lead, the flow waits, looks at the lead again and stops when a person has taken it; else it sends
 // the first mail.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestScenario11LeadNurture(t *testing.T) {
 	w := newWorld(t)
 	w.valueTable("lead-grade", `{"hit":"FIRST","inputs":[{"name":"size","type":"decimal"}],"outputs":[{"name":"grade","type":"string"}],"default":{"grade":"C"},"rows":[

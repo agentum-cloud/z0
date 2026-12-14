@@ -33,6 +33,7 @@ func httpDelete(app *z0.App, path, etag, token string) *httptest.ResponseRecorde
 // setting for the verifier of another issuer). A token that holds only a name no operation has (legacy:write) is refused a delete naming
 // notes:delete when the mapper asks, and passes (the rows allow) when it does not.
 func TestAJWTIsHeldToTheNamesOfItsOperationsWhenTheMapperAsksForTheCheck(t *testing.T) {
+	t.Parallel()
 	a := newKey(t, "a", "RS256")
 	p := newProvider(t, a)
 	exp := time.Now().Add(time.Hour).Unix()

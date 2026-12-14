@@ -13,6 +13,7 @@ import (
 
 // W5-F F2 (606 M2): the node of an undo is "undo:<id>", so a step named `undo` is refused with bad_name, as any other id the rows cannot hold.
 func TestAStepIdUndoIsRefused(t *testing.T) {
+	t.Parallel()
 	c := newCatalogue([]model.Resource{{Name: "other", Plural: "others", Fields: []model.Field{{Name: "name", Type: model.String}}}}, nil)
 	for id, want := range map[string]bool{"undo": true, "undone": false, "undo_1": false} {
 		def := `{"steps":[{"stepId":"` + id + `","operationId":"create_other","requestBody":{"name":"a"}}]}`
@@ -27,6 +28,7 @@ func TestAStepIdUndoIsRefused(t *testing.T) {
 // W5-F F1 (606 M1): the plan a list would make is bounded before the items run: 16 compensating body steps of 40-character ids over 800 items of
 // an each of 40 characters do not fit a JSON value, and the same body over a short list does; a body with no compensate adds nothing.
 func TestEachPlanBytes(t *testing.T) {
+	t.Parallel()
 	id := strings.Repeat("x", 40)
 	body := make([]Step, 16)
 	for i := range body {
@@ -51,6 +53,7 @@ func TestEachPlanBytes(t *testing.T) {
 // rwf-2: the plan is ONE list for the run, so the bound is on its sum: two each steps whose plans each fit make a plan that does not, the top-level
 // steps with a compensate add their nodes, and an each with no snapshot yet adds nothing.
 func TestPlanBytesIsTheSumOfTheRun(t *testing.T) {
+	t.Parallel()
 	id := func(c string) string { return c + strings.Repeat("x", 39) }
 	body := make([]Step, 16)
 	for i := range body {
@@ -77,6 +80,7 @@ func TestPlanBytesIsTheSumOfTheRun(t *testing.T) {
 // rwf-1: a flow with no trigger resource (started by hand) or with a schedule folds with the fold of the app, which every resource of it holds, as a
 // flow with a trigger resource does; an app with none folds with core's default.
 func TestAFlowWithNoTriggerResourceFoldsWithTheFoldOfTheApp(t *testing.T) {
+	t.Parallel()
 	own := func(string) string { return "OWN" }
 	rs := []model.Resource{{Name: "other", Plural: "others", Fields: []model.Field{{Name: "name", Type: model.String}}, Fold: own}}
 	o := NewOps(rs)

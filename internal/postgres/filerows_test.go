@@ -13,6 +13,7 @@ import (
 
 // A claim writes the owner of the row of z0_files, a release clears it and sets released_at, and neither touches a byte.
 func TestAClaimAndAReleaseWriteTheRowOfTheFile(t *testing.T) {
+	t.Parallel()
 	db := newDB(t, Resources())
 	s := newStoreOver(t, db)
 	ctx := t.Context()

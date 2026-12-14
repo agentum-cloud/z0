@@ -24,6 +24,7 @@ func userStore(t *testing.T) (model.Store, []model.Resource) {
 // A Tx that wraps another one still reaches InsertIfAbsent: it is a method of model.Tx, not an optional interface a type assertion
 // finds only on the PostgreSQL type.
 func TestAWrappedTxReachesInsertIfAbsent(t *testing.T) {
+	t.Parallel()
 	st, rs := userStore(t)
 	err := st.Do(t.Context(), func(real model.Tx) error {
 		tx := wrapped{real}
@@ -49,6 +50,7 @@ func TestAWrappedTxReachesInsertIfAbsent(t *testing.T) {
 // Through a wrapper GetForShare still takes the row lock (a write of another transaction waits for the end of this one), and ClaimFile
 // still claims the file: both are CALLED here and their effect is asserted.
 func TestAWrappedTxGetsForShareAndClaimsAFile(t *testing.T) {
+	t.Parallel()
 	st, _ := userStore(t)
 	ctx := t.Context()
 	seed := model.NewRecord(model.Record{"email": "a@x"}, model.Stamp{})

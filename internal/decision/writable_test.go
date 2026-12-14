@@ -22,6 +22,7 @@ import (
 // patch and one of the get list no fields, else the declared fields a true allow row of the patch gives and a true allow row of the get
 // shows. Only where the reference allows: a probe that does not allow offers no list (engine).
 func TestWritablePlanAgreesEval(t *testing.T) {
+	t.Parallel()
 	names := []string{"title", "amount", "note", "rank"}
 	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{
 		{Name: "title", Type: model.String}, {Name: "amount", Type: model.Int}, {Name: "note", Type: model.String, Optional: true}, {Name: "rank", Type: model.Int},

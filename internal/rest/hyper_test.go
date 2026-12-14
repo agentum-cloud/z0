@@ -62,6 +62,7 @@ func controlNames(m map[string]map[string]any) []string {
 }
 
 func TestAcceptDecidesTheRepresentation(t *testing.T) {
+	t.Parallel()
 	for accept, want := range map[string]bool{
 		"":                                false,
 		"*/*":                             false,
@@ -86,6 +87,7 @@ func TestAcceptDecidesTheRepresentation(t *testing.T) {
 }
 
 func TestEveryAnswerVariesOnAccept(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	for _, c := range []struct{ method, path, body string }{
 		{"GET", "/tickets", ""}, {"GET", "/tickets/" + someID, ""}, {"GET", "/nope", ""},
@@ -109,6 +111,7 @@ func createTicket(t *testing.T, h http.Handler, body string) string {
 }
 
 func TestARecordInHypermedia(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	id := createTicket(t, h, `{"title":"Printer jam","reporter":"ana@example.com"}`)
 	plain := call(h, "GET", "/tickets/"+id, "", nil)
@@ -157,6 +160,7 @@ func TestARecordInHypermedia(t *testing.T) {
 }
 
 func TestDeleteAndRestoreInHypermedia(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	id := createTicket(t, h, `{"title":"one"}`)
 	other := createTicket(t, h, `{"title":"two"}`)
@@ -191,6 +195,7 @@ func TestDeleteAndRestoreInHypermedia(t *testing.T) {
 }
 
 func TestIfMatchTakesEitherTag(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	id := createTicket(t, h, `{"title":"abc"}`)
 	body := `{"title":"abcd"}`
@@ -206,6 +211,7 @@ func TestIfMatchTakesEitherTag(t *testing.T) {
 }
 
 func TestAReplayIsMadeInTheRepresentationAsked(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	for _, c := range []struct{ first, again string }{{"", mediaHyper}, {mediaHyper, ""}} {
 		key := map[string]string{"Idempotency-Key": "key-" + c.first + c.again}
@@ -241,6 +247,7 @@ func mergeHdr(a, b map[string]string) map[string]string {
 }
 
 func TestTheHrefsFollowWhereTheServiceIs(t *testing.T) {
+	t.Parallel()
 	mk := func(opts ...Option) http.Handler {
 		h, err := Handler([]model.Resource{ticket}, testdb.NewStore(t, ticket), opts...)
 		if err != nil {
@@ -281,6 +288,7 @@ func TestTheHrefsFollowWhereTheServiceIs(t *testing.T) {
 // TestTheControlsAreTheTable: what a record offers is the operations table read by state,
 // so the document and the routes cannot disagree.
 func TestTheControlsAreTheTable(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	id := createTicket(t, h, `{"title":"abc"}`)
 	for state, d := range map[model.RecState]map[string]any{
@@ -307,6 +315,7 @@ func TestTheControlsAreTheTable(t *testing.T) {
 }
 
 func TestABatchStaysPlain(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	w := call(h, "POST", "/batch", `{"operations":[{"resource":"tickets","op":"create","body":{"title":"abc"}}]}`, asHyper)
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/json" || len(w.Header().Values("ETag")) != 0 || !strings.Contains(w.Body.String(), `"results"`) {
@@ -324,6 +333,7 @@ func twoResources(t *testing.T, opts ...Option) http.Handler {
 }
 
 func TestTheEntry(t *testing.T) {
+	t.Parallel()
 	h := twoResources(t)
 	for _, accept := range []string{"", "*/*", mediaHyper, "application/*", "application/json, " + mediaHyper + ";q=0.1", mediaHyper + ";q=nan, */*", "*/*;q=bad"} {
 		hdr := map[string]string{}
@@ -357,6 +367,7 @@ func TestTheEntry(t *testing.T) {
 }
 
 func TestACollectionInHypermedia(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	var ids []string
 	for _, title := range []string{"one", "two", "three"} {
@@ -417,6 +428,7 @@ func TestACollectionInHypermedia(t *testing.T) {
 }
 
 func TestTheControlsOfACollection(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	d := doc(t, call(h, "GET", "/tickets", "", asHyper))
 	c := controlsOf(d)
@@ -491,6 +503,7 @@ func linksOf(t *testing.T, w *httptest.ResponseRecorder) map[string]string {
 // TestTheLinkHeaderOfAPage: a client that reads no document finds the first and the next
 // page in the Link header, and it says what the document says.
 func TestTheLinkHeaderOfAPage(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	for _, title := range []string{"one", "two", "three"} {
 		createTicket(t, h, `{"title":"`+title+`"}`)
@@ -530,6 +543,7 @@ func TestTheLinkHeaderOfAPage(t *testing.T) {
 // the record with restore, so a client that opens a record finds out it is deleted and what it can do;
 // plain JSON still answers 404.
 func TestADeletedRecordIsADocumentAtItsSelf(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	id := createTicket(t, h, `{"title":"abc"}`)
 	call(h, "DELETE", "/tickets/"+id, "", map[string]string{"If-Match": `"1"`})

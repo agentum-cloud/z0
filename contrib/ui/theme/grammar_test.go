@@ -43,6 +43,7 @@ func runTokenCases(t *testing.T, cases []tokenCase, fonts ...string) {
 // The colours, lengths and fonts of the cases are the forms 40 community themes of the shadcn kind really hold (hex without a hash, bare HSL
 // triples, a cut oklch, `transparent`, `.5rem`, long font stacks).
 func TestColours(t *testing.T) {
+	t.Parallel()
 	runTokenCases(t, []tokenCase{
 		{"hex six", "light", "primary", "#aff33e", "#aff33e"},
 		{"hex upper case", "light", "primary", "#AFF33E", "#aff33e"},
@@ -121,6 +122,7 @@ var injections = []struct{ name, value string }{
 }
 
 func TestNoInjectionPassesAnyToken(t *testing.T) {
+	t.Parallel()
 	groups := []struct{ group, key string }{
 		{"light", "primary"}, {"dark", "background"}, {"shared", "radius"}, {"shared", "letter-spacing"},
 		{"shared", "shadow-blur"}, {"shared", "shadow-opacity"}, {"shared", "font-sans"}, {"shared", "font-mono"},
@@ -152,6 +154,7 @@ func TestNoInjectionPassesAnyToken(t *testing.T) {
 // A token that is a ground (the `On` of a pair of the contrast rule) takes no alpha below 1: the floor lays a translucent text over its
 // ground and cannot read what shows through a translucent ground. The set is derived from the pair table, so a new pair brings its ground.
 func TestAGroundTakesNoAlphaBelowOne(t *testing.T) {
+	t.Parallel()
 	grounds := map[string]bool{}
 	for _, p := range pairs {
 		grounds[p.bg] = true
@@ -190,6 +193,7 @@ func TestAGroundTakesNoAlphaBelowOne(t *testing.T) {
 }
 
 func TestLengths(t *testing.T) {
+	t.Parallel()
 	runTokenCases(t, []tokenCase{
 		{"radius leading dot", "shared", "radius", ".5rem", "0.5rem"},
 		{"radius 1rem", "shared", "radius", "1rem", "1rem"},
@@ -228,6 +232,7 @@ func TestLengths(t *testing.T) {
 }
 
 func TestNumbers(t *testing.T) {
+	t.Parallel()
 	runTokenCases(t, []tokenCase{
 		{"opacity", "shared", "shadow-opacity", "0.25", "0.25"},
 		{"opacity bound", "shared", "shadow-opacity", "0.5", "0.5"},
@@ -240,6 +245,7 @@ func TestNumbers(t *testing.T) {
 }
 
 func TestFonts(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("Inter, ", 40) + "sans-serif" // 290 characters: a stack has no character cap
 	runTokenCases(t, []tokenCase{
 		{"the shipped sans", "shared", "font-sans", "Inter, system-ui, sans-serif", "Inter, system-ui, sans-serif"},
@@ -300,6 +306,7 @@ func TestFonts(t *testing.T) {
 }
 
 func TestCheckFont(t *testing.T) {
+	t.Parallel()
 	for _, ok := range []string{"Outfit", "Plus Jakarta Sans", "1abc", "Fira-Code", "a", strings.Repeat("a", 40)} {
 		if err := CheckFont(ok); err != nil {
 			t.Errorf("CheckFont(%q): %v", ok, err)
@@ -313,6 +320,7 @@ func TestCheckFont(t *testing.T) {
 }
 
 func TestTheKeysOfEachGroup(t *testing.T) {
+	t.Parallel()
 	runTokenCases(t, []tokenCase{
 		{"a colour in light", "light", "ring", "#112233", "#112233"},
 		{"a colour in dark", "dark", "chart-5", "#112233", "#112233"},
@@ -326,6 +334,7 @@ func TestTheKeysOfEachGroup(t *testing.T) {
 }
 
 func TestCheckNamesEveryRefusalAndKeepsTheRest(t *testing.T) {
+	t.Parallel()
 	in := Theme{
 		Light:  Tokens{"primary": "F7F6F2", "ring": "red", "nope": "#fff"},
 		Dark:   Tokens{"primary": "oklch(0.5 0.1 250)"},
@@ -360,6 +369,7 @@ func TestCheckNamesEveryRefusalAndKeepsTheRest(t *testing.T) {
 
 // What z0 ships passes its own grammar and comes back unchanged.
 func TestThePresetsPassTheirOwnGrammar(t *testing.T) {
+	t.Parallel()
 	for _, name := range Presets() {
 		p, _ := Preset(name)
 		got, probs := Check(p)

@@ -13,6 +13,7 @@ import (
 
 // A JSON field has no order, so its change is the change of what it marshals to: a []string and a []any of the same members are one value.
 func TestFiresReadsAJSONFieldAsItMarshals(t *testing.T) {
+	t.Parallel()
 	ops := NewOps([]model.Resource{{Name: "order", Fields: []model.Field{{Name: "tags", Type: model.JSON}}}})
 	def := map[string]any{"trigger": map[string]any{"type": "order.update", "fields": []any{"tags"}}}
 	at := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
@@ -29,6 +30,7 @@ func TestFiresReadsAJSONFieldAsItMarshals(t *testing.T) {
 // TestFiresReadsAChangeAsTheEngineDoes: a trigger that lists fields fires when one of them differs by the order of its type (Int -0 is 0),
 // and by the stored form for a field the app no longer declares (D2).
 func TestFiresReadsAChangeAsTheEngineDoes(t *testing.T) {
+	t.Parallel()
 	ops := NewOps([]model.Resource{{Name: "order", Fields: []model.Field{{Name: "amount", Type: model.Int}}}})
 	def := map[string]any{"trigger": map[string]any{"type": "order.update", "fields": []any{"amount", "gone"}}}
 	at := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)

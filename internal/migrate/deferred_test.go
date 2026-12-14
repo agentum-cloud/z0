@@ -32,6 +32,7 @@ var deferredTuple = model.Unique{Names: []string{"alg", "status"}, Field: "statu
 // the CREATE TABLE of a diff from empty and in the ALTER TABLE of a table that exists; the directory then reaches the declaration (check
 // is clean), the database that ran it has no drift, and the same constraint that is not deferrable is listed as missing.
 func TestDiffWritesADeferredExclusion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const want = `EXCLUDE ("alg" WITH =, "status" WITH =) WHERE ((status = ANY (ARRAY['active'::text, 'next'::text])) AND (deleted_at IS NULL)) DEFERRABLE INITIALLY DEFERRED`
 	for _, existing := range []bool{false, true} {
@@ -86,6 +87,7 @@ func TestDiffWritesADeferredExclusion(t *testing.T) {
 // TestAPredicateMatchesAHandIndex: a unique index written by hand, under any name, with the predicate WhereNull gives plus the live
 // one, is the declared tuple: no change is planned and no drift is told. One with another predicate is not.
 func TestAPredicateMatchesAHandIndex(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := keysResource(model.Unique{Names: []string{"alg", "status"}, Field: "revoked_at"})
 	rs := []model.Resource{r}

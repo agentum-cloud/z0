@@ -13,6 +13,7 @@ import (
 // row of an Op exactly when Changes says it (finish reads the same predicate), and an action or an activate is no row of an Immutable
 // resource, whatever it declares.
 func TestTheCatalogueAndChangesAgreeOnAnImmutableResource(t *testing.T) {
+	t.Parallel()
 	state := Field{Name: "s", Type: String, MaxLength: 5, Enum: []string{"a", "b"}, Default: "a"}
 	key := Field{Name: "k", Type: String, MaxLength: 64, Digest: true}
 	for name, r := range map[string]Resource{
@@ -40,6 +41,7 @@ func TestTheCatalogueAndChangesAgreeOnAnImmutableResource(t *testing.T) {
 
 // 18.27a F1: New refuses an Immutable resource that declares an action or a Digest field: the one write of either is a patch.
 func TestAnImmutableResourceWithAnActionOrADigestIsRefused(t *testing.T) {
+	t.Parallel()
 	state := Field{Name: "s", Type: String, MaxLength: 5, Enum: []string{"a", "b"}, Default: "a"}
 	for name, c := range map[string]struct {
 		r    Resource

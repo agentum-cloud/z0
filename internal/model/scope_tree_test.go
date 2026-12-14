@@ -64,6 +64,7 @@ func otherLevels(n int) []Cond {
 
 // A read counts against the 16 only when it names the record judged, or reads one that does: the others are one InitPlan a statement.
 func TestOnlyAReadCorrelatedWithTheRecordCountsAgainstTheAggregates(t *testing.T) {
+	t.Parallel()
 	if MaxScopeAggregates != 16 {
 		t.Fatalf("MaxScopeAggregates = %d, want 16", MaxScopeAggregates)
 	}
@@ -102,6 +103,7 @@ func TestOnlyAReadCorrelatedWithTheRecordCountsAgainstTheAggregates(t *testing.T
 }
 
 func TestScopeOfATreeIsBoundedInDepthSizeAndAggregates(t *testing.T) {
+	t.Parallel()
 	d := treeApp()
 	many := func(n int) []Cond {
 		cs := make([]Cond, n)
@@ -152,6 +154,7 @@ func slicesOf(n int, c Cond) []Cond {
 }
 
 func TestScopeOfATreeKeepsItsShape(t *testing.T) {
+	t.Parallel()
 	fs, err := treeApp().Scope([]Cond{CondAny(CondEq("team", "a"), CondAll(), condExists("share", "doc_id", CondAny()))})
 	if err != nil {
 		t.Fatal(err)
@@ -172,6 +175,7 @@ func aggWhere(resource string, ws ...Where) Where {
 func leafOf(field string) Where { return Where{Field: field, Type: String, Cmp: Eq, Value: "a"} }
 
 func TestATreeIsEvaluatedInGo(t *testing.T) {
+	t.Parallel()
 	yes, no := Where{Field: "team", Type: String, Cmp: Eq, Value: "a"}, Where{Field: "team", Type: String, Cmp: Eq, Value: "b"}
 	rec := Record{"team": "a"}
 	for name, c := range map[string]struct {
@@ -209,6 +213,7 @@ func TestATreeIsEvaluatedInGo(t *testing.T) {
 // A Not is Kleene's NOT in Go (Lean Cond3 neg_sound): TRUE and FALSE swap and a NULL stays NULL, so a Not of a comparison with a NULL
 // field keeps no record, and a Not of a constant folds.
 func TestANotIsKleeneInGo(t *testing.T) {
+	t.Parallel()
 	yes, no := Where{Field: "team", Type: String, Cmp: Eq, Value: "a"}, Where{Field: "team", Type: String, Cmp: Eq, Value: "b"}
 	not := func(w Where) Where { return Where{Cmp: Not, Sub: []Where{w}} }
 	for name, c := range map[string]struct {
@@ -253,6 +258,7 @@ func TestANotIsKleeneInGo(t *testing.T) {
 }
 
 func TestADigestSeesTheTree(t *testing.T) {
+	t.Parallel()
 	leaf := Where{Field: "team", Type: String, Cmp: Eq, Value: "a"}
 	sum := sha256.Sum256([]byte(`[{"field":"team","type":"string","op":"eq","value":"a"}]`)) // what a leaf made before nodes existed
 	if got, want := mustDigest([]Where{leaf}), base64.RawURLEncoding.EncodeToString(sum[:12]); got != want {
@@ -280,6 +286,7 @@ func TestADigestSeesTheTree(t *testing.T) {
 
 // An empty In holds for no record, not even for a NULL: the Go evaluator says what SQL's "IN ()" would (the Store refuses to list it).
 func TestAnEmptyInHoldsForNoRecord(t *testing.T) {
+	t.Parallel()
 	empty := Where{Field: "team", Type: String, Cmp: In, Value: []any{}}
 	for _, rec := range []Record{{"team": "a"}, {}} {
 		if got, _ := Matches(nil, []Where{empty}, rec); got {

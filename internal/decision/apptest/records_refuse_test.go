@@ -34,6 +34,7 @@ func validateNote(t *testing.T, cat decision.App, resource, when string) error {
 }
 
 func TestRecordsAReferenceToTheRecordIsRefusedInANestedExistsAndUnderAnAny(t *testing.T) {
+	t.Parallel()
 	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +61,8 @@ func TestRecordsAReferenceToTheRecordIsRefusedInANestedExistsAndUnderAnAny(t *te
 }
 
 // the world of the review: n1 is of team Z, mona and boss sit in team A; the nested reference would have read the seat of boss, not the note.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestRecordsANestedReferenceCannotGrantAccessToARecordOfAnotherTeam(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
@@ -81,6 +84,7 @@ func TestRecordsANestedReferenceCannotGrantAccessToARecordOfAnotherTeam(t *testi
 }
 
 func TestRecordsAReferenceToASecretFieldIsToldItIsSecret(t *testing.T) {
+	t.Parallel()
 	cat, err := appOf([]z0.Interface{Locker{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +102,7 @@ func TestRecordsAReferenceToASecretFieldIsToldItIsSecret(t *testing.T) {
 }
 
 func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
+	t.Parallel()
 	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
@@ -157,6 +162,7 @@ func TestRecordsTheActorIdMayBeInAListOfConstantIds(t *testing.T) {
 }
 
 func TestRecordsTheSystemPrincipalHasNoActorForDirect(t *testing.T) {
+	t.Parallel()
 	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
@@ -179,6 +185,7 @@ func TestRecordsTheSystemPrincipalHasNoActorForDirect(t *testing.T) {
 // TestSaveRefusesDirectWriterWriterVia: the three names are gone (18.20): a row that names one is refused at save as an unknown path, so a
 // table written before them fails loudly instead of closing silently.
 func TestSaveRefusesDirectWriterWriterVia(t *testing.T) {
+	t.Parallel()
 	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
@@ -195,6 +202,8 @@ func TestSaveRefusesDirectWriterWriterVia(t *testing.T) {
 }
 
 // a record the team read hides is hidden on every transport: the hypermedia list and get of the explorer, and the open tool of /mcp
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestRecordsAHiddenRecordIsHiddenFromTheExplorerAndFromMcp(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {

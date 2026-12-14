@@ -13,6 +13,7 @@ import (
 // and nothing else of ariga.io: not atlasexec (ariga.io/atlas/atlasexec, the wrapper of the CLI) and not a package of the
 // cloud, so no feature of the paid CLI is run or shipped. An allowlist: any other ariga.io path fails.
 func TestTheCoreLinksOnlyTheAtlasLibrary(t *testing.T) {
+	t.Parallel()
 	cmd := exec.Command("go", "list", "-deps", "./...")
 	cmd.Dir = "../.." // the module root
 	out, err := cmd.Output()

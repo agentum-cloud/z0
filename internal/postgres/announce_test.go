@@ -39,6 +39,7 @@ func noteApp(t *testing.T) (*pgxpool.Pool, []model.Resource) {
 // write with none of its own (and a raw statement after it) finds none, and a new announcement is sent again. A row trigger records what it
 // finds at the end of each statement. The setting ends with the transaction. In a read Announce does nothing.
 func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
+	t.Parallel()
 	direct, rs := noteApp(t)
 	for _, q := range []string{
 		`CREATE TABLE seen (n serial PRIMARY KEY, v text)`,
@@ -135,6 +136,7 @@ func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 // A serialization failure raised inside the batch (the write's statement fails, the setting rode ahead of it) is run again, as the
 // failure of any other statement is, even when fn does nothing with the error: keepLatest watches the results of a batch.
 func TestASerializationFailureInsideTheBatchIsRunAgain(t *testing.T) {
+	t.Parallel()
 	direct, rs := noteApp(t)
 	for _, q := range []string{
 		`CREATE SEQUENCE once_seq`,
@@ -168,6 +170,7 @@ func TestASerializationFailureInsideTheBatchIsRunAgain(t *testing.T) {
 // end of the statement, when the row of the CTE has been read) comes from the rows of the batch, not from its first answer: it is run again
 // even when fn swallows the error, so keepLatest watches the rows of a batch, each Next and the close.
 func TestASerializationFailureAfterTheFirstRowOfTheBatchIsRunAgain(t *testing.T) {
+	t.Parallel()
 	rs := model.Link([]model.Resource{{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Unique: true}}}})
 	direct := newDB(t, rs)
 	for _, q := range []string{
@@ -202,6 +205,7 @@ func TestASerializationFailureAfterTheFirstRowOfTheBatchIsRunAgain(t *testing.T)
 // G4 F6 (c): keepLatest watches a statement of the transaction itself, not only a batch: a 40001 that fn swallows after a QueryRow's Scan, or
 // after the Next and Close of the rows of a Query, is run again. (A batch notes its own results too, so these are the paths that no batch covers.)
 func TestASerializationFailureOfARowOrRowsIsRunAgain(t *testing.T) {
+	t.Parallel()
 	direct, rs := noteApp(t)
 	for _, q := range []string{
 		`CREATE SEQUENCE row_seq`, `CREATE SEQUENCE rows_seq`,

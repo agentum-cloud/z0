@@ -17,6 +17,7 @@ func requiredOf(s map[string]any) []string {
 // schema of an answer requires none of the declared fields, only the stamps no mask can hide (the system fields that are never null). A
 // body that sets the record still requires what was declared required.
 func TestAMaskableFieldIsNeverRequiredInAnAnswer(t *testing.T) {
+	t.Parallel()
 	r := Resource{Name: "order", Plural: "orders", Fields: []Field{
 		{Name: "number", Type: String},
 		{Name: "total", Type: Int, Optional: true},
@@ -41,6 +42,7 @@ func TestAMaskableFieldIsNeverRequiredInAnAnswer(t *testing.T) {
 // them out is a good one: neither body schema requires them. A Generated field stays a readOnly property, as the system fields are, so a
 // client may still send back what it read.
 func TestABodyDoesNotRequireWhatTheServerFills(t *testing.T) {
+	t.Parallel()
 	r := Resource{Name: "order", Plural: "orders", Fields: []Field{
 		{Name: "number", Type: String},
 		{Name: "note", Type: String, Default: ""},

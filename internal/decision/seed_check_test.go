@@ -11,6 +11,7 @@ import (
 // F25: every refusal of CheckSeeds. Each case trips exactly one branch, so a mutant that removes any refusal turns its case red (the
 // error is nil, or another message); the last case is the accepted shape, with a flow and a table of one name.
 func TestCheckSeedsRefusals(t *testing.T) {
+	t.Parallel()
 	doc := func(s ...string) [][]byte {
 		out := make([][]byte, len(s))
 		for i, d := range s {

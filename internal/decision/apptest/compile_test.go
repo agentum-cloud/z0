@@ -45,6 +45,8 @@ const (
 )
 
 // One plan per table, asked by request and list alike; no row that matches denies; a deny above an allow; the order of rows changes nothing.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestCompileNoMatchDeniesAndADenyBeatsAnAllowInAnyOrder(t *testing.T) {
 	w := seeded(t)
 	c := w.Install(TableJSON("", RowJSON("get", "allow", `{"field":"$request.action","eq":"get"}`)))
@@ -63,6 +65,8 @@ func TestCompileNoMatchDeniesAndADenyBeatsAnAllowInAnyOrder(t *testing.T) {
 }
 
 // A NULL field fires every deny row that tests it and matches no allow row.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestCompileANullFieldFiresADenyRowAndFailsAnAllowRow(t *testing.T) {
 	w := seeded(t)
 	w.Install(TableJSON("", RowJSON("all", "allow", listAll), RowJSON("open", "deny", listAll+`,{"field":"status","in":["open"]}`)))
@@ -75,6 +79,8 @@ func TestCompileANullFieldFiresADenyRowAndFailsAnAllowRow(t *testing.T) {
 
 // $actor.id with no actor is folded at compile time: an allow row that needs it is dropped, a deny row that tests it fires, and the
 // shared compiler never sees an empty In.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestCompileTheActorIdWithNoActorIsFolded(t *testing.T) {
 	w := seeded(t)
 	w.Install(TableJSON("", RowJSON("mine", "allow", listAll+`,{"field":"created_by","eq":{"ref":"$actor.id"}}`)))
@@ -105,6 +111,8 @@ func without(r *model.Resource, name string) {
 
 // ne is the <> of the store, never an in over the domain of a catalogue: a record whose value the running catalogue no longer lists is
 // still not "open", so the deny row holds on it.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestCompileNeIsNotExpandedOverACatalogue(t *testing.T) {
 	w := seeded(t)
 	doc := TableJSON("", RowJSON("all", "allow", listAll), RowJSON("not-open", "deny", listAll+`,{"field":"status","ne":"open"}`))
@@ -120,6 +128,8 @@ func TestCompileNeIsNotExpandedOverACatalogue(t *testing.T) {
 
 // A name the running catalogue lacks closes the resource with a health line. A deny row on a field the catalogue lost still DENIES, an
 // allow row on it matches nothing: nothing is let through for want of the field.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestCompileAFieldTheCatalogueLostClosesTheResource(t *testing.T) {
 	w := seeded(t)
 	lost := catalogueWith(w, func(r *model.Resource) { without(r, "status") })
@@ -153,6 +163,8 @@ func TestCompileAFieldTheCatalogueLostClosesTheResource(t *testing.T) {
 }
 
 // Every answer carries the keys of the rows that decided it.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestCompileTheAnswerCarriesTheDecidingRowKeys(t *testing.T) {
 	w := seeded(t)
 	doc := Checked(t, w.Cat, "item", TableJSON("",
@@ -178,6 +190,8 @@ func TestCompileTheAnswerCarriesTheDecidingRowKeys(t *testing.T) {
 // kept: only an atom the request alone decides ([Plan.certain]) drops a row, so every evaluator says the same of it as before 18.12: the
 // plan names it in the trace, evaluate cannot judge it on a record that passes its other test (undetermined, not the default deny), the
 // reference evaluator refuses, and the list is refused (18.12 ruling 2: no answer changes).
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestAnAllowRowOnANullOfTheRequestIsKeptAndUndetermined(t *testing.T) {
 	w := seeded(t)
 	text := TableJSON("", RowJSON("mfa", "allow", listAll+`,{"field":"$request.amr","has":"mfa"},{"field":"label","eq":"a"}`))
@@ -227,6 +241,7 @@ func TestAnAllowRowOnANullOfTheRequestIsKeptAndUndetermined(t *testing.T) {
 
 // The writers are judged in Go, on a write of a resource that keeps writers: an empty writers set fires the deny row.
 func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	doc := func(denyWhen string) decision.Table {
 		return Checked(t, cat, "order", TableJSON("",
@@ -268,6 +283,7 @@ func TestCompileTheWritersCellIsJudgedInGoOnWritesOnly(t *testing.T) {
 
 // a count of related records in an allow row; a table that compiles past the bounds closes the resource.
 func TestCompileACountInAnAllowRowAndTheBoundsClose(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	build := func(effect string) *decision.Plan {
 		return decision.PlanOf(cat, "order", []byte(TableJSON("",
@@ -291,6 +307,8 @@ func TestCompileACountInAnAllowRowAndTheBoundsClose(t *testing.T) {
 func w0(t *testing.T) *World { return &World{T: t, Cat: itemCatalogue(t)} }
 
 // An allow row that names fields lets a patch touch those only; the keys of the deny rows are listed in order.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestCompileAnAllowRowNamesTheFieldsAPatchMayTouch(t *testing.T) {
 	w := seeded(t)
 	doc := Checked(t, w.Cat, "item", TableJSON("",
@@ -322,6 +340,8 @@ func TestCompileAnAllowRowNamesTheFieldsAPatchMayTouch(t *testing.T) {
 }
 
 // A reference to a field of the request is read as the actor id is: the record's flag is compared with whether the caller is a visitor.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestCompileAReferenceToTheRequestIsBound(t *testing.T) {
 	w := seeded(t)
 	w.Install(TableJSON("", VisitorRowJSON("r", "allow", anyList+`,{"field":"flag","eq":{"ref":"$request.anonymous"}}`)))
@@ -331,6 +351,8 @@ func TestCompileAReferenceToTheRequestIsBound(t *testing.T) {
 
 // A key the catalogue does not list that changes is a field no row names: the allow row that lists fields does not match (closed). A deny
 // row has no fields to list (the decoder refuses them), so it never reads the change. A field the catalogue lost is such a key.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestCompileAChangedKeyTheCatalogueDoesNotListFailsClosed(t *testing.T) {
 	w := seeded(t)
 	doc := Checked(t, w.Cat, "item", TableJSON("", RowJSON("label-only", "allow", `{"field":"$request.action","eq":"patch"}`, `"fields":["label"]`)))
@@ -368,6 +390,7 @@ func TestCompileAChangedKeyTheCatalogueDoesNotListFailsClosed(t *testing.T) {
 
 // Eval reads a record in the Record form, as the store gives it.
 func TestCompileEvalReadsTheRecordFormAndRefusesTheRest(t *testing.T) {
+	t.Parallel()
 	cat := itemCatalogue(t)
 	deny := Checked(t, cat, "item", TableJSON("", RowJSON("all", "allow", listAll), RowJSON("big", "deny", listAll+`,{"field":"amount","gt":5}`)))
 	allow := Checked(t, cat, "item", TableJSON("", RowJSON("big", "allow", listAll+`,{"field":"amount","gte":5},{"field":"amount","lte":10}`)))

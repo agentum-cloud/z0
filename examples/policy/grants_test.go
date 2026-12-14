@@ -76,6 +76,7 @@ func (g grants) grant(actor, doc, grantee, parent string) string {
 // TestRevokeCutsChildGrants: ann grants her doc to bob, bob grants it on to carol; after ann revokes bob's grant neither bob's nor carol's
 // (the child, by path) admits any more, while dan, granted by ann directly, still reads it.
 func TestRevokeCutsChildGrants(t *testing.T) {
+	t.Parallel()
 	g := newGrants(t)
 	doc, _ := g.must(201, "ann", "POST", "/docs", `{"title":"plan"}`)["id"].(string)
 	bob := g.grant("ann", doc, "bob", "")
@@ -104,6 +105,7 @@ func TestRevokeCutsChildGrants(t *testing.T) {
 
 // TestGrantDeleteRefused: a grant is revoked, never deleted: a delete and a restore of one are refused by the deny row, even for who made it.
 func TestGrantDeleteRefused(t *testing.T) {
+	t.Parallel()
 	g := newGrants(t)
 	doc, _ := g.must(201, "ann", "POST", "/docs", `{"title":"plan"}`)["id"].(string)
 	id := g.grant("ann", doc, "bob", "")

@@ -18,6 +18,8 @@ func agentsRow(actions string) string {
 // TestScenario18AgentProposesPersonAccepts: an agent proposes a category and a priority for a ticket; the flow waits for a person's accept and then
 // patches the ticket, once. The agent's own accept is refused. The flow acts for the agent that started it, so a row that says no ticket of a vip is
 // written on an agent's behalf holds through the wait: the run is an incident and the vip ticket is as it was.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestScenario18AgentProposesPersonAccepts(t *testing.T) {
 	w := newWorld(t)
 	fid := w.start("triage", `{"trigger":{"type":"agent_task.propose"},"steps":[
@@ -72,6 +74,8 @@ func TestScenario18AgentProposesPersonAccepts(t *testing.T) {
 
 // TestScenario19AgentPaysWithinItsEnvelope: an agent pays a known vendor up to its envelope, by a row; beyond it, or a new vendor, is refused and it
 // proposes; the flow waits for a person, then pays once, or at the deadline the run is an incident and nothing is paid.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestScenario19AgentPaysWithinItsEnvelope(t *testing.T) {
 	w := newWorld(t)
 	fid := w.start("pay-proposals", `{"trigger":{"type":"payment_proposal.create"},"steps":[
@@ -125,6 +129,8 @@ func TestScenario19AgentPaysWithinItsEnvelope(t *testing.T) {
 
 // TestScenario20OutreachByMode: what an agent may send is the mode in its profile, a record a person edits: plan drafts only, ask leaves the send to a
 // person, auto sends up to a cap; and a flow tells the sponsor of each draft an agent made.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestScenario20OutreachByMode(t *testing.T) {
 	w := newWorld(t)
 	fid := w.start("outreach", `{"trigger":{"type":"outbound_message.create","criteria":{"field":"$input.created_kind","eq":"agent"}},"steps":[

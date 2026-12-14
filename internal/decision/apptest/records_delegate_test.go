@@ -9,6 +9,8 @@ import (
 )
 
 // Delegation is data on the manager's own seat, delegate and delegate_ends, and rows that read it: no engine of its own.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestRecordsADelegationOnTheMembershipRow(t *testing.T) {
 	team := `{"field":"team_id","eq":{"ref":"$record.team_id"}},{"field":"role","eq":"manager"},{"field":"active","eq":true}`
 	const later, past = "2099-01-01T00:00:00Z", "2000-01-01T00:00:00Z"

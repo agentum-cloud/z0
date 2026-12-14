@@ -92,6 +92,7 @@ func productionPackages(t *testing.T) []string {
 // The bundle ships the code of its production packages, and the licences of the code must go with it: the file lists each package of the
 // lockfile's production closure, with the text of its licence, and nothing else.
 func TestTheNoticesListEveryProductionPackageOfTheLockfile(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("dist/" + noticesName)
 	if err != nil {
 		t.Fatal(err)

@@ -126,6 +126,7 @@ func migrationTriggers(t *testing.T, tables map[string]bool) map[string]string {
 }
 
 func TestEveryTriggerOnADeclaredTableIsNamedWithItsPhase(t *testing.T) {
+	t.Parallel()
 	found := migrationTriggers(t, declaredTables(t))
 	var bad []string
 	for name, table := range found {
@@ -150,6 +151,7 @@ func TestEveryTriggerOnADeclaredTableIsNamedWithItsPhase(t *testing.T) {
 // A trigger that a later migration drops is no longer there (the stale entry is then reported), one on a table of the app's own is not fenced,
 // and the drop that comes before its create in one file leaves the trigger.
 func TestTheTriggerScanFollowsTheDrops(t *testing.T) {
+	t.Parallel()
 	tables := map[string]bool{"api_keys": true}
 	got := triggersOn(tables,
 		"CREATE TRIGGER a BEFORE INSERT ON public.api_keys FOR EACH ROW EXECUTE FUNCTION f();\nCREATE TRIGGER b AFTER UPDATE OF x ON notes FOR EACH ROW EXECUTE FUNCTION f();",
@@ -162,6 +164,7 @@ func TestTheTriggerScanFollowsTheDrops(t *testing.T) {
 
 // A CREATE CONSTRAINT TRIGGER is a trigger too (it can be deferred): the scan finds it.
 func TestTheTriggerScanFindsAConstraintTrigger(t *testing.T) {
+	t.Parallel()
 	got := triggersOn(map[string]bool{"api_keys": true}, "CREATE CONSTRAINT TRIGGER d AFTER INSERT ON api_keys DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION f();",
 		"CREATE OR REPLACE CONSTRAINT TRIGGER e AFTER INSERT ON api_keys FOR EACH ROW EXECUTE FUNCTION f();")
 	if len(got) != 2 || got["d"] != "api_keys" || got["e"] != "api_keys" {

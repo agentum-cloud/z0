@@ -25,6 +25,7 @@ func getCode(w *World, tok, label string) int {
 
 const statusNewOrOpen = `{"field":"status","in":["new","open"]}`
 
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestAMarkedRowAdmitsAVisitorOnGetAndList(t *testing.T) {
 	w := seeded(t)
 	w.Install(TableJSON("", VisitorRowJSON("pub", "allow", anyList+","+statusNewOrOpen)))
@@ -39,6 +40,7 @@ func TestAMarkedRowAdmitsAVisitorOnGetAndList(t *testing.T) {
 	same(t, "a row false on every record", w.visible(""))
 }
 
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestADenyRowStillFiresForAVisitor(t *testing.T) {
 	w := seeded(t)
 	w.Install(TableJSON("", VisitorRowJSON("pub", "allow", anyList), RowJSON("closed", "deny", anyList+`,{"field":"status","eq":"closed"}`)))
@@ -51,6 +53,7 @@ func TestADenyRowStillFiresForAVisitor(t *testing.T) {
 	}
 }
 
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestARowThatNamesVisitorsWithoutTheMemberAdmitsNoVisitor(t *testing.T) {
 	w := seeded(t)
 	for name, row := range map[string]string{
@@ -70,6 +73,7 @@ func TestARowThatNamesVisitorsWithoutTheMemberAdmitsNoVisitor(t *testing.T) {
 
 // The plan alone: a visitor's request is refused with no scope when no allow row is marked, and the store is never asked.
 func TestAnUnmarkedTableGivesAVisitorNoScope(t *testing.T) {
+	t.Parallel()
 	cat := itemCatalogue(t)
 	visitor := z0.Request{Resource: "item", Op: z0.OpList, Anonymous: true}
 	for name, c := range map[string]struct {
@@ -87,6 +91,7 @@ func TestAnUnmarkedTableGivesAVisitorNoScope(t *testing.T) {
 	}
 }
 
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestAnUnmarkedRowAnywhereChangesNothingForAVisitor(t *testing.T) {
 	w := seeded(t)
 	marked := VisitorRowJSON("pub", "allow", anyList+","+statusNewOrOpen)

@@ -16,6 +16,7 @@ import (
 // two read model.SystemFields, so they cannot disagree. The stamps created_by and updated_by are the one exception of the row check (S19):
 // a row may list them so a read shows or hides them, and a write still never counts one changed.
 func TestEverySystemFieldIsTreatedAlikeByTheRowCheckAndTheFactsOfAWrite(t *testing.T) {
+	t.Parallel()
 	cat := itemCatalogue(t)
 	doc := Checked(t, cat, "item", TableJSON("", RowJSON("label-only", "allow", `{"field":"$request.action","eq":"patch"}`, `"fields":["label"]`)))
 	for _, s := range model.SystemFields {

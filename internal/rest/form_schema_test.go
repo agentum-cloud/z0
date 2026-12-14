@@ -58,6 +58,7 @@ func formNames(t *testing.T, where string, fields any) []string {
 // TestTheFormOfEachControlIsItsOperationsSchema: the `required` names of the _fields of a list, of a record and of a move control, and of
 // every catalogue node, are the `required` of the input schema of the operation they belong to.
 func TestTheFormOfEachControlIsItsOperationsSchema(t *testing.T) {
+	t.Parallel()
 	rs := model.Link(formFixture())
 	nodes, err := Nodes(rs)
 	if err != nil {
@@ -118,6 +119,7 @@ func TestTheFormOfEachControlIsItsOperationsSchema(t *testing.T) {
 // TestEveryGetBodyValidatesAgainstTheReplaceSchema: a body a read answers is valid for the `_replace` schema, so a readOnly field stays in
 // its properties and a form built from it may show the field.
 func TestEveryGetBodyValidatesAgainstTheReplaceSchema(t *testing.T) {
+	t.Parallel()
 	rs := model.Link(formFixture())
 	h, err := Handler(formFixture(), testdb.NewStore(t, formFixture()...))
 	if err != nil {

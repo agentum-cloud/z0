@@ -17,6 +17,7 @@ import (
 // A table core cannot parse (one that names a field the schema dropped) is closed and shows nothing, so it hides every field the mask may
 // hide: the audit trail keeps no value of any of them.
 func TestAClosedTableHidesEveryField(t *testing.T) {
+	t.Parallel()
 	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "title", Type: model.String}, {Name: "salary", Type: model.Int, Optional: true}}}
 	cat := AppOf([]model.Resource{res})
 	raw := `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},` +
@@ -32,6 +33,7 @@ func TestAClosedTableHidesEveryField(t *testing.T) {
 
 // W5-RC F1 L1: a resource with no table in force is closed, so it shows nothing and hides every field the mask may hide.
 func TestNoTableInForceHidesEveryField(t *testing.T) {
+	t.Parallel()
 	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "title", Type: model.String}, {Name: "salary", Type: model.Int, Optional: true}}}
 	j := New([]model.Resource{res}, nil, Options{})
 	got, err := j.Hides("w")(t.Context(), noRecords{})
@@ -50,6 +52,7 @@ func (noRecords) List(string, int, ...model.Cond) ([]map[string]any, error) { re
 // app's seed table (shipped) or by a version being activated, the decision names none (HidesKnown false), so the engine reads the table in force
 // itself and the audit row keeps no value of a field the table in force hides.
 func TestAWriteJudgedByAPlanNotInForceCarriesNoHides(t *testing.T) {
+	t.Parallel()
 	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "title", Type: model.String}, {Name: "salary", Type: model.Int, Optional: true}}}
 	j := New([]model.Resource{res}, nil, Options{})
 	table := func(fields string) json.RawMessage { // create allowed; the get row lists `fields`, so the others are hidden
@@ -86,6 +89,7 @@ func TestAWriteJudgedByAPlanNotInForceCarriesNoHides(t *testing.T) {
 // conditions say: a row for one actor, one that needs a fact, one that reads the record. A row of another action, a deny row and a row with
 // no list leave no name.
 func TestHidesAreWhatSomeAllowReadRowLeavesOutWhateverItsWhen(t *testing.T) {
+	t.Parallel()
 	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{
 		{Name: "title", Type: model.String}, {Name: "salary", Type: model.Int, Optional: true}, {Name: "note", Type: model.String, Optional: true},
 	}}

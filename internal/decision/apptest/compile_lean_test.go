@@ -545,4 +545,7 @@ func leanSeeds(t *testing.T, store string) {
 	}
 }
 
-func TestCompileAgreesWithTheLawsReferencePostgreSQL(t *testing.T) { leanSeeds(t, "postgres") }
+func TestCompileAgreesWithTheLawsReferencePostgreSQL(t *testing.T) {
+	t.Parallel()
+	leanSeeds(t, "postgres")
+}

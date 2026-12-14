@@ -60,6 +60,7 @@ func inUse(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
+	t.Parallel()
 	seen := map[string]map[int]bool{}
 	note := func(what string, r *httptest.ResponseRecorder, want string) {
 		t.Helper()
@@ -165,6 +166,7 @@ func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
 // The retry column: "same" is exactly the codes a request may meet once and then pass when sent again with its key, "after_read" the
 // one that passes after the record is read, "later" the read that timed out: slow by its data, it is as slow again at once.
 func TestTheRetryOfAProblemIsTrue(t *testing.T) {
+	t.Parallel()
 	retry := map[string]string{}
 	for _, p := range ProblemTable() {
 		if p.Retry != "no" {

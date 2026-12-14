@@ -48,6 +48,7 @@ var (
 // ex_trial: the trial row is the one door for a request with no sign-in. The empty kind is unknown, so `eq unknown` holds for it; a present
 // actor never reaches the row, and neither does the visitor.
 func TestSourcesTheTrialRowAdmitsOnlyNoSignIn(t *testing.T) {
+	t.Parallel()
 	doc := srcDoc(RowJSON("trial", "allow", `{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false},{"field":"$request.kind","eq":"unknown"}`))
 	for name, c := range map[string]struct {
 		req  z0.Request
@@ -68,6 +69,7 @@ func TestSourcesTheTrialRowAdmitsOnlyNoSignIn(t *testing.T) {
 // The kind is never NULL: "" is unknown for the visitor and the request with no sign-in alike, a row on unknown admits the request with no
 // sign-in, and a visitor only when the row reads $request.anonymous (S25, lead ruling 2), which tells them apart.
 func TestSourcesAnUnknownKindRowAdmitsAVisitorOnlyIfItNamesVisitors(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		doc  string
 		want [3]bool // visitor, no sign-in, a person
@@ -94,6 +96,7 @@ func TestSourcesAnUnknownKindRowAdmitsAVisitorOnlyIfItNamesVisitors(t *testing.T
 // sources_exact: a known empty scope set is empty (has false, lacks true); with no token it is NULL (both unknown, so an allow row on it
 // never matches and a deny row on it fires). nil Scopes with a token is the empty set, not a missing one.
 func TestSourcesAKnownEmptyScopeSetIsNotNull(t *testing.T) {
+	t.Parallel()
 	has := srcDoc(RowJSON("a", "allow", `{"field":"$request.scopes","has":"items:read"}`))
 	lacks := srcDoc(RowJSON("a", "allow", `{"field":"$request.scopes","lacks":"items:read"}`))
 	denyHas := srcDoc(RowJSON("ok", "allow", `{"field":"$actor.present","eq":true}`), RowJSON("d", "deny", `{"field":"$request.scopes","has":"items:read"}`))
@@ -128,6 +131,7 @@ func TestSourcesAKnownEmptyScopeSetIsNotNull(t *testing.T) {
 // An absent token is NULL, never because a verifier named no kind: a token whose kind is outside the domain, or unclaimed, also reads NULL
 // (closed), and a token of the domain answers.
 func TestSourcesTheTokenKindIsNullOnlyWithoutOne(t *testing.T) {
+	t.Parallel()
 	eq := srcDoc(RowJSON("a", "allow", `{"field":"$request.token","eq":"access"}`))
 	ne := srcDoc(RowJSON("a", "allow", `{"field":"$request.token","ne":"key"}`))
 	deny := srcDoc(RowJSON("ok", "allow", `{"field":"$actor.present","eq":true}`), RowJSON("d", "deny", `{"field":"$request.token","eq":"key"}`))
@@ -158,6 +162,7 @@ func TestSourcesTheTokenKindIsNullOnlyWithoutOne(t *testing.T) {
 // direct_via_empty: a direct actor's chain is KNOWN and empty (lacks holds, has does not); with no actor it is NULL; through an agent it
 // holds that agent.
 func TestSourcesADirectActorsChainIsTheKnownEmptyChain(t *testing.T) {
+	t.Parallel()
 	lacks := srcDoc(RowJSON("a", "allow", `{"field":"$actor.via","lacks":"bot"}`))
 	has := srcDoc(RowJSON("a", "allow", `{"field":"$actor.via","has":"bot"}`))
 	denyLacks := srcDoc(RowJSON("ok", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), RowJSON("d", "deny", `{"field":"$actor.via","lacks":"bot"}`))
@@ -185,6 +190,7 @@ func TestSourcesADirectActorsChainIsTheKnownEmptyChain(t *testing.T) {
 
 // actor_present_exact: $actor.present is never NULL, so a row can say "only when there is no actor", which `$actor.id` cannot say.
 func TestSourcesPresentIsNeverNull(t *testing.T) {
+	t.Parallel()
 	absent := srcDoc(RowJSON("a", "allow", `{"field":"$actor.present","eq":false}`))
 	present := srcDoc(RowJSON("a", "allow", `{"field":"$actor.present","eq":true}`))
 	notPresent := srcDoc(RowJSON("ok", "allow", `{"field":"$request.kind","in":["person","agent","service","unknown"]}`), RowJSON("d", "deny", `{"field":"$actor.present","eq":false}`))
@@ -211,6 +217,7 @@ func TestSourcesPresentIsNeverNull(t *testing.T) {
 // set_cells_request_only and absent_source_folded: a cell on a source is judged in Go and gives no filter; a row that mixes one with a record
 // cell keeps exactly the record cell's filter; with the source absent an allow row is not kept and a deny row fires.
 func TestSourcesNeverReachTheStore(t *testing.T) {
+	t.Parallel()
 	cells := []string{
 		`{"field":"$request.token","eq":"access"}`, `{"field":"$request.token","ne":"key"}`, `{"field":"$request.scopes","has":"items:read"}`, `{"field":"$request.scopes","lacks":"items:read"}`,
 		`{"field":"$actor.via","lacks":"bot"}`, `{"field":"$actor.via","has":"bot"}`, `{"field":"$actor.present","eq":true}`, `{"field":"$request.kind","in":["person","agent","service","unknown"]}`, `{"field":"$request.anonymous","eq":false}`,
@@ -287,6 +294,7 @@ func TestSourcesNeverReachTheStore(t *testing.T) {
 
 // A row naming a scope no operation and no module declares is refused at save; a module's scope declared to the catalogue is accepted.
 func TestSourcesAScopeTheCatalogueLacksIsRefused(t *testing.T) {
+	t.Parallel()
 	doc := srcDoc(RowJSON("hide", "deny", `{"field":"$request.scopes","lacks":"settings:reveal"}`))
 	plain := itemCatalogue(t)
 	if err := CheckOnly(plain, "item", doc); err == nil || !strings.Contains(err.Error(), "settings:reveal") {
@@ -309,6 +317,7 @@ func (vault) Scopes() []string { return []string{"settings:reveal"} }
 
 // Every other cell on a set source, and a has on a plain column, is refused at save.
 func TestSourcesRefuseWhatASetCannotSay(t *testing.T) {
+	t.Parallel()
 	for name, when := range map[string]string{
 		"an order on the scopes":  `{"field":"$request.scopes","gt":"a"}`,
 		"in over the scopes":      `{"field":"$request.scopes","in":["items:read"]}`,

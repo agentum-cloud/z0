@@ -17,6 +17,7 @@ import (
 // a record the actor cannot get stays absent (the 404), a request a row refuses is a plain refusal (the 403), and only a request the rows
 // allow ends in the step-up (the 401 with max_age). The same order on a create, a patch, an update, a delete and a restore.
 func TestAHookStepUpComesAfterTheRows(t *testing.T) {
+	t.Parallel()
 	var allow map[model.Op]bool
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "title", Type: model.String, Optional: true}}}
 	note.Policy = func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {

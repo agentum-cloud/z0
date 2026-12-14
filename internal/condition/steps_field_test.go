@@ -13,6 +13,7 @@ import (
 // A flow's $steps.<id>.<output> is read on the field side of an atom as $input.x is: a step that completed gives its value, one that did not is
 // undetermined, and an undeclared step or output is unknown_path.
 func TestStepsOutputOnTheFieldSide(t *testing.T) {
+	t.Parallel()
 	n, err := ParseNode([]byte(`{"field":"$steps.check.effect","eq":"deny"}`))
 	if err != nil {
 		t.Fatal(err)

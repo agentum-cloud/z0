@@ -12,6 +12,7 @@ import (
 
 // The OpenAPI schema of an answer requires the stamps no mask can hide: a field a mask may hide must never be one of them.
 func TestNoFieldAMaskMayHideIsRequiredInAnAnswer(t *testing.T) {
+	t.Parallel()
 	res := model.Resource{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "number", Type: model.String}}}
 	hidden := (&Plan{res: res}).maskNames()
 	required, _ := model.Schema(res)["required"].([]string)

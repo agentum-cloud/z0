@@ -11,6 +11,7 @@ import (
 // The schemas of an OpenAPI document share one namespace: a resource named problem, or order beside order_create, would
 // overwrite a schema silently. ValidateAll refuses each, naming the schema.
 func TestAResourceWhoseOpenAPISchemaIsTakenIsRefused(t *testing.T) {
+	t.Parallel()
 	res := func(name string) Resource {
 		return Resource{Name: name, Plural: name + "s", Fields: []Field{{Name: "x", Type: String}}}
 	}
@@ -38,6 +39,7 @@ func TestAResourceWhoseOpenAPISchemaIsTakenIsRefused(t *testing.T) {
 
 // The refusal tells which suffixes are reserved, all of them.
 func TestTheSchemaNameRefusalNamesEveryReservedSuffix(t *testing.T) {
+	t.Parallel()
 	res := func(name string) Resource {
 		return Resource{Name: name, Plural: name + "s", Fields: []Field{{Name: "x", Type: String}}}
 	}
@@ -55,6 +57,7 @@ func TestTheSchemaNameRefusalNamesEveryReservedSuffix(t *testing.T) {
 // A Digest resource also owns n_issued (the answer that holds the value): a resource of that name beside it, in either order, is refused;
 // beside a resource with no Digest field the name is free.
 func TestADigestResourceOwnsItsIssuedSchema(t *testing.T) {
+	t.Parallel()
 	key := Resource{Name: "key", Plural: "keys", Fields: []Field{{Name: "name", Type: String}, digestField()}}
 	other := func(name string) Resource {
 		return Resource{Name: name, Plural: name + "s", Fields: []Field{{Name: "x", Type: String}}}

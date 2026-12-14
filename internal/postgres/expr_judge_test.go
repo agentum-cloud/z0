@@ -125,6 +125,7 @@ func exprRec(amount any) model.Record {
 const exprIsNull = `{"field":"$input.x","eq":null}`
 
 func TestDivZeroBreaks(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{
 		`{"/":[1,0]}`,                        // closed: folded
 		`{"/":[{"ref":"$record.amount"},0]}`, // open
@@ -146,6 +147,7 @@ func TestDivZeroBreaks(t *testing.T) {
 }
 
 func TestEvC(t *testing.T) {
+	t.Parallel()
 	const in = `[{"name":"third","value":{"/":[1,3]}},{"name":"neg","value":{"/":[-1,3]}},
 		{"name":"sum","value":{"+":[{"ref":"$record.amount"},{"ref":"$record.limit"}]}},
 		{"name":"reads","value":{"ref":"$input.later"}},{"name":"later","value":1},{"name":"who","value":"b"}]`
@@ -172,6 +174,7 @@ func TestEvC(t *testing.T) {
 }
 
 func TestAggMeetsNull(t *testing.T) { // SkipNullBreaks: the sum over a NULL is not the sum of the rest
+	t.Parallel()
 	for _, fn := range []string{"sum", "min", "max", "mean", "median"} {
 		for _, ns := range [][]any{{"1", nil}, {}} {
 			for _, doc := range []string{exprIsNull, `{"field":"$input.x","gte":0}`} {
@@ -184,6 +187,7 @@ func TestAggMeetsNull(t *testing.T) { // SkipNullBreaks: the sum over a NULL is 
 }
 
 func TestCountEmpty(t *testing.T) {
+	t.Parallel()
 	if got := judgeExpr(t, exprAgg("count"), `{"field":"$input.x","eq":0}`, exprRec(nil)); got != model.TriTrue {
 		t.Errorf("count of none: %v", got)
 	}
@@ -193,6 +197,7 @@ func TestCountEmpty(t *testing.T) {
 }
 
 func TestAggOf(t *testing.T) {
+	t.Parallel()
 	for fn, want := range map[string]string{"sum": "10", "min": "1", "max": "4", "mean": "2.5", "median": "2.5"} {
 		if got := judgeExpr(t, exprAgg(fn), `{"field":"$input.x","eq":`+want+`}`, exprRec(nil), "4", "1", "3", "2"); got != model.TriTrue {
 			t.Errorf("%s: not %s", fn, want)
@@ -202,6 +207,7 @@ func TestAggOf(t *testing.T) {
 
 // ins_agree: an input reads the ones before it, inside an aggregate's where too, and its $record stays the record judged.
 func TestInsAgree(t *testing.T) {
+	t.Parallel()
 	in := `[{"name":"cap","value":{"-":[{"ref":"$record.limit"},5]}},
 		{"name":"x","value":{"count":{"resource":"approval","where":{"all":[{"field":"refund","eq":{"ref":"$record.id"}},
 			{"field":"n","lte":{"ref":"$input.cap"}},{"field":"n","lt":{"ref":"$record.limit"}}]}}}},

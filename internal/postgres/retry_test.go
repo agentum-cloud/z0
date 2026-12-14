@@ -37,6 +37,7 @@ func newRunStore(t *testing.T) *postgres.Store {
 // A write that PostgreSQL cannot serialize is run again while the time budget lasts, not ten times: a store that fails 25 times and
 // then goes through is committed.
 func TestARetriedWriteIsNotLimitedToTenRuns(t *testing.T) {
+	t.Parallel()
 	s := newRunStore(t)
 	runs := 0
 	err := s.RunForTest(context.Background(), func(pgx.Tx) error {
@@ -53,6 +54,7 @@ func TestARetriedWriteIsNotLimitedToTenRuns(t *testing.T) {
 // A try that outlasts the whole budget is a timeout, not a contention: the budget ended inside the first run, so the error is ErrTimeout
 // and ErrContention both, with PostgreSQL's error inside, and the transaction is not run again.
 func TestATryThatOutlastsTheBudgetIsATimeout(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, Resources())
 	runs := 0
 	err := postgres.Run(context.Background(), pool, postgres.RunOptions{Budget: 50 * time.Millisecond}, func(pgx.Tx) error {
@@ -68,6 +70,8 @@ func TestATryThatOutlastsTheBudgetIsATimeout(t *testing.T) {
 
 // A write that can never succeed ends in ErrContention when the budget is spent: not before (a budget cut short would pass the test of
 // the measurement by luck), and not much after.
+//
+//testhygiene:serial it measures the time a 2 s budget takes
 func TestAWriteThatNeverSerializesEndsInContentionAtTheBudget(t *testing.T) {
 	s := newRunStore(t)
 	runs := 0
@@ -94,6 +98,7 @@ func TestAWriteThatNeverSerializesEndsInContentionAtTheBudget(t *testing.T) {
 // the answer does not depend on timing: a deadline that falls inside BEGIN or inside the pause is the deadline's own error (the
 // context stops the driver's own round trip first), so a clock-driven test of 10 tries fails under load.
 func TestTheDeadlineOfTheRequestEndsTheRetry(t *testing.T) {
+	t.Parallel()
 	s := newRunStore(t)
 	if err := s.RunForTest(context.Background(), func(pgx.Tx) error { return nil }); err != nil { // a connection is open before the clock runs
 		t.Fatal(err)
@@ -147,6 +152,7 @@ func TestTheDeadlineOfTheRequestEndsTheRetry(t *testing.T) {
 // Twenty writers update different records of one small table at once. SERIALIZABLE's index read locks cover a page, and every update changes
 // the indexed updated_at, so they abort each other: ten runs left 7 to 15% of them in contention. Under the time budget none is.
 func TestWritersOfDifferentRecordsDoNotEndInContention(t *testing.T) {
+	t.Parallel()
 	s := newRunStore(t)
 	ctx := context.Background()
 	const writers, rounds = 20, 8

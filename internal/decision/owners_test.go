@@ -13,6 +13,7 @@ import (
 // W5-S S3: "@owners" is core's placeholder for the owners' ids, replaced before core's own tables are saved. A table that still holds it
 // (an API save, a WithSeed, a plugin's seed: all take this check) is refused, in a row's when and in an input, and the ids it stands for pass.
 func TestAnOwnersPlaceholderIsRefusedAtSave(t *testing.T) {
+	t.Parallel()
 	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "title", Type: model.String, Optional: true}}}
 	cat := AppOf([]model.Resource{item})
 	table := func(inputs, cell string) []byte {

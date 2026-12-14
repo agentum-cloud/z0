@@ -13,5 +13,6 @@ import (
 // TestPanicvalue: the value of recover() reaches a log, an error, a format or a call other than as its type (%T) and is reported; the type,
 // a re-panic, a comparison, errors.Is and test files are not.
 func TestPanicvalue(t *testing.T) {
+	t.Parallel()
 	analysistest.Run(t, analysistest.TestData(), panicvalue.Analyzer, "pv")
 }

@@ -96,6 +96,7 @@ func oldRows(docs map[int]string, now string, current int, exceptions map[string
 }
 
 func TestAnExperimentalRowIsSettledWithinTwoMinors(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -152,6 +153,7 @@ func rowOf(doc, name string) string {
 // TestTheExceptionsAreTheOnesTheOwnerSet pins the release of every exception: moving one is a decision, so it is made here and in the
 // decision record, never by the edit of a number.
 func TestTheExceptionsAreTheOnesTheOwnerSet(t *testing.T) {
+	t.Parallel()
 	want := map[string]int{
 		"`Z0_TOKEN`": 5,
 		"WithAuth Verifier Principal PrincipalFrom ErrInvalidToken": 5,
@@ -171,6 +173,7 @@ func TestTheExceptionsAreTheOnesTheOwnerSet(t *testing.T) {
 // TestTheClockOfTheRowsIsKept is the mutation of the test above on made-up history: a row dropped from the exceptions fails, a row
 // promoted since passes, a row of the version in the making is young.
 func TestTheClockOfTheRowsIsKept(t *testing.T) {
+	t.Parallel()
 	row := func(name, tier string) string { return "| " + name + " | " + tier + " | TestX | a note |\n" }
 	old := row("Old", "Experimental") + row("Gone", "Experimental")
 	docs := map[int]string{1: old, 2: old}

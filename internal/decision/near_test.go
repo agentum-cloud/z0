@@ -16,6 +16,7 @@ import (
 // that cannot give the fields the write changes is no candidate. The record says nothing (holds judges every condition on it unknown), so
 // each conjunct on a field is not true and each conjunct of the request alone is true.
 func TestNearestRow(t *testing.T) {
+	t.Parallel()
 	cat := AppOf([]model.Resource{{Name: "item", Plural: "items", Fields: []model.Field{
 		{Name: "title", Type: model.String, Optional: true}, {Name: "note", Type: model.String, Optional: true}}}})
 	table := func(rows ...string) *Plan {

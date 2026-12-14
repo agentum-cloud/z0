@@ -12,6 +12,7 @@ import (
 // W5-S S4: ExprRow is the column of the record a where tests. Outside the where of an aggregate or of values there is no such record (the
 // record judged is read by its field), so a scope that reads a row there is refused, in a set operation as in a plain test.
 func TestScopeRowIsReadInAWhereOnly(t *testing.T) {
+	t.Parallel()
 	folder := model.Resource{Name: "folder", Writers: true, Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}}
 	folder.Peers = map[string]model.Resource{"folder": folder}
 	row := &model.Expr{Op: model.ExprRow, Field: "name"}
@@ -35,6 +36,7 @@ func TestScopeRowIsReadInAWhereOnly(t *testing.T) {
 // W5-S F1 (rws-2): a read shared by pointer is checked where it is met. A path whose from is a row is allowed inside the where of an
 // aggregate, and refused at the top level whether or not the same pointer was met in the where first.
 func TestScopeRowGuardHoldsForASharedRead(t *testing.T) {
+	t.Parallel()
 	folder := model.Resource{Name: "folder", Writers: true, Fields: []model.Field{{Name: "name", Type: model.String, Optional: true},
 		{Name: "parent_id", Type: model.Ref, Target: "folder", Optional: true}}}
 	folder.Peers = map[string]model.Resource{"folder": folder}

@@ -19,6 +19,7 @@ import (
 // replaces, over every K3 case. Over a list that cannot be computed it is NULL (so a Not of it is NULL, not TRUE), over none FALSE (TRUE for a
 // not in), a NULL column beside a list is NULL, and the deny side of an Unless (threeValuesOf) reads the same. The Go check is the reference.
 func TestABoundListAnswersAsTheSubqueryDid(t *testing.T) {
+	t.Parallel()
 	block := model.Resource{Name: "block", Plural: "blocks", Fields: []model.Field{{Name: "who", Type: model.String, Optional: true}, {Name: "tag", Type: model.String}}}
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "owner", Type: model.String, Optional: true}}}
 	doc.Peers = map[string]model.Resource{"block": block}
@@ -80,6 +81,7 @@ var sharedBuffers = regexp.MustCompile(`Buffers: shared (?:hit=(\d+))?(?: ?read=
 // beside 10,000 rows of A as beside none, within the descent of an index, not the table. The values of a branch are bound, so PostgreSQL
 // answers each by its own index (BitmapOr); a subquery had no estimate, and the walk of the newest-first index read every row of A.
 func TestAScopedListReadsNoMoreBuffersBesideTenThousandRowsOfAnother(t *testing.T) {
+	t.Parallel()
 	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "user", Type: model.String, MaxLength: 50, Filter: true}, {Name: "org", Type: model.String, MaxLength: 50, Filter: true}}}
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "org", Type: model.String, MaxLength: 50, Filter: true}, {Name: "owner", Type: model.String, MaxLength: 50, Filter: true}}}
 	doc.Peers = map[string]model.Resource{"member": member}
@@ -189,6 +191,7 @@ func owners(t *testing.T, s *postgres.Store, ws []model.Where) []string {
 // A list past MaxIn keeps the subquery (G18 M1): the probe reads at most MaxIn+1 members whatever the size of the set, so a very large set
 // is never moved to Go, and the List answers as before.
 func TestAListPastMaxInIsProbedByAtMostMaxInPlusOneAndKeepsTheSubquery(t *testing.T) {
+	t.Parallel()
 	member, doc := memberRes()
 	s := newStore(t, []model.Resource{member, doc}).(*postgres.Store)
 	var members []model.Record
@@ -228,6 +231,7 @@ func TestAListPastMaxInIsProbedByAtMostMaxInPlusOneAndKeepsTheSubquery(t *testin
 // Two lists of one resource and field that differ only by their where are two answers (G18 M2): the memo of a statement is keyed by the
 // whole list, so the second list does not get the members of the first.
 func TestTwoListsDifferingByTheirWhereAreNotOneMemo(t *testing.T) {
+	t.Parallel()
 	member, doc := memberRes()
 	s := newStore(t, []model.Resource{member, doc}).(*postgres.Store)
 	addAll(t, s, "member", model.Record{"user": "ua", "org": "oa"}, model.Record{"user": "ub", "org": "ob"})

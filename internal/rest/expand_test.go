@@ -117,6 +117,7 @@ func (a *expandApp) seed(t *testing.T) (c1, c2, o1, o2 string) {
 // The rule of the target is asked once for each edge, as a get, never as a list: the scope of the target's get, not the source's
 // (the rule of the orders allows all) and not the list scope (which allows every team), decides what is embedded.
 func TestExpandAsksTheTargetsGetScopeOncePerEdge(t *testing.T) {
+	t.Parallel()
 	a := newExpandApp(t, nil)
 	c1, c2, o1, o2 := a.seed(t)
 	a.getAsked.Store(0)
@@ -154,6 +155,7 @@ func TestExpandAsksTheTargetsGetScopeOncePerEdge(t *testing.T) {
 
 // One read per edge for the page, however many orders it has and however many name one customer.
 func TestExpandReadsOnePerEdge(t *testing.T) {
+	t.Parallel()
 	a := newExpandApp(t, nil)
 	shared := a.create(t, "customers", `{"name":"shared","team":"a"}`)
 	for i := range 30 { // thirty customers, and one that every order bills
@@ -173,6 +175,7 @@ func TestExpandReadsOnePerEdge(t *testing.T) {
 }
 
 func TestExpandIsRefusedBeforeAnyRead(t *testing.T) {
+	t.Parallel()
 	a := newExpandApp(t, nil)
 	_, _, o1, _ := a.seed(t)
 	a.getAsked.Store(0)
@@ -209,6 +212,7 @@ func TestExpandIsRefusedBeforeAnyRead(t *testing.T) {
 
 // A source record the actor cannot get is answered as without expand, and no rule of a target is asked.
 func TestExpandOfASourceTheActorCannotGet(t *testing.T) {
+	t.Parallel()
 	rs := []model.Resource{
 		{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}, Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }},
 		{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer"}}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
@@ -237,6 +241,8 @@ func TestExpandOfASourceTheActorCannotGet(t *testing.T) {
 }
 
 // A rule of the target that errors leaves the target out, the read answers 200, and the error is logged, never shown.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestExpandARuleThatFailsLeavesTheTargetOut(t *testing.T) {
 	for name, rule := range map[string]func(model.Request) (model.Decision, error){
 		"error": func(model.Request) (model.Decision, error) { return model.Decision{}, errors.New("secret reason") },
@@ -264,6 +270,7 @@ func TestExpandARuleThatFailsLeavesTheTargetOut(t *testing.T) {
 
 // A target resource with no rule while a policy exists is closed; with no policy anywhere a live target is embedded.
 func TestExpandAClosedTargetAndNoPolicy(t *testing.T) {
+	t.Parallel()
 	allow := func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
 	for _, policy := range []bool{true, false} {
 		customerR := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}}
@@ -298,6 +305,7 @@ func TestExpandAClosedTargetAndNoPolicy(t *testing.T) {
 
 // A request names at most 4 edges.
 func TestExpandNamesAtMostFourEdges(t *testing.T) {
+	t.Parallel()
 	var fields []model.Field
 	var names []string
 	for i := range 5 {
@@ -319,6 +327,7 @@ func TestExpandNamesAtMostFourEdges(t *testing.T) {
 
 // The search control lists expand with the names of the edges of the resource, and a resource with no edge has none.
 func TestExpandIsAdvertised(t *testing.T) {
+	t.Parallel()
 	h := edgeServer(t)
 	fields := func(path string) map[string]map[string]any {
 		out := map[string]map[string]any{}
@@ -388,6 +397,7 @@ func (s cutStore) View(ctx context.Context, fn func(model.Tx) error) error {
 // A page of large targets reads about one page of them, not all: the store cuts the read of the targets at 8 MiB, the page ends
 // before the first record whose target was not read, and the walk of the pages still returns every record once, in order.
 func TestExpandReadsAtMostAboutTwoPagesOfTargets(t *testing.T) {
+	t.Parallel()
 	big := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "bio", Type: model.Text, Optional: true}}}
 	rs := []model.Resource{big, purchase}
 	rs[1].Fields = []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer"}, {Name: "note", Type: model.String, MaxLength: 10, Optional: true}}

@@ -64,6 +64,7 @@ func (c tableCase) answer(t *testing.T, p *decision.Plan) bool {
 // TestExampleTables judges the documented example tables of testdata/tables (the tables of the old example documents, rows unchanged): each
 // passes the save check of its resource and answers its cases.
 func TestExampleTables(t *testing.T) {
+	t.Parallel()
 	cat := exampleCatalogue("order")
 	cat.Resources["invoice"] = resourceOf("invoice", []string{"pay"})
 

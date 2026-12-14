@@ -12,6 +12,7 @@ import (
 
 // A Comment is documentation: the DDL, and so every migration, is the same with and without it.
 func TestACommentDoesNotChangeTheDDL(t *testing.T) {
+	t.Parallel()
 	plain, err := migrate.DDL(fixture)
 	if err != nil {
 		t.Fatal(err)

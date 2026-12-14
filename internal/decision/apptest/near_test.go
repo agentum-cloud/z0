@@ -157,6 +157,7 @@ func pointers(n *model.Near) []string {
 // field the get mask hides is not named), R4 (a caller who may not get the version is told nothing and no read is made for it), R6 (a deny row
 // that fires is named alone), R9 (row and code stay).
 func TestNearNamesWhatTheCallerCanCompute(t *testing.T) {
+	t.Parallel()
 	w := newNear(t)
 	// ann: the stock count (conjunct 1) is not met and she lists every bin; the price (2) is a field the get mask hides from her (it lists
 	// qty and note); the quantity (3) is shown. The version of the table is hers to get.
@@ -198,6 +199,7 @@ func TestNearNamesWhatTheCallerCanCompute(t *testing.T) {
 // version of the table, and for nobody else: gate 1 comes before the naming there too. The reads count holds the order: a caller who may not
 // get the version makes only the reads of the refusal itself, so cal's count is red when nearest runs before gate 1 (it would read the conjuncts).
 func TestNearOnAPatchOfAStoredRecord(t *testing.T) {
+	t.Parallel()
 	edit := `{"key":"edit","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"qty","gte":5}]},"then":{"effect":"allow"}}`
 	w := newNearOf(t, "", readRow+","+edit)
 	id, etag := w.sale(1, 500)
@@ -247,6 +249,7 @@ var priceValue = regexp.MustCompile(`[:\[,]\s*"?500"?\s*[,}\]]`)
 // TestNearIsOnTheWire: R9 (the code and the row are what they were), R5 (a visitor is told nothing), R8 (the 403 of a batch and the
 // answer of /mcp carry it, at the top level of the problem).
 func TestNearIsOnTheWire(t *testing.T) {
+	t.Parallel()
 	w := newNear(t)
 	want := []any{"/rows/1/when/all/1", "/rows/1/when/all/3"}
 	check := func(who string, status int, p map[string]any, body string) {
@@ -323,6 +326,7 @@ const (
 // cannot see (a masked field or a Secret); the whole 403 must be byte-identical for both, near included. H1 to H5 are the reviewer's cases
 // of 18.41.
 func TestNearIsNoOracle(t *testing.T) {
+	t.Parallel()
 	sale := func(price int) string { return `{"qty":1,"price":` + strconv.Itoa(price) + `,"note":"x"}` }
 	pin := func(pin string) string { return `{"pin":"` + pin + `","qty":1,"note":"x"}` }
 	for _, c := range []struct {
@@ -381,6 +385,7 @@ func TestNearIsNoOracle(t *testing.T) {
 
 // 18.41 M1: the probe of a control names nothing; its refusal is sent to no one.
 func TestRevProbeNames(t *testing.T) {
+	t.Parallel()
 	w := newNearOf(t, "", readRow+`,{"key":"edit","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"qty","gte":100}]},"then":{"effect":"allow"}}`)
 	id, _ := w.sale(1, 50)
 	w.spy.mu.Lock()

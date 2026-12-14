@@ -37,6 +37,7 @@ func ticketServer(t *testing.T) http.Handler {
 }
 
 func TestDefaultsAndLimitsOfAWrite(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	w := do(h, "POST", "/tickets", `{"title":"abc"}`)
 	for _, want := range []string{`"status":"open"`, `"priority":3`, `"done":false`} {
@@ -82,6 +83,7 @@ func TestDefaultsAndLimitsOfAWrite(t *testing.T) {
 }
 
 func TestDefaultsOnUpdateAndPatch(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	var rec model.Record
 	unmarshal(t, do(h, "POST", "/tickets", `{"title":"abc","status":"closed","priority":5}`).Body.Bytes(), &rec)
@@ -115,6 +117,7 @@ func TestDefaultsOnUpdateAndPatch(t *testing.T) {
 }
 
 func TestTheSpecSaysWhatTheFieldDeclares(t *testing.T) {
+	t.Parallel()
 	raw, err := OpenAPI([]model.Resource{ticket})
 	if err != nil {
 		t.Fatal(err)

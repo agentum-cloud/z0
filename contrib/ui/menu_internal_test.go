@@ -37,6 +37,8 @@ func (l *logged) Handle(_ context.Context, r slog.Record) error {
 
 // A question that fails for a reason other than a refusal (the database is down, the context is cancelled) leaves the entry out, as a refusal
 // does, and says so once in the log: the name of the resource, never the person and never the text of the error.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAMenuQuestionThatFailsIsLoggedAndOnlyThen(t *testing.T) {
 	u, err := New([]z0.Interface{UITheme{}, UIAppearance{}}, WithSession(session()))
 	if err != nil {
@@ -78,6 +80,7 @@ func TestAMenuQuestionThatFailsIsLoggedAndOnlyThen(t *testing.T) {
 }
 
 func TestAPluralIsMadeReadableForAMenu(t *testing.T) {
+	t.Parallel()
 	for plural, want := range map[string]string{
 		"orders":          "Orders",
 		"purchase_orders": "Purchase orders",

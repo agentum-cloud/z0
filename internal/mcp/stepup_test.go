@@ -13,6 +13,7 @@ import (
 
 // Without a server that can answer 403 (stdio, a remote service) a scope refusal stays the tool result it was.
 func TestAScopeRefusalWithNoStepUpStaysAToolResult(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="a:b"`)
 		w.WriteHeader(http.StatusForbidden)

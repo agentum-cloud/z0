@@ -16,6 +16,7 @@ import (
 // TestEngineGetAndList reads through engine.Get and engine.List over a Store with no HTTP: a deleted record is found
 // only when asked for, and a list holds the live records in order.
 func TestEngineGetAndList(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "name", Type: model.String}}}
 	s := testdb.NewStore(t, r)
@@ -61,6 +62,7 @@ func TestEngineGetAndList(t *testing.T) {
 // TestCursorOfTimesWithAFraction: the time a Store holds is the text TimeText makes, so the cursor made from the last
 // record of page 1 (a time of .5 s) is one DecodeCursor accepts for page 2.
 func TestCursorOfTimesWithAFraction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	r := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "name", Type: model.String}}}
 	s := testdb.NewStore(t, r)

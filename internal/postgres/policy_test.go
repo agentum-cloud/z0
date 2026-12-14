@@ -39,6 +39,7 @@ func (f failOnce) List(resource string, q model.Query) ([]model.Record, error) {
 // failOnce injects as a *pgconn.PgError in the read of a rule (it is not a real conflict between two transactions), runs the
 // transaction again, rule included, and the second run commits; an error that the rule returns itself is a refusal and is not run again.
 func TestAReaderSerializationFailureIsRetriedNotRefused(t *testing.T) {
+	t.Parallel()
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "team", Type: model.String, Enum: []string{"a", "b"}, Filter: true}}}
 	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "user", Type: model.String, MaxLength: 50, Filter: true}, {Name: "team", Type: model.String, Enum: []string{"a", "b"}}}}
 	var evaluated int
@@ -117,6 +118,7 @@ func (s retryStore) Do(ctx context.Context, fn func(tx model.Tx) error) error {
 // A serialization failure (40001) in the read of the rule that a replay asks runs the request again, and the second run
 // answers the kept 201: it is the database's error, not a refusal (the 403 of a rule that fails is the rule's own error).
 func TestAReplayRunsAgainOnASerializationFailureOfTheRule(t *testing.T) {
+	t.Parallel()
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "team", Type: model.String, Enum: []string{"a", "b"}, Filter: true}}}
 	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "user", Type: model.String, MaxLength: 50, Filter: true}, {Name: "team", Type: model.String, Enum: []string{"a", "b"}}}}
 	doc.Policy = func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
@@ -182,6 +184,7 @@ func (s viewStore) View(ctx context.Context, fn func(tx model.Tx) error) error {
 // code of a serialization failure) or in the read of the targets is the error of the request, a 500 that shows nothing of it. It is
 // never "the target is left out": a page without its targets for a reason that is not the policy would be a wrong answer.
 func TestExpandADatabaseErrorIsTheRequestsError(t *testing.T) {
+	t.Parallel()
 	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "user", Type: model.String, MaxLength: 50, Filter: true}}}
 	customer := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}}
 	order := model.Resource{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer"}}}

@@ -40,6 +40,8 @@ func (w *World) sorted(tok string) string {
 }
 
 // the rule of the spike: a manager approves up to the limit of their own seat. The limit has no digit after the point and the amount two.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestRecordsAnOrderedReferenceIsAnApprovalLimit(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
@@ -104,6 +106,8 @@ func TestRecordsAnOrderedReferenceIsAnApprovalLimit(t *testing.T) {
 
 // the write judges the record in hand and the list the stored one: they agree at the boundary, because the record in hand is in the stored precision
 // (a time is cut to a microsecond) or is refused (a decimal of more digits than the column is never stored).
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestRecordsAnOrderedReferenceAgreesAtTheBoundary(t *testing.T) {
 	const edge = "2030-01-01T00:00:00Z"
 	for _, store := range stores() {
@@ -149,6 +153,7 @@ func TestRecordsAnOrderedReferenceAgreesAtTheBoundary(t *testing.T) {
 	}
 }
 
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestRecordsAnOrderedReferenceIsRefusedWhereItCannotBeJudged(t *testing.T) {
 	w := newRecWorld(t)
 	refuse := func(name, effect, cond, want string) {
@@ -164,6 +169,8 @@ func TestRecordsAnOrderedReferenceIsRefusedWhereItCannotBeJudged(t *testing.T) {
 }
 
 // record.id eq $actor.id: the record the actor is. An actor id that is no UUID names none: it lists nothing, and does not open a deny.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestRecordsTheIDOfARecordIsTheActor(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {

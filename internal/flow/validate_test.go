@@ -30,6 +30,7 @@ func testCatalogue() *catalogue {
 // TestEvaluateInputsAreBoundAndChecked: the inputs a flow gives a value table are an object of values: a reference in it is checked when the
 // version is saved (it must name what the step can read) and is read when the step runs, as a parameter's is.
 func TestEvaluateInputsAreBoundAndChecked(t *testing.T) {
+	t.Parallel()
 	c := testCatalogue()
 	found := func(string) (string, bool) { return "table-id", true }
 	for name, c2 := range map[string]struct {
@@ -66,6 +67,7 @@ func TestEvaluateInputsAreBoundAndChecked(t *testing.T) {
 // TestOutputOfATable: a step that asks a table keeps one of the outputs it computed, `$response.body#/outputs/<name>`; a call of a record has no such
 // path.
 func TestOutputOfATable(t *testing.T) {
+	t.Parallel()
 	c := testCatalogue()
 	found := func(string) (string, bool) { return "table-id", true }
 	def := func(step string) []byte {
@@ -93,6 +95,7 @@ func TestOutputOfATable(t *testing.T) {
 // Digest field or its hint in any step, a Generated or HookSet field in a create; the code is the one the run answers. What depends on the
 // value stays with the run: an update or a patch may name a Generated, HookSet or Immutable field (a PUT must repeat a required Immutable one).
 func TestStepWritesWhatTheRunRefuses(t *testing.T) {
+	t.Parallel()
 	c := newCatalogue([]model.Resource{{Name: "other", Plural: "others", Fields: []model.Field{{Name: "name", Type: model.String}}}, {Name: "item", Plural: "items", Fields: []model.Field{
 		{Name: "name", Type: model.String},
 		{Name: "code", Type: model.String, Immutable: true},
@@ -134,6 +137,7 @@ func TestStepWritesWhatTheRunRefuses(t *testing.T) {
 // TestDuplicateNameAtTheTableReadersPointer (18.50): a member name twice, in an object inside an array inside an object, is a duplicate_key
 // at the pointer of its second appearance, the same pointer the reader of conditions and tables gives (flow's is under /definition).
 func TestDuplicateNameAtTheTableReadersPointer(t *testing.T) {
+	t.Parallel()
 	def := `{"steps":[{"stepId":"a","delay":"1h","stepId":"b"},{"x":[{"k":1,"k":2}]}],"~/":{"m":1,"m":2}}`
 	_, fs, ok := condition.Read([]byte(def))
 	if !ok || len(fs) != 3 {
@@ -160,6 +164,7 @@ func TestDuplicateNameAtTheTableReadersPointer(t *testing.T) {
 // TestOpenBodyKeepsItsOwnBounds (18.50): the bounds of the reader of conditions (16 members to an object, 1,024 bytes to a string) are not the
 // flow checker's: a requestBody is any JSON, and one that saves today still saves.
 func TestOpenBodyKeepsItsOwnBounds(t *testing.T) {
+	t.Parallel()
 	inputs := map[string]any{"long": strings.Repeat("x", 2000)}
 	for i := range 16 {
 		inputs["m"+strconv.Itoa(i)] = i

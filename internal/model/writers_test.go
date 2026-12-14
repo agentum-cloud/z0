@@ -13,6 +13,7 @@ import (
 // write adds its writer once, a person and an agent acting for them are two writers, an anonymous write adds nobody, and the
 // column's value round trips through the driver's forms.
 func TestTheWritersOfARecord(t *testing.T) {
+	t.Parallel()
 	a, b, bot := Author{Actor: "a"}, Author{Actor: "b"}, Author{Actor: "a", Via: "bot"}
 	room := make([]Author, 1, 4)
 	room[0] = a

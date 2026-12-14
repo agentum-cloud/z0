@@ -69,6 +69,7 @@ func runSetRows(t *testing.T, rows []setRow) {
 // intersects, subset, superset, eq and ne (Lean pred_twin, subset_iff, eq_iff, eq_empty_iff, array_eq_breaks, inter_null_iff, null_fires):
 // order and repeats never count, the empty set is within every set, and a NULL on either side is NULL, never FALSE.
 func TestSetPredicatesTwin(t *testing.T) {
+	t.Parallel()
 	T, F, N := model.TriTrue, model.TriFalse, model.TriUnknown
 	ab, ba, c, empty := setx(txt("a"), txt("b")), setx(txt("b"), txt("a"), txt("a")), setx(txt("c")), setx()
 	rows := []setRow{
@@ -102,6 +103,7 @@ func TestSetPredicatesTwin(t *testing.T) {
 // union, intersection, difference and size (Lean mem_union, mem_meet, mem_diff, value_null_iff, size_twin, size_dups_breaks): a NULL
 // operand makes the value NULL, and size counts distinct members.
 func TestSetValuesTwin(t *testing.T) {
+	t.Parallel()
 	T, F, N := model.TriTrue, model.TriFalse, model.TriUnknown
 	a, b, ab := setx(txt("a")), setx(txt("b")), setx(txt("a"), txt("b"))
 	size := func(name string, e *model.Expr, n string, want model.Tri) setRow {
@@ -137,6 +139,7 @@ func TestSetValuesTwin(t *testing.T) {
 // A text of a record read as the ids of a chain (Q1; Lean chain field): NULL is NULL, ” the empty set, an empty id is never a member, and
 // the SQL splits as model.ChainSet does.
 func TestChainFieldIsSplit(t *testing.T) {
+	t.Parallel()
 	T, F, N := model.TriTrue, model.TriFalse, model.TriUnknown
 	if model.ViaSep != "\x1e" {
 		t.Fatalf("the SQL splits at U+001E, ViaSep is %q", model.ViaSep)
@@ -169,6 +172,7 @@ func TestChainFieldIsSplit(t *testing.T) {
 
 // Controls: PostgreSQL 18 is what the twins assume (the headers of Intersects and SetTheory, "Assumed of PostgreSQL 18").
 func TestPostgreSQLSetFacts(t *testing.T) {
+	t.Parallel()
 	db := newDB(t, Resources())
 	for query, want := range map[string]string{
 		"SELECT coalesce((ARRAY['a'] && NULL::text[])::text, 'null')":                                              "null",  // strict: NULL, not FALSE
@@ -199,6 +203,7 @@ func TestPostgreSQLSetFacts(t *testing.T) {
 // Nested set values are written once each: the text of a depth of 12 is a small multiple of the one of depth 2, not 2^10 times it (Lean L5,
 // unguarded_breaks).
 func TestNestedSetValuesGrowLinearly(t *testing.T) {
+	t.Parallel()
 	s := newStore(t, Resources()).(*postgres.Store)
 	nest := func(depth int) *model.Expr {
 		e := setx(txt("a"), txt("b"))
@@ -234,6 +239,7 @@ func TestNestedSetValuesGrowLinearly(t *testing.T) {
 // The save check of a rule with a set (Resource.exprAtom and expr): a set is compared with a set by a set comparison and by nothing else;
 // the members and the operands are text or sets; a size is a number; each node counts against the bound of the tree.
 func TestSetsAreCheckedAtSave(t *testing.T) {
+	t.Parallel()
 	r := specimen
 	r.Peers = map[string]model.Resource{"specimen": specimen}
 	scope := func(c model.Cond) error { _, err := r.Scope([]model.Cond{c}); return err }

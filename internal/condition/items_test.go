@@ -26,6 +26,7 @@ func strs(typ string, texts ...string) Value {
 // A list of literals is the value of an input as an evaluate gives it: an in reads its members as constants, an empty one is FALSE for in
 // and TRUE for not_in (no NULL), and InputKinds names what each input computes, the list's members and a typed literal included.
 func TestAListOfLiteralsIsAnInput(t *testing.T) {
+	t.Parallel()
 	inputs := []Input{
 		{Name: "names", Value: strs("ref", idA, idB)},
 		{Name: "none", Value: strs("ref")},

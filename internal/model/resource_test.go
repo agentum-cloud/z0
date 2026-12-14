@@ -10,6 +10,7 @@ import (
 )
 
 func TestResourceValidate(t *testing.T) {
+	t.Parallel()
 	ok := Resource{
 		Name:   "order",
 		Plural: "orders",
@@ -56,6 +57,7 @@ func TestResourceValidate(t *testing.T) {
 
 // A linked resource names its peers and they name it back: printing one with %v must end (it was a stack overflow).
 func TestALinkedResourcePrintsAsItsName(t *testing.T) {
+	t.Parallel()
 	rs := Link([]Resource{
 		{Name: "dept", Plural: "depts"},
 		{Name: "staff", Plural: "staffs", Fields: []Field{{Name: "dept_id", Type: Ref, Target: "dept"}}},
@@ -68,6 +70,7 @@ func TestALinkedResourcePrintsAsItsName(t *testing.T) {
 }
 
 func TestAFieldWithTheReservedPrefixIsRefusedAndTheErrorSaysSo(t *testing.T) {
+	t.Parallel()
 	err := Resource{Name: "order", Plural: "orders", Fields: []Field{{Name: "z0_note", Type: String}}}.Validate()
 	if err == nil || !strings.Contains(err.Error(), `field "z0_note" is reserved: the prefix z0_ `) {
 		t.Errorf("%v", err)
@@ -75,6 +78,7 @@ func TestAFieldWithTheReservedPrefixIsRefusedAndTheErrorSaysSo(t *testing.T) {
 }
 
 func TestAFilterOnAUniqueFieldAddsNoIndex(t *testing.T) {
+	t.Parallel()
 	r := Resource{Name: "order", Plural: "orders", Fields: []Field{
 		{Name: "number", Type: String, MaxLength: 100, Filter: true, Unique: true},
 		{Name: "city", Type: String, MaxLength: 100, Filter: true},
@@ -90,6 +94,7 @@ func TestAFilterOnAUniqueFieldAddsNoIndex(t *testing.T) {
 }
 
 func TestAPluralOfZ0ItselfIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, plural := range []string{"batch", "mcp", "healthz"} {
 		if err := ValidateAll([]Resource{{Name: "thing", Plural: plural, Fields: []Field{{Name: "n", Type: String}}}}); err == nil {
 			t.Errorf("plural %q accepted", plural)
@@ -100,6 +105,7 @@ func TestAPluralOfZ0ItselfIsRefused(t *testing.T) {
 // Unique("a", "b") and Unique("b", "a") are one constraint and one index, the first declared; a Unique field and a tuple that make one
 // index name are refused.
 func TestOneIndexForOneSetOfColumns(t *testing.T) {
+	t.Parallel()
 	str := func(n string) Field { return Field{Name: n, Type: String, MaxLength: 10} }
 	r := Resource{Name: "pair", Plural: "pairs", Fields: []Field{str("a"), str("b")}, Uniques: []Unique{{Names: []string{"a", "b"}}, {Names: []string{"b", "a"}}}}
 	if us := r.UniqueIndexes(); len(us) != 1 || us[0].Name != "pairs_a_b_key" {

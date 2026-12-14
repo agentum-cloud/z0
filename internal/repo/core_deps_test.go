@@ -13,6 +13,7 @@ import (
 // TestTheCoreDependsOnNoCloudSDK: the object-storage adapter lives in contrib/storage-s3 so that z0 itself links no gocloud.dev and no
 // AWS SDK: not in go.mod, and not in the packages the core and its tests are built from.
 func TestTheCoreDependsOnNoCloudSDK(t *testing.T) {
+	t.Parallel()
 	banned := []string{"gocloud.dev", "github.com/aws/"}
 	mod, err := os.ReadFile("../../go.mod")
 	if err != nil {

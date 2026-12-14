@@ -72,6 +72,7 @@ func checkImports(pkgs []listedPkg) []string {
 
 // TestLayers: no package of the module imports a package of the same or a higher layer, and only the root imports a leaf.
 func TestLayers(t *testing.T) {
+	t.Parallel()
 	if bad := checkImports(listPackages(t, "../..")); len(bad) > 0 {
 		t.Errorf("%d import(s) break the layer rule (the same or a higher layer, or a leaf):\n%s", len(bad), strings.Join(bad, "\n"))
 	}
@@ -85,6 +86,7 @@ func stderrOf(err error) string {
 }
 
 func TestAnImportThatGoesUpOrSidewaysIsFound(t *testing.T) {
+	t.Parallel()
 	mod := "example.com/m"
 	pkgs := []listedPkg{
 		{ImportPath: mod + "/internal/model", Module: struct{ Path string }{mod}, Imports: []string{"fmt", mod + "/internal/rest"}},

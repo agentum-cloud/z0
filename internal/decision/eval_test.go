@@ -15,6 +15,7 @@ import (
 // An outside issuer's auth_time, decoded from JSON as a float64 or a json.Number, gives $request.auth_age as contrib/identity's int64 does;
 // a value that is no instant (text, NaN, an infinity) gives none.
 func TestAuthAgeOutsideClaim(t *testing.T) {
+	t.Parallel()
 	const login = 1700000000
 	at := time.Unix(login+90, 0)
 	for name, c := range map[string]struct {

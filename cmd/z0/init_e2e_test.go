@@ -192,6 +192,7 @@ func (a api) want(code int, tok, method, path, body string, hdr ...string) strin
 // so (no Go rule); nobody reads the decision tables (an owner comes with init --owner), and the app's own resource is closed until a table
 // names it. It runs the real init and the built app, so it needs the module cache and a PostgreSQL.
 func TestInitThenStartIsClosed(t *testing.T) {
+	t.Parallel()
 	dir, exe := builtInit(t)
 	if _, err := os.Stat(filepath.Join(dir, "policy")); err == nil {
 		t.Fatal("init wrote a policy directory")
@@ -229,6 +230,7 @@ func TestInitThenStartIsClosed(t *testing.T) {
 // puts the first tables in force, so ann manages the decision tables and bob does not, and the start says nothing of a missing owner; the
 // invoice stays closed until a table names it. It runs the built app, so it needs the module cache and a PostgreSQL.
 func TestInitOwnerThenStartServes(t *testing.T) {
+	t.Parallel()
 	dir, exe := builtInit(t)
 	dsn := pgFor(t, dir)
 	initApp := exec.Command(exe, "init", "--owner", "ann")
@@ -251,6 +253,7 @@ func TestInitOwnerThenStartServes(t *testing.T) {
 
 // TestTheQuickstartIsWhatTheEndToEndRuns: the first sh block of docs/schema.md holds, in order, every step this file runs.
 func TestTheQuickstartIsWhatTheEndToEndRuns(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("../../docs/schema.md")
 	if err != nil {
 		t.Fatal(err)

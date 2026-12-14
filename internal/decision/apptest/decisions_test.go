@@ -157,6 +157,7 @@ const levelTable = `{"hit":"FIRST","inputs":[{"name":"amount","type":"decimal"}]
 	`"rows":[{"key":"large","when":{"field":"$input.amount","gt":10000},"then":{"level":3}}]}`
 
 func TestDecisionVersionSaveCheck(t *testing.T) {
+	t.Parallel()
 	a := newDecisions(t)
 	refunds, level := a.decision("refunds-access", "refund"), a.decision("approval-level", "")
 	versions := a.decision("tables-access", "decision_version")
@@ -202,6 +203,7 @@ func (IndexedApproval) Indexes() []z0.Index { return []z0.Index{z0.Fields("refun
 // 15.7 S11: a read correlated with the record that no index narrows is refused at save; one that reads no record is a warning, kept on
 // the version, whose warnings a client never writes.
 func TestAnUnindexedReadIsRefusedOrWarnedAtSave(t *testing.T) {
+	t.Parallel()
 	a := newDecisions(t, IndexedApproval{})
 	refunds := a.decision("refunds-access", "refund")
 	read := func(res, eq string) string {
@@ -242,6 +244,7 @@ func (Roster) Fields() []z0.Field { return []z0.Field{z0.Enum("who").Values("ann
 // RT89 Q1: a List binds the members of an uncorrelated list and PostgreSQL answers each branch of an OR by its own index, so an allow row of a
 // get or a list that tests `F in` such a list warns unindexed_read when F leads no index; an indexed F, and a row of a write, do not.
 func TestAnInOfAListOnAnUnindexedColumnIsWarnedAtSave(t *testing.T) {
+	t.Parallel()
 	a := newDecisions(t, Roster{}, Capped{})
 	capped := a.decision("capped-access", "capped")
 	inputs := `[{"name":"x","value":{"values":{"resource":"roster","field":"who","where":{"field":"who","eq":"ann"}}}}]`
@@ -274,6 +277,7 @@ func TestAnInOfAListOnAnUnindexedColumnIsWarnedAtSave(t *testing.T) {
 }
 
 func TestOnePermissionTablePerResource(t *testing.T) {
+	t.Parallel()
 	a := newDecisions(t)
 	id := a.decision("refunds-access", "refund")
 	a.want(409, "POST", "/decisions", `{"name":"second","resource":"refund"}`, "unique_conflict")
@@ -285,6 +289,7 @@ func TestOnePermissionTablePerResource(t *testing.T) {
 
 // A decision table in the new format reads the two lists, values and path, in its inputs; they are saved as any input is.
 func TestDecisionVersionSavesValuesAndPath(t *testing.T) {
+	t.Parallel()
 	a := newDecisions(t, Folder{})
 	d := a.decision("refunds-access", "refund")
 	inputs := `[{"name":"approved","value":{"values":{"resource":"refund_approval","field":"refund_id","where":{"field":"refund_version","eq":1}}}},

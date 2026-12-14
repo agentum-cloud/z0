@@ -15,6 +15,7 @@ import (
 
 // A caller with no right to create a version or an approval gets the rule's refusal, whatever the records the hook would have read say.
 func TestCreateHooksTellAnOutsiderNothing(t *testing.T) {
+	t.Parallel()
 	a := newJudged(t)
 	ann := `{"all":[{"field":"$actor.id","eq":"ann"},` + actionIn(versionActions) + `]}`
 	decisions, tables := a.engineTables(permTable("", row("ann", "allow", ann)))
@@ -45,6 +46,8 @@ func TestCreateHooksTellAnOutsiderNothing(t *testing.T) {
 }
 
 // evaluate computes nothing for a caller who may not ask it, or may not get what it names: nothing is read and no line says so.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestEvaluateAsksBeforeItComputes(t *testing.T) {
 	a := newJudged(t)
 	a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))+","+
@@ -74,6 +77,7 @@ func TestEvaluateAsksBeforeItComputes(t *testing.T) {
 // The scope of evaluate comes from its read (a ReadOp of decision), not from a second list: the built app lists it, a token without it
 // is refused and a token with it gets past the scope check.
 func TestTheEvaluateScopeComesFromItsRead(t *testing.T) {
+	t.Parallel()
 	a := newJudgedBy(t, scopedVerify)
 	a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))))
 	names, err := z0.Scopes([]z0.Interface{Refund{}})

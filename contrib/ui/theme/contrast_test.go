@@ -10,6 +10,7 @@ import (
 )
 
 func TestRatio(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, fg, bg string
 		want, tol    float64
@@ -63,6 +64,7 @@ func find(fs []Finding, m Mode, token, on string) (Finding, bool) {
 }
 
 func TestTheFloorRefusesWhatCannotBeRead(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, key, value string
 		token, on        string
@@ -101,6 +103,7 @@ func TestTheFloorRefusesWhatCannotBeRead(t *testing.T) {
 
 // The bounds: text is refused below 3:1 and warned below 4.5:1; the three non-text tokens are refused below 2:1 and warned below 3:1.
 func TestTheBoundsOfTheFloor(t *testing.T) {
+	t.Parallel()
 	grey := func(v string) Resolved {
 		return Resolved{Light: Tokens{"background": "#ffffff", "foreground": v, "ring": v, "input": v, "border": v}}
 	}
@@ -141,6 +144,7 @@ func TestTheBoundsOfTheFloor(t *testing.T) {
 // chroma lowered, and a wide-gamut screen shows it unclipped: the floor takes the worst of what these show. This colour is 3.02:1 on white
 // clipped and 2.99:1 unclipped, so it is below the floor of text.
 func TestAColourOutsideTheGamutIsMeasuredAtItsWorst(t *testing.T) {
+	t.Parallel()
 	const out = "oklch(0.692 0.21 42)"
 	if x, err := Ratio(out, "#ffffff"); err != nil || x >= textFloor {
 		t.Fatalf("Ratio(%s, white) = %.4f (%v), want below %v", out, x, err, textFloor)
@@ -162,6 +166,7 @@ func TestAColourOutsideTheGamutIsMeasuredAtItsWorst(t *testing.T) {
 }
 
 func TestAPairWithATokenMissingIsSkipped(t *testing.T) {
+	t.Parallel()
 	if fs := Contrast(Resolved{Light: Tokens{"foreground": "#ffffff"}, Dark: Tokens{"background": "#ffffff", "foreground": "not a colour"}}); len(fs) != 0 {
 		t.Errorf("findings for pairs that cannot be computed: %+v", fs)
 	}
@@ -170,6 +175,7 @@ func TestAPairWithATokenMissingIsSkipped(t *testing.T) {
 // A valid theme that deceives (a dangerous button in green) passes the contrast check. This is why a button never
 // relies on its colour alone, and it is the limit of this check.
 func TestContrastDoesNotSeeTheHue(t *testing.T) {
+	t.Parallel()
 	r := Resolved{Light: Tokens{"background": "#ffffff", "destructive": "oklch(0.45 0.15 150)", "destructive-foreground": "#ffffff"}}
 	if fs := Contrast(r); len(fs) != 0 {
 		t.Errorf("findings for a green destructive: %+v", fs)
@@ -177,6 +183,7 @@ func TestContrastDoesNotSeeTheHue(t *testing.T) {
 }
 
 func TestFindingsAreInAFixedOrder(t *testing.T) {
+	t.Parallel()
 	bad := Tokens{"background": "#ffffff", "foreground": "#ffffff", "card": "#ffffff", "card-foreground": "#ffffff", "ring": "#ffffff"}
 	a, b := Contrast(Resolved{Light: bad, Dark: bad}), Contrast(Resolved{Dark: bad, Light: bad})
 	if len(a) != 6 || len(a) != len(b) {
@@ -198,6 +205,7 @@ func TestFindingsAreInAFixedOrder(t *testing.T) {
 // No shipped preset is below the floor: a theme z0 ships must pass the rule it imposes on a stored one. (The amber light primary was a
 // yellow fill, #f5af20, 1.79:1 on the background; the Design System's #b87300 is 3.6:1 and keeps its dark text at 4.5:1.)
 func TestThePresetsKeepTheirClaimsOfContrast(t *testing.T) {
+	t.Parallel()
 	for _, name := range Presets() {
 		p, _ := Preset(name)
 		for _, m := range []Mode{Light, Dark} {
@@ -229,6 +237,7 @@ func TestThePresetsKeepTheirClaimsOfContrast(t *testing.T) {
 
 // A finding says the ratio it had to reach: the floor of a refusal, WCAG AA of a warning, and for a pair that is no pair of the rule, 0.
 func TestFindingNeed(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		f    Finding
 		want float64

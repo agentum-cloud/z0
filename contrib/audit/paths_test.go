@@ -31,6 +31,7 @@ func pick(t *testing.T, rs []row, title string) row {
 
 // Test 4 of the design: a write that is run again after a 40001 leaves one row, of the run that committed, not one per run.
 func TestARetriedWriteLeavesOneRow(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
 	runs := 0
 	err := z0.Do(g.app.Context(t.Context()), z0.As(ann), func(tx z0.Tx) error {
@@ -54,6 +55,7 @@ func TestARetriedWriteLeavesOneRow(t *testing.T) {
 // Test 5 of the design: a Do's writes share one request id, never another Do's; a Do of a handler, and the write its Hook asks for, carry
 // the handler and no actor; a delivery's write carries the request id of the event.
 func TestADoAHookAndADeliveryLeaveTheRowsTheDesignSays(t *testing.T) {
+	t.Parallel()
 	var hd z0.Handler
 	var opt z0.Option
 	done := make(chan struct{}, 4)
@@ -122,6 +124,7 @@ func TestADoAHookAndADeliveryLeaveTheRowsTheDesignSays(t *testing.T) {
 
 // The row's time is the instant the write stamped on the record (updated_at; deleted_at for a delete), not the transaction's now().
 func TestARowIsTimedByTheStampOfItsWrite(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
 	id := g.create("/notes", `{"title":"a"}`)
 	for _, step := range []struct{ method, path, body, op, column string }{
@@ -146,6 +149,7 @@ func TestARowIsTimedByTheStampOfItsWrite(t *testing.T) {
 // M1: the announcement is for the one write. A raw statement of Tx.SQL after an engine write of the same Do is unannounced: names only, its
 // op from deleted_at, never the create the setting still named.
 func TestARawWriteAfterAnEngineWriteInOneDoIsUnannounced(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
 	err := z0.Do(g.app.Context(t.Context()), z0.As(ann), func(tx z0.Tx) error {
 		rec, err := tx.Create("note", map[string]any{"title": "a"})
@@ -180,6 +184,7 @@ func TestARawWriteAfterAnEngineWriteInOneDoIsUnannounced(t *testing.T) {
 
 // L1: the function pins its search_path, so a temporary table named audits, made by a session, does not take the trail of its writes.
 func TestATempTableNamedAuditsDoesNotTakeTheTrail(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
 	c, err := g.pool.Acquire(t.Context())
 	if err != nil {
@@ -207,6 +212,7 @@ func TestATempTableNamedAuditsDoesNotTakeTheTrail(t *testing.T) {
 // L2: a write of ANOTHER record of the same resource, made in the very statement of an announced write (a trigger of the app's own), is
 // unannounced: the announcement names one record, and the audit trigger compares the id.
 func TestAnotherRecordOfTheResourceWrittenInTheStatementIsUnannounced(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
 	g.create("/notes", `{"title":"victim","body":"before"}`)
 	for _, q := range []string{

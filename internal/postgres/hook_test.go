@@ -31,6 +31,7 @@ func (f failUpdate) Update(resource string, rec model.Record) error {
 // A serialization failure (40001) runs the transaction again, and the hook with it: once per attempt, and the second attempt commits
 // the record the hook made.
 func TestAHookRunsAgainOnASerializationFailure(t *testing.T) {
+	t.Parallel()
 	var calls int
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}},
 		Hook: func(_ context.Context, _ model.Request, rec map[string]any) error {

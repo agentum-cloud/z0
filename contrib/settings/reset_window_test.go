@@ -9,6 +9,7 @@ import "testing"
 // names its request, so erase_after@approval is no longer than the request's, and a reset puts the approval at never, longer than a request
 // window that is set: 422. A reset that no rule holds is 204.
 func TestTheResetOfAWindowIsHeldToTheRulesBetweenSettings(t *testing.T) {
+	t.Parallel()
 	h := scoped(t, ungovernedOptions(), rate)
 	const days5, days10 = "432000000", "864000000"
 	id := func(key, value string) string {

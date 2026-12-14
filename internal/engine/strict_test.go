@@ -110,6 +110,7 @@ func (a *strictApp) put(id string, body model.Record) error {
 }
 
 func TestAStrictFieldIsDeclaredWithADefaultAndAMove(t *testing.T) {
+	t.Parallel()
 	for name, mutate := range map[string]func(*model.Resource){
 		"no default":  func(r *model.Resource) { r.Fields[0].Default = nil },
 		"no move":     func(r *model.Resource) { r.Moves = nil },
@@ -128,6 +129,7 @@ func TestAStrictFieldIsDeclaredWithADefaultAndAMove(t *testing.T) {
 }
 
 func TestAStrictRecordStartsAtTheDefault(t *testing.T) {
+	t.Parallel()
 	a := newStrict(t, nil)
 	if err := a.create(model.Record{"status": "paid"}); !refused(err) {
 		t.Errorf("a create at paid: %v, want action_refused", err)
@@ -138,6 +140,7 @@ func TestAStrictRecordStartsAtTheDefault(t *testing.T) {
 }
 
 func TestAStrictFieldChangesOnlyByAnEdge(t *testing.T) {
+	t.Parallel()
 	a := newStrict(t, nil)
 	id := a.seed("new")
 	if err := a.patch(id, model.Record{"status": "shipped"}); !refused(err) {
@@ -170,6 +173,7 @@ func TestAStrictFieldChangesOnlyByAnEdge(t *testing.T) {
 }
 
 func TestAHookThatMovesAStrictFieldIsHeldToTheEdges(t *testing.T) {
+	t.Parallel()
 	a := newStrict(t, nil)
 	id := a.seed("new")
 	a.hook = func(rec model.Record) { rec["status"] = "shipped" }
@@ -182,6 +186,7 @@ func TestAHookThatMovesAStrictFieldIsHeldToTheEdges(t *testing.T) {
 }
 
 func TestARemovedStateMayGoBackToTheDefaultAndNowhereElse(t *testing.T) {
+	t.Parallel()
 	a := newStrict(t, nil)
 	id := a.seed("hold")
 	if err := a.patch(id, model.Record{"status": "paid"}); !refused(err) {
@@ -196,6 +201,7 @@ func TestARemovedStateMayGoBackToTheDefaultAndNowhereElse(t *testing.T) {
 }
 
 func TestADeleteAndARestoreKeepAStrictValue(t *testing.T) {
+	t.Parallel()
 	a := newStrict(t, nil)
 	id := a.seed("hold")
 	if err := a.store.Do(t.Context(), func(tx model.Tx) error {
@@ -220,6 +226,7 @@ func TestADeleteAndARestoreKeepAStrictValue(t *testing.T) {
 }
 
 func TestAMoveAnyIsALegalStepOfAStrictField(t *testing.T) {
+	t.Parallel()
 	a := newStrict(t, func(r *model.Resource) {
 		r.Moves = append(r.Moves, model.Move{Name: "reopen", Field: "status", Any: true})
 	})
@@ -232,6 +239,7 @@ func TestAMoveAnyIsALegalStepOfAStrictField(t *testing.T) {
 // Two writes of one paid record that carry no version: one ships it, one cancels it. The store serializes them, and the second is
 // judged on the state the first left (a retry reruns it): it is refused with action_refused, never a second move.
 func TestTwoRacingStrictWritesWithoutAVersionHaveOneWinner(t *testing.T) {
+	t.Parallel()
 	for range 20 {
 		a := newStrict(t, nil)
 		id := a.seed("paid")

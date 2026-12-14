@@ -25,6 +25,7 @@ func (c *countList) List(resource string, q model.Query) ([]model.Record, error)
 // The memo of a probe keys a rule's list on what it asks, never on where its bound values sit in memory: a freed value's address is
 // reused by the next one, so two different questions would share a key. Equal questions, built apart, share one read.
 func TestMemoKeyIsContent(t *testing.T) {
+	t.Parallel()
 	rs := model.Link([]model.Resource{{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "name", Type: model.String, Filter: true, MaxLength: model.MaxIndexed}}}}) // PostgreSQL indexes a Filter field: an index entry is bounded
 	st := testdb.NewStore(t, rs...)
 	err := st.Do(t.Context(), func(tx model.Tx) error {

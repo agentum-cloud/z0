@@ -12,6 +12,7 @@ import (
 // docs/stability.md: the query names every list takes and the suffixes of the filters are closed sets, spelt here by hand. A filtered
 // field that takes a reserved name or ends in a suffix z0 keeps is refused at declaration (a field that is not filtered is not).
 func TestTheReservedQueryNamesAndSuffixesAreLiteral(t *testing.T) {
+	t.Parallel()
 	var names []string
 	for _, p := range ListParams {
 		names = append(names, p.Name)

@@ -18,6 +18,7 @@ import (
 // transaction, where a scan of a table takes a lock on all of it: M4 of the G4 security review), and an id that is only the text of another member
 // is not a match.
 func TestTheMaskOfAnEraseReadsTheIndexesAndNamesOnlyReferences(t *testing.T) {
+	t.Parallel()
 	dept := model.Resource{Name: "dept", Plural: "depts"}
 	transfer := model.Resource{Name: "transfer", Plural: "transfers", Fields: []model.Field{{Name: "from_id", Type: model.Ref, Target: "dept"}}}
 	approval := model.Resource{Name: "approval_request", Plural: "approval_requests", Contains: []string{"input"},

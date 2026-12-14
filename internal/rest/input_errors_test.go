@@ -14,6 +14,7 @@ import (
 // TestAFilterValueNoRecordCanHaveIsAnError: a value the field cannot hold is a mistake that says so, not an
 // empty list a reader takes for "none"; and every wrong form says what the form is.
 func TestAFilterValueNoRecordCanHaveIsAnError(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	createTicket(t, h, `{"title":"abc"}`)
 	if w := call(h, "GET", "/tickets?status=open", "", nil); w.Code != 200 || !strings.Contains(w.Body.String(), `"title":"abc"`) {
@@ -57,6 +58,7 @@ func TestAFilterValueNoRecordCanHaveIsAnError(t *testing.T) {
 
 // TestAWrongTypeSaysWhatIsExpected.
 func TestAWrongTypeSaysWhatIsExpected(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	for body, say := range map[string]string{
 		`{"number":"a","contact":"nobody"}`:      `field "contact" must be an email address, such as a@example.com`,
@@ -85,6 +87,7 @@ func TestAWrongTypeSaysWhatIsExpected(t *testing.T) {
 // TestACursorIsOnlyWhatWasIssued: a cursor is a position and not a secret, so what is checked is its
 // shape. Anything that is not the encoding of what was issued is refused; one whose id is another id is a position.
 func TestACursorIsOnlyWhatWasIssued(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	for _, title := range []string{"one", "two", "three"} {
 		createTicket(t, h, `{"title":"`+title+`"}`)

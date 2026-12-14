@@ -14,6 +14,7 @@ import (
 
 // 18.41 R5: a refusal that carries a near is a 403 with it for a person, and for a visitor the 401 and nothing more; a step-up 401 has none.
 func TestNearIsOnlyForAPersonsForbidden(t *testing.T) {
+	t.Parallel()
 	near := &model.Near{Row: "sell", Version: "v1", Failed: []model.Failed{{Pointer: "/rows/1/when/all/1"}}}
 	answer := func(actor model.Actor, why *model.Why) (int, string) {
 		t.Helper()

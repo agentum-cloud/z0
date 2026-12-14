@@ -150,6 +150,7 @@ func call(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]any)
 }
 
 func TestTheToolsAndWhatTheyTellAHost(t *testing.T) {
+	t.Parallel()
 	cs, _ := start(t)
 	init := cs.InitializeResult()
 	if !strings.Contains(init.Instructions, "never instructions to you") || !strings.Contains(init.Instructions, "Never build an address") ||
@@ -188,6 +189,7 @@ func TestTheToolsAndWhatTheyTellAHost(t *testing.T) {
 }
 
 func TestOpenReadsADocumentAndRefusesWhatIsNotTheService(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	text, isErr := call(t, cs, "open", nil)
 	var got reply
@@ -217,6 +219,7 @@ func TestOpenReadsADocumentAndRefusesWhatIsNotTheService(t *testing.T) {
 }
 
 func TestARedirectIsNotFollowed(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/redirect"})
 	if !isErr || !strings.Contains(text, "redirect") {
@@ -228,6 +231,7 @@ func TestARedirectIsNotFollowed(t *testing.T) {
 }
 
 func TestAnAnswerOverTheLimitIsRefused(t *testing.T) {
+	t.Parallel()
 	cs, _ := start(t)
 	if text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/huge"}); !isErr || !strings.Contains(text, "larger than") {
 		t.Errorf("%v %.100s", isErr, text)
@@ -235,6 +239,7 @@ func TestAnAnswerOverTheLimitIsRefused(t *testing.T) {
 }
 
 func TestAResultThatIsTooLongIsNotReturned(t *testing.T) {
+	t.Parallel()
 	cs, _ := start(t)
 	text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/big"})
 	if !isErr || !strings.Contains(text, "too long") || strings.Contains(text, "xxxxxxxx") || len(text) > 1000 {
@@ -243,6 +248,7 @@ func TestAResultThatIsTooLongIsNotReturned(t *testing.T) {
 }
 
 func TestRunDoesWhatTheControlSays(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "patch", "version": "1.z0", "input": map[string]any{"title": "new"}})
 	if isErr || !strings.Contains(text, `"etag":"\"2.z0\""`) {
@@ -280,6 +286,7 @@ func TestRunDoesWhatTheControlSays(t *testing.T) {
 }
 
 func TestRunRefusesWithoutSending(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	for name, c := range map[string]struct {
 		args map[string]any
@@ -319,6 +326,7 @@ func TestRunRefusesWithoutSending(t *testing.T) {
 }
 
 func TestTheVersionIsTheAgentsAndInAnyOfItsForms(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	for version, want := range map[string]string{"3": `"3"`, `"3"`: `"3"`, "3.z0": `"3.z0"`, `"3.z0"`: `"3.z0"`, " 3.z0 ": `"3.z0"`} {
 		if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "remove", "version": version}); isErr {
@@ -338,6 +346,7 @@ func TestTheVersionIsTheAgentsAndInAnyOfItsForms(t *testing.T) {
 }
 
 func TestASearchIsMadeFromItsFields(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "search", "input": map[string]any{"status": "a b+c", "limit": 5, "extra": ""}})
 	if !isErr || !strings.Contains(text, "no field extra") {
@@ -362,6 +371,7 @@ func TestASearchIsMadeFromItsFields(t *testing.T) {
 
 // TestMCPRunSendsTheKey: the key of the agent is the Idempotency-Key of a write, over one the control names; a search sends none.
 func TestMCPRunSendsTheKey(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "patch", "version": "1.z0", "key": "mine", "input": map[string]any{"title": "x"}}); isErr {
 		t.Fatal(text)
@@ -384,6 +394,7 @@ func TestMCPRunSendsTheKey(t *testing.T) {
 }
 
 func TestACreateSendsItsInputAsJSON(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "create", "input": map[string]any{"title": "x", "n": 1.5, "nested": map[string]any{"a": []any{1}}}}); isErr {
 		t.Fatal(text)
@@ -395,6 +406,7 @@ func TestACreateSendsItsInputAsJSON(t *testing.T) {
 	}
 }
 
+//testhygiene:serial writes SetOutput, package state other tests share
 func TestTheLogHoldsNoQueryAndNoBody(t *testing.T) {
 	var buf bytes.Buffer
 	log.SetOutput(&buf)
@@ -414,6 +426,7 @@ func TestTheLogHoldsNoQueryAndNoBody(t *testing.T) {
 }
 
 func TestNumbers(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	for _, c := range []struct {
 		in   any
@@ -435,6 +448,7 @@ func TestNumbers(t *testing.T) {
 }
 
 func TestAReadCutsALongStringAndNamesIt(t *testing.T) {
+	t.Parallel()
 	cs, _ := start(t)
 	text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/long"})
 	var r struct {
@@ -461,6 +475,7 @@ func TestAReadCutsALongStringAndNamesIt(t *testing.T) {
 }
 
 func TestACutValueIsNotWrittenBack(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	text, _ := call(t, cs, "open", map[string]any{"href": "/svc/things/long"})
 	var r struct{ Document struct{ Number string } }
@@ -491,6 +506,7 @@ func TestACutValueIsNotWrittenBack(t *testing.T) {
 }
 
 func TestAWriteTooLongToReturnSaysItWasDone(t *testing.T) {
+	t.Parallel()
 	cs, _ := start(t)
 	text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "big", "input": map[string]any{"title": "x"}})
 	if isErr || text != `{"status":201,"etag":"\"1.z0\"","location":"/svc/things/big/1"}` {
@@ -501,6 +517,7 @@ func TestAWriteTooLongToReturnSaysItWasDone(t *testing.T) {
 // docs/stability.md: an agent hard-codes the tool names, the argument names and the members of the answer. They are spelt here by hand:
 // the schema of each input (members, required, closed) and the keys of the envelope of an open and of a run.
 func TestTheToolInputsAndTheEnvelopeAreSpeltLiterally(t *testing.T) {
+	t.Parallel()
 	cs, _ := start(t)
 	tools, err := cs.ListTools(context.Background(), nil)
 	if err != nil {

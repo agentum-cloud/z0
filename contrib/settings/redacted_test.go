@@ -108,6 +108,7 @@ func newRig(t *testing.T) *rig {
 }
 
 func TestTheChangeEventCarriesNoValue(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	e := <-g.events // the create of the first row; Event has ids and metadata only (Resource, RecordID, Op, Version, Actor, Move, RequestID)
 	if b, _ := json.Marshal(e); strings.Contains(string(b), secret) || e.Resource != "setting" {
@@ -123,6 +124,7 @@ func TestTheChangeEventCarriesNoValue(t *testing.T) {
 // Who reads a Redacted value is one deny row on redacted and the actor, which the owner chooses: ann reveals, bob gets the 404 of an absent id
 // and no entry in a list, and a create of such a key by bob is refused whatever its value.
 func TestRevealIsARowOnTheActor(t *testing.T) {
+	t.Parallel()
 	h := scoped(t, table(
 		`{"key":"hide","when":{"all":[{"field":"redacted","eq":true},{"field":"$actor.id","ne":"ann"}]},"then":{"effect":"deny"}}`,
 		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`), maxPage, hosts)
@@ -148,6 +150,7 @@ func TestRevealIsARowOnTheActor(t *testing.T) {
 // A table that names settings:reveal, which the module no longer declares, is refused at the start: no row of a policy reads a scope the
 // catalogue lacks, so a table left over from before cannot silently stop hiding a value.
 func TestATableNamingSettingsRevealIsRefusedAtStart(t *testing.T) {
+	t.Parallel()
 	_, err := z0.New([]z0.Interface{}, append(table(
 		`{"key":"hide","when":{"all":[{"field":"redacted","eq":true},{"field":"$request.scopes","lacks":"settings:reveal"}]},"then":{"effect":"deny"}}`,
 		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`),
@@ -159,6 +162,7 @@ func TestATableNamingSettingsRevealIsRefusedAtStart(t *testing.T) {
 
 // With the module registered, /openapi.json lists the Redacted key but none of its bounds, enum or default, and holds its OneOf value nowhere.
 func TestTheDocumentOfARedactedKeyHoldsNoBound(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	code, body := do(t, g.ts.URL, "admin", "GET", "/openapi.json", "")
 	if code != 200 || strings.Contains(body, secret) {

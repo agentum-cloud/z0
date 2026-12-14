@@ -15,6 +15,7 @@ import (
 // Go-must (18.27a G3): the OpenAPI lists the code generated for a service whose only special field is a Digest or a hint (a body naming
 // either answers it), and not for one with neither.
 func TestOpenAPIListsGeneratedForADigestOrHint(t *testing.T) {
+	t.Parallel()
 	plain := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "text", Type: model.String}}}
 	token := model.Field{Name: "token", Type: model.String, Digest: true, DigestPrefix: "p_", Secret: true, Unique: true, Optional: true, MaxLength: model.DigestLen}
 	hint := model.Field{Name: "hint", Type: model.String, Hint: "token", Optional: true, MaxLength: 6}
@@ -39,6 +40,7 @@ func TestOpenAPIListsGeneratedForADigestOrHint(t *testing.T) {
 // Go-must (18.27a F7): the OpenAPI lists the code immutable for a service whose only such field is the Input of an action r.Only gives (a
 // body of another handler naming it answers immutable), and not for one whose action is no Only.
 func TestOpenAPIListsImmutableForAnOnlyInput(t *testing.T) {
+	t.Parallel()
 	r := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "text", Type: model.String}, {Name: "memo", Type: model.String}},
 		Moves: []model.Move{{Name: "remark", Input: []string{"memo"}}}}
 	only := r
@@ -63,6 +65,7 @@ func TestOpenAPIListsImmutableForAnOnlyInput(t *testing.T) {
 // the create body and the patch body hold no member for it; the 201 of the create and the 200 of the activate answer a schema that adds it,
 // read-only, and say the answer is not cached.
 func TestTheOpenAPIOfADigestResource(t *testing.T) {
+	t.Parallel()
 	key := model.Resource{Name: "key", Plural: "keys", Fields: []model.Field{
 		{Name: "name", Type: model.String},
 		{Name: "token", Type: model.String, Digest: true, DigestPrefix: "p_", Secret: true, Unique: true, Optional: true, MaxLength: model.DigestLen},

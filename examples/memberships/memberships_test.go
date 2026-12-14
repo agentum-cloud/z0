@@ -197,6 +197,7 @@ func newWorld(t *testing.T, store z0.Option, opts ...z0.Option) world {
 }
 
 func TestAMemberReadsAndWritesTheDocsOfHerTeams(t *testing.T) {
+	t.Parallel()
 	eachWorld(t, func(t *testing.T, w world) {
 		if code, body := w.do("ann", "GET", "/docs", ""); code != 200 || strings.Count(body, `"title"`) != 2 {
 			t.Errorf("ann is a member of A and B and lists both docs: %d %s", code, body)
@@ -211,6 +212,7 @@ func TestAMemberReadsAndWritesTheDocsOfHerTeams(t *testing.T) {
 }
 
 func TestANonMemberSeesNothing(t *testing.T) {
+	t.Parallel()
 	eachWorld(t, func(t *testing.T, w world) {
 		for _, who := range []string{"cy", "mona"} { // cy has no membership; mona is no member of B
 			doc := w.docA
@@ -228,6 +230,7 @@ func TestANonMemberSeesNothing(t *testing.T) {
 }
 
 func TestOnlyAManagerDeletes(t *testing.T) {
+	t.Parallel()
 	eachWorld(t, func(t *testing.T, w world) {
 		w.refused("bob", "DELETE", "/docs/"+w.docA, "") // a member of A, no manager anywhere: reads the doc, may not delete it
 		w.refused("ann", "DELETE", "/docs/"+w.docA, "")
@@ -240,6 +243,7 @@ func TestOnlyAManagerDeletes(t *testing.T) {
 
 // A member cannot undo the delete of a manager: the restore of a doc is the manager's, like its delete.
 func TestOnlyAManagerRestores(t *testing.T) {
+	t.Parallel()
 	eachWorld(t, func(t *testing.T, w world) {
 		w.status("mona", "DELETE", "/docs/"+w.docA, "", 204)
 		restore := `{"operations":[{"resource":"docs","op":"restore","id":"` + w.docA + `","if_match":2}]}`
@@ -253,6 +257,7 @@ func TestOnlyAManagerRestores(t *testing.T) {
 // A team is its id, not its name: a member of another team that is called "A" too sees nothing of the docs of this one, in a list, a get, a
 // filter or an order; and a patch that moves a doc to another team is judged on both teams.
 func TestAMemberOfAnotherTeamOfTheSameNameSeesNothingAndNoWriteMovesADocAcrossTeams(t *testing.T) {
+	t.Parallel()
 	eachWorld(t, func(t *testing.T, w world) {
 		other := w.create("admin", "/teams", `{"name":"A"}`)
 		w.create("admin", "/memberships", `{"user":"zed","team_id":"`+other+`"}`)
@@ -269,6 +274,7 @@ func TestAMemberOfAnotherTeamOfTheSameNameSeesNothingAndNoWriteMovesADocAcrossTe
 }
 
 func TestALeaverIsRefusedAtOnce(t *testing.T) {
+	t.Parallel()
 	eachWorld(t, func(t *testing.T, w world) {
 		w.status("bob", "GET", "/docs/"+w.docA, "", 200)
 		w.status("admin", "PATCH", "/memberships/"+w.annOnA, `{"active":false}`, 200)
@@ -286,6 +292,7 @@ func TestALeaverIsRefusedAtOnce(t *testing.T) {
 }
 
 func TestAnAgentActingForAMemberIsAllowedAsTheMember(t *testing.T) {
+	t.Parallel()
 	verify := func(_ context.Context, token string) (z0.Principal, error) {
 		if person, ok := strings.CutSuffix(token, "-agent"); ok { // a key of kind agent: Actor is the person, Via the agent
 			return z0.Principal{Actor: person, Via: token, Kind: z0.KindAgent, Audience: []string{resource}}, nil
@@ -304,6 +311,7 @@ func TestAnAgentActingForAMemberIsAllowedAsTheMember(t *testing.T) {
 }
 
 func TestTheEmptyActorIsRefused(t *testing.T) {
+	t.Parallel()
 	eachWorld(t, func(t *testing.T, w world) {
 		w.status("", "GET", "/docs", "", 403)
 		w.status("", "GET", "/docs/"+w.docA, "", 403)
@@ -317,6 +325,7 @@ func TestTheEmptyActorIsRefused(t *testing.T) {
 // The trial login (MEMBERSHIPS_DEV_LOGIN): the bearer token names a user of the demo, any other name is refused, and a caller that is not on this
 // machine, or that a proxy forwarded, is refused.
 func TestTheTrialLoginServesOnlyThisMachine(t *testing.T) {
+	t.Parallel()
 	login, err := trialLogin("")
 	if err != nil {
 		t.Fatal(err)

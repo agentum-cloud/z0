@@ -42,6 +42,7 @@ func codeOf(t *testing.T, w *httptest.ResponseRecorder) string {
 // TestEveryFailureHasItsCode: each kind of refusal answers with the same code, and
 // a different kind answers with another.
 func TestEveryFailureHasItsCode(t *testing.T) {
+	t.Parallel()
 	h := productServer(t)
 	id := get(t, h, "limit=1").Items[0]["id"].(string)
 	do(h, "POST", "/products", `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"S1"}`)
@@ -104,6 +105,7 @@ func TestEveryFailureHasItsCode(t *testing.T) {
 }
 
 func TestServerFaultsAnswerWithTheirOwnCode(t *testing.T) {
+	t.Parallel()
 	h, err := Handler([]model.Resource{order}, failing{testdb.NewStore(t, order)})
 	if err != nil {
 		t.Fatal(err)
@@ -120,6 +122,7 @@ func TestServerFaultsAnswerWithTheirOwnCode(t *testing.T) {
 // and no code is used twice. Every code constant of the program (go/ast, not a list)
 // is in its list and is sent somewhere besides.
 func TestTheCodesAreOneList(t *testing.T) {
+	t.Parallel()
 	codesOfTheProgram(t)
 	seen := map[string]bool{}
 	for _, c := range append(slices.Clone(problemCodes), model.FieldCodes...) {

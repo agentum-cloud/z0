@@ -20,6 +20,7 @@ func nestArrays(n int) any {
 }
 
 func TestJSONFaultsDepth(t *testing.T) {
+	t.Parallel()
 	if f := JSONFaults(nestArrays(MaxJSONDepth)); f != nil {
 		t.Fatalf("depth %d must pass: %v", MaxJSONDepth, f)
 	}
@@ -30,6 +31,7 @@ func TestJSONFaultsDepth(t *testing.T) {
 }
 
 func TestJSONFaultsEveryPosition(t *testing.T) {
+	t.Parallel()
 	v := map[string]any{"items": []any{map[string]any{"qty": json.Number("1e99999999")}, "ok", map[string]any{"q/~": "a\x00"}}}
 	f := JSONFaults(v)
 	if len(f) != 2 || f[0].Field != "/items/0/qty" || f[1].Field != "/items/2/q~1~0" {
@@ -38,6 +40,7 @@ func TestJSONFaultsEveryPosition(t *testing.T) {
 }
 
 func TestJSONFaultsSize(t *testing.T) {
+	t.Parallel()
 	if f := JSONFaults(strings.Repeat("a", MaxJSONBytes-2)); f != nil { // 1 MiB encoded, quotes included
 		t.Fatalf("exactly the cap must pass: %v", f)
 	}
@@ -50,6 +53,8 @@ func TestJSONFaultsSize(t *testing.T) {
 }
 
 // A hostile value costs bounded work: deep or wide, it is refused fast and with few allocations.
+//
+//testhygiene:serial testing.AllocsPerRun panics while a parallel test runs
 func TestJSONFaultsHostileValues(t *testing.T) {
 	deep := nestArrays(100000)
 	wide := make(map[string]any, 1_000_000)
@@ -77,6 +82,7 @@ func TestJSONFaultsHostileValues(t *testing.T) {
 }
 
 func TestJSONFaultPointerIsCut(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("é", 400)
 	f := JSONFaults(map[string]any{long: map[string]any{long: map[string]any{long: map[string]any{long: map[string]any{long: "\x00"}}}}})
 	if len(f) != 1 || len(f[0].Field) > maxPointerBytes || !strings.HasPrefix(f[0].Field, "/"+strings.Repeat("é", maxTokenBytes/2)+"/") {
@@ -85,6 +91,7 @@ func TestJSONFaultPointerIsCut(t *testing.T) {
 }
 
 func TestPgNumeric(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"12.50": "12.50", "1e2": "100", "-0": "0", "-0.00": "0.00", "1.50e1": "15.0", "12.500e-1": "1.2500", "0e5": "0",
 		"1E+2": "100", "1e-7": "0.0000001", "0.5": "0.5", "-12.5e1": "-125", "100": "100",

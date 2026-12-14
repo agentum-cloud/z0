@@ -14,6 +14,7 @@ import (
 // /healthz is liveness: it answers with a store that panics on any call, so it never reaches the database, and it is in neither
 // the OpenAPI document nor the entry.
 func TestHealthzAnswersWithoutTouchingTheStore(t *testing.T) {
+	t.Parallel()
 	rs := []model.Resource{{Name: "thing", Plural: "things", Fields: []model.Field{{Name: "n", Type: model.String}}}}
 	var nilStore model.Store // every call on it panics
 	h, err := Handler(rs, nilStore)

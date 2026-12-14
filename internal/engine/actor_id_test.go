@@ -13,6 +13,7 @@ import (
 // The id of an Actor resource is z0's: a create from outside that names one is the fault /id invalid_id; an own write (a Do's) keeps it; a
 // resource that is no actor's keeps the id of a client.
 func TestPrepareCreateActorID(t *testing.T) {
+	t.Parallel()
 	id := model.NewID()
 	actor := model.Resource{Name: "flow", Actor: true, Fields: []model.Field{{Name: "name", Type: model.String}}}
 	plain := model.Resource{Name: "note", Fields: actor.Fields}

@@ -54,6 +54,7 @@ func call(app *z0.App, method, path, body, token string) *httptest.ResponseRecor
 
 // TestThroughZ0 runs the verifier in z0.WithAuth against the fake provider, on the real clock.
 func TestThroughZ0(t *testing.T) {
+	t.Parallel()
 	a, b := newKey(t, "a", "RS256"), newKey(t, "b", "ES256")
 	p := newProvider(t, a)
 	app := appOf(t, p)

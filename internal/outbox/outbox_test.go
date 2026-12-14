@@ -18,6 +18,7 @@ import (
 
 // terminates: Run delivers what is written while it runs, and returns once its context is done.
 func TestRunDeliversAndStops(t *testing.T) {
+	t.Parallel()
 	s := testdb.NewStore(t)
 	var got atomic.Int32
 	r := outbox.New(s, "h", func(context.Context, model.Message) error { got.Add(1); return nil })
@@ -61,6 +62,7 @@ func (c *contended) Do(context.Context, func(model.Tx) error) error {
 
 // one transaction is one call of Store.Do: the Store retries inside, the runner does not run it again (it was up to 20 times).
 func TestARunnerDoesNotRetryAContendedStore(t *testing.T) {
+	t.Parallel()
 	c := &contended{Store: testdb.NewStore(t)}
 	r := outbox.New(c, "h", func(context.Context, model.Message) error { return nil })
 	if worked, err := r.Step(t.Context()); worked || !errors.Is(err, model.ErrContention) {
@@ -73,6 +75,7 @@ func TestARunnerDoesNotRetryAContendedStore(t *testing.T) {
 
 // A handler that panics is a failed delivery whose last_error names the type of the value and never the value, which may hold the app's data.
 func TestAPanicIsStoredAsItsTypeNotItsValue(t *testing.T) {
+	t.Parallel()
 	s := testdb.NewStore(t)
 	id := model.NewID()
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
@@ -96,6 +99,7 @@ func TestAPanicIsStoredAsItsTypeNotItsValue(t *testing.T) {
 
 // A runner purges the delivered rows only when Purge says so: one runner of an app does, the others cost nothing.
 func TestARunnerPurgesOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
 	for _, purge := range []bool{false, true} {
 		s := testdb.NewStore(t)
 		id := model.NewID()

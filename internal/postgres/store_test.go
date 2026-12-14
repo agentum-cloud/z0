@@ -38,16 +38,35 @@ func newStoreOver(t *testing.T, db *pgxpool.Pool, rs ...model.Resource) model.St
 	return s
 }
 
-func TestStore(t *testing.T)          { Run(t, newStore) }
-func TestStoreOutbox(t *testing.T)    { RunOutbox(t, newStore) }
-func TestStoreFiles(t *testing.T)     { RunFiles(t, newStore) }
-func TestStoreFileClaim(t *testing.T) { RunFileClaim(t, newStore) }
-func TestStoreFileServe(t *testing.T) { RunFileServe(t, newStore) }
-func TestStoreFileSweep(t *testing.T) { RunFileSweep(t, newStore) }
+func TestStore(t *testing.T) {
+	t.Parallel()
+	Run(t, newStore)
+}
+func TestStoreOutbox(t *testing.T) {
+	t.Parallel()
+	RunOutbox(t, newStore)
+}
+func TestStoreFiles(t *testing.T) {
+	t.Parallel()
+	RunFiles(t, newStore)
+}
+func TestStoreFileClaim(t *testing.T) {
+	t.Parallel()
+	RunFileClaim(t, newStore)
+}
+func TestStoreFileServe(t *testing.T) {
+	t.Parallel()
+	RunFileServe(t, newStore)
+}
+func TestStoreFileSweep(t *testing.T) {
+	t.Parallel()
+	RunFileSweep(t, newStore)
+}
 
 // claim_exclusive costs a runner no waiting: while one runner holds a claim that is not committed yet, another claims a different
 // message at once, instead of waiting for the first (FOR UPDATE SKIP LOCKED; plain FOR UPDATE would make it wait, or retry).
 func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
+	t.Parallel()
 	s := newStore(t, Resources())
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
@@ -97,24 +116,44 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-func TestStoreRunner(t *testing.T)    { RunRunner(t, newStore) }
-func TestStoreAPI(t *testing.T)       { RunAPI(t, newStore) }
+func TestStoreRunner(t *testing.T) {
+	t.Parallel()
+	RunRunner(t, newStore)
+}
+func TestStoreAPI(t *testing.T) {
+	t.Parallel()
+	RunAPI(t, newStore)
+}
+
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestStorePolicyAPI(t *testing.T) { RunPolicyAPI(t, newStore) }
 
 // The whole API holds when every write runs twice, as after a 40001: a write closure that keeps state across runs breaks only here.
 func TestStoreRunsAgain(t *testing.T) {
+	t.Parallel()
 	RunAPI(t, func(t *testing.T, rs []model.Resource) model.Store { return Rerun(newStore(t, rs)) })
 }
 
-func TestCreatedKindVia(t *testing.T) { RunCreatedKindVia(t, newStore) }
-func TestMatchReadsInTx(t *testing.T) { MatchReadsInTx(t, newStore) }
+func TestCreatedKindVia(t *testing.T) {
+	t.Parallel()
+	RunCreatedKindVia(t, newStore)
+}
+func TestMatchReadsInTx(t *testing.T) {
+	t.Parallel()
+	MatchReadsInTx(t, newStore)
+}
 func TestMatchReaderIsReadOnly(t *testing.T) {
+	t.Parallel()
 	MatchReaderIsReadOnly(t, newStore)
 }
-func TestMatchRerunsOnRetry(t *testing.T) { MatchRerunsOnRetry(t, newStore) }
+func TestMatchRerunsOnRetry(t *testing.T) {
+	t.Parallel()
+	MatchRerunsOnRetry(t, newStore)
+}
 
 // TestWritesRunAtSerializable pins the project rule: every write transaction is SERIALIZABLE.
 func TestWritesRunAtSerializable(t *testing.T) {
+	t.Parallel()
 	s, err := postgres.New(context.Background(), newDB(t, Resources()), Resources())
 	if err != nil {
 		t.Fatal(err)
@@ -129,6 +168,7 @@ func TestWritesRunAtSerializable(t *testing.T) {
 }
 
 func TestNewNeedsTheTables(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil) // a database without the tables
 	if _, err := postgres.New(context.Background(), pool, Resources()); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("New on a database without tables: %v", err)
@@ -139,6 +179,7 @@ func TestNewNeedsTheTables(t *testing.T) {
 // serialization is run again while the time budget lasts (retry_test.go has the end of it), a
 // unique violation is run again once.
 func TestRetryRules(t *testing.T) {
+	t.Parallel()
 	s, err := postgres.New(context.Background(), newDB(t, Resources()), Resources())
 	if err != nil {
 		t.Fatal(err)
@@ -177,6 +218,7 @@ func TestRetryRules(t *testing.T) {
 // The columns the Store writes are the columns of the Realm that migrate.DDL
 // plans: both come from model.Resource.Columns, and this shows it.
 func TestTheStoreWritesTheColumnsOfTheRealm(t *testing.T) {
+	t.Parallel()
 	rs := []model.Resource{{Name: "order", Plural: "orders", Fields: []model.Field{
 		{Name: "number", Type: model.String, MaxLength: 100, Unique: true},
 		{Name: "total", Type: model.Int, Optional: true, Filter: true},

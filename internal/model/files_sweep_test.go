@@ -10,6 +10,7 @@ import (
 
 // TestPendingTTL: 24 hours at least, and for a field the time MaxSize takes at the floor rate plus an hour when that is longer.
 func TestPendingTTL(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		maxSize int64
 		want    time.Duration

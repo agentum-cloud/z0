@@ -140,6 +140,7 @@ func isRefusal(err error) bool { return errors.Is(err, model.ErrForbidden) }
 
 // open_without_any_policy: with no rule anywhere nothing is a scope, and a missing record is not a refusal.
 func TestOpenWithoutAnyPolicy(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, false)
 	ctx := t.Context() // no actor at all
 	if _, ok, err := a.get(ctx, a.id["db"], false); !ok || err != nil {
@@ -168,6 +169,7 @@ func TestOpenWithoutAnyPolicy(t *testing.T) {
 // Decision, refuse every get, list and create, and answer a write to an id as an absent one (the record cannot be got
 // either), and leave the state as it was.
 func TestDenyByDefault(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
 	before := a.docs()
@@ -234,6 +236,7 @@ func TestDenyByDefault(t *testing.T) {
 // invisible_is_absent: a target outside the scope answers exactly as an id nobody has, for every operation that looks one
 // up, and an If-Match does not tell them apart.
 func TestInvisibleIsAbsent(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "bob")
 	ghost := "11111111-2222-4333-8444-555555555555"
@@ -279,6 +282,7 @@ func TestInvisibleIsAbsent(t *testing.T) {
 
 // A restore of a live record the actor can see answers ok and changes nothing (policy_only_restricts).
 func TestRestoreOfALiveRecordChangesNothing(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
 	before := a.docs()[a.id["da"]]
@@ -296,6 +300,7 @@ func TestRestoreOfALiveRecordChangesNothing(t *testing.T) {
 
 // list_iff_get: what a list returns is what get returns, deleted records included when asked, under the same scope.
 func TestListIffGet(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	for _, user := range []string{"alice", "bob", "carol", "dave"} {
 		for _, deleted := range []bool{false, true} {
@@ -337,6 +342,7 @@ func TestListIffGet(t *testing.T) {
 
 // The rule sees IncludeDeleted and the actor, and may refuse a request for deleted records.
 func TestRuleSeesTheRequest(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	a.hideDeleted = true
 	ctx := as(t, "alice")
@@ -358,6 +364,7 @@ func TestRuleSeesTheRequest(t *testing.T) {
 
 // write_within_scope: a create, update or patch whose new record is outside the scope is refused and changes nothing.
 func TestWriteWithinScope(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
 	before := len(a.docs())
@@ -396,6 +403,7 @@ func TestWriteWithinScope(t *testing.T) {
 
 // A refusal inside a transaction that is then rolled back leaves no trace: the refused create is not stored.
 func TestRefusedWriteChangesNothing(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
 	before := len(a.docs())
@@ -410,6 +418,7 @@ func TestRefusedWriteChangesNothing(t *testing.T) {
 
 // A rule reads the transaction of the request, not an older one: a member made in the same transaction counts.
 func TestReaderReadsTheRequestsTransaction(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "dave")
 	err := a.do(ctx, func(tx model.Tx) error {
@@ -430,6 +439,7 @@ func TestReaderReadsTheRequestsTransaction(t *testing.T) {
 // reference_invisible_is_unknown, reference_reads_get_scope: a target the actor cannot get is unknown_reference, whatever the
 // scope of the write; one she can get is accepted.
 func TestReferencesReadTheGetScope(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	unknown := func(err error) bool {
 		inv, ok := errors.AsType[*engine.Invalid](err)
@@ -474,6 +484,7 @@ func TestReferencesReadTheGetScope(t *testing.T) {
 
 // referenced_ignores_scope: a delete counts every live referrer, the actor can see it or not (an accepted disclosure).
 func TestReferencedIgnoresScope(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	if err := a.do(as(t, "bob"), func(tx model.Tx) error { // bob cannot get da, but a comment of his names it: seed it raw
 		return tx.Insert("cmt", model.NewRecord(model.Record{"doc_id": a.id["da"]}, model.Stamp{}))
@@ -495,6 +506,7 @@ func TestReferencedIgnoresScope(t *testing.T) {
 
 // create_existing_id_discloses: a client-chosen id that exists outside the scope is a conflict (an accepted disclosure).
 func TestCreateExistingIdDiscloses(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
 	var got error
@@ -525,6 +537,7 @@ func (f failTx) List(resource string, q model.Query) ([]model.Record, error) {
 // An error of the Reader (the database's) goes up as it is, so that Do runs the transaction again: it is not a refusal, even
 // when the rule swallows it. An error the rule makes itself is a refusal that keeps its cause.
 func TestReaderErrorIsNotARefusal(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
 	serialization := errors.New("40001")
@@ -557,6 +570,7 @@ func TestReaderErrorIsNotARefusal(t *testing.T) {
 
 // A rule that reads what the app does not have, asks for too many rows or answers a scope that does not fit refuses.
 func TestBadRuleAnswersRefuse(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
 	for name, rule := range map[string]model.Rule{
@@ -592,6 +606,7 @@ func TestBadRuleAnswersRefuse(t *testing.T) {
 
 // The cursor is bound to the filters of the policy too: a page made under one scope does not continue under another.
 func TestCursorIsBoundToThePolicy(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	q := model.Query{SortField: "created_at", SortType: model.Time, Limit: 1}
 	recs, bound, err := engine.List(as(t, "alice"), a.store, a.doc, q, "")
@@ -613,6 +628,7 @@ func TestCursorIsBoundToThePolicy(t *testing.T) {
 // A write whose new record is outside the scope AND names a target the actor cannot get is refused for the scope (a
 // Refusal, 403), not for the target (unknown_reference, 422): the scope is tested first.
 func TestScopeIsTestedBeforeTargets(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	a.cmt.Policy = func(context.Context, model.Reader, model.Request) (model.Decision, error) {
 		return model.Allow(model.CondEq("doc_id", a.id["da"])), nil // alice acts on comments of one doc
@@ -642,6 +658,7 @@ func TestScopeIsTestedBeforeTargets(t *testing.T) {
 
 // A delete does not check the targets of the record it hides: alice deletes her comment on a doc she cannot get.
 func TestDeleteDoesNotCheckTargets(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	c := model.NewRecord(model.Record{"doc_id": a.id["db"]}, model.Stamp{})
 	if err := a.store.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("cmt", c) }); err != nil {

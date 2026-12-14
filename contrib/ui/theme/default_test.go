@@ -10,6 +10,7 @@ import (
 )
 
 func TestThePresetsAreTheSixOfTheDesignSystem(t *testing.T) {
+	t.Parallel()
 	want := []string{"amber", "blue", "green", "rose", "slate", "zinc"}
 	if got := Presets(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Presets() = %v, want %v", got, want)
@@ -18,6 +19,7 @@ func TestThePresetsAreTheSixOfTheDesignSystem(t *testing.T) {
 
 // Every preset holds the same colours in both modes, all of them known, and the radius and the two font stacks.
 func TestAPresetIsComplete(t *testing.T) {
+	t.Parallel()
 	known := ColourKeys()
 	for _, name := range Presets() {
 		p, ok := Preset(name)
@@ -45,6 +47,7 @@ func TestAPresetIsComplete(t *testing.T) {
 }
 
 func TestTheDefaultIsAPreset(t *testing.T) {
+	t.Parallel()
 	d := Default()
 	slate, _ := Preset("slate")
 	if !reflect.DeepEqual(d, slate) {
@@ -65,6 +68,7 @@ func TestTheDefaultIsAPreset(t *testing.T) {
 
 // The six presets and the default of the Design System, pinned by value: the radius and the primary and the background of both modes.
 func TestThePresetsAreThoseOfTheDesignSystem(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, radius                                       string
 		lightPrimary, lightBackground, darkPrimary, darkBg string
@@ -104,6 +108,7 @@ func TestThePresetsAreThoseOfTheDesignSystem(t *testing.T) {
 
 // A theme z0 ships obeys what z0 asks of a stored one: the grammar accepts it whole, and its contrast has no finding.
 func TestEveryShippedPresetPassesTheValidatorAndTheFloor(t *testing.T) {
+	t.Parallel()
 	for _, name := range Presets() {
 		p, _ := Preset(name)
 		clean, problems := Check(p)
@@ -122,6 +127,7 @@ func TestEveryShippedPresetPassesTheValidatorAndTheFloor(t *testing.T) {
 // The Design System lists 38 colours; the closed set has 39. The 39th, shadow-color, is the colour of a shadow: no preset sets it (a
 // shadow is drawn in the engine's default), and a theme may set it, so a complete theme has either 38 colours or 39.
 func TestTheShadowColourIsOptional(t *testing.T) {
+	t.Parallel()
 	p := Default()
 	if _, set := p.Light["shadow-color"]; set {
 		t.Fatal("the default sets shadow-color")
@@ -139,6 +145,7 @@ func TestTheShadowColourIsOptional(t *testing.T) {
 }
 
 func TestAnUnknownPresetIsNotFound(t *testing.T) {
+	t.Parallel()
 	if _, ok := Preset("nope"); ok {
 		t.Fatal("Preset(nope) found something")
 	}
@@ -146,6 +153,7 @@ func TestAnUnknownPresetIsNotFound(t *testing.T) {
 
 // What a caller does to a result must not reach the next one: the shipped data is shared by every request.
 func TestAResultIsTheCallersOwn(t *testing.T) {
+	t.Parallel()
 	a := Default()
 	a.Light["primary"] = "#000000"
 	a.Shared["radius"] = "9rem"
@@ -160,6 +168,7 @@ func TestAResultIsTheCallersOwn(t *testing.T) {
 }
 
 func TestTheKeysAreTheClosedSet(t *testing.T) {
+	t.Parallel()
 	if got := len(ColourKeys()); got != 39 {
 		t.Errorf("%d colour keys, want 39", got)
 	}

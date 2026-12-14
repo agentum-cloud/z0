@@ -150,6 +150,7 @@ func bodyFor(fields []any, salt string, only func(map[string]any) bool) string {
 }
 
 func TestAClientThatKnowsOnlyTheEntry(t *testing.T) {
+	t.Parallel()
 	w := &walker{t: t, h: twoResources(t), seen: map[string]bool{"/": true}}
 
 	// the entry, and the resource by its name

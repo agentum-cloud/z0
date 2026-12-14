@@ -203,6 +203,7 @@ func newApp(t *testing.T) string {
 // TestAnswersAreThoseOfTheGoldenFile: every kind of caller gets the answers recorded from the Go rule this app had before its policy moved
 // to policy/seed.json (a rule that scoped a signed-in caller to the records they created and refused the rest). Z0_GOLDEN=1 records.
 func TestAnswersAreThoseOfTheGoldenFile(t *testing.T) {
+	t.Parallel()
 	got := strings.Join(scenario(t, newApp(t)), "\n") + "\n"
 	if os.Getenv("Z0_GOLDEN") != "" {
 		if err := os.WriteFile("testdata/golden.txt", []byte(got), 0o644); err != nil {

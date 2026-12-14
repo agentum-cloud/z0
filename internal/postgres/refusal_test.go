@@ -64,6 +64,7 @@ func insertAcct(t *testing.T, store *postgres.Store, i, n int) (calls int, err e
 // A CHECK (23514) and a RAISE EXCEPTION (P0001) are a DatabaseRefusal that says the name of the constraint or the author's text and
 // nothing of the row (PostgreSQL's Detail of a 23514 holds every column, a Secret too), and that still unwraps to the database's error.
 func TestADatabaseRefusalSaysTheRuleAndNeverTheRow(t *testing.T) {
+	t.Parallel()
 	store := refusalStore(t)
 	for i, c := range []struct {
 		n    int
@@ -90,6 +91,7 @@ func TestADatabaseRefusalSaysTheRuleAndNeverTheRow(t *testing.T) {
 
 // Every other class stays the database's own error: no DatabaseRefusal, so the API answers 500.
 func TestAnotherClassOfErrorIsNotARefusal(t *testing.T) {
+	t.Parallel()
 	store := refusalStore(t)
 	_, err := insertAcct(t, store, 1, 8) // XX000 raised by the trigger
 	if _, ok := errors.AsType[*model.DatabaseRefusal](err); ok || err == nil {
@@ -107,6 +109,7 @@ func TestAnotherClassOfErrorIsNotARefusal(t *testing.T) {
 
 // A refusal does not touch the retry rule: a 40001 raised in the transaction runs it again and it commits; a refusal runs once.
 func TestARetriedTransactionStillRetries(t *testing.T) {
+	t.Parallel()
 	store := refusalStore(t)
 	calls, err := insertAcct(t, store, 1, 5) // the trigger fails the first run with 40001
 	if err != nil || calls != 2 {
@@ -120,6 +123,7 @@ func TestARetriedTransactionStillRetries(t *testing.T) {
 // A rule that refuses at COMMIT (a deferred constraint trigger: a ledger that must balance over the rows of a transaction) is the same
 // refusal; a 40001 raised at COMMIT is still run again and not mapped.
 func TestARefusalAtCommitIsARefusal(t *testing.T) {
+	t.Parallel()
 	store := refusalStore(t)
 	calls, err := insertAcct(t, store, 1, 9)
 	if dr, ok := errors.AsType[*model.DatabaseRefusal](err); !ok || dr.Msg != "the ledger does not balance" || calls != 1 {
@@ -136,6 +140,7 @@ func TestARefusalAtCommitIsARefusal(t *testing.T) {
 // A 23P01 that is still there on the second run is a ConflictError (the API answers 409 as for a unique index), not a refusal, and it
 // still unwraps to the database's error; a 23514 with no constraint name says the message of its author.
 func TestAFinal23P01IsAConflict(t *testing.T) {
+	t.Parallel()
 	store := refusalStore(t)
 	calls, err := insertAcct(t, store, 1, 10)
 	if pe, ok := errors.AsType[*pgconn.PgError](err); !ok || pe.Code != "23P01" || calls != 2 {

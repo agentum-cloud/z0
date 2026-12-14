@@ -11,6 +11,7 @@ import (
 // The facts of PostgreSQL the Cond3 law assumes and does not prove (compile_faithful): what an empty array answers and that IS NULL is
 // never NULL; a NULL in a list makes a miss NULL.
 func TestCond3AssumedPostgresFacts(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	for expr, want := range map[string]string{
 		`NULL::int = ANY('{}'::int[])`:  "false",

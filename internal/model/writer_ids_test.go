@@ -11,6 +11,7 @@ import (
 // The writers of a record read as a set of ids: each actor and each id of each chain, an empty id never one, NULL for a record with none
 // (the Go twin of the SQL of postgres.row; the differential is in internal/postgres/expr_row_test.go).
 func TestWriterIDsAreTheActorsAndTheChainsWithNoEmptyId(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		rec  Record
 		want []any

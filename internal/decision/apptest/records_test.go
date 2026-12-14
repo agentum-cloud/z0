@@ -138,6 +138,7 @@ func (w *World) write(tok, method, path, body string) int {
 
 func stores() []string { return []string{"postgres"} }
 
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestRecordsTheTeamReadJudgesEveryReadPath(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
@@ -204,6 +205,7 @@ func TestRecordsTheTeamReadJudgesEveryReadPath(t *testing.T) {
 	}
 }
 
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestRecordsAWriteJudgesTheNewRecordAndTheOldOne(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
@@ -267,6 +269,7 @@ func TestRecordsAWriteJudgesTheNewRecordAndTheOldOne(t *testing.T) {
 	}
 }
 
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestRecordsTheExistsReadsOnTheTransactionOfTheWrite(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
@@ -296,6 +299,7 @@ func TestRecordsTheExistsReadsOnTheTransactionOfTheWrite(t *testing.T) {
 }
 
 func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
+	t.Parallel()
 	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
@@ -343,6 +347,7 @@ func TestRecordsADirectActorIsOneWhoseChainIsEmpty(t *testing.T) {
 // A run is never direct, whatever its chain: a run with no starter (a trigger of a write with no actor, a schedule) has an empty chain, and an
 // empty chain alone would read as a direct login, so a row that demands one (the admin rows) would admit a flow.
 func TestRecordsARunIsNeverDirect(t *testing.T) {
+	t.Parallel()
 	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
@@ -380,6 +385,7 @@ func TestRecordsARunIsNeverDirect(t *testing.T) {
 // the trigger's pre-read of the record (a principal with claims but no token_kind), a request with no token at all, a kind outside TokenKinds and
 // the engine-side kind delegation are never direct, whatever the chain; a deny row on not-direct fires on each, an allow row on direct never matches.
 func TestTheDocumentedDirectRow(t *testing.T) {
+	t.Parallel()
 	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
@@ -444,6 +450,8 @@ func TestTheDocumentedDirectRow(t *testing.T) {
 
 // The same over HTTP on PostgreSQL: a row on direct reads a person's login and API key as direct, and a principal with no token kind, the trigger's
 // pre-read and a run's call as not direct, by an allow row and by a deny row on not-direct.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestRecordsOnlyALoginKindIsDirectOverHTTP(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
@@ -465,6 +473,7 @@ func TestRecordsOnlyALoginKindIsDirectOverHTTP(t *testing.T) {
 }
 
 func TestRecordsTheDocumentIsRefusedWhenTheReferenceCannotBeJudged(t *testing.T) {
+	t.Parallel()
 	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
@@ -488,6 +497,7 @@ func TestRecordsTheDocumentIsRefusedWhenTheReferenceCannotBeJudged(t *testing.T)
 }
 
 func TestRecordsTheLimitsCountAReferenceAsOneCondition(t *testing.T) {
+	t.Parallel()
 	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
@@ -510,6 +520,7 @@ func TestRecordsTheLimitsCountAReferenceAsOneCondition(t *testing.T) {
 }
 
 func TestRecordsTheSameDocumentCompilesToTheSameRule(t *testing.T) {
+	t.Parallel()
 	cat, err := appOf([]z0.Interface{Note{}, Seat{}})
 	if err != nil {
 		t.Fatal(err)
@@ -525,6 +536,7 @@ func TestRecordsTheSameDocumentCompilesToTheSameRule(t *testing.T) {
 
 // the relations instance: the related record is the one the record names (id = $record.<ref>), and a second condition holds the same value on both
 func TestRecordsAnExistsMayNameTheRelatedRecordByTheReferenceOfTheRecord(t *testing.T) {
+	t.Parallel()
 	if c := decision.PlanOf(catalogue(t), "membership", []byte(TableJSON("",
 		RowJSON("r", "allow", `{"field":"$request.action","eq":"get"},{"exists":"order","where":[{"field":"id","eq":{"ref":"$record.order_id"}},{"field":"id","eq":{"ref":"$record.order_id"}}]}`)))); len(HealthOf(c)) != 0 {
 		t.Fatalf("the reference of the record: %v", HealthOf(c))

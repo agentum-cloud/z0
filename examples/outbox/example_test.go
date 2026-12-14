@@ -16,6 +16,8 @@ import (
 )
 
 // Three writes of a task, three events, each handled once; the first is answered by a write back, which the handler skips.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestTheExampleOfTheDoc(t *testing.T) {
 	var fx outbox.Effects
 	database(t) // a PostgreSQL: the policy of the example is read from its seed, and the seed needs one (skipped when none answers)
@@ -76,6 +78,8 @@ func TestTheExampleOfTheDoc(t *testing.T) {
 }
 
 // A task is its creator's: another user does not see it, and no user is refused.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestATaskIsItsCreators(t *testing.T) {
 	database(t)
 	schemas, err := outbox.Schemas()
@@ -113,6 +117,8 @@ func TestATaskIsItsCreators(t *testing.T) {
 
 // A person drafts a new version of a table (everyone reads tasks), another activates it, and the answers change: the owners of the app
 // can change it once the app has a login that makes them persons (the package wires none; this test gives it one).
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestTheTestPeopleCanChangeThePolicy(t *testing.T) {
 	base := newApp(t)
 	if c, out := call(t, base, "ann", "POST", "/tasks", `{"title":"write"}`); c != 201 {

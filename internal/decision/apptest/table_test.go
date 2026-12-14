@@ -41,6 +41,7 @@ func parsed(t *testing.T, s string) decision.Table {
 
 // prio_spec: deny wins, and the fields of every allow row that matches are joined.
 func TestPrioSpec(t *testing.T) {
+	t.Parallel()
 	d := parsed(t, table("", `
 		{"key":"note","when":{"field":"$request.action","in":["get","patch"]},"then":{"effect":"allow","fields":["note"]}},
 		{"key":"small","when":{"field":"amount","lte":500},"then":{"effect":"allow","fields":["title"]}},
@@ -88,6 +89,7 @@ func TestPrioSpec(t *testing.T) {
 
 // decide_spec: the check of a permission table.
 func TestDecideSpec(t *testing.T) {
+	t.Parallel()
 	approvals := `[{"name":"approvals","value":{"count":{"resource":"refund_approval","where":{"all":[
 		{"field":"refund_id","eq":{"ref":"$record.id"}},{"field":"refund_version","eq":{"ref":"$old.version"}}]}}}}]`
 	d := parsed(t, table(approvals, `{"key":"large","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.approvals","gte":2}]},"then":{"effect":"allow"}}`))

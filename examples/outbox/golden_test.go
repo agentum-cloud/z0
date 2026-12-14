@@ -187,6 +187,8 @@ func newApp(t *testing.T) string {
 
 // TestAnswersAreThoseOfTheGoldenFile: every kind of caller gets the answers recorded from the Go rule this app had before its policy moved
 // to policy/seed.json (a rule that scoped a signed-in caller to the records they created, let the handler's actor through, and refused the rest). Z0_GOLDEN=1 records.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestAnswersAreThoseOfTheGoldenFile(t *testing.T) {
 	got := strings.Join(scenario(t, newApp(t)), "\n") + "\n"
 	if os.Getenv("Z0_GOLDEN") != "" {

@@ -25,6 +25,7 @@ var appOptions = map[string]bool{
 // carries (WithHandler, WithSettings ...) are unexported, so a module that is given to an app is one Plugin() and an app cannot
 // wire half of one. A new exported option is added to appOptions on purpose, as the app's and not a module's.
 func TestNoModuleOptionIsExported(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("../../*.go")
 	if err != nil {
 		t.Fatal(err)

@@ -172,6 +172,7 @@ func startApp(t *testing.T, extra ...string) (base string, mail *mailbox, logs *
 }
 
 func TestE2E(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	base, mail, _, db := startApp(t, "Z0_SMTP_ADDR=print") // the steps read the code from the app's stdout
 
@@ -488,6 +489,7 @@ func (in *inbox) take(t *testing.T, subject string) string {
 // (Z0_TEST_SMTP, default 127.0.0.1:1025; its API Z0_TEST_MAILPIT, default http://127.0.0.1:8025; `docker compose -p z0-identity-example up -d mailpit`).
 // Skipped when none answers, and a failure when Z0_REQUIRE_MAIL is set (bin/check sets it).
 func TestMail(t *testing.T) {
+	t.Parallel()
 	smtpAddr, api := os.Getenv("Z0_TEST_SMTP"), os.Getenv("Z0_TEST_MAILPIT")
 	if smtpAddr == "" {
 		smtpAddr = "127.0.0.1:1025"

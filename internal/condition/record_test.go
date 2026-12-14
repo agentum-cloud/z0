@@ -18,6 +18,7 @@ func aggWhere(where string) string {
 // $record in the where of an aggregate is the record judged: a comparison of one value only, of a declared field, not Secret, of the kind of
 // the field it is compared with; the aggregate binds it as an ExprOuter leaf, with its comparison.
 func TestRecordTheReferenceInAnAggregateIsRefusedWhereItCannotBeJudged(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ inputs, code string }{
 		"in":                   {aggWhere(`{"field":"n","in":[{"ref":"$record.limit"}]}`), FaultKindMismatch},
 		"another kind":         {aggWhere(`{"field":"n","eq":{"ref":"$record.id"}}`), FaultKindMismatch},
@@ -41,6 +42,7 @@ func TestRecordTheReferenceInAnAggregateIsRefusedWhereItCannotBeJudged(t *testin
 }
 
 func TestRecordAnOrderedReferenceInAnAggregateCarriesItsComparison(t *testing.T) {
+	t.Parallel()
 	for _, op := range []model.Cmp{model.Eq, model.Gt, model.Gte, model.Lt, model.Lte} {
 		in, err := ParseInputs([]byte(aggWhere(`{"field":"n","` + string(op) + `":{"ref":"$record.limit"}}`)))
 		if err != nil {
@@ -74,6 +76,7 @@ func TestRecordAnOrderedReferenceInAnAggregateCarriesItsComparison(t *testing.T)
 }
 
 func TestRecordTheActorIDNamesARecordOrNone(t *testing.T) {
+	t.Parallel()
 	const uid, none = "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c", "00000000-0000-0000-0000-000000000000"
 	fields := []Field{{Name: "owner", Kind: "ref"}}
 	n, err := ParseNode([]byte(`{"field":"owner","eq":{"ref":"$actor.id"}}`))

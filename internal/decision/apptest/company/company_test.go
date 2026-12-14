@@ -71,6 +71,7 @@ func (RefundApproval) Edges() []z0.Edge {
 // while pending or of one who approves through an agent: the old bounds (8 reads, 64 conditions for every row) refused each but the one in
 // force; per action they save.
 func TestTheTrialsApprovalTablesSave(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	inForce := read(t, "refund_approval")
 	with := func(row string) string { return strings.Replace(inForce, `"rows": [`, `"rows": [`+row+`,`, 1) }
@@ -124,6 +125,7 @@ func read(t *testing.T, name string) string {
 // 15.7 S12: a NULL a condition does not decide loses access without notice, so the save warns null_unguarded (never refuses): the
 // trial's naive share count once, at its where; the guarded document table, a deny row that decides the NULL, and an allow row never.
 func TestANullNoSiblingDecidesIsWarnedAtSave(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	nulls := func(resource, table string) (ws []decision.Warning) {
 		t.Helper()

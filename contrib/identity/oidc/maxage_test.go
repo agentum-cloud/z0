@@ -25,6 +25,7 @@ func hitsOf(t *testing.T, p *provider, want int32) {
 }
 
 func TestRemovedKeyRefusedAfterMaxAge(t *testing.T) {
+	t.Parallel()
 	a, b := newKey(t, "a", "RS256"), newKey(t, "b", "ES256")
 	p := newProvider(t, a, b)
 	v, c := verifierOf(t, p) // the default max age is one hour
@@ -45,6 +46,7 @@ func TestRemovedKeyRefusedAfterMaxAge(t *testing.T) {
 }
 
 func TestMaxAgeKeepsSetWhenIssuerDown(t *testing.T) {
+	t.Parallel()
 	a := newKey(t, "a", "RS256")
 	p := newProvider(t, a)
 	v, c := verifierOf(t, p, WithKeyMaxAge(time.Hour))
@@ -71,6 +73,7 @@ func TestMaxAgeKeepsSetWhenIssuerDown(t *testing.T) {
 }
 
 func TestMaxAgeRateLimited(t *testing.T) {
+	t.Parallel()
 	a := newKey(t, "a", "RS256")
 	p := newProvider(t, a)
 	v, c := verifierOf(t, p, WithKeyMaxAge(time.Minute))
@@ -91,6 +94,7 @@ func TestMaxAgeRateLimited(t *testing.T) {
 }
 
 func TestKeyMaxAgeIsPositive(t *testing.T) {
+	t.Parallel()
 	p := newProvider(t, newKey(t, "a", "RS256"))
 	for _, d := range []time.Duration{0, -time.Second} {
 		if _, err := New(context.Background(), p.srv.URL, WithKeyMaxAge(d)); err == nil {

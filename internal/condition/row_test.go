@@ -13,6 +13,7 @@ import (
 // The writers of a record and a field of the record a where tests are read in the where of an aggregate, by a set comparison, and nowhere
 // else: a record's own writers, $old.writers and a $row outside an aggregate are refused, never read as NULL (18.21 L3).
 func TestRowFieldsAreReadInAnAggregateWhereOnly(t *testing.T) {
+	t.Parallel()
 	text := model.Types[model.String].Name
 	fields := []Field{{Name: model.WritersName, Kind: "[]" + text}, {Name: "proposed_via", Kind: text}, {Name: "n", Kind: model.Types[model.Int].Name}}
 	decl := map[string][]Field{Subject: fields, "old": fields, ResourceSlot("approval"): fields}
@@ -57,6 +58,7 @@ func cmpOr(s, or string) string {
 
 // The vocabulary lists the writers of a resource that keeps them as a set with no comparison: no filter and no sort takes it.
 func TestWritersAreAVocabularySetOfAResourceThatKeepsThem(t *testing.T) {
+	t.Parallel()
 	rs := model.Link([]model.Resource{{Name: "approval", Plural: "approvals", Writers: true}, {Name: "plain", Plural: "plains"}})
 	has := func(r model.Resource) (model.FieldVocab, bool) {
 		i := slices.IndexFunc(r.Vocabulary(), func(v model.FieldVocab) bool { return v.Name == model.WritersName })

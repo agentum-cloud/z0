@@ -91,12 +91,14 @@ func deref(ss []*string) []string {
 }
 
 func TestTheActorIsLocalToItsTransaction(t *testing.T) {
+	t.Parallel()
 	rs := Resources()
 	direct := newDB(t, rs)
 	testTheActorIsLocalToItsTransaction(t, poolOf(t, direct, "", func(c *pgxpool.Config) { c.MaxConns = 1 }), rs)
 }
 
 func TestTheActorIsLocalToItsTransactionBehindPgBouncer(t *testing.T) {
+	t.Parallel()
 	rs := Resources()
 	testTheActorIsLocalToItsTransaction(t, pooled(t, newDB(t, rs)), rs)
 }
@@ -127,6 +129,7 @@ func (*setConfigs) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndDa
 // An app that sets no actor pays no statement in a write; one that does pays one per transaction inside its BEGIN (no round trip of its own), again on each run of a retried write.
 // A read carries its own settings in its BEGIN (the actor rides the same statement), one statement and no round trip of its own.
 func TestTheActorCostsOneStatementAndNoneWithoutAnActor(t *testing.T) {
+	t.Parallel()
 	rs := Resources()
 	var seen setConfigs
 	s, err := postgres.New(t.Context(), poolOf(t, newDB(t, rs), "", func(c *pgxpool.Config) { c.ConnConfig.Tracer = &seen }), rs)

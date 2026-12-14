@@ -30,6 +30,7 @@ func (c *failCatcher) Fatalf(format string, args ...any) { c.msg = fmt.Sprintf(f
 
 // With no PostgreSQL answering a test fails (never skips), and the message hides the password of every form of DSN.
 func TestNoPostgresFailsAndHidesThePassword(t *testing.T) {
+	t.Parallel()
 	for dsn, want := range map[string]string{
 		"host=h user=z0 password=secret dbname=d":                    "host=h user=z0 password=xxxxx dbname=d",
 		"host=h password = secret dbname=d":                          "host=h password = xxxxx dbname=d",
@@ -58,6 +59,7 @@ func TestNoPostgresFailsAndHidesThePassword(t *testing.T) {
 // The gate runs two test jobs, each with GOMAXPROCS parallel tests, and each test has a scratch pool of MaxConns connections plus an
 // administrative connection while it makes or drops its database: that must fit the max_connections of the PostgreSQL (300 in the gate).
 func TestScratchPoolsFitMaxConnections(t *testing.T) {
+	t.Parallel()
 	c, err := pgx.Connect(t.Context(), testdb.DSN())
 	if err != nil {
 		testdb.NoPostgres(t, testdb.DSN(), err)
@@ -78,6 +80,7 @@ func TestScratchPoolsFitMaxConnections(t *testing.T) {
 // Parallel FromDDL calls of one new list build its template once and each get a copy of their own; a template dropped meanwhile (as
 // tools/pg-clean-testdbs does) is built again.
 func TestFromDDLCopiesOneTemplateAndRebuildsADroppedOne(t *testing.T) {
+	t.Parallel()
 	ddl := []string{"CREATE TABLE t (n bigint)", fmt.Sprintf("INSERT INTO t VALUES (%d)", time.Now().UnixNano())} // a list no earlier run built
 	oneRow := func(t *testing.T) {
 		c, err := pgx.Connect(t.Context(), testdb.FromDDL(t, ddl...))
@@ -116,6 +119,7 @@ func TestFromDDLCopiesOneTemplateAndRebuildsADroppedOne(t *testing.T) {
 
 // A scratch pool has MaxConns connections, whatever the machine.
 func TestNewDBHasMaxConnsAndTheTables(t *testing.T) {
+	t.Parallel()
 	db := testdb.NewDB(t)
 	if got := db.Config().MaxConns; got != testdb.MaxConns {
 		t.Errorf("MaxConns = %d, want %d", got, testdb.MaxConns)

@@ -17,6 +17,7 @@ import (
 
 // What Path.lean assumes of PostgreSQL 18 for the level walk (levelCTE_agrees), one case for each line of its header.
 func TestTheLevelWalkAssumptionsOfPostgreSQL(t *testing.T) {
+	t.Parallel()
 	folder := model.Resource{Name: "folder", Plural: "folders", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder", Optional: true}}}
 	s := newStore(t, []model.Resource{folder}).(*postgres.Store)
 	for _, c := range []struct{ name, sql, want string }{
@@ -85,6 +86,7 @@ func complete(t *testing.T, n int) (*postgres.Store, *model.Expr) {
 // node is met there) and computes. With EXCEPT ALL the seed, reached twice in round 2 and met once, comes back and the walk is refused
 // (Path.level_except_breaks).
 func TestTheLevelWalkSubtractsTheIdsMetAsASet(t *testing.T) {
+	t.Parallel()
 	s, path := complete(t, 3)
 	s.PathDepth = func(context.Context) int { return 1 }
 	var sql string
@@ -108,6 +110,7 @@ func TestTheLevelWalkSubtractsTheIdsMetAsASet(t *testing.T) {
 // Each id is extended once: on the verdict's dense graph (100 nodes, 9,900 links, K = 64) the walk reads each link once, 9,900 rows, where
 // the walk over (id, d) read them again at every depth (92 ms; this one about 2 ms). The answer: every node, computable.
 func TestTheLevelWalkReadsEachLinkOnceOnADenseGraph(t *testing.T) {
+	t.Parallel()
 	const n = 100
 	s, path := complete(t, n)
 	var out []any

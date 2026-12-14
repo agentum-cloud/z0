@@ -44,6 +44,7 @@ func (r onlyTables) List(resource string, _ int, _ ...z0.Filter) ([]map[string]a
 // A version that is not in force is computed from the body alone: aggregates, values and path included; an input the body lacks is
 // undetermined, never computed.
 func TestEvaluateDraftReadsNothing(t *testing.T) {
+	t.Parallel()
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, Folder{}})
 	if err != nil {
 		t.Fatal(err)
@@ -155,6 +156,7 @@ func (a ruledApp) engineTables(versions string) (decisions, tables string) {
 // evaluate_is_request: on the version in force the answer is the one the request itself gets, effect and row; a record the caller cannot
 // get is 404; a deny is 200.
 func TestEvaluateActiveIsRequest(t *testing.T) {
+	t.Parallel()
 	a := newJudged(t)
 	versions := permTable("", row("editors", "allow", actionIn(versionActions))+","+
 		row("never-the-cursed", "deny", `{"all":[`+actionIn(`"delete"`)+`,{"field":"reason","eq":"cursed"}]}`))
@@ -268,6 +270,7 @@ func (a ruledApp) same(t *testing.T, method, path, effect, row string) {
 }
 
 func TestEvaluateValueTable(t *testing.T) {
+	t.Parallel()
 	a := newJudged(t)
 	a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))))
 	var d string
@@ -323,6 +326,7 @@ func TestEvaluateValueTable(t *testing.T) {
 // A version_id is computed only for a caller who may get that version: one hidden from them answers as one that is not there.
 
 func TestEvaluateAVersionTheCallerCannotGet(t *testing.T) {
+	t.Parallel()
 	a := newJudged(t)
 	a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))+","+
 		row("hidden", "deny", `{"all":[`+actionIn(`"get"`)+`,{"field":"reason","eq":"hidden"}]}`)))
@@ -346,6 +350,7 @@ func TestEvaluateAVersionTheCallerCannotGet(t *testing.T) {
 // 15.7 S05: evaluate is a row of core: the same answer on its route and as an op of /batch, and a control of the decision, which /mcp
 // runs; a refusal is core's 403.
 func TestEvaluateOnBatchAndMCP(t *testing.T) {
+	t.Parallel()
 	a := newJudged(t)
 	a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))))
 	var d, v string
@@ -380,6 +385,7 @@ func TestEvaluateOnBatchAndMCP(t *testing.T) {
 
 // The 403 of who may not evaluate says what every refusal of a table says: the table of decision and its row.
 func TestEvaluateRefusalNamesTheRow(t *testing.T) {
+	t.Parallel()
 	a := newJudged(t)
 	access, _ := a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))))
 	refused := func(row string) {
@@ -397,6 +403,7 @@ func TestEvaluateRefusalNamesTheRow(t *testing.T) {
 
 // The owner of an app gets the endpoint from its /openapi.json: both request bodies and the answer, behind the token.
 func TestEvaluateIsInTheOpenAPI(t *testing.T) {
+	t.Parallel()
 	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}}) // the options of an app, as it wires them
 	if err != nil {
 		t.Fatal(err)

@@ -16,6 +16,7 @@ import (
 // may hold the value, If-Match); one without has none. The window end is in the record, read-only; the previous digest is in no schema, as the
 // digest is in none.
 func TestTheCatalogueAndOpenAPIOfAPreviousDigest(t *testing.T) {
+	t.Parallel()
 	token := model.Field{Name: "token", Type: model.String, Digest: true, DigestPrefix: "p_", Secret: true, Unique: true, Optional: true, MaxLength: model.DigestLen}
 	old := model.Field{Name: "old", Type: model.String, PreviousOf: "token", Window: func(context.Context) time.Duration { return time.Hour }, Secret: true, Optional: true, MaxLength: model.DigestLen}
 	until := model.Field{Name: "old_until", Type: model.Time, UntilOf: "token", Optional: true}

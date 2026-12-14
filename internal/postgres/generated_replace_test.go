@@ -16,6 +16,7 @@ import (
 // value comes from a column default, as the database gives it (nothing in the Go write path sets it). It lives here, not in engine:
 // it needs the pool to set the default, and an engine test may not import postgres.
 func TestAReplaceKeepsAGeneratedValue(t *testing.T) {
+	t.Parallel()
 	var seen any
 	r := model.Resource{Name: "sale", Plural: "sales", Fields: []model.Field{
 		{Name: "qty", Type: model.Int}, {Name: "number", Type: model.String, Optional: true, Generated: true}}}

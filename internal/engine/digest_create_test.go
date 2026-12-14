@@ -118,6 +118,7 @@ func (f *createFixture) events(at time.Time) (out []string) {
 // would be stored); the table that allows both stores an active key and shows one value, with the create's event and the activate's;
 // the table that allows the create and denies the activate stores a pending key with no digest, shows no value, and has only the create's event.
 func TestAPersonsCreateIsJudgedAsTheActivateToo(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	for name, status := range map[string]bool{"a declared move": true, "no declared move": false} {
 		t.Run(name, func(t *testing.T) {
@@ -163,6 +164,7 @@ func TestAPersonsCreateIsJudgedAsTheActivateToo(t *testing.T) {
 // Go-must: a Hook that sets the status active and a digest on a create changes nothing: the engine removes the digest, and the status is no
 // start for a Strict field, so the create is refused, whether or not the table would allow the activate; nothing is stored.
 func TestAHookCannotMakeACreateActive(t *testing.T) {
+	t.Parallel()
 	forge := func(_ context.Context, req model.Request, rec map[string]any) error {
 		if req.Op == model.OpCreate {
 			rec["status"], rec["token"], rec["hint"] = "active", model.DigestHex("p_known"), "p_know"
@@ -186,6 +188,7 @@ func TestAHookCannotMakeACreateActive(t *testing.T) {
 // digest), as OpActivate asks it: a Hook that refuses it leaves the create pending with no value and the create's row alone, as a table
 // that denies the activate does; a Hook that allows it (and completes the record) gives the active key, one value and both rows.
 func TestAHookIsAskedTheActivateOfAPersonsCreate(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	for name, status := range map[string]bool{"a declared move": true, "no declared move": false} {
 		for _, refuse := range []bool{true, false} {
@@ -233,6 +236,7 @@ func TestAHookIsAskedTheActivateOfAPersonsCreate(t *testing.T) {
 // Go-must: the writes the Hook asked for while it was asked the activate of a create are done only when the activate is made: a Hook
 // that refuses it, or a table that denies it after the Hook, leaves none of them.
 func TestTheWritesOfARefusedActivateAreDropped(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	for name, c := range map[string]struct {
 		refuse, deny bool
@@ -268,6 +272,7 @@ func TestTheWritesOfARefusedActivateAreDropped(t *testing.T) {
 // Go-must: the writes of a refused activate no more count as written: a later write of the same chain (here the Hook of a note the create
 // asked for) may write the record the dropped write was to write, and it is stored.
 func TestTheRecordOfADroppedWriteMayBeWrittenLater(t *testing.T) {
+	t.Parallel()
 	dup := model.NewID()
 	hook := func(ctx context.Context, req model.Request, _ map[string]any) error {
 		w := model.WriterFrom(ctx)
@@ -311,6 +316,7 @@ func TestTheRecordOfADroppedWriteMayBeWrittenLater(t *testing.T) {
 // Go-must: a rule whose scope for the activate admits the record as it would be stored but not the pending one (status = active) does not
 // activate the create: a pending key, no value, the create's row alone.
 func TestAScopeThatLeavesOutThePendingRecordLeavesTheKeyPending(t *testing.T) {
+	t.Parallel()
 	f := newCreateFixture(t, true, false, nil)
 	f.scope = []model.Cond{model.CondEq("status", "active")}
 	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
@@ -344,6 +350,7 @@ func (f *createFixture) pending(at time.Time) string {
 // sets it and a PATCH that changes it are refused (immutable) as to any handler that is not core; the activate's route writes it, and the
 // key is made.
 func TestTheInputOfTheActivateIsCoresToWrite(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	ann := model.WithActor(t.Context(), model.Actor{ID: "ann", Kind: model.KindPerson})
 	by := model.Stamp{At: at, By: "ann", Kind: model.KindPerson}
@@ -381,6 +388,7 @@ func TestTheInputOfTheActivateIsCoresToWrite(t *testing.T) {
 // Only entry. A person's PATCH, OpMove (Tx.Action) of it, and a Hook's Writer patch of another pending key to active, within OpActivate or
 // within a create judged as the activate, are refused; nothing of them is stored. OpActivate itself commits.
 func TestOnlyCoresRouteMakesTheActivate(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	ann := model.WithActor(t.Context(), model.Actor{ID: "ann", Kind: model.KindPerson})
 	by := model.Stamp{At: at, By: "ann", Kind: model.KindPerson}
@@ -443,6 +451,7 @@ func TestOnlyCoresRouteMakesTheActivate(t *testing.T) {
 // A Hook's z0.StepUp on the activate of a person's create is held until the table allows the activate, and is then the answer, as a patch's
 // (rg3a-9): the create fails with the step-up, nothing is stored, no value is shown. A table that denies the activate still leaves a pending key.
 func TestAHookStepUpOnAPersonsCreateIsTheAnswerWhereTheTableAllows(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	step := func(_ context.Context, req model.Request, _ map[string]any) error {
 		if req.Action == model.ActivateMove {

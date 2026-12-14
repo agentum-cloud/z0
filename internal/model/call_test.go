@@ -14,6 +14,7 @@ import (
 
 // Call alone, the database not asked (internal/postgres/builtins_test.go holds the rows both judges answer).
 func TestCall(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		fn   model.Fn
 		args []any

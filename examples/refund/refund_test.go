@@ -27,6 +27,8 @@ func (w *world) refundFlow(timeout string) string {
 }
 
 // TestRefund50: a request of 50 is held and paid at once: the approval step is skipped, the payout is made once with the hold.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestRefund50(t *testing.T) {
 	w := newWorld(t)
 	fid := w.refundFlow("72h")
@@ -47,6 +49,8 @@ func TestRefund50(t *testing.T) {
 
 // TestRefund150Approved: a request of 150 waits for a manager; the run is the same before and after, and the payout is made once, after the
 // approval and not before.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestRefund150Approved(t *testing.T) {
 	w := newWorld(t)
 	fid := w.refundFlow("72h")
@@ -73,6 +77,8 @@ func TestRefund150Approved(t *testing.T) {
 
 // TestRefund150Expires: nobody approves: at the deadline the wait ends in timeout, the run is an incident with the code on the step of the wait,
 // and nothing is paid (the hold stays: undoing the steps before the wait is the move compensate, TestRefundCompensateAfterWait).
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestRefund150Expires(t *testing.T) {
 	w := newWorld(t)
 	fid := w.refundFlow("2s")
@@ -100,6 +106,8 @@ const (
 // TestRefundCompensateAfterWait: a request of 150 is held and waits, a manager approves it, and the table has no row that lets the flow pay, so the
 // payment is never sent (its one step row is failed, code not_allowed, no effect) and the run is an incident with the hold still on the request. A person with a row for the move `compensate` undoes the step
 // before the wait: the hold is released once (one undo step), the run is compensated, and the same move asked again changes nothing.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
 func TestRefundCompensateAfterWait(t *testing.T) {
 	w := newWorld(t)
 	fid, vid := w.flow("refund", refund.Definition("72h"))

@@ -21,6 +21,7 @@ func handleFixture() map[string]model.Resource {
 // A Do's Handle answers its refusals as errors of the call (plain text, no fault kept), and a Hook's Handle as a fault of its Writer that
 // every later write answers: one dispatcher, two modes.
 func TestTheHandleRefusesAsADoAndAsAHook(t *testing.T) {
+	t.Parallel()
 	do := func() *Handle { return NewHandle(t.Context(), nil, handleFixture(), model.Stamp{}) }
 	hook := func(depth int) *Handle {
 		q := &queue{chain: &chain{seen: map[[2]string]bool{}}, depth: depth}
@@ -69,6 +70,7 @@ func TestTheHandleRefusesAsADoAndAsAHook(t *testing.T) {
 
 // A Hook's Handle that is closed answers ErrNoWriter whatever the write, a fault before it or not.
 func TestAClosedHookHandleAnswersErrNoWriter(t *testing.T) {
+	t.Parallel()
 	h := newHookHandle(t.Context(), &queue{chain: &chain{seen: map[[2]string]bool{}}}, handleFixture())
 	_, _ = h.Delete("zz", "1") // a fault
 	h.close()

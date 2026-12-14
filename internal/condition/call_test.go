@@ -16,6 +16,7 @@ import (
 )
 
 func TestCallRoundTripsAndMinMaxAreTwoThings(t *testing.T) {
+	t.Parallel()
 	doc := `{"field":"amount","eq":{"round":[{"+":[{"abs":[-1]},{"min":[1,2]}]},2]}}`
 	n, err := ParseNode([]byte(doc))
 	if err != nil {
@@ -34,6 +35,7 @@ func TestCallRoundTripsAndMinMaxAreTwoThings(t *testing.T) {
 }
 
 func TestCallParseRefusals(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ doc, code string }{
 		"too few":          {`{"field":"amount","eq":{"round":[1]}}`, FaultWrongType},
 		"too many":         {`{"field":"region","eq":{"trim":["a","b"]}}`, FaultWrongType},
@@ -50,6 +52,7 @@ func TestCallParseRefusals(t *testing.T) {
 // Check: fold and date are Go's alone, so an open term (a field of the record judged) is refused; the functions with a twin take one; round's
 // S is a literal from 0 to 12; a text takes a text.
 func TestCallCheckRefusals(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ value, code string }{
 		"fold over a field":     {`{"fold":[{"ref":"$record.region"}]}`, FaultKindMismatch},
 		"fold inside a trim":    {`{"trim":[{"fold":[{"ref":"$record.region"}]}]}`, FaultKindMismatch},
@@ -88,6 +91,7 @@ func TestCallCheckRefusals(t *testing.T) {
 
 // Bind computes a function over closed values in Go, where fold runs the app's fold and round goes half to even.
 func TestCallBinds(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		doc  string
 		rec  map[string]any
@@ -131,6 +135,7 @@ func TestCallBinds(t *testing.T) {
 
 // date and fold over facts are decided at bind to TRUE, FALSE or NULL; a zone is the IANA database's, never the host's.
 func TestCallDateAndTheAppsFold(t *testing.T) {
+	t.Parallel()
 	date, instant, text := model.Types[model.Date].Name, model.Types[model.Time].Name, model.Types[model.String].Name
 	fields := []Field{{Name: "day", Kind: date}, {Name: "seen", Kind: instant}, {Name: "who", Kind: text}}
 	rec := map[string]any{"day": "2026-12-10", "seen": time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC), "who": "ABC"}
@@ -175,6 +180,7 @@ func TestCallDateAndTheAppsFold(t *testing.T) {
 // A fact that holds U+0000 never reaches a function: the bind refuses it as it does for every comparison (kind_mismatch, an error of the run
 // with the text of no value), so no function computes on a text PostgreSQL could not hold (Builtins, review M1).
 func TestCallOfAFactWithNUL(t *testing.T) {
+	t.Parallel()
 	e := env(nil, map[string]any{"region": "a\x00b"}, nil)
 	for _, doc := range []string{
 		`{"field":"region","eq":{"ref":"$trigger.region"}}`, // the old behaviour, the control

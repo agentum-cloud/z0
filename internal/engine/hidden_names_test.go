@@ -14,6 +14,7 @@ import (
 // The names an audit row keeps no value of are the table's (Resource.Hides, whatever the writer sees) and the writer's own mask's: both,
 // sorted, once each; a resource with no Hides has the mask's alone; the rule is not asked.
 func TestHiddenOfIsTheTablesNamesAndTheWritersMask(t *testing.T) {
+	t.Parallel()
 	r := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "owner", Type: model.String, MaxLength: 50, Optional: true}}}
 	shown := map[string]model.Cond{"memo": model.CondEq("owner", "bob")}
 	rec := model.Record{"owner": "alice"}
@@ -42,6 +43,7 @@ func TestHiddenOfIsTheTablesNamesAndTheWritersMask(t *testing.T) {
 
 // G4 M2: r.Redacts names fields of the new image and of the old one, whatever the writer's mask and the table say; nothing else changes.
 func TestHiddenOfNamesWhatTheResourceRedactsOnEitherImage(t *testing.T) {
+	t.Parallel()
 	r := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "value", Type: model.String, MaxLength: 50, Optional: true}}}
 	r.Redacts = func(rec model.Record) []string {
 		if v, _ := rec["redacted"].(bool); v {
@@ -65,6 +67,7 @@ func TestHiddenOfNamesWhatTheResourceRedactsOnEitherImage(t *testing.T) {
 // The hidden names of an audit row are the fields whose mask condition fails on THIS record, sorted, whether the record holds them or not;
 // no mask is no name.
 func TestHiddenNamesAreTheFieldsTheMaskHidesOnTheRecord(t *testing.T) {
+	t.Parallel()
 	str := func(n string) model.Field {
 		return model.Field{Name: n, Type: model.String, MaxLength: 50, Optional: true}
 	}

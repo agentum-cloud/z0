@@ -26,6 +26,7 @@ func scopedVerify(ctx context.Context, tok string) (z0.Principal, error) {
 
 // A token whose scopes are checked needs decisions:evaluate, not decisions:update, and is refused as the API refuses for scopes.
 func TestEvaluateScope(t *testing.T) {
+	t.Parallel()
 	a := newJudgedBy(t, scopedVerify)
 	a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))))
 	names, err := z0.Scopes([]z0.Interface{Refund{}}) // core's decision resources are in every app

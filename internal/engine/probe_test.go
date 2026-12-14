@@ -12,6 +12,7 @@ import (
 
 // A resource with no rule while another has one refuses every write, so the probe leaves every control of its records out.
 func TestTheProbeLeavesOutEveryControlOfAClosedResource(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	tag := model.NewRecord(model.Record{"name": "x"}, model.Stamp{})
 	if err := a.store.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("tag", tag) }); err != nil {

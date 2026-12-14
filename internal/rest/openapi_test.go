@@ -26,6 +26,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+//testhygiene:serial writes readBuildInfo, package state other tests share
 func TestInfoComesFromTheBuild(t *testing.T) {
 	defer readBuildInfo.Set(fixedBuildInfo)
 	for _, c := range []struct {
@@ -64,6 +65,7 @@ var order = model.Resource{
 }
 
 func TestOpenAPIGolden(t *testing.T) {
+	t.Parallel()
 	got, err := OpenAPI([]model.Resource{order})
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +88,7 @@ func TestOpenAPIGolden(t *testing.T) {
 // TestAnActionWithNoInputDocumentsNoBodyAnswers (K2.9): an action that declares no Input takes no body (Body none), so its operation lists
 // no 413 or 415, says nothing of a body's media type and has no requestBody; the same action with an Input has all of them.
 func TestAnActionWithNoInputDocumentsNoBodyAnswers(t *testing.T) {
+	t.Parallel()
 	fields := []model.Field{{Name: "carrier", Type: model.String, MaxLength: 5, Optional: true}, {Name: "state", Type: model.String, Enum: []string{"new", "done"}, Default: "new", Strict: true}}
 	for name, c := range map[string]struct {
 		input []string
@@ -127,6 +130,7 @@ func TestAnActionWithNoInputDocumentsNoBodyAnswers(t *testing.T) {
 }
 
 func TestOpenAPIRejects(t *testing.T) {
+	t.Parallel()
 	other := model.Resource{Name: "invoice", Plural: "orders"} // plural collides with order
 	cases := map[string][]model.Resource{
 		"invalid resource": {{Name: "Bad"}},

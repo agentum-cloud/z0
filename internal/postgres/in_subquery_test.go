@@ -17,6 +17,7 @@ import (
 // A field in or not in a list of 20,000 values that names no record judged is IN (subquery), which PostgreSQL hashes once; the answer is the
 // same as when it was written = ANY(ARRAY(...)) (no member is NULL: the query says IS NOT NULL).
 func TestAListOfValuesNamingNoRecordIsAnINSubquery(t *testing.T) {
+	t.Parallel()
 	rs := GuardResources()
 	doc := rs[1]
 	doc.Peers = map[string]model.Resource{"doc": doc}
@@ -71,6 +72,7 @@ func TestAListOfValuesNamingNoRecordIsAnINSubquery(t *testing.T) {
 // lateral, which PostgreSQL would run again for each record (15.B S2, F1). The answers are the walks'. (Past MaxIn members the subquery stays
 // and is hashed once: TestAListOfValuesNamingNoRecordIsAnINSubquery.)
 func TestAReadNamingNoRecordIsComputedOncePerStatement(t *testing.T) {
+	t.Parallel()
 	folder := model.Resource{Name: "folder", Plural: "folders", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder", Optional: true}}}
 	folder.Peers = map[string]model.Resource{"folder": folder}
 	s := newStore(t, []model.Resource{folder}).(*postgres.Store)
@@ -151,6 +153,7 @@ func TestAReadNamingNoRecordIsComputedOncePerStatement(t *testing.T) {
 // A path writes its recursive walk once, whatever reads it: its members and its condition of being computable come from one query
 // (Path.levelCTE_agrees), for a list asked of the database and for one filtering a list, a seed read of the record judged or not.
 func TestAPathIsOneWalkInTheStatement(t *testing.T) {
+	t.Parallel()
 	folder := model.Resource{Name: "folder", Plural: "folders", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder", Optional: true}}}
 	s := newStore(t, []model.Resource{folder}).(*postgres.Store)
 	var root string
@@ -205,6 +208,7 @@ func TestAPathIsOneWalkInTheStatement(t *testing.T) {
 // reads the walked table again at every step of every walk (twice the time of the uncapped walk on a list of 10,000 rows, P7). The plan
 // hashes the walked table, which a walk reads again as it is.
 func TestTheDepthCapOfAWalkLeavesTheJoinToHashTheTable(t *testing.T) {
+	t.Parallel()
 	folder := model.Resource{Name: "folder", Plural: "folders", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder", Optional: true}}}
 	s := newStore(t, []model.Resource{folder}).(*postgres.Store)
 	var root string
@@ -252,6 +256,7 @@ func TestTheDepthCapOfAWalkLeavesTheJoinToHashTheTable(t *testing.T) {
 // K of a path is what PathDepth says for the context of the read: a chain of K steps is computed, one of K + 1 is not, up and down, and a
 // cycle within K still is (Path.pathK_exact, pathK_cycle_stops).
 func TestAPathWalksKStepsAndNoMore(t *testing.T) {
+	t.Parallel()
 	folder := model.Resource{Name: "folder", Plural: "folders", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder", Optional: true}}}
 	s := newStore(t, []model.Resource{folder}).(*postgres.Store)
 	var ids []string

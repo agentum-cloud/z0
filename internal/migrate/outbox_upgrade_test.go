@@ -17,6 +17,7 @@ import (
 // An app of the previous release has an outbox without internal_by. The start check blocks on it (not a 500 on every write), the one
 // ADD COLUMN that migrate diff writes over the old migrations brings it level, and after it the start check is clean.
 func TestAnOutboxOfThePreviousReleaseIsBlockedUntilInternalByIsAdded(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, u := scratch(t)
 	with, _ := migrate.DDL(fixture, model.OutboxTable)

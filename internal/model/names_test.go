@@ -8,6 +8,7 @@ import "testing"
 // docs/stability.md lists, in one place, the names a type, a plural, a field or an edge cannot have. Each is refused at declaration, so
 // a future z0 name of the same shape never meets an app that already uses it.
 func TestTheNamesATypeCannotHave(t *testing.T) {
+	t.Parallel()
 	str := func(n string) Field { return Field{Name: n, Type: String, MaxLength: 10} }
 	thing := func(plural string, fs ...Field) []Resource {
 		return []Resource{{Name: "thing", Plural: plural, Fields: append([]Field{str("n")}, fs...)}}

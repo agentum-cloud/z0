@@ -12,6 +12,7 @@ import (
 // first request. Here one row hides a refund from its second version on, another refuses a write that would make the third, and a get, a
 // list and a write each honour them, the list showing what a get shows. (The table is judged through decision_versions.)
 func TestARowOnVersionWorksOnGetListAndWrite(t *testing.T) {
+	t.Parallel()
 	a := newJudged(t)
 	hide := row("worn-out", "deny", `{"all":[`+actionIn(`"get","list"`)+`,{"field":"amount","eq":100},{"field":"version","gte":2}]}`)
 	freeze := row("frozen", "deny", `{"all":[`+actionIn(`"patch","delete"`)+`,{"field":"amount","eq":200},{"field":"version","gte":3}]}`)
@@ -49,6 +50,7 @@ func TestARowOnVersionWorksOnGetListAndWrite(t *testing.T) {
 // A saved version that reads values and path is checked when saved, put in force and judged: the rows allow the folders a values input
 // names and a path through the tree locks.
 func TestListsASavedVersionIsCheckedAndJudged(t *testing.T) {
+	t.Parallel()
 	a := newJudgedBy(t, verify, Folder{})
 	table := func(edge string) string {
 		return permTable(`[{"name":"shown","value":{"values":{"resource":"folder","field":"id","where":{"any":[{"field":"name","eq":"open"},{"field":"name","eq":"under"}]}}}},`+

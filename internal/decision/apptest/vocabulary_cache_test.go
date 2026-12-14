@@ -12,6 +12,7 @@ import (
 // TestEveryResourcesCachedVocabularyIsTheRebuiltOne: for each resource of an assembled app, core's own (decisions, flows) among them, the
 // vocabulary the judge reads is what a build from the fields gives (a copy whose Fields are another slice has no cache and builds it).
 func TestEveryResourcesCachedVocabularyIsTheRebuiltOne(t *testing.T) {
+	t.Parallel()
 	cat := catalogue(t)
 	if _, ok := cat.Resources["decision"]; !ok || len(cat.Resources) < 6 {
 		t.Fatalf("the catalogue lacks core's own resources: %d resources", len(cat.Resources))

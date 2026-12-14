@@ -12,6 +12,7 @@ import (
 // Scope is the second check of a list, after the walker of a condition: a list is read on the right of in and not_in and as the from
 // of a path, and a path walks edges that point where it starts.
 func TestScopeOfAList(t *testing.T) {
+	t.Parallel()
 	folder := model.Resource{Name: "folder", Fields: []model.Field{
 		{Name: "parent", Type: model.Ref, Target: "folder"},
 		{Name: "team", Type: model.Ref, Target: "team"},

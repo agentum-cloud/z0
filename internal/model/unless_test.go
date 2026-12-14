@@ -9,6 +9,7 @@ import (
 )
 
 func TestUnlessKeepsARecordOnlyWhenTheDenyIsDefinitelyFalse(t *testing.T) {
+	t.Parallel()
 	d := treeApp()
 	me, a := CondEq("created_by", "me"), CondEq("team", "a")
 	for name, c := range map[string]struct {
@@ -46,6 +47,7 @@ func TestUnlessKeepsARecordOnlyWhenTheDenyIsDefinitelyFalse(t *testing.T) {
 }
 
 func TestUnlessRefusesAnUnlessOnTheDenySideAndCountsBothSides(t *testing.T) {
+	t.Parallel()
 	d := treeApp()
 	a, b := CondEq("team", "a"), CondEq("team", "b")
 	many := func(n int) []Cond { return slicesOf(n, a) }
@@ -80,6 +82,7 @@ func TestUnlessRefusesAnUnlessOnTheDenySideAndCountsBothSides(t *testing.T) {
 // An Unless is two-valued, so no Not may wrap one (Compile.lean: the scope Rule has no NOT; the lead's ruling on 18.20 phase 2): the scope
 // refuses it at any depth, and a Not beside, inside or under the two sides of an Unless is read as before.
 func TestNotNeverWrapsAnUnless(t *testing.T) {
+	t.Parallel()
 	d := treeApp()
 	a, me := CondEq("team", "a"), CondEq("created_by", "me")
 	for name, c := range map[string]struct {

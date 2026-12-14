@@ -50,6 +50,7 @@ func listPlan(t *testing.T, s *postgres.Store, fs []model.Where) (ids []string, 
 // One input read by ten rows is one lateral, and the plan reads its table no more than for two rows; an input read inside another and
 // beside it is the first lateral, which the second reads. The answer is the Go check's.
 func TestAnInputReadInSeveralPlacesIsOneLateral(t *testing.T) {
+	t.Parallel()
 	rs := GuardResources()
 	block, doc := rs[0], rs[1]
 	doc.Peers = map[string]model.Resource{"block": block}
@@ -111,6 +112,7 @@ func TestAnInputReadInSeveralPlacesIsOneLateral(t *testing.T) {
 
 // A tree of the most nodes, each an In of the most values, binds what one statement takes.
 func TestTheLargestTreeOfAScopeRunsOnPostgreSQL(t *testing.T) {
+	t.Parallel()
 	rs := GuardResources()
 	doc := rs[1]
 	s := newStore(t, rs).(*postgres.Store)
@@ -139,6 +141,7 @@ func TestTheLargestTreeOfAScopeRunsOnPostgreSQL(t *testing.T) {
 // A chain of inputs that each read the one before twice is counted linearly, so it must compile linearly on every path that asks the
 // database: the Aggregate and Members a Store answers (a get, a write, a path's seed) too, not only List. Inlined, each level doubles it.
 func TestAChainOfInputsCompilesLinearlyOnEveryPath(t *testing.T) {
+	t.Parallel()
 	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "n", Type: model.Int}}}
 	item.Peers = map[string]model.Resource{"item": item}
 	s := newStore(t, []model.Resource{item}).(*postgres.Store)

@@ -17,6 +17,7 @@ import (
 // TestAPlainIndexIsDiffedAndBuiltAndItsAbsenceOnlyWarns: z0.Fields adds an index to a table that has rows; `diff` writes only it,
 // the files make the Realm, and a database that lacks it is told so without a reason to stop.
 func TestAPlainIndexIsDiffedAndBuiltAndItsAbsenceOnlyWarns(t *testing.T) {
+	t.Parallel()
 	base := model.Resource{Name: "order", Plural: "orders", Fields: []model.Field{
 		{Name: "owner", Type: model.String, MaxLength: 100}, {Name: "number", Type: model.String, MaxLength: 100},
 	}}
@@ -65,6 +66,7 @@ func TestAPlainIndexIsDiffedAndBuiltAndItsAbsenceOnlyWarns(t *testing.T) {
 // A self edge gets a full index (no WHERE: a walk reads deleted rows), diffed onto a table made before it; a database that lacks it, or
 // holds the live one in its place, is told so without a reason to stop (15.B S4).
 func TestTheFullIndexOfASelfEdgeIsDiffedAndItsAbsenceOnlyWarns(t *testing.T) {
+	t.Parallel()
 	folder := model.Resource{Name: "folder", Plural: "folders", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder", Optional: true}}}
 	_, devURL := scratch(t)
 	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}

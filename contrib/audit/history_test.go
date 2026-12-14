@@ -118,6 +118,7 @@ var kinds = []struct{ resource, parent, version, key, content string }{
 // Among core's resources only decision and flow have a trigger: the file names those two (a version, a run, a step and a wait have none), the
 // database holds those two, and what their trigger keeps is the user fields their get answers, no system column and no Secret.
 func TestOnlyDecisionAndFlowOfCoreAreAudited(t *testing.T) {
+	t.Parallel()
 	s, err := audit.SQL(schemas)
 	if err != nil {
 		t.Fatal(err)
@@ -175,6 +176,7 @@ func TestOnlyDecisionAndFlowOfCoreAreAudited(t *testing.T) {
 // An activation leaves {active_version_id: [old, new]} with the action activate, on a decision and on a flow, and every row of the record carries
 // the version the record has after that write, with no gap: a rollback is an activation of the old version, and its row.
 func TestAnActivationLeavesItsRowWithTheVersionOfTheRecord(t *testing.T) {
+	t.Parallel()
 	for _, k := range kinds {
 		t.Run(k.resource, func(t *testing.T) {
 			g := newRig(t, coreOpen())
@@ -210,6 +212,7 @@ func TestAnActivationLeavesItsRowWithTheVersionOfTheRecord(t *testing.T) {
 // A Part parent's bump (a line added to an order) moves the order's version with no user field changed: it leaves its own row with no change in
 // it, so the rows of the order are 1, 2, 3 and the history has no gap. A write that moved nothing (raw SQL touching updated_at) leaves none.
 func TestAPartBumpLeavesItsOwnRow(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, coreOpen())
 	order := g.made("/orders", `{"title":"o"}`)
 	g.made("/lines", `{"title":"a","order_id":"`+order.ID+`"}`)
@@ -237,6 +240,7 @@ func TestAPartBumpLeavesItsOwnRow(t *testing.T) {
 
 // Every row carries the version of the record as the write left it, for each operation, and the delete and the restore are versions too.
 func TestEveryRowCarriesTheVersionOfItsWrite(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, coreOpen())
 	id := g.create("/notes", `{"title":"a"}`)
 	for i, s := range [][3]string{{"", "", ""}, {"PATCH", "/notes/" + id, `{"title":"b"}`}, {"PATCH", "/notes/" + id, `{"status":"approved"}`}, {"DELETE", "/notes/" + id, ``}, {"POST", "/notes/" + id + "/restore", ``}} {
@@ -258,6 +262,7 @@ func TestEveryRowCarriesTheVersionOfItsWrite(t *testing.T) {
 
 // A refused write, a rolled-back Do and a rolled-back batch leave no row of the trail: the row is in the transaction of the write.
 func TestARefusedWriteAndARolledBackBatchLeaveNoRow(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, coreOpen())
 	d := g.made("/decisions", `{"name":"kept"}`)
 	v := g.made("/decision_versions", `{"decision_id":"`+d.ID+`",`+kinds[0].content+`}`)

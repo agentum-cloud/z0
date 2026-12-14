@@ -14,6 +14,7 @@ import (
 // that matches nothing is reported at the package clause. A test file, internal/postgres, a table of the module's own, a SELECT, FOR UPDATE,
 // ON CONFLICT DO UPDATE and a table whose name only starts like a resource's are not.
 func TestWrote(t *testing.T) {
+	t.Parallel()
 	a := newAnalyzer(
 		map[string]string{
 			"users": "identity", "api_keys": "identity", "oauth_clients": "identity", "oauth_grants": "identity", "signing_keys": "identity",

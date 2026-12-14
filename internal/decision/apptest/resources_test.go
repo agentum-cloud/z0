@@ -94,6 +94,7 @@ func field(r model.Resource, name string) condition.Field {
 }
 
 func TestDocumentTheCatalogueIsTheAppsNotAGlobal(t *testing.T) {
+	t.Parallel()
 	cat, err := appOf([]z0.Interface{Order{}, Tag{}})
 	if err != nil {
 		t.Fatal(err)

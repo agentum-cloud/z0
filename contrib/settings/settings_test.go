@@ -74,6 +74,7 @@ func start(t *testing.T, db pg) (call func(method, path, body string) (int, stri
 }
 
 func TestSetGetResetAndRefusals(t *testing.T) {
+	t.Parallel()
 	call, get := start(t, newPG(t))
 	if get() != 50 {
 		t.Fatalf("default: %d", get())

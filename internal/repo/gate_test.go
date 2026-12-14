@@ -38,6 +38,7 @@ const gateModules = "internal/z0vet contrib/identity contrib/settings contrib/au
 // TestEveryModuleOfTheTreeIsInTheGate: a directory with a go.mod (the root and testdata aside) is in gateModules, which TestFullGateRunsEveryStep
 // ties to the steps of bin/check (vet, lint, tests and z0vet): a new contrib or example module is checked, or this fails.
 func TestEveryModuleOfTheTreeIsInTheGate(t *testing.T) {
+	t.Parallel()
 	var found []string
 	err := filepath.WalkDir("../..", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -112,6 +113,7 @@ func untestedTags(root, script string, excluded map[string]string) ([]string, er
 // e2e-like tag in an example or a contrib) would break unseen. The real tree has only e2e, which bin/check passes; a temp tree shows the
 // rest: a new tag is reported, an excluded one is not.
 func TestEveryBuildTagIsCompiled(t *testing.T) {
+	t.Parallel()
 	script, err := os.ReadFile("../../bin/check")
 	if err != nil {
 		t.Fatal(err)
@@ -172,6 +174,7 @@ exit 0
 // test the root and each of the 14 nested modules (as jobs, Z0_FAST_JOBS at a time, the logs printed after), run deadcode, the licences and
 // both scans, once each. A later edit of the module list or of a step that drops one from the full gate fails here.
 func TestFullGateRunsEveryStep(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
 	}
@@ -251,6 +254,7 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 // real bin/check with no flag: the gate fails, says FAIL, and keeps the log of the broken module. This is the red case of the merge gate,
 // whose jobs run side by side.
 func TestFullGateFailsWhenTheTestOfAModuleFails(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
 	}
@@ -305,6 +309,7 @@ func TestFullGateFailsWhenTheTestOfAModuleFails(t *testing.T) {
 // test compile (-run '^$') of the root and of each nested module (examples/identity with -tags e2e); no -race test, no lint, no deadcode,
 // licences, generate or scan. A module left out of the list, or a step that starts to run tests, fails here.
 func TestCompileBuildsEveryModuleAndRunsNothing(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
 	}
@@ -374,6 +379,7 @@ func TestCompileBuildsEveryModuleAndRunsNothing(t *testing.T) {
 // ran is the preflight, the output stops there, and no later step (deadcode, the tests, a module) started. The same for a preflight
 // that passes six tests of seven (a renamed test drops out of go test -run silently). A green preflight runs once and the gate goes on.
 func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
 	}
@@ -472,6 +478,7 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 // TestPkgRefusesADirectoryOutsideTheTree: a directory outside the tree (or above it) is refused at once; it used to loop for ever
 // looking for a go.mod above /.
 func TestPkgRefusesADirectoryOutsideTheTree(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
 	}
@@ -507,6 +514,7 @@ func TestPkgRefusesADirectoryOutsideTheTree(t *testing.T) {
 
 // TestFastAndStaticAreRefused: the planner is gone, so --fast and --static are usage errors (exit 2, the usage line), never a partial gate.
 func TestFastAndStaticAreRefused(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
 	}
@@ -539,6 +547,7 @@ func TestFastAndStaticAreRefused(t *testing.T) {
 // TestPkgChecksOnePackageInItsModule runs the real bin/check --pkg with stubs: the test runs in the module that holds the directory, with
 // the path inside it; a directory with a go.mod of its own is its whole module.
 func TestPkgChecksOnePackageInItsModule(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
 	}

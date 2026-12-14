@@ -22,6 +22,7 @@ var (
 // `// Law: Module.theorem`, at most one in a comment group. The name is not checked here (z0-laws is outside the gate): a review reads it
 // against the Lean module.
 func TestLawLines(t *testing.T) {
+	t.Parallel()
 	for _, g := range files(t) {
 		if g.test {
 			continue

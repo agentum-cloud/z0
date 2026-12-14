@@ -13,6 +13,8 @@ import (
 // The gate of the scopes of the example (wave 5, story scope): the scopes its discovery document advertises are the ones z0 derives for its
 // resources, no more and no fewer (a key's scopes, api_keys:create and the others, are core's like any resource's). The four OpenID names are the
 // provider's own.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestTheDiscoveryOfTheExampleAdvertisesTheScopesZ0Derives(t *testing.T) {
 	scopes, err := z0.Scopes(resources())
 	if err != nil {

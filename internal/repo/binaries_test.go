@@ -25,6 +25,7 @@ var executableMagic = [][]byte{
 // TestNoTrackedBinary: no file in the index is over 1 MB or is a compiled executable. A built binary was committed once and the history
 // was rewritten to drop it; `go build` in a directory writes one next to the code, so this is the check that stops the next.
 func TestNoTrackedBinary(t *testing.T) {
+	t.Parallel()
 	root := "../.."
 	cmd := exec.Command("git", "ls-files", "-z")
 	cmd.Dir = root

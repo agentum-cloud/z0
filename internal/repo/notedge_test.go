@@ -161,6 +161,7 @@ func builderCall(info *types.Info, c *ast.CallExpr) (builder, name string) {
 }
 
 func TestAStringNamedLikeAnEdgeIsAnEdgeOrNotEdge(t *testing.T) {
+	t.Parallel()
 	byDir := map[string]map[string]any{}
 	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -197,6 +198,7 @@ func TestAStringNamedLikeAnEdgeIsAnEdgeOrNotEdge(t *testing.T) {
 // in a constant or built by a concatenation, the case of the suffix and every string builder; a chain cut over lines is one chain. Each
 // row is a probe of the review of G5-C (a chain that fooled the first gate), and a call of another package is not z0's.
 func TestTheNotEdgeGateFindsAChainWithoutNotEdge(t *testing.T) {
+	t.Parallel()
 	src := map[string]any{
 		"a.go": `package x
 

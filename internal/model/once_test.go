@@ -30,6 +30,7 @@ func (t *countingTx) Members(*Expr) ([]any, bool, error) {
 
 // A list of MaxIn members is asked once; one past MaxIn is held for no statement (G18 M1): a List cannot bind it, so it is not kept.
 func TestAListPastMaxInIsNotRemembered(t *testing.T) {
+	t.Parallel()
 	e := &Expr{Op: ExprValues, Resource: "m", Field: "f"}
 	for size, want := range map[int]int{MaxIn: 1, MaxIn + 1: 2} {
 		tx := &countingTx{size: size}
@@ -47,6 +48,7 @@ func TestAListPastMaxInIsNotRemembered(t *testing.T) {
 
 // One input read by ten rows is one aggregate of the bound and one of the judgement; the next record is asked again.
 func TestAReadInSeveralPlacesIsCountedAndAskedOnce(t *testing.T) {
+	t.Parallel()
 	shares := func(level int) *Expr {
 		return &Expr{Op: ExprAgg, Agg: AggCount, Resource: "share", Conds: []Cond{
 			CondExpr("doc_id", nil, Eq, &Expr{Op: ExprOuter, Field: "id"}), CondEq("level", level),
@@ -99,6 +101,7 @@ func TestAReadInSeveralPlacesIsCountedAndAskedOnce(t *testing.T) {
 
 // A string that is not UTF-8 is written as U+FFFD, so two values would share an encoding: neither is shared.
 func TestAnExpressionWithNoFaithfulEncodingIsNotShared(t *testing.T) {
+	t.Parallel()
 	lit := func(s string) *Expr { return &Expr{Op: ExprLit, Type: String, Value: s} }
 	if lit("a\xff").Canon() != "" || lit("a\xfe").Canon() != "" {
 		t.Error("an invalid string has a Canon")
@@ -111,6 +114,7 @@ func TestAnExpressionWithNoFaithfulEncodingIsNotShared(t *testing.T) {
 // k reads, each reading the one before it twice: a policy document of 2.4 KB. The count takes each distinct read once, so it passes; the
 // reads are checked once as well, and a read that written out has more than the bound of the tree is refused before any copy is built.
 func TestAChainOfReadsEachReadingTheLastTwiceIsCheckedOnce(t *testing.T) {
+	t.Parallel()
 	doc := Resource{Name: "doc", Plural: "docs", Fields: []Field{{Name: "n", Type: Int, Optional: true}, {Name: "m", Type: Int, Optional: true}}}
 	doc.Peers = map[string]Resource{"doc": doc}
 	chain := func(k int) Cond {

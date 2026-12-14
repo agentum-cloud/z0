@@ -38,6 +38,7 @@ func (timingOut) View(context.Context, func(model.Tx) error) error {
 // A read the database cancelled at its timeout is 503 timeout with a Retry-After of 30 s (it would time out again at once), never the
 // 500 of an unknown error.
 func TestAReadThatTimedOutAnswers503Timeout(t *testing.T) {
+	t.Parallel()
 	h := mustHandler(t, timingOut{testdb.NewStore(t, order)})
 	for _, path := range []string{"/orders", "/orders/" + someID} {
 		w := do(h, "GET", path, "")
@@ -64,6 +65,7 @@ func (writeTimingOut) Do(context.Context, func(model.Tx) error) error {
 
 // W5-RC F1: a write whose first try outlasted the budget is 503 timeout with the Retry-After of a read, never a 409 or a 500, and it is logged.
 func TestAWriteThatTimedOutAnswers503TimeoutWithARetryAfter(t *testing.T) {
+	t.Parallel()
 	h := mustHandler(t, writeTimingOut{testdb.NewStore(t, order)})
 	w := do(h, "POST", "/orders", `{"number":"A"}`)
 	var p struct {
@@ -77,6 +79,7 @@ func TestAWriteThatTimedOutAnswers503TimeoutWithARetryAfter(t *testing.T) {
 }
 
 func TestTheProblemCodesHaveTheirStatuses(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		err    error
 		status int
@@ -132,6 +135,7 @@ func mustHandler(t *testing.T, s model.Store) http.Handler {
 
 // the wire of one resource: the Allow set of each path, the Location of a created record, and the plain tag.
 func TestTheHeadersOfTheResourceRoutes(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	for path, want := range map[string]string{"/orders": "GET, HEAD, POST", "/orders/" + someID: "DELETE, GET, HEAD, PATCH, PUT", "/orders/" + someID + "/restore": "POST"} {
 		w := do(h, "OPTIONS", path, "")
@@ -151,6 +155,7 @@ func TestTheHeadersOfTheResourceRoutes(t *testing.T) {
 
 // OpenAPI: the operationIds and the schema names of one resource, as a generator reads them.
 func TestTheOpenAPINamesOfOneResource(t *testing.T) {
+	t.Parallel()
 	raw, err := OpenAPI([]model.Resource{order})
 	if err != nil {
 		t.Fatal(err)
@@ -189,6 +194,7 @@ func TestTheOpenAPINamesOfOneResource(t *testing.T) {
 
 // z0 Hypermedia: the members of a document and of a control, and the link relations, spelt by hand (hypermedia.md section 2 and 3).
 func TestTheDocumentGrammarOfZ0Hypermedia(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	id := createTicket(t, h, `{"title":"abc"}`)
 	keys := func(m map[string]any) string {
@@ -258,6 +264,7 @@ func TestTheDocumentGrammarOfZ0Hypermedia(t *testing.T) {
 // invalid_host and invalid_origin are pinned in the root package (TestRebinding, TestACrossOriginWriteOfABrowserIsRefusedAndAnyOtherClientIsNot),
 // referenced and unknown_reference by TestTheReferenceRulesAnswerAsTheyShould.
 func TestTheRemainingProblemCodesHaveTheirStatuses(t *testing.T) {
+	t.Parallel()
 	h := productServer(t)
 	const product = `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"S9"}`
 	do(h, "POST", "/products", product)
@@ -320,6 +327,7 @@ func (t spyTx) LoadKey(actor, key string, since time.Time) (model.KeyRecord, boo
 // docs/stability.md promises a retention of at least 24 hours: a key is looked up with a "since" a day back, so one kept 23 hours and
 // 59 minutes ago replays and only an older one is forgotten.
 func TestAnIdempotencyKeyIsKeptForAtLeastADay(t *testing.T) {
+	t.Parallel()
 	var since time.Time
 	h := mustHandler(t, sinceSpy{testdb.NewStore(t, order), &since})
 	keyed(h, "POST", "/orders", `{"number":"A"}`, "k-day")
@@ -331,6 +339,7 @@ func TestAnIdempotencyKeyIsKeptForAtLeastADay(t *testing.T) {
 // The defaults of a list, which a client relies on without writing them: 50 records a page, at most 200 (more is refused, not cut), and
 // created_at then id ascending.
 func TestTheDefaultsOfAList(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	for i := range 51 {
 		create(t, h, fmt.Sprintf(`{"number":"N%d"}`, i))
@@ -365,6 +374,7 @@ func TestTheDefaultsOfAList(t *testing.T) {
 // field left out is cleared, a Default is applied again), an id is a lower-case UUID v4 that a client may choose on create, a time is
 // RFC 3339 in UTC with 0 to 6 fraction digits, and a batch answers 200 with results of op, status and record.
 func TestTheMeaningOfAWriteOnTheWire(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	id4 := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 	rfc := regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$`)

@@ -15,6 +15,7 @@ import (
 // functions of the module only: AsHandler of module.go (whose handle only the app's WithHandler returns; handlerAPI defaults to it, 18.4a)
 // and allowed of internal/engine, which copies the mark of z0's own question (allowedAs: MayCreate, D209; z0.Allowed clears a caller's).
 func TestOnlyHandlerAPISetsTheInternalMark(t *testing.T) {
+	t.Parallel()
 	// keeps says the value of a Handler is no new mark: "" clears it, InternalFrom(ctx) carries the one ctx has.
 	keeps := func(v ast.Expr) bool {
 		switch v := v.(type) {

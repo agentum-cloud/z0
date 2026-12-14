@@ -220,6 +220,7 @@ var (
 // TestStabilityIsComplete: every surface of the code has a row of docs/stability.md and every backticked surface of a row is in the
 // code; a row has a tier and four cells, and a Promised or Experimental row names tests that exist ("no test, no promise").
 func TestStabilityIsComplete(t *testing.T) {
+	t.Parallel()
 	found, rowTokens := surfaces(t), map[string]bool{}
 	funcs := map[string]bool{}
 	for _, g := range files(t) {

@@ -7,6 +7,7 @@ import "testing"
 
 // 18.27b F4: a PUT shares the PATCH's refusal (another value of a HookSet field is 400 generated) and keeps what it omits.
 func TestAPutNamingAHookSetFieldIsRefusedAndAnOmissionKeepsThem(t *testing.T) {
+	t.Parallel()
 	h := newHI(t)
 	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"50"}`), "id")
 	code, m := h.call("ann", "PUT", "/settings/"+id, `{"key":"shop.api.rate","value":"50","status":"inactive"}`)
@@ -23,6 +24,7 @@ func TestAPutNamingAHookSetFieldIsRefusedAndAnOmissionKeepsThem(t *testing.T) {
 // The three fields the Hook keeps are HookSet (RT81 S3): a body that names one with another value is the 400 generated, on a create, a
 // PATCH and a PUT, where it used to be overwritten without a word.
 func TestABodyNamingAHookSetFieldIsRefused(t *testing.T) {
+	t.Parallel()
 	h := newHI(t)
 	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"5"}`), "id")
 	for _, f := range []struct{ field, create, patch string }{ // each value is another than the default (a create) and than the stored one (a patch)
@@ -61,6 +63,7 @@ func hasCode(m map[string]any, code string) bool {
 // OpenAPI marks the three read only: a client reads what the module keeps and never writes it; the value is the client's, and no field of a
 // proposal is left (a change that needs approval cites an approval_request).
 func TestTheDocumentMarksTheHookSetFieldsReadOnly(t *testing.T) {
+	t.Parallel()
 	h := newHI(t)
 	_, doc := h.call("ann", "GET", "/openapi.json", "")
 	schemas, _ := doc["components"].(map[string]any)["schemas"].(map[string]any)

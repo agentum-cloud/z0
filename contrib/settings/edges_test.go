@@ -21,6 +21,7 @@ const (
 // value, unchanged on a patch of the same value), so a row that admits only an active override admits the create, and one that admits only an
 // inactive one refuses it.
 func TestARowOnStatusSeesWhatTheHookSets(t *testing.T) {
+	t.Parallel()
 	ann := "ann" + fullScopes
 	active := scoped(t, table(readRow, fmt.Sprintf(statusOn, "active")), rate)
 	id := str(active.must(201, ann, "POST", "/settings", `{"key":"shop.api.rate","value":"7"}`), "id")
@@ -33,6 +34,7 @@ func TestARowOnStatusSeesWhatTheHookSets(t *testing.T) {
 // A write a handler makes is judged by the rule with the handler's mark: a row that admits only the handler lets its write commit, and the same
 // row refuses a person.
 func TestARowThatAdmitsOnlyTheHandlerLetsItsWriteCommit(t *testing.T) {
+	t.Parallel()
 	hd, opt := z0.WithPlugin(z0.Plugin{Name: "mover"})
 	opts := append(table(readRow, `{"key":"mover","when":{"all":[{"field":"$request.handler","eq":"mover"},{"field":"$request.action","in":["create"]}]},"then":{"effect":"allow"}}`), opt)
 	app, err := z0.New([]z0.Interface{}, append(opts, newPG(t).opt, withSettings(rate), z0.WithAuth(aud, verifyScopes, "https://idp.test"))...)

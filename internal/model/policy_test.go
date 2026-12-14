@@ -22,6 +22,7 @@ var scopeFixture = Resource{Name: "doc", Plural: "docs", Fields: []Field{
 const someID = "3F2B8C1E-5D4A-4E9B-8A7C-1D2E3F4A5B6C"
 
 func TestScopeGivesFiltersOfTheFieldTypes(t *testing.T) {
+	t.Parallel()
 	fs, err := scopeFixture.Scope([]Cond{
 		CondEq("team", "a"), CondIn("owner_id", someID, "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6d"),
 		CondEq("pages", 3), CondEq("public", true), CondEq("created_at", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
@@ -59,6 +60,7 @@ func sameFilter(a, b Where) bool {
 func toText(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 func TestScopeRefusesWhatDoesNotFit(t *testing.T) {
+	t.Parallel()
 	long := make([]any, MaxIn+1)
 	for i := range long {
 		long[i] = "a"
@@ -93,6 +95,7 @@ func TestScopeRefusesWhatDoesNotFit(t *testing.T) {
 }
 
 func TestMatches(t *testing.T) {
+	t.Parallel()
 	fs, err := scopeFixture.Scope([]Cond{CondIn("team", "a", "b"), CondEq("pages", 3)})
 	if err != nil {
 		t.Fatal(err)
@@ -117,12 +120,14 @@ func TestMatches(t *testing.T) {
 }
 
 func TestADecisionIsADenialUntilAllowed(t *testing.T) {
+	t.Parallel()
 	if (Decision{}).Allowed || Deny().Allowed || !Allow().Allowed {
 		t.Error("the zero Decision and Deny deny, Allow allows")
 	}
 }
 
 func TestLinkGivesEachResourceItsPeers(t *testing.T) {
+	t.Parallel()
 	rule := func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
 	rs := Link([]Resource{{Name: "a", Plural: "as"}, {Name: "b", Plural: "bs", Policy: rule}})
 	for _, r := range rs {
@@ -135,6 +140,7 @@ func TestLinkGivesEachResourceItsPeers(t *testing.T) {
 // A range works on a type with an order, and created_by and updated_by are fields of a scope: Matches tests them as the
 // Stores do.
 func TestRangeAndOwnerScopes(t *testing.T) {
+	t.Parallel()
 	fs, err := scopeFixture.Scope([]Cond{CondCmp("pages", Lte, 3), CondCmp("pages", Gt, 1), CondEq("created_by", "alice"), CondEq("updated_by", "bob"), CondCmp("created_at", Gte, time.Unix(0, 0))})
 	if err != nil {
 		t.Fatal(err)
@@ -160,6 +166,7 @@ func TestRangeAndOwnerScopes(t *testing.T) {
 // A rule can put what it is given, the values of Old and New, into a scope: each ordered type holds its own value (<=, >=)
 // and refuses a smaller or a greater one.
 func TestAScopeTakesTheValuesOfARecord(t *testing.T) {
+	t.Parallel()
 	r := Resource{Name: "acct", Plural: "accts", Fields: []Field{
 		{Name: "n", Type: Int}, {Name: "d", Type: Decimal, Scale: 2, Precision: 10}, {Name: "at", Type: Time}, {Name: "day", Type: Date},
 	}}
@@ -187,6 +194,7 @@ func TestAScopeTakesTheValuesOfARecord(t *testing.T) {
 // In takes created_by and updated_by (a String stamped from the actor): one to MaxLimit values of a string, "" allowed; a
 // record with no actor (NULL) is outside, "" included; the query string has no created_by_in.
 func TestInOwnerScope(t *testing.T) {
+	t.Parallel()
 	fs, err := scopeFixture.Scope([]Cond{CondIn("created_by", "alice", "bob"), CondIn("updated_by", "")})
 	if err != nil {
 		t.Fatal(err)

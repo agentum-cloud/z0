@@ -29,6 +29,8 @@ var viaTrial = TableJSON("", RowJSON("read", "allow", `{"field":"$request.action
 // The goldens of via_trial, get and list, on PostgreSQL: ai's record is refused through ai and admitted directly or through another
 // agent; a record with no owner is admitted directly (in [] is FALSE: [] is never bound as NULL) and refused through any agent (a NULL
 // owner in a non-empty list is NULL, not FALSE). A visitor has no actor and the row read does not name visitors: it reads nothing (S25).
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestViaInTheTrialRow(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
@@ -69,6 +71,8 @@ func TestViaInTheTrialRow(t *testing.T) {
 }
 
 // not_in is the Kleene not of in: a NULL owner is admitted directly (not_in [] is TRUE) and refused through an agent.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestViaNotIn(t *testing.T) {
 	doc := TableJSON("", RowJSON("only-through-another", "allow", `{"all":[{"field":"$request.action","in":["get","list"]},{"field":"owner","not_in":{"ref":"$actor.via"}}]}`))
 	w := newWorldWith(t, viaVerify)
@@ -84,6 +88,7 @@ func TestViaNotIn(t *testing.T) {
 
 // The count at save binds $actor.via as a non-empty list, never NULL nor []: the deny row keeps its atom, as a list of one literal.
 func TestViaWorstCountsTheList(t *testing.T) {
+	t.Parallel()
 	count := func(doc string) int {
 		n, _, err := decision.PlanOf(itemCatalogue(t), "item", []byte(doc)).Worst("get")
 		if err != nil {

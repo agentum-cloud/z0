@@ -202,6 +202,7 @@ func (g *rig) as(who, method, path, body string) (int, string) {
 // TestTheSettingsReachTheSendSites is the first test of the story: the ctx of the handler, of a public route and of a goroutine started after the
 // request (identity's post-commit send) carries the settings snapshot, so z0.LookupSetting("mail.send.enabled") answers true at each.
 func TestTheSettingsReachTheSendSites(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, rowMail, rowWriter)
 	id := g.write(msg("a@example.com"))
 	g.ends(id)
@@ -241,6 +242,7 @@ func TestTheSettingsReachTheSendSites(t *testing.T) {
 
 // Test 1 and 7: a create is delivered once, with its fields; the row ends sent with the code NULL; a redelivery of the ended row sends nothing.
 func TestACreateIsDeliveredOnce(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, rowMail, rowWriter)
 	id := g.write(msg("a@example.com"))
 	if s := g.ends(id); s != "sent" {
@@ -266,6 +268,7 @@ func TestACreateIsDeliveredOnce(t *testing.T) {
 
 // Test 2: no API answer, event, outbox row or table holds the code after the delivery, and a row of the policy cannot name it.
 func TestTheSecretIsNowhere(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, rowMail, rowWriter, rowAlice)
 	c, body := g.as("alice", "POST", "/mails", `{"to":"b@example.com","purpose":"verify","code":"`+secret+`"}`)
 	if c != 201 || strings.Contains(body, secret) || hasCode(body) {
@@ -312,6 +315,7 @@ func hasCode(body string) bool {
 
 // Test 3: only the handler changes a row; a create starts at queued whatever it says; with no row a create is 403.
 func TestOnlyTheHandlerChangesARow(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, rowMail, rowWriter, rowAlice)
 	id := g.write(msg("c@example.com"))
 	g.ends(id)
@@ -332,6 +336,7 @@ func TestOnlyTheHandlerChangesARow(t *testing.T) {
 
 // Test 4: a Transport error is the handler's error (retried); the last attempt ends the row failed with the code wiped; the next send works.
 func TestAFailureRetriesThenWipes(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, rowMail, rowWriter)
 	g.sink.err = errors.New("smtp down")
 	ctx := g.app.Context(context.Background())
@@ -370,6 +375,7 @@ func lastAttempt(t *testing.T, send mail.Transport) (g *rig, id string, err erro
 
 // M1 of the review of 18.63: a Transport that waits out the lease on the last attempt still leaves the row failed, the code wiped.
 func TestTheLastAttemptOverrunningTheLeaseWipes(t *testing.T) {
+	t.Parallel()
 	g, id, err := lastAttempt(t, func(ctx context.Context, _ mail.Message) error { <-ctx.Done(); return ctx.Err() })
 	if err == nil {
 		t.Fatal("the last attempt did not fail")
@@ -381,6 +387,7 @@ func TestTheLastAttemptOverrunningTheLeaseWipes(t *testing.T) {
 
 // M1: a Transport that panics on the last attempt does the same.
 func TestTheLastAttemptPanickingWipes(t *testing.T) {
+	t.Parallel()
 	g, id, _ := lastAttempt(t, func(context.Context, mail.Message) error { panic("boom") })
 	if s, code, n := g.row(id); s != "failed" || code != "" || n != 20 {
 		t.Fatalf("after the panic: %s %q %d", s, code, n)
@@ -390,6 +397,7 @@ func TestTheLastAttemptPanickingWipes(t *testing.T) {
 // M1: a last attempt whose lease is over before it reads the row (a loaded machine, a cancelled ctx) still leaves the row failed, the code wiped,
 // and a row ended already is left as it is.
 func TestTheLastAttemptThatCannotReadTheRowWipes(t *testing.T) {
+	t.Parallel()
 	g := newRig(t, rowMail, rowWriter)
 	g.sink.err = errors.New("smtp down")
 	id := g.write(msg("h@example.com"))
@@ -410,6 +418,8 @@ func TestTheLastAttemptThatCannotReadTheRowWipes(t *testing.T) {
 }
 
 // Test 5: mail.send.enabled false (the deploy pins it): the row is dropped, nothing is sent, the code is NULL.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestOffDropsAndWipes(t *testing.T) {
 	t.Setenv("Z0_SETTINGS", `{"mail.send.enabled":false}`) //testhygiene:ok the deploy pins it through the process environment, as in production
 	g := newRig(t, rowMail, rowWriter)
@@ -424,6 +434,7 @@ func TestOffDropsAndWipes(t *testing.T) {
 
 // Test 8: an app with the plugin and no row for the handler's patch does not start.
 func TestNoRowNoStart(t *testing.T) {
+	t.Parallel()
 	_, err := build(t, seed(rowWriter))
 	if err == nil || !strings.Contains(err.Error(), "mail") {
 		t.Fatalf("start: %v", err)

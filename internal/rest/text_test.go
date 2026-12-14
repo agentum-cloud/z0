@@ -40,6 +40,7 @@ func quote(s string) string {
 
 // Length is counted in code points, not bytes or UTF-16 units.
 func TestLengthIsCountedInCodePoints(t *testing.T) {
+	t.Parallel()
 	h := wordServer(t)
 	for text, code := range map[string]int{
 		"例子广告好":                         201, // 5 CJK characters, 15 bytes
@@ -57,6 +58,7 @@ func TestLengthIsCountedInCodePoints(t *testing.T) {
 
 // PUT and PATCH hold the same text rules as a create.
 func TestEveryWriteNormalizesAndRefuses(t *testing.T) {
+	t.Parallel()
 	h := wordServer(t)
 	nfc := "caf" + string(rune(0xe9))
 	w := do(h, "POST", "/words", `{"text":"ab"}`)
@@ -81,6 +83,7 @@ func TestEveryWriteNormalizesAndRefuses(t *testing.T) {
 
 // A filter value is normalized, and one that no record can have is an empty list.
 func TestFilterByNFDAndByControlCharacter(t *testing.T) {
+	t.Parallel()
 	h := wordServer(t)
 	do(h, "POST", "/words", `{"text":`+quote("caf"+string(rune(0xe9)))+`}`)
 	if w := do(h, "GET", "/words?text="+url.QueryEscape(nfdKind), ""); !strings.Contains(w.Body.String(), `"text"`) {

@@ -31,6 +31,7 @@ func parse(t *testing.T, body string) problemDoc {
 }
 
 func TestARecordNamesEveryFaultAtOnce(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	w := do(h, "POST", "/tickets", `{"title":"ab","status":"paid","priority":9,"done":"yes","zzz":1,"aaa":2}`)
 	p := parse(t, w.Body.String())
@@ -60,6 +61,7 @@ func TestARecordNamesEveryFaultAtOnce(t *testing.T) {
 }
 
 func TestAPatchNamesItsFaultsToo(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	var rec model.Record
 	unmarshal(t, do(h, "POST", "/tickets", `{"title":"abc"}`).Body.Bytes(), &rec)
@@ -72,6 +74,7 @@ func TestAPatchNamesItsFaultsToo(t *testing.T) {
 }
 
 func TestAUniqueConflictNamesItsField(t *testing.T) {
+	t.Parallel()
 	h := productServer(t)
 	body := `{"name":"u","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"U1"}`
 	do(h, "POST", "/products", body)
@@ -83,6 +86,7 @@ func TestAUniqueConflictNamesItsField(t *testing.T) {
 }
 
 func TestABatchNamesTheOperationAndTheField(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	w := withType(h, "POST", "/batch", `{"operations":[
 		{"resource":"tickets","op":"create","body":{"title":"fine"}},
@@ -124,6 +128,7 @@ func TestABatchNamesTheOperationAndTheField(t *testing.T) {
 }
 
 func TestABodyOverTheLimitAnswers413(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	big := `{"title":"` + strings.Repeat("x", maxBody) + `"}`
 	if w := do(h, "POST", "/tickets", big); w.Code != 413 || codeOf(t, w) != codeBodyTooLarge {
@@ -140,6 +145,7 @@ func TestABodyOverTheLimitAnswers413(t *testing.T) {
 // A body that is over the cap only by its trailing white space is 413 as well; one under the cap that is malformed is 400. Every refusal
 // of a body (413, 415, 400) is Cache-Control no-store: it describes what the client sent.
 func TestABodyRefusalIsNoStoreAndTheCapHoldsPastTheObject(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	for name, c := range map[string]struct {
 		body, ctype string
@@ -158,6 +164,7 @@ func TestABodyRefusalIsNoStoreAndTheCapHoldsPastTheObject(t *testing.T) {
 
 // A body of thousands of unknown members is answered with the first 20 faults and their count.
 func TestErrorsAreCappedAt20(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	b.WriteString(`{"title":"fine"`)
 	for i := range 60000 {
@@ -184,6 +191,7 @@ func unknownMembers(n int) string {
 
 // A batch that cuts its faults says so, and an operation that is cut keeps its count.
 func TestBatchSaysWhatItCut(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	ops := strings.Join([]string{unknownMembers(10), unknownMembers(10), unknownMembers(10)}, ",")
 	code, r, _ := batch(h, "tickets", ops)

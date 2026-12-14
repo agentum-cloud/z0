@@ -161,12 +161,14 @@ func controls(d map[string]any) map[string]any {
 }
 
 func TestAModelThatKnowsOnlyTheEntry(t *testing.T) {
+	t.Parallel()
 	knowsOnlyTheEntry(t, newPostgres(t))
 }
 
 // TestARunSentAgainWithItsKeyWritesOnce: the second patch under one key, with the version the first one was made on, answers what
 // the first answered and writes nothing.
 func TestARunSentAgainWithItsKeyWritesOnce(t *testing.T) {
+	t.Parallel()
 	a := start(t, startApp(t, "", newPostgres(t)), "")
 	var tickets string
 	for _, it := range a.open("").Document["_links"].(map[string]any)["item"].([]any) {
@@ -288,6 +290,7 @@ func knowsOnlyTheEntry(t *testing.T, dbURL string) {
 // TestBehindAPrefix: the service is mounted under /api, as the library's handler is behind
 // http.StripPrefix, and the program's address rule keeps to it.
 func TestBehindAPrefix(t *testing.T) {
+	t.Parallel()
 	behindAPrefix(t, newPostgres(t))
 }
 

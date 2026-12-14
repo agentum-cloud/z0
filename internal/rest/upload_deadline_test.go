@@ -92,6 +92,8 @@ func uploadServer(t *testing.T) (*httptest.Server, *rowCount) {
 
 // An upload that stalls longer than the idle time, or that trickles past the time the whole upload has, is cut with a 400 and leaves
 // no row; one that stays under both finishes.
+//
+//testhygiene:serial writes uploadAnswer, package state other tests share; writes uploadIdle, package state other tests share; writes uploadRate, package state other tests share
 func TestUploadDeadlines(t *testing.T) {
 	t.Cleanup(func() { uploadIdle.Reset(); uploadRate.Reset() })
 	uploadIdle.Set(300 * time.Millisecond)
@@ -117,6 +119,8 @@ func TestUploadDeadlines(t *testing.T) {
 
 // The answer of a refused upload is written even when the body took longer than the time the answer is given: a 413 or a 400 found late
 // reaches the client, not a broken connection.
+//
+//testhygiene:serial writes uploadAnswer, package state other tests share; writes uploadIdle, package state other tests share
 func TestALateRefusalIsAnswered(t *testing.T) {
 	t.Cleanup(func() { uploadIdle.Reset(); uploadAnswer.Reset() })
 	uploadIdle.Set(600 * time.Millisecond)
