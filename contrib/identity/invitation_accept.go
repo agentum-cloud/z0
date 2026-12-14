@@ -133,7 +133,7 @@ func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
 		badInvitation(w)
 	case conflict(err): // the pair is linked already (the unique index): nothing was written, the invitation stays pending
 		problem(w, http.StatusConflict, "conflict", "a record with these values already exists", 0)
-	case z0.Code(err) == codeUnknownReference: // the rows give the module no get of the user the link names (docs/identity.md "The rows the module needs")
+	case z0.Code(err) != "": // a refusal of the body (core's code, no second copy of it here): the rows give the module no get of the user the link names (docs/identity.md "The rows the module needs")
 		slog.Error("identity: the rows of the application do not let the module get the user a link names: the accept with a proof fails", "error", err)
 		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let this accept link a sign-in", 0)
 	case err != nil:

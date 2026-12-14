@@ -184,7 +184,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		badCode(w)
 	case conflict(err): // the pair a sign-up's proof named was linked in between (the unique index): 409, nothing is written, the code stays as it was
 		problem(w, http.StatusConflict, "conflict", "a record with these values already exists", 0)
-	case z0.Code(err) == codeUnknownReference: // the rows give the module no get of the user the link names (docs/identity.md "The rows the module needs"): not "try again"
+	case z0.Code(err) != "": // a refusal of the body (core's code, no second copy of it here): the rows give the module no get of the user the link names (docs/identity.md "The rows the module needs"): not "try again"
 		slog.Error("identity: the rows of the application do not let the module get the user a link names: the link of a sign-up with a proof fails", "error", err)
 		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let this sign-up link a sign-in", 0)
 	case err != nil:
