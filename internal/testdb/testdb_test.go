@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -79,38 +78,40 @@ func TestScratchPoolsFitMaxConnections(t *testing.T) {
 // Parallel FromDDL calls of one new list build its template once and each get a copy of their own; a template dropped meanwhile (as
 // tools/pg-clean-testdbs does) is built again.
 func TestFromDDLCopiesOneTemplateAndRebuildsADroppedOne(t *testing.T) {
-	ddl := []string{"CREATE TABLE t (n int)", fmt.Sprintf("INSERT INTO t VALUES (%d)", time.Now().UnixNano())} // a list no earlier run built
-	urls := make([]string, 8)
-	var wg sync.WaitGroup
-	for i := range urls {
-		wg.Go(func() { urls[i] = testdb.FromDDL(t, ddl...) })
+	ddl := []string{"CREATE TABLE t (n bigint)", fmt.Sprintf("INSERT INTO t VALUES (%d)", time.Now().UnixNano())} // a list no earlier run built
+	oneRow := func(t *testing.T) {
+		c, err := pgx.Connect(t.Context(), testdb.FromDDL(t, ddl...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close(context.Background()) }()
+		var n int64
+		if err := c.QueryRow(t.Context(), "SELECT count(*) FROM t").Scan(&n); err != nil || n != 1 {
+			t.Errorf("%d rows, %v", n, err)
+		}
 	}
-	wg.Wait()
 	admin, err := pgx.Connect(t.Context(), testdb.DSN())
 	if err != nil {
 		testdb.NoPostgres(t, testdb.DSN(), err)
 	}
-	defer func() { _ = admin.Close(t.Context()) }()
 	tpl := testdb.TemplateName(ddl)
-	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+tpl+" WITH (FORCE)") })
+	t.Cleanup(func() {
+		_, _ = admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+tpl+" WITH (FORCE)")
+		_ = admin.Close(context.Background())
+	})
+	t.Run("copies", func(t *testing.T) {
+		for i := range 8 {
+			t.Run(strconv.Itoa(i), func(t *testing.T) { t.Parallel(); oneRow(t) })
+		}
+	})
 	var tmps int
 	if err := admin.QueryRow(t.Context(), "SELECT count(*) FROM pg_database WHERE datname LIKE $1", tpl+`\_%`).Scan(&tmps); err != nil || tmps != 0 {
 		t.Errorf("%d temporary databases left, %v", tmps, err)
 	}
-	if _, err := admin.Exec(t.Context(), "DROP DATABASE "+tpl+" WITH (FORCE)"); err != nil {
+	if _, err := admin.Exec(t.Context(), "DROP DATABASE "+tpl+" WITH (FORCE)"); err != nil { // fails if no template was made
 		t.Fatal(err)
 	}
-	for _, u := range append(urls, testdb.FromDDL(t, ddl...)) { // the last one after the drop
-		c, err := pgx.Connect(t.Context(), u)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var n int64
-		if err := c.QueryRow(t.Context(), "SELECT count(*) FROM t").Scan(&n); err != nil || n != 1 {
-			t.Errorf("%s: %d rows, %v", u, n, err)
-		}
-		_ = c.Close(t.Context())
-	}
+	oneRow(t)
 }
 
 // A scratch pool has MaxConns connections, whatever the machine.
