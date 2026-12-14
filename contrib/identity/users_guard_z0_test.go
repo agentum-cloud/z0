@@ -38,12 +38,12 @@ func (r *tokRig) snapshot(t *testing.T, id string) (md5 string) {
 }
 
 // memberPatches are PATCHes of the members of a user that are the module's, each with the code the engine refuses it with: Immutable (only the
-// module's actions change them) or HookSet (only the application's own SQL sets external_id). The address goes with its key, which the Hook keeps.
+// module's actions change them) or HookSet (only the application's own SQL sets external_id, and only the Hook stamps mfa_confirmed_at). The address goes with its key, which the Hook keeps.
 var memberPatches = map[string]string{
 	`{"email_verified_at":null}`:                                      "immutable",
 	`{"email_verified_at":"2001-01-01T00:00:00Z"}`:                    "immutable",
-	`{"mfa_confirmed_at":null}`:                                       "immutable",
-	`{"mfa_confirmed_at":"2001-01-01T00:00:00Z"}`:                     "immutable",
+	`{"mfa_confirmed_at":null}`:                                       "generated",
+	`{"mfa_confirmed_at":"2001-01-01T00:00:00Z"}`:                     "generated",
 	`{"credentials_changed_at":null}`:                                 "immutable",
 	`{"credentials_changed_at":"2001-01-01T00:00:00Z"}`:               "immutable",
 	`{"email":"victim@example.com","email_key":"victim@example.com"}`: "immutable",
@@ -59,23 +59,48 @@ var memberPatches = map[string]string{
 var actionBodies = map[string]string{
 	"proof":  `{"email_verified_at":"2001-01-01T00:00:00Z","credentials_changed_at":"2001-01-01T00:00:00Z"}`,
 	"change": `{"email":"victim@example.com","email_key":"victim@example.com","email_verified_at":"2001-01-01T00:00:00Z"}`,
-	"factor": `{"mfa_confirmed_at":null}`,
 }
 
-// The Q7 stop test: the action factor clears mfa_confirmed_at with an explicit null (a factor removed or reset), and sets it.
-func TestTheFactorActionClearsMfaConfirmedAt(t *testing.T) {
+// factorBodies are the two actions of the second factor that are the module's alone (Confirms) with the forged body of a request that names the
+// stamp: the actions take no input, so a request refuses it (400, 403 or 404 without a key), whoever sends it.
+var factorBodies = map[string]string{
+	"confirm_factor": `{"mfa_confirmed_at":"2001-01-01T00:00:00Z"}`,
+	"remove_factor":  `{"mfa_confirmed_at":null}`,
+}
+
+// The Q7 stop test: the action confirm_factor stamps mfa_confirmed_at (the Hook's, from the clock of the request) and remove_factor clears it, with no input.
+func TestTheFactorActionsStampAndClearMfaConfirmedAt(t *testing.T) {
 	t.Parallel()
 	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", allowAllRow), keyTable, noteTable), newKEK())
 	id, _ := r.user(t, "ann@example.com")
 	ctx := r.app.Context(context.Background())
-	for _, v := range []any{"2001-01-01T00:00:00Z", nil} {
-		if err := r.m.ActUser(ctx, id, "factor", map[string]any{"mfa_confirmed_at": v}); err != nil {
-			t.Fatalf("factor %v: %v", v, err)
+	for _, action := range []string{"confirm_factor", "remove_factor"} {
+		if err := r.m.ActUser(ctx, id, action, nil); err != nil {
+			t.Fatalf("%s: %v", action, err)
 		}
 		var null bool
-		if err := r.pool.QueryRow(ctx, `SELECT mfa_confirmed_at IS NULL FROM users WHERE id = $1`, id).Scan(&null); err != nil || null != (v == nil) {
-			t.Errorf("after factor %v: mfa_confirmed_at is null %v (%v)", v, null, err)
+		if err := r.pool.QueryRow(ctx, `SELECT mfa_confirmed_at IS NULL FROM users WHERE id = $1`, id).Scan(&null); err != nil || null != (action == "remove_factor") {
+			t.Errorf("after %s: mfa_confirmed_at is null %v (%v)", action, null, err)
 		}
+	}
+}
+
+// mfa_confirmed_at is the Hook's alone (HookSet): a person's PATCH of it and a create that names it are refused, and the record keeps it empty.
+func TestAPersonCannotSetMfaConfirmedAt(t *testing.T) {
+	t.Parallel()
+	r, id, access := guardRig(t)
+	before := r.snapshot(t, id)
+	_, _, h := r.do(t, "GET", "/users/"+id, access, "")
+	c, out, _ := r.do(t, "PATCH", "/users/"+id, access, `{"mfa_confirmed_at":"2001-01-01T00:00:00Z"}`, "If-Match", h.Get("ETag"))
+	if c != 400 || !says(out, "generated") {
+		t.Errorf("a PATCH naming mfa_confirmed_at: %d %v, want 400 generated", c, out)
+	}
+	c, out, _ = r.do(t, "POST", "/users", access, `{"email":"eve@example.com","email_key":"eve@example.com","mfa_confirmed_at":"2001-01-01T00:00:00Z"}`)
+	if c < 400 || c >= 500 {
+		t.Errorf("a create naming mfa_confirmed_at: %d %v, want a 4xx", c, out)
+	}
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = 'eve@example.com'`); n != 0 || r.snapshot(t, id) != before {
+		t.Errorf("a refused request left %d new users, or changed the record", n)
 	}
 }
 
@@ -116,6 +141,12 @@ func TestNoDirectWriteOfAMemberOfTheModuleByAnyPrincipal(t *testing.T) {
 				t.Errorf("%s makes %s: %d %v, want 403", who, action, c, out)
 			}
 		}
+		for action, body := range factorBodies {
+			_, _, h := r.do(t, "GET", "/users/"+id, access, "")
+			if c, out, _ := r.do(t, "POST", "/users/"+id+"/"+action, access, body, "If-Match", h.Get("ETag")); c < 400 || c >= 500 {
+				t.Errorf("%s makes %s with a forged stamp: %d %v, want a 4xx", who, action, c, out)
+			}
+		}
 		for body, code := range memberPatches {
 			_, _, h := r.do(t, "GET", "/users/"+id, access, "")
 			if c, out, _ := r.do(t, "PATCH", "/users/"+id, access, body, "If-Match", h.Get("ETag")); c != 400 || !says(out, code) {
@@ -133,6 +164,12 @@ func TestNoDirectWriteOfAMemberOfTheModuleByAnyPrincipal(t *testing.T) {
 			var set map[string]any
 			_ = json.Unmarshal([]byte(body), &set)
 			err := z0.Do(app, z0.As(p), func(tx z0.Tx) error { _, e := tx.Action("user", id, action, set); return e })
+			if !errors.Is(err, z0.ErrForbidden) {
+				t.Errorf("a Do of %s makes %s: %v, want ErrForbidden", as, action, err)
+			}
+		}
+		for action := range factorBodies { // no input: the actions take none
+			err := z0.Do(app, z0.As(p), func(tx z0.Tx) error { _, e := tx.Action("user", id, action, nil); return e })
 			if !errors.Is(err, z0.ErrForbidden) {
 				t.Errorf("a Do of %s makes %s: %v, want ErrForbidden", as, action, err)
 			}
@@ -180,7 +217,7 @@ func TestAPersonSeesNoProofChangeOrFactorControl(t *testing.T) {
 	if _, ok := out["_controls"]; c != 200 || !ok {
 		t.Fatalf("GET own: %d %v, want 200 with controls", c, out)
 	}
-	for _, a := range []string{"proof", "change", "factor"} {
+	for _, a := range []string{"proof", "change", "confirm_factor", "remove_factor"} {
 		if _, ok := out["_controls"].(map[string]any)[a]; ok {
 			t.Errorf("a person sees the control %s", a)
 		}

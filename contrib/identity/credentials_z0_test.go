@@ -404,7 +404,7 @@ func digestOfToken(token string) []byte { d := sha256.Sum256([]byte(token)); ret
 // no row of the application for the proof at all.
 func TestADenyRowCannotRefuseTheModulesProofOfTheUser(t *testing.T) {
 	c := newCreds(t, 0, nil)
-	deny := `{"key":"no-facts","when":{"all":[{"field":"$request.action","in":["proof","change","factor"]}]},"then":{"effect":"deny"}}`
+	deny := `{"key":"no-facts","when":{"all":[{"field":"$request.action","in":["proof","change","confirm_factor","remove_factor"]}]},"then":{"effect":"deny"}}`
 	setTable(t, c.r.srv.URL, "user", rowsTable("", deny, ownUserRow, moduleWritesUser))
 	if code, body := c.reset(t, "a brand new password"); code != 200 {
 		t.Fatalf("the reset under a deny row for the proof: %d %v, want 200", code, body)

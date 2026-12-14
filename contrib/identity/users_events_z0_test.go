@@ -201,8 +201,8 @@ func TestEmailChangeEvent(t *testing.T) {
 	}
 }
 
-// A factor confirmed by POST /mfa/totp/confirm: one row, a patch whose New has mfa_confirmed_at and whose Old has none; a factor only enrolled
-// (not confirmed) leaves none.
+// A factor confirmed by POST /users/{id}/confirm_factor: one row, a patch whose New has mfa_confirmed_at and whose Old has none; a factor only enrolled
+// (not confirmed) leaves the one row of the action enrol_factor (the person's own, judged by the rows), with no stamp.
 func TestMFAConfirmEvent(t *testing.T) {
 	t.Parallel()
 	ev := &userEvents{}
@@ -210,12 +210,13 @@ func TestMFAConfirmEvent(t *testing.T) {
 	id, access := r.signedUp(t)
 	before := len(r.userRows(t))
 	secret := r.enroll(t, access)
-	if n := len(r.userRows(t)); n != before {
-		t.Fatalf("an enrolled factor, not confirmed, left %d rows", n-before)
+	r.newest(t, before, "patch", id, 3, id)
+	if req := ev.last(t, z0.OpPatch); req.New["mfa_confirmed_at"] != nil {
+		t.Fatalf("an enrolled factor, not confirmed, has a stamp: %v", req.New)
 	}
 	r.midStep(t)
 	r.call(t, "POST", "/auth/mfa/totp/confirm", access, `{"code":"`+r.code(t, secret, 0)+`"}`, 200, "")
-	r.newest(t, before, "patch", id, 3, "")
+	r.newest(t, before+1, "patch", id, 4, "")
 	req := ev.last(t, z0.OpPatch)
 	if req.Old["mfa_confirmed_at"] != nil || req.New["mfa_confirmed_at"] == nil || req.Actor != "" {
 		t.Errorf("Match was given old %v new %v actor %q", req.Old, req.New, req.Actor)
@@ -226,7 +227,7 @@ func TestMFAConfirmEvent(t *testing.T) {
 	}
 }
 
-// A factor removed by DELETE /mfa: one row, a patch whose Old has mfa_confirmed_at and whose New has none; the field is null.
+// A factor removed by POST /users/{id}/remove_factor: one row, a patch whose Old has mfa_confirmed_at and whose New has none; the field is null.
 func TestMFARemoveEvent(t *testing.T) {
 	t.Parallel()
 	ev := &userEvents{}
@@ -237,7 +238,7 @@ func TestMFARemoveEvent(t *testing.T) {
 	r.sql(t, `UPDATE identity.mfa SET last_step = 0`)
 	before := len(r.userRows(t))
 	r.remove(t, access, r.code(t, secret, 0), 204, "")
-	r.newest(t, before, "patch", id, 4, "")
+	r.newest(t, before, "patch", id, 5, "") // the sign-up and its proof (2), the enrol_factor (3), the confirm (4)
 	req := ev.last(t, z0.OpPatch)
 	if req.Old["mfa_confirmed_at"] == nil || req.New["mfa_confirmed_at"] != nil {
 		t.Errorf("Match was given old %v new %v", req.Old, req.New)

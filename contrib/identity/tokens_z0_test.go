@@ -152,28 +152,44 @@ func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config),
 	return r
 }
 
-// ownRoute is the SHIM of the tests written for POST /auth/password and POST /auth/email, the routes before they became the overrides POST
-// /users/{id}/change_password and /users/{id}/change_email (G3 P2d): it maps the old path to the new one, with the id read from the token's own
-// row (an access token's actor, else the nil uuid: a key, a refresh token and no token are refused before the id is read, 403 or 401, as the old test
-// wanted). A test that is
-// about the route itself (its path, method, operationId, a 404 or a 405) calls the new path and never goes through this.
-func (r *tokRig) ownRoute(t *testing.T, method, path, token string) string {
+// ownRouteAction is the action of the user each OLD route of the account stands for (method and path of the route before P2d and P2e): POST
+// /auth/password and /auth/email, then POST /auth/mfa/totp, /auth/mfa/totp/confirm, /auth/mfa/recovery and DELETE /auth/mfa.
+var ownRouteAction = map[string]string{
+	"POST /auth/password":         "change_password",
+	"POST /auth/email":            "change_email",
+	"POST /auth/mfa/totp":         "enrol_factor",
+	"POST /auth/mfa/totp/confirm": "confirm_factor",
+	"POST /auth/mfa/recovery":     "regenerate_recovery",
+	"DELETE /auth/mfa":            "remove_factor",
+}
+
+// ownRoute is the SHIM of the tests written for the routes of ownRouteAction, before they became the overrides POST /users/{id}/<action> (G3 P2d
+// and P2e): it maps the old method and path to the new ones, with the id read from the token's own row (an access token's actor, else the nil uuid:
+// a key, a refresh token and no token are refused before the id is read, 403 or 401, as the old test wanted). A test that is about the route itself
+// (its path, method, operationId, a 404 or a 405) calls the new path and never goes through this.
+func (r *tokRig) ownRoute(t *testing.T, method, path, token string) (string, string) {
 	t.Helper()
-	action, ok := strings.CutPrefix(path, "/auth/")
-	if method != "POST" || !ok || (action != "password" && action != "email") {
-		return path
+	action, ok := ownRouteAction[method+" "+path]
+	if !ok {
+		return method, path
 	}
+	return "POST", "/users/" + r.tokenUser(t, token) + "/" + action
+}
+
+// tokenUser is the user an access token is of (its actor), else the nil uuid.
+func (r *tokRig) tokenUser(t *testing.T, token string) string {
+	t.Helper()
 	d := sha256.Sum256([]byte(token))
 	var id string
 	if err := r.pool.QueryRow(context.Background(), `SELECT coalesce((SELECT actor::text FROM identity.token WHERE digest = $1), '00000000-0000-0000-0000-000000000000')`, d[:]).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	return "/users/" + id + "/change_" + action
+	return id
 }
 
 func (r *tokRig) do(t *testing.T, method, path, token, body string, hdr ...string) (int, map[string]any, http.Header) {
 	t.Helper()
-	path = r.ownRoute(t, method, path, token)
+	method, path = r.ownRoute(t, method, path, token)
 	if method == "DELETE" && strings.HasPrefix(path, "/sessions/") && !slices.Contains(hdr, "If-Match") { // a core delete wants the ETag of the record: read it first, as a client does
 		_, _, h := r.do(t, "GET", path, token, "")
 		hdr = append(hdr, "If-Match", cmp.Or(h.Get("ETag"), `"1"`))

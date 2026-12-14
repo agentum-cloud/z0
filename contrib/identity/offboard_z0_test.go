@@ -56,7 +56,7 @@ func newOffboard(t *testing.T, extra ...string) *offboard {
 // rows puts the table of user in force: the person's own read, the module's writes, the administrator's read and the rows given.
 func (o *offboard) rows(t *testing.T, rows ...string) {
 	t.Helper()
-	setTable(t, o.r.srv.URL, "user", rowsTable("", append([]string{ownUserRow, moduleWritesUser, adminReads(o.bob)}, rows...)...))
+	setTable(t, o.r.srv.URL, "user", rowsTable("", append([]string{ownUserRow, moduleWritesUser, moduleEndsOthers, adminReads(o.bob)}, rows...)...))
 }
 
 // act is POST /users/{id}/{action} of core with token (the ETag read first), and answers the status.

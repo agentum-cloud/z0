@@ -75,6 +75,11 @@ func TestAKeyMintedBeforeTheDigestColumnStillVerifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(t, pool, string(minter))
+	mfaFields, err := migrations.ReadFile("migrations/" + mfaFieldsMigration) // New checks it too (the second factor of a user is read from three columns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, string(mfaFields))
 	// the columns are the ones diff writes (status NOT NULL, digest nullable), so diff has nothing left to add
 	if n := count(t, pool, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'api_keys' AND ((column_name = 'status' AND is_nullable = 'NO') OR (column_name = 'digest' AND is_nullable = 'YES'))`); n != 2 {
 		t.Errorf("after the file the columns status and digest are not as diff writes them: %d of 2", n)
