@@ -21,6 +21,9 @@ the tree: a package below `internal/rest`, `internal/mcp` or `internal/explorer`
 else runs a write by `z0.Serializable`. `layers` also keeps a module of `contrib/` to the root package, `storagetest`, `lifecycle` and its own
 packages. `testhygiene` reports a `t.Setenv` (which stops a test from being
 parallel) and a `time.Sleep` of a second or more in a test; a use the code under test needs by design carries `//testhygiene:ok <reason>`.
+It also reports a top-level test that does not call `t.Parallel()`: `go test` runs such tests first, one at a time. A test that shares the
+state of the process (the `slog` default, the environment, a package variable other tests read) says why in its doc comment,
+`//testhygiene:serial <reason>`.
 All six fail the gate. Build it with `go build ./cmd/z0vet` in `internal/z0vet`
 and run `go vet -vettool=<binary> -txonly ./...` to run one analyzer alone.
 `bin/check --compile` answers one question, whether everything still compiles: gofmt, then `go build`, `go vet` and a test compile

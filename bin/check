@@ -145,7 +145,7 @@ preflight() {
 # z0vet <module>...: the analyzers of this repository (internal/z0vet, a module of its own) over each module, as go vet -vettool: layers,
 # txonly, panicvalue, shape, parshared, wrote (a SQL write of a declared resource's table outside internal/postgres: a named exception with
 # its phase, or z0.Do) and testhygiene (t.Setenv, a time.Sleep of a second or more in a test; a by-design use carries
-# `//testhygiene:ok <reason>`) fail the gate.
+# `//testhygiene:ok <reason>`; a top-level test without t.Parallel() and without `//testhygiene:serial <reason>`) fail the gate.
 # Seconds, no PostgreSQL. The tool is built once per run.
 vetbin=
 z0vet() {

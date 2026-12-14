@@ -3,6 +3,8 @@ package m
 import "testing"
 
 // A trailing marker silences the call on its own line only; a marker alone on its line silences the next line.
+//
+//testhygiene:serial t.Setenv
 func TestTrailingMarkerCoversOneLine(t *testing.T) {
 	t.Setenv("M", "1")              //testhygiene:ok the code reads M by design
 	t.Setenv("X", "1")              // want `t.Setenv \(1 of 2 in this package\)`
@@ -15,6 +17,7 @@ func TestTrailingMarkerCoversOneLine(t *testing.T) {
 
 // A marker that silences nothing is reported, whether it trails code or stands alone.
 func TestUnusedMarker(t *testing.T) {
+	t.Parallel()
 	_ = 1 //testhygiene:ok a stale reason // want `unused //testhygiene:ok`
 	//testhygiene:ok another stale reason // want `unused //testhygiene:ok`
 	_ = 2
