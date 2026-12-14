@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // poolOption is z0.WithPool over a database of its own with the tables of the apps of these tests (testdata/schema.sql: `ddl` of an app
@@ -22,7 +22,7 @@ func poolOption(t *testing.T) z0.Option {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, err := pgxpool.New(context.Background(), testdb.FromDDL(t, string(schema)))
+	pool, err := pgxpool.New(context.Background(), pgtest.FromDDL(t, string(schema)))
 	if err != nil {
 		t.Fatal(err)
 	}

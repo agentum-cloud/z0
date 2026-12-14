@@ -21,7 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // recorder is a pgx tracer that keeps the SQL of every statement, in order.
@@ -143,7 +143,7 @@ func newDBAt(t *testing.T, tr pgx.QueryTracer, schemaFile, last string) *pgxpool
 		}
 		sqls = append(sqls, string(mig))
 	}
-	cfg, err := pgxpool.ParseConfig(testdb.FromDDL(t, sqls...)) // a copy of a template built once per list: the module's tests share it
+	cfg, err := pgxpool.ParseConfig(pgtest.FromDDL(t, sqls...)) // a copy of a template built once per list: the module's tests share it
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,7 +22,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 type syncBuffer struct {
@@ -42,14 +42,14 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-// scratch is testdb.Scratch: a database of its own, dropped with the test; it returns its URL.
-func scratch(t testing.TB) string { return testdb.Scratch(t, "") }
+// scratch is pgtest.Scratch: a database of its own, dropped with the test; it returns its URL.
+func scratch(t testing.TB) string { return pgtest.Scratch(t, "") }
 
-// fromDDL is testdb.FromDDL: a database of its own with what the statements ddl make, copied from a template built once per list.
-func fromDDL(t testing.TB, ddl ...string) string { return testdb.FromDDL(t, ddl...) }
+// fromDDL is pgtest.FromDDL: a database of its own with what the statements ddl make, copied from a template built once per list.
+func fromDDL(t testing.TB, ddl ...string) string { return pgtest.FromDDL(t, ddl...) }
 
 // scratchWith is scratch with options of CREATE DATABASE.
-func scratchWith(t *testing.T, options string) string { return testdb.Scratch(t, options) }
+func scratchWith(t *testing.T, options string) string { return pgtest.Scratch(t, options) }
 
 func exec(t testing.TB, dbURL string, stmts ...string) {
 	t.Helper()

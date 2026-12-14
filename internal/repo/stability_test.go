@@ -45,8 +45,9 @@ var goFiles = sync.OnceValues(func() ([]goFile, error) {
 		}
 		fset := token.NewFileSet()
 		f, err := parser.ParseFile(fset, path, nil, 0)
-		// internal/testdb is test support: its literals (the name of a scratch database) are not surfaces
-		out = append(out, goFile{filepath.ToSlash(path), strings.HasSuffix(path, "_test.go") || strings.Contains(filepath.ToSlash(path), "internal/testdb/"), fset, f})
+		// internal/testdb and pgtest are test support: their literals (the name of a scratch database) are not surfaces
+		slash := filepath.ToSlash(path)
+		out = append(out, goFile{slash, strings.HasSuffix(path, "_test.go") || strings.Contains(slash, "internal/testdb/") || strings.HasPrefix(slash, "../../pgtest/"), fset, f})
 		return err
 	})
 	return out, err

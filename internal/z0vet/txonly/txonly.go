@@ -71,7 +71,8 @@ var allowedFuncs = map[string]string{
 // A test adds its own entry before it runs the analyzer and removes it after; no test of the package is parallel.
 var allowedPkgs = map[string]string{
 	z0Module + "/internal/decision/apptest": "test support: makes and drops the database of a test, and lays its tables",
-	z0Module + "/internal/testdb":           "test support: CREATE and DROP DATABASE run outside any transaction, then the DDL of a scratch database",
+	z0Module + "/internal/testdb":           "test support: the tables of a scratch database",
+	z0Module + "/pgtest":                    "test support: CREATE and DROP DATABASE run outside any transaction, then the DDL of a scratch database",
 }
 
 // plain is a statement that reads: it starts with SELECT, and nothing in the text that is known writes or locks.

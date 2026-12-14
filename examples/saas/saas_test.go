@@ -22,7 +22,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/audit"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
-	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // TestMain lets the test binary print the DDL of the app: the database of a test is made from it, as a team makes theirs.
@@ -58,11 +58,11 @@ func postgres(t *testing.T) *pgxpool.Pool {
 		}
 		sqls = append(sqls, string(b))
 	}
-	u := testdb.FromDDL(t, sqls...) // a copy of a template built once for these statements
+	u := pgtest.FromDDL(t, sqls...) // a copy of a template built once for these statements
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if os.Getenv("SAAS_AUTOEXPLAIN") != "" { // the app's own statements and plans, in the server log: every session of this database loads auto_explain (the pool's tracer sees none)
-		admin, err := pgx.Connect(ctx, testdb.DSN())
+		admin, err := pgx.Connect(ctx, pgtest.DSN())
 		if err != nil {
 			t.Fatal(err)
 		}

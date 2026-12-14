@@ -33,6 +33,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/decision/fixture"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 var assembling sync.Mutex
@@ -519,8 +520,8 @@ func itemDBOf(t *testing.T, ddl string) {
 	t.Setenv("DATABASE_URL", u)
 }
 
-// newItemDB makes a database of its own with the DDL ddl (testdb.FromDDL), dropped when the test ends, and returns its URL.
-func newItemDB(t *testing.T, ddl string) string { t.Helper(); return testdb.FromDDL(t, ddl) }
+// newItemDB makes a database of its own with the DDL ddl (pgtest.FromDDL), dropped when the test ends, and returns its URL.
+func newItemDB(t *testing.T, ddl string) string { t.Helper(); return pgtest.FromDDL(t, ddl) }
 
 func (w *World) Call(tok, method, path, body string, hdr ...string) (int, []byte) {
 	w.T.Helper()

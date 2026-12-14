@@ -19,13 +19,13 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// scratch is testdb.Scratch with a database/sql handle: it returns the handle and the URL of a database of its own.
+// scratch is pgtest.Scratch with a database/sql handle: it returns the handle and the URL of a database of its own.
 func scratch(t *testing.T) (*sql.DB, string) {
 	t.Helper()
-	u := testdb.Scratch(t, "")
+	u := pgtest.Scratch(t, "")
 	cfg, err := pgx.ParseConfig(u)
 	if err != nil {
 		t.Fatal(err)

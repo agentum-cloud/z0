@@ -17,7 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // quickstart is the steps of the first application of docs/schema.md after `go get`: this file runs each of them (init through z0's own run,
@@ -143,10 +143,10 @@ func builtInit(t *testing.T) (dir, exe string) {
 	return dir, filepath.Join(dir, "app")
 }
 
-// pgFor makes a new database with the tables of the app (testdb.FromDDL), and returns its URL.
+// pgFor makes a new database with the tables of the app (pgtest.FromDDL), and returns its URL.
 func pgFor(t *testing.T, dir string) string {
 	t.Helper()
-	return testdb.FromDDL(t, sqlOf(t, dir, quickstart[2]))
+	return pgtest.FromDDL(t, sqlOf(t, dir, quickstart[2]))
 }
 
 type api struct {

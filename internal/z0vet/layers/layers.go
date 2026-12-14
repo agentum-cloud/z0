@@ -33,8 +33,8 @@ func init() {
 }
 
 // contribImports reports, in a package of a module of contrib/ (and in its tests), an import of a package of the root module other than the
-// root package, storagetest, lifecycle and the module's own: a module of contrib/ builds on the public face only (Go's internal rule goes by
-// the path, so such a module may import internal/ and build; only this notices).
+// root package, storagetest, lifecycle, pgtest from a test file, and the module's own: a module of contrib/ builds on the public face
+// only (Go's internal rule goes by the path, so such a module may import internal/ and build; only this notices).
 func contribImports(pass *analysis.Pass, path string) {
 	own := module + "/" + strings.Join(strings.SplitN(strings.TrimPrefix(path, module+"/"), "/", 3)[:2], "/") // module/contrib/<name>
 	if pass.Module != nil && pass.Module.Path != "" {
@@ -45,8 +45,9 @@ func contribImports(pass *analysis.Pass, path string) {
 		for _, spec := range f.Imports {
 			p := importPath(spec)
 			sibling := test && strings.HasPrefix(p, module+"/contrib/") // a test assembles an app with another module (Go refuses its internal/)
-			if strings.HasPrefix(p, module+"/") && p != module+"/storagetest" && p != module+"/lifecycle" && p != own && !strings.HasPrefix(p, own+"/") && !sibling {
-				pass.Reportf(spec.Pos(), "%s: a module of contrib/ imports only the root package, %s/storagetest and %s/lifecycle of z0 (its public face)", p, module, module)
+			scratch := test && p == module+"/pgtest"                    // a test makes its scratch database
+			if strings.HasPrefix(p, module+"/") && p != module+"/storagetest" && p != module+"/lifecycle" && p != own && !strings.HasPrefix(p, own+"/") && !sibling && !scratch {
+				pass.Reportf(spec.Pos(), "%s: a module of contrib/ imports only the root package, %s/storagetest and %s/lifecycle of z0 (its public face), and %s/pgtest from a test", p, module, module, module)
 			}
 		}
 	}

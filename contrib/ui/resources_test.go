@@ -22,7 +22,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/ui"
 	"github.com/agentum-cloud/z0/contrib/ui/theme"
-	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 const aud = "https://api.test"
@@ -140,7 +140,7 @@ func newPG(t *testing.T, schemaFile ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("DATABASE_URL", testdb.FromDDL(t, string(schema))) //testhygiene:ok the app opens this database by DATABASE_URL, as the other modules' tests do
+	t.Setenv("DATABASE_URL", pgtest.FromDDL(t, string(schema))) //testhygiene:ok the app opens this database by DATABASE_URL, as the other modules' tests do
 }
 
 // call sends one request and returns the status, the body and the headers.

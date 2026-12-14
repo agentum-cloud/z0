@@ -22,22 +22,22 @@ const Root = "github.com/agentum-cloud/z0"
 var Layer = map[string]int{
 	"internal/version": -1, "internal/wirejson": -1, "internal/layerrule": -1, "internal/generate": 0, "internal/model": 0, "internal/engine": 1, "internal/condition": 1,
 	"internal/versionlife": 1, "internal/postgres": 2, "internal/migrate": 2, "internal/decision": 2, "internal/flow": 2, "internal/approval": 2,
-	"internal/rest": 3, "internal/outbox": 3, "internal/explorer": 3, "internal/testdb": 3, "internal/mcp": 0,
+	"internal/rest": 3, "internal/outbox": 3, "internal/explorer": 3, "internal/testdb": 3, "internal/mcp": 0, "pgtest": 0,
 	".": 5, "storagetest": 6, "lifecycle": 6,
 	"cmd/z0": 6, "examples/policy": 6, "internal/decision/fixture": 6, "internal/decision/apptest": 7, "internal/decision/apptest/company": 7, "internal/decision/apptest/prop": 8, "internal/repo": 8,
 }
 
 // Leaves are the packages that no package imports but the facade (and tests): the stores and the migrations are chosen in one place,
 // run.go, so a package of the layer above them (rest, outbox) cannot reach for the one store it was not given. internal/testdb is one
-// too: production code cannot import the test database helper (leafMay).
-var Leaves = []string{"internal/postgres", "internal/migrate", "internal/testdb"}
+// too, and pgtest, the scratch databases under it: production code cannot import the test database helpers (leafMay).
+var Leaves = []string{"internal/postgres", "internal/migrate", "internal/testdb", "pgtest"}
 
 // testMay lists, for a package, what its test files may import although it is of the same or a higher layer. The tests of the
-// stores use the shared test support (storagetest, internal/testdb), from any package. The tests of internal/postgres make their tables
+// stores use the shared test support (storagetest, internal/testdb, pgtest), from any package. The tests of internal/postgres make their tables
 // with the DDL of internal/migrate, a package of the same layer, serve handlers (internal/rest) and read the outbox (internal/outbox)
 // in the store suite.
 var testMay = map[string][]string{
-	"":                  {"storagetest", "internal/testdb"},
+	"":                  {"storagetest", "internal/testdb", "pgtest"},
 	"internal/postgres": {"internal/migrate", "internal/rest", "internal/outbox"},
 }
 
@@ -46,16 +46,16 @@ func testMayImport(from, to string) bool {
 }
 
 // leafMay says whether a non-test file of the package from may import the leaf to: the root package may import any leaf but the test
-// database helper (the root reaches it from test files only, testMay); the helper opens postgres and migrate; the test support of
-// internal/decision/apptest may import the helper. So production code never imports internal/testdb.
+// database helpers (the root reaches them from test files only, testMay); internal/testdb opens postgres, migrate and pgtest; the test
+// support of internal/decision/apptest may import the helpers. So production code never imports internal/testdb or pgtest.
 func leafMay(from, to string) bool {
 	switch from {
 	case ".":
-		return to != "internal/testdb"
+		return to != "internal/testdb" && to != "pgtest"
 	case "internal/testdb":
-		return to == "internal/postgres" || to == "internal/migrate"
+		return to == "internal/postgres" || to == "internal/migrate" || to == "pgtest"
 	}
-	return to == "internal/testdb" && strings.HasPrefix(from, "internal/decision/apptest")
+	return (to == "internal/testdb" || to == "pgtest") && strings.HasPrefix(from, "internal/decision/apptest")
 }
 
 // Rel is the directory of the package path inside the module mod: "." for the root package, and path itself when it is not of the module.

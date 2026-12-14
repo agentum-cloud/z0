@@ -19,6 +19,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -36,7 +37,7 @@ const pingBudget = 30 * time.Second
 // (postgres.Config), after change has altered the configuration.
 func poolOf(t *testing.T, direct *pgxpool.Pool, addr string, change func(*pgxpool.Config)) *pgxpool.Pool {
 	t.Helper()
-	u, err := url.Parse(testdb.DSN())
+	u, err := url.Parse(pgtest.DSN())
 	if err != nil {
 		t.Fatal(err)
 	}

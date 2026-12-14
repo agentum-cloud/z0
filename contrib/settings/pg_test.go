@@ -17,7 +17,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/settings"
-	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // pg is the database of one test: its url, and the option that makes an App use a pool of it.
@@ -33,7 +33,7 @@ func newPG(t *testing.T) pg {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u := testdb.FromDDL(t, string(schema))
+	u := pgtest.FromDDL(t, string(schema))
 	pool, err := pgxpool.New(context.Background(), u)
 	if err != nil {
 		t.Fatal(err)
