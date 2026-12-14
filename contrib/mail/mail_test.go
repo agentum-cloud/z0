@@ -455,7 +455,7 @@ func TestNoRowNoStart(t *testing.T) {
 func TestToIsOneAddress(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, rowMail, rowWriter, rowAlice)
-	for _, to := range []string{"a@b.test\r\nBcc: x@y.test", "A <a@b.test>", "a@b.test, c@d.test", "a@b.test;c@d.test", "a@b@c.test", "a b@c.test", "@b.test", "a@"} {
+	for _, to := range []string{"a@b.test\r\nBcc: x@y.test", "A <a@b.test>", "a@b.test, c@d.test", "a@b.test;c@d.test", "-oQ/tmp/-X/var/www/x.php@b.test", "-a@b.test", "a@b@c.test", "a b@c.test", "@b.test", "a@"} {
 		body, _ := json.Marshal(map[string]any{"to": to, "purpose": "x"})
 		if c, b := g.as("alice", "POST", "/mails", string(body)); c != 400 || !strings.Contains(b, `"field":"/to"`) {
 			t.Errorf("%q: %d %s", to, c, b)
@@ -532,5 +532,42 @@ func TestTheLastAttemptWipesBeforeTheSend(t *testing.T) {
 	}
 	if held != secret || inRow != nil {
 		t.Fatalf("the Message held %q, the row %v", held, inRow)
+	}
+}
+
+// M1 and L1 of the review of W5-M: a life of 0 or less (a writer that computes the time left, an invitation sent at its end) is run out, dropped and never
+// sent as "no end"; a life over a year is refused at the create.
+func TestALifeOfZeroOrLessIsDroppedNotSentAsNoEnd(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, rowMail, rowWriter, rowAlice)
+	for _, s := range []string{"0", "-5"} {
+		rec := msg("l@example.com")
+		rec["expires_in"] = json.Number(s)
+		if st := g.ends(g.write(rec)); st != "dropped" {
+			t.Fatalf("expires_in %s ended %s", s, st)
+		}
+	}
+	if n := g.sink.count(); n != 0 {
+		t.Fatalf("the Transport got %+v", g.sink.got)
+	}
+	if c, b := g.as("alice", "POST", "/mails", `{"to":"a@b.test","purpose":"x","expires_in":31536001}`); c != 400 || !strings.Contains(b, `"field":"/expires_in"`) {
+		t.Fatalf("a life over a year: %d %s", c, b)
+	}
+}
+
+// L1: the time left never exceeds the writer's expires_in, whatever the clock of the creator said (an event 5 minutes ahead).
+func TestTheTimeLeftNeverExceedsWhatTheWriterGave(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, rowMail, rowWriter)
+	g.sink.err = errors.New("smtp down")
+	id := g.write(msg("m@example.com"))
+	time.Sleep(200 * time.Millisecond)
+	var got mail.Message
+	send := func(_ context.Context, m mail.Message) error { got = m; return nil }
+	if err := mail.Deliver(g.app.Context(context.Background()), g.h, send, z0.Event{ID: "e", RecordID: id, Attempt: 5, At: time.Now().Add(5 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if got.ExpiresIn <= 9*time.Minute+59*time.Second || got.ExpiresIn > 10*time.Minute {
+		t.Fatalf("a creator 5 minutes ahead gave %v", got.ExpiresIn)
 	}
 }

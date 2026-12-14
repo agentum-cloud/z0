@@ -10,7 +10,7 @@ z0.Run(schemas, mailPlugin, z0.WithSeed(seed) /* the two rows below */)
 
 ## The resource
 
-`mail` has `purpose` (what the message is for: the Transport renders by it), `ref` (the record it is about), `to` (one address: no name, list, quote, bracket or line break, so a header built from it holds no other), `locale`, `expires_in` (seconds, from the create), `code` (a **Secret**) and `state`. A create always starts at `queued`. Only the handler named `mail` patches or deletes a row (`Only`); every other write of one is a 403 whatever the rows say.
+`mail` has `purpose` (what the message is for: the Transport renders by it), `ref` (the record it is about), `to` (one address: no name, list, quote, bracket or line break, so a header built from it holds no other, and no leading hyphen, so a command line is never given an option), `locale`, `expires_in` (seconds, from the create, at most a year; a writer with no end leaves it out, and 0 or less is a code run out), `code` (a **Secret**) and `state`. A create always starts at `queued`. Only the handler named `mail` patches or deletes a row (`Only`); every other write of one is a 403 whatever the rows say.
 
 ## The rows the app writes
 
@@ -32,7 +32,7 @@ A row that lets a writer create a mail lets its holder make the app send any pur
 - At least once, 20 attempts, a 90 s lease. An error of the Transport is retried; the text is stored in the outbox row, so it must not hold the code. The last failure ends the row `failed`.
 - A crash between the send and the wipe sends twice. A provider that dedups does it by `Message.ID` (the record's id, the same at every redelivery).
 - A redelivery of an ended row sends nothing.
-- `Message.ExpiresIn` is the time left at the delivery (`expires_in` less the time since the create, rounded up to a second). A message with none left is `dropped` and not sent.
+- `Message.ExpiresIn` is the time left at the delivery (`expires_in` less the time since the create, rounded up to a second; the create's instant is that of the request that made it, also for a write in a goroutine after it). A message with none left (or an `expires_in` of 0 or less) is `dropped` and not sent; the time left never exceeds `expires_in`, whatever the clocks say.
 - On the last attempt the code is wiped before the Transport runs, so a crash in it leaves no code in a queued row. The one window left is a crash before that commit: the row stays `queued` with its code until the outbox redelivers it, and a process that is gone for good leaves it there.
 
 ## The setting `mail.send.enabled`

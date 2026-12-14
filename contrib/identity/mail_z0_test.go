@@ -54,6 +54,40 @@ func TestMailGoesThroughThePlugin(t *testing.T) {
 	}
 }
 
+// L3 of the review of W5-M: expires_in of the mail is what is left of the code's life when the row is made, not the whole life: a create that
+// waits (a table lock held for 3 s, as a loaded database would) is told to the Transport as the time left of the code, not of the row.
+func TestMailExpiresInCountsFromTheCodesIssue(t *testing.T) {
+	t.Parallel()
+	got := make(chan mail.Message, 4)
+	r := newMailRig(t, func(_ context.Context, m mail.Message) error { got <- m; return nil })
+	if _, err := identity.AddUser(context.Background(), r.pool, "late@example.com", "correct horse battery"); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := r.pool.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Rollback(context.Background()) }()
+	if _, err := lock.Exec(context.Background(), `LOCK TABLE mails IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	if c, out, _ := r.do(t, "POST", "/auth/otp", "", `{"email":"late@example.com","purpose":"reset"}`); c != 202 {
+		t.Fatalf("otp: %d %v", c, out)
+	}
+	time.Sleep(3 * time.Second)
+	if err := lock.Commit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-got:
+		if m.ExpiresIn <= 9*time.Minute+50*time.Second || m.ExpiresIn > 9*time.Minute+57*time.Second {
+			t.Fatalf("the code was issued 3 s before the row, its time left is %v", m.ExpiresIn)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("no mail reached the Transport")
+	}
+}
+
 // T4: the mails being queued are bounded. With every slot taken, a request for a code still answers 202 and queues nothing (logged); once a
 // slot is free the next one is delivered.
 func TestMailSlotsBound(t *testing.T) {

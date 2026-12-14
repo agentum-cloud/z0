@@ -38,14 +38,21 @@ type Mail struct{ z0.Schema }
 const (
 	queued  = "queued"
 	sent    = "sent"
-	dropped = "dropped" // mail.send.enabled was off at the delivery
+	dropped = "dropped" // mail.send.enabled was off at the delivery, or the code had run out
 	failed  = "failed"  // the attempts are spent
 )
 
-const attempts = 20
+const (
+	attempts = 20
+	maxLife  = 365 * 24 * 3600 // the most a code may be good for (a year): the seconds never overflow a Duration
+)
 
-// address is one address: no control, space, comma, semicolon, colon, bracket, quote or second @, so a header built from it holds no other.
-const address = `^[^\x00-\x20\x7f@,;:<>()\[\]\\"]+@[^\x00-\x20\x7f@,;:<>()\[\]\\"]+$`
+// address is one address: no control, space, comma, semicolon, colon, bracket, quote or second @, so a header built from it holds no other,
+// and it does not begin with a hyphen, so a Transport that hands it to a command line (sendmail) is never given an option.
+const (
+	notAddress = `\x00-\x20\x7f@,;:<>()\[\]\\"`
+	address    = `^[^-` + notAddress + `][^` + notAddress + `]*@[^` + notAddress + `]+$`
+)
 
 // Fields lists the members of a row.
 func (Mail) Fields() []z0.Field {
@@ -54,7 +61,7 @@ func (Mail) Fields() []z0.Field {
 		z0.String("ref").MaxLen(36).Optional().Comment("The record the message is about (an invitation's id)."),
 		z0.String("to").MaxLen(320).Pattern(address).Comment("One address, nothing else (no name, no list, no line break)."),
 		z0.String("locale").MaxLen(100).Optional().Comment("The Accept-Language the request carried."),
-		z0.Int("expires_in").Optional().Comment("Seconds the code is good for, counted from the create; the Transport is told what is left."),
+		z0.Int("expires_in").Optional().Max(maxLife).Comment("Seconds the code is good for, counted from the create; the Transport is told what is left. A writer with no end leaves it out: 0 or less is run out."),
 		z0.String("code").MaxLen(512).Optional().Secret().Comment("A code or token for the Transport alone, wiped when the row ends."),
 		z0.Enum("state").Values(queued, sent, dropped, failed).Default(queued).Filter().Comment("Forced to queued at the create; the handler ends it."),
 	}
@@ -133,14 +140,14 @@ func deliver(ctx context.Context, h z0.Handler, send Transport, e z0.Event) erro
 			return finish(tx, dropped)
 		}
 		m = Message{ID: e.RecordID, To: text(rec["to"]), Purpose: text(rec["purpose"]), Ref: text(rec["ref"]), Code: text(rec["code"]), Locale: text(rec["locale"])}
-		if n, ok := rec["expires_in"].(json.Number); ok { // the number of a record is a json.Number
-			if s, _ := n.Int64(); s > 0 {
-				left := time.Duration(s)*time.Second - z0.At(tx.Context()).Sub(e.At) // e.At is the create's instant: a late retry is not told the code is good for its whole life
-				if left <= 0 {
-					return finish(tx, dropped)
-				}
-				m.ExpiresIn = (left + time.Second - 1).Truncate(time.Second) // never 0, which means no end
+		if n, ok := rec["expires_in"].(json.Number); ok { // the number of a record is a json.Number; a writer with no end leaves the member out
+			s, _ := n.Int64()
+			life := time.Duration(s) * time.Second
+			left := min(life, life-z0.At(tx.Context()).Sub(e.At)) // e.At is the create's instant: a late retry is not told the code is good for its whole life, nor a skewed clock for more than the writer gave
+			if s <= 0 || left <= 0 {                              // 0 or less is a code run out (an invitation sent at its end), never "no end"
+				return finish(tx, dropped)
 			}
+			m.ExpiresIn = (left + time.Second - 1).Truncate(time.Second) // never 0, which means no end
 		}
 		due = true
 		if last { // the code is gone before the send: a crash in it, or an end that fails, leaves no code in a queued row
