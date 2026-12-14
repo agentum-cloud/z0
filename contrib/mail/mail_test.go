@@ -11,18 +11,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 const secret = "7391-SECRET-code" // the code of every test: it must be found nowhere once the row ends
@@ -77,34 +76,16 @@ func newRig(t *testing.T, rows ...string) *rig {
 
 func build(t *testing.T, policy []byte) (*rig, error) {
 	t.Helper()
-	admin := "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
-	if u := os.Getenv("Z0_TEST_PG"); u != "" {
-		admin = u
-	}
 	ctx := context.Background()
-	c, err := pgx.Connect(ctx, admin)
-	if err != nil {
-		t.Fatalf("no PostgreSQL: %v", err)
-	}
-	name := fmt.Sprintf("mail_%d", time.Now().UnixNano())
-	if _, err := c.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = c.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); _ = c.Close(ctx) })
-	u, _ := url.Parse(admin)
-	u.Path = "/" + name
-	pool, err := pgxpool.New(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
 	ddl, err := os.ReadFile("testdata/schema.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, string(ddl)); err != nil {
+	pool, err := pgxpool.New(ctx, pgtest.FromDDL(t, string(ddl)))
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(pool.Close)
 	g := &rig{t: t, pool: pool, sink: &sink{}}
 	var plug, wplug z0.Option
 	g.h, plug = mail.New(g.sink.send)
