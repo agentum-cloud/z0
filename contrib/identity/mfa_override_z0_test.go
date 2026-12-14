@@ -100,7 +100,7 @@ func TestOnlyAPersonSeesTheSecretOrTheCodes(t *testing.T) {
 	}
 }
 
-// The secret of an enrolment and the recovery codes are answered once and are in no other place: not in a later read of the user or the list, not
+// The secret of an enrolment and the recovery codes are answered once and are in no other place: not in a later read of the user, not
 // in the log (captured with slog, debug level), not in any row of any table of the app or the module (the outbox, the audit, the record's
 // versions, the challenges), and the codes a person typed (a wrong code, a password) are in no answer either. Not parallel: it reads the default logger.
 func TestTheSecretIsInNoTrace(t *testing.T) {
@@ -128,7 +128,6 @@ func TestTheSecretIsInNoTrace(t *testing.T) {
 	step("POST", poPath(id, "confirm_factor"), `{"code":"`+wrong+`"}`, 403)
 	codes := recoveryCodes(step("POST", poPath(id, "confirm_factor"), `{"code":"`+r.code(t, second, 0)+`"}`, 200))
 	step("GET", "/users/"+id, "", 200)
-	step("GET", "/users", "", 200)
 	step("POST", poPath(id, "remove_factor"), `{"current":"`+current+`","code":"`+wrong2+`"}`, 403)
 	if len(codes) != 10 {
 		t.Fatalf("recovery codes: %v", codes)

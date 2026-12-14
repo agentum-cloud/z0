@@ -46,7 +46,7 @@ var memberPatches = map[string]string{
 	`{"mfa_confirmed_at":"2001-01-01T00:00:00Z"}`:                     "generated",
 	`{"recovery_left":5}`:                                             "generated",
 	`{"mfa_pending_until":"2030-01-01T00:00:00Z"}`:                    "generated",
-	`{"mfa_locked_until":null}`:                                       "generated",
+	`{"mfa_locked_until":"2030-01-01T00:00:00Z"}`:                     "generated", // a null would repeat the stored one: a replace may repeat what a get showed
 	`{"credentials_changed_at":null}`:                                 "immutable",
 	`{"credentials_changed_at":"2001-01-01T00:00:00Z"}`:               "immutable",
 	`{"email":"victim@example.com","email_key":"victim@example.com"}`: "immutable",
