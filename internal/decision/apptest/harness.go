@@ -617,8 +617,10 @@ func (w *World) Put(res, doc string) {
 			hdr = append(hdr, "If-Match", match)
 		}
 		code, out := w.Call("ann", method, path, body, hdr...)
-		// A write that loses its retries under the parallel gate (409 contention, 503 timeout) rolled back whole: send it again, up to 5 times.
-		for try := 0; try < 5 && (code == 503 || code == 409 && bytes.Contains(out, []byte(`"contention"`))); try++ {
+		// A write that loses its retries (409 contention, 503 timeout) rolled back whole: send it again. A request has two seconds of retries
+		// (postgres.RetryBudget); a world has one client, and on the one PostgreSQL of a parallel gate its write can still be refused for longer
+		// (the gate of 2026-12-15 lost six sends in a row), so it is sent again for a minute, not a count of tries.
+		for end := time.Now().Add(time.Minute); (code == 503 || code == 409 && bytes.Contains(out, []byte(`"contention"`))) && time.Now().Before(end); {
 			code, out = w.Call("ann", method, path, body, hdr...)
 		}
 		if code/100 != 2 {
