@@ -4224,6 +4224,480 @@
         ],
         "type": "object"
       },
+      "outbox_message": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "The name of the move the write was, none for a plain write.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "attempts": {
+            "description": "The claims made so far.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "due_at": {
+            "description": "When the row may next be claimed.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "event_id": {
+            "description": "The id of the event: the rows of its handlers share it.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "handler": {
+            "description": "The handler this row is for.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "last_error": {
+            "description": "The error of the last failed delivery.",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "op": {
+            "description": "The operation of the write: create, update, patch, delete or restore.",
+            "maxLength": 20,
+            "type": "string"
+          },
+          "record_id": {
+            "description": "The record the write touched. Not an edge: the record may be gone.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "request_id": {
+            "description": "The id of the request that made the write.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "resource": {
+            "description": "The resource the write was on.",
+            "maxLength": 40,
+            "type": "string"
+          },
+          "status": {
+            "description": "pending, claimed by a runner, delivered, or dead after too many claims.",
+            "enum": [
+              "pending",
+              "claimed",
+              "delivered",
+              "dead"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "outbox_message_create": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "The name of the move the write was, none for a plain write.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "attempts": {
+            "description": "The claims made so far.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "due_at": {
+            "description": "When the row may next be claimed.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "event_id": {
+            "description": "The id of the event: the rows of its handlers share it.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "handler": {
+            "description": "The handler this row is for.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "id": {
+            "description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "last_error": {
+            "description": "The error of the last failed delivery.",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "op": {
+            "description": "The operation of the write: create, update, patch, delete or restore.",
+            "maxLength": 20,
+            "type": "string"
+          },
+          "record_id": {
+            "description": "The record the write touched. Not an edge: the record may be gone.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "request_id": {
+            "description": "The id of the request that made the write.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "resource": {
+            "description": "The resource the write was on.",
+            "maxLength": 40,
+            "type": "string"
+          },
+          "status": {
+            "description": "pending, claimed by a runner, delivered, or dead after too many claims.",
+            "enum": [
+              "pending",
+              "claimed",
+              "delivered",
+              "dead"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "handler",
+          "resource",
+          "record_id",
+          "op",
+          "status",
+          "attempts",
+          "due_at",
+          "event_id"
+        ],
+        "type": "object"
+      },
+      "outbox_message_patch": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "The name of the move the write was, none for a plain write.",
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attempts": {
+            "description": "The claims made so far.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "due_at": {
+            "description": "When the row may next be claimed.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "event_id": {
+            "description": "The id of the event: the rows of its handlers share it.",
+            "maxLength": 36,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "handler": {
+            "description": "The handler this row is for.",
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_error": {
+            "description": "The error of the last failed delivery.",
+            "maxLength": 500,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "op": {
+            "description": "The operation of the write: create, update, patch, delete or restore.",
+            "maxLength": 20,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "record_id": {
+            "description": "The record the write touched. Not an edge: the record may be gone.",
+            "maxLength": 36,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_id": {
+            "description": "The id of the request that made the write.",
+            "maxLength": 100,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource": {
+            "description": "The resource the write was on.",
+            "maxLength": 40,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "pending, claimed by a runner, delivered, or dead after too many claims.",
+            "enum": [
+              "pending",
+              "claimed",
+              "delivered",
+              "dead",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "outbox_message_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "The name of the move the write was, none for a plain write.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "attempts": {
+            "description": "The claims made so far.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "due_at": {
+            "description": "When the row may next be claimed.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "event_id": {
+            "description": "The id of the event: the rows of its handlers share it.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "handler": {
+            "description": "The handler this row is for.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "last_error": {
+            "description": "The error of the last failed delivery.",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "op": {
+            "description": "The operation of the write: create, update, patch, delete or restore.",
+            "maxLength": 20,
+            "type": "string"
+          },
+          "record_id": {
+            "description": "The record the write touched. Not an edge: the record may be gone.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "request_id": {
+            "description": "The id of the request that made the write.",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "resource": {
+            "description": "The resource the write was on.",
+            "maxLength": 40,
+            "type": "string"
+          },
+          "status": {
+            "description": "pending, claimed by a runner, delivered, or dead after too many claims.",
+            "enum": [
+              "pending",
+              "claimed",
+              "delivered",
+              "dead"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "handler",
+          "resource",
+          "record_id",
+          "op",
+          "status",
+          "attempts",
+          "due_at",
+          "event_id"
+        ],
+        "type": "object"
+      },
       "problem": {
         "properties": {
           "code": {
@@ -5972,7 +6446,7 @@
     },
     "securitySchemes": {
       "bearer": {
-        "description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. The scope names the schema derives, which the service checks for a token that asks for it (one scope for each operation, none implies another): customers:list customers:create customers:read customers:update customers:patch customers:delete customers:restore customers:erase orders:list orders:create orders:read orders:update orders:patch orders:delete orders:restore orders:erase products:list products:create products:read products:update products:patch products:delete products:restore products:erase decisions:list decisions:create decisions:read decisions:update decisions:patch decisions:delete decisions:restore decisions:erase decisions:activate decisions:evaluate decision_versions:list decision_versions:create decision_versions:read decision_versions:delete decision_versions:erase flows:list flows:create flows:read flows:update flows:patch flows:delete flows:restore flows:erase flows:activate flow_versions:list flow_versions:create flow_versions:read flow_versions:delete flow_versions:erase flow_runs:list flow_runs:create flow_runs:read flow_runs:update flow_runs:patch flow_runs:delete flow_runs:restore flow_runs:erase flow_runs:retry flow_runs:pause flow_runs:resume flow_runs:compensate flow_runs:terminate flow_steps:list flow_steps:create flow_steps:read flow_steps:update flow_steps:patch flow_steps:delete flow_steps:restore flow_steps:erase flow_waits:list flow_waits:create flow_waits:read flow_waits:update flow_waits:patch flow_waits:delete flow_waits:restore flow_waits:erase flow_scans:list flow_scans:create flow_scans:read flow_scans:update flow_scans:patch flow_scans:delete flow_scans:restore flow_scans:erase approval_requests:list approval_requests:create approval_requests:read approval_requests:update approval_requests:patch approval_requests:delete approval_requests:restore approval_requests:erase approval_requests:cancel approvals:list approvals:create approvals:read approvals:delete approvals:erase",
+        "description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. The scope names the schema derives, which the service checks for a token that asks for it (one scope for each operation, none implies another): customers:list customers:create customers:read customers:update customers:patch customers:delete customers:restore customers:erase orders:list orders:create orders:read orders:update orders:patch orders:delete orders:restore orders:erase products:list products:create products:read products:update products:patch products:delete products:restore products:erase outbox_messages:list outbox_messages:read outbox_messages:retry outbox_messages:discard decisions:list decisions:create decisions:read decisions:update decisions:patch decisions:delete decisions:restore decisions:erase decisions:activate decisions:evaluate decision_versions:list decision_versions:create decision_versions:read decision_versions:delete decision_versions:erase flows:list flows:create flows:read flows:update flows:patch flows:delete flows:restore flows:erase flows:activate flow_versions:list flow_versions:create flow_versions:read flow_versions:delete flow_versions:erase flow_runs:list flow_runs:create flow_runs:read flow_runs:update flow_runs:patch flow_runs:delete flow_runs:restore flow_runs:erase flow_runs:retry flow_runs:pause flow_runs:resume flow_runs:compensate flow_runs:terminate flow_steps:list flow_steps:create flow_steps:read flow_steps:update flow_steps:patch flow_steps:delete flow_steps:restore flow_steps:erase flow_waits:list flow_waits:create flow_waits:read flow_waits:update flow_waits:patch flow_waits:delete flow_waits:restore flow_waits:erase flow_scans:list flow_scans:create flow_scans:read flow_scans:update flow_scans:patch flow_scans:delete flow_scans:restore flow_scans:erase approval_requests:list approval_requests:create approval_requests:read approval_requests:update approval_requests:patch approval_requests:delete approval_requests:restore approval_requests:erase approval_requests:cancel approvals:list approvals:create approvals:read approvals:delete approvals:erase",
         "scheme": "bearer",
         "type": "http"
       }
@@ -8941,6 +9415,70 @@
                               "format": "uuid",
                               "type": "string"
                             },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "retry"
+                            },
+                            "resource": {
+                              "const": "outbox_messages"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "discard"
+                            },
+                            "resource": {
+                              "const": "outbox_messages"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
                             "body": {
                               "$ref": "#/components/schemas/decision_create"
                             },
@@ -10905,6 +11443,7 @@
                               "compensate",
                               "create",
                               "delete",
+                              "discard",
                               "erase",
                               "evaluate",
                               "patch",
@@ -10927,6 +11466,9 @@
                               },
                               {
                                 "$ref": "#/components/schemas/product"
+                              },
+                              {
+                                "$ref": "#/components/schemas/outbox_message"
                               },
                               {
                                 "$ref": "#/components/schemas/decision"
@@ -25654,6 +26196,510 @@
           }
         },
         "summary": "bring a deleted record back"
+      }
+    },
+    "/outbox_messages": {
+      "get": {
+        "operationId": "list_outbox_messages",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the next value of the previous page; it belongs to the sort that made it",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "a - in front sorts downwards; the record id breaks ties",
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "also list the deleted records",
+            "in": "query",
+            "name": "include_deleted",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "id equal to one of the values",
+            "explode": false,
+            "in": "query",
+            "name": "id_in",
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "description": "created_at greater than the value",
+            "in": "query",
+            "name": "created_at_gt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at greater than or equal to the value",
+            "in": "query",
+            "name": "created_at_gte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at less than the value",
+            "in": "query",
+            "name": "created_at_lt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at less than or equal to the value",
+            "in": "query",
+            "name": "created_at_lte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at greater than the value",
+            "in": "query",
+            "name": "updated_at_gt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at greater than or equal to the value",
+            "in": "query",
+            "name": "updated_at_gte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at less than the value",
+            "in": "query",
+            "name": "updated_at_lt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at less than or equal to the value",
+            "in": "query",
+            "name": "updated_at_lte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "handler equal to the value",
+            "in": "query",
+            "name": "handler",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "resource equal to the value",
+            "in": "query",
+            "name": "resource",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "record_id equal to the value",
+            "in": "query",
+            "name": "record_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "op equal to the value",
+            "in": "query",
+            "name": "op",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "status equal to the value",
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "enum": [
+                "pending",
+                "claimed",
+                "delivered",
+                "dead"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "status equal to one of the values",
+            "explode": false,
+            "in": "query",
+            "name": "status_in",
+            "schema": {
+              "items": {
+                "enum": [
+                  "pending",
+                  "claimed",
+                  "delivered",
+                  "dead"
+                ],
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "description": "event_id equal to the value",
+            "in": "query",
+            "name": "event_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/outbox_message"
+                      },
+                      "type": "array"
+                    },
+                    "next": {
+                      "description": "cursor of the next page; absent on the last page",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "a page of outbox_messages",
+            "headers": {
+              "Link": {
+                "description": "the first and the next page (RFC 8288): \u003chref\u003e; rel=\"first\", \u003chref\u003e; rel=\"next\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid parameter"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "List outbox messages"
+      }
+    },
+    "/outbox_messages/{id}": {
+      "get": {
+        "operationId": "get_outbox_message",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/outbox_message"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "outbox_message",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "Get outbox message"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/outbox_messages/{id}/discard": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "discard_outbox_message",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "done"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "no such row, or the policy hides it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not_dead: the row is not one this action may change; stale: it changed after it was judged"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "an error"
+          }
+        },
+        "summary": "Delete a dead outbox row, or an orphan"
+      }
+    },
+    "/outbox_messages/{id}/retry": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "retry_outbox_message",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "done"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "no such row, or the policy hides it"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not_dead: the row is not one this action may change; stale: it changed after it was judged"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "an error"
+          }
+        },
+        "summary": "Put a dead outbox row back to pending"
       }
     },
     "/products": {

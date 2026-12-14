@@ -1085,6 +1085,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/outbox_messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List outbox messages */
+        get: operations["list_outbox_messages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/outbox_messages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Get outbox message */
+        get: operations["get_outbox_message"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/outbox_messages/{id}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete a dead outbox row, or an orphan */
+        post: operations["discard_outbox_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/outbox_messages/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put a dead outbox row back to pending */
+        post: operations["retry_outbox_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/products": {
         parameters: {
             query?: never;
@@ -2798,6 +2872,186 @@ export interface components {
             readonly version?: number;
             /** Format: uri */
             website?: string;
+        };
+        outbox_message: {
+            /** @description The name of the move the write was, none for a plain write. */
+            action?: string;
+            /**
+             * Format: int64
+             * @description The claims made so far.
+             */
+            attempts?: number;
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /**
+             * Format: date-time
+             * @description When the row may next be claimed.
+             */
+            due_at?: string;
+            /** @description The id of the event: the rows of its handlers share it. */
+            event_id?: string;
+            /** @description The handler this row is for. */
+            handler?: string;
+            /** Format: uuid */
+            readonly id: string;
+            /** @description The error of the last failed delivery. */
+            last_error?: string;
+            /** @description The operation of the write: create, update, patch, delete or restore. */
+            op?: string;
+            /** @description The record the write touched. Not an edge: the record may be gone. */
+            record_id?: string;
+            /** @description The id of the request that made the write. */
+            request_id?: string;
+            /** @description The resource the write was on. */
+            resource?: string;
+            /**
+             * @description pending, claimed by a runner, delivered, or dead after too many claims.
+             * @enum {string}
+             */
+            status?: "pending" | "claimed" | "delivered" | "dead";
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly updated_by?: string;
+            /** Format: int64 */
+            readonly version: number;
+        };
+        outbox_message_create: {
+            /** @description The name of the move the write was, none for a plain write. */
+            action?: string;
+            /**
+             * Format: int64
+             * @description The claims made so far.
+             */
+            attempts: number;
+            /** Format: date-time */
+            readonly created_at?: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /**
+             * Format: date-time
+             * @description When the row may next be claimed.
+             */
+            due_at: string;
+            /** @description The id of the event: the rows of its handlers share it. */
+            event_id: string;
+            /** @description The handler this row is for. */
+            handler: string;
+            /**
+             * Format: uuid
+             * @description optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409
+             */
+            id?: string;
+            /** @description The error of the last failed delivery. */
+            last_error?: string;
+            /** @description The operation of the write: create, update, patch, delete or restore. */
+            op: string;
+            /** @description The record the write touched. Not an edge: the record may be gone. */
+            record_id: string;
+            /** @description The id of the request that made the write. */
+            request_id?: string;
+            /** @description The resource the write was on. */
+            resource: string;
+            /**
+             * @description pending, claimed by a runner, delivered, or dead after too many claims.
+             * @enum {string}
+             */
+            status: "pending" | "claimed" | "delivered" | "dead";
+            /** Format: date-time */
+            readonly updated_at?: string;
+            readonly updated_by?: string;
+            /** Format: int64 */
+            readonly version?: number;
+        };
+        outbox_message_patch: {
+            /** @description The name of the move the write was, none for a plain write. */
+            action?: string | null;
+            /**
+             * Format: int64
+             * @description The claims made so far.
+             */
+            attempts?: number | null;
+            /**
+             * Format: date-time
+             * @description When the row may next be claimed.
+             */
+            due_at?: string | null;
+            /** @description The id of the event: the rows of its handlers share it. */
+            event_id?: string | null;
+            /** @description The handler this row is for. */
+            handler?: string | null;
+            /** @description The error of the last failed delivery. */
+            last_error?: string | null;
+            /** @description The operation of the write: create, update, patch, delete or restore. */
+            op?: string | null;
+            /** @description The record the write touched. Not an edge: the record may be gone. */
+            record_id?: string | null;
+            /** @description The id of the request that made the write. */
+            request_id?: string | null;
+            /** @description The resource the write was on. */
+            resource?: string | null;
+            /**
+             * @description pending, claimed by a runner, delivered, or dead after too many claims.
+             * @enum {string|null}
+             */
+            status?: "pending" | "claimed" | "delivered" | "dead" | null;
+        };
+        outbox_message_replace: {
+            /** @description The name of the move the write was, none for a plain write. */
+            action?: string;
+            /**
+             * Format: int64
+             * @description The claims made so far.
+             */
+            attempts: number;
+            /** Format: date-time */
+            readonly created_at?: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /**
+             * Format: date-time
+             * @description When the row may next be claimed.
+             */
+            due_at: string;
+            /** @description The id of the event: the rows of its handlers share it. */
+            event_id: string;
+            /** @description The handler this row is for. */
+            handler: string;
+            /** Format: uuid */
+            readonly id?: string;
+            /** @description The error of the last failed delivery. */
+            last_error?: string;
+            /** @description The operation of the write: create, update, patch, delete or restore. */
+            op: string;
+            /** @description The record the write touched. Not an edge: the record may be gone. */
+            record_id: string;
+            /** @description The id of the request that made the write. */
+            request_id?: string;
+            /** @description The resource the write was on. */
+            resource: string;
+            /**
+             * @description pending, claimed by a runner, delivered, or dead after too many claims.
+             * @enum {string}
+             */
+            status: "pending" | "claimed" | "delivered" | "dead";
+            /** Format: date-time */
+            readonly updated_at?: string;
+            readonly updated_by?: string;
+            /** Format: int64 */
+            readonly version?: number;
         };
         problem: {
             /**
@@ -4857,6 +5111,34 @@ export interface operations {
                          * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
                          */
                         approval_request?: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "retry";
+                        /** @constant */
+                        resource: "outbox_messages";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "discard";
+                        /** @constant */
+                        resource: "outbox_messages";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["decision_create"];
                         /** @constant */
                         op: "create";
@@ -5701,8 +5983,8 @@ export interface operations {
                         dry_run?: boolean;
                         results: {
                             /** @enum {string} */
-                            op: "activate" | "cancel" | "compensate" | "create" | "delete" | "erase" | "evaluate" | "patch" | "pause" | "restore" | "resume" | "retry" | "terminate" | "update";
-                            record?: components["schemas"]["customer"] | components["schemas"]["order"] | components["schemas"]["product"] | components["schemas"]["decision"] | components["schemas"]["decision_evaluation"] | components["schemas"]["decision_version"] | components["schemas"]["flow"] | components["schemas"]["flow_version"] | components["schemas"]["flow_run"] | components["schemas"]["flow_step"] | components["schemas"]["flow_wait"] | components["schemas"]["flow_scan"] | components["schemas"]["approval_request"] | components["schemas"]["approval"];
+                            op: "activate" | "cancel" | "compensate" | "create" | "delete" | "discard" | "erase" | "evaluate" | "patch" | "pause" | "restore" | "resume" | "retry" | "terminate" | "update";
+                            record?: components["schemas"]["customer"] | components["schemas"]["order"] | components["schemas"]["product"] | components["schemas"]["outbox_message"] | components["schemas"]["decision"] | components["schemas"]["decision_evaluation"] | components["schemas"]["decision_version"] | components["schemas"]["flow"] | components["schemas"]["flow_version"] | components["schemas"]["flow_run"] | components["schemas"]["flow_step"] | components["schemas"]["flow_wait"] | components["schemas"]["flow_scan"] | components["schemas"]["approval_request"] | components["schemas"]["approval"];
                             /** @description the status the same operation alone would answer with */
                             status: number;
                         }[];
@@ -14362,6 +14644,254 @@ export interface operations {
                 };
             };
             /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    list_outbox_messages: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description the next value of the previous page; it belongs to the sort that made it */
+                cursor?: string;
+                /** @description a - in front sorts downwards; the record id breaks ties */
+                sort?: "created_at" | "-created_at" | "updated_at" | "-updated_at";
+                /** @description also list the deleted records */
+                include_deleted?: boolean;
+                /** @description id equal to one of the values */
+                id_in?: string[];
+                /** @description created_at greater than the value */
+                created_at_gt?: string;
+                /** @description created_at greater than or equal to the value */
+                created_at_gte?: string;
+                /** @description created_at less than the value */
+                created_at_lt?: string;
+                /** @description created_at less than or equal to the value */
+                created_at_lte?: string;
+                /** @description updated_at greater than the value */
+                updated_at_gt?: string;
+                /** @description updated_at greater than or equal to the value */
+                updated_at_gte?: string;
+                /** @description updated_at less than the value */
+                updated_at_lt?: string;
+                /** @description updated_at less than or equal to the value */
+                updated_at_lte?: string;
+                /** @description handler equal to the value */
+                handler?: string;
+                /** @description resource equal to the value */
+                resource?: string;
+                /** @description record_id equal to the value */
+                record_id?: string;
+                /** @description op equal to the value */
+                op?: string;
+                /** @description status equal to the value */
+                status?: "pending" | "claimed" | "delivered" | "dead";
+                /** @description status equal to one of the values */
+                status_in?: ("pending" | "claimed" | "delivered" | "dead")[];
+                /** @description event_id equal to the value */
+                event_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description a page of outbox_messages */
+            200: {
+                headers: {
+                    /** @description the first and the next page (RFC 8288): <href>; rel="first", <href>; rel="next" */
+                    Link?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["outbox_message"][];
+                        /** @description cursor of the next page; absent on the last page */
+                        next?: string;
+                    };
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    get_outbox_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description outbox_message */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["outbox_message"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    discard_outbox_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description no such row, or the policy hides it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not_dead: the row is not one this action may change; stale: it changed after it was judged */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description an error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    retry_outbox_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description no such row, or the policy hides it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not_dead: the row is not one this action may change; stale: it changed after it was judged */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description an error */
             default: {
                 headers: {
                     [name: string]: unknown;
