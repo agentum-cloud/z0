@@ -148,6 +148,9 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		}
 		userID = *uid
 		out, old, e = m.win(r.Context(), dtx, b.Purpose, key, userID, signup, hash, typed)
+		if e == nil && out == proved && b.Purpose == purposeChange { // the old address is told in the transaction of the change: it is never lost
+			e = m.notice(dtx, Message{To: old, Purpose: PurposeEmailChanged, Locale: locale(r)})
+		}
 		return e
 	})
 	if err == nil && out == proved && b.Purpose != purposeChange {
@@ -170,7 +173,6 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 	case out == taken:
 		problem(w, http.StatusConflict, "email_taken", "another user has this address", 0)
 	case b.Purpose == purposeChange:
-		m.mail(r.Context(), Message{To: old, Purpose: PurposeEmailChanged, Locale: locale(r)})
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	default:

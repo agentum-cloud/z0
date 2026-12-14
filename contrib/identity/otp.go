@@ -108,17 +108,8 @@ func locale(r *http.Request) string {
 	return l
 }
 
-// mail writes msg as a record of the resource mail, as the module itself, in a goroutine after the commit that made the challenge: the answer
-// to the client never waits for it and never changes with its result (a crash loses one mail and the user asks again), and the plugin's
-// handler delivers it with retries. No mail plugin (no setting mail.send.enabled in the app) sends nothing. An error is logged without the code.
-func (m *Module) mail(ctx context.Context, msg Message) {
-	if m.enqueue != nil {
-		m.enqueue(ctx, msg)
-		return
-	}
-	if _, listed := z0.LookupSetting(ctx, "mail.send.enabled"); !listed {
-		return
-	}
+// mailRecord is msg as the record of the resource mail.
+func mailRecord(msg Message) map[string]any {
 	rec := map[string]any{"to": msg.To, "purpose": msg.Purpose}
 	if msg.Code != "" {
 		rec["code"] = msg.Code
@@ -129,7 +120,40 @@ func (m *Module) mail(ctx context.Context, msg Message) {
 	if msg.ExpiresIn > 0 {
 		rec["expires_in"] = json.Number(strconv.FormatInt(int64(msg.ExpiresIn/time.Second), 10))
 	}
-	select { // the goroutines in flight are bounded: a flood of requests loses mail (logged) and never memory
+	return rec
+}
+
+// notice writes msg, a notice of a change of the account (no code), as a record of the resource mail IN the transaction of that change, as the
+// handler of tx: it is queued at the commit and never before it, so it is never lost for a busy slot or a crash, and a change that rolls back
+// tells nothing. The plugin's handler delivers it with retries. No mail plugin (no setting mail.send.enabled in the app) sends nothing. A refusal
+// of the rows (no row lets the module create a mail) fails the change, as the Do says, and is logged by it.
+func (m *Module) notice(tx z0.Tx, msg Message) error {
+	if m.enqueue != nil {
+		m.enqueue(tx.Context(), msg)
+		return nil
+	}
+	if _, listed := z0.LookupSetting(tx.Context(), "mail.send.enabled"); !listed {
+		return nil
+	}
+	_, err := tx.Create("mail", mailRecord(msg))
+	return err
+}
+
+// mail writes msg, a code to an address that is not proven yet (a sign-in, a sign-up), as a record of the resource mail, as the module itself,
+// in a goroutine after the commit that made the challenge: the answer to the client never waits for it and never changes with its result (so
+// its time does not tell a known address from an unknown one), and the plugin's handler delivers it with retries. A notice of a change of the
+// account is not sent here: [Module.notice] queues it in the transaction of the change. No mail plugin (no setting mail.send.enabled in the
+// app) sends nothing. An error is logged without the code.
+func (m *Module) mail(ctx context.Context, msg Message) {
+	if m.enqueue != nil {
+		m.enqueue(ctx, msg)
+		return
+	}
+	if _, listed := z0.LookupSetting(ctx, "mail.send.enabled"); !listed {
+		return
+	}
+	rec := mailRecord(msg)
+	select { // the goroutines in flight are bounded: a flood of requests loses a code (logged, the user asks again) and never memory
 	case m.mailSlots <- struct{}{}:
 	default:
 		slog.Warn("identity: the mail was not queued: 64 in flight", "purpose", msg.Purpose)

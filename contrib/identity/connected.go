@@ -30,7 +30,7 @@ const (
 )
 
 // noSuchSession is the one 404 of ending a session.
-var noSuchSession = &factorNo{http.StatusNotFound, "not_found", "no such session", ""}
+var noSuchSession = &factorNo{http.StatusNotFound, "not_found", "no such session"}
 
 // freshBrowser reads whether a browser session is a login of the last $2 seconds and not cut by a mark of its user (cutS).
 var freshBrowser = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL AND auth_time > now() - $2::float8 * interval '1 second' AND created_at > ` + cutS("actor") + `)` // #nosec G101 -- a SQL query

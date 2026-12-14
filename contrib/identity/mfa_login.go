@@ -109,6 +109,9 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 		if e != nil {
 			return e
 		}
+		if e = m.noticesOf(dtx, userID, j, locale(r)); e != nil { // in this transaction: a login the rows refuse rolls the spent code and its notice back together
+			return e
+		}
 		if !j.ok {
 			_, e = tx.Exec(ctx, `UPDATE identity.token SET attempts = attempts + 1 WHERE digest = $1 AND`+livePending, d, tries) // #nosec G202 -- constants only
 			return e
@@ -123,10 +126,6 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 		done = true
 		return issue(dtx, userID, joinedAMR(amr))
 	})
-	if err == nil {
-		m.tellLocked(r, userID, j.tell)
-		m.tell(r, j.used, PurposeRecoveryCodeUsed)
-	}
 	switch {
 	case errors.Is(err, errSessionRefused): // rolled back: the challenge, the code and the recovery code are as they were
 		return "", loginForbidden, 0, nil

@@ -26,7 +26,7 @@ var linkBody = z0.Body{
 
 // linkBad is every refusal of a proof, one answer: a token the provider's verifier refuses, one for another audience, with another nonce, a nonce
 // that was spent, expired or drawn for another login. It tells none of them from another.
-var linkBad = &factorNo{http.StatusUnauthorized, "invalid_proof", "the proof is not valid for this link", ""}
+var linkBad = &factorNo{http.StatusUnauthorized, "invalid_proof", "the proof is not valid for this link"}
 
 // startLink is the override of the action start_link of the user, POST /users/{id}/start_link (a person's own login, no Via): it draws the nonce
 // the identity proof must carry, keeps its digest in a challenge of purpose link bound to the caller's login family, and answers it once as
@@ -178,14 +178,13 @@ func (m *Module) link(w http.ResponseWriter, r *http.Request) {
 			return nil, e
 		}
 		id = asString(rec["id"])
-		return nil, nil
+		return nil, m.notice(dtx, Message{To: c.email, Purpose: PurposeLinked, Locale: locale(r)}) // a new way to sign in: the owner is told (ASVS V6.3.7), in the transaction of the link
 	})
 	switch {
 	case refused:
 		m.event(r, "link", "refused", "user", c.id)
 	case done:
 		m.event(r, "link", "ok", "user", c.id, "link", id)
-		m.mail(ctx, Message{To: c.email, Purpose: PurposeLinked, Locale: locale(r)}) // a new way to sign in: the owner is told (ASVS V6.3.7)
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusCreated, map[string]string{"link_id": id})
 	}

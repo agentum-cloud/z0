@@ -125,6 +125,27 @@ func TestMailSlotsBound(t *testing.T) {
 	}
 }
 
+// M2 of the review of W5-M: a notice of a change the signed-in user made is a row of mail in the transaction of the change, so it never waits
+// for one of the 64 slots of the codes. With every slot taken (a flood of requests for codes) the change still tells the person; a code is lost.
+func TestSecurityNoticeNeedsNoSlot(t *testing.T) {
+	t.Parallel()
+	mails := make(inbox, 20)
+	r := newMailRig(t, mails.send)
+	_, tk := r.user(t, "ann@example.com")
+	<-mails // the mail of the signup
+	slots := identity.MailSlots(r.m)
+	for range cap(slots) {
+		slots <- struct{}{}
+	}
+	access := s(tk, "access_token")
+	if c, out, _ := r.do(t, "POST", "/auth/password", access, `{"current":"correct horse battery","new":"a brand new password"}`); c != 204 {
+		t.Fatalf("change: %d %v", c, out)
+	}
+	if m := mails.next(t); m.Purpose != identity.PurposePasswordChanged || m.To != "ann@example.com" || m.Code != "" {
+		t.Fatalf("the notice with no slot free: %+v", m)
+	}
+}
+
 // T5: a mail the rows refuse (no row lets the module create a mail) is an error in the log that names the row, not a warning: every mail of the
 // app is lost until it is there.
 //

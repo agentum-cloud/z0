@@ -245,7 +245,7 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 			return e
 		}
 		done = true
-		return nil
+		return m.notice(dtx, Message{To: email, Purpose: PurposeFactorAdded, Locale: locale(r)}) // with the factor: a login the rows refuse rolls both back
 	})
 	switch {
 	case errors.Is(err, errSessionRefused):
@@ -259,7 +259,6 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 	}
 	m.thr.forgive(ctx, ids)
 	m.event(r, "enrol", "ok", "user", userID)
-	m.tell(r, email, PurposeFactorAdded)
 	return enrolled{user: userID, recovery: shown}, loginOK, 0, nil
 }
 

@@ -33,19 +33,18 @@ const (
 // failed_at is no decay (greatest ignores a NULL).
 const decayedFailures = `(failures >> least(31, greatest(0, floor(extract(epoch FROM now() - failed_at) / 3600))::int))`
 
-// factorNo is a refusal a transaction of the second factor decided on; it wrote nothing but the count of a wrong code. tell is the address
-// to tell, after the commit, that this code reached the cap.
+// factorNo is a refusal a transaction of the second factor decided on; it wrote nothing but the count of a wrong code (and the notice that
+// this code reached the cap, [Module.noticesOf]).
 type factorNo struct {
 	status       int
 	code, detail string
-	tell         string
 }
 
 var (
-	factorBadCode    = &factorNo{http.StatusForbidden, "invalid_code", "the code is wrong, used or expired", ""}
-	factorEnabled    = &factorNo{http.StatusConflict, "mfa_enabled", "a second factor is on: remove it first", ""}
-	factorNotEnabled = &factorNo{http.StatusConflict, "mfa_not_enabled", "no second factor is on", ""}
-	factorLocked     = &factorNo{http.StatusForbidden, "factor_locked", factorLockedDetail, ""}
+	factorBadCode    = &factorNo{http.StatusForbidden, "invalid_code", "the code is wrong, used or expired"}
+	factorEnabled    = &factorNo{http.StatusConflict, "mfa_enabled", "a second factor is on: remove it first"}
+	factorNotEnabled = &factorNo{http.StatusConflict, "mfa_not_enabled", "no second factor is on"}
+	factorLocked     = &factorNo{http.StatusForbidden, "factor_locked", factorLockedDetail}
 )
 
 const (
@@ -97,7 +96,6 @@ func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, need
 	case stale:
 		staleLogin(w, r)
 	case no != nil:
-		m.tellLocked(r, c.id, no.tell)
 		problem(w, no.status, no.code, no.detail, 0)
 		return false, true
 	default:
@@ -243,7 +241,7 @@ func (m *Module) confirmFactor(ctx context.Context, dtx z0.Tx, user string, step
 
 // judged is what [Module.secondFactor] decided: ok when the code was accepted and spent; locked when a TOTP code was not judged because
 // the factor has too many failures; tell, the user's address, when this refusal is the one that reached the cap; used, the user's address,
-// when the code accepted was a recovery code (told after the commit by [Module.tell]).
+// when the code accepted was a recovery code (both told in the same transaction by [Module.noticesOf]).
 type judged struct {
 	ok, locked bool
 	tell, used string
@@ -252,7 +250,7 @@ type judged struct {
 // secondFactor judges a second factor of the user in tx: a recovery code when recovery is not empty, else a TOTP code of the confirmed
 // factor. What it accepts it spends by ONE conditional UPDATE, and a success of either kind ends the count of failures. A TOTP code that
 // was compared and refused (a right code of a spent step too) adds one failure, up to identity.mfa.max_failures, from where no TOTP code
-// is judged (RFC 4226 7.2); the caller must commit tx for a refusal too, and after the commit call [Module.tellLocked]. A factor whose
+// is judged (RFC 4226 7.2); the caller must commit tx for a refusal too, and queue the notices of the judgment in it ([Module.noticesOf]). A factor whose
 // seal does not open counts nothing, or a deployment with a wrong key would lock every person. The caller has passed the throttle (kind
 // "mfa", keyed by the user) and commits what the factor was for in the same transaction.
 func (m *Module) secondFactor(ctx context.Context, tx pgx.Tx, userID, code, recovery string) (judged, error) {
@@ -307,20 +305,19 @@ func (m *Module) secondFactor(ctx context.Context, tx pgx.Tx, userID, code, reco
 	return judged{tell: email}, nil
 }
 
-// tellLocked tells the person and the log that their factor reached its cap, after the commit that made it so.
-func (m *Module) tellLocked(r *http.Request, userID, email string) {
-	if email == "" {
-		return
+// noticesOf queues, in the transaction dtx that judged j, the notices of the judgment: that the factor reached its cap (and the log says so)
+// and that a recovery code was spent. Both are rows of the resource mail of that transaction: they stand or fall with the judgment.
+func (m *Module) noticesOf(dtx z0.Tx, userID string, j judged, loc string) error {
+	if j.tell != "" {
+		slog.Warn("identity: a second factor is locked: too many wrong codes", "event", "mfa_locked", "user", userID)
+		if err := m.notice(dtx, Message{To: j.tell, Purpose: PurposeFactorLocked, Locale: loc}); err != nil {
+			return err
+		}
 	}
-	slog.Warn("identity: a second factor is locked: too many wrong codes", "event", "mfa_locked", "user", userID)
-	m.tell(r, email, PurposeFactorLocked)
-}
-
-// tell hands the person at email a notice of purpose, with no code, after the commit that made it so; "" tells nothing.
-func (m *Module) tell(r *http.Request, email, purpose string) {
-	if email != "" {
-		m.mail(r.Context(), Message{To: email, Purpose: purpose, Locale: locale(r)})
+	if j.used != "" {
+		return m.notice(dtx, Message{To: j.used, Purpose: PurposeRecoveryCodeUsed, Locale: loc})
 	}
+	return nil
 }
 
 // matchFactor reads the factor of the user that satisfies where (a constant; $2 and on are args) and compares code with the codes of its OWN
@@ -366,7 +363,6 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	var email string
 	confirmed, refused := m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
 		if err := lockUser(ctx, dtx.SQL(), p.Actor); err != nil {
 			return nil, err
@@ -375,11 +371,14 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 		if err != nil || !ok {
 			return factorBadCode, err
 		}
-		var found bool
-		if email, found, err = m.confirmFactor(ctx, dtx, p.Actor, step, digests); !found {
+		email, found, err := m.confirmFactor(ctx, dtx, p.Actor, step, digests)
+		if !found {
 			return factorBadCode, err
 		}
-		return nil, err
+		if err != nil {
+			return nil, err
+		}
+		return nil, m.notice(dtx, Message{To: email, Purpose: PurposeFactorAdded, Locale: locale(r)})
 	})
 	switch { // the same fact the forced enrolment logs (ASVS V16.3.1): "refused" when callerTx reports a committed refusal of the code, never for a transaction that failed (this one writes no count)
 	case confirmed:
@@ -391,7 +390,6 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.thr.forgive(ctx, ids)
-	m.tell(r, email, PurposeFactorAdded)
 	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": shown})
 }
 
@@ -467,15 +465,17 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 		}
 		j, err := m.secondFactor(ctx, tx, c.id, code, recovery)
 		judgment = &j
-		switch {
-		case err != nil:
+		if err != nil {
 			return nil, err
+		}
+		if err = m.noticesOf(dtx, c.id, j, locale(r)); err != nil { // a refusal that reached the cap commits with its notice
+			return nil, err
+		}
+		switch {
 		case j.locked:
 			return factorLocked, nil
 		case !j.ok:
-			no := *factorBadCode
-			no.tell = j.tell
-			return &no, nil
+			return factorBadCode, nil
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM identity.recovery WHERE user_id = $1`, c.id); err != nil {
 			return nil, err
@@ -483,7 +483,10 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 		if _, err = tx.Exec(ctx, `DELETE FROM identity.mfa WHERE user_id = $1`, c.id); err != nil {
 			return nil, err
 		}
-		return nil, m.markFactor(ctx, dtx, c.id, false)
+		if err = m.markFactor(ctx, dtx, c.id, false); err != nil {
+			return nil, err
+		}
+		return nil, m.notice(dtx, Message{To: c.email, Purpose: PurposeFactorRemoved, Locale: locale(r)})
 	})
 	if removed || refused { // only a judgment that was committed is an event: a transaction that failed, or a token gone or stale, judged nothing
 		o := "refused"
@@ -499,8 +502,6 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.thr.forgive(ctx, ids)
-	m.tell(r, c.email, PurposeFactorRemoved)
-	m.tell(r, judgment.used, PurposeRecoveryCodeUsed)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
 }

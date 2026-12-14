@@ -33,10 +33,10 @@ func matchOffboard(_ context.Context, r z0.Request) []string {
 // a repeated, late or reordered delivery removes only what is dead at that moment and a newer login, key or factor stays; no once-table is needed. A
 // redelivery may mail twice.
 func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error {
-	id := e.RecordID
-	var address string
-	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-		address = ""
+	id, action := e.RecordID, e.Action
+	err := z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error { // a Do, not a bare transaction: the notice is a row of mail in it, so a full slot or a crash never loses it
+		tx := dtx.SQL()
+		var address string
 		if _, e := tx.Exec(ctx, `DELETE FROM identity.otp WHERE user_id = $1 AND used_at IS NULL AND created_at <= `+cutS("$1::uuid"), id); e != nil {
 			return e
 		}
@@ -55,18 +55,20 @@ func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error 
 			address = email
 		}
 		// the codes of a factor that is not live: a new confirm replaces them
-		_, e = tx.Exec(ctx, `DELETE FROM identity.recovery WHERE user_id = $1 AND NOT EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND `+confirmedLive+`)`, id)
-		return e
+		if _, e = tx.Exec(ctx, `DELETE FROM identity.recovery WHERE user_id = $1 AND NOT EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND `+confirmedLive+`)`, id); e != nil {
+			return e
+		}
+		if address != "" && action == "factor_reset" {
+			return m.notice(dtx, Message{To: address, Purpose: PurposeFactorReset})
+		}
+		return nil
 	})
 	if err != nil {
 		return err
 	}
 	m.endLeftKeys(ctx, id) // the keys and grants a credential change or a factor reset ended: they stopped authenticating at the commit
-	if address != "" && e.Action == "factor_reset" {
-		m.mail(ctx, Message{To: address, Purpose: PurposeFactorReset})
-	}
-	if e.Action != "" {
-		slog.Info("identity: the garbage of an administrator's action is collected", "event", "user_"+e.Action, "user", id)
+	if action != "" {
+		slog.Info("identity: the garbage of an administrator's action is collected", "event", "user_"+action, "user", id)
 	}
 	return nil
 }
