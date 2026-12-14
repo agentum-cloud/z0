@@ -29,7 +29,7 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 	}
 }
 
-// Hooks is rs with the hooks of the five flow resources; every other resource is left as it is.
+// Hooks is rs with the hooks of the six flow resources; every other resource is left as it is.
 //
 // read reads a record as a get of the starter or of the account of a run shows it (the input of a manual start, the wait's read of its record), and
 // timeout is the setting z0.flow.wait_timeout in force.
@@ -51,11 +51,6 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 				if err := versionlife.NameNotID(req, rec); err != nil {
 					return err
 				}
-				for _, k := range []string{CursorKey, ReachKey} {
-					if !isEngine(req) && !versionlife.SameJSON(req.Old[k], rec[k]) {
-						return model.FieldError{Field: "/" + k, Code: "server_field", Detail: "written by the flow engine alone"}
-					}
-				}
 				return guardOneRun(ctx, req, rec)
 			}
 		case ResVersion:
@@ -66,6 +61,8 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 			r.Hook = stepHook(spec.MayCreate)
 		case ResWait:
 			r.Hook = waitHook(spec.MayCreate, ops, read, timeout)
+		case ResScan: // the scan state of an `at` version: the engine's alone, a client reads it
+			r.Hook = engineOnly(spec.MayCreate)
 		}
 		out[i] = r
 	}

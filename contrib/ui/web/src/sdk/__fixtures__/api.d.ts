@@ -619,6 +619,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/flow_scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List flow scans */
+        get: operations["list_flow_scans"];
+        put?: never;
+        /** Create flow scan */
+        post: operations["create_flow_scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flow_scans/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Get flow scan */
+        get: operations["get_flow_scan"];
+        /** Update flow scan */
+        put: operations["update_flow_scan"];
+        post?: never;
+        /** hide the record; restore brings it back */
+        delete: operations["delete_flow_scan"];
+        options?: never;
+        head?: never;
+        /** JSON Merge Patch: a field is set, null removes it, absent is kept */
+        patch: operations["patch_flow_scan"];
+        trace?: never;
+    };
+    "/flow_scans/{id}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** remove a deleted record for good; its files are released and its history keeps the field names, who and when */
+        post: operations["erase_flow_scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flow_scans/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** bring a deleted record back */
+        post: operations["restore_flow_scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/flow_steps": {
         parameters: {
             query?: never;
@@ -1681,16 +1759,6 @@ export interface components {
              * @default true
              */
             one_run_per_record?: boolean;
-            /**
-             * Format: date-time
-             * @description The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.
-             */
-            scan_reach?: string;
-            /**
-             * Format: date-time
-             * @description The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.
-             */
-            scanned_until?: string;
             title?: string;
             /** @description The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
@@ -1728,16 +1796,6 @@ export interface components {
              * @default true
              */
             one_run_per_record?: boolean;
-            /**
-             * Format: date-time
-             * @description The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.
-             */
-            scan_reach?: string;
-            /**
-             * Format: date-time
-             * @description The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.
-             */
-            scanned_until?: string;
             title?: string;
             /** @description The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
@@ -1762,16 +1820,6 @@ export interface components {
             name?: string | null;
             /** @description One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live. */
             one_run_per_record?: boolean | null;
-            /**
-             * Format: date-time
-             * @description The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.
-             */
-            scan_reach?: string | null;
-            /**
-             * Format: date-time
-             * @description The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.
-             */
-            scanned_until?: string | null;
             title?: string | null;
             /** @description The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string | null;
@@ -1804,16 +1852,6 @@ export interface components {
              * @default true
              */
             one_run_per_record?: boolean;
-            /**
-             * Format: date-time
-             * @description The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.
-             */
-            scan_reach?: string;
-            /**
-             * Format: date-time
-             * @description The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.
-             */
-            scanned_until?: string;
             title?: string;
             /** @description The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
@@ -2113,6 +2151,122 @@ export interface components {
             readonly version?: number;
             /** @description The code of the incident, empty unless the run is one; written by the engine. */
             why?: string;
+        };
+        flow_scan: {
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
+            flow_version_id?: string;
+            /** Format: uuid */
+            readonly id: string;
+            /**
+             * Format: date-time
+             * @description The end of the latest scan of the version that began, written before the scan lists, never back; engine only.
+             */
+            scan_reach?: string;
+            /**
+             * Format: date-time
+             * @description The instant the last scan of the version reached; written by the engine alone.
+             */
+            scanned_until?: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly updated_by?: string;
+            /** Format: int64 */
+            readonly version: number;
+        };
+        flow_scan_create: {
+            /** Format: date-time */
+            readonly created_at?: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
+            flow_version_id: string;
+            /**
+             * Format: uuid
+             * @description optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409
+             */
+            id?: string;
+            /**
+             * Format: date-time
+             * @description The end of the latest scan of the version that began, written before the scan lists, never back; engine only.
+             */
+            scan_reach?: string;
+            /**
+             * Format: date-time
+             * @description The instant the last scan of the version reached; written by the engine alone.
+             */
+            scanned_until?: string;
+            /** Format: date-time */
+            readonly updated_at?: string;
+            readonly updated_by?: string;
+            /** Format: int64 */
+            readonly version?: number;
+        };
+        flow_scan_patch: {
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
+            flow_version_id?: string | null;
+            /**
+             * Format: date-time
+             * @description The end of the latest scan of the version that began, written before the scan lists, never back; engine only.
+             */
+            scan_reach?: string | null;
+            /**
+             * Format: date-time
+             * @description The instant the last scan of the version reached; written by the engine alone.
+             */
+            scanned_until?: string | null;
+        };
+        flow_scan_replace: {
+            /** Format: date-time */
+            readonly created_at?: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
+            flow_version_id: string;
+            /** Format: uuid */
+            readonly id?: string;
+            /**
+             * Format: date-time
+             * @description The end of the latest scan of the version that began, written before the scan lists, never back; engine only.
+             */
+            scan_reach?: string;
+            /**
+             * Format: date-time
+             * @description The instant the last scan of the version reached; written by the engine alone.
+             */
+            scanned_until?: string;
+            /** Format: date-time */
+            readonly updated_at?: string;
+            readonly updated_by?: string;
+            /** Format: int64 */
+            readonly version?: number;
         };
         flow_step: {
             /** Format: date-time */
@@ -5316,6 +5470,89 @@ export interface operations {
                          * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
                          */
                         approval_request?: string;
+                        body: components["schemas"]["flow_scan_create"];
+                        /** @constant */
+                        op: "create";
+                        /** @constant */
+                        resource: "flow_scans";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        body: components["schemas"]["flow_scan_replace"];
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "update";
+                        /** @constant */
+                        resource: "flow_scans";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        body: components["schemas"]["flow_scan_patch"];
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "patch";
+                        /** @constant */
+                        resource: "flow_scans";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "delete";
+                        /** @constant */
+                        resource: "flow_scans";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "restore";
+                        /** @constant */
+                        resource: "flow_scans";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "erase";
+                        /** @constant */
+                        resource: "flow_scans";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["approval_request_create"];
                         /** @constant */
                         op: "create";
@@ -5465,7 +5702,7 @@ export interface operations {
                         results: {
                             /** @enum {string} */
                             op: "activate" | "cancel" | "compensate" | "create" | "delete" | "erase" | "evaluate" | "patch" | "pause" | "restore" | "resume" | "retry" | "terminate" | "update";
-                            record?: components["schemas"]["customer"] | components["schemas"]["order"] | components["schemas"]["product"] | components["schemas"]["decision"] | components["schemas"]["decision_evaluation"] | components["schemas"]["decision_version"] | components["schemas"]["flow"] | components["schemas"]["flow_version"] | components["schemas"]["flow_run"] | components["schemas"]["flow_step"] | components["schemas"]["flow_wait"] | components["schemas"]["approval_request"] | components["schemas"]["approval"];
+                            record?: components["schemas"]["customer"] | components["schemas"]["order"] | components["schemas"]["product"] | components["schemas"]["decision"] | components["schemas"]["decision_evaluation"] | components["schemas"]["decision_version"] | components["schemas"]["flow"] | components["schemas"]["flow_version"] | components["schemas"]["flow_run"] | components["schemas"]["flow_step"] | components["schemas"]["flow_wait"] | components["schemas"]["flow_scan"] | components["schemas"]["approval_request"] | components["schemas"]["approval"];
                             /** @description the status the same operation alone would answer with */
                             status: number;
                         }[];
@@ -9246,6 +9483,840 @@ export interface operations {
                 };
             };
             /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description a Unique field already has this value */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    list_flow_scans: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description the next value of the previous page; it belongs to the sort that made it */
+                cursor?: string;
+                /** @description a - in front sorts downwards; the record id breaks ties */
+                sort?: "created_at" | "-created_at" | "updated_at" | "-updated_at";
+                /** @description also list the deleted records */
+                include_deleted?: boolean;
+                /** @description z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it */
+                expand?: "flow_version"[];
+                /** @description id equal to one of the values */
+                id_in?: string[];
+                /** @description created_at greater than the value */
+                created_at_gt?: string;
+                /** @description created_at greater than or equal to the value */
+                created_at_gte?: string;
+                /** @description created_at less than the value */
+                created_at_lt?: string;
+                /** @description created_at less than or equal to the value */
+                created_at_lte?: string;
+                /** @description updated_at greater than the value */
+                updated_at_gt?: string;
+                /** @description updated_at greater than or equal to the value */
+                updated_at_gte?: string;
+                /** @description updated_at less than the value */
+                updated_at_lt?: string;
+                /** @description updated_at less than or equal to the value */
+                updated_at_lte?: string;
+                /** @description flow_version_id equal to the value */
+                flow_version_id?: string;
+                /** @description flow_version_id equal to one of the values */
+                flow_version_id_in?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description a page of flow_scans */
+            200: {
+                headers: {
+                    /** @description the first and the next page (RFC 8288): <href>; rel="first", <href>; rel="next" */
+                    Link?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["flow_scan"][];
+                        /** @description cursor of the next page; absent on the last page */
+                        next?: string;
+                    };
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    create_flow_scan: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["flow_scan_create"];
+            };
+        };
+        responses: {
+            /** @description created */
+            201: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    /** @description the URL of the new record */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["flow_scan"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the body is larger than 4,259,840 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Content-Type is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    get_flow_scan: {
+        parameters: {
+            query?: {
+                /** @description z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it */
+                expand?: "flow_version"[];
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description flow_scan */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["flow_scan"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    update_flow_scan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["flow_scan_replace"];
+            };
+        };
+        responses: {
+            /** @description updated */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["flow_scan"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description a Unique field already has this value */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the body is larger than 4,259,840 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Content-Type is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    delete_flow_scan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description z0 Hypermedia only (Accept: application/vnd.z0+json): deleted, and the record as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the If-Match header cannot be used */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    patch_flow_scan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["flow_scan_patch"];
+                "application/merge-patch+json": components["schemas"]["flow_scan_patch"];
+            };
+        };
+        responses: {
+            /** @description patched */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["flow_scan"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description a Unique field already has this value */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the body is larger than 4,259,840 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Content-Type is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    erase_flow_scan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description erased */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the If-Match header cannot be used */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description a flow run that is still going works on it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    restore_flow_scan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description restored */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["flow_scan"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description the If-Match header cannot be used */
             400: {
                 headers: {
                     [name: string]: unknown;

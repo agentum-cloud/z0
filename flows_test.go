@@ -19,10 +19,10 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// flowResources are the five resources the flow engine keeps its records in, by name.
-var flowResources = []string{"flow", "flow_version", "flow_run", "flow_step", "flow_wait"}
+// flowResources are the six resources the flow engine keeps its records in, by name.
+var flowResources = []string{"flow", "flow_version", "flow_run", "flow_step", "flow_wait", "flow_scan"}
 
-// withOpenFlowRules opens the named flow resources (all five when none is named) to every request: an allow-all table each, put beside the
+// withOpenFlowRules opens the named flow resources (all six when none is named) to every request: an allow-all table each, put beside the
 // seed the options before it gave.
 func withOpenFlowRules(names ...string) Option {
 	if len(names) == 0 {
@@ -45,7 +45,7 @@ var asAnn = WithMiddleware(func(next http.Handler) http.Handler {
 	})
 })
 
-// TestFlowResourcesClosed: the five flow resources are core's, and with no table in force every road to them is 403, whichever the method.
+// TestFlowResourcesClosed: the six flow resources are core's, and with no table in force every road to them is 403, whichever the method.
 func TestFlowResourcesClosed(t *testing.T) {
 	t.Parallel()
 	_, ts := postgresApp(t, []Interface{Bare{}})
@@ -59,6 +59,7 @@ func TestFlowResourcesClosed(t *testing.T) {
 		"flow_runs":     {[]string{"retry", "pause", "resume", "compensate", "terminate"}, `{"flow_id":"` + id + `","flow_version_id":"` + id + `"}`},
 		"flow_steps":    {nil, `{"flow_run_id":"` + id + `","node":"n","try":1}`},
 		"flow_waits":    {nil, `{"flow_run_id":"` + id + `","node":"w","try":1,"resource":"wicket","target_id":"` + id + `","until":{},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration"}`},
+		"flow_scans":    {nil, `{"flow_version_id":"` + id + `"}`},
 	} {
 		moves := c.moves
 		roads := []struct{ method, path, body string }{

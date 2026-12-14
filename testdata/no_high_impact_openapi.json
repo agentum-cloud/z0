@@ -1390,16 +1390,6 @@
             "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
             "type": "boolean"
           },
-          "scan_reach": {
-            "description": "The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.",
-            "format": "date-time",
-            "type": "string"
-          },
-          "scanned_until": {
-            "description": "The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.",
-            "format": "date-time",
-            "type": "string"
-          },
           "title": {
             "maxLength": 120,
             "type": "string"
@@ -1494,16 +1484,6 @@
             "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
             "type": "boolean"
           },
-          "scan_reach": {
-            "description": "The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.",
-            "format": "date-time",
-            "type": "string"
-          },
-          "scanned_until": {
-            "description": "The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.",
-            "format": "date-time",
-            "type": "string"
-          },
           "title": {
             "maxLength": 120,
             "type": "string"
@@ -1575,22 +1555,6 @@
             "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
             "type": [
               "boolean",
-              "null"
-            ]
-          },
-          "scan_reach": {
-            "description": "The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.",
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "scanned_until": {
-            "description": "The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.",
-            "format": "date-time",
-            "type": [
-              "string",
               "null"
             ]
           },
@@ -1671,16 +1635,6 @@
             "default": true,
             "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
             "type": "boolean"
-          },
-          "scan_reach": {
-            "description": "The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only.",
-            "format": "date-time",
-            "type": "string"
-          },
-          "scanned_until": {
-            "description": "The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone.",
-            "format": "date-time",
-            "type": "string"
           },
           "title": {
             "maxLength": 120,
@@ -2310,6 +2264,253 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "flow_scan": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "flow_version_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "scan_reach": {
+            "description": "The end of the latest scan of the version that began, written before the scan lists, never back; engine only.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "scanned_until": {
+            "description": "The instant the last scan of the version reached; written by the engine alone.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "flow_scan_create": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "flow_version_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "description": "optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "scan_reach": {
+            "description": "The end of the latest scan of the version that began, written before the scan lists, never back; engine only.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "scanned_until": {
+            "description": "The instant the last scan of the version reached; written by the engine alone.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "flow_version_id"
+        ],
+        "type": "object"
+      },
+      "flow_scan_patch": {
+        "additionalProperties": false,
+        "properties": {
+          "flow_version_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scan_reach": {
+            "description": "The end of the latest scan of the version that began, written before the scan lists, never back; engine only.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scanned_until": {
+            "description": "The instant the last scan of the version reached; written by the engine alone.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "flow_scan_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "flow_version_id": {
+            "description": "Immutable: set on create, never changed.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "scan_reach": {
+            "description": "The end of the latest scan of the version that began, written before the scan lists, never back; engine only.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "scanned_until": {
+            "description": "The instant the last scan of the version reached; written by the engine alone.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "flow_version_id"
+        ],
         "type": "object"
       },
       "flow_step": {
@@ -8994,6 +9195,199 @@
                               "type": "string"
                             },
                             "body": {
+                              "$ref": "#/components/schemas/flow_scan_create"
+                            },
+                            "op": {
+                              "const": "create"
+                            },
+                            "resource": {
+                              "const": "flow_scans"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "body"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "body": {
+                              "$ref": "#/components/schemas/flow_scan_replace"
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "update"
+                            },
+                            "resource": {
+                              "const": "flow_scans"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match",
+                            "body"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "body": {
+                              "$ref": "#/components/schemas/flow_scan_patch"
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "patch"
+                            },
+                            "resource": {
+                              "const": "flow_scans"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match",
+                            "body"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "delete"
+                            },
+                            "resource": {
+                              "const": "flow_scans"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "restore"
+                            },
+                            "resource": {
+                              "const": "flow_scans"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "erase"
+                            },
+                            "resource": {
+                              "const": "flow_scans"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "body": {
                               "$ref": "#/components/schemas/approval_request_create"
                             },
                             "op": {
@@ -9377,6 +9771,9 @@
                               },
                               {
                                 "$ref": "#/components/schemas/flow_wait"
+                              },
+                              {
+                                "$ref": "#/components/schemas/flow_scan"
                               },
                               {
                                 "$ref": "#/components/schemas/approval_request"
@@ -14316,6 +14713,1276 @@
         "summary": "Terminate flow run"
       }
     },
+    "/flow_scans": {
+      "get": {
+        "operationId": "list_flow_scans",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the next value of the previous page; it belongs to the sort that made it",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "a - in front sorts downwards; the record id breaks ties",
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "default": "created_at",
+              "enum": [
+                "created_at",
+                "-created_at",
+                "updated_at",
+                "-updated_at"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "also list the deleted records",
+            "in": "query",
+            "name": "include_deleted",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it",
+            "explode": false,
+            "in": "query",
+            "name": "expand",
+            "schema": {
+              "items": {
+                "enum": [
+                  "flow_version"
+                ],
+                "type": "string"
+              },
+              "maxItems": 4,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "style": "form"
+          },
+          {
+            "description": "id equal to one of the values",
+            "explode": false,
+            "in": "query",
+            "name": "id_in",
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "description": "created_at greater than the value",
+            "in": "query",
+            "name": "created_at_gt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at greater than or equal to the value",
+            "in": "query",
+            "name": "created_at_gte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at less than the value",
+            "in": "query",
+            "name": "created_at_lt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at less than or equal to the value",
+            "in": "query",
+            "name": "created_at_lte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at greater than the value",
+            "in": "query",
+            "name": "updated_at_gt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at greater than or equal to the value",
+            "in": "query",
+            "name": "updated_at_gte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at less than the value",
+            "in": "query",
+            "name": "updated_at_lt",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "updated_at less than or equal to the value",
+            "in": "query",
+            "name": "updated_at_lte",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "flow_version_id equal to the value",
+            "in": "query",
+            "name": "flow_version_id",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/flow_versions",
+              "value": "id"
+            }
+          },
+          {
+            "description": "flow_version_id equal to one of the values",
+            "explode": false,
+            "in": "query",
+            "name": "flow_version_id_in",
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 200,
+              "minItems": 1,
+              "type": "array"
+            },
+            "style": "form",
+            "x-z0-options": {
+              "href": "/flow_versions",
+              "value": "id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/flow_scan"
+                      },
+                      "type": "array"
+                    },
+                    "next": {
+                      "description": "cursor of the next page; absent on the last page",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "a page of flow_scans",
+            "headers": {
+              "Link": {
+                "description": "the first and the next page (RFC 8288): \u003chref\u003e; rel=\"first\", \u003chref\u003e; rel=\"next\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid parameter"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "List flow scans"
+      },
+      "post": {
+        "operationId": "create_flow_scan",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/flow_scan_create"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/flow_scan"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "created",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "description": "the URL of the new record",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "flow_version": {
+                "operationId": "get_flow_version",
+                "parameters": {
+                  "id": "$response.body#/flow_version_id"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the body is larger than 4,259,840 bytes"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Content-Type is not JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "Create flow scan"
+      }
+    },
+    "/flow_scans/{id}": {
+      "delete": {
+        "operationId": "delete_flow_scan",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "z0 Hypermedia only (Accept: application/vnd.z0+json): deleted, and the record as it is now"
+          },
+          "204": {
+            "description": "deleted"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the If-Match header cannot be used"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "hide the record; restore brings it back"
+      },
+      "get": {
+        "operationId": "get_flow_scan",
+        "parameters": [
+          {
+            "description": "z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it",
+            "explode": false,
+            "in": "query",
+            "name": "expand",
+            "schema": {
+              "items": {
+                "enum": [
+                  "flow_version"
+                ],
+                "type": "string"
+              },
+              "maxItems": 4,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/flow_scan"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "flow_scan",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "flow_version": {
+                "operationId": "get_flow_version",
+                "parameters": {
+                  "id": "$response.body#/flow_version_id"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid parameter"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "Get flow scan"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "patch_flow_scan",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/flow_scan_patch"
+              }
+            },
+            "application/merge-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/flow_scan_patch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/flow_scan"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "patched",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "flow_version": {
+                "operationId": "get_flow_version",
+                "parameters": {
+                  "id": "$response.body#/flow_version_id"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a Unique field already has this value"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the body is larger than 4,259,840 bytes"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Content-Type is not JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "JSON Merge Patch: a field is set, null removes it, absent is kept"
+      },
+      "put": {
+        "operationId": "update_flow_scan",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/flow_scan_replace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/flow_scan"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "updated",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "flow_version": {
+                "operationId": "get_flow_version",
+                "parameters": {
+                  "id": "$response.body#/flow_version_id"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "invalid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a Unique field already has this value"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the body is larger than 4,259,840 bytes"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Content-Type is not JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "Update flow scan"
+      }
+    },
+    "/flow_scans/{id}/erase": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "erase_flow_scan",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "erased"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the If-Match header cannot be used"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a flow run that is still going works on it"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "remove a deleted record for good; its files are released and its history keeps the field names, who and when"
+      }
+    },
+    "/flow_scans/{id}/restore": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "restore_flow_scan",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/flow_scan"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "restored",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "flow_version": {
+                "operationId": "get_flow_version",
+                "parameters": {
+                  "id": "$response.body#/flow_version_id"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the If-Match header cannot be used"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a Unique field already has this value"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "bring a deleted record back"
+      }
+    },
     "/flow_steps": {
       "get": {
         "operationId": "list_flow_steps",
@@ -15965,6 +17632,12 @@
                   "flow_version_id": "$response.body#/id"
                 }
               },
+              "flow_scans": {
+                "operationId": "list_flow_scans",
+                "parameters": {
+                  "flow_version_id": "$response.body#/id"
+                }
+              },
               "flows": {
                 "operationId": "list_flows",
                 "parameters": {
@@ -16226,6 +17899,12 @@
               },
               "flow_runs": {
                 "operationId": "list_flow_runs",
+                "parameters": {
+                  "flow_version_id": "$response.body#/id"
+                }
+              },
+              "flow_scans": {
+                "operationId": "list_flow_scans",
                 "parameters": {
                   "flow_version_id": "$response.body#/id"
                 }

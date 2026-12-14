@@ -53,6 +53,6 @@ opens the reads (put a condition on the actor or a scope in it as you would for 
 
 ## Cost
 
-An `at` flow's scan reach (`scan_reach`) and cursor (`scanned_until`), fields of `flows`, are two writes of the flow at every pass, so each `at` flow leaves two audit rows per pass (a pass every `z0.flow.wait_poll`, 5 minutes by default).
+The scan state of an `at` flow (`scan_reach` and `scanned_until`) is the engine's table `flow_scans`, which the trail does not keep (as it keeps no row of `flow_versions`, `flow_runs`, `flow_steps` or `flow_waits`), so a pass leaves no audit row.
 
 One `INSERT` into `audits` for each write, in the transaction of the write, and one `set_config` that rides the batch of that write (no round trip of its own). Core never reads `audits`: its SERIALIZABLE paths scan none (TestNoCorePathReadsTheTrail), and the ids are v4, so the inserts of concurrent writes do not conflict. A row of the policy whose condition reads `audit` would make each write read the table every write inserts into: keep conditions on `audit` to the request.

@@ -71,6 +71,8 @@ func (r *flowRunner) fire(ev Event, vid string) error {
 	if due, found := sched.Latest(cursor, now); found { // the last due instant of the window: a missed window runs once
 		body := map[string]any{"flow_id": fid, "flow_version_id": ev.RecordID, "trigger_key": fl.KeySchedule + fid + ":" + due.UTC().Format(time.RFC3339Nano)}
 		switch code, m, _ := r.do(r.ctx, "POST", "/flow_runs", body); {
+		case contended(code, m): // the create could not be serialized in its budget: made again, the instant is not lost
+			return r.later()
 		case code == http.StatusCreated, code == http.StatusConflict: // 409: the run of this instant exists, another runner or row made it
 		case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "due_passed"): // this instant or a later one has its run: this one was computed before it
 		case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "not_active"): // retired between the read above and the create

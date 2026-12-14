@@ -39,7 +39,7 @@ type exception struct{ Phase, Why string }
 // tables are the tables of the declared resources whose rows only the engine writes, with the module that declares each.
 var tables = map[string]string{
 	"users": "identity", "api_keys": "identity", "oauth_clients": "identity", "oauth_grants": "identity", "signing_keys": "identity",
-	"settings": "core", "flows": "core", "flow_versions": "core", "flow_runs": "core", "flow_steps": "core", "flow_waits": "core",
+	"settings": "core", "flows": "core", "flow_versions": "core", "flow_runs": "core", "flow_steps": "core", "flow_waits": "core", "flow_scans": "core",
 	"decisions": "core", "decision_versions": "core",
 }
 

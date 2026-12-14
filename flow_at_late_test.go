@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,11 +37,10 @@ func (w *flowWorld) scanMarked(vid string) error {
 	return r.fire(Event{RecordID: flowStr(v, "flow_id"), At: w.activatedAt(vid)}, vid)
 }
 
-// flowTime is the instant the field key of the flow holds, zero for none.
+// flowTime is the instant the field key of the scan row of the flow's version in force holds, zero for none.
 func (w *flowWorld) flowTime(fid, key string) time.Time {
 	w.t.Helper()
-	_, f := w.call("GET", "/flows/"+fid, "")
-	t, _ := time.Parse(time.RFC3339Nano, flowStr(f, key))
+	t, _ := time.Parse(time.RFC3339Nano, flowStr(w.scanOf(fid), key))
 	return t
 }
 
@@ -54,20 +54,27 @@ func (w *flowWorld) dueRows(rec, vid string) (n int) {
 	return n
 }
 
-// heldWrite creates a receipt due at due in a z0.Do whose transaction stays open until release is called; release waits for the commit and answers
-// the id. A run of the Do after an abort (40001) does not wait again: it is the same write, made again.
-func (w *flowWorld) heldWrite(due time.Time) (release func() string) {
+// heldAt creates a receipt due at due in a z0.Do whose transaction stays open until release is called; release waits for the end of the Do and answers the
+// id and its error. A run of the Do after an abort (40001) does not wait again: it is the same write, made again, and tries counts it. With retry the Do is
+// run again for a minute, without it for the write budget alone (RetryBudget, counted from its first try).
+func (w *flowWorld) heldAt(due time.Time, retry bool) (tries *atomic.Int32, release func() (string, error)) {
 	w.t.Helper()
 	held, gate := make(chan struct{}), make(chan struct{})
 	var once sync.Once
+	tries = new(atomic.Int32)
 	type result struct {
 		id  string
 		err error
 	}
 	out := make(chan result, 1)
+	var opts []TxOption
+	if retry {
+		opts = append(opts, RetryFor(time.Minute))
+	}
 	go func() {
 		var id string
 		err := Do(w.app.Context(w.t.Context()), As(ann), func(tx Tx) error {
+			tries.Add(1)
 			rec, err := tx.Create("receipt", map[string]any{"due_at": stored("due_at", due)})
 			if err != nil {
 				return err
@@ -76,7 +83,7 @@ func (w *flowWorld) heldWrite(due time.Time) (release func() string) {
 			once.Do(func() { close(held) })
 			<-gate
 			return nil
-		}, RetryFor(time.Minute))
+		}, opts...)
 		out <- result{id, err}
 	}()
 	select {
@@ -84,13 +91,23 @@ func (w *flowWorld) heldWrite(due time.Time) (release func() string) {
 	case r := <-out:
 		w.t.Fatalf("the held write ended before it held: %v", r.err)
 	}
-	return func() string {
+	return tries, func() (string, error) {
 		close(gate)
 		r := <-out
-		if r.err != nil {
-			w.t.Fatalf("the held write: %v", r.err)
+		return r.id, r.err
+	}
+}
+
+// heldWrite is heldAt that is run again for a minute and whose release fails the test on an error.
+func (w *flowWorld) heldWrite(due time.Time) (release func() string) {
+	w.t.Helper()
+	_, rel := w.heldAt(due, true)
+	return func() string {
+		id, err := rel()
+		if err != nil {
+			w.t.Fatalf("the held write: %v", err)
 		}
-		return r.id
+		return id
 	}
 }
 
@@ -288,7 +305,7 @@ func TestAtRowAndScanOneRun(t *testing.T) {
 		if runs := w.waitRuns(fid, 1); runs[0]["trigger_key"] != want {
 			t.Fatalf("the run of the row: %v, want %s", runs[0]["trigger_key"], want)
 		}
-		w.rewind(fid, began) // a pass that lists the date again: its create meets the key (409 trigger_key)
+		w.rewind(vid, began) // a pass that lists the date again: its create meets the key (409 trigger_key)
 		w.fired(vid)
 		w.quiet()
 		if got := w.keys(fid); !slices.Equal(got, []string{want}) {

@@ -221,9 +221,8 @@ func (e *flowEngine) waitedFor(ctx context.Context, r Request) bool {
 // record the write left and, with fields, one of them changed. It reads the versions through the write's own transaction, so a version
 // activated before the write is seen and one activated after it never is. A version with `at` on the write's resource (trigger_type
 // at:<resource>) tags it flowDueTag + its id when the record the write left has a due after the flow's activation, with no judgement of the
-// criteria: they are judged at the due, by the delivery of the row (due), which commits with the write or not at all.
+// criteria: they are judged at the due, by the delivery of the row (due, which names FlowAt.due_attempted), which commits with the write or not at all.
 // Law: FlowTrigger.judged_at_write
-// Law: FlowAt.due_attempted
 func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 	if r.Op == OpGet || r.Op == OpList || r.New == nil && r.Op != OpDelete {
 		return nil
@@ -343,6 +342,8 @@ func (r *flowRunner) trigger(ev Event, vid, via string) error {
 	switch code, m, _ := r.do(r.ctx, "POST", "/flow_runs", body); {
 	case code == 201:
 		return nil
+	case contended(code, m):
+		return r.later()
 	case code == 409:
 		if !strings.Contains(fmt.Sprint(m["errors"]), "trigger_key") {
 			slog.Info("flow: a trigger made no run, a run of the flow is live for the record", "flow", fid, "version", vid, "record", ev.RecordID, "event", ev.ID)
@@ -399,6 +400,12 @@ func wall() time.Time { return time.Now() }
 
 // later is the retry of what could not be answered now: one poll of the app away.
 func (r *flowRunner) later() error { return RetryAt(time.Now().Add(r.e.tune.poll())) }
+
+// contended says the answer of a create of a run is the contention of its write budget (a 409 coded contention: the create could not be serialized and
+// made nothing), which is made again, where every other 409 says the run is there (its trigger_key, or a live run of the flow for the record).
+func contended(code int, m map[string]any) bool {
+	return code == http.StatusConflict && m["code"] == "contention"
+}
 
 // do is one call through api: the status, the answer and its ETag.
 func (r *flowRunner) do(ctx context.Context, method, path string, body any, hdr ...string) (int, map[string]any, string) {

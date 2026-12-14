@@ -100,8 +100,6 @@ CREATE TABLE "flows" (
   "activated_at" timestamptz NULL,
   "trigger_type" text NULL,
   "one_run_per_record" boolean NULL,
-  "scanned_until" timestamptz NULL,
-  "scan_reach" timestamptz NULL,
   "active_version_id" uuid NULL,
   PRIMARY KEY ("id")
 );
@@ -339,6 +337,29 @@ CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES 
 ALTER TABLE "flow_waits" ADD
 CONSTRAINT "flow_waits_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 
+CREATE TABLE "flow_scans" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "scanned_until" timestamptz NULL,
+  "scan_reach" timestamptz NULL,
+  "flow_version_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "flow_scans_flow_version_id_key" ON "flow_scans" ("flow_version_id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_scans_created_at_id_idx" ON "flow_scans" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_scans_updated_at_id_idx" ON "flow_scans" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
 CREATE TABLE "approval_requests" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
@@ -401,6 +422,9 @@ CREATE INDEX "approvals_created_at_id_idx" ON "approvals" ("created_at", "id") W
 CREATE INDEX "approvals_updated_at_id_idx" ON "approvals" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "approvals_approval_request_id_created_at_id_idx" ON "approvals" ("approval_request_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+ALTER TABLE "flow_scans" ADD
+CONSTRAINT "flow_scans_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 
 ALTER TABLE "approvals" ADD
 CONSTRAINT "approvals_approval_request_id_fkey" FOREIGN KEY ("approval_request_id") REFERENCES "approval_requests" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;

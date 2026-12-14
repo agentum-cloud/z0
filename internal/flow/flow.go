@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package flow is the flow engine of core: the five resources a flow is kept in (docs/flow.md, "The five resources"), their hooks, and the
+// Package flow is the flow engine of core: the six resources a flow is kept in (docs/flow.md, "The six resources"), their hooks, and the
 // definition a version is saved with. The resources are declared in the root package, closed until a permission table opens them.
 package flow
 
@@ -13,13 +13,14 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The five resources of the flow engine.
+// The six resources of the flow engine.
 const (
 	ResFlow    = "flow"
 	ResVersion = "flow_version"
 	ResRun     = "flow_run"
 	ResStep    = "flow_step"
 	ResWait    = "flow_wait"
+	ResScan    = "flow_scan"
 )
 
 // HandlerName is the Name of the outbox handler of the engine: the one writer of the runs, the steps and the waits. A write is the engine's own
@@ -29,12 +30,14 @@ const HandlerName = "z0_flow"
 // OneRunKey is the field of a flow that says one live run of it for a record; each run copies it (one_per_record) when it is made.
 const OneRunKey = "one_run_per_record"
 
-// CursorKey is the field of a flow that holds the instant the last scan of its `at` trigger reached (the cursor, per flow and never per version, so that
-// a new version of the flow does not scan an instant again). Only the engine writes it. A schedule keeps none: its runs are its record (DueKey).
+// CursorKey is the field of the scan row (ResScan) of an `at` version that holds the instant its last scan reached (the cursor, one for each version: the
+// pass of a version that was retired moves nothing of the version that replaced it). Only the engine writes it. A schedule keeps none: its runs are its
+// record (DueKey).
 const CursorKey = "scanned_until"
 
-// ReachKey is the field of a flow that holds the end of the latest scan of its `at` trigger that began (written before the scan lists, never back).
-// Only the engine writes it; the delivery of a write's `due:` row makes a run only for a due up to it.
+// ReachKey is the field of the scan row of an `at` version that holds the end of the latest scan of the version that began (written before the scan lists,
+// never back). Only the engine writes it; the delivery of a write's `due:` row makes a run only for a due up to it. No Match reads the scan row: a pass
+// writes nothing that a write of a watched record has read, so it aborts none.
 const ReachKey = "scan_reach"
 
 // DueKey is the field of a run that holds the due instant of a schedule run, the one its trigger_key names: the Hook of the create sets it, and

@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-// TestFlowSeedOpens: the first tables of an app that has owners open the five flow resources as the draft says: the owner reads and authors flows and
-// versions, activates one, starts a run by hand and reads runs, steps and waits, and writes the last two never; anyone else is refused on every road;
-// an app with no decision tables (no owner, no seed) has all five closed, the owner of the other app included.
+// TestFlowSeedOpens: the first tables of an app that has owners open the six flow resources as the draft says: the owner reads and authors flows and
+// versions, activates one, starts a run by hand and reads runs, steps, waits and scans, and writes the last three never; anyone else is refused on every
+// road; an app with no decision tables (no owner, no seed) has all six closed, the owner of the other app included.
 func TestFlowSeedOpens(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -41,15 +41,16 @@ func TestFlowSeedOpens(t *testing.T) {
 			t.Fatalf("the owner activates: %d %s", code, b)
 		}
 		run := made("/flow_runs", `{"flow_id":"`+fid+`"}`)
-		for _, p := range []string{"/flows", "/flow_versions", "/flow_runs/" + run, "/flow_steps", "/flow_waits"} {
+		for _, p := range []string{"/flows", "/flow_versions", "/flow_runs/" + run, "/flow_steps", "/flow_waits", "/flow_scans"} {
 			if code, b := as(owner, "GET", p, ""); code != 200 {
 				t.Errorf("the owner reads %s: %d %s", p, code, b)
 			}
 		}
-		// runs, steps and waits are the engine's: the owner reads them and writes none (a run moves only by a row an app adds)
+		// runs, steps, waits and scans are the engine's: the owner reads them and writes none (a run moves only by a row an app adds)
 		for _, c := range []struct{ path, body string }{
 			{"/flow_steps", `{"flow_run_id":"` + run + `","node":"hold","try":1}`},
 			{"/flow_waits", `{"flow_run_id":"` + run + `","node":"w","try":1,"resource":"chargeback","target_id":"` + run + `","until":{},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration"}`},
+			{"/flow_scans", `{"flow_version_id":"` + vid + `"}`},
 		} {
 			if code, b := as(owner, "POST", c.path, c.body); code != 403 {
 				t.Errorf("the owner makes %s: %d %s", c.path, code, b)
@@ -63,7 +64,7 @@ func TestFlowSeedOpens(t *testing.T) {
 		if _, b := as(owner, "GET", "/flow_runs/"+run, ""); !strings.Contains(b, `"status":"running"`) {
 			t.Errorf("a move changed the run: %s", b)
 		}
-		for _, p := range []string{"/flows", "/flow_versions", "/flow_runs", "/flow_steps", "/flow_waits", "/flows/" + fid, "/flow_runs/" + run} {
+		for _, p := range []string{"/flows", "/flow_versions", "/flow_runs", "/flow_steps", "/flow_waits", "/flow_scans", "/flows/" + fid, "/flow_runs/" + run} {
 			if code, _ := as("eve:person", "GET", p, ""); code != 403 {
 				t.Errorf("another person reads %s: %d", p, code)
 			}
@@ -73,7 +74,7 @@ func TestFlowSeedOpens(t *testing.T) {
 		}
 
 		_, ts2 := mk(t, []Interface{Chargeback{}}, asTestActor) // no owner declared: nothing is seeded
-		for _, p := range []string{"/flows", "/flow_versions", "/flow_runs", "/flow_steps", "/flow_waits"} {
+		for _, p := range []string{"/flows", "/flow_versions", "/flow_runs", "/flow_steps", "/flow_waits", "/flow_scans"} {
 			if code, _, b := hdo(t, "GET", ts2.URL+p, "", "X-Test-Actor", owner); code != 403 || strings.Contains(b, `"id"`) {
 				t.Errorf("an app with no owner opens %s to the owner: %d %s", p, code, b)
 			}

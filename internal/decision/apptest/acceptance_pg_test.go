@@ -92,11 +92,11 @@ func TestSeedOneOwnerRunsTheApp(t *testing.T) {
 	if !strings.Contains(logs.String(), "managed by: ann") {
 		t.Errorf("no operator line: %s", logs)
 	}
-	if got := a.count("decisions") + " " + a.count("decision_versions"); got != "9 9" { // the two decision tables, the five of the flows and the two of the approvals
-		t.Fatalf("seeded %s, want 9 9", got)
+	if got := a.count("decisions") + " " + a.count("decision_versions"); got != "10 10" { // the two decision tables, the six of the flows and the two of the approvals
+		t.Fatalf("seeded %s, want 10 10", got)
 	}
 	a.start("ann") // a second start seeds nothing
-	if got := a.count("decisions") + " " + a.count("decision_versions"); got != "9 9" {
+	if got := a.count("decisions") + " " + a.count("decision_versions"); got != "10 10" {
 		t.Fatalf("after a restart: %s", got)
 	}
 	a.by("bob", 403, "GET", "/decisions", "")

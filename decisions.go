@@ -66,7 +66,7 @@ func (decisionVersion) Fields() []Field {
 func (decisionVersion) Edges() []Edge { return []Edge{To("decision", decision{}).Immutable()} }
 
 // coreSchemas are the schema types core declares for every app, after the app's own.
-var coreSchemas = []Interface{decision{}, decisionVersion{}, flow{}, flowVersion{}, flowRun{}, flowStep{}, flowWait{}, approvalRequest{}, approval{}}
+var coreSchemas = []Interface{decision{}, decisionVersion{}, flow{}, flowVersion{}, flowRun{}, flowStep{}, flowWait{}, flowScan{}, approvalRequest{}, approval{}}
 
 // isCoreSchema says name is a resource of [coreSchemas], never an app's or a plugin's.
 func isCoreSchema(name string) bool {

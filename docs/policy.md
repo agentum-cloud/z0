@@ -65,17 +65,17 @@ request (403 `forbidden`), over REST, the batch, MCP and the named actions alike
 every start says so with lines on stderr naming the closed resources; a test of z0 produces them:
 
 ```text
-z0: closed, no rule: invoices, decisions, decision_versions, flows, flow_versions, flow_runs, flow_steps, flow_waits, approval_requests, approvals
+z0: closed, no rule: invoices, decisions, decision_versions, flows, flow_versions, flow_runs, flow_steps, flow_waits, flow_scans, approval_requests, approvals
   every request to them is refused; to open them write a permission table for each (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` puts the first tables in force)
 ```
 
-Core's own resources (the two decision resources, the five flow resources and the two approval resources) are named too: they are closed until a table of theirs is in force. `ddl`, `migrate` and `generate` serve
+Core's own resources (the two decision resources, the six flow resources and the two approval resources) are named too: they are closed until a table of theirs is in force. `ddl`, `migrate` and `generate` serve
 nothing and print nothing. A table that denies refuses as well: an application opts in resource by resource, and a forgotten one is
 closed, not open. There is no switch that opens a resource with no table (`WithUnsafeOpenAccess` is removed, CHANGELOG). An app with a
 table on some resources prints the same lines for the ones with none, for example:
 
 ```text
-z0: closed, no rule: customers, decisions, decision_versions, flows, flow_versions, flow_runs, flow_steps, flow_waits, approval_requests, approvals
+z0: closed, no rule: customers, decisions, decision_versions, flows, flow_versions, flow_runs, flow_steps, flow_waits, flow_scans, approval_requests, approvals
   every request to them is refused; to open them write a permission table for each (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` puts the first tables in force)
 ```
 
@@ -89,12 +89,12 @@ start declares the set once; the first step of a start is that declaration, comm
 refused after it (a handler's Needs, a `Plugin.Start` error) keeps it, and a redeploy of the same set writes nothing. A set is the ids trimmed,
 sorted and without duplicates; a set that was declared before writes nothing and, when it is not the last one declared (an old release
 running beside a new one), the start says so on stderr. A set never declared before is a hand-over: the seven core tables (the two
-decision resources and the five of the flows) are put in force again from code for the new owners (the table of the app's `z0.WithSeed`
+decision resources and the six of the flows) are put in force again from code for the new owners (the table of the app's `z0.WithSeed`
 where it gives one, core's otherwise), so what the old owners wrote of them through the API ends with their set (the versions the old owners made stay as versions; none is in force unless it is the one the new tables activate), and every other table, from the app's `WithSeed` or written through the
 API, stays as it is. The check of a handler's Needs proves that a row exists, not that it admits every record, so the owner lookup's create of a NEW address is judged by the app's own `WithSeed` table of `user`, never by the live one that the old owners can edit; an app that ships none, or one that denies the create, hands over only to an existing user (who is not asked of the table), and that user repairs the live table. A hand-over names a new owner when the old one cannot get in; a departing owner who still has access and acts against the new one is handled by the organisation, since co-owners in the app are peers. `Z0_OWNER` on an app that wires no decision tables is refused at start (exit 2). Nothing else writes the owners: the
 force commands (`policy force-activate`, `settings force`) are gone. OWNER is the actor id as given unless a module turns it into one
 (`Plugin.OwnerKey and Plugin.OwnerResolve`: `contrib/identity` finds or makes the verified user of an email address). `owners` are actor ids: they may manage
-the two decision resources, the five of the flows ([flow.md](flow.md): the owners author and activate flows, start a run by hand and read what the engine writes) and the two approval resources, and nothing else, and no approval is asked of them (`z0 init` writes `z0.Run(schema.All)`, so until
+the two decision resources, the six of the flows ([flow.md](flow.md): the owners author and activate flows, start a run by hand and read what the engine writes) and the two approval resources, and nothing else, and no approval is asked of them (`z0 init` writes `z0.Run(schema.All)`, so until
 `init --owner` has run nobody manages them and every resource is closed).
 `scopes` are the words no operation names that a `$request.scopes` atom may test. Plain example tables are the `policy/seed.json` files of `examples/` and the files of `internal/decision/apptest/testdata/examples`; copy one and change the resources and the ids.
 

@@ -146,7 +146,7 @@ func TestOnlyDecisionAndFlowOfCoreAreAudited(t *testing.T) {
 			}
 		}
 	}
-	for _, table := range []string{"decision_versions", "flow_versions", "flow_runs", "flow_steps", "flow_waits"} {
+	for _, table := range []string{"decision_versions", "flow_versions", "flow_runs", "flow_steps", "flow_waits", "flow_scans"} {
 		if f, ok := fields[table]; ok || strings.Contains(s, `"`+table+`_audit"`) {
 			t.Errorf("the SQL puts a trigger on %s: %s", table, f)
 		}

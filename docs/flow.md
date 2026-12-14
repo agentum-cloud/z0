@@ -10,7 +10,7 @@ person; a run can be paused, resumed, retried, terminated and compensated.
 
 **The flow engine needs PostgreSQL**, as every app of z0 does: it relies on SERIALIZABLE writes, a row lock inside them and the outbox.
 
-## The five resources
+## The six resources
 
 | Resource | What it is |
 |---|---|
@@ -19,15 +19,16 @@ person; a run can be paused, resumed, retried, terminated and compensated.
 | `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node`, `why`; `paused_at` while paused; `node` and `why` are the step an incident stopped at and its code, written by the engine |
 | `flow_steps` | one try of one step of a run, with its `outcome`; written by the engine, read by people |
 | `flow_waits` | the wait of a run for a record, with its absolute `deadline` and its `status`; written by the engine, read by people |
+| `flow_scans` | the scan state of an `at` version, one row for each version (`flow_version_id`, unique): `scanned_until`, the cursor, and `scan_reach`, the end of the latest scan that began; written by the engine, read by people |
 
 Like every resource they are **closed** until a permission table opens them. The first tables of an app that has owners
 ([policy.md](policy.md), "The first policy") open them: an owner reads and authors flows and versions, activates flows, starts a run by hand and reads
-runs, steps and waits; nobody writes a step or a wait, and **no row opens an action of a run**: who may `pause`, `resume`, `retry`, `terminate` or
+runs, steps, waits and scans; nobody writes a step, a wait or a scan, and **no row opens an action of a run**: who may `pause`, `resume`, `retry`, `terminate` or
 `compensate` a run is a row an app adds to the table of `flow_runs` ("Who may move a run" below). The same tables let
 the engine's own requests through (`$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
-before these tables existed has the five closed until it writes them. A table of `flows` an app writes itself needs the row of the seed that lets the engine `patch` a flow (`engine-cursor`: `$request.handler`
-`z0_flow`): without it the engine cannot write the cursor of a date trigger (`flows.scanned_until`), and no date makes a run. A
-schedule needs no such row: it keeps no cursor.
+before these tables existed has the six closed until it writes them. A table of `flow_scans` an app writes itself needs the row of the seed that lets the engine
+`get`, `list`, `create` and `patch` it (`engine`: `$request.handler` `z0_flow`): without it the engine cannot write the scan state of a date trigger, and no date makes a
+run. A schedule needs no such row: it keeps no cursor.
 
 **A flow holds nothing until a row names it.** What a flow may do is rows of the tables of the resources it touches, naming its id
 (`$actor.id`). Make the flow, then write the rows; a flow made again under the same name has none. A run acts as the flow's account, whoever
@@ -209,12 +210,16 @@ refused on `$old` and `$new` as on `$input`.
   which only an indexed field answers (`unindexed_read`). `criteria` reads the record as `$input` as for a write; `$old` and `$new` are refused (no write starts the run), and so is `fields`.
 - **The scan** is the delivery of the row the activation leaves, made again after P (`z0.flow.wait_poll`, default 5 minutes), so a due date is
   seen at most P late. It reads as the account of the flow, page after page, so a record the flow may not read makes no run and a field it may not
-  read is not in the input. It first moves the flow's reach (`flows.scan_reach`, never back) to its instant, then lists the records that came due
-  since the cursor, each page at `SERIALIZABLE READ ONLY`, and the cursor moves to the scan's instant once every record of the window has its run.
+  read is not in the input. It first moves the reach of the version (`flow_scans.scan_reach`, never back) to its instant, then lists the records that came due
+  since the cursor (`flow_scans.scanned_until`), each page at `SERIALIZABLE READ ONLY`, and the cursor moves to the scan's instant once every record of
+  the window has its run. **The state is one row for each version**, kept in a table of its own that no write of a watched record reads: a pass aborts no
+  write that is open across it, and the pass of a version that was retired moves nothing of the version that replaced it. The criteria are judged at
+  the due on both paths, never at the instant of the scan.
   **A write whose date is already reached makes its run from its own row**: each write of a record a date trigger in force watches leaves an outbox
   row in its own transaction, and its delivery makes the run when the date is at most the reach, however late the write commits (a date edited into
-  the past, a write that waited). A write that began before the activation and commits after a page that missed it is aborted by PostgreSQL and
-  made again, and then has its row; one whose first try outlasted the write budget answers 503 and commits nothing. **A date at or before the
+  the past, a write that waited). The one write a date trigger costs is the activation of a flow (or an owner's edit of one): a write that began
+  before it and commits after a page that missed it is aborted by PostgreSQL and made again, and then has its row; one whose first try outlasted
+  the write budget answers 503 and commits nothing. **A date at or before the
   activation makes no run**, on either path, whatever is edited later and whatever the cursor held: the dates of a version are those after its
   activation instant, and the activation instant itself is not covered.
 - **One run for a record and an instant**: the key is `at:<flow>:<record>:<due instant>`. A date edited **before** its run exists moves the run: the

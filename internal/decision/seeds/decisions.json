@@ -6,8 +6,7 @@
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}}]}},
  {"name":"flows-access","resource":"flow","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","activate"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
-    {"key":"engine-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}},
-    {"key":"engine-cursor","when":{"all":[{"field":"$request.action","in":["patch"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
+    {"key":"engine-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
  {"name":"flow-versions-access","resource":"flow_version","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
     {"key":"engine-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
@@ -20,6 +19,9 @@
  {"name":"flow-waits-access","resource":"flow_wait","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
     {"key":"engine","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
+ {"name":"flow-scans-access","resource":"flow_scan","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
+    {"key":"engine","when":{"all":[{"field":"$request.action","in":["get","list","create","patch"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
  {"name":"approval-requests-access","resource":"approval_request","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","cancel"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}}]}},
  {"name":"approvals-access","resource":"approval","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[

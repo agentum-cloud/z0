@@ -37,28 +37,39 @@ func (w *flowWorld) scheduled(name, def string) (fid, vid string, began time.Tim
 	return fid, vid, time.Now()
 }
 
-// cursorOf waits for the cursor of the flow (the `at` scan's: a schedule keeps none) to be set and answers it.
+// scanOf is the scan row of the version in force of the flow (flow_scans, one for each `at` version: a schedule keeps none), nil when it has none.
+func (w *flowWorld) scanOf(fid string) map[string]any {
+	w.t.Helper()
+	_, f := w.call("GET", "/flows/"+fid, "")
+	_, page := w.call("GET", "/flow_scans?flow_version_id="+flowStr(f, "active_version_id"), "")
+	items, _ := page["items"].([]any)
+	if len(items) == 0 {
+		return nil
+	}
+	row, _ := items[0].(map[string]any)
+	return row
+}
+
+// cursorOf waits for the cursor of the scan of the flow's version in force to be set and answers it.
 func (w *flowWorld) cursorOf(fid string) (c time.Time) {
 	w.t.Helper()
 	eventually(w.t, "the cursor of the scan is set", func() bool {
-		_, f := w.call("GET", "/flows/"+fid, "")
-		s, _ := f[fl.CursorKey].(string)
 		var err error
-		c, err = time.Parse(time.RFC3339Nano, s)
+		c, err = time.Parse(time.RFC3339Nano, flowStr(w.scanOf(fid), fl.CursorKey))
 		return err == nil
 	})
 	return c
 }
 
-// rewind puts the cursor of the flow back, as the engine alone may: what a runner sees that read the flow before another moved the cursor.
-func (w *flowWorld) rewind(fid string, to time.Time) {
+// rewind puts the cursor of the scan of the version back, as the engine alone may: what a runner sees that read the row before another moved the cursor.
+func (w *flowWorld) rewind(vid string, to time.Time) {
 	w.t.Helper()
 	r := &flowRunner{e: w.app.flow, ctx: w.app.carry(w.t.Context()), api: w.app.engineAPI}
-	_, tag, ok := r.get("/flows/" + fid)
-	if !ok {
-		w.t.Fatal("the flow cannot be read")
+	row, tag, found, ok := r.scanRow(vid)
+	if !ok || !found {
+		w.t.Fatalf("the scan of the version %s cannot be read (found %v)", vid, found)
 	}
-	if code, _, b := r.do(r.ctx, "PATCH", "/flows/"+fid, map[string]any{fl.CursorKey: to.UTC().Format(time.RFC3339Nano)}, "If-Match", tag); code != 200 {
+	if code, _, b := r.do(r.ctx, "PATCH", "/flow_scans/"+flowStr(row, "id"), map[string]any{fl.CursorKey: to.UTC().Format(time.RFC3339Nano)}, "If-Match", tag); code != 200 {
 		w.t.Fatalf("rewind: %d %v", code, b)
 	}
 }
@@ -414,18 +425,33 @@ func TestScheduleHasNoInput(t *testing.T) {
 	})
 }
 
-// TestTheCursorIsTheEnginesAlone: no client writes the cursor of a flow, on a create or a change.
+// TestTheCursorIsTheEnginesAlone (L3): no client writes the scan state of a version, on a create or a change of either field, though the table of the
+// resource lets every request through (the Hook refuses, not the rule); a flow has neither field any longer.
 func TestTheCursorIsTheEnginesAlone(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		w := newFlowWorld(t, mk)
-		if code, _ := w.call("POST", "/flows", `{"name":"mine","scanned_until":"2026-01-01T00:00:00Z"}`); code != 422 && code != 400 {
-			t.Errorf("create: %d", code)
+		w := newAtWorld(t, mk)
+		const early = "2026-01-01T00:00:00Z"
+		for _, k := range []string{fl.CursorKey, fl.ReachKey} {
+			if code, _ := w.call("POST", "/flows", `{"name":"mine-`+k+`","`+k+`":"`+early+`"}`); code != 422 && code != 400 {
+				t.Errorf("a flow made with %s: %d", k, code)
+			}
 		}
-		fid := w.make("/flows", `{"name":"plain"}`)
-		code, _, b := hdo(t, "PATCH", w.base+"/flows/"+fid, `{"scanned_until":"2026-01-01T00:00:00Z"}`, "If-Match", w.etag("/flows/"+fid), "Content-Type", "application/merge-patch+json")
-		if code != 422 && code != 400 {
-			t.Errorf("patch: %d %s", code, b)
+		fid, vid, _ := w.atFlow("scan-state", "due_at", "")
+		w.cursorOf(fid) // the engine made the row
+		if code, m := w.call("POST", "/flow_scans", `{"flow_version_id":"`+vid+`"}`); code < 400 || code >= 500 {
+			t.Errorf("a client made a scan row: %d %v", code, m)
+		}
+		row := w.scanOf(fid)
+		path := "/flow_scans/" + flowStr(row, "id")
+		for _, k := range []string{fl.CursorKey, fl.ReachKey} {
+			code, _, b := hdo(t, "PATCH", w.base+path, `{"`+k+`":"`+early+`"}`, "If-Match", w.etag(path), "Content-Type", "application/merge-patch+json")
+			if code < 400 || code >= 500 {
+				t.Errorf("a client wrote %s: %d %s", k, code, b)
+			}
+		}
+		if got := w.scanOf(fid); flowStr(got, fl.CursorKey) != flowStr(row, fl.CursorKey) || flowStr(got, fl.ReachKey) != flowStr(row, fl.ReachKey) {
+			t.Errorf("the scan row changed: %v, was %v", got, row)
 		}
 	})
 }

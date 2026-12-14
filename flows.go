@@ -8,9 +8,9 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The flow engine's five resources are core's, as the decision tables are: a flow, the versions of its definition, the runs of a version, the
-// steps of a run and the waits of a run (docs/flow.md, "The five resources"). The permission table in force of a resource judges it; one with none is
-// closed. The hooks are in internal/flow and are set at assembly with the judge's.
+// The flow engine's six resources are core's, as the decision tables are: a flow, the versions of its definition, the runs of a version, the
+// steps of a run, the waits of a run and the scan state of an `at` version (docs/flow.md, "The six resources"). The permission table in force of a
+// resource judges it; one with none is closed. The hooks are in internal/flow and are set at assembly with the judge's.
 
 // flow is the name of a flow and the version in force.
 type flow struct{ Schema }
@@ -24,8 +24,6 @@ func (flow) Fields() []Field {
 		Time(fl.ActivatedKey).Optional().HookSet().Comment("The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow."),
 		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client."),
 		Bool(fl.OneRunKey).Optional().Default(true).Comment("One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live."),
-		Time(fl.CursorKey).Optional().Comment("The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone."),
-		Time(fl.ReachKey).Optional().Comment("The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only."),
 	}
 }
 
@@ -150,3 +148,22 @@ func (flowWait) Edges() []Edge { return []Edge{To("flow_run", flowRun{}).Immutab
 
 // partials: the rows still waiting, by the record waited for.
 func (flowWait) partials() []model.Partial { return []model.Partial{fl.WaitingOn()} }
+
+// flowScan is the scan state of an `at` version: one row for each version, made by its first scan. It is a table of its own, never a field of flows: a write
+// of a watched record reads the flows table to find the version in force (its Match), and a pass that wrote a flow would abort every such write that is
+// open across it (SERIALIZABLE read locks cover the whole of a small table). No Match reads this one.
+// Law: FlowAt.due_attempted
+type flowScan struct{ Schema }
+
+// Fields lists the scan state.
+func (flowScan) Fields() []Field {
+	return []Field{
+		Time(fl.CursorKey).Optional().Comment("The instant the last scan of the version reached; written by the engine alone."),
+		Time(fl.ReachKey).Optional().Comment("The end of the latest scan of the version that began, written before the scan lists, never back; engine only."),
+	}
+}
+
+// Edges: the version the scan is of; one row for each.
+func (flowScan) Edges() []Edge {
+	return []Edge{To("flow_version", flowVersion{}).Unique().Immutable()}
+}
