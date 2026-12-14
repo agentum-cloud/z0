@@ -70,25 +70,33 @@ func namesOf(t *testing.T, u, id string) int {
 	return countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions) AND deleted_at IS NULL AND "table"::text LIKE $1`, `%"`+id+`"%`)
 }
 
-// D1, D3, D8, D9 (roles.md test 9, cases 1, 3 and 4: an actor-id owner without identity): the first boot declares ann and puts core's seven
+// startedTables is the number of core's tables the start of ownerStart puts in force: its resources are made by resources alone, with no
+// handler's, so core's view of the outbox (an app with a handler's) is not among them.
+func startedTables(t *testing.T) int {
+	t.Helper()
+	return coreTables(t, outboxResource)
+}
+
+// D1, D3, D8, D9 (roles.md test 9, cases 1, 3 and 4: an actor-id owner without identity): the first boot declares ann and puts core's
 // tables in force for her beside the app's own; a restart with the same set, in another order or with blanks, writes nothing; bob's set
-// hands over: the seven tables name bob, none names ann, and the app's table stays as it was. The stored form is pinned.
+// hands over: core's tables name bob, none names ann, and the app's table stays as it was. The stored form is pinned.
 func TestAnActorIdOwnerWithoutIdentity(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
+	core := startedTables(t)
 	mustStart(t, u, "ann").Close()
-	if n := namesOf(t, u, "ann"); n != 9 {
-		t.Fatalf("tables naming ann after the first boot: %d, want 9", n)
+	if n := namesOf(t, u, "ann"); n != core {
+		t.Fatalf("tables naming ann after the first boot: %d, want %d", n, core)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != 10 {
-		t.Fatalf("versions after the first boot: %d, want core's nine and the app's one", n)
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != core+1 {
+		t.Fatalf("versions after the first boot: %d, want core's %d and the app's one", n, core)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM z0_owner WHERE owners = '["ann"]' AND length(owners_key) = 64`); n != 1 {
 		t.Fatalf("the declaration of ann is not stored as [\"ann\"] with its key")
 	}
 	mustStart(t, u, " ann , ann,").Close() // D3: the same set
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != 10 {
-		t.Errorf("versions after a restart: %d, want 10", n)
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != core+1 {
+		t.Errorf("versions after a restart: %d, want %d", n, core+1)
 	}
 	mustStart(t, u, "bob,ann").Close()
 	mustStart(t, u, "ann,bob").Close() // D1: another order is the same set
@@ -96,8 +104,8 @@ func TestAnActorIdOwnerWithoutIdentity(t *testing.T) {
 		t.Errorf("owner rows: %d, want [ann] and [ann,bob]", n)
 	}
 	mustStart(t, u, "bob").Close() // D8: the hand-over
-	if n := namesOf(t, u, "bob"); n != 9 {
-		t.Errorf("tables naming bob: %d, want 9", n)
+	if n := namesOf(t, u, "bob"); n != core {
+		t.Errorf("tables naming bob: %d, want %d", n, core)
 	}
 	if n := namesOf(t, u, "ann"); n != 0 {
 		t.Errorf("tables naming ann after the hand-over: %d", n)
@@ -109,13 +117,13 @@ func TestAnActorIdOwnerWithoutIdentity(t *testing.T) {
 	if err != nil || !strings.Contains(errs, "not the last") {
 		t.Errorf("old replica: %v %q", err, errs)
 	}
-	if n := namesOf(t, u, "bob"); n != 9 {
+	if n := namesOf(t, u, "bob"); n != core {
 		t.Errorf("an old replica changed the tables: %d name bob", n)
 	}
 }
 
 // The developer's seed wins over core's default (RULINGS 18.2b phase 1b): a WithSeed that opens the flow table keeps it after the
-// declaration; core puts in force the seven it was not given a table for.
+// declaration; core puts in force the ones it was not given a table for.
 func TestAnAppSeedOfACoreResourceWinsOverCore(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
@@ -228,12 +236,13 @@ func TestASeedActivationEmitsTheAPIEvents(t *testing.T) {
 	opt, next := seenBy()
 	a := mustStart(t, u, "ann", opt)
 	count := map[string]int{}
-	for _, e := range next(t, 30) { // 10 tables
+	tables := startedTables(t) + 1 // core's and the app's own
+	for _, e := range next(t, 3*tables) {
 		count[e]++
 	}
 	for _, k := range []string{"decision/create/", "decision_version/create/", "decision/patch/activate"} {
-		if count[k] != 10 {
-			t.Errorf("first boot: %d events %s, want 10 (all: %v)", count[k], k, count)
+		if count[k] != tables {
+			t.Errorf("first boot: %d events %s, want %d (all: %v)", count[k], k, tables, count)
 		}
 	}
 	alpha := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'alpha'`)
@@ -259,9 +268,9 @@ func TestASeedActivationEmitsTheAPIEvents(t *testing.T) {
 	}
 	a.Close()
 	opt2, next2 := seenBy()
-	mustStart(t, u, "bob", opt2) // the hand-over: core's nine tables put back
+	mustStart(t, u, "bob", opt2) // the hand-over: core's tables put back, each a version and an activation
 	handover := map[string]bool{}
-	for _, e := range next2(t, 18) {
+	for _, e := range next2(t, 2*startedTables(t)) {
 		handover[e] = true
 	}
 	if len(api) != 2 || len(handover) != 2 {
@@ -360,8 +369,8 @@ func TestOwnerStartsTogetherWriteOnce(t *testing.T) {
 	if n := countOf(t, u, `SELECT count(*) FROM z0_owner`); n != 1 {
 		t.Errorf("owner rows: %d", n)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != 10 {
-		t.Errorf("versions: %d, want 10", n)
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != startedTables(t)+1 {
+		t.Errorf("versions: %d, want core's %d and the app's one", n, startedTables(t))
 	}
 }
 
@@ -486,7 +495,7 @@ func TestAnOldReplicaChangesNothingAndTheOwnerHandsBack(t *testing.T) {
 	if _, errs, err := ownerStart(t, u, "ann", allowAllSeed(initSchemas)...); err != nil || !strings.Contains(errs, "not the last") {
 		t.Fatalf("old replica: %v %q", err, errs)
 	}
-	if b, n := namesOf(t, u, "bob"), namesOf(t, u, "ann"); b != 9 || n != 0 {
+	if b, n := namesOf(t, u, "bob"), namesOf(t, u, "ann"); b != startedTables(t) || n != 0 {
 		t.Fatalf("after the old replica: %d tables name bob, %d name ann", b, n)
 	}
 	rule := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'decision'`)
@@ -529,8 +538,8 @@ func TestARefusedStartAfterTheDeclarationKeepsIt(t *testing.T) {
 	if n := countOf(t, u, `SELECT count(*) FROM z0_owner`); n != 2 {
 		t.Errorf("owner rows after the refused start: %d, want ann's and bob's", n)
 	}
-	if n := namesOf(t, u, "bob"); n != 9 {
-		t.Errorf("tables naming bob: %d, want 9", n)
+	if n := namesOf(t, u, "bob"); n != startedTables(t) {
+		t.Errorf("tables naming bob: %d, want %d", n, startedTables(t))
 	}
 	before := countOf(t, u, `SELECT count(*) FROM decision_versions`)
 	mustStart(t, u, "bob").Close()
@@ -570,7 +579,7 @@ func TestTheSeedVersionNamesItsDeclaration(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
 	mustStart(t, u, "ann").Close()
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v, z0_owner o WHERE position(o.owners_key in v.reason) > 0 AND position(o.request_id in v.reason) > 0`); n != 10 {
-		t.Errorf("versions whose reason names the declaration: %d, want 10", n)
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v, z0_owner o WHERE position(o.owners_key in v.reason) > 0 AND position(o.request_id in v.reason) > 0`); n != startedTables(t)+1 {
+		t.Errorf("versions whose reason names the declaration: %d, want core's %d and the app's one", n, startedTables(t))
 	}
 }

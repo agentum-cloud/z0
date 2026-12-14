@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +25,21 @@ import (
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
+
+// coreTables is how many permission tables core puts in force for the owners at a start: the entries of its seed document, the one source of
+// the count (a new core resource with a table changes the document and no test).
+func coreTables(t *testing.T) int {
+	t.Helper()
+	b, err := os.ReadFile("../seeds/decisions.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []struct{ Resource string }
+	if err := json.Unmarshal(b, &entries); err != nil {
+		t.Fatal(err)
+	}
+	return len(entries)
+}
 
 // seededApp is the app of the decision tables over PostgreSQL as an operator starts it: the real judge and the seed, nothing let past them.
 type seededApp struct {
@@ -92,12 +108,14 @@ func TestSeedOneOwnerRunsTheApp(t *testing.T) {
 	if !strings.Contains(logs.String(), "managed by: ann") {
 		t.Errorf("no operator line: %s", logs)
 	}
-	if got := a.count("decisions") + " " + a.count("decision_versions"); got != "11 11" { // the two decision tables, the six of the flows, the two of the approvals and the outbox messages
-		t.Fatalf("seeded %s, want 10 10", got)
+	core := coreTables(t)
+	want := fmt.Sprintf("%d %[1]d", core)
+	if got := a.count("decisions") + " " + a.count("decision_versions"); got != want { // core's tables, one version each
+		t.Fatalf("seeded %s, want %s", got, want)
 	}
 	a.start("ann") // a second start seeds nothing
-	if got := a.count("decisions") + " " + a.count("decision_versions"); got != "10 10" {
-		t.Fatalf("after a restart: %s", got)
+	if got := a.count("decisions") + " " + a.count("decision_versions"); got != want {
+		t.Fatalf("after a restart: %s, want %s", got, want)
 	}
 	a.by("bob", 403, "GET", "/decisions", "")
 	a.by("bob", 403, "POST", "/decisions", `{"name":"mine","resource":"refund"}`)
