@@ -352,10 +352,12 @@ func (f *fx) r9() {
 	f.ok("r9", strings.Contains(adm.body, "1234.5"), "B's admin sees B's salary: %.150s", adm.body)
 	for _, who := range []string{"mB", "hB"} {
 		f.ok("r9", f.req(who, "GET", "/members/"+f.id["B.mseat"], "").code == 200 && !strings.Contains(f.req(who, "GET", "/members/"+f.id["B.mseat"], "").body, "salary"), "a member of B sees a salary")
-		f.ok("r9", !strings.Contains(f.req(who, "GET", "/members", "").body, "1234") && !strings.Contains(f.req(who, "GET", "/members", "").body, "8888"), "a list of B shows a salary")
+		// the whole decimal, never "1234" or "8888": the ids of the list are random hex, and four digits of it are a salary once in 50 runs
+		list := f.req(who, "GET", "/members", "").body
+		f.ok("r9", !strings.Contains(list, "salary") && !strings.Contains(list, "1234.5") && !strings.Contains(list, "8888.88"), "a list of B shows a salary")
 	}
 	all := f.req("aB", "GET", "/members", "").body + f.req("aB", "GET", "/members/"+f.id["A.mseat"], "").body
-	f.ok("r9", !strings.Contains(all, "8888") && !strings.Contains(all, "7777"), "B's admin sees A's salary")
+	f.ok("r9", !strings.Contains(all, "8888.88") && !strings.Contains(all, "7777.77"), "B's admin sees A's salary")
 }
 
 // r10: the unique key of an address is per org.

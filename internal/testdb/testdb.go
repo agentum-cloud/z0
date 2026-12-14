@@ -120,7 +120,10 @@ func NewDB(t testing.TB, rs ...model.Resource) *pgxpool.Pool {
 // NewStore is the Store over a NewDB for rs.
 func NewStore(t testing.TB, rs ...model.Resource) model.Store {
 	t.Helper()
-	s, err := postgres.New(context.Background(), NewDB(t, rs...), rs, model.OutboxTable)
+	pool := NewDB(t, rs...)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) // the budget of the start (app.go), for New alone
+	defer cancel()
+	s, err := postgres.New(ctx, pool, rs, model.OutboxTable)
 	if err != nil {
 		t.Fatal(err)
 	}

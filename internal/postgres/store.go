@@ -70,13 +70,13 @@ func Config(url string) (*pgxpool.Config, error) {
 }
 
 // New returns a Store over pool for rs, whose tables and the extra ones (the outbox, when a handler is registered) must already exist (see migrate.DDL).
+// The caller bounds ctx: New asks the catalog once per table and sets no deadline of its own (it had a hidden 5 s, shorter than the 30 s the start
+// gives its ping and its schema check, and a loaded database exceeded it: the first query after a DDL has a tail of 0.6 s against a median of 7 ms).
 func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...model.Table) (*Store, error) {
 	if err := model.ValidateAll(rs); err != nil {
 		return nil, err
 	}
 	s := &Store{pool: pool, tables: map[string]*table{}, unique: map[string][]string{}}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
 	if err := s.needTable(ctx, keysTable, "Idempotency-Keys"); err != nil {
 		return nil, err
 	}

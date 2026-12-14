@@ -637,7 +637,7 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		return nil, nil, err
 	}
 	warnUnboundedTimeouts(cctx, pool, stderr)
-	s, err := postgres.New(ctx, pool, rs, c.extra(rs)...)
+	s, err := postgres.New(cctx, pool, rs, c.extra(rs)...)
 	if err != nil {
 		closePool()
 		return nil, nil, err
