@@ -194,6 +194,7 @@ func TestNoPastOnActivate(t *testing.T) {
 
 // TestAtVersionTriggerType: a version with an `at` trigger stores trigger_type at:<resource>, and the activation copies it to the flow.
 func TestAtVersionTriggerType(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid := w.atSetup("typed", atTrigger("due_at", ""))

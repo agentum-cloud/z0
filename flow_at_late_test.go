@@ -31,7 +31,7 @@ func tappedScan(r *http.Request) bool { return r.Context().Value(tapMark{}) != n
 // scanMarked is the delivery of the row of the version's scan through the test's tap, its requests marked.
 func (w *flowWorld) scanMarked(vid string) error {
 	w.t.Helper()
-	r := &flowRunner{e: w.app.flow, ctx: context.WithValue(w.app.carry(w.t.Context()), tapMark{}, true), api: tapped(w.app.engineAPI)}
+	r := &flowRunner{e: w.app.flow, ctx: context.WithValue(w.app.carry(w.t.Context()), tapMark{}, true), api: w.app.flow.tapped(w.app.engineAPI)}
 	_, v := w.call("GET", "/flow_versions/"+vid, "")
 	return r.fire(Event{RecordID: flowStr(v, "flow_id"), At: w.activatedAt(vid)}, vid)
 }
@@ -96,6 +96,7 @@ func (w *flowWorld) heldWrite(due time.Time) (release func() string) {
 
 // TestAtLateCommitNotMissed (T1): a write that commits after a pass read past its date, with the stamp of its first try, has its run.
 func TestAtLateCommitNotMissed(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid, began := w.atFlow("late", "due_at", "")
@@ -115,6 +116,7 @@ func TestAtLateCommitNotMissed(t *testing.T) {
 // TestAtWriteBeforeActivationNotMissed (T2): a write that began before the activation (its Match saw no flow in force) and commits after a page that
 // missed it has its run: the page is SERIALIZABLE READ ONLY, so PostgreSQL aborts the write (made again, it has its row) or the page (the pass runs again).
 func TestAtWriteBeforeActivationNotMissed(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid := w.atSetup("early", atTrigger("due_at", ""))
@@ -134,6 +136,7 @@ func TestAtWriteBeforeActivationNotMissed(t *testing.T) {
 // TestAtReachBeforeList (T3): a pass writes its reach before its first page and its cursor after its last; a page refused (503, or 409 for a page
 // PostgreSQL aborted) leaves the cursor where it was, the reach written; an earlier clock never moves the reach back.
 func TestAtReachBeforeList(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid, began := w.atFlow("reach", "due_at", "")
@@ -210,6 +213,7 @@ func TestAtReachBeforeList(t *testing.T) {
 
 // TestAtDueRowNotReachedEnds (T4): a record due after the reach leaves its row, which is delivered with no run; the pass that reaches it makes the run.
 func TestAtDueRowNotReachedEnds(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid, began := w.atFlow("ahead", "due_at", "")
@@ -234,6 +238,7 @@ func TestAtDueRowNotReachedEnds(t *testing.T) {
 // TestAtTagOnlyWhenWatched (T5): a write of a record with a date after the activation is tagged; a write of another resource, a record with no date,
 // a delete and a write that rolled back are not.
 func TestAtTagOnlyWhenWatched(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		_, vid, began := w.atFlow("watched", "due_at", "")
@@ -271,6 +276,7 @@ func TestAtTagOnlyWhenWatched(t *testing.T) {
 
 // TestAtRowAndScanOneRun (T8): a date edited to before the reach has its run from its row with no pass; a pass that lists it again makes no second.
 func TestAtRowAndScanOneRun(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid, began := w.atFlow("both", "due_at", "")
@@ -294,6 +300,7 @@ func TestAtRowAndScanOneRun(t *testing.T) {
 // TestAtUntaggedEditPastNoRun (T9, FlowAt C6b): the row of a write whose date was after the activation, delivered after an edit (with no row) moved the
 // date to the activation instant or before it, makes no run and tries none: the delivery's own check, the Match's being on.
 func TestAtUntaggedEditPastNoRun(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		for _, c := range []struct {
 			name string
@@ -333,6 +340,7 @@ func TestAtUntaggedEditPastNoRun(t *testing.T) {
 // TestAtActivationInstantNotDue (T10): a due equal to the activation instant has no row, no run from the scan, and its create is refused
 // before_activation: the dues of a version are those after its activation.
 func TestAtActivationInstantNotDue(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid, _ := w.atFlow("instant", "due_at", "")

@@ -16,6 +16,7 @@ import (
 // TestViewSerialRead (FlowAt P5): under WithSerialRead every read runs SERIALIZABLE READ ONLY, without it REPEATABLE READ READ ONLY; a read
 // PostgreSQL aborts (40001) is a contention, for its caller to make again.
 func TestViewSerialRead(t *testing.T) {
+	t.Parallel()
 	rs := Resources()
 	s, err := postgres.New(t.Context(), newDB(t, rs), rs)
 	if err != nil {

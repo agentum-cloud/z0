@@ -18,6 +18,7 @@ import (
 // TestAtScanPagesAreSerialReadOnly (FlowAt P5): every page of a scan is read at SERIALIZABLE READ ONLY, the second of two as the first (the store's
 // side, View under the flag, is TestViewSerialRead).
 func TestAtScanPagesAreSerialReadOnly(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		_, vid, began := w.atFlow("pages", "due_at", "")
