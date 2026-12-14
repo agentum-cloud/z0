@@ -44,7 +44,7 @@ authentik leaves PyJWT's `JWT` ([source](https://github.com/goauthentik/authenti
 - **What it cannot catch**: an ID token that the provider issues for exactly this audience, with a `JWT` header and none of those claims, is accepted. Only `WithRequireTokenType`
   closes that, and only where the provider issues `at+jwt`. An ID token is not an access token for your API, whatever this check says.
 - `WithIDTokens()` turns the two checks above off. **With it an ID token can authenticate a caller: use it only for a provider whose access tokens are ID tokens (Google), and set
-  the audience (`WithAudience`).** Keycloak's `Refresh` and `Logout` tokens have
+  the audience (`WithAudience`): `New` refuses `WithIDTokens()` without it** (an ID token's `aud` is the client ID of an app; without the check the ID token of any client of the provider would pass), and the check runs before a `WithClaims` mapper, so a mapper that sets `Audience` never widens it. Keycloak's `Refresh` and `Logout` tokens have
   `typ` in the payload, not the header; they are not JWTs a client sends to an API, and `WithClaims` can refuse them if you want.
 
 The key set is cached and asked for again when a token has a key the cache does not hold (a rotation), **at most once per 10 s**
@@ -90,7 +90,7 @@ client acting for them, which the provider tells by its own claims, for example 
 - Keycloak: a realm import that lists its own `clientScopes` gets none of the built-in ones, `basic` included, so the tokens carry no `sub` and are refused (401): keep a `basic` scope with the `oidc-sub-mapper` (see `examples/oidc-keycloak/realm.json`).
 - Entra ID: `scp` is a space separated string of delegated scopes and `roles` an array of application permissions, and in a v2.0 token `aud` is always the client ID of the API, not an address ([access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)): map `Audience` as for Google. A token is v2.0 only when the app manifest sets `requestedAccessTokenVersion` to 2 (null and 1 give v1.0 tokens, whose `iss` is `https://sts.windows.net/<tenant id>/`; [access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)). The `common` discovery document says the issuer `https://login.microsoftonline.com/{tenantid}/v2.0`, a template: `New` refuses it, because its `issuer` is not the address asked for; use the tenant's own address.
 - Auth0: `scope` is a string, the `permissions` claim comes with the `access_token_authz` dialect ([token profiles](https://auth0.com/docs/secure/tokens/access-tokens/access-token-profiles)), and a custom claim is added with a namespaced key in an Action ([custom claims](https://auth0.com/docs/secure/tokens/json-web-tokens/create-custom-claims)).
-- Google: only its ID tokens can be verified, their `aud` is the client ID of the app, and their `iss` is `https://accounts.google.com` **or** `accounts.google.com` ([OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)): the exact check of `iss` refuses the second form, so use the issuer `https://accounts.google.com` and accept that. Its access tokens are not documented as JWTs: check the page before you rely on them. For the audience, `WithAudience(clientID)` and a `WithClaims` that sets `Audience` to your `resource` (tested: `TestAnIDTokenWithTheClientIDAsAudience`). An ID token is not an access token for your API; use one only when that is what your clients send, and then with `WithIDTokens()`, since a Google ID token may carry a `nonce` or `at_hash`.
+- Google: only its ID tokens can be verified, their `aud` is the client ID of the app, and their `iss` is `https://accounts.google.com` **or** `accounts.google.com` ([OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)): the exact check of `iss` refuses the second form, so use the issuer `https://accounts.google.com` and accept that. Its access tokens are not documented as JWTs: check the page before you rely on them. For the audience, `WithAudience(clientID)` (required with `WithIDTokens()`) and a `WithClaims` that sets `Audience` to your `resource` (tested: `TestAnIDTokenWithTheClientIDAsAudience`, and `TestIDTokensNeedTheAudienceOfTheClient` for the refusal). Once its pair is linked (`docs/identity.md`, "Sign-in through another provider"), such an ID token also authenticates as a bearer, as the account the link names. An ID token is not an access token for your API; use one only when that is what your clients send, and then with `WithIDTokens()`, since a Google ID token may carry a `nonce` or `at_hash`.
 
 ## Two issuers
 
@@ -98,8 +98,8 @@ client acting for them, which the provider tells by its own claims, for example 
 `z0.ErrInvalidToken`, the second (any other error is an outage: return it). The `sub` of two providers is not told apart by a prefix any more
 (`WithActorPrefix` is gone): wrap each verifier with identity's `Linked` (`id.Linked(idp)`), which looks the pair (`iss`, `sub`) up in the
 links of the accounts and acts as the account's id, so two providers never meet in `created_by`, and a pair with no link is `z0.ErrInvalidToken`.
-One module keeps one provider's verifier for the proofs of a link ("Sign-in through another provider" in `docs/identity.md`): the one given to the
-last `Linked`. Pass every issuer to `WithAuth`, which lists them in its metadata document.
+The module keeps every verifier given to `Linked` for the proofs of a link ("Sign-in through another provider" in `docs/identity.md`) and accepts a proof when one
+of them verifies it, so a person can link a pair of each provider. Pass every issuer to `WithAuth`, which lists them in its metadata document.
 
 ## What it does not do
 
