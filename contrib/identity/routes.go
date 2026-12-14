@@ -100,7 +100,7 @@ func (m *Module) linkRoutes() []z0.Route {
 	}, {
 		Method: post, Path: "/users/{id}/link", ID: "link_user", Status: http.StatusCreated,
 		Summary: "Link another provider's sign-in to the caller's account: the provider's token (proof) holds the nonce of start_link and this API's audience",
-		Body:    linkBody, Answer: z0.Body{z0.String("id")}, Handler: http.HandlerFunc(m.link),
+		Body:    linkBody, Answer: z0.Body{z0.String("link_id")}, Handler: http.HandlerFunc(m.link),
 	}}
 }
 

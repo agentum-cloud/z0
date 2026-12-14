@@ -13,10 +13,8 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
 )
 
-// purposeLink is the purpose of the challenge start_link draws: the nonce of a link, bound to the login family that asked for it. It is spent by
-// the action link only; otp/verify never judges it ([verifyBody] does not list it).
-const purposeLink = "link"
-
+// The nonce start_link draws is a challenge of the purpose link, bound to the login family that asked for it. It is spent by the action link only;
+// otp/verify never judges it ([verifyBody] does not list it).
 const linkWhat = "the link could not be made" // the 503 text of the link routes
 
 // linkBody is the body of POST /users/{id}/link: the identity proof (the other provider's token, which holds the nonce start_link answered) and,
@@ -95,7 +93,7 @@ func (m *Module) proof(ctx context.Context, verify z0.Verifier, token string) (p
 
 // link is the override of the action link of the user, POST /users/{id}/link (a person's own login, no Via): the identity proof is verified first,
 // outside the transaction (it may call the provider); then, in ONE Do as the person, the nonce is spent (it is the caller's, of their login family,
-// unused), the rows judge the action, and the module creates the link. 201 {id}. A refused proof is 401 invalid_proof, a pair that is linked
+// unused), the rows judge the action, and the module creates the link. 201 {link_id}. A refused proof is 401 invalid_proof, a pair that is linked
 // already is 409 conflict (the unique index, a race included), a stale login is the 401 step-up. 404 until [Module.Linked] was called.
 //
 // Law: Accounts.link_needs_both
@@ -157,6 +155,6 @@ func (m *Module) link(w http.ResponseWriter, r *http.Request) {
 	case done:
 		m.event(r, "link", "ok", "user", c.id, "link", id)
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusCreated, map[string]string{"id": id})
+		writeJSON(w, http.StatusCreated, map[string]string{"link_id": id})
 	}
 }

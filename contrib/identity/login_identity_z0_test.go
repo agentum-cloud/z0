@@ -92,10 +92,10 @@ func (r *tokRig) link(t *testing.T, id, access, proof string) (int, map[string]a
 func (r *tokRig) linked(t *testing.T, d *idp, id, access, sub string) string {
 	t.Helper()
 	c, out := r.link(t, id, access, d.token(idpIssuer, sub, r.startLink(t, id, access)))
-	if c != 201 || s(out, "id") == "" {
+	if c != 201 || s(out, "link_id") == "" {
 		t.Fatalf("link of %s: %d %v, want 201", sub, c, out)
 	}
-	return s(out, "id")
+	return s(out, "link_id")
 }
 
 // liveLinks counts the live links of the user.

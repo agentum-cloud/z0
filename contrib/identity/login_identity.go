@@ -42,7 +42,7 @@ func (LoginIdentity) Edges() []z0.Edge {
 
 // Indexes: one live link for a pair, so a pair names one account in every store, a race included (a second link of the pair is a 409).
 func (LoginIdentity) Indexes() []z0.Index {
-	return []z0.Index{z0.Unique("issuer", "subject").WhereNull("deleted_at")}
+	return []z0.Index{z0.Unique("issuer", "subject")}
 }
 
 // Hook refuses a restore: a link that was deleted is made again by the person, with both proofs.

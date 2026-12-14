@@ -105,22 +105,11 @@ type Module struct {
 	leftKeys  time.Duration // how long the deletes of the keys a reset left (more than one Do ends) may run after its commit
 }
 
-// New checks that the tables exist in the database of pool (the table users and the schema identity: see [Migrations]) and
-// starts the module. pool must be the primary: the throttle counts its own commits.
-func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*Module, error) {
-	if err := cfg.check(); err != nil {
-		return nil, err
-	}
-	cfg.Resource = normalResource(cfg.Resource)
-	opt, err := newOptions(opts)
-	if err != nil {
-		return nil, err
-	}
-	// One probe: the index of the newest migration of the module, valid (the earlier ones come before it, and the table users and api_keys,
-	// which its first file references, with them), the key trigger of 20261216000000 where the key table has one (the publication wait
-	// lives only there) and the column kind of the resource APIKey, which the app generates.
-	var migrated, keyKind, keyDigest, credentials, failedAt, marks, sessions, keyMinter, mfaFields, logins bool
-	if err := pool.QueryRow(ctx, `SELECT
+// probeSQL is the one probe of [New], ten booleans in the order of its Scan: the index of the newest migration of the module, valid (the earlier ones
+// come before it, and the table users and api_keys, which its first file references, with them), the key trigger of 20261216000000 where the key
+// table has one (the publication wait lives only there) and the column kind of the resource APIKey, which the app generates; then one flag for each
+// later migration (the keys, the credential stamp, the marks, the sessions, the key minter, the second factor and the links).
+const probeSQL = `SELECT
 		EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_expires') AND indisvalid)
 		  AND to_regclass('identity.recovery') IS NOT NULL
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'failures')
@@ -146,7 +135,21 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		  AND (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name IN ('recovery_left', 'mfa_pending_until', 'mfa_locked_until')) = 3,
 		to_regclass('public.login_identities') IS NOT NULL
 		  AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('identity.otp') AND conname = 'otp_purpose_check' AND pg_get_constraintdef(oid) LIKE '%link%')
-		  AND EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.issued_max') AND prosrc LIKE '%login_identities%')`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter, &mfaFields, &logins); err != nil {
+		  AND EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.issued_max') AND prosrc LIKE '%login_identities%')`
+
+// New checks that the tables exist in the database of pool (the table users and the schema identity: see [Migrations]) and
+// starts the module. pool must be the primary: the throttle counts its own commits.
+func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*Module, error) {
+	if err := cfg.check(); err != nil {
+		return nil, err
+	}
+	cfg.Resource = normalResource(cfg.Resource)
+	opt, err := newOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	var migrated, keyKind, keyDigest, credentials, failedAt, marks, sessions, keyMinter, mfaFields, logins bool
+	if err := pool.QueryRow(ctx, probeSQL).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter, &mfaFields, &logins); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	if !migrated {
