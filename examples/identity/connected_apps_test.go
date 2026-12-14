@@ -117,7 +117,7 @@ func (b *browser) post(path string, form url.Values, hdr ...string) *httptest.Re
 // ASVS V10.4.9, V10.7.3, OAuth 2.1 7.9, OIDC Core 16.18: a person lists the applications they consented to and ends one; the list holds their rows
 // only, an id of another person's grant is the same 404 as an unknown one, and ending a grant ends every token on it.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAPersonListsAndDisconnectsTheirOwnApplications_Spec_ASVS_V10_4_9_V10_7_3_OAuth21_7_9(t *testing.T) {
 	r := newRig(t, nil)
 	appA, appB := r.operatorClient("App A", "person", false), r.operatorClient("App B", "person", false)
@@ -179,7 +179,7 @@ func TestAPersonListsAndDisconnectsTheirOwnApplications_Spec_ASVS_V10_4_9_V10_7_
 
 // ASVS V7.4: no token of a client reaches the person's routes (a client's token is never a login), and a person's key is not a login either.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestATokenOfAClientNeverReachesTheRoutesOfAPerson(t *testing.T) {
 	r := newRig(t, nil)
 	appA := r.operatorClient("App A", "person", false)
@@ -198,7 +198,7 @@ func TestATokenOfAClientNeverReachesTheRoutesOfAPerson(t *testing.T) {
 
 // The consent example rows decide: with no row for the grants the person may not list or end them (403, nothing changes), as for any action.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
 	// The API's DELETE /oauth_grants/{id} is judged by person-ends-own; the page ends a grant through the module's handler for the person, so
 	// the row that admits it is person-ends-own-by-identity. Both lists are person-reads-own (the API's, and the page's Allowed(get)).
@@ -271,7 +271,7 @@ func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
 // The pages: the account page of the browser session lists the applications and the sessions; both buttons are forms with the token of the page,
 // refuse another origin, another person's ids and a request with no session, and ending the session of this browser is a sign-out.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheAccountPageListsAndEndsWhatIsTheirs_Spec_ASVS_V7_4_V10_7_3(t *testing.T) {
 	r := newRig(t, nil)
 	appA, appB := r.operatorClient("App A", "person", false), r.operatorClient("App B", "person", false)
@@ -378,7 +378,7 @@ func TestTheAccountPageListsAndEndsWhatIsTheirs_Spec_ASVS_V7_4_V10_7_3(t *testin
 
 // ASVS V7.4: the browser sessions of a person are in core's GET /sessions (kind browser) and end with its DELETE, which the person of a login does.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheBrowserSessionsAreListedAndEndedByTheirPerson(t *testing.T) {
 	r := newRig(t, nil)
 	appA := r.operatorClient("App A", "person", false)
@@ -416,7 +416,7 @@ func TestTheBrowserSessionsAreListedAndEndedByTheirPerson(t *testing.T) {
 // A browser session of another kind than a person's has no account page because the shipped rows give none: the code does not refuse the kind,
 // the rows decide (the module's own tests give an agent's session a row that allows it and it reaches the page).
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheShippedRowsGiveTheAccountPageToAPersonOnly(t *testing.T) {
 	r := newRig(t, nil)
 	b := r.browser()

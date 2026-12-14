@@ -114,7 +114,7 @@ func newStorage(t *testing.T) (*s3storage.Storage, string, *s3.Client) {
 
 // the contract every z0.Storage passes, against MinIO
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestContract(t *testing.T) {
 	storagetest.Run(t, func(t *testing.T) (storagetest.Storage, func() string) {
 		s, _, _ := newStorage(t)
@@ -124,7 +124,7 @@ func TestContract(t *testing.T) {
 
 // a body that is cut, or a context that is canceled, leaves no object in the bucket: nothing for the caller to delete
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAFailedPutLeavesNoObject(t *testing.T) {
 	s, name, c := newStorage(t)
 	big := bytes.Repeat([]byte{1}, 12<<20) // over one part of the multipart upload, so a part has been sent before the failure
@@ -145,7 +145,7 @@ func TestAFailedPutLeavesNoObject(t *testing.T) {
 
 // the key is the id and nothing else, the object has the one content type and no user metadata
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheKeyIsTheID(t *testing.T) {
 	s, name, c := newStorage(t)
 	id := "0a1b2c3d-1111-4222-8333-444455556666"
@@ -166,7 +166,7 @@ func TestTheKeyIsTheID(t *testing.T) {
 
 // a reader opened on a big object reads a range without the rest: the bytes after a Seek come from a ranged GET
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestOpenReadsOnlyTheRangeAsked(t *testing.T) {
 	s, _, _ := newStorage(t)
 	body := bytes.Repeat([]byte("0123456789"), 1<<20) // 10 MB
@@ -194,7 +194,7 @@ func TestOpenReadsOnlyTheRangeAsked(t *testing.T) {
 // the Config is checked before anything is sent: no bucket, an http endpoint off loopback, a password in the endpoint; an error never
 // holds the endpoint's text or a credential, and a bucket that is not there stops New
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestNewRefusesWhatItShould(t *testing.T) {
 	minio(t)
 	for name, cfg := range map[string]s3storage.Config{
@@ -238,7 +238,7 @@ func tryEndpoint(t *testing.T, ep string) error {
 
 // an app over PostgreSQL keeps the bytes of its files in the bucket: upload, claim, download with a Range, release
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAppFilesInTheBucket(t *testing.T) {
 	appFilesInTheBucket(t)
 }
@@ -255,7 +255,7 @@ func (c cancelReader) Read([]byte) (int, error) { c.cancel(); return 0, io.EOF }
 
 // the SDK's own endpoint variables are held to the same rule as Config.Endpoint, and no text of them comes back
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheSDKEndpointVariablesAreChecked(t *testing.T) {
 	for _, k := range []string{"AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3"} {
 		t.Setenv(k, "http://plain-http.invalid:9000/SECRETPATH") //testhygiene:ok New reads the SDK's endpoint variables from the process by design; this is their one test
@@ -269,7 +269,7 @@ func TestTheSDKEndpointVariablesAreChecked(t *testing.T) {
 
 // an id with a slash or none would land on the key of another id ("/x" and "//x" are "x")
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAnIdThatIsNotAKeyIsRefused(t *testing.T) {
 	s, _, _ := newStorage(t)
 	for _, id := range []string{"", "/x", "//x", "a/b"} {

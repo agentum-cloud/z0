@@ -130,7 +130,7 @@ func TestFourEyesOnAChainField(t *testing.T) {
 // Scalar atoms and set predicates under not all[...] (Lean M1 composition, on the SQL list and the Go reference): the list a request makes
 // has no writers, so the set is NULL, and `not all[...]` holds only where a scalar atom is FALSE.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestMixedScalarAndSetUnderNotAll(t *testing.T) {
 	w := seeded(t) // a: new 1; b: open 5; c: closed 9; d: nothing
 	row := func(cells string) string { return TableJSON("", RowJSON("r", "allow", listAll+","+cells)) }
@@ -144,7 +144,7 @@ func TestMixedScalarAndSetUnderNotAll(t *testing.T) {
 // x in S and x not_in S with S a set value, on the SQL list and the Go reference: three-valued, so x in {"union": [a, NULL]} is NULL
 // (Lean M1: a NULL operand poisons the value).
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestSetValueUnderIn(t *testing.T) {
 	w := seeded(t) // a: new; b: open; c: closed; d: no status
 	row := func(cell string) string { return TableJSON("", RowJSON("r", "allow", listAll+","+cell)) }

@@ -138,7 +138,7 @@ func (w *World) write(tok, method, path, body string) int {
 
 func stores() []string { return []string{"postgres"} }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestRecordsTheTeamReadJudgesEveryReadPath(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
@@ -205,7 +205,7 @@ func TestRecordsTheTeamReadJudgesEveryReadPath(t *testing.T) {
 	}
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestRecordsAWriteJudgesTheNewRecordAndTheOldOne(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
@@ -269,7 +269,7 @@ func TestRecordsAWriteJudgesTheNewRecordAndTheOldOne(t *testing.T) {
 	}
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestRecordsTheExistsReadsOnTheTransactionOfTheWrite(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {
@@ -451,7 +451,7 @@ func TestTheDocumentedDirectRow(t *testing.T) {
 // The same over HTTP on PostgreSQL: a row on direct reads a person's login and API key as direct, and a principal with no token kind, the trigger's
 // pre-read and a run's call as not direct, by an allow row and by a deny row on not-direct.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestRecordsOnlyALoginKindIsDirectOverHTTP(t *testing.T) {
 	for _, store := range stores() {
 		t.Run(store, func(t *testing.T) {

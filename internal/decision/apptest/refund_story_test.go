@@ -16,7 +16,7 @@ import (
 // owner's items, a sum is not computed over a NULL (so the records of that owner are hidden, never let in), and one item with no owner
 // leaves every count of an owner's items unknown (Cond3 null_field_refuses) unless the where says `owner ne null`.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestRefundStoryACountAndASumReadOtherRecordsOnBothStores(t *testing.T) {
 	sameOwner := `"where":{"field":"owner","eq":{"ref":"$record.owner"}}`
 	owned := `"where":{"all":[{"field":"owner","ne":null},{"field":"owner","eq":{"ref":"$record.owner"}}]}` // FALSE on no owner

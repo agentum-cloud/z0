@@ -131,7 +131,7 @@ func paths(links []menuLink) []string {
 	return out
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheMenuHoldsWhatThePersonMayListAndNothingElse(t *testing.T) {
 	s := newMenuSite(t)
 	all := []string{"/invoice_rows", "/memo_rows", "/note_rows", "/order_rows", "/ui_appearances", "/ui_themes"}
@@ -163,7 +163,7 @@ func TestTheMenuHoldsWhatThePersonMayListAndNothingElse(t *testing.T) {
 // The title is the comment of the resource, which an application writes as it likes: it is data in the config, never markup, and a
 // comment of the longest size is not cut.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAHostileOrVeryLongTitleStaysDataInTheConfig(t *testing.T) {
 	s := newMenuSite(t)
 	body, doc := s.page("clerk")
@@ -207,7 +207,7 @@ func TestWithLogoutTakesAPathOfTheApplicationOnly(t *testing.T) {
 	}
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheConfigCarriesTheLogoutOnlyWhenTheApplicationGaveOne(t *testing.T) {
 	_, doc := newMenuSite(t, ui.WithLogout("/end_session")).page("clerk")
 	if string(doc["logout"]) != `"/end_session"` {

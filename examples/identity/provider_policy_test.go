@@ -188,7 +188,7 @@ func newRigScopes(t *testing.T, edit func(tables []any) []any, scopes ...string)
 // No row of the seed grants rights to an actor name: a person whose actor is the string cli (an outside subject, anyone) patches no client of
 // another person (the one row for it is admin-writes-clients); the admin the seed names does. (A create is open to any person by `register`.)
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAPersonNamedCliPatchesNoClient(t *testing.T) {
 	r := newRig(t, nil)
 	app := r.h.(*z0.App)
@@ -402,7 +402,7 @@ func (r *rig) try(email, clientID string) outcome {
 // person may make one for themselves with a ceiling of agent, never a person ceiling or a trusted one (the operator-only fields), and nobody
 // reads or changes the client of another.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest(t *testing.T) {
 	r := newRig(t, nil)
 	ann, bob := r.login(annMail), r.login(bobMail)
@@ -451,7 +451,7 @@ func rowID(r *rig, clientID string) (id string) {
 // consents (kind person), an agent client within its ceiling consents as an agent, a client whose ceiling is service is asked as a service and
 // the shipped rows have none for it, so it is closed: no grant, no code. A trusted client skips the page and still asks.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestConsentIsAskedOfTheEngineAndItsRowsDecide(t *testing.T) {
 	r := newRig(t, nil)
 	ann := r.login(annMail)
@@ -491,7 +491,7 @@ func TestConsentIsAskedOfTheEngineAndItsRowsDecide(t *testing.T) {
 // of ceiling person is closed (it is asked as a person) while a client of ceiling agent still gets its grant (asked as an agent, by the agent
 // row); with no agent row it is the other way round.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheConsentQuestionIsAskedAsTheLowerOfTheSessionKindAndTheCeiling(t *testing.T) {
 	without := func(row string) func([]any) []any {
 		return func(tables []any) []any {
@@ -522,7 +522,7 @@ func TestTheConsentQuestionIsAskedAsTheLowerOfTheSessionKindAndTheCeiling(t *tes
 // does not open them). The row of the module's own delete stays: a provider's app does not start without it (docs/identity.md "The rows the
 // module needs").
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestWithNoRuleForGrantsEveryConsentIsRefused(t *testing.T) {
 	r := newRig(t, func(tables []any) []any {
 		for _, e := range tables {
@@ -554,7 +554,7 @@ const adminID = "00000000-0000-4000-8000-0000000000ad"
 // row can ask whose client it was). The owner who is no admin, and an admin of an app whose rows lack admin-ends-grants, fail loudly and leave the client,
 // its grants and its tokens; the owner the shipped row names ends them all.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAPersonsDeleteOfTheirClientEndsEveryGrantOnlyWithTheRowThatLetsThem(t *testing.T) {
 	admin := false
 	deleteClient := func(r *rig, token, row string) (int, string) { // a write needs the ETag of the record, read by the owner

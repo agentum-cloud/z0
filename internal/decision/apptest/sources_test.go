@@ -353,7 +353,7 @@ func sourcesProp(t *testing.T, store string, seed uint64, trials int) {
 	}
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestSourcesAgreeWithTheReferencePostgreSQL(t *testing.T) {
 	for _, seed := range []uint64{1, 2, 3} {
 		sourcesProp(t, "postgres", seed, 40)

@@ -18,7 +18,7 @@ var listCost = flag.String("listcost", "", "a label (postgres) that has TestHype
 // `go test -run TestHypermediaListCost -args -listcost=postgres`, and logs the time of one list of 20 and of 200 rows
 // (3 to 4 controls per row, each a question to the judge).
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestHypermediaListCost(t *testing.T) {
 	store := *listCost
 	if store == "" {

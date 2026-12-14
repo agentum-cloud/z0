@@ -419,7 +419,7 @@ func TestTheLastAttemptThatCannotReadTheRowWipes(t *testing.T) {
 
 // Test 5: mail.send.enabled false (the deploy pins it): the row is dropped, nothing is sent, the code is NULL.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestOffDropsAndWipes(t *testing.T) {
 	t.Setenv("Z0_SETTINGS", `{"mail.send.enabled":false}`) //testhygiene:ok the deploy pins it through the process environment, as in production
 	g := newRig(t, rowMail, rowWriter)

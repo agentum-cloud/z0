@@ -88,7 +88,7 @@ func (s *site) do(method, target, cookie string, headers ...map[string]string) a
 	return answer{res.StatusCode, string(b), res.Header}
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAPageWithNoSessionIsSentToTheLogin(t *testing.T) {
 	s := newSite(t)
 	for target, want := range map[string]string{"/app": "/login?return=%2Fapp", "/app/ui_themes/x/edit": "/login?return=%2Fapp%2Fui_themes%2Fx%2Fedit"} {
@@ -119,7 +119,7 @@ func policy(t *testing.T, h http.Header) (string, string) {
 	return "", ""
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAPersonWithASessionGetsThePageWithAFreshNonceUnderAStrictPolicy(t *testing.T) {
 	s := newSite(t)
 	a := s.do("GET", "/app/ui_themes", signedIn, navigation)
@@ -165,7 +165,7 @@ func TestAPersonWithASessionGetsThePageWithAFreshNonceUnderAStrictPolicy(t *test
 
 // The page names the files of the bundle, the config names the same files, and each is served by its hashed name with no session.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestThePageConfigNamesTheFilesAndEachIsServedImmutable(t *testing.T) {
 	s := newSite(t)
 	a := s.do("GET", "/app", signedIn, navigation)
@@ -231,7 +231,7 @@ func TestThePageConfigNamesTheFilesAndEachIsServedImmutable(t *testing.T) {
 // The licences of the code the bundle ships are public at a name that does not change, and are not cached as a file that never changes; the
 // page does not load them, so the config does not list them.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheNoticesAreServedAtAStablePathAndNotImmutable(t *testing.T) {
 	s := newSite(t)
 	const p = "/app-assets/THIRD-PARTY-NOTICES.txt"
@@ -257,7 +257,7 @@ func TestTheNoticesAreServedAtAStablePathAndNotImmutable(t *testing.T) {
 	}
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheAPIOfThePageAnswersThroughTheSessionAndRefusesWithout(t *testing.T) {
 	s := newSite(t)
 	a := s.do("GET", "/app/api/ui_themes", signedIn, fetch)
@@ -290,7 +290,7 @@ func TestTheAPIOfThePageAnswersThroughTheSessionAndRefusesWithout(t *testing.T) 
 // verifier that admits every token the API admits lets a service's or an agent's token open the page as a cookie; one that admits browser-session
 // tokens only (the identity module's) refuses them.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheCookieAdmitsWhatTheVerifierOfTheSessionAdmitsAndNothingMore(t *testing.T) {
 	browserOnly := func(ctx context.Context, tok string) (z0.Principal, error) {
 		p, err := verify(ctx, tok)
@@ -320,7 +320,7 @@ func TestTheCookieAdmitsWhatTheVerifierOfTheSessionAdmitsAndNothingMore(t *testi
 
 // Only prefix/api and what is under prefix/api/ is the API: a path that starts the same way is a page the bundle's router draws.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAPathThatOnlyStartsLikeTheAPIIsAPageNotTheAPI(t *testing.T) {
 	s := newSite(t)
 	for _, target := range []string{"/app/apix", "/app/api2/ui_themes", "/app/apis"} {
@@ -330,7 +330,7 @@ func TestAPathThatOnlyStartsLikeTheAPIIsAPageNotTheAPI(t *testing.T) {
 	}
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAnotherPrefixMovesThePageAndItsAPI(t *testing.T) {
 	s := newSite(t, ui.WithPrefix("/console"))
 	if a := s.do("GET", "/console/x", signedIn, navigation); a.status != 200 || !strings.Contains(a.body, `"prefix":"/console"`) || !strings.Contains(a.body, `"api":"/console/api"`) {

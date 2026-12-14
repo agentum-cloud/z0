@@ -173,7 +173,7 @@ func (d listsData) judged() {
 // A document that reads values and path is checked against the catalogue and compiled, and the rule judges a list, a get and a create
 // alike on PostgreSQL (SQL); Eval, the reference a case is run by, says the same of every record.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 	cat, err := appOf(listSchemas())
 	if err != nil {

@@ -25,7 +25,7 @@ func getCode(w *World, tok, label string) int {
 
 const statusNewOrOpen = `{"field":"status","in":["new","open"]}`
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAMarkedRowAdmitsAVisitorOnGetAndList(t *testing.T) {
 	w := seeded(t)
 	w.Install(TableJSON("", VisitorRowJSON("pub", "allow", anyList+","+statusNewOrOpen)))
@@ -40,7 +40,7 @@ func TestAMarkedRowAdmitsAVisitorOnGetAndList(t *testing.T) {
 	same(t, "a row false on every record", w.visible(""))
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestADenyRowStillFiresForAVisitor(t *testing.T) {
 	w := seeded(t)
 	w.Install(TableJSON("", VisitorRowJSON("pub", "allow", anyList), RowJSON("closed", "deny", anyList+`,{"field":"status","eq":"closed"}`)))
@@ -53,7 +53,7 @@ func TestADenyRowStillFiresForAVisitor(t *testing.T) {
 	}
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestARowThatNamesVisitorsWithoutTheMemberAdmitsNoVisitor(t *testing.T) {
 	w := seeded(t)
 	for name, row := range map[string]string{
@@ -91,7 +91,7 @@ func TestAnUnmarkedTableGivesAVisitorNoScope(t *testing.T) {
 	}
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAnUnmarkedRowAnywhereChangesNothingForAVisitor(t *testing.T) {
 	w := seeded(t)
 	marked := VisitorRowJSON("pub", "allow", anyList+","+statusNewOrOpen)

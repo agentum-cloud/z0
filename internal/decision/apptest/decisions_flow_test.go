@@ -38,7 +38,7 @@ func newFlowTables(t *testing.T) *fwApp {
 // example says an activation, which puts a flow in force and is the flow's action, is always a person's, acting for themselves; a delete of
 // a version is not.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestFlowRowsActivationNeedsAPersonWhoActsForThemselves(t *testing.T) {
 	a := newFlowTables(t)
 	f := a.flow()
@@ -63,7 +63,7 @@ func TestFlowRowsActivationNeedsAPersonWhoActsForThemselves(t *testing.T) {
 
 // Ported from TestEngineFlowTheFloorRefusesUnknownSystemAndNoPrincipal: the rows allow a person or an agent only, so no row names these callers.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestFlowRowsRefuseUnknownSystemAndNoPrincipal(t *testing.T) {
 	a := newFlowTables(t)
 	f := a.flow()
@@ -84,7 +84,7 @@ func TestFlowRowsRefuseUnknownSystemAndNoPrincipal(t *testing.T) {
 // Ported from TestEngineFlowATaskIsResolvedByAPersonWhoActsForThemselves: an incident has no task now, a person moves the run (retry,
 // terminate, ...), and the example's rows hold the move to a person acting for themselves.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestFlowRowsARunIsMovedByAPersonWhoActsForThemselves(t *testing.T) {
 	a := newFlowTables(t)
 	f := a.flow()
@@ -103,7 +103,7 @@ func TestFlowRowsARunIsMovedByAPersonWhoActsForThemselves(t *testing.T) {
 
 // An activation over a head moves the pointer: the example has no row for a version in force, and the flow's row judges it once.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestFlowRowsAnActivationOverAHeadMovesThePointer(t *testing.T) {
 	a := newFlowTables(t)
 	f := a.flow()

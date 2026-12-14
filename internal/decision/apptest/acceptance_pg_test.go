@@ -85,7 +85,7 @@ func (a seededApp) version(tok, decision, table string) string {
 
 // The seed of one owner is enough to run an app (O4 = A): no approval is asked, and nobody else gets anything.
 //
-//testhygiene:serial slog.SetDefault: it reads the process log; t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial slog.SetDefault: it reads the process log; t.Setenv: the environment is the process's
 func TestSeedOneOwnerRunsTheApp(t *testing.T) {
 	logs := captureLog(t)
 	a := newSeeded(t, "", "ann")
@@ -121,7 +121,7 @@ func TestSeedOneOwnerRunsTheApp(t *testing.T) {
 
 // With no owner named nothing is seeded and every resource stays closed, with one line that says why.
 //
-//testhygiene:serial slog.SetDefault: it reads the process log; t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial slog.SetDefault: it reads the process log; t.Setenv: the environment is the process's
 func TestSeedWithoutAnOwnerStaysClosed(t *testing.T) {
 	logs := captureLog(t)
 	a := newSeeded(t, "")
@@ -154,7 +154,7 @@ func (a seededApp) mcp(tok, tool, args string) string {
 
 // The refund example of the draft §4 and the four journeys of round table 54: the author, the one who waits, the approver and an AI on /mcp.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestRefundJourneys(t *testing.T) {
 	a := newSeeded(t, "ann", "bob")
 	count := `[{"name":"approvals","value":{"count":{"resource":"refund_approval","where":{"all":[{"field":"refund_id","eq":{"ref":"$record.id"}},` +
@@ -207,7 +207,7 @@ func TestRefundJourneys(t *testing.T) {
 
 // TestSeedFile: the app's own first tables are put in force beside the module's, only while there is no decision, and a fault stops the start.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestSeedFile(t *testing.T) {
 	db, pool := emptyPG(t, "testdata/schema_decisions.sql")
 	a := seededApp{ruledApp: ruledApp{decisionsAPI: decisionsAPI{t: t}}, db: db, pool: pool}
@@ -239,7 +239,7 @@ func TestSeedFile(t *testing.T) {
 // TestSeedOnePath: the start runs one seed through core's store, on PostgreSQL: the tables in force (core's three for the owners, and
 // the app's of WithSeed); a start of an app that has had a decision seeds nothing and declares nothing.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestSeedOnePath(t *testing.T) {
 	seed := []byte(`[{"name":"refunds","resource":"refund","table":` + permTable("", anyRow) + `}]`)
 	j, err := judgeOf([]z0.Interface{Refund{}, RefundApproval{}}, z0.WithSeed(seed),

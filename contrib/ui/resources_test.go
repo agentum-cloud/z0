@@ -288,7 +288,7 @@ func hostile(v string) map[string]any {
 	return map[string]any{"light": map[string]any{"primary": v}, "shared": map[string]any{"radius": v, "font-sans": v}}
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheInjectionsAreRefusedByTheAPIAndByMCP(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		for i, v := range injections {
@@ -309,7 +309,7 @@ func TestTheInjectionsAreRefusedByTheAPIAndByMCP(t *testing.T) {
 	})
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAThemeUnderTheFloorIsRefusedWithTheReasonOnTheMergedResult(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		// the same colour for text and ground
@@ -336,7 +336,7 @@ func TestAThemeUnderTheFloorIsRefusedWithTheReasonOnTheMergedResult(t *testing.T
 // A translucent ground hides what lies over it from the contrast floor: the text reads as black on white while the page shows the text on
 // whatever is under the surface. The bodies write the alpha in the four forms a colour has, and as the word.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestATranslucentGroundIsRefusedWhoeverSendsIt(t *testing.T) {
 	bodies := map[string]map[string]any{
 		"dark card":     {"dark": map[string]any{"card": "#ffffff00", "card-foreground": "#000000"}},
@@ -368,7 +368,7 @@ func TestATranslucentGroundIsRefusedWhoeverSendsIt(t *testing.T) {
 // An oklch colour outside the sRGB gamut is measured clipped and drawn by a browser with less chroma, so the floor would read another colour
 // than the page shows: pale pink text on white measured 4.0:1 and is 1.35:1 on screen.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAnOklchOutsideTheGamutIsRefused(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		for _, tok := range []string{"agent", "person"} {
@@ -386,7 +386,7 @@ func TestAnOklchOutsideTheGamutIsRefused(t *testing.T) {
 	})
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAWarningUnderAAIsWrittenToTheRecordAndNoClientSetsIt(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		// grey text on the default ground: readable (over 3:1), under AA (4.5:1)
@@ -452,7 +452,7 @@ var communityLike = map[string]map[string]any{
 	},
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestThemesOfTheCommunityKindAreAcceptedAndAnsweredInTheirNormalForm(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		for name, tokens := range communityLike {
@@ -468,7 +468,7 @@ func TestThemesOfTheCommunityKindAreAcceptedAndAnsweredInTheirNormalForm(t *test
 	})
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheShapeAndTheSizeOfTokensAreChecked(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		many := map[string]any{}
@@ -493,7 +493,7 @@ func TestTheShapeAndTheSizeOfTokensAreChecked(t *testing.T) {
 	})
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestThePointerRollsBackResetsAndKeepsTheThemeInUse(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		a := e.mustSave("person", "a", communityLike["hex"])
@@ -563,7 +563,7 @@ func mustTag(e *env, id string) string {
 	return h.Get("ETag")
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAnAgentSavesAThemeAndPointsAtItUnderTheSameGuardsAndTheKindIsRecorded(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		id := e.mustSave("agent", "by the agent", communityLike["hex"])
@@ -613,7 +613,7 @@ func TestAnAgentSavesAThemeAndPointsAtItUnderTheSameGuardsAndTheKindIsRecorded(t
 // The other doors of a write meet the same Hook and rows: a batch is all or nothing, never passes the limit of 50 live themes, and a restore
 // route (404). Eight creates at once at 49 themes leave at most 50.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestABatchARestoreAndAConcurrentBurstMeetTheSameRows(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		op := func(name string, tokens any) map[string]any {
@@ -667,7 +667,7 @@ func TestABatchARestoreAndAConcurrentBurstMeetTheSameRows(t *testing.T) {
 // An agent over MCP meets the same Hook as over REST: it saves a theme (201), is refused an injection and a translucent card, and writes
 // the pointer, which records the kind.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAnAgentOverMCPSavesAThemeAndPointsAtItUnderTheSameGuards(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		text, isErr := e.mcpCreate("agent", "/ui_themes", map[string]any{"name": "by mcp", "tokens": communityLike["hex"]})
@@ -699,7 +699,7 @@ func TestAnAgentOverMCPSavesAThemeAndPointsAtItUnderTheSameGuards(t *testing.T) 
 // The shipped row that denies a create at 50 live themes is the application's: a theme is immutable, so an agent that loops would otherwise
 // fill the store. A deleted theme counts no more.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheFiftyFirstThemeIsRefusedUntilOneIsDeleted(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		var first string
@@ -733,7 +733,7 @@ func TestTheFiftyFirstThemeIsRefusedUntilOneIsDeleted(t *testing.T) {
 // set_via holds 255 characters; the name of an agent may be longer. The pointer keeps the first 255 characters (a whole character is never
 // cut), so a long name does not refuse the write.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestALongAgentNameIsCutAtARuneBoundaryAndTheWritesStillWork(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		id := e.mustSave("longagent", "by a long name", map[string]any{})
@@ -753,7 +753,7 @@ func TestALongAgentNameIsCutAtARuneBoundaryAndTheWritesStillWork(t *testing.T) {
 	})
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestWithoutTheRightTheRowsAreClosed(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		id := e.mustSave("person", "a", map[string]any{})
@@ -787,7 +787,7 @@ func TestWithoutTheRightTheRowsAreClosed(t *testing.T) {
 
 // An agent deletes a theme as a person does, under the same guard: the theme in force stays (409), and the kind is recorded in the outbox row.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAnAgentDeletesAThemeButNotTheOneInForce(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		inForce, other := e.mustSave("agent", "in force", map[string]any{}), e.mustSave("agent", "other", map[string]any{})
@@ -818,7 +818,7 @@ func TestAnAgentDeletesAThemeButNotTheOneInForce(t *testing.T) {
 	})
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAThemeNeverChanges(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		id := e.mustSave("person", "a", map[string]any{})
@@ -835,7 +835,7 @@ func TestAThemeNeverChanges(t *testing.T) {
 	})
 }
 
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheOpenAPIAndTheCatalogueCarryTheTwoResources(t *testing.T) {
 	e := newEnv(t, "memory")
 	_, doc, _ := e.call("GET", "/openapi.json", "person", nil, "")
@@ -885,7 +885,7 @@ func TestABadBaseThemeIsAnErrorWhenTheThemeIsMade(t *testing.T) {
 
 // A theme type that did not go through NewTheme is still judged: while its Base is unfit no theme is saved, and the refusal names the base.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAnUnfitBaseRefusesEveryWrite(t *testing.T) {
 	for name, th := range map[string]ui.UITheme{
 		"an injection in a colour": {Base: theme.Theme{Light: theme.Tokens{"primary": injections[0]}}},
@@ -912,7 +912,7 @@ func TestAnUnfitBaseRefusesEveryWrite(t *testing.T) {
 // The floor is read on the merge over the application's own tokens: a Base with a near black ground and light text, and a stored theme whose
 // text is the colour of that ground. Over the default alone (a white ground) that text is readable, so only the merge refuses it.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheFloorIsReadOverTheBaseTheTypeCarries(t *testing.T) {
 	const ink, paper = "#101010", "#f5f5f5"
 	base, err := ui.NewTheme(theme.Theme{Light: theme.Tokens{

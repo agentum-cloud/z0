@@ -14,7 +14,7 @@ import (
 // resources, no more and no fewer (a key's scopes, api_keys:create and the others, are core's like any resource's). The four OpenID names are the
 // provider's own.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestTheDiscoveryOfTheExampleAdvertisesTheScopesZ0Derives(t *testing.T) {
 	scopes, err := z0.Scopes(resources())
 	if err != nil {

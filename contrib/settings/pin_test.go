@@ -12,7 +12,7 @@ import (
 
 // A key the deploy pins (Z0_SETTINGS) reads as the pin, and the Hook refuses every write of its row: a create, an update and a delete. The row stored before the pin is untouched, and comes back with the next start that does not carry the pin.
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestThePinRefusesEveryWriteOfItsRowAndLetsGo(t *testing.T) {
 	pin := func(v string) { t.Setenv("Z0_SETTINGS", v) } //testhygiene:ok the app reads the process environment, as in production
 	pin(`{"shop.api.max_page": 3}`)
@@ -70,7 +70,7 @@ func TestThePinRefusesEveryWriteOfItsRowAndLetsGo(t *testing.T) {
 
 // The pin refuses the restore of a row deleted before it; once the pin is gone the restore works (the control: the refusal is the pin's).
 //
-//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+//testhygiene:serial t.Setenv: the environment is the process's
 func TestAPinRefusesTheRestoreOfARowFromBefore(t *testing.T) {
 	pin := func(v string) { t.Setenv("Z0_SETTINGS", v) } //testhygiene:ok the app reads the process environment, as in production
 	pin("")
