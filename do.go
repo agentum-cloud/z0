@@ -25,6 +25,16 @@ var (
 	ErrInvalid = errors.New("z0: invalid record")
 )
 
+// Code is the stable code an invalid body carries, the one the API's problem shows for it (such as "unknown_reference", for an edge that names a
+// record that is not there, or that the actor may not get): err matches [ErrInvalid] and carries a code. It is "" for any other error, and for
+// the usual invalid body, which has no code of its own beyond the faults of its fields (Experimental).
+func Code(err error) string {
+	if inv, ok := errors.AsType[*engine.Invalid](err); ok {
+		return inv.Code
+	}
+	return ""
+}
+
 // An Authority is who a [Do] acts as: the request every write of it is judged as (Experimental). [As] makes one.
 type Authority struct {
 	// ctx is the context of the writes: the one given, with the actor, the kind, the scopes and the token of the authority.

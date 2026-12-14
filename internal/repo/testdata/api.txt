@@ -75,6 +75,8 @@ func CIDR(name string) *FieldBuilder
 
 func CheckSetting(ctx context.Context, key string, raw json.RawMessage) error
 
+func Code(err error) string
+
 type Cond struct {
 	// contains filtered or unexported fields
 }

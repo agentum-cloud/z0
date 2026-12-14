@@ -7,9 +7,7 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"slices"
 	"time"
-	"unsafe"
 
 	"github.com/jackc/pgx/v5"
 
@@ -73,14 +71,12 @@ const selLinked = `SELECT u.id::text FROM login_identities l JOIN users u ON u.i
 // or iat is refused. The Principal has no token_kind (oidc.OwnClaims are dropped from a copy of its Claims, whatever verifier v is): the module's
 // own routes of an account (bearer) refuse it, since an account's own login is the module's. Linked also keeps v, which the action link asks to
 // verify the identity proof; call it once for each provider, before the app runs (Google and Microsoft: both can be linked, a proof is taken when
-// one of them verifies it). The same verifier given twice is kept once; the action answers 404 until the first call.
+// one of them verifies it). Each call adds a verifier, so a call made again (for each request) keeps one more; the action answers 404 until the first call.
 //
 // Law: Accounts.actor_of_account, Accounts.unlinked_never_acts
 func (m *Module) Linked(v z0.Verifier) z0.Verifier {
 	m.proofMu.Lock()
-	if !slices.ContainsFunc(m.proofVs, func(o z0.Verifier) bool { return sameFunc(o, v) }) {
-		m.proofVs = append(m.proofVs, v)
-	}
+	m.proofVs = append(m.proofVs, v)
 	m.proofMu.Unlock()
 	return func(ctx context.Context, token string) (z0.Principal, error) {
 		p, err := v(ctx, token)
@@ -109,12 +105,6 @@ func (m *Module) Linked(v z0.Verifier) z0.Verifier {
 		p.Actor = id
 		return p, nil
 	}
-}
-
-// sameFunc says whether a and b are one func value (the same closure). reflect's Pointer is the code, which every verifier one constructor makes
-// shares (two oidc.New are two providers), so the closure itself is compared.
-func sameFunc(a, b z0.Verifier) bool {
-	return *(*unsafe.Pointer)(unsafe.Pointer(&a)) == *(*unsafe.Pointer)(unsafe.Pointer(&b)) // #nosec G103 -- a func value is one pointer to its closure
 }
 
 // numericDate is a NumericDate claim (seconds since 1970) as a time: the JSON number of a decoded claim set, or the integer a claim mapper set.

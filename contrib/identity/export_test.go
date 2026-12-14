@@ -6,6 +6,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync/atomic"
 	"time"
 
@@ -229,11 +230,13 @@ func (m *Module) Collect(ctx context.Context, id, action string) error {
 	return m.collect(ctx, nil, z0.Event{RecordID: id, Action: action})
 }
 
+// CallerTx runs callerTx as a route does, for the user and the access token given, as the module itself; fn is the route's own work.
+func (m *Module) CallerTx(w http.ResponseWriter, r *http.Request, user, tokenID string, fn func(z0.Tx) error) {
+	m.callerTx(w, r, caller{id: user, tokenID: tokenID}, false, "the test's write", z0.AsHandler(m.self), func(tx z0.Tx, _ tokenRow) (*factorNo, error) { return nil, fn(tx) })
+}
+
 // EndLeftKeys is the deletes after a reset's commit, run by a test on its own.
 func (m *Module) EndLeftKeys(ctx context.Context, id string) { m.endLeftKeys(ctx, id) }
-
-// LinkVerifiers is the number of verifiers Linked kept.
-func (m *Module) LinkVerifiers() int { return len(m.linkVerifiers()) }
 
 // SetLeftKeysDeadline sets how long the deletes after a reset's commit may run (a test makes them fail with a nanosecond).
 func (m *Module) SetLeftKeysDeadline(d time.Duration) { m.leftKeys = d }

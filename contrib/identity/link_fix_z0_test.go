@@ -101,6 +101,35 @@ func TestALinkWithNoGetRowForTheUserIs403NotAnOutage(t *testing.T) {
 	}
 }
 
+// D1: callerTx answers 403 for the refusal of a reference check only (z0.Code is unknown_reference: a target the person may not get). A body the
+// module built that the schema refuses (here an issuer past its length) is the module's own fault: 503 "unavailable" (logged by busy), never a 403
+// that tells the person their rules are at fault.
+func TestACallerTxIs403ForAReferenceTheRulesRefuseAndNotForAModuleBuiltBadBody(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	linkWorld(r)
+	id, _ := r.user(t, "ann@example.com")
+	var tokenID string
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM identity.token WHERE actor = $1 AND kind = 'access' AND client_id IS NULL`, id).Scan(&tokenID); err != nil {
+		t.Fatal(err)
+	}
+	answer := func(body map[string]any) int {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/x", nil).WithContext(r.app.Context(context.Background()))
+		r.m.CallerTx(w, req, id, tokenID, func(tx z0.Tx) error {
+			_, err := tx.Create("login_identity", body)
+			return err
+		})
+		return w.Code
+	}
+	if c := answer(map[string]any{"issuer": strings.Repeat("x", 300), "subject": "s", "user_id": id}); c != 503 {
+		t.Errorf("a module-built body the schema refuses: %d, want 503 (the module's fault, not a 403)", c)
+	}
+	if c := answer(map[string]any{"issuer": "https://idp.example.com", "subject": "s", "user_id": "6f9619ff-8b86-4011-b42d-00c04fc964ff"}); c != 403 {
+		t.Errorf("a reference to a user that is not there: %d, want 403 (unknown_reference)", c)
+	}
+}
+
 // S7: a link whose instant is at or below the user's cut (a credential change committed first) is the 401 step-up with nothing written, the nonce
 // unspent: no 201 for a link that could never act.
 func TestALinkAtOrBelowTheCutIsTheStepUpAndWritesNothing(t *testing.T) {
@@ -282,25 +311,6 @@ func TestLinkThroughTheVerifiersOfTwoProviders(t *testing.T) {
 	}
 	if actsAs(t, lm, g.idToken(g.client, "sg", ""), ann) {
 		t.Error("the second provider's verifier takes the first provider's token")
-	}
-}
-
-// D2: Linked keeps a verifier once. The same verifier given again (an app that calls it for each request) adds nothing, and two providers made by one
-// constructor (two oidc.New share their code) are still two.
-func TestLinkedKeepsAVerifierOnce(t *testing.T) {
-	t.Parallel()
-	r := newTokRig(t)
-	g, ms := newRealIdP(t, "google-client"), newRealIdP(t, "microsoft-client")
-	for range 3 {
-		r.m.Linked(g.verify)
-	}
-	if n := r.m.LinkVerifiers(); n != 1 {
-		t.Fatalf("%d verifiers after Linked(g) three times, want 1", n)
-	}
-	r.m.Linked(ms.verify)
-	r.m.Linked(g.verify)
-	if n := r.m.LinkVerifiers(); n != 2 {
-		t.Errorf("%d verifiers after a second provider, want 2", n)
 	}
 }
 
