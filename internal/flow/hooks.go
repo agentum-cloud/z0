@@ -62,7 +62,7 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 		case ResWait:
 			r.Hook = waitHook(spec.MayCreate, ops, read, timeout)
 		case ResScan: // the scan state of an `at` version: the engine's alone, a client reads it
-			r.Hook = engineOnly(spec.MayCreate)
+			r.Hook = scanHook(spec.MayCreate)
 		}
 		out[i] = r
 	}
@@ -108,6 +108,24 @@ func engineOnly(mayCreate hook) hook {
 			return err
 		}
 		return fmt.Errorf("%s is written by the flow engine alone: a client reads it", req.Resource)
+	}
+}
+
+// scanHook is engineOnly, and lets one more write through: the delete of a scan row whose version is gone (the cascade of the delete of the version: the
+// version is stored deleted before its kids are deleted, and the read is raw and live only). The rows still judge that delete (`ends-with-version`); the
+// Hook alone says it is the only delete there is, so a table an app opens to deletes never ends the row of a live version.
+func scanHook(mayCreate hook) hook {
+	only := engineOnly(mayCreate)
+	return func(ctx context.Context, req model.Request, rec map[string]any) error {
+		if req.Op == model.OpDelete && !isEngine(req) {
+			switch _, found, err := model.ReaderFrom(ctx).Get(ResVersion, versionlife.Str(req.Old, "flow_version_id")); {
+			case err != nil:
+				return err
+			case !found:
+				return nil
+			}
+		}
+		return only(ctx, req, rec)
 	}
 }
 

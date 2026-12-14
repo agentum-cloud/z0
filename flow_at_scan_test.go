@@ -128,6 +128,42 @@ func TestARetiredPassMovesNoNewCursor(t *testing.T) {
 	})
 }
 
+// TestAScannedVersionIsDeletedWithItsRow (D1): a version that was scanned and is retired is deleted (204) and its scan row goes with it (the edge is a
+// cascade); a client's delete of the scan row of a version that is not gone stays refused, though the table of the resource lets every request through.
+func TestAScannedVersionIsDeletedWithItsRow(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newAtWorld(t, mk)
+		fid, v1, began := w.atFlow("scanned-then-deleted", "due_at", "")
+		w.setNow(atDue(began, 0).Add(time.Hour))
+		w.fired(v1) // one pass: the row of v1 exists
+		row := w.scanOf(fid)
+		path := "/flow_scans/" + flowStr(row, "id")
+		if row == nil {
+			t.Fatal("the pass left no scan row")
+		}
+		if code, _, b := hdo(t, http.MethodDelete, w.base+path, "", "If-Match", w.etag(path)); code < 400 || code >= 500 {
+			t.Fatalf("a client deleted the scan row of a version in force: %d %s", code, b)
+		}
+		if w.scanOf(fid) == nil {
+			t.Fatal("the scan row of a version in force is gone")
+		}
+		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(atTrigger("due_at", ""), "1h")+`}`)
+		w.activateVersion(v2) // v1 is retired
+		w.quiet()
+		if code, _, b := hdo(t, http.MethodDelete, w.base+path, "", "If-Match", w.etag(path)); code < 400 || code >= 500 {
+			t.Fatalf("a client deleted the scan row of a retired version that is still there: %d %s", code, b)
+		}
+		vpath := "/flow_versions/" + v1
+		if code, _, b := hdo(t, http.MethodDelete, w.base+vpath, "", "If-Match", w.etag(vpath)); code != http.StatusNoContent {
+			t.Fatalf("the delete of the retired, scanned version: %d %s, want 204", code, b)
+		}
+		if code, m := w.call("GET", "/flow_scans?flow_version_id="+v1, ""); code != 200 || len(m["items"].([]any)) != 0 {
+			t.Fatalf("the scan row of the deleted version: %d %v, want none", code, m)
+		}
+	})
+}
+
 // TestAContentionIsRetriedNeverDone (L4): a create of a run that answers 409 contention (it could not be serialized in its budget) is made again, for an
 // event trigger and for a schedule instant, as it is for a date; it is never taken for a run that exists.
 func TestAContentionIsRetriedNeverDone(t *testing.T) {

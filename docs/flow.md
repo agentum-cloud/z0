@@ -17,7 +17,7 @@ person; a run can be paused, resumed, retried, terminated and compensated.
 | `flows` | a name (unique), a title, `active_version_id` (the version in force; written by the action `activate` alone), `activated_at` (the instant of the last activation) and `trigger_type` (the trigger type of the version in force, `<resource>.<op>` or `at:<resource>` for a date trigger, copied at the activation; both are written by the engine), and `one_run_per_record` (default true) |
 | `flow_versions` | the definition as JSON and its `flow_id`; immutable, with no status: a version is created, read and deleted, never changed |
 | `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node`, `why`; `paused_at` while paused; `node` and `why` are the step an incident stopped at and its code, written by the engine |
-| `flow_steps` | one try of one step of a run, with its `outcome`; written by the engine, read by people |
+| `flow_steps` | one try of one step of a run, with its `outcome`; written by the engine, read by people; deleted with its version |
 | `flow_waits` | the wait of a run for a record, with its absolute `deadline` and its `status`; written by the engine, read by people |
 | `flow_scans` | the scan state of an `at` version, one row for each version (`flow_version_id`, unique): `scanned_until`, the cursor, and `scan_reach`, the end of the latest scan that began; written by the engine, read by people |
 
@@ -28,7 +28,7 @@ runs, steps, waits and scans; nobody writes a step, a wait or a scan, and **no r
 the engine's own requests through (`$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
 before these tables existed has the six closed until it writes them. A table of `flow_scans` an app writes itself needs the row of the seed that lets the engine
 `get`, `list`, `create` and `patch` it (`engine`: `$request.handler` `z0_flow`): without it the engine cannot write the scan state of a date trigger, and no date makes a
-run. A schedule needs no such row: it keeps no cursor.
+run. The row `ends-with-version` of the seed (`delete` once the version of the row is gone, the cascade of the delete of the version) lets the version's delete end its scan row; a table of an app that has no such row refuses the delete of a version that was ever scanned (409 `referenced`). A schedule needs no such row: it keeps no cursor.
 
 **A flow holds nothing until a row names it.** What a flow may do is rows of the tables of the resources it touches, naming its id
 (`$actor.id`). Make the flow, then write the rows; a flow made again under the same name has none. A run acts as the flow's account, whoever
@@ -40,7 +40,7 @@ first tables only owners can; a table that opens `flow_versions` to more people 
 stale one 412, so of two activations of one revision exactly one succeeds). The version must be a version of that flow and not the one in force (422). The check of its
 definition is made again at the activation (`past_deadline` is a 422 at `/active_version_id`), the activation stamps `activated_at` on the flow and copies the version's
 `trigger_type` to it. A rollback is the activation of an older version. A version in force is not deleted (409 `referenced`), and neither is a version that a run names
-(its `flow_runs.flow_version_id`). No version is edited: a change of a definition is a new version.
+(its `flow_runs.flow_version_id`). A version that was scanned (an `at` trigger) is deleted with its scan row. No version is edited: a change of a definition is a new version.
 
 ## The definition
 
