@@ -9,6 +9,7 @@ import (
 	"net/url"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
 )
 
 // The bodies of the routes that read what an anonymous request sends: each is the one declaration of the route's document and of the handler's
@@ -16,10 +17,19 @@ import (
 // A member whose refusal is uniform (a challenge or a token that is malformed answers as one that is wrong: Law Invite.accept_refusal_uniform)
 // is bounded in length only, never by a Pattern: a 400 for its shape would tell a malformed one from an unknown one.
 var (
-	// credentialsBody is the body of signup and login. The password is bounded in characters here and in bytes by [passwordSized].
+	// credentialsBody is the body of login. The password is bounded in characters here and in bytes by [passwordSized].
 	credentialsBody = z0.Body{
 		z0.String("email").MaxLen(maxEmail),
 		z0.String("password").MinLen(minPassword).MaxLen(maxPassword).Secret().Comment(fmt.Sprintf("at least %d characters", minPassword)),
+	}
+	// signupBody is the body of signup: exactly one of a password and an identity proof (the handler's cross rule), and, for a provider, the client
+	// the sign-up goes through, whose mode admits it. The proof is another provider's token: its aud binds it, and the code mailed to the address
+	// proves the address.
+	signupBody = z0.Body{
+		z0.String("email").MaxLen(maxEmail),
+		z0.String("password").MinLen(minPassword).MaxLen(maxPassword).Optional().Secret().Comment(fmt.Sprintf("at least %d characters; exactly one of password and proof", minPassword)),
+		z0.String("proof").MaxLen(jose.MaxForeignToken).Optional().Secret().Comment("exactly one of password and proof: another provider's token that holds this API's audience"),
+		z0.String("client_id").MaxLen(2048).Optional().Comment("The client the sign-up goes through (a provider's): its mode must be open."),
 	}
 	// otpBody is the body of otp: the purposes a code may be asked for.
 	otpBody = z0.Body{
@@ -43,8 +53,13 @@ var (
 	// enrolChallengeBody is the body of login/mfa/enrol, enrolConfirmBody the one of login/mfa/enrol/confirm.
 	enrolChallengeBody = z0.Body{z0.String("challenge").MaxLen(64).Secret()}
 	enrolConfirmBody   = z0.Body{z0.String("challenge").MaxLen(64).Secret(), z0.String("code").MaxLen(64).Secret()}
-	// inviteBody is the body of invitations/accept.
-	inviteBody = z0.Body{z0.String("token").MaxLen(256).Secret()}
+	// inviteBody is the body of invitations/accept: the token, the client the accept goes through (a provider's: its mode must be invitation or
+	// open) and, to link the new user to another provider's sign-in, the proof of it.
+	inviteBody = z0.Body{
+		z0.String("token").MaxLen(256).Secret(),
+		z0.String("client_id").MaxLen(2048).Optional().Comment("The client the accept goes through (a provider's): its mode must be invitation or open."),
+		z0.String("proof").MaxLen(jose.MaxForeignToken).Optional().Secret().Comment("another provider's token that holds this API's audience: the user the accept makes is linked to its sign-in"),
+	}
 )
 
 // The forms of the token routes (RFC 6749 3.2, 7009 2.1, 7662 2.1): a member is text, each is optional here (the handler says which a request
@@ -71,7 +86,7 @@ func withBody(b z0.Body, r z0.Route) z0.Route {
 // credentials is what [readCredentials] read.
 type credentials struct{ Email, Password string }
 
-// readCredentials reads the body of signup and login and holds the password to the bytes of [passwordSized]. It answers the error itself and
+// readCredentials reads the body of login and holds the password to the bytes of [passwordSized]. It answers the error itself and
 // returns false.
 func readCredentials(w http.ResponseWriter, r *http.Request) (c credentials, ok bool) {
 	b, ok := credentialsBody.Read(w, r)
@@ -84,6 +99,27 @@ func readCredentials(w http.ResponseWriter, r *http.Request) (c credentials, ok 
 		return c, false
 	}
 	return c, true
+}
+
+// signupIn is what [readSignup] read: Password or Proof is empty, the other is not.
+type signupIn struct{ Email, Password, Proof, ClientID string }
+
+// readSignup reads the body of signup and holds the password to the bytes of [passwordSized]. It answers the error itself and returns false.
+func readSignup(w http.ResponseWriter, r *http.Request) (s signupIn, ok bool) {
+	b, ok := signupBody.Read(w, r)
+	if !ok {
+		return s, false
+	}
+	s = signupIn{asString(b["email"]), asString(b["password"]), asString(b["proof"]), asString(b["client_id"])}
+	if (s.Password == "") == (s.Proof == "") {
+		problem(w, http.StatusBadRequest, "invalid_record", "exactly one of password and proof", 0)
+		return s, false
+	}
+	if s.Password != "" && !passwordSized(s.Password) {
+		problem(w, http.StatusBadRequest, "invalid_record", passwordSizeRule, 0)
+		return s, false
+	}
+	return s, true
 }
 
 // checkForm holds the members of the form f that b declares to b's limits and ignores the others; a fault answers invalid_request and returns

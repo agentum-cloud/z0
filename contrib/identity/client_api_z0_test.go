@@ -31,7 +31,7 @@ func TestAClientCreatedByAPersonThroughTheAPIHasTheSourceAPI_Spec_MCPauthsec9(t 
 	}
 	for i, in := range []string{"", `,"source":"static"`, `,"source":"dynamic"`} {
 		name := fmt.Sprintf("Notes %d", i)
-		body := `{"name":"` + name + `","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read"` + in + `}`
+		body := `{"name":"` + name + `","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","signup":"closed"` + in + `}`
 		if c, out, _ := r.do(t, "POST", "/oauth_clients", "application/json", body, auth...); c != http.StatusCreated {
 			t.Fatalf("create with %q: %d %v", in, c, out)
 		}
@@ -50,7 +50,7 @@ func TestAClientCreatedByAPersonThroughTheAPIHasTheSourceAPI_Spec_MCPauthsec9(t 
 	for _, method := range []string{"PATCH", "PUT"} {
 		body := `{"source":"static"}`
 		if method == "PUT" {
-			body = `{"client_id":"` + cid + `","owner":"` + owner + `","name":"Notes 0","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","source":"static"}`
+			body = `{"client_id":"` + cid + `","owner":"` + owner + `","name":"Notes 0","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","signup":"closed","source":"static"}`
 		}
 		c, out, _ := r.do(t, method, "/oauth_clients/"+id, "application/json", body, append(auth, "If-Match", etag)...)
 		t.Logf("%s: %d %v", method, c, out)

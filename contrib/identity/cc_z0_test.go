@@ -41,7 +41,7 @@ func TestAMachineClientThroughTheAPI_Spec_RFC6749_4_4(t *testing.T) {
 			t.Errorf("PATCH %s: %d %s", body, c, out)
 		}
 	}
-	create := `{"name":"mine","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","actor":"` + actor + `"}`
+	create := `{"name":"mine","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","signup":"closed","actor":"` + actor + `"}`
 	if c, out, _ := r.do(t, "POST", "/oauth_clients", "application/json", create, auth...); c != http.StatusForbidden && c != http.StatusUnprocessableEntity && c != http.StatusBadRequest {
 		t.Errorf("create with an actor: %d %v", c, out)
 	}

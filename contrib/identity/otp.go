@@ -72,11 +72,14 @@ func (c challenge) answer(w http.ResponseWriter) {
 
 // signupSQL is one statement whatever the address is, run after the engine's create-if-absent of the user ($1 the id of the user that has the
 // key, the new one or the one that held it; $3 whether it was made): the password row of a new user and a verify challenge for it, or, for a
-// taken key, nothing but a challenge with no user. It returns the address of the user $1 (the one a taken key's message is told to).
+// taken key, nothing but a challenge with no user. A password row is made only when a password was given ($2 is not empty: a sign-up with an
+// identity proof has none), and the pair of the proof ($9 issuer, $10 subject, NULL for a password) is kept with the challenge of a new user only,
+// to be linked when its code is verified. It returns the address of the user $1 (the one a taken key's message is told to); no row when $1 is no user.
 const signupSQL = `
-WITH p AS (INSERT INTO identity.password (user_id, hash, changed_at) SELECT $1::uuid, $2, now() WHERE $3::bool RETURNING 1)
-, o AS (INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, signup, expires_at, created_at)
-        SELECT $4, $5, CASE WHEN $3::bool THEN $1::uuid END, $6, 'verify', $3::bool, now() + $7::float8 * interval '1 second', $8 RETURNING 1)
+WITH p AS (INSERT INTO identity.password (user_id, hash, changed_at) SELECT $1::uuid, $2::text, now() WHERE $3::bool AND $2::text <> '' RETURNING 1)
+, o AS (INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, signup, link_issuer, link_subject, expires_at, created_at)
+        SELECT $4, $5, CASE WHEN $3::bool THEN $1::uuid END, $6, 'verify', $3::bool, CASE WHEN $3::bool THEN $9::text END, CASE WHEN $3::bool THEN $10::text END,
+               now() + $7::float8 * interval '1 second', $8 RETURNING 1)
 SELECT email FROM users WHERE id = $1::uuid`
 
 // otpSQL makes a challenge for an address, bound to the purpose: a user it is for (a live one: for a verify, an unverified one; for a

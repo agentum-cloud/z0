@@ -175,7 +175,7 @@ func TestAProviderAppWithNoRowForTheModuleDoesNotStart(t *testing.T) {
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
 	pool := identity.NewDB(t, nil)
-	m, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Issuer: "http://localhost"},
+	m, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost"},
 		identity.WithScopes("notes:read", "notes:write"), identity.WithKeyEncryptionKey(kek))
 	if err != nil {
 		t.Fatal(err)

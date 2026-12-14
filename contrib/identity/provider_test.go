@@ -714,7 +714,7 @@ func TestAllowsAreRead_TheHookFillsTheClient(t *testing.T) {
 	hook := OAuthClient{}.Hook()
 	ctx := context.Background()
 	rec := func() map[string]any {
-		return map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceStatic}
+		return map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceStatic, "signup": modeClosed}
 	}
 	r := rec()
 	if err := hook(ctx, z0.Request{Op: z0.OpCreate, Kind: z0.KindAgent, Actor: "bob"}, r); err != nil {

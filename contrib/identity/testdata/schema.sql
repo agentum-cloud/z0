@@ -145,6 +145,7 @@ CREATE TABLE "oauth_clients" (
   "resource" text NULL,
   "actor" text NULL,
   "owner" text NULL,
+  "signup" text NULL,
   PRIMARY KEY ("id")
 );
 
@@ -185,6 +186,8 @@ CREATE INDEX "oauth_clients_updated_at_id_idx" ON "oauth_clients" ("updated_at",
 CREATE INDEX "oauth_clients_kind_ceiling_created_at_id_idx" ON "oauth_clients" ("kind_ceiling", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "oauth_clients_owner_created_at_id_idx" ON "oauth_clients" ("owner", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_clients_signup_created_at_id_idx" ON "oauth_clients" ("signup", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "oauth_grants" (
   "id" uuid NOT NULL,

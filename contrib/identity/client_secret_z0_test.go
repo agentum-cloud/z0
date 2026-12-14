@@ -26,8 +26,8 @@ import (
 // as a key is an api_key; a public, dynamic or CIMD client has none (so core's 24 hour purge of pending rows never reaches a client).
 const (
 	personWritesSecrets = `{"key":"person-writes-secrets","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}`
-	confClient          = `{"name":"Conf","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","token_endpoint_auth_method":"client_secret_basic"}`
-	pubClient           = `{"name":"Pub","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read"}`
+	confClient          = `{"name":"Conf","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","token_endpoint_auth_method":"client_secret_basic","signup":"closed"}`
+	pubClient           = `{"name":"Pub","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","signup":"closed"}`
 	// ownClientGet is the one row that lets a person get a client: their own (the Hook of a client makes its owner the requester).
 	ownClientGet = `{"key":"own-client-get","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"owner","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	// anyoneCreatesClients lets any signed-in person create a client and nothing else (a get is for ownClientGet).
@@ -60,13 +60,14 @@ func newSecretRigOf(t *testing.T, own bool, clientRows ...string) *regRig {
 	}
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
-	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Issuer: "http://localhost", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
+	cfg := identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
 	m, err := identity.New(context.Background(), pool, cfg, identity.WithScopes("notes:read", "notes:write"), identity.WithKeyEncryptionKey(kek))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
 	m.SetRegistration(true, 100, 100)
+	addModeClient(t, pool, rigClientID, "open")
 	resources := m.Resources()
 	if own {
 		resources = append(slices.DeleteFunc(resources, func(i z0.Interface) bool { _, ok := i.(identity.OAuthClientSecret); return ok }), identity.OAuthClientSecret{}, SettingRow{})
@@ -77,7 +78,7 @@ func newSecretRigOf(t *testing.T, own bool, clientRows ...string) *regRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	r := &regRig{pool: pool, m: m, srv: httptest.NewServer(app)}
+	r := &regRig{pool: pool, m: m, srv: httptest.NewServer(app), signupClient: rigClientID}
 	t.Cleanup(r.srv.Close)
 	return r
 }

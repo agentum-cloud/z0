@@ -90,8 +90,10 @@ type proofOf struct{ iss, sub, nonce string }
 // proof verifies token with the verifiers [Module.Linked] kept, in turn: the first that accepts it gives the pair (the others are asked only when one
 // refuses). When none accepts, the answer is the verifier's outage if one had it, else a refusal. It reads what a link needs of the Principal: the pair
 // from the claims (not Actor: a mapper may rewrite it), the nonce, and this API's audience among the token's (Config.Resource, which a claim mapper
-// sets for an ID token). A refusal wraps [z0.ErrInvalidToken]; any other error is a verifier's outage.
-func (m *Module) proof(ctx context.Context, verifiers []z0.Verifier, token string) (pr proofOf, err error) {
+// sets for an ID token). needNonce asks for the nonce of start_link (the action link); a door of the provider (signup, accept) passes false: it has no
+// account to draw a nonce for, the aud binds the proof to this API and the mailed code proves the address. A refusal wraps [z0.ErrInvalidToken]; any
+// other error is a verifier's outage.
+func (m *Module) proof(ctx context.Context, verifiers []z0.Verifier, token string, needNonce bool) (pr proofOf, err error) {
 	var p z0.Principal
 	err = invalidToken()
 	for _, verify := range verifiers {
@@ -108,10 +110,19 @@ func (m *Module) proof(ctx context.Context, verifiers []z0.Verifier, token strin
 		return pr, err
 	}
 	pr = proofOf{asString(p.Claims["iss"]), asString(p.Claims["sub"]), asString(p.Claims["nonce"])}
-	if pr.iss == "" || pr.sub == "" || pr.nonce == "" || len(pr.iss) > 255 || len(pr.sub) > 255 || !slices.Contains(p.Audience, m.cfg.Resource) {
+	if pr.iss == "" || pr.sub == "" || needNonce && pr.nonce == "" || len(pr.iss) > 255 || len(pr.sub) > 255 || !slices.Contains(p.Audience, m.cfg.Resource) {
 		return proofOf{}, invalidToken()
 	}
 	return pr, nil
+}
+
+// doorProof is the proof a door of the provider (signup, accept) takes: only a provider has clients, whose modes admit an outside identity, so
+// a module without the provider refuses every proof. The proof is verified before anything is read or written.
+func (m *Module) doorProof(ctx context.Context, token string) (proofOf, error) {
+	if !m.provider() {
+		return proofOf{}, invalidToken()
+	}
+	return m.proof(ctx, m.linkVerifiers(), token, false)
 }
 
 // link is the override of the action link of the user, POST /users/{id}/link (a person's own login, no Via): the identity proof is verified first,
@@ -139,7 +150,7 @@ func (m *Module) link(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	pr, err := m.proof(ctx, verifiers, asString(b["proof"]))
+	pr, err := m.proof(ctx, verifiers, asString(b["proof"]), true)
 	switch {
 	case errors.Is(err, z0.ErrInvalidToken):
 		m.event(r, "link", "refused", "user", c.id)

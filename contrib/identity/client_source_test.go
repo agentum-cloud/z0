@@ -25,7 +25,7 @@ func TestAClientCreatedThroughTheAPIIsPresentedAsMadeByItself_Spec_MCPauthsec19(
 		for i, r := range redirects {
 			list[i] = r
 		}
-		rec := map[string]any{"name": "Notes", "redirect_uris": list, "allowed_scopes": "notes:read", "token_endpoint_auth_method": authNone, "kind_ceiling": "agent", "trusted": false, "pkce_required": true}
+		rec := map[string]any{"name": "Notes", "redirect_uris": list, "allowed_scopes": "notes:read", "token_endpoint_auth_method": authNone, "kind_ceiling": "agent", "trusted": false, "pkce_required": true, "signup": modeClosed}
 		for k, v := range body {
 			rec[k] = v
 		}

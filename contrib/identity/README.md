@@ -8,7 +8,7 @@ guessing. Experimental until a tag. [docs/identity.md](../../docs/identity.md) i
 id, err := identity.New(ctx, pool, identity.Config{
     Prefix:     "/auth",       // routes /auth/signup and /auth/login
     Resource:   "https://api.example.com", // as given to z0.WithAuth: the audience of the tokens
-    SignupOpen: true,          // off (the default): POST /signup answers 404
+    SignupOpen: true,          // off (the default): POST /signup answers 404; refused with Issuer: a client's mode decides (docs/identity.md "Sign-in modes of a client")
 })
 _, mailPlugin := mail.New(send) // contrib/mail, with your Transport: nobody can prove an address, so nobody can log in, without it (see Codes by mail)
 z0.Run(append(schema.All, id.Resources()...), append(id.Plugin(), mailPlugin,
@@ -87,7 +87,7 @@ become `Principal.Scopes` as they are, so a row reads them as `$request.scopes` 
 The lifetimes (`WithAccessTTL`, `WithRefreshTTL`, `WithReuseGrace`) are the defaults of the settings `identity.token.access_ttl`, `identity.token.idle_ttl`,
 `identity.token.absolute_ttl` and `identity.token.reuse_grace` (whole milliseconds), which `Plugin()` declares: with `contrib/settings` wired, a stored value
 changes them live and wins over the option; without it the options are the values. The account settings are declared the same way:
-`identity.signup.open`, `identity.login.allow_unverified`, `identity.otp.ttl`, `identity.otp.attempts`, `identity.otp.digits`, `identity.otp.send_rate`,
+`identity.signup.open` (without the provider only), `identity.login.allow_unverified`, `identity.otp.ttl`, `identity.otp.attempts`, `identity.otp.digits`, `identity.otp.send_rate`,
 `identity.password.min_length`, `identity.mfa.pending_ttl`, `identity.mfa.pending_attempts`, `identity.mfa.confirm_ttl`, `identity.invite.ttl` and `identity.api_key.max_ttl`
 (defaults and bounds: docs/identity.md, "Account settings").
 
@@ -184,7 +184,7 @@ first with someone else's address and a password of their own would own the acco
 application already knows belongs to the user. `AllowUnverifiedLogin` removes that protection: turn it on only when no one can sign up with an address they do not own. A user your application makes with
 `CreateUser` has **no password**: it cannot log in with one (the answer is the same 401) until a later flow sets one.
 
-`POST /signup` (only with `SignupOpen`; otherwise 404 `no_such_path`): 202 `{"challenge","expires_in"}` for a new address **and** for a taken one, the
+`POST /signup` (only with `SignupOpen`, or, with the provider, through a client whose mode is `open`, named by the `client_id` of the body; otherwise 404 `no_such_path`; the body carries a password or another provider's `proof`, exactly one): 202 `{"challenge","expires_in"}` for a new address **and** for a taken one, the
 same statements and the same time, no second user, no change to the first. The new user is unverified, and gets a verify code through the
 mail plugin (see below); the owner of a taken address gets a message with no code (`account_exists`).
 

@@ -49,7 +49,7 @@ func TestWithClientsMakesEachDeclaredClientOnceWithTheAppsSecret(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	secret := strings.Repeat("s", 40)
-	spec := ClientSpec{ID: "declared-1", Name: "Declared", RedirectURIs: []string{cb}, Scopes: []string{"a"}, Method: authBasic, Secret: secret}
+	spec := ClientSpec{ID: "declared-1", Name: "Declared", RedirectURIs: []string{cb}, Scopes: []string{"a"}, Method: authBasic, Secret: secret, Signup: modeClosed}
 	seedWith := func(clientRows ...string) z0.Option {
 		return z0.WithSeed([]byte(`[` + grantEntry + `,` + signingEntry(moduleKeysActions) + `,` + clientEntry(clientRows...) + `,` + keyEntry(moduleKeyRow) + `]`))
 	}

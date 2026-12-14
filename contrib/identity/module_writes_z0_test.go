@@ -80,7 +80,7 @@ func shippedClientTable(t *testing.T) string {
 
 // registrantBody is a client a registrant may make (a public client of the ceiling agent), with extra values over it.
 func registrantBody(extra map[string]any) map[string]any {
-	r := map[string]any{"name": "c", "redirect_uris": []any{cb}, "allowed_scopes": "a", "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false}
+	r := map[string]any{"name": "c", "redirect_uris": []any{cb}, "allowed_scopes": "a", "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "signup": modeClosed}
 	for k, v := range extra {
 		r[k] = v
 	}
@@ -208,7 +208,7 @@ func TestAPersonNamedCliCreatesNoClientUnderTheShippedRows(t *testing.T) {
 	t.Cleanup(app.Close)
 	create := func(actor string) error {
 		return z0.Do(app.Context(context.Background()), z0.As(z0.Principal{Actor: actor, Kind: z0.KindPerson}), func(tx z0.Tx) error {
-			_, e := tx.Create("oauth_client", map[string]any{"name": "c", "redirect_uris": []any{cb}, "allowed_scopes": "a", "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false})
+			_, e := tx.Create("oauth_client", map[string]any{"name": "c", "redirect_uris": []any{cb}, "allowed_scopes": "a", "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "signup": modeClosed})
 			return e
 		})
 	}

@@ -70,7 +70,7 @@ func TestAKeyMadeAfterALoweringWaitsForTheAnswersStillCached(t *testing.T) {
 	set("100000")
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
-	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Issuer: "http://localhost"},
+	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost"},
 		identity.WithScopes("notes:read", "notes:write"), identity.WithKeyEncryptionKey(kek))
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +84,8 @@ func TestAKeyMadeAfterALoweringWaitsForTheAnswersStillCached(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	r := &tokRig{pool: pool, m: m, srv: httptest.NewServer(app)}
+	addModeClient(t, pool, rigClientID, "open")
+	r := &tokRig{pool: pool, m: m, srv: httptest.NewServer(app), signupClient: rigClientID}
 	t.Cleanup(r.srv.Close)
 	_, tk := r.user(t, "ann@example.com")
 	settle() // the snapshot holds 100 s

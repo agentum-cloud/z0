@@ -4,7 +4,9 @@
 package identity
 
 import (
+	"cmp"
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -31,7 +33,11 @@ const inviteSQL = `SELECT id::text, email FROM invitations WHERE token_hash = $1
 // throttle counted before anything is read, and the whole accept is one SERIALIZABLE Do: of two accepts of one token the loser finds no
 // pending invitation. A disabled user's address is refused with nothing written.
 //
-// Law: Invite.invite_once, Invite.accept_no_role, Invite.accept_refusal_uniform
+// With the provider the body names the client the accept goes through, and its mode must be invitation or open (anything else is the same 401).
+// A body that carries a proof (another provider's token holding this API's audience) links the user the accept MADE to its sign-in; for an
+// address that already has a user the accept links nothing and answers the same 204. A pair that is linked already is a 409 with nothing written.
+//
+// Law: Invite.invite_once, Invite.accept_no_role, Invite.accept_refusal_uniform, Accounts.account_through_admitted_door, Accounts.link_needs_both
 func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
 	b, ok := inviteBody.Read(w, r)
 	if !ok {
@@ -41,10 +47,28 @@ func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
 	if !m.gate(w, r, "invite", h, false) { // counted before judged
 		return
 	}
+	var pr proofOf
+	if token := asString(b["proof"]); token != "" {
+		var e error
+		switch pr, e = m.doorProof(r.Context(), token); {
+		case errors.Is(e, z0.ErrInvalidToken):
+			m.event(r, "invite", "refused")
+			badInvitation(w)
+			return
+		case e != nil:
+			busy(w, "the proof could not be verified", e)
+			return
+		}
+	}
 	var uid, ended string
 	err := z0.Do(r.Context(), z0.AsHandler(m.self), func(tx z0.Tx) error {
 		uid, ended = "", ""
 		ctx, db := tx.Context(), tx.SQL()
+		if m.provider() {
+			if admitted, e := admits(tx, asString(b["client_id"]), modeInvitation, modeOpen); e != nil || !admitted { // first: a patch of the mode that commits first is a conflict
+				return cmp.Or(e, errInviteRefused)
+			}
+		}
 		var id, email string
 		if e := db.QueryRow(ctx, inviteSQL, h, z0.At(ctx)).Scan(&id, &email); errors.Is(e, pgx.ErrNoRows) {
 			return errInviteRefused
@@ -74,6 +98,11 @@ func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
 				ended = got
 			}
 		}
+		if made && pr.sub != "" { // only the user this accept made: an existing user's account is never linked by an invitation
+			if _, e = tx.Create("login_identity", map[string]any{"issuer": pr.iss, "subject": pr.sub, "user_id": got}); e != nil {
+				return e
+			}
+		}
 		uid = got
 		_, e = tx.Action("invitation", id, inviteAccept, map[string]any{})
 		return e
@@ -85,6 +114,11 @@ func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errInviteRefused):
 		m.event(r, "invite", "refused")
 		badInvitation(w)
+	case conflict(err): // the pair is linked already (the unique index): nothing was written, the invitation stays pending
+		problem(w, http.StatusConflict, "conflict", "a record with these values already exists", 0)
+	case z0.Code(err) == codeUnknownReference: // the rows give the module no get of the user the link names (docs/identity.md "The rows the module needs")
+		slog.Error("identity: the rows of the application do not let the module get the user a link names: the accept with a proof fails", "error", err)
+		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let this accept link a sign-in", 0)
 	case err != nil:
 		busy(w, "the invitation could not be accepted", err)
 	default:

@@ -26,6 +26,8 @@ type regRig struct {
 	m    *identity.Module
 	srv  *httptest.Server
 	mode value // "": no row (refuses), "open": the allow-all row, "person": a person only
+	// signupClient is the open client the rig made: its sign-up helper sends it as client_id (the global switch is gone with the provider).
+	signupClient string
 }
 
 // clientRows are the rows of oauth_client for each mode.
@@ -39,14 +41,15 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 	pool := identity.NewDB(t, nil)
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
-	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Issuer: "http://localhost", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
+	cfg := identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
 	m, err := identity.New(context.Background(), pool, cfg, identity.WithScopes("notes:read", "notes:write"), identity.WithKeyEncryptionKey(kek))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
 	m.SetRegistration(on, rate, maxClients)
-	r := &regRig{pool: pool, m: m}
+	addModeClient(t, pool, rigClientID, "open")
+	r := &regRig{pool: pool, m: m, signupClient: rigClientID}
 	app, err := z0.New(m.Resources(), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
 		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", seededClientRows))...)...)
 	if err != nil {
@@ -79,13 +82,14 @@ func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...str
 	pool := identity.NewDB(t, nil) // its schema has the owner table the seed writes to
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
-	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Issuer: "http://localhost", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
+	cfg := identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
 	m, err := identity.New(context.Background(), pool, cfg, identity.WithScopes("notes:read", "notes:write"), identity.WithKeyEncryptionKey(kek))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
 	m.SetRegistration(true, rate, maxClients)
+	addModeClient(t, pool, rigClientID, "open")
 	if !tabled(more, "oauth_grant") {
 		more = append(more, tableOf("oauth_grant", "", moduleEndsGrants)) // the row the start of a provider's app needs
 	}
@@ -105,7 +109,7 @@ func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...str
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	r := &regRig{pool: pool, m: m, srv: httptest.NewServer(app)}
+	r := &regRig{pool: pool, m: m, srv: httptest.NewServer(app), signupClient: rigClientID}
 	t.Cleanup(r.srv.Close)
 	return r
 }
@@ -130,6 +134,9 @@ func TestDCRAnonymous(t *testing.T) {
 
 func (r *regRig) do(t *testing.T, method, path, ctype, body string, hdr ...string) (int, map[string]any, http.Header) {
 	t.Helper()
+	if r.signupClient != "" && path == "/auth/signup" {
+		body = withClientID(body, r.signupClient)
+	}
 	req, _ := http.NewRequest(method, r.srv.URL+path, strings.NewReader(body))
 	req.Host = "localhost"
 	if ctype != "" {

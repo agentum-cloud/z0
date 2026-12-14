@@ -23,8 +23,7 @@ type accountSettings struct {
 }
 
 func newAccountSettings(cfg Config, o options) accountSettings {
-	return accountSettings{
-		signupOpen: on("identity.signup.open", "Whether anyone may sign up (POST /signup). Off: the route answers 404.", cfg.SignupOpen),
+	a := accountSettings{
 		allowUnverified: on("identity.login.allow_unverified", "Whether a user whose email is not verified may log in. Turn it on only when nothing trusts the email of a user: with sign-up open, anyone can sign up with another person's address.",
 			cfg.AllowUnverifiedLogin),
 		otpTTL:      dur("identity.otp.ttl", "How long a code mailed to an address (a verify, a reset, a change of address) is good for.", 10*time.Minute, time.Minute, time.Hour),
@@ -40,6 +39,10 @@ func newAccountSettings(cfg Config, o options) accountSettings {
 		maxKeyTTL: newMaxKeyTTL(o.maxKey),
 		inviteTTL: newInviteTTL(),
 	}
+	if cfg.Issuer == "" { // with the provider the mode of the client decides who may sign up, never a global switch
+		a.signupOpen = on("identity.signup.open", "Whether anyone may sign up (POST /signup). Off: the route answers 404. Only without the provider: with it, the mode of each client decides.", cfg.SignupOpen)
+	}
+	return a
 }
 
 // newMaxKeyTTL is the setting of the longest life of a key: it is the default of a hand-listed APIKey (z0 ddl).
@@ -49,5 +52,9 @@ func newMaxKeyTTL(def time.Duration) *z0.Setting[time.Duration] {
 }
 
 func (a accountSettings) all() []z0.AnySetting {
-	return []z0.AnySetting{a.signupOpen, a.allowUnverified, a.otpTTL, a.otpAttempts, a.otpDigits, a.otpSendRate, a.passwordMin, a.pendingTTL, a.pendingAttempts, a.confirmTTL, a.maxKeyTTL, a.inviteTTL}
+	var all []z0.AnySetting
+	if a.signupOpen != nil { // none with the provider
+		all = append(all, a.signupOpen)
+	}
+	return append(all, a.allowUnverified, a.otpTTL, a.otpAttempts, a.otpDigits, a.otpSendRate, a.passwordMin, a.pendingTTL, a.pendingAttempts, a.confirmTTL, a.maxKeyTTL, a.inviteTTL)
 }

@@ -88,6 +88,35 @@ type tokRig struct {
 	say  func(bool)   // policyRig's: the grants' rows say yes or no
 	// foreign is a z0.Verifier tried when the module says the token is not its own (the Linked verifier of another provider: its ID token as a bearer)
 	foreign atomic.Value
+	// signupClient is the client_id of the one static client with the mode open that a rig with the provider (Config.Issuer) makes: its signup
+	// and accept helpers send it as client_id unless the body names one (a provider's sign-up goes through a client, and the global switch is gone).
+	signupClient string
+}
+
+// rigClientID is the client_id of the open client a rig with the provider makes.
+const rigClientID = "rig-signup-open"
+
+// addModeClient inserts a static client with the sign-in mode given ("" is none, NULL: a registered client's) as WithClients writes one, with no
+// row of the app needed. It makes a client to sign up or accept through; a test of the client's own writes goes through the API.
+func addModeClient(t *testing.T, pool *pgxpool.Pool, id, mode string) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO oauth_clients (id, version, created_at, updated_at, client_id, name, redirect_uris, allowed_scopes, kind_ceiling,
+		token_endpoint_auth_method, pkce_required, trusted, source, signup) VALUES (gen_random_uuid(), 1, now(), now(), $1, 'Rig client', '["https://app.example.com/cb"]'::jsonb, '', 'agent', 'none', true, false, 'static', nullif($2, ''))`, id, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// withClientID is the JSON body with client_id added when it names none; a body that is not a JSON object stays as it is.
+func withClientID(body, id string) string {
+	var m map[string]any
+	if json.Unmarshal([]byte(body), &m) != nil || m == nil {
+		return body
+	}
+	if _, named := m["client_id"]; !named {
+		m["client_id"] = id
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
 }
 
 func newTokRig(t *testing.T, opts ...identity.Option) *tokRig { return newMailRig(t, nil, opts...) }
@@ -120,12 +149,19 @@ func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config),
 	if edit != nil {
 		edit(&cfg)
 	}
+	if cfg.Issuer != "" {
+		cfg.SignupOpen = false // with the provider the mode of a client decides who signs up: the global switch is refused
+	}
 	m, err := identity.New(context.Background(), pool, cfg, append([]identity.Option{identity.WithScopes("notes:read", "notes:list", "notes:write", "notes:create", "users:read", "api_keys:read", "api_keys:list", "api_keys:update", "api_keys:patch", "api_keys:delete")}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
 	r := &tokRig{pool: pool, m: m}
+	if cfg.Issuer != "" {
+		addModeClient(t, pool, rigClientID, "open")
+		r.signupClient = rigClientID
+	}
 	verify := func(ctx context.Context, tok string) (z0.Principal, error) {
 		p, err := m.Verify(ctx, tok)
 		if f, ok := r.foreign.Load().(z0.Verifier); ok && errors.Is(err, z0.ErrInvalidToken) {
@@ -198,6 +234,9 @@ func (r *tokRig) do(t *testing.T, method, path, token, body string, hdr ...strin
 	if method == "DELETE" && strings.HasPrefix(path, "/sessions/") && !slices.Contains(hdr, "If-Match") { // a core delete wants the ETag of the record: read it first, as a client does
 		_, _, h := r.do(t, "GET", path, token, "")
 		hdr = append(hdr, "If-Match", cmp.Or(h.Get("ETag"), `"1"`))
+	}
+	if r.signupClient != "" && (path == "/auth/signup" || path == "/auth/invitations/accept") {
+		body = withClientID(body, r.signupClient)
 	}
 	req, _ := http.NewRequest(method, r.srv.URL+path, strings.NewReader(body))
 	req.Host = "localhost"

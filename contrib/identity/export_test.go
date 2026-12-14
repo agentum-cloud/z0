@@ -138,7 +138,13 @@ func asModule(ctx context.Context, pool *pgxpool.Pool, fn func(tx z0.Tx) error) 
 }
 
 // AddClient makes a static client as the module and returns its id and, for a client that authenticates, its secret.
+//
+// A spec that names no Signup gets closed (a fixture of a test that is not about the sign-in mode: the mode is required of a deploy, which picks
+// one; a test of the mode names its own, and TestStaticClientNeedsSignupMode goes through New).
 func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secret string, err error) {
+	if s.Signup == "" {
+		s.Signup = modeClosed
+	}
 	id, secret, rec, err := clientRecord(s)
 	if err != nil {
 		return "", "", err
@@ -216,7 +222,7 @@ func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (chan
 		if e := tx.SQL().QueryRow(ctx, `SELECT email_key FROM users WHERE id = $1`, id).Scan(&key); e != nil {
 			return nil
 		}
-		out, _, e := m.win(ctx, tx, PurposeVerify, key, id, signup, "", nil)
+		out, _, e := m.win(ctx, tx, PurposeVerify, key, id, signup, "", nil, proofOf{})
 		changed = out == proved
 		return e
 	})

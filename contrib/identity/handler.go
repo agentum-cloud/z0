@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -59,20 +60,29 @@ func hashFailed(w http.ResponseWriter, err error) {
 // signup answers 202 {challenge, expires_in} whether the address is new or taken: no second user, no sign of the first. A new address gets
 // a verify code through the mail plugin, a taken one a "account_exists" message to the address the user has (no code); the challenge row is made
 // in both cases, for a taken address with no user, so that nobody can use it.
+//
+// Who may sign up: without the provider, the setting identity.signup.open; with it, the mode of the client the body names (open only: a closed,
+// invitation, unknown or registered client answers 404, as a closed sign-up does). The body carries a password or an identity proof, never both:
+// a proof's pair (issuer, subject) is kept with the challenge of a new user and linked to it when the code is verified (win), and the code mailed
+// to the address is what proves the address. A pair that is linked already takes the path of a taken address: no user, a dead challenge, the same
+// 202 and no mail.
+//
+// Law: Accounts.account_through_admitted_door, Accounts.door_names_new_account
 func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
-	if !m.acct.signupOpen.Get(r.Context()) {
+	ctx := r.Context()
+	if !m.provider() && !m.acct.signupOpen.Get(ctx) {
 		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
 		return
 	}
-	c, ok := readCredentials(w, r)
+	s, ok := readSignup(w, r)
 	if !ok {
 		return
 	}
-	if !m.passwordOK(r.Context(), c.Password) { // before the address is looked at: the answer says nothing about it
-		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(r.Context()), 0)
+	if s.Password != "" && !m.passwordOK(ctx, s.Password) { // before the address is looked at: the answer says nothing about it
+		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(ctx), 0)
 		return
 	}
-	key, err := EmailKey(c.Email)
+	key, err := EmailKey(s.Email)
 	if err != nil {
 		problem(w, http.StatusBadRequest, "invalid_record", "the email is not accepted", 0)
 		return
@@ -80,26 +90,64 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	if !m.gate(w, r, "signup", key, false) || !m.sendGate(w, r, key) {
 		return
 	}
-	hash, err := m.hash.make(r.Context(), c.Password) // before the transaction: it can run many times
-	if err != nil {
-		hashFailed(w, err)
-		return
+	var pr proofOf // the proof is verified before the address is read: a refusal is the one answer of every refused proof
+	if s.Proof != "" {
+		switch pr, err = m.doorProof(ctx, s.Proof); {
+		case errors.Is(err, z0.ErrInvalidToken):
+			problem(w, linkBad.status, linkBad.code, linkBad.detail, 0)
+			return
+		case err != nil:
+			busy(w, "the proof could not be verified", err)
+			return
+		}
 	}
-	ch := m.challenge(r.Context())
-	// One Do as the new user itself (the person of the event): create-if-absent through the engine, then the one statement of signupSQL, the same
-	// for a new and a taken address, so what the transaction asks of the database does not tell them apart. Only the module learns made.
+	var hash string
+	if s.Password != "" {
+		if hash, err = m.hash.make(ctx, s.Password); err != nil { // before the transaction: it can run many times
+			hashFailed(w, err)
+			return
+		}
+	}
+	ch := m.challenge(ctx)
+	// One Do as the new user itself (the person of the event): the mode of the client, create-if-absent through the engine, then the one statement
+	// of signupSQL, the same for a new and a taken address, so what the transaction asks of the database does not tell them apart. Only the module
+	// learns made.
 	newID := newUUID()
 	var made bool
 	var to string
-	err = m.asPerson(r.Context(), newID, func(tx z0.Tx) error {
+	err = m.asPerson(ctx, newID, func(tx z0.Tx) error {
 		made, to = false, ""
-		id, ok, e := createUser(tx, newID, c.Email, key, false)
-		if e != nil {
-			return e
+		if m.provider() {
+			if open, e := admits(tx, s.ClientID, modeOpen); e != nil || !open { // first: a patch of the mode that commits first is a conflict, never a stale read
+				return cmp.Or(e, errDoorClosed)
+			}
 		}
-		made = ok
-		return tx.SQL().QueryRow(tx.Context(), signupSQL, id, hash, made, ch.id, ch.digest, key, ch.ttl.Seconds(), z0.At(tx.Context())).Scan(&to)
+		id, linked := newID, false
+		if pr.sub != "" {
+			if e := tx.SQL().QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM login_identities WHERE issuer = $1 AND subject = $2 AND deleted_at IS NULL)`, pr.iss, pr.sub).Scan(&linked); e != nil {
+				return e
+			}
+		}
+		if !linked {
+			var e error
+			if id, made, e = createUser(tx, newID, s.Email, key, false); e != nil {
+				return e
+			}
+		}
+		var issuer, subject *string // kept with the challenge of a new user only, and linked when its code is verified
+		if made && pr.sub != "" {
+			issuer, subject = &pr.iss, &pr.sub
+		}
+		e := tx.SQL().QueryRow(tx.Context(), signupSQL, id, hash, made, ch.id, ch.digest, key, ch.ttl.Seconds(), z0.At(tx.Context()), issuer, subject).Scan(&to)
+		if errors.Is(e, pgx.ErrNoRows) { // a linked pair made no user: the challenge is dead and nothing is mailed
+			return nil
+		}
+		return e
 	})
+	if errors.Is(err, errDoorClosed) {
+		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
+		return
+	}
 	if err != nil {
 		if errors.Is(err, z0.ErrForbidden) { // the rows refuse the module's create: it fails the same for every address, and says nothing of who exists
 			slog.Error("identity: the rows of the application do not let the module create a user: sign-up fails", "error", err)
@@ -107,10 +155,11 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 		busy(w, "signup failed", err)
 		return
 	}
-	if made {
-		m.mail(r.Context(), Message{To: c.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
-	} else {
-		m.mail(r.Context(), Message{To: to, Purpose: PurposeAccountExists, ExpiresIn: ch.ttl, Locale: locale(r)})
+	switch {
+	case made:
+		m.mail(ctx, Message{To: s.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
+	case to != "":
+		m.mail(ctx, Message{To: to, Purpose: PurposeAccountExists, ExpiresIn: ch.ttl, Locale: locale(r)})
 	}
 	ch.answer(w)
 }

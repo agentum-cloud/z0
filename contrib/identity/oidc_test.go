@@ -200,7 +200,7 @@ func TestTheAlgorithmOfAClientAndNeverNoneOrHMAC_Spec_OIDC_Reg_2_6_RFC8725_3_2(t
 	}
 	// the Hook of the client refuses the same (an API write), the module without ES256 refuses ES256
 	hook := OAuthClient{algs: []string{"RS256"}}.Hook()
-	rec := map[string]any{"redirect_uris": []any{cb}, "allowed_scopes": "", "token_endpoint_auth_method": authNone, "id_token_alg": "ES256", "pkce_required": true}
+	rec := map[string]any{"redirect_uris": []any{cb}, "allowed_scopes": "", "token_endpoint_auth_method": authNone, "id_token_alg": "ES256", "pkce_required": true, "signup": modeClosed}
 	if err := hook(context.Background(), z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "x"}, rec); err == nil {
 		t.Error("the Hook let a client name an algorithm the module does not sign with")
 	}
@@ -214,7 +214,7 @@ func TestTheAlgorithmOfAClientAndNeverNoneOrHMAC_Spec_OIDC_Reg_2_6_RFC8725_3_2(t
 		alg   string
 		wants bool // the write is let through
 	}{{[]string{"RS256"}, "", true}, {[]string{"RS256"}, "RS256", true}, {nil, "ES256", true}, {[]string{"RS256", "ES256"}, "ES256", true}, {[]string{"RS256"}, "none", false}} {
-		rec := map[string]any{"redirect_uris": []any{cb}, "allowed_scopes": "", "token_endpoint_auth_method": authNone, "id_token_alg": tc.alg, "pkce_required": true}
+		rec := map[string]any{"redirect_uris": []any{cb}, "allowed_scopes": "", "token_endpoint_auth_method": authNone, "id_token_alg": tc.alg, "pkce_required": true, "signup": modeClosed}
 		if err := (OAuthClient{algs: tc.algs}).Hook()(ctx, z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "x"}, rec); (err == nil) != tc.wants {
 			t.Errorf("Hook with %v and %q: %v", tc.algs, tc.alg, err)
 		}

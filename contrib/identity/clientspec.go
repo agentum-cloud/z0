@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/agentum-cloud/z0"
@@ -34,6 +35,9 @@ type ClientSpec struct {
 	// Actor is the id of the user a machine acts as: the client then signs in as itself (client_credentials). It needs a secret, an agent or
 	// service ceiling, no redirect address and neither openid nor offline_access among its scopes. It never changes.
 	Actor string
+	// Signup is the sign-in mode of the client: closed, invitation or open (see [OAuthClient]). Required, with no default: a machine client
+	// has one too, and its deploy picks closed. A client that exists is left as it is, so an admin's later patch of the mode stands.
+	Signup string
 }
 
 var errNoPKCEReason = errors.New("identity: turning PKCE off for a client needs a reason (a client with pkce_required false does not meet ASVS 5.0 V10.4.6 L2: use it for a conformance client only)")
@@ -53,6 +57,9 @@ func clientRecord(s ClientSpec) (id, secret string, rec map[string]any, err erro
 	}
 	if s.Name == "" || len(s.Name) > 100 {
 		return "", "", nil, errors.New("identity: a client needs a name of at most 100 characters, plain text")
+	}
+	if !slices.Contains([]string{modeClosed, modeInvitation, modeOpen}, s.Signup) {
+		return "", "", nil, errors.New("identity: a client needs a sign-in mode, picked by the deploy: Signup is closed, invitation or open")
 	}
 	if s.NoPKCE && strings.TrimSpace(s.NoPKCEReason) == "" {
 		return "", "", nil, errNoPKCEReason
@@ -87,7 +94,7 @@ func clientRecord(s ClientSpec) (id, secret string, rec map[string]any, err erro
 	}
 	rec = map[string]any{
 		"client_id": id, "name": s.Name, "redirect_uris": redirects, "allowed_scopes": strings.Join(s.Scopes, " "), "kind_ceiling": s.Ceiling,
-		"token_endpoint_auth_method": s.Method, "pkce_required": !s.NoPKCE, "trusted": s.Trusted, "source": sourceStatic, "post_logout_redirect_uris": postLogout,
+		"token_endpoint_auth_method": s.Method, "pkce_required": !s.NoPKCE, "trusted": s.Trusted, "source": sourceStatic, "post_logout_redirect_uris": postLogout, "signup": s.Signup,
 	}
 	if s.Method != authNone {
 		if secret = s.Secret; secret == "" {

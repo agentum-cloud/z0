@@ -89,9 +89,14 @@ const (
 	moduleCreatesClients = `{"key":"module-creates-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 )
 
+// moduleReadsUsers is the row the app writes for the link a door makes (a sign-up's verify, an accept of an invitation, with an identity proof): the
+// create of the link names its user, and the check of that reference asks the rows for the module's get of the user, as the consent's does for a client
+// (identityReadsClients). It is no start requirement: an app without it refuses the proof's link, and the door answers 503.
+const moduleReadsUsers = `{"key":"identity-reads-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
+
 // userTable, keyTable and noteTable are the tables of ownRows.
 var (
-	userTable = tableOf("user", "", ownUserRow, moduleWritesUser, moduleEndsOthers)
+	userTable = tableOf("user", "", ownUserRow, moduleWritesUser, moduleEndsOthers, moduleReadsUsers)
 	keyTable  = tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow, moduleEndsKeys)
 	noteTable = tableOf("note", "", noteRows...)
 )

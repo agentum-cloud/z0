@@ -196,7 +196,7 @@ func TestAPersonNamedCliPatchesNoClient(t *testing.T) {
 		return z0.Do(app.Context(context.Background()), z0.As(z0.Principal{Actor: actor, Kind: z0.KindPerson}), fn)
 	}
 	err := as("someone", func(tx z0.Tx) error {
-		_, e := tx.Create("oauth_client", map[string]any{"name": "c", "redirect_uris": []any{appCallback}, "allowed_scopes": "notes:read", "kind_ceiling": "agent", "token_endpoint_auth_method": "none", "pkce_required": true, "trusted": false})
+		_, e := tx.Create("oauth_client", map[string]any{"name": "c", "redirect_uris": []any{appCallback}, "allowed_scopes": "notes:read", "kind_ceiling": "agent", "token_endpoint_auth_method": "none", "pkce_required": true, "trusted": false, "signup": "closed"})
 		return e
 	})
 	if err != nil {
@@ -362,7 +362,7 @@ func (r *rig) operatorClient(name, ceiling string, trusted bool) string {
 // apiClient registers a client by the API as the person with this token.
 func (r *rig) apiClient(token, name, ceiling string) (int, string, string) {
 	r.t.Helper()
-	body := fmt.Sprintf(`{"name":%q,"redirect_uris":[%q],"allowed_scopes":"notes:read notes:list","kind_ceiling":%q}`, name, appCallback, ceiling)
+	body := fmt.Sprintf(`{"name":%q,"redirect_uris":[%q],"allowed_scopes":"notes:read notes:list","kind_ceiling":%q,"signup":"closed"}`, name, appCallback, ceiling)
 	st, out := r.api(token, "POST", "/oauth_clients", body)
 	var rec struct {
 		ClientID string `json:"client_id"`
@@ -420,7 +420,7 @@ func TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest(t *testing.T) 
 	if st, out, _ := r.apiClient(ann, "Elevated", "person"); st != 403 {
 		t.Errorf("a person ceiling is refused by the rows: %d %s", st, out)
 	}
-	st, out = r.api(ann, "POST", "/oauth_clients", fmt.Sprintf(`{"name":"Trusted","redirect_uris":[%q],"allowed_scopes":"notes:read","kind_ceiling":"agent","trusted":true}`, appCallback))
+	st, out = r.api(ann, "POST", "/oauth_clients", fmt.Sprintf(`{"name":"Trusted","redirect_uris":[%q],"allowed_scopes":"notes:read","kind_ceiling":"agent","trusted":true,"signup":"closed"}`, appCallback))
 	if st != 403 {
 		t.Errorf("trusted is refused by the rows: %d %s", st, out)
 	}

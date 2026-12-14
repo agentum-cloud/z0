@@ -121,7 +121,7 @@ func guards() (read, write func(http.HandlerFunc) http.HandlerFunc) {
 func (m *Module) signInRoutes() []z0.Route {
 	p, post := m.cfg.Prefix, http.MethodPost
 	return []z0.Route{
-		withBody(credentialsBody, public(post, p+"/signup", "signup", "Sign up (when the application allows it); the answer is the same for a new and a known address", http.StatusAccepted, m.signup, "create_user")),
+		withBody(signupBody, public(post, p+"/signup", "signup", "Sign up (when the application, or the client the body names, allows it) with a password or another provider's proof; the answer is the same for a new and a known address", http.StatusAccepted, m.signup, "create_user")),
 		withBody(credentialsBody, public(post, p+"/login", "login", "Log in with an email and a password; a user with a second factor is answered 401 mfa_required with a challenge", 0, m.login, "create_session")),
 		withBody(mfaLoginBody, public(post, p+"/login/mfa", "login_mfa", "The second step of a login: the challenge with a code of the authenticator or with a recovery code", 0, m.loginMFA, "create_session")),
 		withBody(enrolChallengeBody, public(post, p+"/login/mfa/enrol", "login_mfa_enrol", "Set up the second factor a login is refused for: the secret of a new authenticator and its otpauth link", http.StatusCreated, m.loginEnrol)),

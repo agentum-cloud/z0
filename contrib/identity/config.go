@@ -23,7 +23,9 @@ type Config struct {
 	// Resource is the public address of the service, as given to z0.WithAuth (such as https://api.example.com, no trailing slash). The
 	// tokens the module issues name it, and Resource + "/mcp", in their audience; [Module.Issuer] is Resource + Prefix. Required.
 	Resource string
-	// SignupOpen lets anyone sign up. Off (the default), POST /signup answers 404. It is the default of the setting identity.signup.open.
+	// SignupOpen lets anyone sign up. Off (the default), POST /signup answers 404. It is the default of the setting identity.signup.open. Only for
+	// a module without the provider: with Issuer the mode of each client decides (ClientSpec.Signup), and [New] refuses SignupOpen together
+	// with Issuer.
 	SignupOpen bool
 	// AllowUnverifiedLogin (the default of the setting identity.login.allow_unverified) lets a user whose email is not verified log in. Off (the default): such a login answers the same 401 as a
 	// wrong password, after the same throttle count and hash. Turn it on only when nothing trusts the email of a user: with SignupOpen,
