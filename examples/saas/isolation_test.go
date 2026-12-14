@@ -347,7 +347,14 @@ func (f *fx) r8() {
 // r9: the field mask salary.
 func (f *fx) r9() {
 	f.is("r9", "B sets a salary", f.req("aB", "PATCH", "/members/"+f.id["B.mseat"], `{"salary":"1234.50"}`), 200)
-	f.is("r9", "A sets a salary", f.req("aA", "PATCH", "/members/"+f.id["A.mseat"], `{"salary":"8888.88"}`), 200)
+	bSeesA := func() string {
+		return f.req("aB", "GET", "/members", "").body + f.req("aB", "GET", "/members/"+f.id["A.mseat"], "").body
+	}
+	// each value is checked while it is the live one: 7777.77 is what churn sets, and it is overwritten by 8888.88 below
+	f.is("r9", "A sets a salary", f.req("aA", "PATCH", "/members/"+f.id["A.mseat"], `{"salary":"7777.77"}`), 200)
+	f.ok("r9", !strings.Contains(bSeesA(), "7777.77"), "B's admin sees A's salary 7777.77")
+	f.is("r9", "A sets another salary", f.req("aA", "PATCH", "/members/"+f.id["A.mseat"], `{"salary":"8888.88"}`), 200)
+	f.ok("r9", !strings.Contains(bSeesA(), "8888.88"), "B's admin sees A's salary 8888.88")
 	adm := f.req("aB", "GET", "/members/"+f.id["B.mseat"], "")
 	f.ok("r9", strings.Contains(adm.body, "1234.5"), "B's admin sees B's salary: %.150s", adm.body)
 	for _, who := range []string{"mB", "hB"} {
@@ -356,8 +363,6 @@ func (f *fx) r9() {
 		list := f.req(who, "GET", "/members", "").body
 		f.ok("r9", !strings.Contains(list, "salary") && !strings.Contains(list, "1234.5") && !strings.Contains(list, "8888.88"), "a list of B shows a salary")
 	}
-	all := f.req("aB", "GET", "/members", "").body + f.req("aB", "GET", "/members/"+f.id["A.mseat"], "").body
-	f.ok("r9", !strings.Contains(all, "8888.88") && !strings.Contains(all, "7777.77"), "B's admin sees A's salary")
 }
 
 // r10: the unique key of an address is per org.

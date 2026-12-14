@@ -28,6 +28,10 @@ import (
 // The database is made on the PostgreSQL behind it and reached under its own name; Z0_TEST_PGBOUNCER names the pooler.
 const defaultPooler = "127.0.0.1:6432"
 
+// pingBudget bounds the first ping of a pooler: the start's own budget (app.go, 30 s), because the gate's load makes a connect through
+// the pooler take longer than the few seconds a quiet machine needs.
+const pingBudget = 30 * time.Second
+
 // poolOf opens a pool of the database of direct, at addr when it is not empty (a pooler), configured as the server configures its own
 // (postgres.Config), after change has altered the configuration.
 func poolOf(t *testing.T, direct *pgxpool.Pool, addr string, change func(*pgxpool.Config)) *pgxpool.Pool {
@@ -63,7 +67,7 @@ func pooled(t *testing.T, direct *pgxpool.Pool) *pgxpool.Pool {
 		addr = defaultPooler
 	}
 	pool := poolOf(t, direct, addr, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pingBudget)
 	defer cancel()
 	if err := pool.Ping(ctx); err != nil {
 		testdb.NoPooler(t, addr, err)
@@ -203,7 +207,7 @@ func TestALostCommitIsOutcomeUnknown(t *testing.T) {
 					return commitDropper{Conn: c, armed: &armed}, err
 				}
 			})
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), pingBudget)
 			defer cancel()
 			if err := pool.Ping(ctx); err != nil {
 				if addr != "" {
@@ -243,7 +247,7 @@ func TestAKilledBackendAtCommitIsOutcomeUnknown(t *testing.T) {
 	for name, addr := range map[string]string{"direct": "", "pooler": pooler} {
 		t.Run(name, func(t *testing.T) {
 			pool := poolOf(t, direct, addr, nil)
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), pingBudget)
 			defer cancel()
 			if err := pool.Ping(ctx); err != nil {
 				if addr != "" {
