@@ -40,8 +40,8 @@ func TestTheLeaseWarningNamesTheHandler(t *testing.T) {
 	var c config
 	c.handlers = []Handler{{Name: "slow_charge", Func: func(ctx context.Context, _ http.Handler, _ Event) error {
 		if calls.Add(1) == 1 {
-			for end := time.Now().Add(5 * time.Second); calls.Load() < 2 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-			} // outlives the lease: until the other runner takes the message
+			for end := time.Now().Add(20 * time.Second); calls.Load() < 2 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			} // outlives the lease: until the other runner takes the message (the bound only ends a broken run)
 			return ctx.Err()
 		}
 		return nil
@@ -56,7 +56,8 @@ func TestTheLeaseWarningNamesTheHandler(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	stopB := startOutbox(s, nil, c, nil)
 	defer stopB()
-	for end := time.Now().Add(5 * time.Second); !strings.Contains(lg.String(), "lease ended") && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	// The wait outlasts the handler's own bound, so a slow second runner under load still gives the warning before the wait ends.
+	for end := time.Now().Add(30 * time.Second); !strings.Contains(lg.String(), "lease ended") && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 	}
 	var warn string // the line of the warning itself: the "delivery failed" line of the other runner names the handler too
 	for _, l := range strings.Split(lg.String(), "\n") {

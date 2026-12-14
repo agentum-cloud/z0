@@ -197,7 +197,7 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 	for _, tool := range []string{"licenses", "scan"} {
 		put(dir, "bin/"+tool, stubLog)
 	}
-	put(dir, "contrib/identity/migrations/001_x.sql", "select 1;\n")
+	put(dir, "contrib/identity/migrations/001_identity_x.sql", "select 1;\n")
 	put(dir, "examples/identity/z0/migrations/20260101_identity_x.sql", "select 1;\n")
 	for _, m := range strings.Fields(gateModules) {
 		put(dir, m+"/go.mod", "module m\n")
@@ -275,7 +275,7 @@ func TestFullGateFailsWhenTheTestOfAModuleFails(t *testing.T) {
 			put(dir, "bin/check", string(script), 0o755)
 			put(dir, "bin/licenses", "#!/bin/sh\n", 0o755)
 			put(dir, "bin/scan", "#!/bin/sh\n", 0o755)
-			put(dir, "contrib/identity/migrations/001_x.sql", "select 1;\n", 0o644)
+			put(dir, "contrib/identity/migrations/001_identity_x.sql", "select 1;\n", 0o644)
 			put(dir, "examples/identity/z0/migrations/20260101_identity_x.sql", "select 1;\n", 0o644)
 			for _, m := range strings.Fields(gateModules) {
 				put(dir, m+"/go.mod", "module m\n", 0o644)
@@ -406,7 +406,7 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 			put(dir, "bin/check", string(script), 0o755)
 			put(dir, "bin/licenses", "#!/bin/sh\n", 0o755)
 			put(dir, "bin/scan", "#!/bin/sh\necho ran >>\"$LOG.scan\"\n", 0o755)
-			put(dir, "contrib/identity/migrations/001_x.sql", "select 1;\n", 0o644)
+			put(dir, "contrib/identity/migrations/001_identity_x.sql", "select 1;\n", 0o644)
 			put(dir, "examples/identity/z0/migrations/20260101_identity_x.sql", "select 1;\n", 0o644)
 			for _, m := range strings.Fields(gateModules) {
 				put(dir, m+"/go.mod", "module m\n", 0o644)
