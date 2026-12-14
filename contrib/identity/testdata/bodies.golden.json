@@ -6,7 +6,7 @@
           "additionalProperties": false,
           "properties": {
             "client_id": {
-              "description": "The client the accept goes through (a provider's): its mode must be invitation or open.",
+              "description": "The client the accept goes through (a provider's): its mode must be invitation or open. It is the OAuth client identifier the client presents (RFC 6749 section 2.2, or the URL of its metadata document), not the id of a record.",
               "maxLength": 2048,
               "type": [
                 "string",
@@ -240,7 +240,7 @@
           "additionalProperties": false,
           "properties": {
             "client_id": {
-              "description": "The client the sign-up goes through (a provider's): its mode must be open.",
+              "description": "The client the sign-up goes through (a provider's): its mode must be open. It is the OAuth client identifier the client presents (RFC 6749 section 2.2, or the URL of its metadata document), not the id of a record.",
               "maxLength": 2048,
               "type": [
                 "string",

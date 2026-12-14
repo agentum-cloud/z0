@@ -29,7 +29,7 @@ var (
 		z0.String("email").MaxLen(maxEmail),
 		z0.String("password").MinLen(minPassword).MaxLen(maxPassword).Optional().Secret().Comment(fmt.Sprintf("at least %d characters; exactly one of password and proof", minPassword)),
 		z0.String("proof").MaxLen(jose.MaxForeignToken).Optional().Secret().Comment("exactly one of password and proof: another provider's token that holds this API's audience"),
-		z0.String("client_id").MaxLen(2048).Optional().NotEdge().Comment("The client the sign-up goes through (a provider's): its mode must be open. NotEdge: the OAuth client identifier the client presents (RFC 6749 2.2, or a metadata-document URL), not the id of a z0 record."),
+		z0.String("client_id").MaxLen(2048).Optional().NotEdge().Comment("The client the sign-up goes through (a provider's): its mode must be open. It is the OAuth client identifier the client presents (RFC 6749 section 2.2, or the URL of its metadata document), not the id of a record."),
 	}
 	// otpBody is the body of otp: the purposes a code may be asked for.
 	otpBody = z0.Body{
@@ -57,7 +57,7 @@ var (
 	// open) and, to link the new user to another provider's sign-in, the proof of it.
 	inviteBody = z0.Body{
 		z0.String("token").MaxLen(256).Secret(),
-		z0.String("client_id").MaxLen(2048).Optional().NotEdge().Comment("The client the accept goes through (a provider's): its mode must be invitation or open. NotEdge: the OAuth client identifier the client presents (RFC 6749 2.2, or a metadata-document URL), not the id of a z0 record."),
+		z0.String("client_id").MaxLen(2048).Optional().NotEdge().Comment("The client the accept goes through (a provider's): its mode must be invitation or open. It is the OAuth client identifier the client presents (RFC 6749 section 2.2, or the URL of its metadata document), not the id of a record."),
 		z0.String("proof").MaxLen(jose.MaxForeignToken).Optional().Secret().Comment("another provider's token that holds this API's audience: the user the accept makes is linked to its sign-in"),
 	}
 )
