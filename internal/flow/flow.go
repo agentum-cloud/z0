@@ -33,6 +33,10 @@ const OneRunKey = "one_run_per_record"
 // a new version of the flow does not scan an instant again). Only the engine writes it. A schedule keeps none: its runs are its record (DueKey).
 const CursorKey = "scanned_until"
 
+// ReachKey is the field of a flow that holds the end of the latest scan of its `at` trigger that began (written before the scan lists, never back).
+// Only the engine writes it; the delivery of a write's `due:` row makes a run only for a due up to it.
+const ReachKey = "scan_reach"
+
 // DueKey is the field of a run that holds the due instant of a schedule run, the one its trigger_key names: the Hook of the create sets it, and
 // refuses a due before the latest of the flow's schedule runs, so the run is the record of the instant that fired.
 const DueKey = "due_at"

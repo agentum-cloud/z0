@@ -22,9 +22,10 @@ func (flow) Fields() []Field {
 		String("title").MaxLen(120).Optional(),
 		String("description").MaxLen(2000).Optional(),
 		Time(fl.ActivatedKey).Optional().HookSet().Comment("The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow."),
-		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The operation event the definition in force is triggered by, <resource>.<op|action>; copied from the version at each activation, never written by a client."),
+		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client."),
 		Bool(fl.OneRunKey).Optional().Default(true).Comment("One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live."),
 		Time(fl.CursorKey).Optional().Comment("The instant the last scan of an `at` trigger reached, kept across an activation; written by the engine alone."),
+		Time(fl.ReachKey).Optional().Comment("The end of the latest scan of an `at` trigger that began, written before the scan lists; engine only."),
 	}
 }
 
@@ -49,7 +50,7 @@ func (flowVersion) Immutable() bool { return true }
 func (flowVersion) Fields() []Field {
 	return []Field{
 		JSON("definition").grammar(fl.DefinitionGrammar).Comment("The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md."),
-		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The operation event the definition is triggered by, <resource>.<op|action>; written by the save, never by a client."),
+		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The event the definition is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; written by the save, never by a client."),
 	}
 }
 

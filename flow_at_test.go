@@ -186,6 +186,21 @@ func TestNoPastOnActivate(t *testing.T) {
 	})
 }
 
+// TestAtVersionTriggerType: a version with an `at` trigger stores trigger_type at:<resource>, and the activation copies it to the flow.
+func TestAtVersionTriggerType(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newAtWorld(t, mk)
+		fid, vid := w.atSetup("typed", atTrigger("due_at", ""))
+		if _, v := w.call("GET", "/flow_versions/"+vid, ""); v["trigger_type"] != "at:receipt" {
+			t.Errorf("the version's trigger_type is %v", v["trigger_type"])
+		}
+		w.atActivate(fid, vid)
+		if _, f := w.call("GET", "/flows/"+fid, ""); f["trigger_type"] != "at:receipt" {
+			t.Errorf("the flow's trigger_type is %v", f["trigger_type"])
+		}
+	})
+}
+
 // TestAtMissedWindowRunsOnce: a window of three days with several dates in it makes one run for each record, and a second scan makes none.
 func TestAtMissedWindowRunsOnce(t *testing.T) {
 	t.Parallel()

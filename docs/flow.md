@@ -14,7 +14,7 @@ person; a run can be paused, resumed, retried, terminated and compensated.
 
 | Resource | What it is |
 |---|---|
-| `flows` | a name (unique), a title, `active_version_id` (the version in force; written by the action `activate` alone), `activated_at` (the instant of the last activation) and `trigger_type` (the trigger type of the version in force, copied at the activation; both are written by the engine), and `one_run_per_record` (default true) |
+| `flows` | a name (unique), a title, `active_version_id` (the version in force; written by the action `activate` alone), `activated_at` (the instant of the last activation) and `trigger_type` (the trigger type of the version in force, `<resource>.<op>` or `at:<resource>` for a date trigger, copied at the activation; both are written by the engine), and `one_run_per_record` (default true) |
 | `flow_versions` | the definition as JSON and its `flow_id`; immutable, with no status: a version is created, read and deleted, never changed |
 | `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node`, `why`; `paused_at` while paused; `node` and `why` are the step an incident stopped at and its code, written by the engine |
 | `flow_steps` | one try of one step of a run, with its `outcome`; written by the engine, read by people |

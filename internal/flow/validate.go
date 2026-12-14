@@ -286,7 +286,7 @@ func (v *checker) at(at string, trigger map[string]any, x any) {
 		v.fail(at+"/at/resource", "module_resource", "a flow is never started by the engine's own resources")
 		known = false
 	default:
-		v.on, v.hasOn = res, true
+		v.event, v.on, v.hasOn = KeyAt+name, res, true // the version stores at:<resource>; a write of a watched record leaves a row (flow_driver)
 		v.slots["input"] = v.c.fieldsOf(name)
 		fname, _ := o["field"].(string)
 		switch f, found := res.Field(fname); {
