@@ -74,7 +74,7 @@ func TestMailExpiresInCountsFromTheCodesIssue(t *testing.T) {
 	if c, out, _ := r.do(t, "POST", "/auth/otp", "", `{"email":"late@example.com","purpose":"reset"}`); c != 202 {
 		t.Fatalf("otp: %d %v", c, out)
 	}
-	time.Sleep(3 * time.Second)
+	time.Sleep(3 * time.Second) //testhygiene:ok the test measures that 3 s held between the code's issue and its row are not counted again
 	if err := lock.Commit(context.Background()); err != nil {
 		t.Fatal(err)
 	}

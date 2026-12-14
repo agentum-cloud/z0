@@ -17,9 +17,9 @@ person; a run can be paused, resumed, retried, terminated and compensated.
 | `flows` | a name (unique), a title, `active_version_id` (the version in force; written by the action `activate` alone), `activated_at` (the instant of the last activation) and `trigger_type` (the trigger type of the version in force, `<resource>.<op>` or `at:<resource>` for a date trigger, copied at the activation; both are written by the engine), and `one_run_per_record` (default true) |
 | `flow_versions` | the definition as JSON and its `flow_id`; immutable, with no status: a version is created, read and deleted, never changed |
 | `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node`, `why`; `paused_at` while paused; `node` and `why` are the step an incident stopped at and its code, written by the engine |
-| `flow_steps` | one try of one step of a run, with its `outcome`; written by the engine, read by people; deleted with its version |
+| `flow_steps` | one try of one step of a run, with its `outcome`; written by the engine, read by people |
 | `flow_waits` | the wait of a run for a record, with its absolute `deadline` and its `status`; written by the engine, read by people |
-| `flow_scans` | the scan state of an `at` version, one row for each version (`flow_version_id`, unique): `scanned_until`, the cursor, and `scan_reach`, the end of the latest scan that began; written by the engine, read by people |
+| `flow_scans` | the scan state of an `at` version, one row for each version (`flow_version_id`, unique): `scanned_until`, the cursor, and `scan_reach`, the end of the latest scan that began; written by the engine, read by people; deleted with its version |
 
 Like every resource they are **closed** until a permission table opens them. The first tables of an app that has owners
 ([policy.md](policy.md), "The first policy") open them: an owner reads and authors flows and versions, activates flows, starts a run by hand and reads

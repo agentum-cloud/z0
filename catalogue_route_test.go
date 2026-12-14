@@ -59,7 +59,7 @@ func TestTheCatalogueRouteServesTheOperationsInOrder(t *testing.T) {
 	if string(d.Operations) != string(want) {
 		t.Errorf("operations differ from json.Marshal(Operations):\n%.300s\n%.300s", d.Operations, want)
 	}
-	if len(d.Resources) != 2+2+5+2 || len(d.Problems) == 0 { // with core's two decision resources, five flow resources and two approval resources
+	if len(d.Resources) != 2+2+6+2 || len(d.Problems) == 0 { // with core's two decision resources, six flow resources and two approval resources
 		t.Errorf("resources %d, problems %d", len(d.Resources), len(d.Problems))
 	}
 	if strings.Contains(body, `"implies"`) { // a scope gives only its exact name (round table 56 #7)
@@ -172,7 +172,7 @@ func TestTheCompactCatalogueListsEveryOperationWithNoSchema(t *testing.T) {
 			t.Errorf("the compact page has %s", no)
 		}
 	}
-	if len(d.Resources) != 2+2+5+2 {
+	if len(d.Resources) != 2+2+6+2 {
 		t.Fatalf("resources: %+v", d.Resources)
 	}
 	for _, r := range d.Resources {
