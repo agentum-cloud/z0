@@ -253,8 +253,9 @@ func TestThePreviousDigestAndTheWindowEndAreMadeByTheRegenerateAlone(t *testing.
 
 // Go-must 2: a draw is redone, with no 409, when a live row holds its digest as the current OR the previous one. The random source is fixed: a
 // first run learns the draws of a create, an activate and a regenerate, and each later run seeds a row whose previous digest is one of them.
+//
+//testhygiene:serial cryptotest.SetGlobalRandom: the random source is the process's
 func TestADrawHeldByAnotherRowAsItsPreviousDigestIsRedone(t *testing.T) {
-	t.Parallel()
 	run := func(t *testing.T, held string) (create, activate, regenerated string) {
 		u, store := appOver(t, digestActor, Rot{})
 		cryptotest.SetGlobalRandom(t, 11) // after the app is up: both runs draw the same values in the same order
