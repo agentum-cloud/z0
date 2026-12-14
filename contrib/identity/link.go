@@ -153,9 +153,9 @@ func proofDigest(pr proofOf) []byte {
 	h := sha256.New()
 	h.Write([]byte("z0.proof\x00"))
 	for _, part := range []string{pr.iss, pr.sub, pr.jti} {
-		fmt.Fprintf(h, "%d:%s", len(part), part) // length first: no two lists of parts spell alike
+		_, _ = fmt.Fprintf(h, "%d:%s", len(part), part) // length first: no two lists of parts spell alike
 	}
-	fmt.Fprintf(h, "%d", pr.iat.UnixNano())
+	_, _ = fmt.Fprintf(h, "%d", pr.iat.UnixNano())
 	return h.Sum(nil)
 }
 
