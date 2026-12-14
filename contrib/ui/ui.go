@@ -43,7 +43,7 @@ type UI struct {
 type Option func(*UI)
 
 // WithSession says how a browser proves who it is under the prefix (required): the cookie, the [z0.Verifier] that admits it and the path of
-// the login that a browser with no session is sent to. See [z0.WithPages]; the login is a [z0.WithPublic] path the application serves (an
+// the login that a browser with no session is sent to. See [z0.WithPages]; the login is a public [z0.Route] the application serves (an
 // identity module gives the session, and the login, that go with it).
 func WithSession(s z0.Session) Option { return func(u *UI) { u.session = s } }
 

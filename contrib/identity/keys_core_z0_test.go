@@ -157,7 +157,7 @@ const agentMints = `{"key":"agent-mints","when":{"all":[{"field":"$request.actio
 const anyPersonReadsKeys = `{"key":"person-reads-keys","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
 
 // activatesKeys is the row an app writes to let one person activate a key of another actor (an agent's): it names which person, and the Hook
-// asks only that the caller is a person with a fresh login. Without it every row of the table says no to it.
+// asks that the caller is a person with a fresh login, and that the key is not another person's own. Without the row every row says no to it.
 func activatesKeys(person string) string {
 	return `{"key":"admin-activates-keys","when":{"all":[{"field":"$request.action","eq":"activate"},{"field":"$request.kind","eq":"person"},` +
 		`{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","eq":"access"},{"field":"$actor.id","eq":"` + person + `"}]},"then":{"effect":"allow"}}`
@@ -202,7 +202,7 @@ func TestAnAgentsKeyStaysPendingAndOnlyAPersonsFreshActivateMakesItWork(t *testi
 			t.Errorf("%s activate, no row: %d %v, want 403", name, c, got)
 		}
 	}
-	setTable(t, r.srv.URL, "api_key", rowsTable("", allowAllRow)) // the rows say yes to everyone: the agent's refusal is the code's
+	setTable(t, r.srv.URL, "api_key", rowsTable("", allowAllRow)) // the rows say yes to everyone: the agent's refusal is core's (OpActivate, persons only)
 	if c, got := activate(s(bot, "access_token")); c != 403 || s(got, "digest") != "" {
 		t.Errorf("the agent's own activate under an allow-all table: %d %v, want 403", c, got)
 	}
@@ -232,6 +232,44 @@ func TestAnAgentsKeyStaysPendingAndOnlyAPersonsFreshActivateMakesItWork(t *testi
 	_, again, _ := r.do(t, "GET", "/api_keys/"+id, s(bot, "access_token"), "")
 	if _, shown := again["digest"]; shown || strings.Contains(toJSON(again), key) {
 		t.Errorf("a read shows the key again: %v", again)
+	}
+}
+
+// A key a person made acts as that person, so its secret is shown to that person only (rg3s-2): the administrator the rows name to activate keys
+// is refused (403) for ann's pending key, though the row says yes, and the key stays pending with no value shown; ann herself activates it; and
+// the key an agent made is still activated by that administrator (the rows choose who installs an agent's key).
+func TestAPersonsKeyIsActivatedByItsOwnActorOnly(t *testing.T) {
+	t.Parallel()
+	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, anyPersonReadsKeys, moduleEndsKeys), noteTable))
+	botID, bot := r.user(t, "bot@example.com")
+	_, ann := r.user(t, "ann@example.com")
+	bobID, bob := r.user(t, "bob@example.com") // the administrator the row names
+	r.edit.Store(func(p z0.Principal) z0.Principal {
+		if p.Actor == botID {
+			p.Kind = z0.KindAgent
+		}
+		return p
+	})
+	annKey := s(r.mint(t, s(ann, "access_token"), keyBody("agent"), 201), "id") // pending: no row lets ann activate it yet
+	botKey := s(r.mint(t, s(bot, "access_token"), keyBody("agent"), 201), "id")
+	setTable(t, r.srv.URL, "api_key", rowsTable("", ownKeyReads, ownKeyWrites, personMints, agentMints, anyPersonReadsKeys, activatesKeys(bobID), personActivates, moduleEndsKeys))
+	activate := func(token, id string) (int, map[string]any) {
+		t.Helper()
+		_, _, h := r.do(t, "GET", "/api_keys/"+id, token, "")
+		c, got, _ := r.do(t, "POST", "/api_keys/"+id+"/activate", token, "{}", "If-Match", h.Get("ETag"))
+		return c, got
+	}
+	if c, got := activate(s(bob, "access_token"), annKey); c != 403 || s(got, "digest") != "" {
+		t.Errorf("the administrator's activate of a person's key: %d %v, want 403 and no value", c, got)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+annKey+`' AND status = 'pending' AND digest IS NULL`); n != 1 {
+		t.Error("a refused activate changed the person's key")
+	}
+	if c, got := activate(s(ann, "access_token"), annKey); c != 200 || !strings.HasPrefix(s(got, "digest"), "z0k_") {
+		t.Errorf("the person's own activate: %d %v, want the key once", c, got)
+	}
+	if c, got := activate(s(bob, "access_token"), botKey); c != 200 || !strings.HasPrefix(s(got, "digest"), "z0k_") {
+		t.Errorf("the administrator's activate of an agent's key: %d %v, want the key once", c, got)
 	}
 }
 

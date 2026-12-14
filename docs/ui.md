@@ -40,7 +40,7 @@ if err != nil { /* a missing session, a bad prefix, a nil or repeated schema */ 
 app, err := z0.New(schema.All, slices.Concat(auth, u.Plugin(), []z0.Option{ /* a store ... */})...)
 ```
 
-`sess` comes from the identity module (a `Session` whose Verify admits only a token made for a browser session) or, for an application with its own identity provider, is built by hand. Its `Verify` MUST admit browser-session tokens only: core trusts it and `ui` adds no check, so a verifier that also admits a service's or an agent's token lets that token open the page and the API as a cookie. The login is a `Plugin.Public` path of the application. `New` checks what it is given and reads the embedded bundle; it opens nothing and makes no request. `u.Plugin()` is the one thing to give z0 (it holds the theme options too, so do not add `u.Plugin()` beside it).
+`sess` comes from the identity module (a `Session` whose Verify admits only a token made for a browser session) or, for an application with its own identity provider, is built by hand. Its `Verify` MUST admit browser-session tokens only: core trusts it and `ui` adds no check, so a verifier that also admits a service's or an agent's token lets that token open the page and the API as a cookie. The login is a public `Route` of the application. `New` checks what it is given and reads the embedded bundle; it opens nothing and makes no request. `u.Plugin()` is the one thing to give z0 (it holds the theme options too, so do not add `u.Plugin()` beside it).
 
 | Path | What answers |
 |---|---|

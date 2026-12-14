@@ -18,7 +18,8 @@ import (
 // Digest field of core: z0 draws it, answers it once and keeps only its SHA-256 in the column digest (the verifier looks a presented key up by
 // it); `prefix` is its hint, the first ten characters, made by core with the key. A key a person makes is `active` at once; one made for an
 // agent or a service by no person is `pending`, with no key, until a person runs the action `activate` and is shown the key then, within 24
-// hours; which person may is the rows' on api_keys:activate (the key's own actor, or an administrator). scopes and audience are lists separated by spaces, as OAuth writes scope; the scopes are within the minter's login (the trigger
+// hours; which person may is the rows' on api_keys:activate (an administrator, for a key an agent or a service minted), but never another
+// person for a key a person made: that key acts as its minter, who alone is shown it (the Hook). scopes and audience are lists separated by spaces, as OAuth writes scope; the scopes are within the minter's login (the trigger
 // api_keys_minter_check holds them to its token's list, which is the module's whole list: WithScopes).
 type APIKey struct {
 	z0.Schema
@@ -75,9 +76,11 @@ const (
 // whatever the rows say. The caller is an access token: no module Do (req.Handler), no key, no client's token and no agent behind it (ErrAsRule:
 // 403, after the rows). A create is a person's, or a minter's own kind (an agent's key for an agent, a service's for a service): a person's
 // login older than reauthWindow is the 401 step-up (z0.StepUp, held until the rows allow); a non-person has no login to be fresh and is asked
-// for none, and its key ends pending, with no key shown. An activate is a person's alone (any other kind: ErrAsRule) and is asked for the same
-// fresh login; which person may activate which key, the key's own actor or an administrator, is the rows' on api_keys:activate, closed by
-// default, and the Hook holds no ownership rule. A create gets the actor, the minter's token and family from the caller, and the end of its life from
+// for none, and its key ends pending, with no key shown. An activate is a person's alone (core refuses any other kind) and is asked for the same
+// fresh login; which person may activate the key of an agent or a service, its actor or an administrator, is the rows' on api_keys:activate,
+// closed by default. The one rule the Hook holds on whose key it is: a key a person made (created_kind person) acts as that person, so only its
+// actor activates it (ErrAsRule), whatever the rows say: its secret is shown to that person only, and a four-eyes approval of it is core's
+// approval, after which the person activates. A create gets the actor, the minter's token and family from the caller, and the end of its life from
 // the setting; the trigger api_keys_minter_check keeps the scopes and the audience within the token's, in the write's transaction. Hook
 // never sees the key: core makes it after. A restore is refused whoever rules the keys: a deleted key stays revoked.
 func (k APIKey) Hook() z0.Hook {
@@ -93,9 +96,9 @@ func (k APIKey) Hook() z0.Hook {
 		if req.Handler != "" || !ok || p.Claims["token_kind"] != "access" || tokenID == "" || fromClient(p) || p.Via != "" {
 			return z0.ErrAsRule
 		}
-		person := p.Kind == z0.KindPerson
-		if req.Op != z0.OpCreate && !person { // an activate is a person's alone; which person is the rows' (api_keys:activate)
-			return z0.ErrAsRule
+		person := p.Kind == z0.KindPerson // an activate is a person's alone: core refuses any other before the Hook (OpActivate)
+		if req.Op != z0.OpCreate && req.Old["created_kind"] == string(z0.KindPerson) && req.Old["actor"] != p.Actor {
+			return z0.ErrAsRule // the key acts as a person and its secret is shown to that person only; an approver approves, the person activates
 		}
 		kind, _ := rec["kind"].(string)
 		if req.Op == z0.OpCreate && !person && kind != string(p.Kind) {

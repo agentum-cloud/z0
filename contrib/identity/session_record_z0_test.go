@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
@@ -140,10 +141,20 @@ func TestASessionIsNeverPatchedOrRestored(t *testing.T) {
 	_, tk := r.user(t, "ann@example.com")
 	a1 := s(tk, "access_token")
 	fam := r.family(t, a1)
-	for _, tc := range []struct{ method, path string }{{"PATCH", "/sessions/" + fam}, {"PUT", "/sessions/" + fam}, {"POST", "/sessions/" + fam + "/restore"}} {
-		if c, out, _ := r.do(t, tc.method, tc.path, a1, `{"kind":"browser"}`); c >= 200 && c < 300 {
-			t.Errorf("%s %s: %d %v", tc.method, tc.path, c, out)
+	setTable(t, r.srv.URL, "session", rowsTable("", allowAllRow)) // the rows say yes to everything: what stays refused is the resource's own (Immutable)
+	for _, method := range []string{"PATCH", "PUT"} {
+		if c, out, _ := r.do(t, method, "/sessions/"+fam, a1, `{"kind":"browser"}`); c != 404 && c != 405 {
+			t.Errorf("%s /sessions/{id}: %d %v, want no route (404 or 405)", method, c, out)
 		}
+	}
+	_, doc, _ := r.do(t, "GET", "/openapi.json", a1, "")
+	paths, _ := doc["paths"].(map[string]any)
+	item, _ := paths["/sessions/{id}"].(map[string]any)
+	if item == nil || item["get"] == nil || item["patch"] != nil || item["put"] != nil {
+		t.Errorf("the document of /sessions/{id}: %v, want get and delete, no patch, no put", item)
+	}
+	if c, out, _ := r.do(t, "POST", "/sessions/"+fam+"/restore", a1, `{}`); c >= 200 && c < 300 {
+		t.Errorf("POST /sessions/{id}/restore: %d %v", c, out)
 	}
 	if c, out, _ := r.do(t, "POST", "/sessions", a1, `{"user":"x","kind":"login"}`); c >= 200 && c < 300 {
 		t.Errorf("POST /sessions: %d %v", c, out)
@@ -170,8 +181,14 @@ func TestDeletingASessionRevokesItsFamilyInItsTransaction(t *testing.T) {
 	otherID := r.otherSession(t, a1)
 	_, third := r.do2(t, "ann@example.com")
 	thirdID := r.family(t, third)
-	if _, err := r.pool.Exec(context.Background(), `CREATE OR REPLACE FUNCTION identity.session_deleted() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$`); err != nil {
-		t.Fatal(err)
+	// a second trigger after the migration's own fails: the delete and the revoke of the production function roll back together
+	for _, q := range []string{
+		`CREATE FUNCTION identity.test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$`,
+		`CREATE TRIGGER sessions_zz_fail AFTER UPDATE OF deleted_at ON public.sessions FOR EACH ROW EXECUTE FUNCTION identity.test_fail()`,
+	} {
+		if _, err := r.pool.Exec(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if c, out, _ := r.do(t, "DELETE", "/sessions/"+thirdID, a1, ""); c == 204 {
 		t.Fatalf("a failing trigger let the delete commit: %v", out)
@@ -179,8 +196,7 @@ func TestDeletingASessionRevokesItsFamilyInItsTransaction(t *testing.T) {
 	if c, _, _ := r.do(t, "GET", "/users/"+id, third, ""); c != 200 || r.count(t, `SELECT count(*) FROM sessions WHERE deleted_at IS NULL AND id = '`+thirdID+`'`) != 1 {
 		t.Errorf("the failed delete changed something: %d", c)
 	}
-	if _, err := r.pool.Exec(context.Background(), `CREATE OR REPLACE FUNCTION identity.session_deleted() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-		UPDATE identity.token SET revoked_at = now() WHERE family = NEW.id AND revoked_at IS NULL; RETURN NULL; END $$`); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `DROP TRIGGER sessions_zz_fail ON public.sessions`); err != nil {
 		t.Fatal(err)
 	}
 	if c, out, _ := r.do(t, "DELETE", "/sessions/"+otherID, a1, ""); c != 204 {
@@ -253,6 +269,16 @@ func TestTheSessionDeleteAnswersInTheLawsOrder(t *testing.T) {
 	}
 	if c, out, _ := r.do(t, "DELETE", "/sessions/"+other, a1, ""); c != 403 {
 		t.Errorf("own other session, fresh, under a deny row: %d %v", c, out)
+	}
+	// a fresh login with an agent behind it (a Via) is no fresh login of the person: the 401 step-up, and the family stays; without the Via it ends
+	setTable(t, r.srv.URL, "session", rowsTable("", seedIssue, `{"key":"end-own","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"user","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`))
+	r.edit.Store(func(p z0.Principal) z0.Principal { p.Via = "an-agent"; return p })
+	if c, out, _ := r.do(t, "DELETE", "/sessions/"+other, a1, ""); c != 401 || s(out, "code") != "insufficient_user_authentication" {
+		t.Errorf("own other session, fresh login with a Via: %d %v, want the 401 step-up", c, out)
+	}
+	r.edit.Store(func(p z0.Principal) z0.Principal { return p })
+	if c, out, _ := r.do(t, "DELETE", "/sessions/"+other, a1, ""); c != 204 {
+		t.Errorf("own other session, fresh login, no Via: %d %v, want 204", c, out)
 	}
 }
 

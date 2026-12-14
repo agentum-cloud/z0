@@ -376,7 +376,7 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil, err
 	})
-	switch { // as the forced enrolment logs the same fact (ASVS V16.3.1): "refused" only for a wrong code whose count was committed, never for a transaction that failed
+	switch { // the same fact the forced enrolment logs (ASVS V16.3.1): "refused" when callerTx reports a committed refusal of the code, never for a transaction that failed (this one writes no count)
 	case confirmed:
 		m.event(r, "enrol", "ok", "user", p.Actor)
 	case refused:

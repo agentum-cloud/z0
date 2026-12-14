@@ -66,6 +66,33 @@ func TestBodyRead(t *testing.T) {
 	}
 }
 
+// The cap is twelve bytes for each character of a text field (rg3c-7): a name of MaxLen astral characters, each sent as a JSON escape pair
+// (`😀`, twelve bytes), is read, and a body one byte over the cap is 413 wherever the excess lies; the slack beside the fields (4 KiB)
+// is too small to hide a cap of one byte a character at this MaxLen.
+func TestABodyCapIsTwelveBytesACharacter(t *testing.T) {
+	t.Parallel()
+	const maxLen = 10000
+	b := Body{String("name").MaxLen(maxLen)}
+	limit := 4<<10 + len("name") + 16 + 12*maxLen // 4 KiB, then the field's name and punctuation and twelve bytes a character
+	astral := `{"name":"` + strings.Repeat(`😀`, maxLen) + `"}`
+	for name, c := range map[string]struct {
+		body string
+		code int
+	}{
+		"MaxLen astral characters":      {astral, 200},
+		"at the cap":                    {astral + strings.Repeat(" ", limit-len(astral)), 200},
+		"one byte over, by white space": {astral + strings.Repeat(" ", limit-len(astral)+1), 413},
+	} {
+		req := httptest.NewRequest("POST", "/x", strings.NewReader(c.body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		rec, ok := b.Read(w, req)
+		if w.Code != c.code || ok != (c.code == 200) || c.code == 200 && len([]rune(rec["name"].(string))) != maxLen {
+			t.Errorf("%s (%d bytes, cap %d): ok %v, status %d, want %d", name, len(c.body), limit, ok, w.Code, c.code)
+		}
+	}
+}
+
 // TestSchemaAgreesWithCheck: for each modifier at bound-1, bound and bound+1, and for the enum, the pattern, a missing and an extra member,
 // the schema (validated by jsonschema-go) and Check accept the same objects.
 func TestSchemaAgreesWithCheck(t *testing.T) {
