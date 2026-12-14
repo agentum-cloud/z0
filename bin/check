@@ -19,6 +19,10 @@
 #                              a caller in another module. Run it after every commit, between a story's own tests and the full gate; never a merge gate.
 #   bin/check --pkg <dir>      one package, before asking for the gate: gofmt, vet, golangci-lint and the race test of <dir> in the module
 #                              that holds it (a <dir> with a go.mod of its own is the whole module; "." is the root package alone).
+#   bin/check --run <dir>... <TestName>...
+#                              a story's acceptance tests by name: go test -count=1 -v -run '^(TestA|TestB)$' over the package of each <dir>
+#                              (in the module that holds it; no -race), and it fails unless each name passes exactly once as a top-level
+#                              test: a renamed or missing test matches nothing, and go test passes when nothing matches.
 #   bin/check --web            the web package (contrib/ui/web), no Go, no PostgreSQL: pnpm run web (tsc, oxlint, eslint, dependency-cruiser,
 #                              knip, jscpd, the tests), the production build made twice into temporary folders and compared byte for byte
 #                              (scripts/repro.sh), and the production licences against the list MIT, ISC, Apache-2.0, BSD-2/3, 0BSD
@@ -38,14 +42,15 @@ export Z0_REQUIRE_S3=1
 export Z0_REQUIRE_MAIL=1
 # PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
 export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
-compile=0 preflight=0 web=0 pkg=
+compile=0 preflight=0 web=0 pkg= run=0
 case "${1:-}" in
 "") ;;
 --compile) compile=1 ;;
 --preflight) preflight=1 ;;
 --web) web=1 ;;
 --pkg) pkg=${2:-}; [ -n "$pkg" ] || { echo "usage: bin/check --pkg <dir>"; exit 2; } ;;
-*) echo "usage: bin/check [--preflight | --compile | --web | --pkg <dir>]"; exit 2 ;;
+--run) run=1; shift ;;
+*) echo "usage: bin/check [--preflight | --compile | --web | --pkg <dir> | --run <dir>... <TestName>...]"; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 Z0_FAST_JOBS=${Z0_FAST_JOBS:-2}
@@ -72,17 +77,55 @@ if [ "$web" = 1 ]; then
 	echo "bin/check --web: ok"
 	exit 0
 fi
+# intree <dir>: the directory relative to the tree ("." for its top); a directory outside it has no go.mod of the tree to find
+intree() {
+	top=$(pwd -P) p=$(cd "$1" && pwd -P)
+	case $p in
+	"$top") echo . ;;
+	"$top"/*) echo "${p#"$top"/}" ;;
+	*) echo "bin/check: $p is outside the tree $top" >&2; exit 2 ;;
+	esac
+}
+# modof <dir>: the directory of the go.mod that holds <dir> (a path relative to the tree)
+modof() { m=$1; until [ -f "$m/go.mod" ]; do m=$(dirname "$m"); done; echo "$m"; }
+# runnamed <dir>... <TestName>...: the tests by name, one go test per module, and each name must pass exactly once at the top level
+runnamed() {
+	dirs= names=
+	for a; do
+		if [ -z "$names" ] && [ -d "$a" ]; then dirs="$dirs $(intree "$a")"; else names="$names $a"; fi
+	done
+	[ -n "$dirs" ] && [ -n "$names" ] || { echo "usage: bin/check --run <dir>... <TestName>..."; exit 2; }
+	# shellcheck disable=SC2086
+	re="^($(echo $names | tr ' ' '|'))\$" log=$(mktemp) rc=0
+	# shellcheck disable=SC2086
+	for m in $(for p in $dirs; do modof "$p"; done | awk '!seen[$0]++'); do
+		rels=
+		for p in $dirs; do
+			[ "$(modof "$p")" = "$m" ] || continue
+			if [ "$p" = "$m" ]; then rels="$rels ."; elif [ "$m" = . ]; then rels="$rels ./$p"; else rels="$rels ./${p#"$m"/}"; fi
+		done
+		# shellcheck disable=SC2086
+		(cd "$m" && go test -count=1 -v -run "$re" $rels) >>"$log" 2>&1 || rc=1
+	done
+	bad=
+	for t in $names; do [ "$(grep -c "^--- PASS: $t " "$log" || true)" = 1 ] || bad="$bad $t"; done
+	if [ "$rc" != 0 ] || [ -n "$bad" ]; then
+		cat "$log" >&2; rm -f "$log"
+		[ -z "$bad" ] || echo "bin/check --run: not passed exactly once at the top level:$bad" >&2
+		exit 1
+	fi
+	grep -E '^(--- PASS|ok )' "$log"; rm -f "$log"
+}
+if [ "$run" = 1 ]; then
+	step "tests by name"; runnamed "$@"
+	step ""
+	echo "bin/check --run: ok"
+	exit 0
+fi
 if [ -n "$pkg" ]; then
 	[ -d "$pkg" ] || { echo "bin/check --pkg: $pkg is not a directory of this tree"; exit 2; }
-	# resolve it against the tree: a directory outside it (or above it) has no go.mod of the tree to find
-	top=$(pwd -P); pkg=$(cd "$pkg" && pwd -P)
-	case $pkg in
-	"$top") pkg=. ;;
-	"$top"/*) pkg=${pkg#"$top"/} ;;
-	*) echo "bin/check --pkg: $pkg is outside the tree $top"; exit 2 ;;
-	esac
-	m=$pkg
-	until [ -f "$m/go.mod" ]; do m=$(dirname "$m"); done
+	pkg=$(intree "$pkg")
+	m=$(modof "$pkg")
 	if [ "$pkg" = "$m" ] && [ "$pkg" != . ]; then rel=./...; elif [ "$m" = . ]; then rel=./${pkg#./}; else rel=./${pkg#"$m"/}; fi
 	step "gofmt $pkg";          test -z "$(gofmt -l "$pkg")" || { gofmt -l "$pkg"; exit 1; }
 	step "go vet $m $rel";      (cd "$m" && go vet "$rel")
@@ -93,15 +136,10 @@ if [ -n "$pkg" ]; then
 fi
 # preflight: the seven cheap tests that fail first (the layer rule, the stability pin, the Go API golden, the OpenAPI and
 # the three DDL goldens), about 5 s and no PostgreSQL, run before any step that costs minutes. A test that was renamed would drop out
-# silently (go test -run that matches nothing passes), so exactly seven must pass.
+# silently (go test -run that matches nothing passes), so each must pass once (runnamed; a renamed one: update the list here).
 preflight() {
-	cheap='^(TestLayers|TestStabilityIsComplete|TestTheGoAPIGolden|TestOpenAPIGolden|TestDDLGolden|TestEntryDDLGolden|TestTheJoinDDLGolden)$'
 	step "preflight (7 cheap tests)"
-	log=$(mktemp)
-	go test -count=1 -v -run "$cheap" . ./internal/repo ./internal/rest >"$log" 2>&1 || { cat "$log"; rm -f "$log"; exit 1; }
-	n=$(grep -c '^--- PASS' "$log" || true)
-	rm -f "$log"
-	[ "$n" -eq 7 ] || { echo "preflight: $n of the 7 cheap tests passed: one was renamed or removed (update cheap in bin/check)"; exit 1; }
+	runnamed . internal/repo internal/rest TestLayers TestStabilityIsComplete TestTheGoAPIGolden TestOpenAPIGolden TestDDLGolden TestEntryDDLGolden TestTheJoinDDLGolden >/dev/null
 	z0vet .
 }
 # z0vet <module>...: the analyzers of this repository (internal/z0vet, a module of its own) over each module, as go vet -vettool: layers,
@@ -177,8 +215,12 @@ step "examples/identity (vet, lint)"; (cd examples/identity && go vet ./... && g
 z0vet $tmods examples/oidc-keycloak examples/identity
 # the tests, last: every static step above has passed
 # Z0_FAST_JOBS=n (default 2): the tests of the root and of the modules run n at a time (they are independent: each module is its own build,
-# and the tests make a database of their own), each log is printed in order with its seconds, and the gate fails when any failed.
-d=$(mktemp -d); jobs="root $tmods examples/identity"
+# and the tests make a database of their own), each log is printed in order with its seconds and its CPU (user and sys of its go test,
+# from times), and the gate fails when any failed. The longest jobs start first (root, contrib/identity, examples/saas), so none ends the
+# gate alone after the short ones.
+d=$(mktemp -d)
+# shellcheck disable=SC2086
+jobs="root contrib/identity examples/saas $(printf '%s\n' $tmods | grep -vx -e contrib/identity -e examples/saas) examples/identity"
 step "tests, $Z0_FAST_JOBS at a time"
 # shellcheck disable=SC2016
 printf '%s\n' $jobs | xargs -P "$Z0_FAST_JOBS" -I{} sh -c '
@@ -189,7 +231,9 @@ printf '%s\n' $jobs | xargs -P "$Z0_FAST_JOBS" -I{} sh -c '
 	*) cd "$j"; cmd="go test -race -count=1 -timeout 20m ./..." ;;
 	esac
 	if $cmd >"$d/$n.log" 2>&1; then r=ok; else r=FAIL; fi
-	echo "$r $(($(date +%s) - s))s" >"$d/$n.res"' sh "$d" {} || true
+	times >"$d/$n.cpu" # its second line: user and sys of the children of this shell, the go test
+	set -- $(tail -n 1 "$d/$n.cpu")
+	echo "$r $(($(date +%s) - s))s (user $1, sys $2)" >"$d/$n.res"' sh "$d" {} || true
 failed=0
 for j in $jobs; do
 	n=$(echo "$j" | tr / _); cat "$d/$n.log"; echo "  $j (test): $(cat "$d/$n.res")"
