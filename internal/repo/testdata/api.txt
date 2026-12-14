@@ -551,7 +551,7 @@ type Route struct {
 	ID      string
 	Summary string
 
-	Public, Authorization, CrossOrigin, Form bool
+	Public, Authorization, CrossOrigin, CrossSite, Form bool
 
 	Body, Answer Body
 	Status       int
@@ -563,6 +563,8 @@ type Route struct {
 func Run(schemas []Interface, opts ...Option)
 
 type Schema struct{}
+
+const ScopeListPattern = model.ScopeChars + `+(?: ` + model.ScopeChars + `+)*`
 
 func Scopes(schemas []Interface, opts ...Option) ([]string, error)
 
@@ -658,6 +660,8 @@ type TxOption struct {
 func URL(name string) *FieldBuilder
 
 func Unique(names ...string) Index
+
+func ValidScope(s string) bool
 
 type Verifier func(ctx context.Context, token string) (Principal, error)
 

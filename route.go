@@ -87,7 +87,7 @@ func (d routeDecl) served() http.Handler {
 	if d.CrossOrigin { // the any-origin headers [answerPreflight] set are for core's own refusals: the handler's answer carries the CORS headers it sets
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			rest.OwnOrigin(w.Header())
+			rest.OwnOrigin(w)
 			inner.ServeHTTP(w, rest.AsCross(req)) // Body.Read's refusals are core's: they carry the any-origin headers again
 		})
 	}
@@ -384,11 +384,10 @@ func answerPreflight(h http.Handler, cross map[string]bool) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if rest.Crossed(cross, r) {
-			hd := w.Header()
-			rest.AnyOrigin(hd)
+			rest.AnyOrigin(w)
 			if isPreflight(r) {
-				hd.Set("Access-Control-Allow-Methods", r.Header.Get("Access-Control-Request-Method"))
-				hd.Set("Access-Control-Allow-Headers", rest.RequestHeaders)
+				w.Header().Set("Access-Control-Allow-Methods", r.Header.Get("Access-Control-Request-Method"))
+				w.Header().Set("Access-Control-Allow-Headers", rest.RequestHeaders)
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}

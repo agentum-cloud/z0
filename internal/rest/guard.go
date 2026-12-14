@@ -60,15 +60,15 @@ func Crossed(cross map[string]bool, r *http.Request) bool {
 
 // AnyOrigin sets the CORS headers of an answer core itself gives at a cross-origin route: any origin may read it, and the two headers a
 // client reads to see why it was refused (RFC 6750 section 3, RFC 9470, Retry-After) are exposed to it.
-func AnyOrigin(h http.Header) {
-	h.Set("Access-Control-Allow-Origin", "*")
-	h.Set("Access-Control-Expose-Headers", "WWW-Authenticate, Retry-After")
+func AnyOrigin(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Expose-Headers", "WWW-Authenticate, Retry-After")
 }
 
 // OwnOrigin removes what [AnyOrigin] set: the answer of a handler carries the CORS headers the handler sets, which may be none.
-func OwnOrigin(h http.Header) {
-	h.Del("Access-Control-Allow-Origin")
-	h.Del("Access-Control-Expose-Headers")
+func OwnOrigin(w http.ResponseWriter) {
+	w.Header().Del("Access-Control-Allow-Origin")
+	w.Header().Del("Access-Control-Expose-Headers")
 }
 
 type crossKey struct{}
@@ -83,8 +83,8 @@ func AsCross(req *http.Request) *http.Request {
 type anyOriginOnRefusal struct{ http.ResponseWriter }
 
 func (w anyOriginOnRefusal) WriteHeader(status int) {
-	if h := w.Header(); h.Get("Access-Control-Allow-Origin") == "" {
-		AnyOrigin(h)
+	if w.Header().Get("Access-Control-Allow-Origin") == "" {
+		AnyOrigin(w.ResponseWriter)
 	}
 	w.ResponseWriter.WriteHeader(status)
 }

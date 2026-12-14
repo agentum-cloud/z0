@@ -19,6 +19,7 @@ var notListed = map[string]string{
 	"Accept":                         "a CORS-safelisted request header: a script may send it with no preflight listing",
 	"Accept-Language":                "a CORS-safelisted request header",
 	"Access-Control-Request-Method":  "what the preflight asks, never reflected",
+	"Access-Control-Allow-Origin":    "a response header: a body refusal reads what the handler already set, and adds * only when none is there",
 	"Cookie":                         "never sent by a script of another origin: the preflight answers no credentials",
 	"Sec-Fetch-Dest":                 "a forbidden header name: only the browser sets it",
 	"Sec-Fetch-Mode":                 "a forbidden header name: only the browser sets it",
