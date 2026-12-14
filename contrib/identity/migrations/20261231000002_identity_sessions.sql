@@ -23,7 +23,12 @@ CREATE TABLE IF NOT EXISTS public.sessions (
   PRIMARY KEY (id));
 CREATE INDEX IF NOT EXISTS sessions_created_at_id_idx ON public.sessions (created_at, id) WHERE (deleted_at IS NULL);
 CREATE INDEX IF NOT EXISTS sessions_updated_at_id_idx ON public.sessions (updated_at, id) WHERE (deleted_at IS NULL);
-CREATE INDEX IF NOT EXISTS sessions_user_created_at_id_idx ON public.sessions ("user", created_at, id) WHERE (deleted_at IS NULL);
+DO $$ -- a table that has the edge user_id (what `z0 migrate diff` makes now, see 20270101000003_identity_edges.sql) has its index already
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'sessions' AND column_name = 'user') THEN
+    CREATE INDEX IF NOT EXISTS sessions_user_created_at_id_idx ON public.sessions ("user", created_at, id) WHERE (deleted_at IS NULL);
+  END IF;
+END $$;
 
 -- The columns the database gives a new record (Generated fields): the methods and the end of the family, from the tokens the same transaction
 -- inserted before it, and the instant.

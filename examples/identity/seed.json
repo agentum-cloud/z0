@@ -76,6 +76,14 @@
             {"field": "$request.action", "in": ["end_other_sessions", "change_password", "change_email", "enrol_factor", "regenerate_recovery", "start_link", "link"]},
             {"field": "id", "eq": {"ref": "$actor.id"}}
           ]}
+        },
+        {
+          "key": "identity-reads-users",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "eq": "get"}
+          ]}
         }
       ]
     }
@@ -87,7 +95,7 @@
       "hit": "PRIORITY",
       "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
       "default": {"effect": "deny"},
-      "inputs": [{"name": "keys", "value": {"count": {"resource": "api_key", "where": {"field": "actor", "eq": {"ref": "$record.actor"}}}}}],
+      "inputs": [{"name": "keys", "value": {"count": {"resource": "api_key", "where": {"field": "actor_id", "eq": {"ref": "$record.actor_id"}}}}}],
       "rows": [
         {
           "key": "key-limit",
@@ -110,7 +118,7 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.action", "in": ["get", "list"]},
-            {"field": "actor", "eq": {"ref": "$actor.id"}}
+            {"field": "actor_id", "eq": {"ref": "$actor.id"}}
           ]}
         },
         {
@@ -118,7 +126,7 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.action", "in": ["update", "patch", "delete"]},
-            {"field": "actor", "eq": {"ref": "$actor.id"}}
+            {"field": "actor_id", "eq": {"ref": "$actor.id"}}
           ]}
         },
         {
@@ -128,7 +136,7 @@
             {"field": "$request.action", "in": ["update", "patch", "delete"]},
             {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
             {"field": "$request.kind", "eq": "person"},
-            {"field": "actor", "eq": {"ref": "$actor.id"}}
+            {"field": "actor_id", "eq": {"ref": "$actor.id"}}
           ]}
         },
         {
@@ -149,7 +157,7 @@
             {"field": "$request.kind", "eq": "person"},
             {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
             {"field": "$request.token", "eq": "access"},
-            {"field": "actor", "eq": {"ref": "$actor.id"}}
+            {"field": "actor_id", "eq": {"ref": "$actor.id"}}
           ]}
         },
         {

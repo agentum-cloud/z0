@@ -31,8 +31,8 @@ func TestTheResourceMigrationNormalisesStoredRows_Spec_RFC3986_6_2_2_1(t *testin
 	}
 	// every shape, in one grant's list: the SQL and normalResource agree
 	shapes := []string{"HTTPS://A.B:8443/P?Q=R", "https://A.B", "https://A.B?X", "https://K.Example/K", "URN:X", "HTTPS://H/://Z"}
-	exec(t, pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor, client_id, scopes, audience, consent_kind)
-		SELECT gen_random_uuid(), 1, now(), now(), actor, 'shapes', scopes, $1, consent_kind FROM oauth_grants LIMIT 1`, strings.Join(shapes, " "))
+	exec(t, pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
+		SELECT gen_random_uuid(), 1, now(), now(), actor_id, 'shapes', scopes, $1, consent_kind FROM oauth_grants LIMIT 1`, strings.Join(shapes, " "))
 
 	sql, err := fs.ReadFile(Migrations(), "20261211000000_identity_resource_case.sql")
 	if err != nil {

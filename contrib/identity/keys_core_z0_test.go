@@ -96,12 +96,12 @@ func TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope(t *testing.T)
 		t.Errorf("an audience the token is not for: %d", c)
 	}
 	// a narrowed login (checked, so it names the scopes of the create) holds notes:list only
-	exec(`UPDATE identity.token SET scopes = '{notes:list,api_keys:create,api_keys:activate}' WHERE actor = $1 AND kind = 'access'`, annID)
+	exec(`UPDATE identity.token SET scopes = '{notes:list,api_keys:create,api_keys:activate,users:read}' WHERE actor = $1 AND kind = 'access'`, annID)
 	if c := post("notes:read", resource); c != 422 {
 		t.Errorf("a scope the token lacks: %d", c)
 	}
 	// even a token that holds identity:keys makes no key with it
-	exec(`UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate,identity:keys}' WHERE actor = $1 AND kind = 'access'`, annID)
+	exec(`UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate,identity:keys,users:read}' WHERE actor = $1 AND kind = 'access'`, annID)
 	if c := post("notes:read identity:keys", resource); c != 422 {
 		t.Errorf("identity:keys in a key: %d", c)
 	}
@@ -125,7 +125,7 @@ func TestAPersonsKeyEndsActiveAndShownOnceOrStaysPendingByTheTable(t *testing.T)
 	acc := s(tk, "access_token")
 	for _, kind := range []string{"agent", "service"} {
 		out := r.mint(t, acc, keyBody(kind), 201)
-		if _, shown := out["digest"]; shown || out["status"] != "pending" || out["kind"] != kind || out["actor"] != annID {
+		if _, shown := out["digest"]; shown || out["status"] != "pending" || out["kind"] != kind || out["actor_id"] != annID {
 			t.Errorf("a %s key the table does not let the person activate: %v", kind, out)
 		}
 	}
@@ -133,7 +133,7 @@ func TestAPersonsKeyEndsActiveAndShownOnceOrStaysPendingByTheTable(t *testing.T)
 	for _, kind := range []string{"agent", "service"} {
 		out := r.mint(t, acc, keyBody(kind), 201)
 		key := s(out, "key")
-		if !strings.HasPrefix(key, "z0k_") || out["status"] != "active" || out["kind"] != kind || out["actor"] != annID || s(out, "prefix") != key[:10] {
+		if !strings.HasPrefix(key, "z0k_") || out["status"] != "active" || out["kind"] != kind || out["actor_id"] != annID || s(out, "prefix") != key[:10] {
 			t.Errorf("a %s key the table lets the person activate: %v", kind, out)
 		}
 		_, got, _ := r.do(t, "GET", "/api_keys/"+s(out, "id"), acc, "")
@@ -169,7 +169,7 @@ func activatesKeys(person string) string {
 // the persons are three actors: the key's actor is the agent's, and no rule of the Hook ties the activator to it.
 func TestAnAgentsKeyStaysPendingAndOnlyAPersonsFreshActivateMakesItWork(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, anyPersonReadsKeys, moduleEndsKeys), noteTable))
+	r := newAppRig(t, nil, nil, seedOf(activatorUserTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, anyPersonReadsKeys, moduleEndsKeys), noteTable))
 	botID, bot := r.user(t, "bot@example.com")
 	catID, cat := r.user(t, "cat@example.com") // a person no row names
 	annID, ann := r.user(t, "ann@example.com") // the person the row names
@@ -182,7 +182,7 @@ func TestAnAgentsKeyStaysPendingAndOnlyAPersonsFreshActivateMakesItWork(t *testi
 	r.stale(t, botID) // the agent is asked for no fresh login
 	out := r.mint(t, s(bot, "access_token"), keyBody("agent"), 201)
 	id := s(out, "id")
-	if _, shown := out["digest"]; shown || s(out, "key") != "" || out["status"] != "pending" || out["kind"] != "agent" || out["actor"] != botID {
+	if _, shown := out["digest"]; shown || s(out, "key") != "" || out["status"] != "pending" || out["kind"] != "agent" || out["actor_id"] != botID {
 		t.Fatalf("an agent's create: %v, want pending, no key, and the agent as actor", out)
 	}
 	_, _, h := r.do(t, "GET", "/api_keys/"+id, s(bot, "access_token"), "") // the agent reads its own key
@@ -226,7 +226,7 @@ func TestAnAgentsKeyStaysPendingAndOnlyAPersonsFreshActivateMakesItWork(t *testi
 	if c != 200 || !strings.HasPrefix(key, "z0k_") || got["status"] != "active" {
 		t.Fatalf("the named person's fresh activate: %d %v, want the key once", c, got)
 	}
-	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+id+`' AND scopes = 'notes:read notes:list' AND actor = '`+botID+`'`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+id+`' AND scopes = 'notes:read notes:list' AND actor_id = '`+botID+`'`); n != 1 {
 		t.Errorf("the key after the activate is not the agent's with its own scopes: %d", n)
 	}
 	_, again, _ := r.do(t, "GET", "/api_keys/"+id, s(bot, "access_token"), "")
@@ -235,12 +235,16 @@ func TestAnAgentsKeyStaysPendingAndOnlyAPersonsFreshActivateMakesItWork(t *testi
 	}
 }
 
+// activatorUserTable is the table of user of the tests of an activate by a person who is not the key's actor: check A of the activate asks the activator's get
+// of the user the key acts as, so the rows let a person read a user (personReadsUsers).
+var activatorUserTable = tableOf("user", "", ownUserRow, personReadsUsers, moduleWritesUser, moduleEndsOthers, moduleReadsUsers)
+
 // A key a person made acts as that person, so its secret is shown to that person only (rg3s-2): the administrator the rows name to activate keys
 // is refused (403) for ann's pending key, though the row says yes, and the key stays pending with no value shown; ann herself activates it; and
 // the key an agent made is still activated by that administrator (the rows choose who installs an agent's key).
 func TestAPersonsKeyIsActivatedByItsOwnActorOnly(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, anyPersonReadsKeys, moduleEndsKeys), noteTable))
+	r := newAppRig(t, nil, nil, seedOf(activatorUserTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, anyPersonReadsKeys, moduleEndsKeys), noteTable))
 	botID, bot := r.user(t, "bot@example.com")
 	_, ann := r.user(t, "ann@example.com")
 	bobID, bob := r.user(t, "bob@example.com") // the administrator the row names

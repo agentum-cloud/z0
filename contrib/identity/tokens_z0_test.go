@@ -401,10 +401,10 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 	if c, out, _ := r.do(t, "PATCH", "/api_keys/"+s(api, "id"), acc, `{"name":"renamed"}`, "If-Match", etag()); c != 200 || out["name"] != "renamed" {
 		t.Errorf("rename: %d %v", c, out)
 	}
-	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write"}`, "audience": `{"audience":"x"}`, "actor": `{"actor":"someone"}`,
+	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write"}`, "audience": `{"audience":"x"}`, "actor": `{"actor_id":"00000000-0000-4000-8000-0000000000b1"}`,
 		"expiry": `{"expires_at":"2099-01-01T00:00:00Z"}`, "minted_by_family": `{"minted_by_family":"x"}`, "kind": `{"kind":"service"}`} {
-		want := "immutable" // the module's own members (actor, minted_by_family) are refused as `generated`, before any rule
-		if name == "actor" || name == "minted_by_family" {
+		want := "immutable" // the module's own member minted_by_family is refused as `generated`, before any rule; the actor edge is Immutable
+		if name == "minted_by_family" {
 			want = "generated"
 		}
 		if c, out, _ := r.do(t, "PATCH", "/api_keys/"+s(api, "id"), acc, body, "If-Match", etag()); c != 400 || !says(out, want) {
@@ -417,8 +417,8 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 			t.Errorf("patch of %s: %d %v, want 400 invalid_record (generated)", name, c, out)
 		}
 	}
-	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"n","actor":"`+id+`","scopes":"notes:write","audience":"`+resource+`"}`); c != 400 {
-		t.Errorf("a key that names its actor: %d, want 400 (the actor is the Hook's)", c)
+	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"n","actor_id":"`+id+`","scopes":"notes:write","audience":"`+resource+`"}`); c != 422 {
+		t.Errorf("a key that names its actor: %d, want 422 (the actor is the Hook's, which refuses a body that names it)", c)
 	}
 	if c, _, _ := r.do(t, "DELETE", "/api_keys/"+s(api, "id"), acc, "", "If-Match", etag()); c != 204 {
 		t.Fatalf("delete: %d", c)
@@ -497,7 +497,7 @@ func TestMintEscalation(t *testing.T) {
 	}{
 		"owner in the body":      {`{` + ok + `,"owner":"` + bid + `"}`, 400},
 		"user_id in the body":    {`{` + ok + `,"user_id":"` + bid + `"}`, 400},
-		"actor in the body":      {`{` + ok + `,"actor":"` + bid + `"}`, 400},
+		"actor in the body":      {`{` + ok + `,"actor_id":"` + bid + `"}`, 422}, // the Hook's: an edge is no HookSet field, so the module closes it itself
 		"two documents":          {`{` + ok + `}{}`, 400},
 		"not json":               {`name=x`, 400},
 		"unknown scope":          {`{"name":"k","kind":"agent","scopes":["admin"],"audience":["` + resource + `"]}`, 422}, // the trigger: a scope the minter's login lacks
@@ -516,7 +516,7 @@ func TestMintEscalation(t *testing.T) {
 		}
 		if c.want == 201 {
 			var actor string
-			_ = r.pool.QueryRow(ctx, `SELECT actor FROM api_keys WHERE id = $1`, s(out, "id")).Scan(&actor)
+			_ = r.pool.QueryRow(ctx, `SELECT actor_id::text FROM api_keys WHERE id = $1`, s(out, "id")).Scan(&actor)
 			if actor != id {
 				t.Errorf("the actor of the key is %s, not the caller %s", actor, id)
 			}
@@ -525,14 +525,14 @@ func TestMintEscalation(t *testing.T) {
 	// a caller with fewer scopes and audiences than the module has
 	// (a login whose list was narrowed is held to it, so the list names api_keys:create, the scope of the create, and api_keys:activate, the one a
 	// person's create is judged by too: core's check)
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate}', audience = ARRAY[$1] WHERE kind = 'access'`, resource)
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate,users:read}', audience = ARRAY[$1] WHERE kind = 'access'`, resource)
 	n := keys()
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:write"],"audience":["`+resource+`"]}`, 422)
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/mcp"]}`, 422)
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read","notes:write"],"audience":["`+resource+`"]}`, 422)
 	r.mint(t, acc, `{`+ok+`}`, 201) // a subset is fine
 	// a key copies only the scopes its minter holds exactly: notes:write does not let it mint notes:read
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:write,api_keys:create,api_keys:activate}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:write,api_keys:create,api_keys:activate,users:read}' WHERE kind = 'access'`)
 	r.mint(t, acc, `{`+ok+`}`, 422)
 	// a narrowed login without api_keys:create is refused by core, before the rows and the Hook
 	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read}' WHERE kind = 'access'`)
@@ -806,16 +806,17 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	ctx := context.Background()
-	_, _ = r.user(t, "ann@example.com")
+	ann, _ := r.user(t, "ann@example.com")
+	mallory, _ := r.user(t, "mallory@example.com") // an account that exists: the actor of a key is an edge, so a name that is no user never reaches the trigger
 	var tokID string
-	if err := r.pool.QueryRow(ctx, `SELECT id::text FROM identity.token WHERE kind = 'access'`).Scan(&tokID); err != nil {
+	if err := r.pool.QueryRow(ctx, `SELECT id::text FROM identity.token WHERE kind = 'access' AND actor = $1::uuid`, ann).Scan(&tokID); err != nil {
 		t.Fatal(err)
 	}
 	verify := func(ctx context.Context, tok string) (z0.Principal, error) {
 		if identity.Owns(tok) {
 			return r.m.Verify(ctx, tok)
 		}
-		return z0.Principal{Actor: "idp:mallory", Scopes: []string{"api_keys:create", "api_keys:activate"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person, so the trigger's claim check is what refuses it
+		return z0.Principal{Actor: mallory, Scopes: []string{"api_keys:create", "api_keys:activate", "users:read"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person, so the trigger's claim check is what refuses it
 			Claims: map[string]any{"token_kind": "access", "token_id": tokID, "auth_time": time.Now().Unix()}}, nil
 	}
 	app, err := z0.New(append(r.m.Resources(), Note{}), append(append([]z0.Option{r.m.Plugin()}, z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")), seedFor(r.m, noteTable)...)...)

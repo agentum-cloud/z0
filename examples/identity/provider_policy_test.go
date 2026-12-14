@@ -414,8 +414,8 @@ func TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest(t *testing.T) 
 		t.Fatalf("a person registers a client with a ceiling of agent: %d %s", st, out)
 	}
 	var owner string
-	if err := r.pool.QueryRow(context.Background(), `SELECT owner FROM oauth_clients WHERE client_id = $1`, id).Scan(&owner); err != nil || owner == "" {
-		t.Errorf("the client records its owner: %q %v", owner, err)
+	if err := r.pool.QueryRow(context.Background(), `SELECT created_by FROM oauth_clients WHERE client_id = $1`, id).Scan(&owner); err != nil || owner == "" {
+		t.Errorf("the client records who made it: %q %v", owner, err)
 	}
 	if st, out, _ := r.apiClient(ann, "Elevated", "person"); st != 403 {
 		t.Errorf("a person ceiling is refused by the rows: %d %s", st, out)

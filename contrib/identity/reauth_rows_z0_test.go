@@ -15,7 +15,7 @@ import (
 
 // The key limit and the fresh login of a mint are rows of api_key (15.7 S22), not the module's code.
 const (
-	keyLimitInput    = `{"name":"keys","value":{"count":{"resource":"api_key","where":{"field":"actor","eq":{"ref":"$record.actor"}}}}}`
+	keyLimitInput    = `{"name":"keys","value":{"count":{"resource":"api_key","where":{"field":"actor_id","eq":{"ref":"$record.actor_id"}}}}}`
 	keyLimitRow      = `{"key":"key-limit","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.keys","gte":100}]},"then":{"effect":"deny"}}`
 	loginRequiredRow = `{"key":"login-required","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}}`
 	// the same row for the table of api_key, whose actions include the move activate (a person's create is judged as the activate too)

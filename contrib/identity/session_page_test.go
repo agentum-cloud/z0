@@ -14,8 +14,10 @@ import (
 )
 
 // internalWritesSession is the first row of every table of session these tests put in force: the module's own record of a login (its Need), before
-// any deny row. The question of an issue has no handler, so the deny rows still refuse it.
-const internalWritesSession = `{"key":"identity-writes-session","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+// any deny row, and the module's own delete of a record (Prune, the other Need; it asks no person: kind unknown and no actor). The question of an issue
+// has no handler, so the deny rows still refuse it.
+const internalWritesSession = `{"key":"identity-writes-session","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},` +
+	`{"key":"module-ends-sessions","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false}]},"then":{"effect":"allow"}}`
 
 // SET2 S03, the pages of the provider: a row of session that denies a person refuses the login page and the second-step page (a session
 // of the browser is the issue there), writes no browser session and leaves the pending row of the second step unspent.

@@ -231,7 +231,7 @@ func clientRecord(s ClientSpec) (id, secret string, rec map[string]any, err erro
 		rec["resource"] = s.Resource
 	}
 	if s.Actor != "" {
-		rec["actor"] = s.Actor
+		rec["actor_id"] = s.Actor
 	}
 	return id, secret, rec, nil
 }
@@ -240,7 +240,7 @@ func clientRecord(s ClientSpec) (id, secret string, rec map[string]any, err erro
 // write), and for a client that authenticates the row of its secret. The actor of a machine is a live user, read in the transaction that writes
 // the client.
 func createClient(tx z0.Tx, rec map[string]any, secret string) error {
-	if actor, _ := rec["actor"].(string); actor != "" {
+	if actor, _ := rec["actor_id"].(string); actor != "" {
 		var live bool
 		if e := tx.SQL().QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id::text = $1 AND disabled_at IS NULL AND deleted_at IS NULL)`, actor).Scan(&live); e != nil {
 			return e
@@ -256,7 +256,7 @@ func createClient(tx z0.Tx, rec map[string]any, secret string) error {
 	// The secret a test gives is written by SQL, the row and its digest together, in the same transaction: core draws the
 	// value of a Digest field and shows it to a signed-in person only, and the start has none, so no write of the engine can hand it one. The
 	// test owns this secret; a deploy has none: the rows of the app say who makes or regenerates one through the API.
-	_, e = tx.SQL().Exec(tx.Context(), `INSERT INTO oauth_client_secrets (id, version, created_at, updated_at, client, secret) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2)`, made["id"], z0.DigestOf(secret))
+	_, e = tx.SQL().Exec(tx.Context(), `INSERT INTO oauth_client_secrets (id, version, created_at, updated_at, oauth_client_id, secret) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2)`, made["id"], z0.DigestOf(secret))
 	return e
 }
 

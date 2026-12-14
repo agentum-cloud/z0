@@ -68,11 +68,11 @@ const (
 		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL AND t.created_at > ` + cutSHead + "t.actor" + cutTail
 	// the digest of a key is the lowercase hex of the SHA-256 of the whole key, as core's Digest field stores it; a pending key has none. A key is
 	// refused while its user is disabled (u.disabled_at) and made before the last credential change or factor reset (cutK): a disable ends no key
-	selKey = `SELECT k.id, k.actor, k.scopes, k.audience, coalesce(k.kind, ''), k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute', k.expires_at
-		FROM api_keys k JOIN users u ON u.id = k.actor::uuid
+	selKey = `SELECT k.id, k.actor_id::text, k.scopes, k.audience, coalesce(k.kind, ''), k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute', k.expires_at
+		FROM api_keys k JOIN users u ON u.id = k.actor_id
 		WHERE k.digest = $1 AND k.status = 'active' AND k.deleted_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
 		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL
-		  AND k.created_at > ` + cutKHead + "k.actor::uuid" + cutTail
+		  AND k.created_at > ` + cutKHead + "k.actor_id" + cutTail
 )
 
 // SKIP LOCKED: a transaction that holds the row (a rename, a revoke) is not waited for: the next use writes. It leaves the version

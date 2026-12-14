@@ -128,7 +128,9 @@ const moduleKeyRow = `{"key":"module-ends-keys","when":{"all":[{"field":"$reques
 // moduleCreatesUser is the same create under another key. operatorWritesClients is the row for the admin's (a person, adminActor)
 // create and patch of a client.
 const (
-	moduleWritesUser      = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+	// moduleWritesUser is two rows (a table lists them joined by commas): the create of a user, and the module's get of one (identity-reads-users, the
+	// Need {user, get}: check A of the module's write of a session, a link, a consent or a machine client reads the user it names as the module).
+	moduleWritesUser      = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},{"key":"identity-reads-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
 	moduleCreatesUser     = `{"key":"module-creates-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 	operatorWritesClients = `{"key":"admin-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"00000000-0000-4000-8000-0000000000ad"}]},"then":{"effect":"allow"}}`
 )
@@ -165,14 +167,14 @@ func clientEntry(rows ...string) string {
 // kind lowered to the client's ceiling). personWritesGrant is the same row for a person alone (testdata/tables.json), for the tests of a
 // kind it refuses.
 const (
-	identityWritesGrant = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","widen"]},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
-	personWritesGrant   = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","widen"]},{"field":"$request.kind","eq":"person"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	identityWritesGrant = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","widen"]},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	personWritesGrant   = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","widen"]},{"field":"$request.kind","eq":"person"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 )
 
 // grantEntry is the seed entry of the table of oauth_grant of the app served(m) makes when the test gives no seed: a person gives a consent of their
 // own at any kind (identityWritesGrant) and ends the grants that are their own, and the module ends any.
 const grantEntry = `{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},` +
-	`"rows":[` + identityWritesGrant + `,{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` + moduleRow + `]}}`
+	`"rows":[` + identityWritesGrant + `,{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` + moduleRow + `]}}`
 
 // grantSeed is the seed of the app served(m) makes when the test gives none: grantEntry, and the module's own rows of the signing keys.
 var grantSeed = `[` + grantEntry + `,` + keysEntry(moduleKeysActions) + `]`

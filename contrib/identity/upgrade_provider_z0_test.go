@@ -24,7 +24,9 @@ func TestTheProviderMigrationsKeepTheLiveTokensOfTheOldSchema(t *testing.T) {
 	_, tk := r.user(t, "old@example.com")
 	acc, ref := s(tk, "access_token"), s(tk, "refresh_token")
 	// the schema as the release before the provider left it
-	for _, q := range []string{`DROP INDEX identity.token_grant`, `DROP INDEX public.oauth_grants_actor_client_id_audience_key`, `DROP TRIGGER oauth_clients_deleted ON public.oauth_clients`, `DROP TRIGGER oauth_clients_removed ON public.oauth_clients`, `DROP FUNCTION identity.client_deleted()`, `DROP TABLE identity.auth_request`, `DROP TABLE public.client_metadata`, `DROP TABLE identity.registration`,
+	for _, q := range []string{`ALTER TABLE public.oauth_grants DROP CONSTRAINT oauth_grants_actor_id_fkey`, `ALTER TABLE public.oauth_grants ALTER COLUMN actor_id TYPE text`, `ALTER TABLE public.oauth_grants RENAME COLUMN actor_id TO actor`, // the actor was a text column then, with no edge: the files below name it so
+		`ALTER INDEX public.oauth_grants_actor_id_client_id_audience_key RENAME TO oauth_grants_actor_client_id_audience_key`, `ALTER INDEX public.oauth_grants_actor_id_created_at_id_idx RENAME TO oauth_grants_actor_created_at_id_idx`,
+		`DROP INDEX identity.token_grant`, `DROP INDEX public.oauth_grants_actor_client_id_audience_key`, `DROP TRIGGER oauth_clients_deleted ON public.oauth_clients`, `DROP TRIGGER oauth_clients_removed ON public.oauth_clients`, `DROP FUNCTION identity.client_deleted()`, `DROP TABLE identity.auth_request`, `DROP TABLE public.client_metadata`, `DROP TABLE identity.registration`,
 		`ALTER TABLE identity.token DROP COLUMN redirect_uri, DROP COLUMN code_challenge, DROP COLUMN nonce`, `ALTER TABLE public.oauth_clients DROP COLUMN id_token_alg, DROP COLUMN post_logout_redirect_uris`} {
 		r.exec(t, q)
 	}
@@ -45,6 +47,13 @@ func TestTheProviderMigrationsKeepTheLiveTokensOfTheOldSchema(t *testing.T) {
 		t.Fatalf("New with no id_token_alg column: %v", err)
 	}
 	r.exec(t, `ALTER TABLE public.oauth_clients ADD COLUMN id_token_alg text NULL, ADD COLUMN post_logout_redirect_uris jsonb NULL`) // what z0 migrate diff writes for the new members of OAuthClient
+	edges, err := fs.ReadFile(identity.Migrations(), "20270101000003_identity_edges.sql")                                            // the actor of a grant becomes an edge (the file names the old column, as the files above)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.pool.Exec(ctx, string(edges)); err != nil {
+		t.Fatalf("the edges file: %v", err)
+	}
 	// the trigger function of the file 20261204000000 still ends the grants of a deleted client in SQL: no row of the application judges that
 	const clientFile = "20261221000000_identity_client_deleted_tokens.sql"
 	if _, err := identity.New(ctx, r.pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "https://id.example.com"}, identity.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32))); err == nil || !strings.Contains(err.Error(), clientFile) {
@@ -74,7 +83,7 @@ func TestTheProviderMigrationsKeepTheLiveTokensOfTheOldSchema(t *testing.T) {
 	if c, out, _ := r.do(t, "POST", "/auth/login", "", `{"email":"old@example.com","password":"correct horse battery"}`); c != 200 {
 		t.Errorf("a login after the upgrade: %d %v", c, out)
 	}
-	if n := r.count(t, `SELECT count(*) FROM pg_indexes WHERE indexname IN ('token_grant', 'oauth_grants_actor_client_id_audience_key')`); n != 2 {
+	if n := r.count(t, `SELECT count(*) FROM pg_indexes WHERE indexname IN ('token_grant', 'oauth_grants_actor_id_client_id_audience_key')`); n != 2 {
 		t.Errorf("%d of the two indexes", n)
 	}
 	if n := r.count(t, `SELECT count(*) FROM client_metadata`); n != 0 {

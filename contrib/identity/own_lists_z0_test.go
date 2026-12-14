@@ -19,7 +19,7 @@ const clientNames = `{"key":"client-names","when":{"field":"$request.action","eq
 const (
 	halJSON = "application/vnd.z0+json"
 	// ownGrantsNoEdge is ownGrants whose get and list leave the edge out of the fields.
-	ownGrantsNoEdge = `{"key":"own-grants","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow","fields":["actor","client_id","scopes","audience","consent_kind"]}}`
+	ownGrantsNoEdge = `{"key":"own-grants","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow","fields":["actor_id","client_id","scopes","audience","consent_kind"]}}`
 )
 
 // edge sets the edge of the grant gid to the client row of clientID, as the consent write does.
@@ -80,13 +80,14 @@ func TestTheListOfGrantsCarriesTheClientNameThroughTheEdge(t *testing.T) {
 	}
 }
 
-// RT91 test 3 (the edge is Immutable) and test 4 (a client with live grants is still deleted, no 409 referenced).
+// RT91 test 3 (the edge is Immutable) and test 4 (a client with live grants is still deleted, no 409 referenced: the edge is a cascade since G5e, which
+// ends the grants with the client, each judged by the rows of oauth_grant).
 func TestTheEdgeOfAGrantIsImmutableAndNoReferenceStopsTheClientsDelete(t *testing.T) {
 	t.Parallel()
 	l := newLeaving(t)
 	gid, _, _ := l.grant(t, l.ann)
 	l.edge(t, gid, l.client)
-	patch := `{"key":"own-patch","when":{"all":[{"field":"$request.action","in":["get","patch"]},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	patch := `{"key":"own-patch","when":{"all":[{"field":"$request.action","in":["get","patch"]},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", ownGrants, patch, moduleEndsGrants))
 	_, _, h := l.r.do(t, "GET", "/oauth_grants/"+gid, l.annTok, "")
 	c, out, _ := l.r.do(t, "PATCH", "/oauth_grants/"+gid, l.annTok, `{"oauth_client_id":"00000000-0000-4000-8000-000000000001"}`, "If-Match", h.Get("ETag"))
@@ -96,7 +97,7 @@ func TestTheEdgeOfAGrantIsImmutableAndNoReferenceStopsTheClientsDelete(t *testin
 	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants g JOIN oauth_clients c ON c.id = g.oauth_client_id WHERE c.client_id = g.client_id AND g.id = '`+gid+`'`); n != 1 {
 		t.Errorf("the edge of the grant does not name its client: %d", n)
 	}
-	// RT91 test 4 (no 409 referenced) is client_delete_z0_test.go: its grants are made by the consent, so they carry the edge.
+	// RT91 test 4 (no 409 referenced, the grants end with the client) is client_delete_z0_test.go: its grants are made by the consent, so they carry the edge.
 }
 
 // GM4 for the session: one endSession for the API and the page. A stale request ends nothing: another family of the person is 403, another person's id and
@@ -114,7 +115,7 @@ func TestEndSessionAnswersStaleOwnAs403AndAnotherPersonsAsAbsent(t *testing.T) {
 	}
 	own, others := family(l.ann), family(l.bob)
 	// the record of each family (id = family): the end is core's delete of it
-	l.r.exec(t, `INSERT INTO sessions (id, version, created_at, updated_at, "user", kind) VALUES ($1, 1, now(), now(), $2, 'login'), ($3, 1, now(), now(), $4, 'login')`, own, l.ann, others, l.bob)
+	l.r.exec(t, `INSERT INTO sessions (id, version, created_at, updated_at, user_id, kind) VALUES ($1, 1, now(), now(), $2, 'login'), ($3, 1, now(), now(), $4, 'login')`, own, l.ann, others, l.bob)
 	l.r.exec(t, `UPDATE identity.token SET auth_time = now() - interval '1 hour' WHERE actor = $1::uuid`, l.ann) // the login of the caller is stale
 	status := func(id string) (int, string) {
 		var hdr []string

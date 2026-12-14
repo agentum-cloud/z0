@@ -107,7 +107,7 @@ func TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows(t *testing.T) 
 		"person ceiling": {"kind_ceiling": "person"},
 		"auth method":    {"token_endpoint_auth_method": authBasic},
 		"resource":       {"resource": "https://rs.example.com"},
-		"actor":          {"actor": "00000000-0000-4000-8000-0000000000aa", "redirect_uris": []any{}, "token_endpoint_auth_method": authBasic}, // the Hook wants a machine confidential
+		"actor":          {"actor_id": "00000000-0000-4000-8000-0000000000aa", "redirect_uris": []any{}, "token_endpoint_auth_method": authBasic}, // the Hook wants a machine confidential
 	}
 	for pname, p := range map[string]z0.Principal{
 		"a person": {Actor: "00000000-0000-4000-8000-0000000000a1", Kind: z0.KindPerson},
@@ -147,7 +147,7 @@ func TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows(t *testing.T) 
 			t.Errorf("%s: the control (a rename of their own client): %v", pname, err)
 		}
 	}
-	if n := count(t, pool, `SELECT count(*) FROM oauth_clients WHERE trusted OR NOT pkce_required OR kind_ceiling = 'person' OR resource IS NOT NULL OR actor IS NOT NULL OR token_endpoint_auth_method <> 'none'`); n != 0 {
+	if n := count(t, pool, `SELECT count(*) FROM oauth_clients WHERE trusted OR NOT pkce_required OR kind_ceiling = 'person' OR resource IS NOT NULL OR actor_id IS NOT NULL OR token_endpoint_auth_method <> 'none'`); n != 0 {
 		t.Errorf("%d clients carry a value only the module or an admin gives", n)
 	}
 }

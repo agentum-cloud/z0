@@ -28,8 +28,8 @@ const (
 	personWritesSecrets = `{"key":"person-writes-secrets","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}`
 	confClient          = `{"name":"Conf","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","token_endpoint_auth_method":"client_secret_basic","signup":"closed"}`
 	pubClient           = `{"name":"Pub","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","signup":"closed"}`
-	// ownClientGet is the one row that lets a person get a client: their own (the Hook of a client makes its owner the requester).
-	ownClientGet = `{"key":"own-client-get","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"owner","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	// ownClientGet is the one row that lets a person get a client: their own (the client's created_by is the requester).
+	ownClientGet = `{"key":"own-client-get","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"created_by","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	// anyoneCreatesClients lets any signed-in person create a client and nothing else (a get is for ownClientGet).
 	anyoneCreatesClients = `{"key":"anyone-creates","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}`
 )
@@ -143,13 +143,18 @@ func TestOnlyALiveConfidentialClientHasASecretRow(t *testing.T) {
 	if c, _, _ := r.do(t, "DELETE", "/oauth_clients/"+deletedID, "", "", append(auth, "If-Match", `"1"`)...); c != 200 && c != 204 {
 		t.Fatalf("delete client: %d", c)
 	}
-	for name, id := range map[string]string{"public": pubID, "unknown": "00000000-0000-4000-8000-000000000999", "not an id": "nope", "deleted": deletedID} {
-		if c, out := post(`{"client":"` + id + `"}`); c != 422 {
-			t.Errorf("a secret for a %s client: %d %v, want 422", name, c, out)
+	// a public client is the Hook's refusal (422, to a writer who may get it); a client that is not a live record the writer may get is core's check of the
+	// edge (400 unknown_reference), and an id that is no uuid is the body's (400)
+	for name, c := range map[string]struct {
+		id   string
+		want int
+	}{"public": {pubID, 422}, "unknown": {"00000000-0000-4000-8000-000000000999", 400}, "not an id": {"nope", 400}, "deleted": {deletedID, 400}} {
+		if code, out := post(`{"oauth_client_id":"` + c.id + `"}`); code != c.want {
+			t.Errorf("a secret for a %s client: %d %v, want %d", name, code, out, c.want)
 		}
 	}
 	cid, id := r.create(t, confClient, auth)
-	c, out := post(`{"client":"` + id + `"}`)
+	c, out := post(`{"oauth_client_id":"` + id + `"}`)
 	secret := s(out, "secret")
 	if c != 201 || len(secret) != 43 {
 		t.Fatalf("a person's create shows the value: %d %v", c, out)
@@ -157,13 +162,13 @@ func TestOnlyALiveConfidentialClientHasASecretRow(t *testing.T) {
 	if !r.authed(t, cid, secret) || r.authed(t, cid, "wrong") || r.authed(t, pub, secret) {
 		t.Error("the shown value opens /token for its client only")
 	}
-	if c, out := post(`{"client":"` + id + `"}`); c != 409 {
+	if c, out := post(`{"oauth_client_id":"` + id + `"}`); c != 409 {
 		t.Errorf("a second live secret: %d %v, want 409", c, out)
 	}
 	for _, f := range []string{"secret", "secret_previous", "secret_previous_until"} {
 		other, otherID := r.create(t, confClient, auth)
 		_ = other
-		if c, out := post(`{"client":"` + otherID + `","` + f + `":"2030-01-01T00:00:00Z"}`); c != 400 {
+		if c, out := post(`{"oauth_client_id":"` + otherID + `","` + f + `":"2030-01-01T00:00:00Z"}`); c != 400 {
 			t.Errorf("a body naming %s: %d %v, want 400", f, c, out)
 		}
 	}
@@ -172,9 +177,9 @@ func TestOnlyALiveConfidentialClientHasASecretRow(t *testing.T) {
 	}
 }
 
-// Go-must of the security scan: the Hook of a secret reads the client as the writer, judged by the rows. A person with a create row on
-// oauth_client_secret and no get on client X is refused for X (422, the same refusal as for an unknown client) and nothing is written; the
-// client's owner, who may get it, makes the secret.
+// Go-must of the security scan: a secret is made for a client the writer may get, judged by the rows (core's check of the edge). A person with a create
+// row on oauth_client_secret and no get on client X is refused for X (400 unknown_reference, the same refusal as for an unknown client) and nothing is
+// written; the client's creator, who may get it, makes the secret.
 func TestAPersonWhoCannotGetAClientCannotMakeItsSecret(t *testing.T) {
 	t.Parallel()
 	r := newSecretRig(t, moduleDeletesClients, anyoneCreatesClients, ownClientGet)
@@ -182,11 +187,11 @@ func TestAPersonWhoCannotGetAClientCannotMakeItsSecret(t *testing.T) {
 	_, bob := r.person(t, "bob@example.com")
 	_, id := r.create(t, confClient, []string{"Authorization", "Bearer " + ann})
 	post := func(tok string) int {
-		c, _, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"client":"`+id+`"}`, "Authorization", "Bearer "+tok)
+		c, _, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"oauth_client_id":"`+id+`"}`, "Authorization", "Bearer "+tok)
 		return c
 	}
-	if c := post(bob); c != 422 {
-		t.Errorf("a person who may not get the client makes its secret: %d, want 422", c)
+	if c := post(bob); c != 400 {
+		t.Errorf("a person who may not get the client makes its secret: %d, want 400 (unknown_reference, as for a client that is not there)", c)
 	}
 	if n := r.rowsN(t, `SELECT count(*) FROM oauth_client_secrets`); n != 0 {
 		t.Errorf("a refused create wrote a row: %d", n)
@@ -210,7 +215,7 @@ func TestRegeneratingAClientSecretKeepsTheOldOneForTheWindow(t *testing.T) {
 		t.Fatalf("a static client's own secret opens /token: %v", err)
 	}
 	cid, id := r.create(t, confClient, auth)
-	_, out, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"client":"`+id+`"}`, auth...)
+	_, out, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"oauth_client_id":"`+id+`"}`, auth...)
 	v1, sid := s(out, "secret"), s(out, "id")
 	if !r.authed(t, cid, v1) || r.authed(t, staticID, v1) || r.authed(t, cid, deploy) {
 		t.Fatal("a secret opens its own client only")
@@ -262,7 +267,7 @@ func TestADeletedClientSecretIsNotRestored(t *testing.T) {
 	_, tok := r.person(t, "ann@example.com")
 	auth := []string{"Authorization", "Bearer " + tok}
 	cid, id := r.create(t, confClient, auth)
-	_, out, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"client":"`+id+`"}`, auth...)
+	_, out, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"oauth_client_id":"`+id+`"}`, auth...)
 	v1, sid := s(out, "secret"), s(out, "id")
 	if !r.authed(t, cid, v1) {
 		t.Fatal("the value opens /token")
@@ -286,7 +291,7 @@ func TestADeclaredClientSecretReadsTheStoredOverlap(t *testing.T) {
 	_, tok := r.person(t, "ann@example.com")
 	auth := []string{"Authorization", "Bearer " + tok}
 	cid, id := r.create(t, confClient, auth)
-	_, out, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"client":"`+id+`"}`, auth...)
+	_, out, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"oauth_client_id":"`+id+`"}`, auth...)
 	v1, sid := s(out, "secret"), s(out, "id")
 	r.runSQL(t, `INSERT INTO setting_rows (id, version, created_at, updated_at, key, value, status) VALUES (gen_random_uuid(), 1, now(), now(), 'identity.client.secret_overlap', '0', 'active')`)
 	settle()
@@ -299,15 +304,16 @@ func TestADeclaredClientSecretReadsTheStoredOverlap(t *testing.T) {
 	}
 }
 
-// 18.6 L1: an upper-case client id finds the client but is stored as the canonical id, so one client has one live secret row.
-func TestAClientSecretIsStoredWithTheCanonicalClientID(t *testing.T) {
+// 18.6 L1: one client has one live secret row, whatever case its id is written in: the column is a uuid (the canonical form is the type's), and the
+// unique index of the edge is over it.
+func TestAClientHasOneLiveSecretRowWhateverTheCaseOfItsID(t *testing.T) {
 	t.Parallel()
 	r := newSecretRig(t)
 	_, tok := r.person(t, "ann@example.com")
 	auth := []string{"Authorization", "Bearer " + tok}
 	_, id := r.create(t, confClient, auth)
 	post := func(client string) int {
-		c, _, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"client":"`+client+`"}`, auth...)
+		c, _, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"oauth_client_id":"`+client+`"}`, auth...)
 		return c
 	}
 	if c := post(strings.ToUpper(id)); c != 201 {
@@ -317,7 +323,7 @@ func TestAClientSecretIsStoredWithTheCanonicalClientID(t *testing.T) {
 		t.Errorf("the canonical id after it: %d, want 409 (one live secret row)", c)
 	}
 	var stored string
-	if err := r.pool.QueryRow(context.Background(), `SELECT client FROM oauth_client_secrets`).Scan(&stored); err != nil || stored != id {
+	if err := r.pool.QueryRow(context.Background(), `SELECT oauth_client_id::text FROM oauth_client_secrets`).Scan(&stored); err != nil || stored != id {
 		t.Errorf("stored client %q, want the canonical %q: %v", stored, id, err)
 	}
 }

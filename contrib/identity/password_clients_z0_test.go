@@ -15,7 +15,7 @@ func appGrant(t *testing.T, r *tokRig, id string) string {
 	t.Helper()
 	ctx := context.Background()
 	var gid string
-	if err := r.pool.QueryRow(ctx, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor, client_id, scopes, audience, consent_kind, consent_amr, consent_auth_time)
+	if err := r.pool.QueryRow(ctx, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind, consent_amr, consent_auth_time)
 		VALUES (gen_random_uuid(), 1, now() - interval '1 minute', now() - interval '1 minute', $1, 'app1', 'notes:read', 'x', 'person', 'pwd', now()) RETURNING id::text`, id).Scan(&gid); err != nil {
 		t.Fatal(err)
 	}

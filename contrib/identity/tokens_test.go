@@ -231,8 +231,8 @@ func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody
 	key, digest := newToken(prefixKey)
 	k.key = key
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor, prefix, scopes, audience, minted_by_family, kind, digest, status, minted_by_token)
-			SELECT gen_random_uuid(), 1, now(), now(), $1, $1, $2, $1, $3, $4, $5, t.family::text, $7, $8, 'active', $6::text FROM identity.token t WHERE t.id = $6::text::uuid RETURNING id::text`,
+		return tx.QueryRow(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor_id, prefix, scopes, audience, minted_by_family, kind, digest, status, minted_by_token)
+			SELECT gen_random_uuid(), 1, now(), now(), $1::text, $1::text, $2, $1::text::uuid, $3, $4, $5, t.family::text, $7, $8, 'active', $6::text FROM identity.token t WHERE t.id = $6::text::uuid RETURNING id::text`,
 			caller, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), tokenID, b.Kind, hex.EncodeToString(digest)).Scan(&k.id)
 	})
 	return k, err
@@ -585,6 +585,11 @@ func TestDisabledAndDeletedUsers(t *testing.T) {
 	_, _ = pool.Exec(ctx, `UPDATE users SET deleted_at = now() WHERE id = $1`, id) // z0's soft delete
 	_, err := m.Verify(ctx, acc)
 	refused(t, err, "a soft-deleted user")
+	for _, q := range []string{`DELETE FROM sessions WHERE user_id = $1`, `DELETE FROM api_keys WHERE actor_id = $1`} { // a record names its user by a foreign key
+		if _, err := pool.Exec(ctx, q, id); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
@@ -730,8 +735,8 @@ func TestPruneTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := m.Prune(appCtx(m))     // the expired key is the module's delete through the engine: the context of an app
-	if err != nil || n != 2500+2+1 { // the expired family and the expired key; the revoked family lives until it expires
+	n, err := m.Prune(appCtx(m))       // the expired key is the module's delete through the engine: the context of an app
+	if err != nil || n != 2500+2+1+1 { // the expired family and the expired key, and the record of the revoked family (its family has lapsed: the mirror lowered its expiry); the revoked tokens live until they expire
 		t.Errorf("pruned %d, %v", n, err)
 	}
 	if _, err := m.Verify(ctx, str(live, "access_token")); err != nil {

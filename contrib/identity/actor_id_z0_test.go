@@ -36,7 +36,7 @@ func TestUserAndKeyTakeNoChosenID(t *testing.T) {
 	for _, c := range []struct{ path, body string }{
 		{"/users", `{"id":"` + chosen + `","email":"eve@example.com","email_key":"eve@example.com"}`},
 		{"/users", `{"id":"` + id + `","email":"eve@example.com","email_key":"eve@example.com"}`}, // the id of an existing user
-		{"/api_keys", `{"id":"` + chosen + `","name":"k","actor":"` + id + `","scopes":"x","audience":"y"}`},
+		{"/api_keys", `{"id":"` + chosen + `","name":"k","actor_id":"` + id + `","scopes":"x","audience":"y"}`},
 	} {
 		code, out, _ := r.do(t, "POST", c.path, access, c.body)
 		if b := fmt.Sprint(out); code != 400 || !strings.Contains(b, "invalid_id") {

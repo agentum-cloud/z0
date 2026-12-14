@@ -84,7 +84,8 @@ type Handler struct {
 	Attempts int
 	// Needs are the writes this handler makes as itself with [AsHandler], each of which the app must have a row for $request.handler =
 	// Name: the start of the app refuses to run, naming it, when the table in force of the resource has none that admits Op (Experimental).
-	// They need PostgreSQL: the check runs a [Do].
+	// An entry {Resource, OpGet} is the read of a record of that resource as the handler: the check A of a write that names an edge reads the
+	// edge's target under the writer's get, so a handler that writes such a record needs the row. They need PostgreSQL: the check runs a [Do].
 	Needs []Need
 	// Only are the writes this handler alone makes: a request for one that does not carry this handler's mark ([AsHandler], [AsHandlerFor], a
 	// Hook's write inside their Do, the handler's write-back) is refused with [ErrForbidden] before any row is asked, so no row and no
@@ -140,30 +141,36 @@ var handlerName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 // that takes the same name. Only core's own registration (newConfig) may take one; every WithHandler of one is refused.
 var reservedName = regexp.MustCompile(`^z0_`)
 
+// isWrite says op is a write operation.
+func isWrite(op Op) bool {
+	return slices.Contains([]Op{OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore, OpErase}, op)
+}
+
+// namedWrite is the fault of an entry n of a handler's Only or Needs (member), nil when it is none: it names no resource of the app, or neither a
+// write operation nor an action of the resource, nor, for a Need (reads), a get: the read check A of the handler's write of an edge makes of its target.
+func namedWrite(rs []model.Resource, h, member string, n Need, reads bool) error {
+	i := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == n.Resource })
+	if i < 0 {
+		return fmt.Errorf("WithHandler %q: the %s names %q, which is no resource of the app", h, member, n.Resource)
+	}
+	if isWrite(n.Op) || reads && n.Op == OpGet {
+		return nil
+	}
+	if _, ok := rs[i].MoveByName(string(n.Op)); !ok {
+		return fmt.Errorf("WithHandler %q: the %s of %q names %q, which is neither a write operation nor an action of the resource", h, member, n.Resource, n.Op)
+	}
+	return nil
+}
+
 // handlerFault is why the handlers are refused, nil when none is: the one name space of the marks, so a Name that is empty, not allowed, the
 // reserved (z0_, unless z0's own code registers it) or used twice, a member out of bounds, a Func-less handler with a member only the outbox reads, a Need that names no resource
-// or no write operation.
+// or no write operation, action or get.
 func (c config) handlerFault(rs []model.Resource) error {
 	seen := map[string]bool{}
 	var errs []error
-	isWrite := func(op Op) bool {
-		return slices.Contains([]Op{OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore, OpErase}, op)
-	}
-	// write checks that n names a resource of the app and a write operation or an action of it
-	write := func(h, member string, n Need) {
-		i := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == n.Resource })
-		switch {
-		case i < 0:
-			errs = append(errs, fmt.Errorf("WithHandler %q: the %s names %q, which is no resource of the app", h, member, n.Resource))
-		case !isWrite(n.Op):
-			if _, ok := rs[i].MoveByName(string(n.Op)); !ok {
-				errs = append(errs, fmt.Errorf("WithHandler %q: the %s of %q names %q, which is neither a write operation nor an action of the resource", h, member, n.Resource, n.Op))
-			}
-		}
-	}
 	for _, h := range c.marks {
 		for _, n := range h.Only {
-			write(h.Name, "Only", n)
+			errs = append(errs, namedWrite(rs, h.Name, "Only", n, false))
 		}
 		for _, n := range h.Confirms { // an action (Only's entry is checked above to name one), never a write operation, and an entry of this handler's own Only
 			switch {
@@ -255,7 +262,7 @@ func (c config) handlerFault(rs []model.Resource) error {
 		}
 		seen[h.Name] = true
 		for _, n := range h.Needs {
-			write(h.Name, "Need", n)
+			errs = append(errs, namedWrite(rs, h.Name, "Need", n, true))
 		}
 	}
 	return errors.Join(errs...)

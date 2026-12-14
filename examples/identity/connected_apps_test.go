@@ -91,7 +91,7 @@ func (r *rig) end(token, id string) (int, http.Header) {
 
 func (r *rig) grantID(email, clientID string) (id string) {
 	r.t.Helper()
-	if err := r.pool.QueryRow(context.Background(), `SELECT g.id::text FROM oauth_grants g JOIN users u ON u.id::text = g.actor WHERE u.email = $1 AND g.client_id = $2 AND g.revoked_at IS NULL`, email, clientID).Scan(&id); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT g.id::text FROM oauth_grants g JOIN users u ON u.id = g.actor_id WHERE u.email = $1 AND g.client_id = $2 AND g.revoked_at IS NULL`, email, clientID).Scan(&id); err != nil {
 		r.t.Fatal(err)
 	}
 	return id
@@ -153,7 +153,7 @@ func TestAPersonListsAndDisconnectsTheirOwnApplications_Spec_ASVS_V10_4_9_V10_7_
 	if st, _, _ := r.rest("", "GET", "/oauth_grants"); st != 401 {
 		t.Errorf("no token: %d", st)
 	}
-	before := r.count(`SELECT count(*) FROM identity.token WHERE actor::text = (SELECT actor FROM oauth_grants WHERE id = $1::uuid) AND client_id IS NULL AND revoked_at IS NULL`, idA)
+	before := r.count(`SELECT count(*) FROM identity.token WHERE actor = (SELECT actor_id FROM oauth_grants WHERE id = $1::uuid) AND client_id IS NULL AND revoked_at IS NULL`, idA)
 	if st, _ := r.end(ann, idA); st != 204 {
 		t.Fatalf("ann ends her grant: %d", st)
 	}
@@ -163,7 +163,7 @@ func TestAPersonListsAndDisconnectsTheirOwnApplications_Spec_ASVS_V10_4_9_V10_7_
 	if n := r.count(`SELECT count(*) FROM identity.token WHERE grant_id = $1::uuid AND revoked_at IS NULL`, idA); n != 0 {
 		t.Errorf("%d live tokens hang on the ended grant", n)
 	}
-	if after := r.count(`SELECT count(*) FROM identity.token WHERE actor::text = (SELECT actor FROM oauth_grants WHERE id = $1::uuid) AND client_id IS NULL AND revoked_at IS NULL`, idA); after != before {
+	if after := r.count(`SELECT count(*) FROM identity.token WHERE actor = (SELECT actor_id FROM oauth_grants WHERE id = $1::uuid) AND client_id IS NULL AND revoked_at IS NULL`, idA); after != before {
 		t.Errorf("her own logins: %d live before, %d after", before, after)
 	}
 	if st, _ := r.end(ann, idA); st != 404 {

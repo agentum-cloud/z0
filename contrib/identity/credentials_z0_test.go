@@ -69,7 +69,7 @@ func (c *credRig) copyKey(t *testing.T, n int, digest string) {
 	extra := `jsonb_build_object('id', gen_random_uuid(), 'digest', encode(sha256(g::text::bytea), 'hex'))`
 	args := []any{n}
 	if digest != "" {
-		extra = `jsonb_build_object('id', gen_random_uuid(), 'digest', $2::text, 'created_at', to_jsonb(greatest(now(), (SELECT credentials_changed_at FROM users WHERE id = k.actor::uuid) + interval '1 second')))`
+		extra = `jsonb_build_object('id', gen_random_uuid(), 'digest', $2::text, 'created_at', to_jsonb(greatest(now(), (SELECT credentials_changed_at FROM users WHERE id = k.actor_id) + interval '1 second')))`
 		args = append(args, digest)
 	}
 	if _, err := c.r.pool.Exec(context.Background(), `INSERT INTO api_keys SELECT (jsonb_populate_record(NULL::api_keys, to_jsonb(k) || `+extra+`)).*
@@ -283,10 +283,10 @@ func TestAKeyMadeAtTheStampIsRefusedAndPruned(t *testing.T) {
 	t.Parallel()
 	c := newCreds(t, 0, nil)
 	ctx := context.Background()
-	if _, err := c.r.pool.Exec(ctx, `UPDATE users SET credentials_changed_at = (SELECT max(created_at) FROM api_keys WHERE actor = users.id::text) WHERE id = $1`, c.id); err != nil {
+	if _, err := c.r.pool.Exec(ctx, `UPDATE users SET credentials_changed_at = (SELECT max(created_at) FROM api_keys WHERE actor_id = users.id) WHERE id = $1`, c.id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.r.pool.Exec(ctx, `UPDATE api_keys SET created_at = (SELECT credentials_changed_at FROM users WHERE id = actor::uuid) WHERE actor = $1::text`, c.id); err != nil {
+	if _, err := c.r.pool.Exec(ctx, `UPDATE api_keys SET created_at = (SELECT credentials_changed_at FROM users WHERE id = actor_id) WHERE actor_id = $1::uuid`, c.id); err != nil {
 		t.Fatal(err)
 	}
 	for i, k := range c.keys {
@@ -409,7 +409,7 @@ func TestADenyRowCannotRefuseTheModulesProofOfTheUser(t *testing.T) {
 	t.Parallel()
 	c := newCreds(t, 0, nil)
 	deny := `{"key":"no-facts","when":{"all":[{"field":"$request.action","in":["proof","change","confirm_factor","remove_factor"]}]},"then":{"effect":"deny"}}`
-	setTable(t, c.r.srv.URL, "user", rowsTable("", deny, ownUserRow, moduleWritesUser))
+	setTable(t, c.r.srv.URL, "user", rowsTable("", deny, ownUserRow, moduleWritesUser, moduleReadsUsers))
 	if code, body := c.reset(t, "a brand new password"); code != 200 {
 		t.Fatalf("the reset under a deny row for the proof: %d %v, want 200", code, body)
 	}
@@ -437,7 +437,7 @@ func TestAResetSucceedsWhenTheRowsRefuseTheModulesDeleteOfAKey(t *testing.T) {
 	out := logInto(t)
 	c := newCreds(t, 0, nil)
 	// the deny names a field of the record: a version that denies the module's delete of every key is refused at its activation (its Need)
-	deny := `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"actor","eq":"` + c.id + `"}]},"then":{"effect":"deny"}}`
+	deny := `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"actor_id","eq":"` + c.id + `"}]},"then":{"effect":"deny"}}`
 	setTable(t, c.r.srv.URL, "api_key", rowsTable("", deny, ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow, moduleEndsKeys))
 	if code, body := c.reset(t, "a brand new password"); code != 200 {
 		t.Fatalf("the reset under a deny row for the module's key delete: %d %v, want 200", code, body)

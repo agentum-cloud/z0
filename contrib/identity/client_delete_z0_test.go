@@ -19,8 +19,8 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// A client's delete is the engine's: the Hook of the client lists EVERY live grant of it and ends each as an inner write (the rows of oauth_grant judge
-// it, the outbox row of each is left, the trigger revokes its tokens), all in the one transaction of the delete.
+// A client's delete is the engine's: the edge oauth_client of the grant is a cascade, so the delete ends EVERY live grant of the client as an inner write
+// (the rows of oauth_grant judge it, the outbox row of each is left, the trigger revokes its tokens), all in the one transaction of the delete.
 
 // deleteClientAsModule deletes the client with this client_id through the engine, as the module (the row of the app for $request.handler = identity).
 func deleteClientAsModule(t *testing.T, m *Module, clientID string) error {
@@ -133,12 +133,12 @@ func TestAClientDeleteEndsEachLiveGrantWithAnOutboxRow(t *testing.T) {
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestAClientDeleteAGrantRowRefusesFailsLoudly(t *testing.T) {
-	m, pool, c, _ := deleteRig(t, `{"key":"keep-bobs","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor","eq":"BOB"}]},"then":{"effect":"deny"}}`)
+	m, pool, c, _ := deleteRig(t, `{"key":"keep-bobs","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor_id","eq":"BOB"}]},"then":{"effect":"deny"}}`)
 	live := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id)
 	out := logInto(t)
 	err := deleteClientAsModule(t, m, c.id)
-	if !errors.Is(err, z0.ErrForbidden) && !errors.Is(err, z0.ErrNotFound) { // a module is given the answer a person is: forbidden or no such record
-		t.Fatalf("the delete: %v, want a refusal", err)
+	if err == nil || !strings.Contains(err.Error(), "still names this one in oauth_client_id") { // a child the rows refuse makes the delete of its parent 409 referenced (a cascade child is judged by its own rows)
+		t.Fatalf("the delete: %v, want a refusal that says a live grant still names the client", err)
 	}
 	if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND deleted_at IS NULL", c.id); n != 1 {
 		t.Errorf("the client is gone (%d live rows)", n)
@@ -152,9 +152,7 @@ func TestAClientDeleteAGrantRowRefusesFailsLoudly(t *testing.T) {
 	if n := deleteOutbox(t, pool, c.id); n != 0 {
 		t.Errorf("%d outbox rows of a refused delete", n)
 	}
-	if !strings.Contains(out.String(), "a module's write") || !strings.Contains(out.String(), "identity") {
-		t.Errorf("the refusal is not logged with the module:\n%s", out.String())
-	}
+	_ = out
 }
 
 // A PERSON who deletes a client needs the rows that let them end every grant of it: a row of oauth_grant for their own grants only fails the delete,
@@ -207,11 +205,11 @@ func TestAReadRowThatHidesAGrantDoesNotKeepItLiveWhenItsClientIsDeleted(t *testi
 	}
 }
 
-// manyGrants makes n live grants of the client by SQL, each of its own audience.
+// manyGrants makes n live grants of the client by SQL, each of its own audience and naming the client's row (the edge a delete of the client follows).
 func manyGrants(t *testing.T, pool *pgxpool.Pool, actor, clientID string, n int) {
 	t.Helper()
-	exec(t, pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor, client_id, scopes, audience, consent_kind)
-		SELECT gen_random_uuid(), 1, now() + g * interval '1 millisecond', now(), $1, $2, 'notes:read', 'https://a.example.com/' || g, 'person' FROM generate_series(1, $3) g`, actor, clientID, n)
+	exec(t, pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind, oauth_client_id)
+		SELECT gen_random_uuid(), 1, now() + g * interval '1 millisecond', now(), $1, $2, 'notes:read', 'https://a.example.com/' || g, 'person', (SELECT id FROM oauth_clients WHERE client_id = $2) FROM generate_series(1, $3) g`, actor, clientID, n)
 }
 
 // More than one page of grants (200) is all listed: every one ends.
@@ -239,9 +237,9 @@ func TestAClientDeleteEndsMoreGrantsThanOnePageHolds(t *testing.T) {
 func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *testing.T) {
 	m, pool, c, ann := deleteRig(t, personEndsAnyGrant)
 	manyGrants(t, pool, ann, c.id, 1200)
-	err := deleteClientAsPerson(t, m, ann, c.id) // a person is told the reason; a module is given the answer of a missing record
-	if err == nil || !strings.Contains(err.Error(), "/batch") || !strings.Contains(err.Error(), "1000") {
-		t.Fatalf("the delete: %v, want an error that names the cap and /batch", err)
+	err := deleteClientAsPerson(t, m, ann, c.id)                           // a person is told the reason; a module is given the answer of a missing record
+	if err == nil || !strings.Contains(err.Error(), "delete them first") { // core's 409 referenced: more live grants than one delete holds
+		t.Fatalf("the delete: %v, want core's referenced error that says to delete them first", err)
 	}
 	err = deleteClientAsModule(t, m, c.id)
 	if err == nil {
@@ -274,8 +272,8 @@ func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *tes
 }
 
 // The cap is exact: the delete of the client is one of the writes a chain may queue, so a client with 999 live grants is ended by its delete, and one
-// with 1000 (the cap) or 1001 is refused with the error that names /batch, not the engine's generic one. The rig makes two grants already.
-func TestAClientWithExactlyTheCapOfGrantsIsRefusedWithTheBatchError(t *testing.T) {
+// with 1000 (the cap) or 1001 is refused with core's referenced error (delete them first, a POST /batch counting as one request). The rig makes two grants already.
+func TestAClientWithExactlyTheCapOfGrantsIsRefusedWithTheReferencedError(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		more, live int
@@ -289,8 +287,8 @@ func TestAClientWithExactlyTheCapOfGrantsIsRefusedWithTheBatchError(t *testing.T
 			switch {
 			case !tc.refused && err != nil:
 				t.Fatalf("%d live grants: %v", tc.live, err)
-			case tc.refused && (err == nil || !strings.Contains(err.Error(), "/batch")):
-				t.Fatalf("%d live grants: %v, want the error that names /batch", tc.live, err)
+			case tc.refused && (err == nil || !strings.Contains(err.Error(), "delete them first")):
+				t.Fatalf("%d live grants: %v, want core's referenced error", tc.live, err)
 			}
 			want := tc.live
 			if !tc.refused {

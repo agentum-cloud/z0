@@ -47,7 +47,7 @@ func TestAClientTokenIsHeldToItsScopesByZ0_RESTAndMCP(t *testing.T) {
 	client := func(token string, scopes ...string) string {
 		tok := "z0at_" + token + strings.Repeat("Q", 43-len(token))
 		r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id)
-			SELECT sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'access', gen_random_uuid(), actor, $2::text[], ARRAY[$3, $4], now(), amr, now() + interval '1 hour', 'person', 'client-1', 'client-1', gen_random_uuid()
+			SELECT sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'access', gen_random_uuid(), actor, $2::text[], ARRAY[$3, $4], now(), amr, now() + interval '1 hour', 'person', 'client-1', 'client-1', NULL
 			FROM identity.token WHERE kind = 'access' AND client_id IS NULL LIMIT 1`, tok, scopes, resource, resource+"/mcp")
 		return tok
 	}

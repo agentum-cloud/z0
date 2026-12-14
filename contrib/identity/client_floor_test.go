@@ -77,7 +77,7 @@ func TestTheModuleSetsTheElevatingValues(t *testing.T) {
 		t.Fatalf("the client as read: %+v %v %v", c, found, err)
 	}
 	var stored, by string
-	if err := pool.QueryRow(ctx, `SELECT s.secret, c.created_by FROM oauth_clients c JOIN oauth_client_secrets s ON s.client = c.id::text WHERE c.client_id = $1`, id).Scan(&stored, &by); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT s.secret, c.created_by FROM oauth_clients c JOIN oauth_client_secrets s ON s.oauth_client_id = c.id WHERE c.client_id = $1`, id).Scan(&stored, &by); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(stored, secret) || by != adminActor {

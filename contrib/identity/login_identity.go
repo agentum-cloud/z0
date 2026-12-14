@@ -50,12 +50,14 @@ func (LoginIdentity) Indexes() []z0.Index {
 // linkOnly is the one write of a link the module alone makes: the create, inside the person's action link.
 var linkOnly = []z0.Need{{Resource: "login_identity", Op: z0.OpCreate}}
 
-// linkSeed is the table of login_identity the module seeds: its own create and its own delete (the cleanup after a credential change), and a
-// person's read and unlink of their own links.
-const linkSeed = `{"name":"login_identity","resource":"login_identity","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
+// linkSeed is the table of login_identity the module seeds: its own create and its own delete (the cleanup after a credential change), a
+// person's read and unlink of their own links, and the end of a link whose user is gone (ends-with-user: the cascade of the user's delete, judged
+// as any delete).
+const linkSeed = `{"name":"login_identity","resource":"login_identity","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"inputs":[` + userLiveInput + `],"rows":[` +
 	`{"key":"identity-writes-link","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},` +
 	`{"key":"module-ends-links","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}},` +
-	`{"key":"own-links","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"user_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}]}}`
+	`{"key":"own-links","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"user_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
+	endsWithUserRow + `]}}`
 
 // selLinked is the ONE statement of [Module.Linked] ($1 issuer, $2 subject, $3 the iat): the live link of exactly the pair, whose user is neither
 // disabled nor gone, made after the user's last credential change or factor reset (the link is a grant of its user), for a token issued after the

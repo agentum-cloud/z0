@@ -25,18 +25,18 @@ import (
 const (
 	allowAllRow = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
 	ownUserRow  = `{"key":"own-user","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
-	ownKeyReads = `{"key":"own-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	ownKeyReads = `{"key":"own-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	// ownKeyWrites are two rows: a login (a direct person, which carries no scope names) and a token that holds api_keys:update or api_keys:delete (core's check)
 	ownKeyWrites = `{"key":"own-writes-login","when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},` +
-		`{"field":"$request.kind","eq":"person"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
+		`{"field":"$request.kind","eq":"person"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
 		`{"key":"own-writes","when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},` +
-		`{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+		`{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	personMints = `{"key":"person-mints","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},` +
 		`{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$request.token","eq":"access"}]},"then":{"effect":"allow"}}`
 	// personActivates lets a person activate their own pending key (a person's create is judged as the activate too, so without it every
 	// key a person makes stays pending and shows no value)
 	personActivates = `{"key":"person-activates","when":{"all":[{"field":"$request.action","eq":"activate"},{"field":"$request.kind","eq":"person"},` +
-		`{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$request.token","eq":"access"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+		`{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$request.token","eq":"access"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 )
 
 // noteRows are the rows of Note: notes:read reads, notes:write writes; a note named approve-* only a person makes (the app's own "only a
@@ -93,6 +93,11 @@ const (
 // create of the link names its user, and the check of that reference asks the rows for the module's get of the user, as the consent's does for a client
 // (identityReadsClients). It is no start requirement: an app without it refuses the proof's link, and the door answers 403 (the sign-up before it writes anything).
 const moduleReadsUsers = `{"key":"identity-reads-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
+
+// personReadsUsers is the row an app writes for whoever activates a key of another user (an administrator, for an agent's key): check A of the activate
+// asks the activator's get of the key's actor, the user the key acts as, so the activator needs a row that reads that user (the mint asks the minter's
+// own, ownUserRow).
+const personReadsUsers = `{"key":"persons-read-users","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
 
 // userTable, keyTable and noteTable are the tables of ownRows.
 var (

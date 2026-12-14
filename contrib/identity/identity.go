@@ -44,6 +44,11 @@ const signupMigration = "20270101000001_identity_signup_mode.sql"
 // sign-up went through, whose mode the verify asks again): New refuses a database without them.
 const doorProofMigration = "20270101000002_identity_door_proof.sql"
 
+// edgesMigration is the file that makes the references of the tables edges: sessions.user_id, api_keys.actor_id, oauth_grants.actor_id and oauth_clients.actor_id
+// (uuid, a foreign key to users), oauth_client_secrets.oauth_client_id, the foreign key of identity.token.grant_id, no oauth_clients.owner, and the
+// functions identity.grant_ended, identity.issued_max and identity.key_minter_check on the new names: New refuses a database without them.
+const edgesMigration = "20270101000003_identity_edges.sql"
+
 // keyMinterMigration is the file whose trigger function holds a key's scopes and audience within its minter's token at the mint, and at an
 // activate asks only that the activator's token is live: core makes and activates the key, the Hook no longer checks it. New refuses a
 // database that still has an earlier function (20261220000000, which holds nothing, or 20261231000003, which ties an activate to the key's actor).
@@ -119,8 +124,8 @@ type Module struct {
 	leftKeys  time.Duration // how long the deletes of the keys a reset left (more than one Do ends) may run after its commit
 }
 
-// probeSQL is the one probe of [New], twelve booleans in the order of its Scan (the last two: the pair columns of identity.otp, then the table of used
-// proofs and the client column): the index of the newest migration of the module, valid (the earlier ones
+// probeSQL is the one probe of [New], thirteen booleans in the order of its Scan (the last three: the pair columns of identity.otp, the table of used
+// proofs and the client column, then the edges of sessions and keys): the index of the newest migration of the module, valid (the earlier ones
 // come before it, and the table users and api_keys, which its first file references, with them), the key trigger of 20261216000000 where the key
 // table has one (the publication wait lives only there) and the column kind of the resource APIKey, which the app generates; then one flag for each
 // later migration (the keys, the credential stamp, the marks, the sessions, the key minter, the second factor and the links).
@@ -153,7 +158,11 @@ const probeSQL = `SELECT
 		  AND EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.issued_max') AND prosrc LIKE '%login_identities%'),
 		(SELECT count(*) FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'otp' AND column_name IN ('link_issuer', 'link_subject')) = 2,
 		to_regclass('identity.proof_used') IS NOT NULL
-		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'otp' AND column_name = 'signup_client')`
+		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'otp' AND column_name = 'signup_client'),
+		EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'sessions' AND column_name = 'user_id' AND data_type = 'uuid')
+		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'actor_id' AND data_type = 'uuid')
+		  AND EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.key_minter_check') AND prosrc LIKE '%actor_id%')
+		  AND EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.issued_max') AND prosrc LIKE '%actor_id%')`
 
 // New checks that the tables exist in the database of pool (the table users and the schema identity: see [Migrations]) and
 // starts the module. pool must be the primary: the throttle counts its own commits.
@@ -166,8 +175,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if err != nil {
 		return nil, err
 	}
-	var migrated, keyKind, keyDigest, credentials, failedAt, marks, sessions, keyMinter, mfaFields, logins, signupPairs, doorProofs bool
-	if err := pool.QueryRow(ctx, probeSQL).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter, &mfaFields, &logins, &signupPairs, &doorProofs); err != nil {
+	var migrated, keyKind, keyDigest, credentials, failedAt, marks, sessions, keyMinter, mfaFields, logins, signupPairs, doorProofs, edges bool
+	if err := pool.QueryRow(ctx, probeSQL).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter, &mfaFields, &logins, &signupPairs, &doorProofs, &edges); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	if !migrated {
@@ -206,6 +215,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if !doorProofs {
 		return nil, errors.New("identity: the table identity.proof_used or the column signup_client of identity.otp do not exist: apply " + doorProofMigration + " of identity.Migrations() (a proof of a sign-up or an accept works once, and a verify asks its client's mode again)")
 	}
+	if !edges {
+		return nil, errors.New("identity: the columns public.sessions.user_id and public.api_keys.actor_id (uuid, edges to users) or the functions identity.key_minter_check and identity.issued_max on them do not exist: apply " + edgesMigration + " of identity.Migrations() (a session, a key, a grant and a client name their user by an edge; a user's delete ends what is theirs)")
+	}
 	if cfg.SignupOpen && cfg.Issuer != "" {
 		return nil, errors.New("identity: Config.SignupOpen is the global switch of a module without the provider: with Config.Issuer the mode of each client (the field signup of oauth_clients, which a static client's seed record gives) decides who may sign up")
 	}
@@ -222,7 +234,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			  AND pg_get_constraintdef(c.oid) LIKE 'EXCLUDE USING btree (alg WITH =, status WITH =) WHERE (%''active''%''next''%deleted_at IS NULL%') AND to_regclass('identity.signing_horizon') IS NOT NULL,
 			to_regclass('identity.auth_request') IS NOT NULL AND to_regclass('public.client_metadata') IS NOT NULL AND to_regclass('public.oauth_clients') IS NOT NULL AND to_regproc('identity.client_deleted') IS NOT NULL
 			  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_grant') AND indisvalid)
-			  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.oauth_grants_actor_client_id_audience_key') AND indisvalid)
+			  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.oauth_grants_actor_id_client_id_audience_key') AND indisvalid)
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'auth_request' AND column_name = 'hint_sub')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'auth_request' AND column_name = 'max_age')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'id_token_alg')
@@ -231,7 +243,13 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'signup')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'client_metadata' AND column_name = 'deleted_at')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_grants' AND column_name = 'consent_amr')
-			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_grants' AND column_name = 'consent_auth_time'),
+			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_grants' AND column_name = 'consent_auth_time')
+			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_grants' AND column_name = 'actor_id' AND data_type = 'uuid')
+			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'actor_id' AND data_type = 'uuid')
+			  AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'owner')
+			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_client_secrets' AND column_name = 'oauth_client_id' AND data_type = 'uuid')
+			  AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('identity.token') AND conname = 'token_grant_id_fkey' AND convalidated)
+			  AND EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.grant_ended') AND prosrc LIKE '%actor_id%'),
 			EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.client_deleted') AND prosrc NOT LIKE '%oauth_grants%')`).Scan(&keys, &prov, &clientTrigger); err != nil {
 			return nil, fmt.Errorf("identity: %w", err)
 		}
@@ -239,7 +257,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the table signing_keys is missing or old: add identity.SigningKey to the schemas, run z0 migrate diff, then apply 20261203000003_identity_signing_keys.sql, 20261203000004_identity_signing_keys_index.sql, 20261212000000_identity_signing_key_fixed.sql, 20261213000000_identity_signing_key_deferred.sql and 20261214000000_identity_signing_horizon.sql of identity.Migrations()")
 		}
 		if !prov {
-			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql, 20261204000002_identity_oauth_grants_index.sql, 20261205000000_identity_client_metadata.sql, 20261206000000_identity_oidc.sql, 20261207000000_identity_logout.sql, 20261219000000 to 20261219000002 (a grant for each resource), 20261229000000_identity_grant_consent_login.sql (the columns consent_amr and consent_auth_time of oauth_grants) and " + clientMetadataMigration + " (the cache of the client metadata documents, the resource ClientMetadata of the schema public) of identity.Migrations(), and the members id_token_alg, post_logout_redirect_uris and signup of OAuthClient (z0 migrate diff)")
+			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql, 20261204000002_identity_oauth_grants_index.sql, 20261205000000_identity_client_metadata.sql, 20261206000000_identity_oidc.sql, 20261207000000_identity_logout.sql, 20261219000000 to 20261219000002 (a grant for each resource), 20261229000000_identity_grant_consent_login.sql (the columns consent_amr and consent_auth_time of oauth_grants), " + edgesMigration + " (the edges actor_id and oauth_client_id, no owner, the foreign key of identity.token.grant_id) and " + clientMetadataMigration + " (the cache of the client metadata documents, the resource ClientMetadata of the schema public) of identity.Migrations(), and the members id_token_alg, post_logout_redirect_uris and signup of OAuthClient (z0 migrate diff)")
 		}
 		if !clientTrigger {
 			return nil, errors.New("identity: the trigger identity.client_deleted still ends the grants of a deleted client in SQL, which no row of the application judges: apply " + clientDeletedMigration + " of identity.Migrations() (the delete of a client then ends them through the engine)")
@@ -290,6 +308,8 @@ func (m *Module) Resources() []z0.Interface {
 // engine as the module itself adds its Need here.
 func (m *Module) needs() []z0.Need {
 	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}, {Resource: "session", Op: z0.OpCreate}, // a revoked key, the keys a password reset ends after its commit, the hourly prune of the keys that expired; the create of a user (its proof, change and factor are Confirms: no row); the record of each login
+		{Resource: "session", Op: z0.OpDelete},                                                       // the hourly prune of the records whose family lapsed
+		{Resource: "user", Op: z0.OpGet},                                                             // check A of every write of the module that names a user (a session, a link, a consent, a machine client) reads the target as the module: the edge's target is read as itself
 		{Resource: "login_identity", Op: z0.OpCreate}, {Resource: "login_identity", Op: z0.OpDelete}} // the link the action link makes; the links a credential change ends after its commit
 	if !m.provider() {
 		return own // the grants and the rest are the provider's

@@ -41,8 +41,8 @@ func TestAClientCreatedByAPersonThroughTheAPIHasTheSourceAPI_Spec_MCPauthsec9(t 
 	}
 	// no write changes it: an owner who may update the client (an open row) cannot make it the operator's
 	r.mode.Store("open")
-	var id, cid, owner string
-	if err := r.pool.QueryRow(context.Background(), `SELECT id, client_id, owner FROM oauth_clients WHERE name = 'Notes 0'`).Scan(&id, &cid, &owner); err != nil {
+	var id, cid string
+	if err := r.pool.QueryRow(context.Background(), `SELECT id, client_id FROM oauth_clients WHERE name = 'Notes 0'`).Scan(&id, &cid); err != nil {
 		t.Fatal(err)
 	}
 	_, _, h := r.do(t, "GET", "/oauth_clients/"+id, "", "", auth...)
@@ -50,7 +50,7 @@ func TestAClientCreatedByAPersonThroughTheAPIHasTheSourceAPI_Spec_MCPauthsec9(t 
 	for _, method := range []string{"PATCH", "PUT"} {
 		body := `{"source":"static"}`
 		if method == "PUT" {
-			body = `{"client_id":"` + cid + `","owner":"` + owner + `","name":"Notes 0","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","signup":"closed","source":"static"}`
+			body = `{"client_id":"` + cid + `","name":"Notes 0","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","signup":"closed","source":"static"}`
 		}
 		c, out, _ := r.do(t, method, "/oauth_clients/"+id, "application/json", body, append(auth, "If-Match", etag)...)
 		t.Logf("%s: %d %v", method, c, out)
@@ -58,12 +58,16 @@ func TestAClientCreatedByAPersonThroughTheAPIHasTheSourceAPI_Spec_MCPauthsec9(t 
 			t.Errorf("%s of the source: %d, now %q", method, c, got)
 		}
 	}
-	// 18.27b P7: client_id and owner are Immutable, so core's 400 immutable answers a change of either (the Hook's hand check, a 422, is gone)
-	for _, f := range []string{"client_id", "owner"} {
+	// 18.27b P7: client_id is Immutable, so core's 400 immutable answers a change of it (the Hook's hand check, a 422, is gone)
+	for _, f := range []string{"client_id"} {
 		c, out, _ := r.do(t, "PATCH", "/oauth_clients/"+id, "application/json", `{"`+f+`":"other"}`, append(auth, "If-Match", etag)...)
 		if c != http.StatusBadRequest || !strings.Contains(fmt.Sprint(out), "immutable") {
 			t.Errorf("a PATCH of %s: %d %v, want 400 immutable", f, c, out)
 		}
+	}
+	// the actor edge is Immutable and a registrant's rows leave it out: a person's patch that names one is refused
+	if c, out, _ := r.do(t, "PATCH", "/oauth_clients/"+id, "application/json", `{"actor_id":"00000000-0000-4000-8000-0000000000b1"}`, append(auth, "If-Match", etag)...); c < 400 || c >= 500 {
+		t.Errorf("a PATCH of actor_id: %d %v, want a refusal", c, out)
 	}
 	if _, _, err := identity.AddClient(context.Background(), r.pool, identity.ClientSpec{Name: "Operator app", RedirectURIs: []string{"https://app.example.com/cb"}, Scopes: []string{"notes:read"}}); err != nil || source("Operator app") != "static" {
 		t.Errorf("a client of the operator: %v", err)

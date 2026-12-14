@@ -25,7 +25,7 @@ import (
 // api_key and oauth_grant; the old credential stops at once. The people: ann leaves, bob is the admin the rows name.
 const (
 	rsAddr    = "https://a.rs.example/api"
-	ownGrants = `{"key":"own-grants","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	ownGrants = `{"key":"own-grants","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 )
 
 // adminRow lets the user id do the actions (a list of JSON strings) on every record of the resource.
@@ -94,7 +94,7 @@ func (l *leaving) rows(t *testing.T, adminKeys, adminGrants string) {
 func (l *leaving) grant(t *testing.T, user string) (gid, access, refresh string) {
 	t.Helper()
 	ctx := context.Background()
-	if err := l.r.pool.QueryRow(ctx, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor, client_id, scopes, audience, consent_kind)
+	if err := l.r.pool.QueryRow(ctx, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
 		VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, 'notes:read notes:list offline_access', $3, 'person') RETURNING id::text`, user, l.client, resource+" "+rsAddr).Scan(&gid); err != nil {
 		t.Fatal(err)
 	}
@@ -298,8 +298,8 @@ func TestGrantPatchStillRefused(t *testing.T) {
 	_, _, h := l.r.do(t, "GET", path, l.bobTok, "")
 	for name, c := range map[string][3]string{
 		"patch":  {"PATCH", path, `{"scopes":"notes:read notes:write"}`},
-		"put":    {"PUT", path, `{"actor":"` + l.ann + `","client_id":"` + l.client + `","scopes":"notes:write","audience":"` + resource + `","consent_kind":"person"}`},
-		"create": {"POST", "/oauth_grants", `{"actor":"` + l.bob + `","client_id":"x","scopes":"notes:read","audience":"` + resource + `","consent_kind":"person"}`},
+		"put":    {"PUT", path, `{"actor_id":"` + l.ann + `","client_id":"` + l.client + `","scopes":"notes:write","audience":"` + resource + `","consent_kind":"person"}`},
+		"create": {"POST", "/oauth_grants", `{"actor_id":"` + l.bob + `","client_id":"x","scopes":"notes:read","audience":"` + resource + `","consent_kind":"person"}`},
 		"revoke": {"PATCH", path, `{"revoked_at":"2001-01-01T00:00:00Z"}`},
 	} {
 		want := 400
@@ -412,7 +412,7 @@ func TestShippedAdminRowsNeedADirectLogin(t *testing.T) {
 	for _, list := range []string{"/api_keys", "/oauth_grants"} {
 		if c, out, _ := l.r.do(t, "GET", list, adminClient, ""); c == 200 {
 			for _, it := range out["items"].([]any) {
-				if a, _ := it.(map[string]any)["actor"].(string); a == l.ann {
+				if a, _ := it.(map[string]any)["actor_id"].(string); a == l.ann {
 					t.Errorf("the admin's client token lists the record of another person at %s", list)
 				}
 			}

@@ -86,7 +86,7 @@ func newClient(t *testing.T, pool *pgxpool.Pool, edit func(*cOpts)) cfx {
 		t.Fatal(err)
 	}
 	if o.secret != "" { // the secret of a confidential client is its own row (the module writes it so: createClient)
-		exec(t, pool, `INSERT INTO oauth_client_secrets (id, version, created_at, updated_at, client, secret) SELECT gen_random_uuid(), 1, now(), now(), id::text, $2 FROM oauth_clients WHERE client_id = $1`,
+		exec(t, pool, `INSERT INTO oauth_client_secrets (id, version, created_at, updated_at, oauth_client_id, secret) SELECT gen_random_uuid(), 1, now(), now(), id, $2 FROM oauth_clients WHERE client_id = $1`,
 			id, z0.DigestOf(o.secret))
 	}
 	return cfx{id, o.secret}
@@ -619,7 +619,7 @@ func TestConsentIsAskedForEveryGrantAndAClientNameIsEscaped(t *testing.T) {
 	if code, _ := a.code(evil, "ann@example.com", chal); code == "" {
 		t.Fatal("approve gave no code")
 	}
-	if n := countWhere(t, pool, "oauth_grants", "actor = $1 AND client_id = $2 AND revoked_at IS NULL", uid, evil.id); n != 1 {
+	if n := countWhere(t, pool, "oauth_grants", "actor_id = $1 AND client_id = $2 AND revoked_at IS NULL", uid, evil.id); n != 1 {
 		t.Errorf("%d live grants", n)
 	}
 }
@@ -720,7 +720,7 @@ func TestAllowsAreRead_TheHookFillsTheClient(t *testing.T) {
 	if err := hook(ctx, z0.Request{Op: z0.OpCreate, Kind: z0.KindAgent, Actor: "bob"}, r); err != nil {
 		t.Fatal(err)
 	}
-	if r["owner"] != "bob" || r["client_id"] == "" {
+	if r["client_id"] == "" || r["source"] != sourceAPI {
 		t.Errorf("create: %v", r)
 	}
 	// an update that changes nothing passes; one that lowers the ceiling passes
@@ -752,7 +752,7 @@ func seedFamily(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, c cfx) 
 	if err := m.writeGrant(appCtx(m), bsession{actor: uid, kind: z0.KindPerson}, client{id: c.id, ceiling: "person", scopes: []string{"notes:read", "notes:write", "offline_access"}}, []string{"notes:read", "notes:write", "offline_access"}, []string{apiRes}); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND revoked_at IS NULL`, uid, c.id).Scan(&gid); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE actor_id = $1 AND client_id = $2 AND revoked_at IS NULL`, uid, c.id).Scan(&gid); err != nil {
 		t.Fatal(err)
 	}
 	fam := newUUID()

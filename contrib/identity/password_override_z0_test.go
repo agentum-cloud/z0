@@ -179,8 +179,8 @@ func TestARefusedChangeLeavesTheHashAndTheSessions(t *testing.T) {
 		name string
 		rows []string
 	}{
-		{"a deny row", []string{deny, ownUserRow, moduleWritesUser, moduleEndsOthers}},
-		{"no row for the action", []string{ownUserRow, moduleWritesUser}},
+		{"a deny row", []string{deny, ownUserRow, moduleWritesUser, moduleReadsUsers, moduleEndsOthers}},
+		{"no row for the action", []string{ownUserRow, moduleWritesUser, moduleReadsUsers}},
 	} {
 		setTable(t, r.srv.URL, "user", rowsTable("", c.rows...))
 		for action, body := range map[string]string{"change_password": `{"current":"` + r.pw + `","new":"a brand new password"}`, "change_email": `{"email":"new@example.com","current":"` + r.pw + `"}`} {
@@ -203,7 +203,7 @@ func TestARefusedChangeLeavesTheHashAndTheSessions(t *testing.T) {
 		}
 	}
 	r.mails.none(t, "refused changes")
-	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleEndsOthers))
+	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleReadsUsers, moduleEndsOthers))
 	r.sql(t, `DELETE FROM identity.attempt`)
 	if code, out, _ := r.do(t, "POST", poPath(id, "change_password"), access, `{"current":"`+r.pw+`","new":"a brand new password"}`); code != 204 {
 		t.Fatalf("with the row: %d %v", code, out)

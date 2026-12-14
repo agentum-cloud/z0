@@ -29,11 +29,17 @@ type APIKey struct {
 // Actor: the id of a key is the Via of an agent's token, so a create names none.
 func (APIKey) Actor() bool { return true }
 
-// Fields: the member `actor` is the id of the user the key acts as; it, minted_by_family and minted_by_token are the Hook's.
+// Edges: actor is the user the key acts as (the column actor_id): the minter, set by the Hook (whatever the body names). A delete of the user
+// deletes its keys, each judged by the rows of api_key. The edge is Optional only because a body is checked for required fields before the
+// Hook fills it: every key the API makes has one, and the trigger api_keys_minter_check refuses a key whose actor is not its minter's.
+func (APIKey) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("actor", User{}).Optional().Immutable().Cascade()}
+}
+
+// Fields: the members minted_by_family and minted_by_token are the Hook's, as the edge actor is.
 func (APIKey) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("name").MinLen(1).MaxLen(100).Comment("What the key is for."),
-		z0.String("actor").MaxLen(255).Filter().Immutable().HookSet().Comment("The id of the user the key acts as: the minter's, set by the Hook."),
 		z0.String("prefix").HintOf("digest", 10).Comment("The first characters of the key, to tell keys apart; none while the key is pending."),
 		z0.String("scopes").MinLen(1).MaxLen(2000).Pattern(z0.ScopeListPattern).Immutable().Comment("The scopes of the key, separated by spaces: within the minter's."),
 		z0.String("audience").MinLen(1).MaxLen(2000).Pattern(z0.ScopeListPattern).Immutable().Comment("The addresses the key is for, separated by spaces: within the minter's."),
@@ -97,7 +103,7 @@ func (k APIKey) Hook() z0.Hook {
 			return z0.ErrAsRule
 		}
 		person := p.Kind == z0.KindPerson // an activate is a person's alone: core refuses any other before the Hook (OpActivate)
-		if req.Op != z0.OpCreate && req.Old["created_kind"] == string(z0.KindPerson) && req.Old["actor"] != p.Actor {
+		if req.Op != z0.OpCreate && req.Old["created_kind"] == string(z0.KindPerson) && req.Old["actor_id"] != p.Actor {
 			return z0.ErrAsRule // the key acts as a person and its secret is shown to that person only; an approver approves, the person activates
 		}
 		kind, _ := rec["kind"].(string)
@@ -120,6 +126,9 @@ func (k APIKey) Hook() z0.Hook {
 func (k APIKey) mint(ctx context.Context, p z0.Principal, rec map[string]any, kind string) error {
 	if kind == "" {
 		return z0.FieldError{Field: "/kind", Code: "required", Detail: "kind is required: agent or service, never person"}
+	}
+	if rec["actor_id"] != nil { // the edge is no HookSet field (an edge has none): the Hook closes it to the client itself
+		return z0.FieldError{Field: "/actor_id", Code: "generated", Detail: "the actor of a key is its minter: set by the module, never by a client"}
 	}
 	var errs []error
 	if s, _ := rec["scopes"].(string); len(strings.Fields(s)) > maxKeyScopes {
@@ -147,7 +156,7 @@ func (k APIKey) mint(ctx context.Context, p z0.Principal, rec map[string]any, ki
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
-	rec["actor"] = p.Actor
+	rec["actor_id"] = p.Actor
 	if sid, _ := p.Claims["sid"].(string); sid != "" {
 		rec["minted_by_family"] = sid
 	}

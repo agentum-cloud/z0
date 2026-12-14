@@ -181,7 +181,7 @@ func TestIntrospectionSaysTheLoginOfAToken_Spec_RFC9470_7(t *testing.T) {
 		t.Errorf("after a refresh: %v, login at %d", got, login)
 	}
 	key, d := newToken(prefixKey)
-	exec(t, pool, `INSERT INTO api_keys (id, version, created_at, updated_at, name, actor, prefix, scopes, audience, kind, status, digest, minted_by_token)
+	exec(t, pool, `INSERT INTO api_keys (id, version, created_at, updated_at, name, actor_id, prefix, scopes, audience, kind, status, digest, minted_by_token)
 		VALUES (gen_random_uuid(), 1, now(), now(), 'k', $1, 'z0k_ffffff', 'notes:read', $2, 'agent', 'active', encode($3, 'hex'), '')`, ann, rsA, d)
 	if got := about(t, m, rsa, key); got["active"] != true || got["acr"] != nil || got["amr"] != nil || got["auth_time"] != nil {
 		t.Errorf("a key: %v", got)

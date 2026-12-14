@@ -21,8 +21,8 @@ import (
 const (
 	// the rows of an app that lets a person consent for themselves at any kind (a client's ceiling lowers the kind of the consent: the shipped
 	// rows of testdata/tables.json name person only)
-	personCreates = `{"key":"person-creates","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
-	personPatches = `{"key":"person-widens","when":{"all":[{"field":"$request.action","eq":"widen"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	personCreates = `{"key":"person-creates","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	personPatches = `{"key":"person-widens","when":{"all":[{"field":"$request.action","eq":"widen"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	allowEveryOne = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
 )
 
@@ -45,7 +45,7 @@ func TestAConsentLeavesTheOutboxRowOfTheCreateAndOfTheWidening(t *testing.T) {
 		t.Fatalf("the first consent: %d %v", w.Code, w.Header())
 	}
 	rows := `SELECT count(*) FROM z0_outbox o JOIN oauth_grants g ON g.id = o.record_id WHERE o.resource = 'oauth_grant' AND o.op = $1 AND o.handler = 'grants'
-		AND o.actor = $2 AND g.actor = $2 AND g.version = $3`
+		AND o.actor = $2 AND g.actor_id::text = $2 AND g.version = $3`
 	if n := countRows(t, pool, rows, "create", uid, 1); n != 1 {
 		t.Errorf("%d outbox rows of the create by the person, want 1", n)
 	}
@@ -115,12 +115,12 @@ func TestAPersonsOwnWriteOfAGrantIsRefusedByOnly(t *testing.T) {
 		t.Fatalf("the consent: %d %v", w.Code, w.Header())
 	}
 	var gid string
-	if err := pool.QueryRow(t.Context(), `SELECT id::text FROM oauth_grants WHERE actor = $1`, uid).Scan(&gid); err != nil {
+	if err := pool.QueryRow(t.Context(), `SELECT id::text FROM oauth_grants WHERE actor_id = $1`, uid).Scan(&gid); err != nil {
 		t.Fatal(err)
 	}
 	who := z0.Principal{Actor: uid, Kind: z0.KindPerson}
 	err := z0.Do(appCtx(m), z0.As(who), func(tx z0.Tx) error {
-		_, e := tx.Create("oauth_grant", map[string]any{"actor": uid, "client_id": "other", "scopes": "notes:read", "audience": apiRes, "consent_kind": "person"})
+		_, e := tx.Create("oauth_grant", map[string]any{"actor_id": uid, "client_id": "other", "scopes": "notes:read", "audience": apiRes, "consent_kind": "person"})
 		return e
 	})
 	if !errors.Is(err, z0.ErrForbidden) {

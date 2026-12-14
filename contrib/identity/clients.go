@@ -70,12 +70,13 @@ func admitted(ctx context.Context, q queryer, clientID string, modes ...string) 
 
 // OAuthClient is the resource of the OAuth clients of the provider, the table oauth_clients: who may write one (register it, change its
 // redirect addresses, its scopes, its ceiling) is for the rows of the policy, with the kind and the actor of the requester and the record
-// as it is. The module's Hook fills client_id (random) and owner (the requester). What widens a client (trusted, pkce_required false, a person
+// as it is. The module's Hook fills client_id (random); who registered the client is its created_by. What widens a client (trusted, pkce_required false, a person
 // ceiling, a resource, an actor, a way of authenticating but none, a sign-in mode but closed) is for the rows: a registrant's rows state the safe values in their
 // conditions on a create and list the fields a patch may change. A confidential client's secret is not here: it is the row of [OAuthClientSecret]
-// (a public, dynamic or CIMD client has none). The Hook of a delete ends every live grant of the client through the engine
-// (a delete of oauth_grant for each, as an inner write of the delete): the rows of oauth_grant must let the actor of the delete end them,
-// so a person who deletes a client needs a row for that; a client with 1000 grants or more is refused until its grants are ended through the API (a /batch of their deletes).
+// (a public, dynamic or CIMD client has none). A delete of the client deletes its secret and every live grant that names it (the edges are
+// cascades, each child a delete of its own as an inner write of the delete): the rows of oauth_client_secret and oauth_grant must let the actor of
+// the delete end them, so a person who deletes a client needs a row for that; a client with 1000 grants or more is refused (409 referenced) until
+// its grants are ended through the API (a /batch of their deletes).
 type OAuthClient struct {
 	z0.Schema
 	declared []string // the scopes the application declares (set by the module's Resources); nil: the Hook does not check them, issuance still does
@@ -97,23 +98,25 @@ func (OAuthClient) Fields() []z0.Field {
 		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and the rows admit it."),
 		z0.Enum("source").Values(sourceStatic, sourceAPI, sourceDynamic).Default(sourceAPI).Immutable().Comment("How the client was made: static by the operator, api through the API (written by the module, never by the request), dynamic by the client itself. A dynamic client never carries trusted or pkce_required false."),
 		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the module's own write; a registrant's rows leave it out."),
-		z0.String("actor").MaxLen(36).Optional().Immutable().Comment("The id of the user a machine acts as: a client with one signs in as itself (client_credentials) and has no redirect address. Set by an administrator's create (the rows of the app admit it); a registrant's rows leave it out."),
-		z0.String("owner").MaxLen(255).Optional().Immutable().Filter().Comment("The id of the user who registered the client."),
 		z0.Enum("signup").Values(modeClosed, modeInvitation, modeOpen).Optional().Filter().Comment("What a sign-in through this client may do for a person with no account: closed admits nothing, invitation admits the accept of an invitation, open admits that and a sign-up. Required at a create, with no default: the admin (or the deploy) picks it; a registrant's rows admit closed only. A registered client has none, which admits nothing; clearing it fails closed."),
 	}
 }
 
+// Edges: actor is the user a machine acts as (the column actor_id): a client with one signs in as itself (client_credentials) and has no redirect
+// address. Set by the module's own write (a seed record) or an admin's create; a registrant's rows leave it out. It is a restrict, not a cascade: a
+// delete of the user is refused 409 referenced while a live machine client acts as them (a machine does not go with a person; the client is deleted
+// first).
+func (OAuthClient) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("actor", User{}).Optional().Immutable()}
+}
+
 // Hook completes a client and refuses a bad one. It runs for the writes of the API, and for the two writes the module makes through the engine
-// (a registration, which the context key registeringKey marks, and a delete of an unused registered client, as the module): a delete ends every
-// live grant of the client (endGrantsOfClient).
+// (a registration, which the context key registeringKey marks, and a delete of an unused registered client, as the module).
 func (o OAuthClient) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
 		case z0.OpRestore:
 			return errors.New("a client that was deleted is not restored")
-		case z0.OpDelete:
-			id, _ := req.Old["client_id"].(string)
-			return endGrantsOfClient(ctx, id)
 		case z0.OpCreate, z0.OpUpdate, z0.OpPatch:
 		default:
 			return nil
@@ -128,16 +131,12 @@ func (o OAuthClient) Hook() z0.Hook {
 			return errors.New("the module makes a static client with the id it gives")
 		}
 		// the way a client authenticates never flips (confidential or public): PKCE may be off only for a confidential client, so a client that
-		// turned public would take a code issued with no challenge. client_id and owner are Immutable: the engine refuses their change.
+		// turned public would take a code issued with no challenge. client_id is Immutable: the engine refuses its change.
 		if !create && !same(req.Old["token_endpoint_auth_method"], rec["token_endpoint_auth_method"]) {
 			return errors.New("the member token_endpoint_auth_method of a client does not change")
 		}
-		switch {
-		case registering: // POST /register: the module chose the id and the source; the owner is the requester, none for a visitor
-			rec["owner"] = ownerOf(req.Actor)
-		case operated: // the module made the client_id and the source (static), and is no owner
-		case create:
-			rec["client_id"], rec["owner"] = randomID(24), ownerOf(req.Actor)
+		if create && !registering && !operated { // POST /register chose the id and the source, the module made them for a static client (a seed record)
+			rec["client_id"] = randomID(24)
 			rec["source"] = sourceAPI // whatever the body says: static is the module's alone (a seed record), dynamic is made by POST /register
 		}
 		switch {
@@ -161,7 +160,7 @@ func (o OAuthClient) Hook() z0.Hook {
 			}
 			rec["resource"] = r
 		}
-		actor, _ := rec["actor"].(string)
+		actor, _ := rec["actor_id"].(string)
 		if actor != "" { // no redirect address: /authorize never matches, the client has the one grant client_credentials
 			if l, ok := rec["redirect_uris"].([]any); !ok || len(l) != 0 {
 				return z0.FieldError{Field: "/redirect_uris", Code: "invalid_redirect_uris", Detail: "a client with an actor signs in as itself (client_credentials) and has no redirect address"}
@@ -201,71 +200,10 @@ func checkMachine(rec map[string]any) error {
 	return nil
 }
 
-// ownerOf is the owner a client is stored with: the requester's id, or none (NULL) when nobody is signed in (a registration).
-func ownerOf(actor string) any {
-	if actor == "" {
-		return nil
-	}
-	return actor
-}
-
 // registeringKey is the context key of a registration (POST /register): its value is the client_id the module made. Only the module sets it,
 // around the Do of insertDynamic, so a request of the API never carries it and its create of a client is still an api client with an id of
 // the engine's choosing.
 type registeringKey struct{}
-
-const grantsPage = 200 // the most the Reader of a Hook lists at once
-
-// endGrantsOfClient asks the Writer of the Hook of a client's delete to delete EVERY live grant of the client (deleted_at NULL: the Reader is raw, so no
-// row of the app hides one from the list). Each is judged as the delete is, with the delete as Outer, so a row of the app that refuses the grant's
-// delete fails the client's delete, loudly, and leaves the client and every grant as they were. The trigger of the grant ends its tokens; the
-// trigger of the client revokes the rest. A delete ends fewer than grantsPerDelete grants (the writes one chain may queue, its own among them): a client with that many or more is
-// refused, before anything is queued, with an error that says to end the grants first through the API (a /batch of their deletes).
-func endGrantsOfClient(ctx context.Context, clientID string) error {
-	if clientID == "" {
-		return nil
-	}
-	rd, w := z0.ReaderFrom(ctx), z0.WriterFrom(ctx)
-	var ids []string
-	seen := map[string]bool{}
-	var after any
-	for {
-		conds := []z0.Filter{z0.Eq("client_id", clientID)}
-		if after != nil {
-			conds = append(conds, z0.Gte("created_at", after)) // oldest first: the next page starts where this one ended, and the ones seen are skipped
-		}
-		page, err := rd.List("oauth_grant", grantsPage, conds...)
-		if err != nil {
-			return err
-		}
-		fresh := 0
-		for _, g := range page {
-			after = g["created_at"]
-			if id, _ := g["id"].(string); !seen[id] {
-				seen[id] = true
-				fresh++
-				ids = append(ids, id)
-			}
-		}
-		switch {
-		case len(ids) >= grantsPerDelete:
-			return fmt.Errorf("the client has %d live grants or more, more than one delete ends: end its grants first through the API (POST /batch with a delete of each grant, up to a thousand writes a request), then delete the client", grantsPerDelete)
-		case len(page) < grantsPage:
-			for _, id := range ids {
-				if err := w.Delete("oauth_grant", id); err != nil {
-					return err
-				}
-			}
-			return nil
-		case fresh == 0:
-			return errors.New("the client has more than 200 grants made at one instant: end them first through the API (POST /batch with a delete of each grant)")
-		}
-	}
-}
-
-// grantsPerDelete is the cap of the writes the Hooks of one write may queue (a thousand), and the client's own delete is one of them: a client with this
-// many live grants or more is refused, one with fewer has them ended by its delete.
-const grantsPerDelete = 1000
 
 // randomID is n random bytes in base64url.
 func randomID(n int) string {
@@ -378,16 +316,21 @@ func trunc(s string) string {
 }
 
 // OAuthClientSecret is the secret of a confidential client, the table oauth_client_secrets: a Digest resource as [APIKey] is, one live row for a
-// client (client is the id of its row, a plain field: an edge would make the client's delete a 409). z0 draws the value, shows it once to a
+// client (oauth_client_id is the edge to its row, a cascade: the client's delete deletes the secret). z0 draws the value, shows it once to a
 // person with no Via at the create and at the move regenerate, and keeps its digest only; a regenerate keeps the digest it replaces until the
 // setting identity.client.secret_overlap has passed. A public, dynamic or CIMD client has no row (nothing of it is ever pending, so core's purge
 // of an unactivated row never reaches a client). Who may create or regenerate one is for the rows of the policy, as for a key.
 type OAuthClientSecret struct{ z0.Schema }
 
+// Edges: oauth_client is the row of the client this secret opens (the column oauth_client_id), one live secret for a client. The create reads the
+// client as its writer (check A of core: a client the writer may not get is an unknown reference, the same answer as one that is not there).
+func (OAuthClientSecret) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("oauth_client", OAuthClient{}).Unique().Immutable().Cascade()}
+}
+
 // Fields of a secret: the member secret is the value z0 draws, secret_previous and secret_previous_until are z0's alone.
 func (OAuthClientSecret) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("client").MaxLen(36).Unique().Immutable().Filter().Comment("The id of the row of the client this secret opens."),
 		z0.String("secret").Digest("").Comment("The SHA-256 of the secret, in hex: the secret itself is shown once and kept nowhere."),
 		z0.String("secret_previous").PreviousOf("secret", secretOverlap).Comment("The digest a regenerate replaced, accepted until secret_previous_until."),
 		z0.Time("secret_previous_until").UntilOf("secret").Comment("When the replaced secret stops working."),
@@ -395,34 +338,35 @@ func (OAuthClientSecret) Fields() []z0.Field {
 }
 
 // Hook refuses a restore (a deleted secret stays ended) and a create for a client that is not a live confidential one (422): a public client
-// has no secret to prove itself with. The client is read as the writer would read it (judged by the rows of oauth_client, never the raw
-// reader): one the writer may not get is as unknown, with the same refusal, so a create cannot probe or claim a client it cannot see.
+// has no secret to prove itself with. That the writer may get the client, and that it is live, is core's check of the edge (the writer's get: 400
+// unknown_reference, the same answer for a client that is not there and one the rows hide), so a create cannot probe or claim a client it cannot see;
+// what is left here is the way the client authenticates, read raw. The Hook runs before that check, so it says "public" only to a writer who may
+// get the client: to any other it says nothing, and check A answers as it does for a client that is not there.
 func (OAuthClientSecret) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
 		case z0.OpRestore:
 			return errors.New("a secret that was deleted is not restored: make a new one")
 		case z0.OpCreate:
-			id, _ := rec["client"].(string)
+			id, _ := rec["oauth_client_id"].(string)
 			c, found, err := z0.ReaderFrom(ctx).Get("oauth_client", id)
 			if err != nil {
 				return err
 			}
-			if found {
-				p, ok := z0.PrincipalFrom(ctx)
-				if !ok { // an app without WithAuth
-					p = z0.Principal{Actor: req.Actor, Kind: req.Kind, Via: req.Via}
-				}
-				if e := z0.Allowed(ctx, z0.Request{Resource: "oauth_client", Op: z0.OpGet, Old: c, At: req.At}, p); errors.Is(e, z0.ErrForbidden) {
-					found = false
-				} else if e != nil {
-					return e
-				}
+			if !found || c["token_endpoint_auth_method"] != authNone {
+				return nil
 			}
-			if !found || c["token_endpoint_auth_method"] == authNone {
-				return errors.New("a secret belongs to a live client that authenticates with one: not a public client, and not one that is unknown or deleted")
+			p, ok := z0.PrincipalFrom(ctx)
+			if !ok { // an app without WithAuth
+				p = z0.Principal{Actor: req.Actor, Kind: req.Kind, Via: req.Via}
 			}
-			rec["client"] = c["id"] // the canonical row id: the unique index and a row of the policy see one text, whatever case the body used
+			switch e := z0.Allowed(ctx, z0.Request{Resource: "oauth_client", Op: z0.OpGet, Old: c, At: req.At}, p); {
+			case errors.Is(e, z0.ErrForbidden):
+				return nil
+			case e != nil:
+				return e
+			}
+			return errors.New("a secret belongs to a client that authenticates with one: this client is public")
 		}
 		return nil
 	}
@@ -436,16 +380,15 @@ func (OAuthClientSecret) Hook() z0.Hook {
 type OAuthGrant struct{ z0.Schema }
 
 // Indexes: one live grant for a person, a client and a resource (the audience, one address: a consent is for one resource, as a request
-// is). The migrations make it by hand, as the index oauth_grants_actor_client_id_audience_key.
+// is). The migrations make it by hand, as the index oauth_grants_actor_id_client_id_audience_key.
 func (OAuthGrant) Indexes() []z0.Index {
-	return []z0.Index{z0.Unique("actor", "client_id", "audience").WhereNull("revoked_at")}
+	return []z0.Index{z0.Unique("actor_id", "client_id", "audience").WhereNull("revoked_at")}
 }
 
 // Fields of a grant.
 func (OAuthGrant) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("actor").MaxLen(255).Filter().Immutable().Comment("The id of the user who consented."),
-		z0.String("client_id").MaxLen(255).Filter().Immutable().NotEdge().Comment("The client the user consented to: its random id, or its Client Identifier URL. Not an edge yet: it names the client by its public identifier, which a metadata-document client has with no row (story G5e makes the grant's edge)."),
+		z0.String("client_id").MaxLen(255).Filter().Immutable().NotEdge().Comment("The client the user consented to: its random id, or its Client Identifier URL. Not an edge: it names the client by its public identifier, which a metadata-document client has with no row; the edge oauth_client is the row (Optional), and a grant's client_id is that row's client_id."),
 		z0.String("scopes").MaxLen(2000).Immutable().Comment("The scopes, separated by spaces."),
 		z0.String("audience").MaxLen(2000).Immutable().Comment("The address of the resource the grant is for: a person consents to a client for one resource at a time."),
 		z0.Enum("consent_kind").Values("person", "agent", "service").Immutable().Comment("The kind the user consented at (the lower of the session's kind and the client's ceiling then): a token of the grant is never higher, whatever the ceiling becomes."),
@@ -455,11 +398,12 @@ func (OAuthGrant) Fields() []z0.Field {
 	}
 }
 
-// Edges: oauth_client is the client row the consent was given to (the column oauth_client_id, Optional: a document client has no row; Immutable), so
-// GET /oauth_grants?expand=oauth_client carries the name of the client through core's join, gated by the person's get of the client (RT91). The edge is
-// set by the consent's own write and names the client whose client_id the grant holds.
+// Edges: actor is the user who consented (the column actor_id; a delete of the user deletes the grant), and oauth_client is the client row the consent
+// was given to (the column oauth_client_id, Optional: a document client has no row; Immutable; a delete of the client deletes its grants), so
+// GET /oauth_grants?expand=oauth_client carries the name of the client through core's join, gated by the person's get of the client (RT91). The
+// edge is set by the consent's own write and names the client whose client_id the grant holds. Each child is judged by the rows of oauth_grant.
 func (OAuthGrant) Edges() []z0.Edge {
-	return []z0.Edge{z0.To("oauth_client", OAuthClient{}).Optional().Immutable()}
+	return []z0.Edge{z0.To("actor", User{}).Immutable().Cascade(), z0.To("oauth_client", OAuthClient{}).Optional().Immutable().Cascade()}
 }
 
 // Actions: widen is the consent page's write of a live grant, its scopes, the kind they were consented at and the login of that consent. Every
@@ -501,8 +445,8 @@ type client struct {
 // clientSQL reads a client with its live secret row, if it has one (the unique live client of the row gives at most one): the current digest, and
 // the previous one while its window is open.
 const clientSQL = `SELECT c.client_id, c.name, c.kind_ceiling, c.token_endpoint_auth_method, coalesce(s.secret, ''), c.redirect_uris, c.allowed_scopes, c.pkce_required, c.trusted, c.source, coalesce(c.id_token_alg, ''), coalesce(c.post_logout_redirect_uris, '[]'::jsonb), coalesce(c.resource, ''),
-	coalesce(c.actor, ''), coalesce(CASE WHEN s.secret_previous_until > now() THEN s.secret_previous END, ''), c.id::text, coalesce(c.signup, '')
-	FROM oauth_clients c LEFT JOIN oauth_client_secrets s ON s.client = c.id::text AND s.deleted_at IS NULL
+	coalesce(c.actor_id::text, ''), coalesce(CASE WHEN s.secret_previous_until > now() THEN s.secret_previous END, ''), c.id::text, coalesce(c.signup, '')
+	FROM oauth_clients c LEFT JOIN oauth_client_secrets s ON s.oauth_client_id = c.id AND s.deleted_at IS NULL
 	WHERE c.client_id = $1 AND c.deleted_at IS NULL`
 
 type queryer interface {

@@ -611,7 +611,7 @@ func TestAccountRevokeLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *t
 		t.Fatalf("token %d %v", st, out)
 	}
 	var gid, ann string
-	_ = pool.QueryRow(context.Background(), `SELECT id::text, actor::text FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid, &ann)
+	_ = pool.QueryRow(context.Background(), `SELECT id::text, actor_id::text FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid, &ann)
 	if n := countWhere(t, pool, "identity.token", "grant_id = $1::uuid AND revoked_at IS NULL", gid); n == 0 {
 		t.Fatal("the grant has no live token to end")
 	}
@@ -647,7 +647,7 @@ func TestAGrantEndedWhileACodeIsInFlightIssuesNothing_Spec_v21_4_3_1(t *testing.
 		t.Fatalf("no code: %d", w.Code)
 	}
 	var gid, ann string
-	_ = pool.QueryRow(context.Background(), `SELECT id::text, actor FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid, &ann)
+	_ = pool.QueryRow(context.Background(), `SELECT id::text, actor_id::text FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid, &ann)
 	if found, err := personWithdraw(appCtx(m), m, ann, gid); !found || err != nil {
 		t.Fatalf("withdraw: %v %v", found, err)
 	}
@@ -671,7 +671,7 @@ func TestWithdrawWithNoKeyEndsNothing(t *testing.T) {
 	if found, err := endGrants(appCtx(m), z0.AsHandler(m.self), ann, ""); found || err != nil {
 		t.Errorf("no key: %v %v", found, err)
 	}
-	if n := countWhere(t, pool, "oauth_grants", "actor::text = $1 AND revoked_at IS NULL", ann); n != 2 || !live(t, m, accA) || !live(t, m, accB) {
+	if n := countWhere(t, pool, "oauth_grants", "actor_id::text = $1 AND revoked_at IS NULL", ann); n != 2 || !live(t, m, accA) || !live(t, m, accB) {
 		t.Errorf("a withdraw with no key ended something: %d grants live", n)
 	}
 }
@@ -689,7 +689,7 @@ func TestEndGrantsEndsTheTokensOfEveryGrantItMatches(t *testing.T) {
 	_ = pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email = 'ann@example.com'`).Scan(&ann)
 	var n int
 	if err := z0.Do(ctx, z0.As(z0.Principal{Actor: ann, Kind: z0.KindPerson}), func(tx z0.Tx) error {
-		recs, e := tx.List("oauth_grant", 10, z0.Eq("actor", ann))
+		recs, e := tx.List("oauth_grant", 10, z0.Eq("actor_id", ann))
 		for _, g := range recs {
 			if _, e = tx.Delete("oauth_grant", g["id"].(string)); e != nil {
 				break
@@ -700,10 +700,10 @@ func TestEndGrantsEndsTheTokensOfEveryGrantItMatches(t *testing.T) {
 	}); err != nil || n != 2 {
 		t.Fatalf("the delete of the grants: %d %v", n, err)
 	}
-	if live(t, m, accA) || live(t, m, accB) || canRefresh(t, m, a, refA) || canRefresh(t, m, b, refB) || countWhere(t, pool, "oauth_grants", "actor::text = $1 AND revoked_at IS NULL", ann) != 0 {
+	if live(t, m, accA) || live(t, m, accB) || canRefresh(t, m, a, refA) || canRefresh(t, m, b, refB) || countWhere(t, pool, "oauth_grants", "actor_id::text = $1 AND revoked_at IS NULL", ann) != 0 {
 		t.Error("a grant or a token of the two was left live")
 	}
-	if !live(t, m, accBob) || countWhere(t, pool, "oauth_grants", "actor::text = $1 AND revoked_at IS NULL", bob) != 1 {
+	if !live(t, m, accBob) || countWhere(t, pool, "oauth_grants", "actor_id::text = $1 AND revoked_at IS NULL", bob) != 1 {
 		t.Error("another person's grant was ended")
 	}
 }

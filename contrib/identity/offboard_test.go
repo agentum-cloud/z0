@@ -167,7 +167,7 @@ func TestAGrantMadeBeforeAStampIsRefusedAtUse(t *testing.T) {
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
 	aud := []string{m.cfg.Resource}
-	exec(t, pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor, client_id, scopes, audience, consent_kind)
+	exec(t, pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
 		VALUES (gen_random_uuid(), 1, now(), now() + interval '1 hour', $1, $2, 'notes:read', $3, 'person')`, uid, c.id, m.cfg.Resource)
 	covered := func() bool {
 		ok, err := covers(ctx, pool, uid, c.id, []string{"notes:read"}, aud, z0.KindPerson)
@@ -185,14 +185,14 @@ func TestAGrantMadeBeforeAStampIsRefusedAtUse(t *testing.T) {
 	}
 	at, _ := time.Parse(time.RFC3339Nano, stamp)
 	var written time.Time
-	if err = pool.QueryRow(ctx, `SELECT updated_at FROM oauth_grants WHERE actor = $1`, uid).Scan(&written); err != nil || !at.After(written) {
+	if err = pool.QueryRow(ctx, `SELECT updated_at FROM oauth_grants WHERE actor_id = $1`, uid).Scan(&written); err != nil || !at.After(written) {
 		t.Fatalf("the stamp %v is not after the last write of the grant %v: %v", at, written, err)
 	}
 	exec(t, pool, `UPDATE users SET credentials_changed_at = $2 WHERE id = $1`, uid, at)
 	if covered() {
 		t.Error("a grant written before the stamp covers a scope")
 	}
-	exec(t, pool, `UPDATE oauth_grants SET updated_at = $2 WHERE actor = $1`, uid, at.Add(time.Second)) // a consent after the stamp, as the widen writes it
+	exec(t, pool, `UPDATE oauth_grants SET updated_at = $2 WHERE actor_id = $1`, uid, at.Add(time.Second)) // a consent after the stamp, as the widen writes it
 	if !covered() {
 		t.Error("a grant written after the stamp does not cover")
 	}

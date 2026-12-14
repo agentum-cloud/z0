@@ -251,7 +251,7 @@ func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 	_, o2 := plugHandler(Handler{Name: "app_mod"})
 	_, bad := plugHandler(Handler{Name: "Bad Name"})
 	_, noRes := plugHandler(Handler{Name: "app_other", Needs: []Need{{"nothing", OpCreate}}})
-	_, noOp := plugHandler(Handler{Name: "app_third", Needs: []Need{{"mod_note", OpGet}}})
+	_, noOp := plugHandler(Handler{Name: "app_third", Needs: []Need{{"mod_note", OpList}}}) // a get is a Need's since G5e (the read check A makes); a list is none
 	_, h := plugHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
 	for name, c := range map[string]struct {
 		opts []Option

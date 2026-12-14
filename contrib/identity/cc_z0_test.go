@@ -36,12 +36,12 @@ func TestAMachineClientThroughTheAPI_Spec_RFC6749_4_4(t *testing.T) {
 		c, out, _ := r.do(t, method, "/oauth_clients/"+id, "application/json", body, append(auth, "If-Match", h.Get("ETag"))...)
 		return c, fmt.Sprint(out)
 	}
-	for _, body := range []string{`{"actor":"` + actor + `x"}`} {
+	for _, body := range []string{`{"actor_id":"` + actor + `x"}`} {
 		if c, out := write("PATCH", body); c < 400 || c >= 500 {
 			t.Errorf("PATCH %s: %d %s", body, c, out)
 		}
 	}
-	create := `{"name":"mine","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","signup":"closed","actor":"` + actor + `"}`
+	create := `{"name":"mine","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","signup":"closed","actor_id":"` + actor + `"}`
 	if c, out, _ := r.do(t, "POST", "/oauth_clients", "application/json", create, auth...); c != http.StatusForbidden && c != http.StatusUnprocessableEntity && c != http.StatusBadRequest {
 		t.Errorf("create with an actor: %d %v", c, out)
 	}

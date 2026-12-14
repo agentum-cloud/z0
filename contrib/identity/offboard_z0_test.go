@@ -56,7 +56,7 @@ func newOffboard(t *testing.T, extra ...string) *offboard {
 // rows puts the table of user in force: the person's own read, the module's writes, the administrator's read and the rows given.
 func (o *offboard) rows(t *testing.T, rows ...string) {
 	t.Helper()
-	setTable(t, o.r.srv.URL, "user", rowsTable("", append([]string{ownUserRow, moduleWritesUser, moduleEndsOthers, adminReads(o.bob)}, rows...)...))
+	setTable(t, o.r.srv.URL, "user", rowsTable("", append([]string{ownUserRow, moduleWritesUser, moduleReadsUsers, moduleEndsOthers, adminReads(o.bob)}, rows...)...))
 }
 
 // act is POST /users/{id}/{action} of core with token (the ETag read first), and answers the status.
@@ -262,7 +262,7 @@ func TestEnableRevivesNothingThatEnded(t *testing.T) {
 	if c, _ := o.r.login(t, "ann@example.com", annPassword); c != 200 {
 		t.Errorf("the password does not log in after the enable: %d", c)
 	}
-	if n := o.r.count(t, `SELECT count(*) FROM oauth_grants WHERE actor = '`+o.ann+`' AND revoked_at IS NULL AND deleted_at IS NULL`); n != 1 {
+	if n := o.r.count(t, `SELECT count(*) FROM oauth_grants WHERE actor_id = '`+o.ann+`' AND revoked_at IS NULL AND deleted_at IS NULL`); n != 1 {
 		t.Errorf("%d consents live after the enable, want 1", n)
 	}
 }
@@ -315,7 +315,7 @@ func TestFactorResetIsACredentialChange(t *testing.T) {
 	}
 	eventually(t, "the factor of ann is left", func() bool {
 		for _, q := range []string{`SELECT count(*) FROM identity.mfa WHERE user_id = '` + o.ann + `'`, `SELECT count(*) FROM identity.recovery WHERE user_id = '` + o.ann + `'`,
-			`SELECT count(*) FROM users WHERE id = '` + o.ann + `' AND mfa_confirmed_at IS NOT NULL`, `SELECT count(*) FROM api_keys WHERE actor = '` + o.ann + `' AND deleted_at IS NULL`} {
+			`SELECT count(*) FROM users WHERE id = '` + o.ann + `' AND mfa_confirmed_at IS NOT NULL`, `SELECT count(*) FROM api_keys WHERE actor_id = '` + o.ann + `' AND deleted_at IS NULL`} {
 			if o.r.count(t, q) != 0 {
 				return false
 			}
@@ -388,7 +388,7 @@ func TestEndSessionsKeepsKeysAndGrants(t *testing.T) {
 	if !o.works(t, h.bearers["key"]) {
 		t.Error("the key was ended")
 	}
-	if n := o.r.count(t, `SELECT count(*) FROM oauth_grants WHERE actor = '`+o.ann+`' AND revoked_at IS NULL AND deleted_at IS NULL`); n != 1 {
+	if n := o.r.count(t, `SELECT count(*) FROM oauth_grants WHERE actor_id = '`+o.ann+`' AND revoked_at IS NULL AND deleted_at IS NULL`); n != 1 {
 		t.Errorf("%d consents live, want 1", n)
 	}
 	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND (disabled_at IS NOT NULL OR credentials_changed_at IS NOT NULL OR factors_reset_at IS NOT NULL)`); n != 0 {
@@ -605,7 +605,7 @@ func TestWhatTheMarkCutPresentsIssuesNothing(t *testing.T) {
 		code := "z0cd_" + base64.RawURLEncoding.EncodeToString(b)
 		o.r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id, redirect_uri, code_challenge)
 			VALUES (sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'code', gen_random_uuid(), $2::uuid, '{notes:read}', ARRAY[$3, $4], now(), '{pwd}', now() + interval '1 hour', 'person', $5,
-			(SELECT id FROM oauth_grants WHERE actor = $7::text LIMIT 1), 'http://127.0.0.1:8765/cb', $6)`, code, o.ann, resource, rsAddr, o.client, base64.RawURLEncoding.EncodeToString(sum[:]), o.ann)
+			(SELECT id FROM oauth_grants WHERE actor_id = $7::uuid LIMIT 1), 'http://127.0.0.1:8765/cb', $6)`, code, o.ann, resource, rsAddr, o.client, base64.RawURLEncoding.EncodeToString(sum[:]), o.ann)
 		return code
 	}
 	redeem := func(code string) (int, map[string]any) {
@@ -633,7 +633,7 @@ func TestWhatTheMarkCutPresentsIssuesNothing(t *testing.T) {
 		t.Fatalf("the control second step before the mark: %d %v", c, out)
 	}
 	challenge := begin()
-	keys := o.r.count(t, `SELECT count(*) FROM api_keys WHERE actor = '`+o.ann+`'`)
+	keys := o.r.count(t, `SELECT count(*) FROM api_keys WHERE actor_id = '`+o.ann+`'`)
 	o.freeze(t)
 	if c := o.act(t, o.bobTok, o.ann, "end_sessions"); c != 200 {
 		t.Fatalf("end_sessions: %d", c)
@@ -644,7 +644,7 @@ func TestWhatTheMarkCutPresentsIssuesNothing(t *testing.T) {
 	if c, out, _ := o.r.do(t, "POST", "/api_keys", h.bearers["login"], `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`); c == 201 || c == 200 {
 		t.Errorf("an access token of before the mark mints a key: %d %v", c, out)
 	}
-	if n := o.r.count(t, `SELECT count(*) FROM api_keys WHERE actor = '`+o.ann+`'`); n != keys {
+	if n := o.r.count(t, `SELECT count(*) FROM api_keys WHERE actor_id = '`+o.ann+`'`); n != keys {
 		t.Errorf("%d keys of ann, was %d: a key was written", n, keys)
 	}
 	if c, out := redeem(after); c == 200 || out["access_token"] != nil {

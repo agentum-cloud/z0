@@ -26,7 +26,7 @@ const (
 	accountRevoke = "/account/revoke"
 	accountEnd    = "/account/end"
 	maxApps       = 100 // ponytail: no paging; a person with 100 connected applications is the case to page
-	liveGrantsSQL = `SELECT id::text FROM oauth_grants WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND client_id = $2 ORDER BY created_at, id`
+	liveGrantsSQL = `SELECT id::text FROM oauth_grants WHERE actor_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND client_id = $2 ORDER BY created_at, id`
 )
 
 // noSuchSession is the one 404 of ending a session.
@@ -52,7 +52,7 @@ type app struct {
 const grantsSQL = `SELECT g.id::text, g.client_id, coalesce(g.oauth_client_id::text, ''), g.audience, g.scopes, g.consent_kind, g.created_at,
 		max(greatest(t.created_at, t.used_at))
 	FROM oauth_grants g LEFT JOIN identity.token t ON t.grant_id = g.id AND t.kind IN ('access', 'refresh')
-	WHERE g.actor = $1 AND g.revoked_at IS NULL AND g.deleted_at IS NULL
+	WHERE g.actor_id = $1 AND g.revoked_at IS NULL AND g.deleted_at IS NULL
 	GROUP BY g.id ORDER BY g.created_at DESC LIMIT $2`
 
 // grantsOf lists, in the Do of tx, the grants of who the rows let them get, newest first, one row for each client and resource (a unique index allows one
@@ -207,7 +207,7 @@ type sessionView struct {
 // sessionViews lists, in the Do of tx, the live sessions of actor: the engine's list of `session` (raw, as the page's own questions are), newest
 // first. A session is live while its record's expires_at is ahead; the record has no use time, so an idle browser session is listed until its tokens lapse.
 func sessionViews(tx z0.Tx, actor, current string) ([]sessionView, error) {
-	recs, err := tx.List("session", maxSessions, z0.Eq("user", actor), z0.Gt("expires_at", z0.At(tx.Context()).UTC().Format(time.RFC3339Nano)))
+	recs, err := tx.List("session", maxSessions, z0.Eq("user_id", actor), z0.Gt("expires_at", z0.At(tx.Context()).UTC().Format(time.RFC3339Nano)))
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +314,7 @@ func (m *Module) accountRevokeApp(w http.ResponseWriter, r *http.Request) {
 
 // ownsLiveSession reads whether the session id (its record, which is the family) is a live one of actor: the one scope of the page's own end, so
 // an id that is another person's, unknown, ended or no uuid tells nothing (404, Law: OwnLists.end_other_notFound).
-const ownsLiveSession = `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND "user" = $2 AND deleted_at IS NULL AND expires_at > now())`
+const ownsLiveSession = `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND expires_at > now())`
 
 // accountEndSession is POST /account/end: end the session `id` of the person, the engine's delete of `session` by the handler for the person
 // (z0.AsHandlerFor, as withdrawGrant does): its rows judge it by the kind, the user, the scopes and the handler, and the record's delete ends the

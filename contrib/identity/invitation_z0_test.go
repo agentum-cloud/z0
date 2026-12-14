@@ -147,7 +147,7 @@ func TestInviteAcceptMakesAVerifiedUserOnce(t *testing.T) {
 	}
 	if n := r.count(t, `SELECT count(*) FROM identity.password p JOIN users u ON u.id = p.user_id WHERE u.email_key = 'new@example.com'`) +
 		r.count(t, `SELECT count(*) FROM identity.token t JOIN users u ON u.id = t.actor::uuid WHERE u.email_key = 'new@example.com'`) +
-		r.count(t, `SELECT count(*) FROM api_keys k JOIN users u ON u.id::text = k.actor WHERE u.email_key = 'new@example.com'`); n != 0 {
+		r.count(t, `SELECT count(*) FROM api_keys k JOIN users u ON u.id = k.actor_id WHERE u.email_key = 'new@example.com'`); n != 0 {
 		t.Errorf("a credential, a token or a key was made: %d", n)
 	}
 	if c, _, _ := r.accept(token); c != 401 {

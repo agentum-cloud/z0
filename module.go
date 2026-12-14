@@ -26,7 +26,7 @@ type handlerMark struct {
 }
 
 // A Need is one kind of write a handler makes as itself: the start of the app refuses to run unless the table in force of Resource has a row
-// that admits Op for $request.handler = the handler's Name (Experimental). Op is a write operation or the name of an action of the resource.
+// that admits Op for $request.handler = the handler's Name (Experimental). Op is a write operation, the name of an action of the resource, or OpGet (the read of an edge's target that check A of the handler's write makes).
 type Need struct {
 	Resource string
 	Op       Op

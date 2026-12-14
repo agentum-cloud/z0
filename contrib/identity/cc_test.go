@@ -222,7 +222,7 @@ func TestClientSecretRotationKeepsAtMostTwo(t *testing.T) {
 	rotate := func(overlap time.Duration) string { // what a rotation writes (the operator's command is gone): a new secret, the old one kept for the overlap
 		s := randomID(32)
 		exec(t, pool, `UPDATE oauth_client_secrets SET secret_previous = CASE WHEN $3::float8 > 0 THEN secret END, secret_previous_until = CASE WHEN $3::float8 > 0 THEN now() + $3::float8 * interval '1 second' END, secret = $2
-			WHERE client = (SELECT id::text FROM oauth_clients WHERE client_id = $1)`, c.id, z0.DigestOf(s), overlap.Seconds())
+			WHERE oauth_client_id = (SELECT id FROM oauth_clients WHERE client_id = $1)`, c.id, z0.DigestOf(s), overlap.Seconds())
 		return s
 	}
 	first := c.secret
@@ -234,7 +234,7 @@ func TestClientSecretRotationKeepsAtMostTwo(t *testing.T) {
 	if works(first) || !works(second) || !works(third) {
 		t.Error("a second rotation ends the oldest at once and keeps two")
 	}
-	exec(t, pool, `UPDATE oauth_client_secrets SET secret_previous_until = now() - interval '1 second' WHERE client = (SELECT id::text FROM oauth_clients WHERE client_id = $1)`, c.id)
+	exec(t, pool, `UPDATE oauth_client_secrets SET secret_previous_until = now() - interval '1 second' WHERE oauth_client_id = (SELECT id FROM oauth_clients WHERE client_id = $1)`, c.id)
 	if works(second) || !works(third) {
 		t.Error("the replaced secret works after its window")
 	}
@@ -274,7 +274,7 @@ func TestOnlyTheModuleMakesAMachineClient(t *testing.T) {
 		return r
 	}
 	// a machine's row stays one: it is renamed, but gets no redirect address and never loses its secret
-	old := row(map[string]any{"actor": actor, "redirect_uris": []any{}, "token_endpoint_auth_method": authBasic})
+	old := row(map[string]any{"actor_id": actor, "redirect_uris": []any{}, "token_endpoint_auth_method": authBasic})
 	for name, w := range map[string]struct {
 		over    map[string]any
 		refused bool

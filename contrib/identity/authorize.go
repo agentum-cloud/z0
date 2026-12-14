@@ -279,7 +279,7 @@ func (m *Module) peekRequest(ctx context.Context, id string) (a areq, found bool
 // change (credentials_changed_at, which credentialsStamp makes later than every live grant): such a grant is dead for every reader, and a consent
 // makes it fresh again (the widen writes updated_at), asking for its scopes alone ([Module.writeGrant]). The cut is cutK: the later of the last credential
 // change and the last factor reset. A grant of a disabled user is dead too, so a disable refuses every grant while it lasts and an enable gives it back.
-var grantStale = `(oauth_grants.updated_at <= ` + cutK("oauth_grants.actor::uuid") + ` OR EXISTS (SELECT 1 FROM users su WHERE su.id::text = oauth_grants.actor AND su.disabled_at IS NOT NULL))`
+var grantStale = `(oauth_grants.updated_at <= ` + cutK("oauth_grants.actor_id") + ` OR EXISTS (SELECT 1 FROM users su WHERE su.id = oauth_grants.actor_id AND su.disabled_at IS NOT NULL))`
 
 // covers says the live grant of the user for the client and the resource of the request (a grant is for one resource: a scope consented
 // for another never counts) holds every scope of the request.
@@ -310,7 +310,7 @@ const (
 // liveGrant is the one read of the live grant of actor for client that by names (byAudience or byID, arg its value): not revoked, not deleted, not
 // stale (grantStale). found is false when there is none. [Module.writeGrant] keeps its own SELECT, which must see a stale grant.
 func liveGrant(ctx context.Context, q queryer, actor, client, by, arg string) (g grantRow, found bool, err error) {
-	err = q.QueryRow(ctx, `SELECT id::text, scopes, audience, consent_kind FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND `+by+` AND revoked_at IS NULL AND deleted_at IS NULL AND NOT `+grantStale,
+	err = q.QueryRow(ctx, `SELECT id::text, scopes, audience, consent_kind FROM oauth_grants WHERE actor_id = $1 AND client_id = $2 AND `+by+` AND revoked_at IS NULL AND deleted_at IS NULL AND NOT `+grantStale,
 		actor, client, arg).Scan(&g.id, &g.scopes, &g.audience, &g.kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return g, false, nil
@@ -589,7 +589,7 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 		}
 		var gid, gs string
 		// a stale grant is widened to the scopes of this consent alone: what it held before the credentials changed is not given back
-		switch err := tx.SQL().QueryRow(tx.Context(), `SELECT id::text, CASE WHEN `+grantStale+` THEN '' ELSE scopes END FROM oauth_grants WHERE actor = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
+		switch err := tx.SQL().QueryRow(tx.Context(), `SELECT id::text, CASE WHEN `+grantStale+` THEN '' ELSE scopes END FROM oauth_grants WHERE actor_id = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
 			actor, clientID, audience).Scan(&gid, &gs); {
 		case errors.Is(err, pgx.ErrNoRows):
 			gid, gs = "", ""
@@ -603,7 +603,7 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 		if gid != "" {
 			op = "widen"
 		} else {
-			rec["actor"], rec["client_id"], rec["audience"] = actor, clientID, audience
+			rec["actor_id"], rec["client_id"], rec["audience"] = actor, clientID, audience
 			if edge != "" { // the client row the grant names, so ?expand=oauth_client carries its name; a document client has none
 				rec["oauth_client_id"] = edge
 			}

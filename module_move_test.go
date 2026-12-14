@@ -89,3 +89,28 @@ func TestTheStartChecksTheRowOfAMove(t *testing.T) {
 		t.Errorf("the record is %q (%v), want done", status, err)
 	}
 }
+
+// A Need may name a get: the read of a record of the resource as the handler, which is what check A of the handler's write of an edge makes of the target.
+// The start admits the Need when a row lets the handler get, and refuses it, naming the resource and the get, when no row does.
+func TestANeedMayNameAGet(t *testing.T) {
+	t.Parallel()
+	const mod = `{"key":"mod","when":{"all":[{"field":"$request.handler","eq":"app_mod"},{"field":"$request.action","in":[%s]}]},"then":{"effect":"allow"}}`
+	needs := []Need{{"mod_step", OpCreate}, {"mod_step", OpGet}}
+
+	_, o := plugHandler(Handler{Name: "app_mod", Needs: needs})
+	_, _, err := stepNew(t, "["+strings.Replace(mod, "%s", `"create"`, 1)+"]", o)
+	if err == nil || !strings.Contains(err.Error(), "mod_step") || !strings.Contains(err.Error(), "get") || strings.Contains(err.Error(), "to create") || strings.Contains(err.Error(), "neither a write operation") {
+		t.Fatalf("no row for the get: New answered %v, want a refusal that names the resource and the get, and not the create", err)
+	}
+
+	_, o = plugHandler(Handler{Name: "app_mod", Needs: needs})
+	if _, _, err := stepNew(t, "["+strings.Replace(mod, "%s", `"create","get"`, 1)+"]", o); err != nil {
+		t.Fatalf("New with a row for the get: %v", err)
+	}
+
+	// a get is a Need's, not an Only's: an Only names a write
+	_, o = plugHandler(Handler{Name: "app_mod", Only: []Need{{"mod_step", OpGet}}})
+	if _, err := pgNew(t, []Interface{ModStep{}}, o); err == nil || !strings.Contains(err.Error(), "neither a write operation nor an action") {
+		t.Errorf("an Only that names a get: New answered %v, want the refusal of a name that is no write", err)
+	}
+}

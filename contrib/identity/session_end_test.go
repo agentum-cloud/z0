@@ -14,7 +14,7 @@ import (
 
 const (
 	endAllowed = `{"key":"end-any","when":{"field":"$request.action","eq":"delete"},"then":{"effect":"allow"}}`
-	endDenied  = `{"key":"no-end","when":{"field":"$request.action","eq":"delete"},"then":{"effect":"deny"}}`
+	endDenied  = `{"key":"no-end","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"deny"}}` // the module's own delete (Prune: no actor) is a Need, so a deny row names who is refused
 )
 
 // endRows is the rows function of reuseApp for a table that has one row about delete.

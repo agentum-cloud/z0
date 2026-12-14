@@ -18,7 +18,7 @@ import (
 
 // Session is the resource of a login: the record of the family of tokens one login made (the API's access and refresh tokens, or the
 // browser's cookie), the table sessions. Every path that issues a token or a browser session first asks the table of session, in the
-// transaction that issues, with a create whose New is {user, client}; a refusal issues nothing. Then, in the same transaction, the module
+// transaction that issues, with a create whose New is {user_id, client}; a refusal issues nothing. Then, in the same transaction, the module
 // makes the record (id = the family). The record is immutable: made by a login, listed and read by its user, and deleted, which revokes the
 // family in the same transaction (the trigger identity.session_deleted); [Module.Verify] never reads it. The table in force says who may get a
 // login: the shipped seed allows every create (a login of a user is the module's own business), lets a person read and delete their own, and
@@ -39,7 +39,6 @@ const (
 // A question has the user and the client only, so the other members are set by the record's create.
 func (Session) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("user").MaxLen(255).Filter().Comment("The id of the user the login is for."),
 		z0.Enum("kind").Values(sessionLogin, sessionBrowser).Default(sessionLogin).Comment("login: access and refresh tokens; browser: the cookie of the pages."),
 		z0.Time("auth_time").Optional().Comment("When the user signed in."),
 		z0.String("client").MaxLen(255).Optional().Comment("Asked only: the OAuth client the login is made for; empty for a login of the user's own. A client's tokens make no record."),
@@ -49,12 +48,20 @@ func (Session) Fields() []z0.Field {
 	}
 }
 
+// Edges: user is the account the login is for (the column user_id). A delete of the user deletes its records, each judged by the rows of
+// session (the rule ends-with-user of the seed): the cascade of a user's delete ends the family of every login of the user.
+func (Session) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("user", User{}).Immutable().Cascade()}
+}
+
 // Hook keeps the record to the module's logins: a create made by any other handler (a person, a key, another module) is refused, a restore is
-// refused (the family stays ended), and the delete of a family that is not the caller's own current one needs a fresh login (a 401 step-up
-// that comes after the rows: a family the caller cannot get stays a 404, a delete the rows refuse a 403). The module's own page, which
-// checks its browser session's login time in code, passes.
+// refused (the family stays ended), and the delete of a family that is not the caller's own current one of a live user needs a fresh login (a
+// 401 step-up that comes after the rows: a family the caller cannot get stays a 404, a delete the rows refuse a 403). A record whose user is
+// gone asks none: the user's delete is stored before its cascade runs, every verifier refuses the tokens of a deleted user, so the family is
+// dead already and the step-up would guard nothing (the rows of user, which may ask auth_age, judged the deleter). The module's own page,
+// which checks its browser session's login time in code, passes.
 //
-// Law: Session.record_only_by_issue, Session.delete_stepup_after_scope
+// Law: Session.record_only_by_issue, Session.delete_stepup_after_scope, SessionRecord.user_delete_ends_records
 func (Session) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
 		switch {
@@ -63,7 +70,14 @@ func (Session) Hook() z0.Hook {
 		case req.Op == z0.OpCreate && req.Handler != moduleName:
 			return errors.New("a session is made by a login of the module, not here")
 		case req.Op == z0.OpDelete && req.Handler != moduleName && !endsFresh(ctx, req):
-			return z0.StepUp(int(reauthWindow.Seconds()))
+			uid, _ := req.Old["user_id"].(string)
+			_, live, err := z0.ReaderFrom(ctx).Get("user", uid) // raw and live: the user's own delete is stored when its cascade runs
+			if err != nil {
+				return err
+			}
+			if live {
+				return z0.StepUp(int(reauthWindow.Seconds()))
+			}
 		}
 		return nil
 	}
@@ -96,11 +110,22 @@ func freshLogin(p z0.Principal, at time.Time) bool {
 
 // sessionSeed is the first table of session: every create is allowed (the question of an issue, and the module's own record), a person reads
 // their own sessions and deletes them.
-const sessionSeed = `[{"name":"session","resource":"session","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
+const sessionSeed = `[{"name":"session","resource":"session","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"inputs":[` + userLiveInput + `],"rows":[` +
 	`{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}},` +
 	`{"key":"identity-writes-session","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},` +
-	`{"key":"read-own","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"user","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
-	`{"key":"end-own","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"user","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}]}}]`
+	`{"key":"module-ends-sessions","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false}]},"then":{"effect":"allow"}},` +
+	`{"key":"read-own","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"user_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
+	`{"key":"end-own","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"user_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
+	endsWithUserRow + `]}}]`
+
+// userLiveInput and endsWithUserRow are the pair a record of a user's own (a session, a link) carries so that the delete of its user ends it: the
+// input counts the live users the record names, and the row allows the delete of a record whose user is gone. Request.Outer is no atom of a
+// condition, so the kid's own record says it; while the user lives the row opens nothing. Whoever the rows let delete the user ends what is theirs
+// (data: no role is named, and an app may replace the table with a new version).
+const (
+	userLiveInput   = `{"name":"user_live","value":{"count":{"resource":"user","where":{"field":"id","eq":{"ref":"$record.user_id"}}}}}`
+	endsWithUserRow = `{"key":"ends-with-user","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$input.user_live","eq":0}]},"then":{"effect":"allow"}}`
+)
 
 // errSessionRefused is the answer of the table of session to an issue: the rows say no, or no row decides (the error also matches
 // [z0.ErrForbidden] and, when no row decided, [z0.ErrUndetermined]).
@@ -134,7 +159,7 @@ func (m *Module) askSession(ctx context.Context, tx pgx.Tx, a sessionAsk) error 
 	}
 	rec := map[string]any{}
 	if a.user != "" {
-		rec["user"] = a.user
+		rec["user_id"] = a.user
 	}
 	if a.client != "" {
 		rec["client"] = a.client

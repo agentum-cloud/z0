@@ -509,7 +509,7 @@ func TestAnActivationThatDropsAHandlersNeedIsRefused(t *testing.T) {
 	if now := ownerText(t, d.pool, `SELECT active_version_id FROM decisions WHERE resource = 'user'`); now != before {
 		t.Errorf("the table of user in force: %s, was %s", now, before)
 	}
-	if c, _ := manage(t, d.tokRig, annTok, "user", rowsTable("", moduleWritesUser, ownUserRow)); c != 200 {
+	if c, _ := manage(t, d.tokRig, annTok, "user", rowsTable("", moduleWritesUser, moduleReadsUsers, ownUserRow)); c != 200 {
 		t.Errorf("the activation that keeps the row: %d, want 200", c)
 	}
 	d.restart(t, bobMail) // (b) a new address
@@ -529,7 +529,7 @@ func poisoned(t *testing.T) (d *deployRig, b *tokRig, ann, annTok string) {
 	t.Helper()
 	d = newDeploy(t, annMail)
 	annTok = d.codeLogin(t, d.tokRig, annMail)
-	if c, _ := manage(t, d.tokRig, annTok, "user", rowsTable("", moduleWritesUser, ownUserRow, deniedWithKey)); c != 200 {
+	if c, _ := manage(t, d.tokRig, annTok, "user", rowsTable("", moduleWritesUser, moduleReadsUsers, ownUserRow, deniedWithKey)); c != 200 {
 		t.Fatalf("ann's activation of the table with the deny: %d, want 200", c)
 	}
 	ann = liveID(t, d.pool, annMail)
@@ -574,7 +574,7 @@ func TestTheShippedTableKeyChangesNoOtherQuestion(t *testing.T) {
 //testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestAHandOverIsRefusedWhenTheShippedTableDeniesTheCreate(t *testing.T) {
 	for name, shipped := range map[string]string{
-		"a shipped table that denies": tableOf("user", "", ownUserRow, moduleWritesUser, deniedWithKey),
+		"a shipped table that denies": tableOf("user", "", ownUserRow, moduleWritesUser, moduleReadsUsers, deniedWithKey),
 		"no shipped table of user":    noUserSeed,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -617,7 +617,7 @@ func TestEveryCredentialOfAnUnverifiedOwnerRefusesTheStart(t *testing.T) {
 		{"an expired token", fmt.Sprintf(token, "access", "-1 hour"), "", byMail},
 		{"a token", fmt.Sprintf(token, "access", "1 hour"), "pre-hijacked", byMail},
 		{"a live session", fmt.Sprintf(token, "browser", "1 hour"), "pre-hijacked", byMail},
-		{"a key", `INSERT INTO api_keys (id, version, created_at, updated_at, name, actor, scopes, audience, status, minted_by_token)
+		{"a key", `INSERT INTO api_keys (id, version, created_at, updated_at, name, actor_id, scopes, audience, status, minted_by_token)
 			VALUES (gen_random_uuid(), 1, now(), now(), 'k', $1, '', '', 'active', '')`, "pre-hijacked", byMail},
 		{"a link", `INSERT INTO login_identities (id, version, created_at, updated_at, issuer, subject, user_id)
 			VALUES (gen_random_uuid(), 1, now(), now(), 'https://idp.example', 'sub-1', $1::uuid)`, "pre-hijacked", byMail},

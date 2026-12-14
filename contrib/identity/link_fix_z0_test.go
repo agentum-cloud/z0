@@ -84,22 +84,9 @@ func TestARestoreOfAnUnlinkIsRefused(t *testing.T) {
 	}
 }
 
-// F2: an app whose table of user has no row that lets the person get their own user: the link is 403 forbidden, never 503 (a refusal is not "try
-// again"), and writes nothing.
-func TestALinkWithNoGetRowForTheUserIs403NotAnOutage(t *testing.T) {
-	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", moduleWritesUser, moduleEndsOthers), tableOf("api_key", "", moduleEndsKeys), noteTable))
-	d, _ := linkWorld(r)
-	id, tk := r.user(t, "ann@example.com")
-	access := s(tk, "access_token")
-	nonce := r.startLink(t, id, access)
-	if c, out := r.link(t, id, access, d.token(idpIssuer, "s1", nonce)); c != 403 || s(out, "code") != "forbidden" {
-		t.Errorf("link with no get row for the user: %d %v, want 403 forbidden", c, out)
-	}
-	if n := r.count(t, `SELECT count(*) FROM login_identities`); n != 0 {
-		t.Errorf("%d links after a refused link", n)
-	}
-}
+// F2 (an app whose table of user has no row that lets the person get their own user: the link was 403, never 503) is gone: the module reads the user
+// of its own writes as itself (the Need {user, get}, TestTheStartNeedsTheModulesGetOfUser), so the link needs no row of the person's. The 403 of a
+// reference the rows refuse stays held by the test below.
 
 // D1: callerTx answers 403 for the refusal of a reference check only (z0.Code is unknown_reference: a target the person may not get). A body the
 // module built that the schema refuses (here an issuer past its length) is the module's own fault: 503 "unavailable" (logged by busy), never a 403
@@ -347,7 +334,7 @@ func TestEndLeftKeysGoesOnAfterATableThatFails(t *testing.T) {
 	r.sql(t, `CREATE TRIGGER refuse_key_end BEFORE UPDATE ON api_keys FOR EACH ROW WHEN (NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION refuse_key_end()`)
 	r.sql(t, `UPDATE users SET credentials_changed_at = now() + interval '1 minute' WHERE id = $1`, id)
 	r.m.EndLeftKeys(r.app.Context(context.Background()), id)
-	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE actor = '`+id+`' AND deleted_at IS NULL`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE actor_id = '`+id+`' AND deleted_at IS NULL`); n != 1 {
 		t.Fatalf("%d live keys after the refused end, want 1 (the test needs the first table to have failed)", n)
 	}
 	if n := r.liveLinks(t, id); n != 0 {

@@ -73,7 +73,7 @@ func grantsHeard() z0.Option {
 
 // grantRows is the seed of oauth_grant with the given rows ahead of the person's own delete and the module's delete.
 func grantRows(first ...string) string {
-	rows := append(first, `{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`, moduleRow)
+	rows := append(first, `{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`, moduleRow)
 	return `[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
 		strings.Join(rows, ",") + `]}},` + keysEntry(moduleKeysActions) + `]`
 }
@@ -149,8 +149,8 @@ func TestAChangedDocumentTheModuleMayNotEndFailsLoudlyAndEndsNothing(t *testing.
 //testhygiene:serial writes of more than a thousand grants; under the load of the parallel tests it ended in SQLSTATE 40001 (a 503)
 func TestAChangedDocumentEndsMoreGrantsThanOneTransactionMay(t *testing.T) {
 	r, _ := changedDoc(t)
-	exec(t, r.pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor, client_id, scopes, audience, consent_kind)
-		SELECT gen_random_uuid(), 1, now(), now(), 'bulk-' || n, $1, 'notes:read', 'https://api.example.com', 'person' FROM generate_series(1, $2) n`, r.id, clientGrantsBatch+1)
+	exec(t, r.pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
+		SELECT gen_random_uuid(), 1, now(), now(), (SELECT id FROM users LIMIT 1), $1, 'notes:read', 'https://api.example.com/' || n, 'person' FROM generate_series(1, $2) n`, r.id, clientGrantsBatch+1)
 	_, chal := pkce()
 	if w := get(r.m, authz(r.client(), chal)); w.Code >= 500 {
 		t.Fatalf("the changed document: %d %s", w.Code, w.Body)

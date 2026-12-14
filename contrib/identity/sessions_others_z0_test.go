@@ -21,7 +21,7 @@ func (r *tokRig) insertToken(t *testing.T, actor, kind, access string, amr ...st
 		t.Fatal(err)
 	}
 	if kind == "browser" && access == "" {
-		r.exec(t, `INSERT INTO sessions (id, version, created_at, updated_at, "user", kind) VALUES ($1, 1, now(), now(), $2, 'browser')`, fam, actor)
+		r.exec(t, `INSERT INTO sessions (id, version, created_at, updated_at, user_id, kind) VALUES ($1, 1, now(), now(), $2, 'browser')`, fam, actor)
 	}
 }
 
@@ -29,7 +29,7 @@ func (r *tokRig) insertToken(t *testing.T, actor, kind, access string, amr ...st
 // of the family is revoked).
 func (r *tokRig) liveRecords(t *testing.T, user string) int {
 	t.Helper()
-	return r.count(t, `SELECT count(*) FROM sessions WHERE "user" = '`+user+`' AND expires_at > now()`)
+	return r.count(t, `SELECT count(*) FROM sessions WHERE user_id = '`+user+`' AND expires_at > now()`)
 }
 
 // DELETE /sessions ends every session of the caller but the current one, in one answer that counts them; another person's sessions, the
@@ -220,7 +220,7 @@ func TestADenyRowOnSessionDeleteStopsNoBrake(t *testing.T) {
 	id, first := r.user(t, "ann@example.com")
 	a1 := s(first, "access_token")
 	_, second := r.do2(t, "ann@example.com")
-	r.setSession(t, seedIssue, `{"key":"no-end","when":{"field":"$request.action","in":["delete","get","list"]},"then":{"effect":"deny"}}`)
+	r.setSession(t, seedIssue, `{"key":"no-end","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["delete","get","list"]}]},"then":{"effect":"deny"}}`)
 	if c, out, _ := r.do(t, "POST", endOthers(id), a1, ""); c != 200 || out["ended"] != float64(1) {
 		t.Fatalf("the rows of session deny every delete: %d %v", c, out)
 	}
@@ -251,14 +251,14 @@ func TestEndOtherSessionsIsJudgedByTheUserTable(t *testing.T) {
 	id, first := r.user(t, "ann@example.com")
 	a1 := s(first, "access_token")
 	_, second := r.do2(t, "ann@example.com")
-	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser))
+	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleReadsUsers))
 	if c, out, _ := r.do(t, "POST", endOthers(id), a1, ""); c != 403 {
 		t.Fatalf("a table with no row for the action: %d %v", c, out)
 	}
 	if c, _, _ := r.do(t, "GET", "/users/"+id, second, ""); c != 200 {
 		t.Errorf("the other login after a refusal: %d", c)
 	}
-	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleEndsOthers))
+	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleReadsUsers, moduleEndsOthers))
 	if c, out, _ := r.do(t, "POST", endOthers(id), a1, ""); c != 200 || out["ended"] != float64(1) {
 		t.Fatalf("a table with the row: %d %v", c, out)
 	}

@@ -24,7 +24,7 @@ func mintSeed(inputs, rows string) []z0.Option {
 	if rows != "" {
 		rows += ","
 	}
-	return []z0.Option{z0.WithSeed([]byte(`[` + table("api_key", inputs, rows+allow) + `,` + table("note", "", allow) + `,` + table("user", "", moduleWritesUser) + `]`))}
+	return []z0.Option{z0.WithSeed([]byte(`[` + table("api_key", inputs, rows+allow) + `,` + table("note", "", allow) + `,` + table("user", "", ownUserRow+","+personReadsUsers+","+moduleWritesUser+","+moduleReadsUsers) + `]`))}
 }
 
 // The mint is a create of api_key judged by its table: a deny row refuses it with that row; the digest is in api_keys.digest and never
@@ -70,7 +70,7 @@ func TestMintLimitsUnderAnAllowAllTable(t *testing.T) {
 	}
 	r.edit.Store(func(q z0.Principal) z0.Principal { return q })
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/other"]}`, 422) // an audience the token lacks: the trigger
-	_, _ = r.pool.Exec(t.Context(), `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(t.Context(), `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate,users:read}' WHERE kind = 'access'`)
 	r.mint(t, acc, keyBody("agent", "notes:write"), 422) // a wider key: the trigger
 	_, _ = r.pool.Exec(t.Context(), `UPDATE identity.token SET scopes = '{notes:read}' WHERE kind = 'access'`)
 	if c, got, hdr := r.do(t, "POST", "/api_keys", acc, keyBody("agent")); c != 403 || got["code"] != "insufficient_scope" ||
@@ -110,7 +110,7 @@ func TestTheTablesOfTheREADME(t *testing.T) {
 // The key-limit row counts the live keys in the write's own transaction: two mints at the limit minus one, exactly one succeeds.
 func TestMintKeyLimitRowUnderConcurrency(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, mintSeed(`{"name":"live","value":{"count":{"resource":"api_key","where":{"field":"actor","eq":{"ref":"$record.actor"}}}}}`,
+	r := newAppRig(t, nil, nil, mintSeed(`{"name":"live","value":{"count":{"resource":"api_key","where":{"field":"actor_id","eq":{"ref":"$record.actor_id"}}}}}`,
 		`{"key":"key-limit","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.live","gte":2}]},"then":{"effect":"deny"}}`))
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")

@@ -35,7 +35,7 @@ func (k *keyRules) tables() (user, key string) {
 	}
 	const create, mine = `{"field":"$request.action","eq":"create"}`, `{"field":"created_by","eq":{"ref":"$actor.id"}}`
 	const activate = `{"field":"$request.action","eq":"activate"}` // a person's create is judged as the activate too
-	users, keys := []string{ownUserRow, moduleWritesUser}, []string{ownKeyReads, ownKeyWrites}
+	users, keys := []string{ownUserRow, moduleWritesUser, moduleReadsUsers}, []string{ownKeyReads, ownKeyWrites}
 	if k.allowWrites.Load() {
 		users = append(users, row("user-writes", "allow", `{"field":"$request.action","in":["update","patch","delete","restore"]}`, `{"field":"id","eq":{"ref":"$actor.id"}}`))
 		keys = append(keys, row("key-writes", "allow", `{"field":"$request.action","in":["update","patch"]}`, mine))
@@ -80,7 +80,7 @@ func (k *keyRules) seed(t *testing.T, r **tokRig, extra ...string) []z0.Option {
 
 // noRules as the options of newAppRig make an app with no rule for anybody: its keys and users are closed, and the one table of the keys has the
 // rows the module needs (the app does not start without them). A nil list gets ownSeed.
-var noRules = seedOf(tableOf("api_key", "", moduleEndsKeys), tableOf("user", "", moduleWritesUser))
+var noRules = seedOf(tableOf("api_key", "", moduleEndsKeys), tableOf("user", "", moduleWritesUser, moduleReadsUsers))
 
 // keyRig is newAppRig on the tables of k. The module asks no question for a key now: core makes it and the rows judge it.
 func keyRig(t *testing.T, k *keyRules, send mail.Transport, appOpts ...z0.Option) *tokRig {
@@ -148,7 +148,7 @@ func TestEngineJudgesTheMint(t *testing.T) {
 		t.Error("a key made a key")
 	}
 	// the rows allow, and the trigger keeps its bound: no scope the minter's token lacks (a narrowed login is checked, so it names the scopes of the create)
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate,users:read}' WHERE kind = 'access'`)
 	if c, out := post(acc, keyBody("agent", "notes:write")); c != 422 {
 		t.Errorf("a wider key: %d %v", c, out)
 	}
@@ -174,8 +174,8 @@ func TestEngineDenyRefusesEveryRoad(t *testing.T) {
 		t.Errorf("%d keys under a deny", n)
 	}
 	k.denyAll.Store(false)
-	named := `{"name":"n","actor":"` + id + `","scopes":"notes:read","audience":"` + resource + `","kind":"agent"}`
-	if c, out, _ := r.do(t, "POST", "/api_keys", acc, named); c != 400 { // the actor is the Hook's (HookSet)
+	named := `{"name":"n","actor_id":"` + id + `","scopes":"notes:read","audience":"` + resource + `","kind":"agent"}`
+	if c, out, _ := r.do(t, "POST", "/api_keys", acc, named); c != 422 { // the actor is the Hook's (it refuses a body that names it)
 		t.Errorf("a body that names the actor: %d %v", c, out)
 	}
 	r.mint(t, acc, keyBody("agent"), 201)
@@ -293,8 +293,8 @@ func TestWithNoPolicyTheKeysAndTheUsersAreClosed(t *testing.T) {
 			t.Errorf("GET %s with no policy: %d", path, c)
 		}
 	}
-	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"k","actor":"`+ann+`","scopes":"notes:read","audience":"x"}`); c != 400 {
-		t.Errorf("a key created through the API with no policy: %d, want 400 (the actor is the Hook's)", c)
+	if c, _, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"k","actor_id":"`+ann+`","scopes":"notes:read","audience":"x"}`); c != 422 {
+		t.Errorf("a key created through the API with no policy: %d, want 422 (the actor is the Hook's)", c)
 	}
 	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 0 {
 		t.Errorf("%d keys", n)
@@ -317,20 +317,20 @@ func TestEngineFrozenMembersOfAKey(t *testing.T) {
 	etag := func() string { _, _, h := r.do(t, "GET", url, acc, ""); return h.Get("ETag") }
 	var scopes, actor, kind string
 	snapshot := func() (string, string, string) {
-		if err := r.pool.QueryRow(context.Background(), `SELECT scopes, actor, kind FROM api_keys WHERE id = $1`, s(out, "id")).Scan(&scopes, &actor, &kind); err != nil {
+		if err := r.pool.QueryRow(context.Background(), `SELECT scopes, actor_id::text, kind FROM api_keys WHERE id = $1`, s(out, "id")).Scan(&scopes, &actor, &kind); err != nil {
 			t.Fatal(err)
 		}
 		return scopes, actor, kind
 	}
 	scopes0, actor0, kind0 := snapshot()
-	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write"}`, "audience": `{"audience":"x"}`, "actor": `{"actor":"` + bobID + `"}`,
+	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write"}`, "audience": `{"audience":"x"}`, "actor": `{"actor_id":"` + bobID + `"}`,
 		"kind": `{"kind":"person"}`, "expires_at": `{"expires_at":"2099-01-01T00:00:00Z"}`, "all at once": `{"scopes":"notes:write","expires_at":null,"kind":"person"}`,
 		"prefix": `{"prefix":"z0k_zzzzzz"}`, "minted_by_family": `{"minted_by_family":"x"}`} {
 		// the members the verifier reads change by no write: the ones the module sets and the hint are refused as `generated`, a kind that is
 		// no kind of a key by its enum, the rest as `immutable`
 		code := "immutable"
 		switch name {
-		case "prefix", "actor", "minted_by_family":
+		case "prefix", "minted_by_family":
 			code = "generated"
 		case "kind", "all at once":
 			code = "not_in_enum"

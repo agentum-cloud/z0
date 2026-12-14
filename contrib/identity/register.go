@@ -110,7 +110,7 @@ func registrationRecord(id string, rm regMeta) map[string]any {
 		redirects[i] = u
 	}
 	rec := map[string]any{"client_id": id, "name": rm.name, "redirect_uris": redirects, "allowed_scopes": strings.Join(rm.scopes, " "), "kind_ceiling": "agent",
-		"token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceDynamic, "owner": "", "id_token_alg": rm.idAlg}
+		"token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceDynamic, "id_token_alg": rm.idAlg}
 	if rm.postLogout != nil {
 		l := make([]any, len(rm.postLogout))
 		for i, u := range rm.postLogout {

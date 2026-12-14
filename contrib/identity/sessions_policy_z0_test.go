@@ -49,7 +49,7 @@ func TestEndingABrowserSessionByTheAPIIsAskedOfThePolicy(t *testing.T) {
 		RETURNING family::text`, id).Scan(&fam); err != nil {
 		t.Fatal(err)
 	}
-	r.exec(t, `INSERT INTO sessions (id, version, created_at, updated_at, "user", kind) VALUES ($1, 1, now(), now(), $2, 'browser')`, fam, id)
+	r.exec(t, `INSERT INTO sessions (id, version, created_at, updated_at, user_id, kind) VALUES ($1, 1, now(), now(), $2, 'browser')`, fam, id)
 	liveOf := func(f string) (n int) {
 		_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM identity.token WHERE family = $1::uuid AND revoked_at IS NULL`, f).Scan(&n)
 		return n

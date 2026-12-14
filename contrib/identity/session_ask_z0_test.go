@@ -29,9 +29,11 @@ func denyActorRow(id string) string {
 	return `{"key":"no-` + id + `","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
 }
 
-// moduleWritesSession is the row the module's own record of a login needs (its Need): the create of the module as handler, before any deny row.
-// The question of an issue is another request (no handler), so a deny row still refuses a login before the record is written.
-const moduleWritesSession = `{"key":"identity-writes-session","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+// moduleWritesSession are the two rows the module's own writes of a session need (its Needs): the create of the module as handler, before any deny row
+// (the record of a login), and its delete (Prune of the records whose family lapsed). The question of an issue is another request (no handler), so a
+// deny row still refuses a login before the record is written.
+const moduleWritesSession = `{"key":"identity-writes-session","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},` +
+	`{"key":"module-ends-sessions","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false}]},"then":{"effect":"allow"}}`
 
 // setSession puts a new table of session in force through the API, as the owner of the tables does: the module's row first, then rows.
 func (r *tokRig) setSession(t *testing.T, rows ...string) {
@@ -51,7 +53,7 @@ func TestSessionNoTableRefusesLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	app, err := z0.New(m.Resources(), append(m.OptionsWithoutSeed(), z0.WithPool(pool), z0.WithSeed([]byte(`[`+tableOf("api_key", "", moduleEndsKeys)+`,`+tableOf("user", "", moduleWritesUser)+`]`)), z0.WithAuth(resource, verify, "https://idp.example"))...)
+	app, err := z0.New(m.Resources(), append(m.OptionsWithoutSeed(), z0.WithPool(pool), z0.WithSeed([]byte(`[`+tableOf("api_key", "", moduleEndsKeys)+`,`+tableOf("user", "", moduleWritesUser, moduleReadsUsers)+`]`)), z0.WithAuth(resource, verify, "https://idp.example"))...)
 	if err == nil {
 		app.Close()
 		t.Fatal("the app started with no row that lets the module make the record of a login")

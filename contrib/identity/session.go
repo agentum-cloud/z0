@@ -165,7 +165,7 @@ func (m *Module) pairWriter(fam string, p *pair) func(dtx z0.Tx, actor string, a
 // recordSession makes the record of the session of the family fam, in the transaction that issued its tokens (the trigger of the table reads
 // them). The module's own row lets it (z0.Handler.Needs), and the Hook of Session refuses any other maker.
 func recordSession(dtx z0.Tx, fam, user, kind string) error {
-	_, err := dtx.Create("session", map[string]any{"id": fam, "user": user, "kind": kind, "auth_time": z0.At(dtx.Context()).UTC().Format(time.RFC3339Nano)})
+	_, err := dtx.Create("session", map[string]any{"id": fam, "user_id": user, "kind": kind, "auth_time": z0.At(dtx.Context()).UTC().Format(time.RFC3339Nano)})
 	return err
 }
 
@@ -498,9 +498,9 @@ func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 	ctx = context.WithoutCancel(ctx)
 	// the keys, and, for a provider, the grants (a grant older than the stamp is refused at its use already, and a connected-applications list
 	// would still show it)
-	tables := [][3]string{{"api_keys", "api_key", `actor = $1 AND created_at <= ` + cutK("$1::uuid")}, {"login_identities", "login_identity", `user_id = $1 AND created_at <= ` + cutK("$1::uuid")}}
+	tables := [][3]string{{"api_keys", "api_key", `actor_id = $1 AND created_at <= ` + cutK("$1::uuid")}, {"login_identities", "login_identity", `user_id = $1 AND created_at <= ` + cutK("$1::uuid")}}
 	if m.provider() {
-		tables = append(tables, [3]string{"oauth_grants", "oauth_grant", `actor = $1 AND revoked_at IS NULL AND updated_at <= ` + cutK("$1::uuid")})
+		tables = append(tables, [3]string{"oauth_grants", "oauth_grant", `actor_id = $1 AND revoked_at IS NULL AND updated_at <= ` + cutK("$1::uuid")})
 	}
 	if live, err := m.liveKeys(ctx, userID); err == nil && live == 0 {
 		return
@@ -536,11 +536,11 @@ func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 // liveKeys counts the live keys of a user and, for a provider, the live grants: two plain SELECTs, so z0vet sees each statement.
 func (m *Module) liveKeys(ctx context.Context, userID string) (n int64, err error) {
 	if m.provider() {
-		err = m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL) + (SELECT count(*) FROM oauth_grants WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL)
+		err = m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM api_keys WHERE actor_id = $1 AND deleted_at IS NULL) + (SELECT count(*) FROM oauth_grants WHERE actor_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL)
 			+ (SELECT count(*) FROM login_identities WHERE user_id = $1::uuid AND deleted_at IS NULL)`, userID).Scan(&n)
 		return n, err
 	}
-	err = m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL) + (SELECT count(*) FROM login_identities WHERE user_id = $1::uuid AND deleted_at IS NULL)`, userID).Scan(&n)
+	err = m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM api_keys WHERE actor_id = $1 AND deleted_at IS NULL) + (SELECT count(*) FROM login_identities WHERE user_id = $1::uuid AND deleted_at IS NULL)`, userID).Scan(&n)
 	return n, err
 }
 
@@ -576,7 +576,8 @@ const (
 )
 
 // prune is the module's job, the Plugin.Prune of the app's hourly loop (core calls it on every instance, with the context of the app): it deletes
-// the tokens that have expired, found by their expiry (an index), the authorization requests that have expired (consumed or not), the digests of the proofs of a door that have ended, and deletes the keys that have expired or that a change of their owner's credentials left, and the registered clients nobody uses (as the module, through the engine, see pruneKeys and
+// the tokens that have expired, found by their expiry (an index), the authorization requests that have expired (consumed or not), the digests of the proofs of a door that have ended, and deletes the keys that have expired or that a change of their owner's credentials left, the session records whose family has lapsed (so a user's delete never meets more of
+// them than one Do holds), and the registered clients nobody uses (as the module, through the engine, see pruneKeys and
 // pruneClients; the rows stay, soft-deleted), pruneBatch rows a statement with a short pause after a full one, and returns how many; the
 // windows are the settings of the module, and the scheduled rotation of the signing keys runs after it (rotateDue). It never deletes a live token: a token is live until its
 // expires_at, a refresh token that was used stays until then so that its reuse is still seen, and a revoked token stays until its own
@@ -609,6 +610,7 @@ func (m *Module) prune(ctx context.Context) (total int64, err error) {
 	}
 	step("keys", func() (int64, error) { return m.pruneKeys(ctx) })
 	step("links", func() (int64, error) { return m.pruneLinks(ctx) })
+	step("sessions", func() (int64, error) { return m.pruneLive(ctx, "sessions", "session", sessionsToPrune) })
 	if m.provider() {
 		step("grants", func() (int64, error) { return m.pruneLive(ctx, "oauth_grants", "oauth_grant", grantsToPrune) })
 	}
@@ -645,7 +647,7 @@ func (m *Module) pruneRows(ctx context.Context, q string) (int64, error) {
 
 // keysToPrune picks the live keys the prune deletes: a key that has expired, and a key made before the last change of its owner's credentials (the
 // verifier refuses it already, at the stamp itself too; a reset that had more keys than one Do ends leaves such keys).
-var keysToPrune = `(expires_at < now() OR created_at <= ` + cutK("api_keys.actor::uuid") + `)`
+var keysToPrune = `(expires_at < now() OR created_at <= ` + cutK("api_keys.actor_id") + `)`
 
 // pruneKeys deletes, as the module (z0.Do, keysPerDo a Do with the pause of the other statements after a full one, the Hook, the app's row for
 // $request.handler = identity, one outbox row each), the keys that have expired and the keys a credential change left (made before the
@@ -662,7 +664,15 @@ var linksToPrune = `created_at <= ` + cutK("login_identities.user_id")
 
 // grantsToPrune picks the live grants the prune deletes: one at or below the last change of its person's credentials or factor reset (it is dead for
 // every reader already, as a key is; the deletes after the commit of the change that failed or were cut short left it).
-var grantsToPrune = `revoked_at IS NULL AND updated_at <= ` + cutK("oauth_grants.actor::uuid")
+var grantsToPrune = `revoked_at IS NULL AND updated_at <= ` + cutK("oauth_grants.actor_id")
+
+// sessionsToPrune picks the live session records Prune deletes: one whose family has lapsed (expires_at is the longest of its tokens, lowered to the
+// instant the last live one was revoked). A record is never deleted otherwise, and the cascade of a user's delete ends at most the writes one Do
+// holds (writesPerDo): without this a user with more logins than that could never be deleted.
+const sessionsToPrune = `expires_at <= now()`
+
+// writesPerDo is the cap of the writes one Do holds (z0 caps them at a thousand, the writes of the Hooks and of a cascade included).
+const writesPerDo = 1000
 
 // pruneLinks is pruneKeys for the links a credential change left.
 func (m *Module) pruneLinks(ctx context.Context) (int64, error) {
@@ -735,7 +745,7 @@ func (m *Module) pruneClients(ctx context.Context) (int64, error) {
 			more = len(cands) == pruneClientsBatch
 			writes := 0
 			for _, c := range cands {
-				if writes += 1 + c.grants; writes > grantsPerDelete && n > 0 { // the first client always goes: one that alone is over the cap fails, loudly, naming /batch
+				if writes += 1 + c.grants; writes > writesPerDo && n > 0 { // the first client always goes: one that alone is over the cap fails, loudly (409 referenced)
 					more = true
 					break
 				}

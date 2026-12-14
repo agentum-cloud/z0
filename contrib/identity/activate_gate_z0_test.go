@@ -92,7 +92,7 @@ func TestTheActivateOfAKeyHasTheGateOfTheMint(t *testing.T) {
 func TestAKeyIsNotActivatedByATokenRevokedBeforeTheWriteEnds(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, moduleEndsKeys), noteTable))
+	r := newAppRig(t, nil, nil, seedOf(activatorUserTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, moduleEndsKeys), noteTable))
 	botID, tk := r.user(t, "bot@example.com") // the minter: an agent, whose key a person may activate (a person's own key is its actor's alone)
 	r.edit.Store(func(p z0.Principal) z0.Principal {
 		if p.Actor == botID {
@@ -182,7 +182,7 @@ func TestTheTriggerOfTheMinterChecksTheActivate(t *testing.T) {
 // would answer, so a route that does not pass through the module cannot activate a key.
 func TestTheHookRefusesAnActivateTheModuleDidNotGate(t *testing.T) {
 	t.Parallel()
-	old := map[string]any{"actor": "a", "scopes": "notes:read", "audience": resource, "status": "pending"}
+	old := map[string]any{"actor_id": "a", "scopes": "notes:read", "audience": resource, "status": "pending"}
 	rec := maps.Clone(old)
 	rec["status"] = "active"
 	req := z0.Request{Resource: "api_key", Op: z0.OpPatch, Action: "activate", Actor: "a", Kind: z0.KindPerson, Old: old, New: rec}

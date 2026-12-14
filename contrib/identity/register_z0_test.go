@@ -51,7 +51,7 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 	addModeClient(t, pool, rigClientID, "open")
 	r := &regRig{pool: pool, m: m, signupClient: rigClientID}
 	app, err := z0.New(m.Resources(), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
-		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", seededClientRows))...)...)
+		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", seededClientRows), tableOf("oauth_client_secret", "", personWritesSecrets))...)...) // a client's delete ends its secret: a person's rows must let them
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...str
 		more = append(more, tableOf("api_key", "", moduleEndsKeys)) // every app of the module has the row for the module's delete of a key
 	}
 	if !tabled(more, "user") {
-		more = append(more, tableOf("user", "", moduleWritesUser)) // and for the person's own writes of their user
+		more = append(more, tableOf("user", "", moduleWritesUser, moduleReadsUsers)) // and for the person's own writes of their user, and the module's read of one
 	}
 	seed := `[{"name":"registration","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
 		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + row + `,` + moduleDeletesClients + `,` + identityReadsClients + `]}}` + strings.Join(append([]string{""}, more...), ",") + `]`
@@ -244,8 +244,8 @@ func TestARegistrationMakesAPublicUntrustedClientWhateverTheBodySays(t *testing.
 	}
 	var ceiling, method, source, name string
 	var pkce, trusted bool
-	var owner *string
-	if err := r.pool.QueryRow(context.Background(), `SELECT kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source, owner, name FROM oauth_clients WHERE client_id = $1`, id).
+	var owner *string // who registered it: created_by, none for a visitor
+	if err := r.pool.QueryRow(context.Background(), `SELECT kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source, created_by, name FROM oauth_clients WHERE client_id = $1`, id).
 		Scan(&ceiling, &method, &pkce, &trusted, &source, &owner, &name); err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestTheRowForARegistrationSeesAnAnonymousCaller_Spec_RFC7591_1_2(t *testing
 	// the row admits only what it was asked: a visitor (no actor, the kind unknown) creating a client with no trust, the agent ceiling, no owner
 	seen := `{"key":"seen","anonymous":true,"when":{"all":[{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":true},` +
 		`{"field":"$request.action","eq":"create"},{"field":"trusted","eq":false},{"field":"kind_ceiling","eq":"agent"},{"field":"source","eq":"dynamic"},` +
-		`{"field":"owner","eq":null},{"field":"token_endpoint_auth_method","eq":"none"}]},"then":{"effect":"allow"}}`
+		`{"field":"created_by","eq":null},{"field":"token_endpoint_auth_method","eq":"none"}]},"then":{"effect":"allow"}}`
 	r = newSeededRegRig(t, 100, 100, seen)
 	_, tok = r.person(t, "ann@example.com")
 	headers[1][1] = "Bearer " + tok
@@ -348,7 +348,7 @@ func TestTheRowForARegistrationSeesAnAnonymousCaller_Spec_RFC7591_1_2(t *testing
 		}
 	}
 	var owner *string
-	if err := r.pool.QueryRow(context.Background(), `SELECT owner FROM oauth_clients WHERE client_id = $1`, out["client_id"]).Scan(&owner); err != nil || owner != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT created_by FROM oauth_clients WHERE client_id = $1`, out["client_id"]).Scan(&owner); err != nil || owner != nil {
 		t.Errorf("owner %v %v", owner, err)
 	}
 }

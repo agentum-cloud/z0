@@ -122,7 +122,7 @@ func TestASeededConfidentialClientGetsItsSecretThroughTheAPI(t *testing.T) {
 	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_clients WHERE client_id = 'seed-conf' AND source = 'static'`).Scan(&id); err != nil {
 		t.Fatalf("the seeded client is not there: %v", err)
 	}
-	c, out, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"client":"`+id+`"}`, auth...)
+	c, out, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"oauth_client_id":"`+id+`"}`, auth...)
 	secret := s(out, "secret")
 	if c != 201 || secret == "" {
 		t.Fatalf("a person makes the secret: %d %v", c, out)
