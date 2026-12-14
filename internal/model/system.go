@@ -287,6 +287,24 @@ func Unmarked(ctx context.Context) context.Context {
 	return WithActor(ctx, a)
 }
 
+type coveredKey struct{}
+
+// covered is the actor and the Via the row of an override covers: the request's own.
+type covered struct{ actor, via string }
+
+// WithCovered is ctx marked as the request of an override route, whose Do is the row's own operation: a Do as this actor and this Via asks
+// no scope of the token (the row's scope was asked once, by AsOperation). Only core sets it, after AsOperation, for an override route.
+// Law: Replay.override_do_is_inner
+func WithCovered(ctx context.Context, actor, via string) context.Context {
+	return context.WithValue(ctx, coveredKey{}, covered{actor, via})
+}
+
+// Covered is the actor and the Via WithCovered marked ctx with, and false for a context of no override.
+func Covered(ctx context.Context) (actor, via string, ok bool) {
+	c, ok := ctx.Value(coveredKey{}).(covered)
+	return c.actor, c.via, ok
+}
+
 // StampOf is the time and the principal that a write under ctx is stamped with.
 func StampOf(ctx context.Context) Stamp {
 	a := ActorFrom(ctx)

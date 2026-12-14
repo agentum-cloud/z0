@@ -18,7 +18,11 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   public GET route may end in `{name...}` and serve every clean path below its prefix (a bundle of files). A route whose ID, method and path are
   those of an action of the plugin's `Handler.Only` is that action's *override*: core authenticates, refuses a token without the action's scope
   (403 `insufficient_scope`), an `Approval-Request` and an `Idempotency-Key` (400), and calls the handler, which writes with `z0.Do`, so the rows
-  judge it; `/batch` refuses the action, and so does MCP: the document of the record has no control for an action of `Handler.Only`, so `run` finds none (core's own two overrides, the retry and the discard of `outbox_message`, are no action of an `Only`: MCP's `run` reaches their handler as REST does, see [outbox.md](outbox.md)). A route behind the token that overrides no action needs the scope `routes:<ID>` from every token, one z0
+  judge it. The handler's `Do` is the row's own operation: core asked the action's scope once, so a `Do` as the request's own actor and `Via`
+  (`z0.As` or `z0.AsHandlerFor` of `PrincipalFrom(ctx)`, also in a goroutine over the same context) asks no scope of the token for its writes,
+  which the rows of their resources judge (a deny row still refuses; rows keep reading `$request.scopes`); a `Do` as another actor or `Via`, a
+  question of `z0.Allowed`, and a route that overrides no action (an upload, a download and an open carry no mark either) stay held to the
+  scope of each write. `/batch` refuses the action, and so does MCP: the document of the record has no control for an action of `Handler.Only`, so `run` finds none (core's own two overrides, the retry and the discard of `outbox_message`, are no action of an `Only`: MCP's `run` reaches their handler as REST does, see [outbox.md](outbox.md)). A route behind the token that overrides no action needs the scope `routes:<ID>` from every token, one z0
   does not check against the catalogue too (403 `insufficient_scope` before the handler; listed by `z0.Scopes(schemas, plugin)`); core answers the CORS preflight of a
   `CrossOrigin` route itself and no handler sees a preflight. A `CrossSite` route (a form another site posts as a top-level navigation, such as an OAuth
   authorization request) only skips the origin check: core answers no preflight for it and sets no CORS header; a route is never both. A `Form` route's `Body.Read` reads an `application/x-www-form-urlencoded` form

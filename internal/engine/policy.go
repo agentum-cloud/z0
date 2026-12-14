@@ -227,6 +227,18 @@ func AsOperation(ctx context.Context, r model.Resource, scope string) (context.C
 	return unchecked(ctx), nil
 }
 
+// UnderOverride is ctx, whose actor a Do has just rebuilt (z0.As, z0.AsHandlerFor), with the check of the token off when ctx is the request
+// of an override route (model.WithCovered) and the actor has that actor and that Via: the Do of an override is the row's own operation,
+// whose scope AsOperation asked. Any other actor stays checked.
+// Law: Replay.override_do_is_inner
+func UnderOverride(ctx context.Context) context.Context {
+	a := model.ActorFrom(ctx)
+	if id, via, ok := model.Covered(ctx); ok && a.ID != "" && a.ID == id && a.Via == via {
+		return unchecked(ctx)
+	}
+	return ctx
+}
+
 // unchecked is ctx whose token keeps its scope names and is no longer checked against the names of the schema.
 func unchecked(ctx context.Context) context.Context {
 	a := model.ActorFrom(ctx)

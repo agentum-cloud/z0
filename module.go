@@ -49,7 +49,8 @@ func AsHandler(h Handler) Authority {
 // [AsHandler]'s do ($request.handler is h's Name, its Hook's writes keep it), and p's Actor, Via, Kind, Scopes and other claims, as [As]'s do, so
 // a row on the kind sees p's kind and never a higher one. As [As] does, it drops the claims token_kind, auth_time and amr of p: the mark
 // of the handler is the guarantee a row tests, never a login. Where a request principal exists the handler passes it (PrincipalFrom of the
-// request's context), never one it builds. The start check of the Needs asks as the zero actor, so a row a Need relies on tests
+// request's context), never one it builds. In the handler of an override route the request's own actor and Via are covered as for [As]: the scope
+// of the row was asked once, and the Do's writes ask none (the rows judge them). The start check of the Needs asks as the zero actor, so a row a Need relies on tests
 // $request.handler, never the kind. A Handler the app did not register, or a Principal [As] refuses, cannot act.
 func AsHandlerFor(h Handler, p Principal) Authority {
 	return Authority{func(ctx context.Context) (context.Context, bool) {
@@ -57,7 +58,11 @@ func AsHandlerFor(h Handler, p Principal) Authority {
 		if !ok {
 			return nil, false
 		}
-		return asPrincipal(ctx, withoutLogin(p))
+		ctx, ok = asPrincipal(ctx, withoutLogin(p))
+		if !ok {
+			return nil, false
+		}
+		return engine.UnderOverride(ctx), true // Law: Replay.override_do_is_inner
 	}}
 }
 

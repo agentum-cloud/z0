@@ -44,10 +44,16 @@ type Authority struct {
 // As is the authority of p: every write of the Do is judged as the API judges a request of p (its Actor, Via, Kind, Scopes and token, and
 // the check of scopes when p has CheckScopes), with no narrowing: it is p's own act, through the code of a module. The claims token_kind,
 // auth_time and amr of p are dropped: only a verifier of a request says a login happened, so no module's code acts as a login (a row on
-// $request.token does not match, $request.amr and $request.auth_age are NULL). The request has no Handler. The zero Principal acts as a visitor (Experimental).
+// $request.token does not match, $request.amr and $request.auth_age are NULL). The request has no Handler. The zero Principal acts as a visitor. In the
+// handler of an override route, a Do as the request's own actor and Via (PrincipalFrom of its context) is the row's own operation: its writes ask no scope of the
+// token, which the rows judge (the scope names stay in $request.scopes); any other actor or Via stays checked (Experimental).
 func As(p Principal) Authority {
 	return Authority{func(ctx context.Context) (context.Context, bool) {
-		return asPrincipal(model.Unmarked(ctx), withoutLogin(p))
+		ctx, ok := asPrincipal(model.Unmarked(ctx), withoutLogin(p))
+		if !ok {
+			return nil, false
+		}
+		return engine.UnderOverride(ctx), true // Law: Replay.override_do_is_inner
 	}}
 }
 

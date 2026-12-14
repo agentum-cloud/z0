@@ -40,10 +40,12 @@ func TestAnOverride(t *testing.T) {
 	r := overrideJob()
 	row := goRow(t, r)
 	var called int
-	var checked bool
+	var checked, covered bool
 	serve := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		called++
 		_, checked = model.ActorFrom(req.Context()).CheckedScopes()
+		id, via, ok := model.Covered(req.Context())
+		covered = ok && id == model.ActorFrom(req.Context()).ID && via == model.ActorFrom(req.Context()).Via
 		w.WriteHeader(http.StatusAccepted)
 	})
 	doc := map[string]any{"summary": "the module's own", "operationId": "ignored", "responses": map[string]any{"202": map[string]any{"description": "taken"}}}
@@ -79,7 +81,7 @@ func TestAnOverride(t *testing.T) {
 		"the scope and the check held": {token(row.Scope, "jobs:read"), nil, 202, 1, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			called, checked = 0, true
+			called, checked, covered = 0, true, false
 			w := call(as(c.actor), "POST", path, "", c.hdr)
 			if w.Code != c.want || called != c.called {
 				t.Fatalf("%d %s (h called %d times), want %d (%d times)", w.Code, w.Body, called, c.want, c.called)
@@ -89,6 +91,9 @@ func TestAnOverride(t *testing.T) {
 			}
 			if c.called > 0 && checked {
 				t.Error("h got an actor whose token is still checked against the names of the schema")
+			}
+			if c.called > 0 && !covered { // the mark of W5-OD, on the checked and the unchecked path alike
+				t.Error("h got no mark of the request's actor and Via: its Do would stay checked")
 			}
 		})
 	}
