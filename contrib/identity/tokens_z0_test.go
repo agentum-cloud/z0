@@ -161,7 +161,7 @@ func (r *tokRig) do(t *testing.T, method, path, token, body string, hdr ...strin
 	req, _ := http.NewRequest(method, r.srv.URL+path, strings.NewReader(body))
 	req.Host = "localhost"
 	req.Header.Set("Content-Type", "application/json")
-	if strings.HasPrefix(path, "/auth/token") || strings.HasPrefix(path, "/auth/revoke") {
+	if slices.Contains([]string{"/token", "/revoke"}, path) || strings.HasPrefix(path, "/auth/token") || strings.HasPrefix(path, "/auth/revoke") {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	if token != "" {

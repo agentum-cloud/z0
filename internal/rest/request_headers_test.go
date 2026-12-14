@@ -26,6 +26,7 @@ var notListed = map[string]string{
 	"Mcp-Param-":                     "the prefix of a tool's header parameters: no tool of z0 declares one, and CORS has no wildcard, so a script of another origin cannot send it",
 	"ETag":                           "a response header: the in-process MCP client reads the answers of the API it calls",
 	"Location":                       "a response header (the same client)",
+	"Cache-Control":                  "a response header (the same client)",
 	"WWW-Authenticate":               "a response header (the same client)",
 	"Content-Length":                 "set by the browser, never listed",
 	"Access-Control-Request-Headers": "what the preflight asks, never reflected",
