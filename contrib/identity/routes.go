@@ -49,7 +49,7 @@ func (m *Module) routes() []z0.Route {
 		Body:    emailBody,
 		Answer:  z0.Body{z0.String("challenge"), z0.Int("expires_in")},
 		Handler: http.HandlerFunc(m.changeEmail),
-	}}, m.factorRoutes(), m.signInRoutes(), m.tokenRoutes())
+	}}, m.factorRoutes(), m.linkRoutes(), m.signInRoutes(), m.tokenRoutes())
 	if m.provider() {
 		rs = slices.Concat(rs, m.pageRoutes(), m.protocolRoutes())
 	}
@@ -85,6 +85,22 @@ func (m *Module) factorRoutes() []z0.Route {
 		Method: post, Path: "/users/{id}/regenerate_recovery", ID: "regenerate_recovery_user",
 		Summary: "Make new recovery codes, the old ones void: they are answered once as recovery_codes, from a login that used the second factor",
 		Body:    enrolBody, Answer: z0.Body{z0.Strings("recovery_codes")}, Handler: http.HandlerFunc(m.mfaRegenerate),
+	}}
+}
+
+// linkRoutes are the overrides of the link of a user to another provider's sign-in, each on the caller's own record (a person's login, no Via):
+// start_link answers the nonce the identity proof must carry, once; link verifies the proof and makes the login_identity. Both answer 404 until
+// [Module.Linked] was called.
+func (m *Module) linkRoutes() []z0.Route {
+	post := http.MethodPost
+	return []z0.Route{{
+		Method: post, Path: "/users/{id}/start_link", ID: "start_link_user", Status: http.StatusAccepted,
+		Summary: "Ask for the nonce of a link to another provider's sign-in: it is answered once as challenge, and the provider's token must carry it",
+		Body:    enrolBody, Answer: z0.Body{z0.String("challenge"), z0.Int("expires_in")}, Handler: http.HandlerFunc(m.startLink),
+	}, {
+		Method: post, Path: "/users/{id}/link", ID: "link_user", Status: http.StatusCreated,
+		Summary: "Link another provider's sign-in to the caller's account: the provider's token (proof) holds the nonce of start_link and this API's audience",
+		Body:    linkBody, Answer: z0.Body{z0.String("id")}, Handler: http.HandlerFunc(m.link),
 	}}
 }
 

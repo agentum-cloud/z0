@@ -502,7 +502,7 @@ func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 	ctx = context.WithoutCancel(ctx)
 	// the keys, and, for a provider, the grants (a grant older than the stamp is refused at its use already, and a connected-applications list
 	// would still show it)
-	tables := [][3]string{{"api_keys", "api_key", `actor = $1 AND created_at <= ` + cutK("$1::uuid")}}
+	tables := [][3]string{{"api_keys", "api_key", `actor = $1 AND created_at <= ` + cutK("$1::uuid")}, {"login_identities", "login_identity", `user_id = $1 AND created_at <= ` + cutK("$1::uuid")}}
 	if m.provider() {
 		tables = append(tables, [3]string{"oauth_grants", "oauth_grant", `actor = $1 AND revoked_at IS NULL AND updated_at <= ` + cutK("$1::uuid")})
 	}
@@ -536,10 +536,11 @@ func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 // liveKeys counts the live keys of a user and, for a provider, the live grants: two plain SELECTs, so z0vet sees each statement.
 func (m *Module) liveKeys(ctx context.Context, userID string) (n int64, err error) {
 	if m.provider() {
-		err = m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL) + (SELECT count(*) FROM oauth_grants WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL)`, userID).Scan(&n)
+		err = m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL) + (SELECT count(*) FROM oauth_grants WHERE actor = $1 AND revoked_at IS NULL AND deleted_at IS NULL)
+			+ (SELECT count(*) FROM login_identities WHERE user_id = $1::uuid AND deleted_at IS NULL)`, userID).Scan(&n)
 		return n, err
 	}
-	err = m.pool.QueryRow(ctx, `SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL`, userID).Scan(&n)
+	err = m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL) + (SELECT count(*) FROM login_identities WHERE user_id = $1::uuid AND deleted_at IS NULL)`, userID).Scan(&n)
 	return n, err
 }
 

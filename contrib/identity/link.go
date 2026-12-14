@@ -1,0 +1,162 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
+)
+
+// purposeLink is the purpose of the challenge start_link draws: the nonce of a link, bound to the login family that asked for it. It is spent by
+// the action link only; otp/verify never judges it ([verifyBody] does not list it).
+const purposeLink = "link"
+
+const linkWhat = "the link could not be made" // the 503 text of the link routes
+
+// linkBody is the body of POST /users/{id}/link: the identity proof (the other provider's token, which holds the nonce start_link answered) and,
+// when the login is not fresh, the current password.
+var linkBody = z0.Body{
+	z0.String("proof").MaxLen(jose.MaxForeignToken).Secret(),
+	z0.String("current").MaxLen(maxPassword).Optional().Secret(),
+}
+
+// linkBad is every refusal of a proof, one answer: a token the provider's verifier refuses, one for another audience, with another nonce, a nonce
+// that was spent, expired or drawn for another login. It tells none of them from another.
+var linkBad = &factorNo{http.StatusUnauthorized, "invalid_proof", "the proof is not valid for this link", ""}
+
+// startLink is the override of the action start_link of the user, POST /users/{id}/start_link (a person's own login, no Via): it draws the nonce
+// the identity proof must carry, keeps its digest in a challenge of purpose link bound to the caller's login family, and answers it once as
+// {challenge, expires_in}. The current password or a fresh login; the rows judge the action. 404 until [Module.Linked] was called.
+func (m *Module) startLink(w http.ResponseWriter, r *http.Request) {
+	if m.proofV.Load() == nil {
+		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
+		return
+	}
+	p, tokenID, ok := ownPerson(w, r)
+	if !ok {
+		return
+	}
+	b, ok := enrolBody.Read(w, r)
+	if !ok {
+		return
+	}
+	c, ok := m.reauth(w, r, "link", p, tokenID, asString(b["current"]))
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	ch := m.challenge(ctx) // its code is never shown: only the challenge is the nonce
+	if done, _ := m.callerTx(w, r, c, true, linkWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
+		if e := lockUser(ctx, dtx.SQL(), c.id); e != nil {
+			return nil, e
+		}
+		if e := actUser(dtx, c.id, "start_link", nil); e != nil { // the rows judge it first: a refused one has written nothing
+			return nil, e
+		}
+		_, e := dtx.SQL().Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, expires_at, created_at)
+			SELECT $1, $2, u.id, u.email_key, 'link', $4::uuid, now() + $5::float8 * interval '1 second', $6 FROM users u WHERE u.id = $3::uuid`,
+			ch.id, ch.digest, c.id, t.family, ch.ttl.Seconds(), z0.At(ctx))
+		return nil, e
+	}); !done {
+		return
+	}
+	m.event(r, "link", "started", "user", c.id)
+	ch.answer(w)
+}
+
+// spendLink spends the nonce of a link ($1 its id digest, $2 the family of the caller's login, $3 the caller): one UPDATE of a challenge of purpose
+// link that is of this family and this user, unused, unexpired and made after the user's last mark. No row is a refusal.
+const spendLink = `UPDATE identity.otp SET used_at = now() WHERE id_digest = $1 AND purpose = 'link' AND family = $2::uuid AND user_id = $3::uuid
+	AND used_at IS NULL AND expires_at > now() AND created_at > ` + cutSHead + "$3::uuid" + cutTail
+
+// proofOf is the pair and the nonce an identity proof holds.
+type proofOf struct{ iss, sub, nonce string }
+
+// proof verifies token with the verifier [Module.Linked] kept and reads what a link needs of it: the pair from the claims (not Actor: a mapper may
+// rewrite it), the nonce, and this API's audience among the token's (Config.Resource, which a claim mapper sets for an ID token). A refusal wraps
+// [z0.ErrInvalidToken]; any other error is the verifier's outage.
+func (m *Module) proof(ctx context.Context, verify z0.Verifier, token string) (pr proofOf, err error) {
+	p, err := verify(ctx, token)
+	if err != nil {
+		return pr, err
+	}
+	pr = proofOf{asString(p.Claims["iss"]), asString(p.Claims["sub"]), asString(p.Claims["nonce"])}
+	if pr.iss == "" || pr.sub == "" || pr.nonce == "" || len(pr.iss) > 255 || len(pr.sub) > 255 || !slices.Contains(p.Audience, m.cfg.Resource) {
+		return proofOf{}, invalidToken()
+	}
+	return pr, nil
+}
+
+// link is the override of the action link of the user, POST /users/{id}/link (a person's own login, no Via): the identity proof is verified first,
+// outside the transaction (it may call the provider); then, in ONE Do as the person, the nonce is spent (it is the caller's, of their login family,
+// unused), the rows judge the action, and the module creates the link. 201 {id}. A refused proof is 401 invalid_proof, a pair that is linked
+// already is 409 conflict (the unique index, a race included), a stale login is the 401 step-up. 404 until [Module.Linked] was called.
+//
+// Law: Accounts.link_needs_both
+func (m *Module) link(w http.ResponseWriter, r *http.Request) {
+	verify := m.proofV.Load()
+	if verify == nil {
+		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
+		return
+	}
+	p, tokenID, ok := ownPerson(w, r)
+	if !ok {
+		return
+	}
+	b, ok := linkBody.Read(w, r)
+	if !ok {
+		return
+	}
+	c, ok := m.reauth(w, r, "link", p, tokenID, asString(b["current"]))
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	pr, err := m.proof(ctx, *verify, asString(b["proof"]))
+	switch {
+	case errors.Is(err, z0.ErrInvalidToken):
+		m.event(r, "link", "refused", "user", c.id)
+		problem(w, linkBad.status, linkBad.code, linkBad.detail, 0)
+		return
+	case err != nil:
+		busy(w, linkWhat, err)
+		return
+	}
+	var id string
+	done, refused := m.callerTx(w, r, c, true, linkWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
+		id = ""
+		if e := lockUser(ctx, dtx.SQL(), c.id); e != nil {
+			return nil, e
+		}
+		tag, e := dtx.SQL().Exec(ctx, spendLink, idDigest(pr.nonce), t.family, c.id)
+		switch {
+		case e != nil:
+			return nil, e
+		case tag.RowsAffected() == 0:
+			return linkBad, nil
+		}
+		if e = actUser(dtx, c.id, "link", nil); e != nil { // the rows judge it first
+			return nil, e
+		}
+		rec, e := dtx.Create("login_identity", map[string]any{"issuer": pr.iss, "subject": pr.sub, "user_id": c.id})
+		if e != nil {
+			return nil, e
+		}
+		id = asString(rec["id"])
+		return nil, nil
+	})
+	switch {
+	case refused:
+		m.event(r, "link", "refused", "user", c.id)
+	case done:
+		m.event(r, "link", "ok", "user", c.id, "link", id)
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusCreated, map[string]string{"id": id})
+	}
+}

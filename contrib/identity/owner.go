@@ -46,11 +46,12 @@ func uuidShaped(s string) bool {
 }
 
 // ownerQuery is the user a key names (the condition is appended: by its address, or by its id), read in the declaration's transaction: its
-// id, and whether it is disabled, unverified, and holds any credential (a password, a live token or session, a live key, an external
-// identity, a confirmed second factor).
+// id, and whether it is disabled, unverified, and holds any credential (a password, a live token or session, a live key, a live link to another
+// provider's sign-in, a confirmed second factor).
 const ownerQuery = `
 SELECT u.id::text, u.disabled_at IS NOT NULL, u.email_verified_at IS NULL,
-	u.external_id IS NOT NULL OR u.mfa_confirmed_at IS NOT NULL
+	u.mfa_confirmed_at IS NOT NULL
+	OR EXISTS (SELECT 1 FROM login_identities l WHERE l.user_id = u.id AND l.deleted_at IS NULL AND l.created_at > ` + cutKHead + `u.id` + cutTail + `)
 	OR EXISTS (SELECT 1 FROM identity.password p WHERE p.user_id = u.id)
 	OR EXISTS (SELECT 1 FROM identity.mfa f WHERE f.user_id = u.id AND f.confirmed_at > coalesce(u.factors_reset_at, '-infinity'))
 	OR EXISTS (SELECT 1 FROM identity.token t WHERE t.actor = u.id AND t.revoked_at IS NULL AND t.expires_at > now())

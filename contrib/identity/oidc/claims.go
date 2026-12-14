@@ -79,7 +79,8 @@ func (v *verifier) principal(payload []byte) (z0.Principal, error) {
 	for _, k := range ownClaims {
 		delete(claims, k)
 	}
-	p := z0.Principal{Actor: v.c.prefix + sub, Scopes: scopes, Audience: aud, Claims: claims}
+	// The Actor is the bare sub: the pair (iss, sub) names no account until identity's Linked maps it to the user a link holds.
+	p := z0.Principal{Actor: sub, Scopes: scopes, Audience: aud, Claims: claims}
 	if k, _ := claims[v.c.kindName].(string); v.c.kindName != "" {
 		p.Kind = z0.ParseKind(k)
 	}

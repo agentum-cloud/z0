@@ -40,8 +40,9 @@ const (
 	inviteFlowName = "identity_invite" // the seed flow, and the name a row writes as {"flow": "identity_invite"}
 )
 
-// identitySeed is the seed of the module: the table of session (session_ask.go) and the table and flow of invitation, one JSON array.
-var identitySeed = []byte(sessionSeed[:len(sessionSeed)-1] + "," + inviteSeed + "]")
+// identitySeed is the seed of the module: the table of session (session_ask.go), the table and flow of invitation and the table of login_identity
+// (login_identity.go), one JSON array.
+var identitySeed = []byte(sessionSeed[:len(sessionSeed)-1] + "," + inviteSeed + "," + linkSeed + "]")
 
 // inviteOnly is the one write of an invitation the module alone makes; it is a fact the module checked (the token), so it needs no row.
 var inviteOnly = []z0.Need{{Resource: "invitation", Op: inviteAccept}}

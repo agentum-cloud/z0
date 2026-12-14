@@ -36,12 +36,11 @@ func (User) Fields() []z0.Field {
 		z0.String("email_key").MaxLen(maxEmail).Unique().Immutable().Comment("The address in lower case: what a login matches."),
 		z0.Time("email_verified_at").Optional().Immutable(),
 		z0.Time("disabled_at").Optional().Immutable().Comment("Set: the user cannot log in. The module's actions disable and enable set and clear it."),
-		z0.String("external_id").MaxLen(255).Unique().Optional().HookSet().NotEdge().Comment("The id of this user in another system: set by the application's own SQL, read-only to the API. Not an edge: the key of a system z0 does not hold."),
 		z0.Time("mfa_confirmed_at").Optional().HookSet().Comment("Set when a second factor is confirmed, empty when it is removed or reset: the Hook sets it on the actions confirm_factor and remove_factor, read-only to the API. A row of session reads it with count(user ...)."),
 		z0.Int("recovery_left").Generated().Comment("How many recovery codes of the second factor are unused: kept by a trigger of the database; empty when none is left."),
 		z0.Time("mfa_pending_until").Generated().Comment("The instant an enrolled and not yet confirmed authenticator stops waiting for its code (identity.mfa.confirm_ttl from the enrolment): kept by a trigger of the database; empty when no enrolment is half done. An instant that has passed means not pending: compare it with now."),
 		z0.Time("mfa_locked_until").Generated().Comment("The instant the authenticator's codes stop being refused, after too many wrong ones: kept by a trigger of the database; empty when never locked. An instant that has passed means not locked: compare it with now (a recovery code clears it at once)."),
-		z0.Time("credentials_changed_at").Optional().Immutable().Comment("The instant of the last change that ends the user's keys (a password reset, the proof of an address that had a password): the module's, read-only. A key made before it does not authenticate."),
+		z0.Time("credentials_changed_at").Optional().Immutable().Comment("The instant of the last change that ends the user's keys, consents and links (a password change or reset, the proof of an address that had a password): the module's, read-only. A key, a consent or a link made before it does not authenticate."),
 		z0.Time("sessions_valid_after").Optional().Immutable().Comment("The instant of the last disable or end_sessions of the user, written at its commit: a login made at or before it (a token, a session, an open code) does not authenticate. Only rises."),
 		z0.Time("factors_reset_at").Optional().Immutable().Comment("The instant of the last factor_reset of the user, written at its commit: a second factor confirmed, and a login, key or consent made, at or before it does not count. Only rises."),
 	}
@@ -49,7 +48,7 @@ func (User) Fields() []z0.Field {
 
 // Actions are the module's writes of a user: proof (a code proved: the address verified, and the instant of a credential change), change (the
 // address swapped for the one a code proved), confirm_factor and remove_factor (a second factor confirmed or removed, the two Confirms); the
-// person's own change_password, change_email, enrol_factor and regenerate_recovery, with end_other_sessions (overrides, judged by the rows); and the four an administrator does through core's
+// person's own change_password, change_email, enrol_factor, regenerate_recovery, start_link and link, with end_other_sessions (overrides, judged by the rows); and the four an administrator does through core's
 // route POST /users/{id}/{action}: end_sessions, factor_reset, disable and enable. These four are no Only of the module: the rows of the application
 // judge the administrator (the age and the methods of the login, the kind, the scopes), an app with no row for one has it closed, and the Hook writes
 // the marks at the commit ([marksOf]). The module's handler only collects the garbage after it ([Module.collect]).
@@ -66,7 +65,9 @@ func (User) Actions() []z0.Action {
 		z0.Act("disable").Input("disabled_at", "sessions_valid_after").Comment("An administrator disabled the user: every login ends for good, and the keys and consents are refused while the user is disabled."),
 		z0.Act("enable").Input("disabled_at").Comment("An administrator enabled the user: the keys and consents work again, nothing that ended for good comes back."),
 		z0.Act("end_other_sessions").Comment("A person ended every login of their own but the one they asked from: the module's route POST /users/{id}/end_other_sessions (an override, Only), judged by the rows."),
-		z0.Act("change_password").Comment("A person set a new password for themselves: the module's route POST /users/{id}/change_password (an override, Only), judged by the rows. The password is in no record."),
+		z0.Act("start_link").Comment("A person asked for the nonce of a link to another provider's sign-in: the module's route POST /users/{id}/start_link (an override, Only), judged by the rows. The nonce is answered once."),
+		z0.Act("link").Comment("A person linked another provider's sign-in to their account, with the nonce and the provider's proof: the module's route POST /users/{id}/link (an override, Only), judged by the rows. The module makes the login_identity."),
+		z0.Act("change_password").Input("credentials_changed_at").Comment("A person set a new password for themselves: the module's route POST /users/{id}/change_password (an override, Only), judged by the rows. The password is in no record. It stamps credentials_changed_at, as a reset does: the person's keys, consents and links of before end."),
 		z0.Act("change_email").Comment("A person asked to change their own address: the module's route POST /users/{id}/change_email (an override, Only), judged by the rows. The address changes later, by the change of a code that proved it."),
 	}
 }
@@ -76,10 +77,10 @@ func (User) Actions() []z0.Action {
 var userConfirms = []z0.Need{{Resource: "user", Op: "proof"}, {Resource: "user", Op: "change"}, {Resource: "user", Op: "confirm_factor"}, {Resource: "user", Op: "remove_factor"}}
 
 // userOnly are the writes of a user the module alone makes (z0.Handler.Only): the create, the actions of [userConfirms] and the overrides
-// end_other_sessions, change_password, change_email, enrol_factor and regenerate_recovery. These are no confirmed fact: they are a person's acts,
+// end_other_sessions, change_password, change_email, enrol_factor, regenerate_recovery, start_link and link. These are no confirmed fact: they are a person's acts,
 // so the rows of the application judge them ($request.handler = identity).
 var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: "user", Op: "end_other_sessions"}, {Resource: "user", Op: "change_password"}, {Resource: "user", Op: "change_email"},
-	{Resource: "user", Op: "enrol_factor"}, {Resource: "user", Op: "regenerate_recovery"}}, userConfirms...)
+	{Resource: "user", Op: "enrol_factor"}, {Resource: "user", Op: "regenerate_recovery"}, {Resource: "user", Op: "start_link"}, {Resource: "user", Op: "link"}}, userConfirms...)
 
 // cutS is the SQL scalar of the instant at or before which a login row (a token, a browser session, a pending step, an open code) of the user whose
 // uuid is the expression id is dead: the later of the two marks. A row is live only when its instant is strictly above it. No mark is -infinity.
@@ -186,8 +187,7 @@ func wrote(tag pgconn.CommandTag, err error) error {
 
 // Hook keeps what the fields cannot: no restore of a deleted user, an address and its key kept together on every write that sets or changes them,
 // and a create with no second factor and no credential change (Immutable lets a create set any member). The rest is the engine's: the create and
-// the actions are the module's alone (Only), the members of the module change only by those actions (Immutable), external_id only by the
-// application's own SQL (HookSet). An application that wraps this Hook must call it and keep its refusal.
+// the actions are the module's alone (Only), the members of the module change only by those actions (Immutable). An application that wraps this Hook must call it and keep its refusal.
 func (User) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {

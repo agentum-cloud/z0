@@ -231,7 +231,7 @@ func TestAPrincipalWithRowsPatchesNoProtectedFieldOfAUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"mfa_confirmed_at", "email_verified_at", "credentials_changed_at", "disabled_at", "external_id", "email", "email_key"} {
+	for _, f := range []string{"mfa_confirmed_at", "email_verified_at", "credentials_changed_at", "disabled_at", "email", "email_key"} {
 		for _, p := range []z0.Principal{{Actor: "cli", Kind: z0.KindPerson}, {Actor: acct.ID, Kind: z0.KindPerson}} {
 			var v any = time.Now().UTC().Format(time.RFC3339Nano)
 			if f == "external_id" || f == "email" || f == "email_key" {

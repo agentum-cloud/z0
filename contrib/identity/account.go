@@ -173,8 +173,10 @@ var passwordBody = z0.Body{
 
 // changePassword is the override of the action change_password of the user, POST /users/{id}/change_password (an access token of the person's
 // own login): the current password or a fresh login, a new password of 8 to 1024 bytes. One transaction reads the token again, makes the action
-// (the rows of the app judge it), sets the hash and revokes the user's other sessions (the caller's family and the keys stay); the address is
-// told through the Sender. 204. The password is in no record, event, outbox row or error.
+// (the rows of the app judge it) with the instant of the credential change (credentials_changed_at, as a reset: Accounts.credReset), sets the hash and
+// revokes the user's other sessions (the caller's family stays). The keys, the consents and the links to other providers' sign-ins made before the
+// instant stop authenticating at the commit, and are deleted after it ([Module.endLeftKeys]): a password changed because another held it must not
+// leave that one's key or sign-in. The address is told through the Sender. 204. The password is in no record, event, outbox row or error.
 func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownBearer(w, r)
 	if !ok {
@@ -206,7 +208,13 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 		if _, e := tx.Exec(ctx, `SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE`, c.id); e != nil {
 			return nil, e
 		}
-		if e := actUser(dtx, c.id, "change_password", nil); e != nil { // the rows judge it first: a refused one has written nothing
+		// ONE patch of the user, as a reset makes it: the instant of the credential change (credentials_changed_at), which at the commit ends the
+		// person's keys, consents and links of before (cutK); the rows judge the action first, so a refused one has written nothing
+		stamp, e := m.credentialsStamp(ctx, tx, c.id)
+		if e != nil {
+			return nil, e
+		}
+		if e = actUser(dtx, c.id, "change_password", map[string]any{"credentials_changed_at": stamp}); e != nil {
 			return nil, e
 		}
 		if _, e := tx.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
@@ -220,6 +228,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	}); !done {
 		return
 	}
+	m.endLeftKeys(ctx, c.id) // the keys, consents and links that stopped authenticating at the commit (more than one Do ends): a failure is logged, the next Prune ends them
 	m.mail(r.Context(), Message{To: c.email, Purpose: PurposePasswordChanged, Locale: locale(r)})
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)

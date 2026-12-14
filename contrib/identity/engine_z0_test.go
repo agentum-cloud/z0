@@ -414,8 +414,8 @@ func TestEngineVerificationIsTheModulesOwn(t *testing.T) {
 	acc := s(tk, "access_token")
 	url := "/users/" + id
 	etag := func() string { _, _, h := r.do(t, "GET", url, acc, ""); return h.Get("ETag") }
-	for name, body := range map[string]string{"email_key": `{"email_key":"eve@example.com"}`, "email_verified_at": `{"email_verified_at":"2020-01-01T00:00:00Z"}`, "external_id": `{"external_id":"x-1"}`} {
-		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != 400 && c != 422 { // the field (Immutable, HookSet) or the Hook (a key apart from its address)
+	for name, body := range map[string]string{"email_key": `{"email_key":"eve@example.com"}`, "email_verified_at": `{"email_verified_at":"2020-01-01T00:00:00Z"}`} {
+		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != 400 && c != 422 { // the field (Immutable) or the Hook (a key apart from its address)
 			t.Errorf("patch of %s: %d %v", name, c, o)
 		}
 	}
@@ -507,12 +507,6 @@ func TestEngineLoginIdentityOfAnAccountIsTheModulesOwn(t *testing.T) {
 	if c, o, _ := r.do(t, "PUT", url, acc, string(b), "If-Match", etag()); c != 200 {
 		t.Errorf("a record sent back whole and unchanged: %d %v", c, o)
 	}
-	put["external_id"] = "x-1" // the application's own SQL sets it (HookSet): the API cannot
-	b, _ = json.Marshal(put)
-	if c, o, _ := r.do(t, "PUT", url, acc, string(b), "If-Match", etag()); c != 400 {
-		t.Errorf("put with another external_id: %d %v, want 400", c, o)
-	}
-	put["external_id"] = rec["external_id"]
 	put["email"] = "victim@example.com"
 	b, _ = json.Marshal(put)
 	if c, o, _ := r.do(t, "PUT", url, acc, string(b), "If-Match", etag()); c != 422 {

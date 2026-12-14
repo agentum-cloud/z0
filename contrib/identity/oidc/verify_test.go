@@ -366,9 +366,9 @@ func TestTheMappersAndOptions(t *testing.T) {
 	p := newProvider(t, k)
 	tok := k.sign(t, p.claims("realm_access", map[string]any{"roles": []any{"admin", "dev"}}))
 
-	v, _ := verifierOf(t, p, WithActorPrefix("google:"))
-	if got := accept(t, v, tok); got.Actor != "google:user-1" {
-		t.Errorf("actor %q", got.Actor)
+	v, _ := verifierOf(t, p) // the Actor is the bare sub: there is no prefix, identity's Linked maps the pair to an account
+	if got := accept(t, v, tok); got.Actor != "user-1" || got.Claims["iss"] != p.srv.URL {
+		t.Errorf("actor %q iss %v", got.Actor, got.Claims["iss"])
 	}
 
 	v, _ = verifierOf(t, p, WithClaims(func(cl map[string]any, pr z0.Principal) (z0.Principal, error) {

@@ -15,15 +15,12 @@ CREATE TABLE "users" (
   "email_key" text NOT NULL,
   "email_verified_at" timestamptz NULL,
   "disabled_at" timestamptz NULL,
-  "external_id" text NULL,
   "mfa_confirmed_at" timestamptz NULL,
   "credentials_changed_at" timestamptz NULL,
   PRIMARY KEY ("id")
 );
 
 CREATE UNIQUE INDEX "users_email_key_key" ON "users" ("email_key") WHERE (deleted_at IS NULL);
-
-CREATE UNIQUE INDEX "users_external_id_key" ON "users" ("external_id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "users_created_at_id_idx" ON "users" ("created_at", "id") WHERE (deleted_at IS NULL);
 

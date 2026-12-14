@@ -37,6 +37,10 @@ const newestMigration = marksMigration
 // database that still has an earlier function (20261220000000, which holds nothing, or 20261231000003, which ties an activate to the key's actor).
 const keyMinterMigration = "20261231000004_identity_key_activator_check.sql"
 
+// loginMigration is the file that makes the table login_identities (the links of one account to the sign-ins of other providers), drops
+// users.external_id, adds the purpose link to identity.otp and the links to identity.issued_max: New refuses a database without them.
+const loginMigration = "20270101000000_identity_login_identity.sql"
+
 // mfaFieldsMigration is the file after 20261231000005_identity_mfa_fields.sql that gives users the columns recovery_left, mfa_pending_until and
 // mfa_locked_until, identity.mfa the columns locked_until and pending_until, and the trigger function that keeps them: New refuses a database without
 // them, or the resource User reads columns that are not there.
@@ -93,6 +97,7 @@ type Module struct {
 	spy       atomic.Pointer[func(z0.Request, z0.Principal)] // a test's double (export_test.go) told of each question the module puts to the rows; nil in an app
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
 	live      atomic.Bool
+	proofV    atomic.Pointer[z0.Verifier]                           // the other provider's verifier [Module.Linked] was given: the action link verifies the identity proof with it; nil until then
 	allowed   func(context.Context, z0.Request, z0.Principal) error // z0.Allowed: the questions the module puts to the rows as the person (an issue and an end of session, their own grants, the get of a client); a unit test with no app sets a double
 	enqueue   func(context.Context, Message)                        // a unit test's double of the mail plugin (the app has none); nil in an app
 	self      z0.Handler                                            // the handle of z0.WithPlugin: the module's writes as itself (z0.AsHandler(m.self)); plug registers it
@@ -114,7 +119,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	// One probe: the index of the newest migration of the module, valid (the earlier ones come before it, and the table users and api_keys,
 	// which its first file references, with them), the key trigger of 20261216000000 where the key table has one (the publication wait
 	// lives only there) and the column kind of the resource APIKey, which the app generates.
-	var migrated, keyKind, keyDigest, credentials, failedAt, marks, sessions, keyMinter, mfaFields bool
+	var migrated, keyKind, keyDigest, credentials, failedAt, marks, sessions, keyMinter, mfaFields, logins bool
 	if err := pool.QueryRow(ctx, `SELECT
 		EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_expires') AND indisvalid)
 		  AND to_regclass('identity.recovery') IS NOT NULL
@@ -138,7 +143,10 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		to_regproc('identity.mfa_fields') IS NOT NULL
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'locked_until')
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'pending_until')
-		  AND (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name IN ('recovery_left', 'mfa_pending_until', 'mfa_locked_until')) = 3`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter, &mfaFields); err != nil {
+		  AND (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name IN ('recovery_left', 'mfa_pending_until', 'mfa_locked_until')) = 3,
+		to_regclass('public.login_identities') IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('identity.otp') AND conname = 'otp_purpose_check' AND pg_get_constraintdef(oid) LIKE '%link%')
+		  AND EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.issued_max') AND prosrc LIKE '%login_identities%')`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter, &mfaFields, &logins); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	if !migrated {
@@ -167,6 +175,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	if !mfaFields {
 		return nil, errors.New("identity: the columns public.users.recovery_left, mfa_pending_until and mfa_locked_until, identity.mfa.locked_until and pending_until or the function identity.mfa_fields do not exist: apply " + mfaFieldsMigration + " of identity.Migrations() (the second factor of a user reads them)")
+	}
+	if !logins {
+		return nil, errors.New("identity: the table public.login_identities, the purpose link of identity.otp or the link in identity.issued_max do not exist: apply " + loginMigration + " of identity.Migrations() (a sign-in at another provider acts as the account a link names)")
 	}
 	if len(opt.clients) > 0 && cfg.Issuer == "" {
 		return nil, errors.New("identity: WithClients needs Config.Issuer: the clients are the provider's")
@@ -246,16 +257,17 @@ func (m *Module) Close() {
 // that embeds [User] instead.
 func (m *Module) Resources() []z0.Interface {
 	if m.provider() {
-		return []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{}}
+		return []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}, LoginIdentity{}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{}}
 	}
-	return []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}}
+	return []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}, LoginIdentity{}}
 }
 
 // needs are the writes the module makes as itself, each of which the app must have a row for $request.handler = identity (the start of the
 // app refuses naming the missing one; docs/identity.md "The rows the module needs"). A write of the module that goes through the
 // engine as the module itself adds its Need here.
 func (m *Module) needs() []z0.Need {
-	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}, {Resource: "session", Op: z0.OpCreate}} // a revoked key, the keys a password reset ends after its commit, Prune of the keys that expired; the create of a user (its proof, change and factor are Confirms: no row); the record of each login
+	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}, {Resource: "session", Op: z0.OpCreate}, // a revoked key, the keys a password reset ends after its commit, Prune of the keys that expired; the create of a user (its proof, change and factor are Confirms: no row); the record of each login
+		{Resource: "login_identity", Op: z0.OpCreate}, {Resource: "login_identity", Op: z0.OpDelete}} // the link the action link makes; the links a credential change ends after its commit
 	if !m.provider() {
 		return own // the grants and the rest are the provider's
 	}
@@ -287,7 +299,7 @@ func (m *Module) Plugin() z0.Option { return m.plug }
 // provider, with the start (the first key of each algorithm, the rewrap and the declared clients, after the app checked the rows of the module, before
 // it serves). A test that runs an app with no table of session, or with no first key, clears them (export_test.go).
 func (m *Module) plugin() z0.Plugin {
-	only := slices.Concat(userOnly, inviteOnly)
+	only := slices.Concat(userOnly, inviteOnly, linkOnly)
 	if m.provider() {
 		only = slices.Concat(only, signingOnly, grantOnly)
 	}

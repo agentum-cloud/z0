@@ -75,7 +75,7 @@ const moduleWritesUser = `{"key":"identity-writes-user","when":{"all":[{"field":
 // moduleEndsOthers is the row that admits the module's overrides on the caller's own record ($request.handler = identity): end_other_sessions,
 // change_password, change_email, enrol_factor and regenerate_recovery, the app owner's data, as the grants' (identity-writes-grant). An app without
 // it gets 403 at the route.
-const moduleEndsOthers = `{"key":"identity-own-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["end_other_sessions","change_password","change_email","enrol_factor","regenerate_recovery"]},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+const moduleEndsOthers = `{"key":"identity-own-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["end_other_sessions","change_password","change_email","enrol_factor","regenerate_recovery","start_link","link"]},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 
 // operatorWritesClients is the row the app writes for an administrator (the person adminActor in the fixtures): the create and patch
 // of a client. It is data on the kind and the actor; the Hook admits the operator-only values under the module's key alone, whatever it says.

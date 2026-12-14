@@ -73,7 +73,7 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.handler", "eq": "identity"},
-            {"field": "$request.action", "in": ["end_other_sessions", "change_password", "change_email", "enrol_factor", "regenerate_recovery"]},
+            {"field": "$request.action", "in": ["end_other_sessions", "change_password", "change_email", "enrol_factor", "regenerate_recovery", "start_link", "link"]},
             {"field": "id", "eq": {"ref": "$actor.id"}}
           ]}
         }

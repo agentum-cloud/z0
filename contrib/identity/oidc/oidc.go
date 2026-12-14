@@ -35,7 +35,6 @@ type config struct {
 	maxAge   time.Duration
 	client   *http.Client
 	audience string
-	prefix   string
 	typ      string
 	typSet   bool
 	idTokens bool
@@ -72,10 +71,6 @@ func WithHTTPClient(hc *http.Client) Option { return func(c *config) { c.client 
 
 // WithAudience also refuses a token whose aud does not hold audience. Optional: z0 compares the audience of the path anyway.
 func WithAudience(audience string) Option { return func(c *config) { c.audience = audience } }
-
-// WithActorPrefix puts prefix before the sub in Principal.Actor, so that the sub of two issuers cannot clash: the first issuer of an
-// application keeps the bare sub, the others get a prefix such as "google:".
-func WithActorPrefix(prefix string) Option { return func(c *config) { c.prefix = prefix } }
 
 // WithRequireTokenType refuses a token whose JWS header typ is not typ (case-insensitive, "application/" optional, an absent typ refused):
 // WithRequireTokenType("at+jwt") is the check of RFC 9068 section 4, for a provider that issues its access tokens that way (Auth0 with the
