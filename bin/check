@@ -21,8 +21,8 @@
 #                              that holds it (a <dir> with a go.mod of its own is the whole module; "." is the root package alone).
 #   bin/check --run <dir>... <TestName>...
 #                              a story's acceptance tests by name: go test -count=1 -v -run '^(TestA|TestB)$' over the package of each <dir>
-#                              (in the module that holds it; no -race), and it fails unless each name passes exactly once as a top-level
-#                              test: a renamed or missing test matches nothing, and go test passes when nothing matches.
+#                              (in the module that holds it; no -race), and it fails unless each name has its own top-level --- PASS line
+#                              and says which does not: a renamed or missing test matches nothing, and go test passes when nothing matches.
 #   bin/check --web            the web package (contrib/ui/web), no Go, no PostgreSQL: pnpm run web (tsc, oxlint, eslint, dependency-cruiser,
 #                              knip, jscpd, the tests), the production build made twice into temporary folders and compared byte for byte
 #                              (scripts/repro.sh), and the production licences against the list MIT, ISC, Apache-2.0, BSD-2/3, 0BSD
@@ -86,17 +86,20 @@ intree() {
 	*) echo "bin/check: $p is outside the tree $top" >&2; exit 2 ;;
 	esac
 }
-# modof <dir>: the directory of the go.mod that holds <dir> (a path relative to the tree; the top when none does)
-modof() { m=$1; until [ -f "$m/go.mod" ] || [ "$m" = . ]; do m=$(dirname "$m"); done; echo "$m"; }
+# modof <dir>: the directory of the go.mod that holds <dir> (a path relative to the tree; the top when none does; it stops at / too, so a path
+# that is no directory of the tree ends the loop)
+modof() { m=$1; until [ -f "$m/go.mod" ] || [ "$m" = . ] || [ "$m" = / ]; do m=$(dirname "$m"); done; echo "$m"; }
 # runnamed <label> <what> <dir>... <TestName>...: the tests by name (an argument that begins with Test, Fuzz or Example), one go test per module, and
-# exactly as many top-level --- PASS lines as names: a renamed or missing test matches nothing, and go test passes when nothing matches.
+# a top-level --- PASS line for each name: a renamed or missing test matches nothing, and go test passes when nothing matches.
 runnamed() {
-	label=$1 what=$2 dirs= names= n=0
+	label=$1 what=$2 dirs= names=
 	shift 2
 	for a; do
 		case $a in
-		Test* | Fuzz* | Example*) names="$names $a" n=$((n + 1)) ;;
-		*) if [ -d "$a" ]; then a=$(intree "$a"); else a=${a#./}; fi; dirs="$dirs ${a:-.}" ;;
+		Test* | Fuzz* | Example*) names="$names $a" ;;
+		/*) [ -d "$a" ] || { echo "$label: $a is not a directory"; exit 2; }
+			dirs="$dirs $(intree "$a")" ;;
+		*) if [ -d "$a" ]; then a=$(intree "$a"); else a=${a#./}; fi; dirs="$dirs ${a:-.}" ;; # a path that is none goes to go test, which says so
 		esac
 	done
 	[ -n "$dirs" ] && [ -n "$names" ] || { echo "usage: bin/check --run <dir>... <TestName>..."; exit 2; }
@@ -112,10 +115,11 @@ runnamed() {
 		# shellcheck disable=SC2086
 		(cd "$m" && go test -count=1 -v -run "$re" $rels) >>"$log" 2>&1 || rc=1
 	done
-	got=$(grep -c '^--- PASS: ' "$log" || true)
-	if [ "$rc" != 0 ] || [ "$got" != "$n" ]; then
+	missing=
+	for n in $names; do grep -q "^--- PASS: $n (" "$log" || missing="$missing $n"; done
+	if [ "$rc" != 0 ] || [ -n "$missing" ]; then
 		cat "$log"; rm -f "$log"
-		[ "$got" = "$n" ] || echo "$label: $got of the $n $what passed: one was renamed or removed, or does not pass at the top level"
+		[ -z "$missing" ] || echo "$label: $what not passed:$missing (renamed or removed, or not a top-level test)"
 		exit 1
 	fi
 	[ "$label" = preflight ] || grep -E '^(--- PASS|ok )' "$log"
@@ -141,7 +145,7 @@ if [ -n "$pkg" ]; then
 fi
 # preflight: the seven cheap tests that fail first (the layer rule, the stability pin, the Go API golden, the OpenAPI and
 # the three DDL goldens), about 5 s and no PostgreSQL, run before any step that costs minutes. A test that was renamed would drop out
-# silently (go test -run that matches nothing passes), so exactly seven must pass (runnamed; a renamed one: update the list here).
+# silently (go test -run that matches nothing passes), so each of the seven must pass (runnamed; a renamed one: update the list here).
 preflight() {
 	step "preflight (7 cheap tests)"
 	runnamed preflight "cheap tests" . internal/repo internal/rest TestLayers TestStabilityIsComplete TestTheGoAPIGolden TestOpenAPIGolden TestDDLGolden TestEntryDDLGolden TestTheJoinDDLGolden

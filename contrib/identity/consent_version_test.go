@@ -79,8 +79,9 @@ func putVersion(t *testing.T, h http.Handler, res, table string) {
 // The consent question is the row of the write, read in the transaction that writes: a run that failed with 40001 is run again, and a version put
 // in force between the two runs is the one that judges the second. Where the rows now refuse the person's consent, the consent is refused (403)
 // and no grant is written, though the first run was allowed.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAVersionPutInForceBetweenTwoRunsOfTheConsentRefuses(t *testing.T) {
-	t.Parallel()
 	m, pool, ask := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)

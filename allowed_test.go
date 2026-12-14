@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,11 +34,23 @@ type verdictAsk struct {
 	Has bool
 }
 
-// what a rule meets in the context of a question: kept by a body of "keep" (the context) and "write" (what a Writer and a Reader answer)
+// what a rule meets in the context of a question: kept by a body of "keep<n>" (the context, one body for each test: keepBody) and "write" (what
+// a Writer and a Reader answer)
 var kept struct {
 	sync.Mutex
-	ctx                context.Context
+	ctxs               map[string]context.Context
 	writerErr, readErr error
+}
+
+var keepSeq atomic.Int32
+
+// keepBody is a body of its own for a question whose rule keeps the context: keptQuestionCtx(body) is that context, and no other test's.
+func keepBody() string { return "keep" + strconv.Itoa(int(keepSeq.Add(1))) }
+
+func keptQuestionCtx(body string) context.Context {
+	kept.Lock()
+	defer kept.Unlock()
+	return kept.ctxs[body]
 }
 
 var verdictLog struct {
@@ -63,12 +76,16 @@ func verdictSpy(ctx context.Context, req Request) {
 	verdictLog.Lock()
 	verdictLog.asks = append(verdictLog.asks, verdictAsk{req, p, has})
 	verdictLog.Unlock()
-	switch req.New["body"] {
-	case "keep":
+	body, _ := req.New["body"].(string)
+	switch {
+	case strings.HasPrefix(body, "keep"):
 		kept.Lock()
-		kept.ctx = ctx
+		if kept.ctxs == nil {
+			kept.ctxs = map[string]context.Context{}
+		}
+		kept.ctxs[body] = ctx
 		kept.Unlock()
-	case "write":
+	case body == "write":
 		_, werr := WriterFrom(ctx).Create("verdict", map[string]any{"body": "injected"})
 		_, rerr := ReaderFrom(ctx).List("verdict", 1)
 		kept.Lock()
@@ -476,12 +493,11 @@ func TestTheContextOfAQuestionDoesNotActThroughMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(a.Close)
-	if err := Allowed(a.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": "keep"}}, Principal{Actor: "ceo", Kind: KindPerson}); err != nil {
+	keep := keepBody()
+	if err := Allowed(a.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": keep}}, Principal{Actor: "ceo", Kind: KindPerson}); err != nil {
 		t.Fatal(err)
 	}
-	kept.Lock()
-	k := kept.ctx
-	kept.Unlock()
+	k := keptQuestionCtx(keep)
 	rpc := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run","arguments":{"href":"","control":"batch","input":{"operations":[{"resource":"verdicts","op":"create","body":{"body":"x"}}]}}}}`
 	post := func(ctx context.Context) string {
 		req := httptest.NewRequestWithContext(ctx, "POST", "/mcp", strings.NewReader(rpc))
@@ -503,10 +519,9 @@ func TestTheContextOfAQuestionDoesNotActThroughMCP(t *testing.T) {
 func TestTheContextOfAQuestionNeverActs(t *testing.T) {
 	t.Parallel()
 	var apiCode atomic.Int32
+	keep := keepBody()
 	h := Handler{Name: "acts", Resources: []string{"portal"}, Func: func(ctx context.Context, api http.Handler, _ Event) error {
-		kept.Lock()
-		k := kept.ctx
-		kept.Unlock()
+		k := keptQuestionCtx(keep)
 		w := httptest.NewRecorder()
 		api.ServeHTTP(w, httptest.NewRequestWithContext(k, "POST", "/verdicts", strings.NewReader(`{"body":"x"}`)))
 		apiCode.Store(int32(w.Code))
@@ -518,12 +533,10 @@ func TestTheContextOfAQuestionNeverActs(t *testing.T) {
 	}
 	t.Cleanup(a.Close)
 	ceo := Principal{Actor: "ceo", Kind: KindPerson}
-	if err := Allowed(a.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": "keep"}}, ceo); err != nil {
+	if err := Allowed(a.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": keep}}, ceo); err != nil {
 		t.Fatal(err)
 	}
-	kept.Lock()
-	k := kept.ctx
-	kept.Unlock()
+	k := keptQuestionCtx(keep)
 	req := httptest.NewRequestWithContext(k, "POST", "/verdicts", strings.NewReader(`{"body":"x"}`))
 	req.Host, req.Header = "localhost", http.Header{"Content-Type": {"application/json"}}
 	w := httptest.NewRecorder()
@@ -664,12 +677,11 @@ func TestTheContextOfAQuestionReachesNoMiddleware(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(a.Close)
-			if err := Allowed(a.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": "keep"}}, ceo); err != nil {
+			keep := keepBody()
+			if err := Allowed(a.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": keep}}, ceo); err != nil {
 				t.Fatal(err)
 			}
-			kept.Lock()
-			k := kept.ctx
-			kept.Unlock()
+			k := keptQuestionCtx(keep)
 			for len(seen) > 0 {
 				<-seen
 			}

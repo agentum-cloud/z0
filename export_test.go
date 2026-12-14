@@ -63,17 +63,27 @@ func plugHandler(h Handler) (Handler, Option) { return registerHandler(h, false)
 // withTuning gives the app the test seams t (tuneOf).
 func withTuning(t *tuning) Option { return func(c *config) { c.tune = t } }
 
-// tunings are the test seams of each top-level test that asked for them, by its name: its subtests share them, as they share its apps.
+// tunings are the test seams of each test that asked for them first, by its name: its subtests share them, as they share its apps.
 var tunings sync.Map
 
-// tuneOf is the test seams of t's top-level test, made on first use: every app maker of the tests gives them to its app (withTuning), so a
-// test that shortens a poll or taps the driver changes its own apps alone and runs in parallel with the others. Made by the top-level test,
-// they end with it; made first by a subtest, they last to the end of the process (a -count=2 run finds them as its helpers leave them).
+// tuneOf is the test seams of t, made on first use by the test that first asks (t, or an ancestor of t that asked before): every app maker of
+// the tests gives them to its app (withTuning), so a test that shortens a poll or taps the driver changes its own apps alone and runs in
+// parallel with the others. The seams end with the test that made them (a subtest included), so a -count=2 run starts clean.
 func tuneOf(t testing.TB) *tuning {
-	top, _, _ := strings.Cut(t.Name(), "/")
-	v, loaded := tunings.LoadOrStore(top, new(tuning))
-	if !loaded && top == t.Name() {
-		t.Cleanup(func() { tunings.Delete(top) })
+	for name := t.Name(); ; {
+		if v, ok := tunings.Load(name); ok {
+			return v.(*tuning)
+		}
+		i := strings.LastIndex(name, "/")
+		if i < 0 {
+			break
+		}
+		name = name[:i]
+	}
+	name := t.Name()
+	v, loaded := tunings.LoadOrStore(name, new(tuning))
+	if !loaded {
+		t.Cleanup(func() { tunings.CompareAndDelete(name, v) })
 	}
 	return v.(*tuning)
 }

@@ -17,13 +17,18 @@ import (
 	"time"
 )
 
+// stubPasses is what the stubs print for a `go test -v -run ^(A|B)$`: a top-level PASS line for each name of the run, as go prints for a
+// test that exists. A name in $SKIP matches nothing (a renamed test: no line), a name in $TWICE is in two packages (two lines).
+const stubPasses = `r=; p=; for a; do [ "$p" = -run ] && r=$a; p=$a; done; r=${r#'^('}; r=${r%')$'}; IFS='|'
+for n in $r; do case " $SKIP " in *" $n "*) ;; *) printf -- '--- PASS: %s (0s)\n' "$n"; case " $TWICE " in *" $n "*) printf -- '--- PASS: %s (0s)\n' "$n" ;; esac ;; esac; done; unset IFS`
+
 // stubGo stands for the go command of bin/check: `go env` names a directory, and every `go test` logs the directory it ran in and the
 // database settings it got, and fails when that is the module the test broke.
 const stubGo = `#!/bin/sh
 case "$1" in
 env) echo "$STUBS" ;;
 vet) pwd >>"$LOG.vet" ;;
-test) pwd >>"$LOG"; echo "$@" >>"$LOG.args"; case "$*" in *" -v "*) printf -- '--- PASS: T%s (0s)\n' ${PASSES:-1 2 3 4 5 6 7} ;; esac; case "$(pwd)" in */"$BREAK") echo FAIL; exit 1 ;; esac ;;
+test) pwd >>"$LOG"; echo "$@" >>"$LOG.args"; case "$*" in *" -v "*) ` + stubPasses + ` ;; esac; case "$(pwd)" in */"$BREAK") echo FAIL; exit 1 ;; esac ;;
 esac
 exit 0
 `
@@ -166,7 +171,7 @@ const stubLog = `#!/bin/sh
 p=$(pwd); p=${p#"$ROOT"}; p=${p#/}
 echo "$(basename "$0") ${p:-.} $*" >>"$LOG.calls"
 [ "$(basename "$0") $1" != "go env" ] || echo "$STUBS"
-[ "$(basename "$0") $1" != "go test" ] || case "$*" in *" -v "*) printf -- '--- PASS: T%s (0s)\n' 1 2 3 4 5 6 7 ;; esac
+[ "$(basename "$0") $1" != "go test" ] || case "$*" in *" -v "*) ` + stubPasses + ` ;; esac
 exit 0
 `
 
@@ -396,7 +401,7 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 	}{
 		{"full gate", nil, nil, true, "FAIL"},
 		{"preflight", []string{"--preflight"}, nil, true, "FAIL"},
-		{"six of seven", nil, []string{"PASSES=1 2 3 4 5 6"}, false, "preflight: 6 of the 7 cheap tests passed"},
+		{"six of seven", nil, []string{"SKIP=TestOpenAPIGolden"}, false, "preflight: cheap tests not passed: TestOpenAPIGolden (renamed or removed"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir, stubs := t.TempDir(), t.TempDir()
@@ -473,6 +478,61 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 			t.Errorf("--preflight ran more than one go test:\n%s", args)
 		}
 	})
+}
+
+// TestRunNeedsEachNameToPass runs the real bin/check --run against the stub go: it passes when each name has its own top-level PASS line (a
+// name in two packages has two), and fails naming the one that has none, though the number of PASS lines equals the number of names (a name
+// that matches nothing, covered by a twin in a second package); a directory that is not one is refused at once.
+func TestRunNeedsEachNameToPass(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	script, err := os.ReadFile("../../bin/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, stubs := t.TempDir(), t.TempDir()
+	for base, files := range map[string]map[string]string{dir: {"bin/check": string(script), "go.mod": "module m\n", "internal/repo/x.go": "package repo\n"}, stubs: {"go": stubGo}} {
+		for name, body := range files {
+			p := filepath.Join(base, name)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, c := range []struct {
+		name string
+		args []string
+		env  []string
+		want string // in the output; "" when the run passes
+	}{
+		{"every name passes", []string{"internal/repo", ".", "TestA", "TestB"}, nil, ""},
+		{"a name in two packages", []string{"internal/repo", ".", "TestA", "TestB"}, []string{"TWICE=TestA"}, ""},
+		{"a name that matches nothing", []string{"internal/repo", "TestA", "TestNoSuchTestAnywhere"}, []string{"SKIP=TestNoSuchTestAnywhere"}, "bin/check --run: tests not passed: TestNoSuchTestAnywhere"},
+		{"a twin covers it", []string{"internal/repo", ".", "TestA", "TestB"}, []string{"SKIP=TestB", "TWICE=TestA"}, "bin/check --run: tests not passed: TestB"},
+		{"not a directory", []string{"/no/such", "TestA"}, nil, "bin/check --run: /no/such is not a directory"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "sh", append([]string{"bin/check", "--run"}, c.args...)...)
+			cmd.Dir = dir
+			cmd.Env = append([]string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "LOG=" + filepath.Join(dir, "log"), "BREAK=none"}, c.env...)
+			out, err := cmd.CombinedOutput()
+			switch {
+			case ctx.Err() != nil:
+				t.Fatalf("bin/check --run %v did not end:\n%s", c.args, out)
+			case c.want == "" && (err != nil || !strings.Contains(string(out), "bin/check --run: ok")):
+				t.Errorf("bin/check --run %v: err=%v, want ok:\n%s", c.args, err, out)
+			case c.want != "" && (err == nil || !strings.Contains(string(out), c.want)):
+				t.Errorf("bin/check --run %v: err=%v, want a failure saying %q:\n%s", c.args, err, c.want, out)
+			}
+		})
+	}
 }
 
 // TestPkgRefusesADirectoryOutsideTheTree: a directory outside the tree (or above it) is refused at once; it used to loop for ever

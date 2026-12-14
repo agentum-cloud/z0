@@ -279,6 +279,7 @@ The wire rows of authentication (`Authorization`, `WWW-Authenticate`, `Retry-Aft
 | Surface | Tier | Pinned by | Note |
 |---|---|---|---|
 | The exported names of package z0 | Not promised | none | the names listed Promised in section 5 are promised; the rest is not before v1.0.0 (after it, by `apidiff` against the last tag); `internal/repo/testdata/api.txt` (the exported declarations of package z0, a golden) makes a change of a name or a signature show in review: `TestTheGoAPIGolden` |
+| The package pgtest (DSN, NoPostgres, Scratch, FromDDL) | Experimental | TestNoPostgresFailsAndHidesThePassword, TestFromDDLCopiesOneTemplateAndRebuildsADroppedOne | test support for the tests of a z0 app or module, in the root module because the nested modules cannot import `internal/`: a PostgreSQL database of its own for a test, dropped when the test ends (`Scratch`), or copied from a template built once for a DDL list (`FromDDL`); with no PostgreSQL answering a test fails, never skips; `Z0_TEST_PG` overrides the server (`127.0.0.1:5464`, the gate's); production code cannot import it (the layer rule); the names and signatures may change in any minor |
 
 ## 7 Unstable by declaration
 
