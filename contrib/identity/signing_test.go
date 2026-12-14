@@ -412,7 +412,7 @@ func TestProviderRefusesToStartOnADatabaseWithoutTheKeyTable(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "20261203000004_identity_signing_keys_index.sql") {
 		t.Errorf("%v", err)
 	}
-	if m := newModule(t, pool, nil); len(m.Resources()) != 4 {
+	if m := newModule(t, pool, nil); len(m.Resources()) != 5 { // user, session, api_key, invitation, login_identity
 		t.Error("a module without the provider lists the key resource")
 	}
 }

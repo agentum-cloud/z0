@@ -133,9 +133,10 @@ const (
 	operatorWritesClients = `{"key":"admin-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"00000000-0000-4000-8000-0000000000ad"}]},"then":{"effect":"allow"}}`
 )
 
-// keyEntry is the seed entries of the table of api_key with the rows given, and of the table of user with the row of the module.
+// keyEntry is the seed entries of the table of api_key with the rows given, of the table of user with the row of the module, and of the table of
+// login_identity the module seeds (linkSeed: its own create and delete of a link, and a person's own).
 func keyEntry(rows ...string) string {
-	return `{"name":"api_key","resource":"api_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}},` + userEntry(moduleWritesUser)
+	return `{"name":"api_key","resource":"api_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}},` + userEntry(moduleWritesUser) + `,` + linkSeed
 }
 
 // userEntry is the seed entry of the table of user with the rows given.

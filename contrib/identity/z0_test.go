@@ -74,7 +74,7 @@ func newUsersRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*id
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	app, err := z0.New(append(schemas, Probe{}, identity.Session{}, identity.APIKey{}, identity.Invitation{}), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, verify, "https://idp.example")), seedOf(users, tableOf("api_key", "", moduleEndsKeys), tableOf("probe", "", allowAllRow))...)...)
+	app, err := z0.New(append(schemas, Probe{}, identity.Session{}, identity.APIKey{}, identity.Invitation{}, identity.LoginIdentity{}), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, verify, "https://idp.example")), seedOf(users, tableOf("api_key", "", moduleEndsKeys), tableOf("probe", "", allowAllRow))...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

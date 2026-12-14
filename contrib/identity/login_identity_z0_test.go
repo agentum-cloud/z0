@@ -121,35 +121,45 @@ func TestLinkRefusesAProofThatIsNotBothOfTheirs(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	d, lv := linkWorld(r)
+	// The route's own throttle counts every start_link and link of a pair (address, email) and admits 5 in its window, refused or not (a lockout of
+	// guesses is the module's design): each group below is a user of its own, so that none of them reaches it.
 	ann, annTk := r.user(t, "ann@example.com")
 	access := s(annTk, "access_token")
 	bob, bobTk := r.user(t, "bob@example.com")
-	_, annOther := r.do2(t, "ann@example.com") // a second login of ann: another family
+	cat, catTk := r.user(t, "cat@example.com")
+	dee, deeTk := r.user(t, "dee@example.com")
+	_, catOther := r.do2(t, "cat@example.com") // a second login of cat: another family
 	bad := func(what, token string, who, as string) {
 		t.Helper()
 		if c, out := r.link(t, who, as, token); c != 401 || s(out, "code") != "invalid_proof" {
 			t.Errorf("%s: %d %v, want 401 invalid_proof", what, c, out)
 		}
 	}
+	// ann (5 calls): an email match, no nonce and another audience; the nonce those refusals did not spend still links
 	nonce := r.startLink(t, ann, access)
 	bad("an email match alone (a nonce nobody drew)", d.issue(map[string]any{"iss": idpIssuer, "sub": "s1", "email": "ann@example.com", "nonce": "never-drawn", "iat": float64(time.Now().Unix())}, resource), ann, access)
 	bad("a proof with no nonce", d.token(idpIssuer, "s1", ""), ann, access)
 	bad("a forwarded proof (another audience)", d.issue(map[string]any{"iss": idpIssuer, "sub": "s1", "nonce": nonce, "iat": float64(time.Now().Unix())}, "https://another.example"), ann, access)
-	bad("another login's nonce", d.token(idpIssuer, "s1", nonce), ann, annOther)
-	bad("another person's nonce", d.token(idpIssuer, "s1", r.startLink(t, bob, s(bobTk, "access_token"))), ann, access)
-	bad("a token the provider does not know", "not-a-token", ann, access)
-	if n := r.liveLinks(t, ann) + r.liveLinks(t, bob); n != 0 {
+	if n := r.liveLinks(t, ann); n != 0 {
 		t.Fatalf("%d links after refused proofs", n)
 	}
-
-	// the nonce those refusals did not spend still links, once
-	tok := d.token(idpIssuer, "s1", nonce)
-	if c, out := r.link(t, ann, access, tok); c != 201 {
+	if c, out := r.link(t, ann, access, d.token(idpIssuer, "s1", nonce)); c != 201 {
 		t.Fatalf("the right proof: %d %v", c, out)
 	}
-	bad("a replayed nonce", d.token(idpIssuer, "s2", nonce), ann, access)
-	if n := r.liveLinks(t, ann); n != 1 {
-		t.Errorf("%d links, want 1", n)
+	// cat (4 calls): the nonce of another login of cat is refused, the right one links, and a replay of it is refused
+	catNonce := r.startLink(t, cat, s(catTk, "access_token"))
+	bad("another login's nonce", d.token(idpIssuer, "s2", catNonce), cat, catOther)
+	if c, out := r.link(t, cat, s(catTk, "access_token"), d.token(idpIssuer, "s2", catNonce)); c != 201 {
+		t.Fatalf("the right proof of cat: %d %v", c, out)
+	}
+	bad("a replayed nonce", d.token(idpIssuer, "s4", catNonce), cat, s(catTk, "access_token"))
+	// dee (2 calls): the nonce of another person, and a token the provider does not know
+	bad("another person's nonce", d.token(idpIssuer, "s5", r.startLink(t, bob, s(bobTk, "access_token"))), dee, s(deeTk, "access_token"))
+	bad("a token the provider does not know", "not-a-token", dee, s(deeTk, "access_token"))
+	for who, want := range map[string]int{ann: 1, cat: 1, bob: 0, dee: 0} {
+		if n := r.liveLinks(t, who); n != want {
+			t.Errorf("%d links of %s, want %d", n, who, want)
+		}
 	}
 
 	// the pair is exact: the same sub of another issuer, the issuer with a slash, another case, and a sub that is bob's id, name nobody
@@ -163,15 +173,17 @@ func TestLinkRefusesAProofThatIsNotBothOfTheirs(t *testing.T) {
 	}
 
 	// a stale login is the step-up; the current password is the other way
-	r.stale(t, ann)
-	if c, out, _ := r.do(t, "POST", "/users/"+ann+"/start_link", access, `{}`); c != 401 || s(out, "code") != "insufficient_user_authentication" {
+	fay, fayTk := r.user(t, "fay@example.com") // a user of its own (4 calls), for the throttle
+	fayAccess := s(fayTk, "access_token")
+	r.stale(t, fay)
+	if c, out, _ := r.do(t, "POST", "/users/"+fay+"/start_link", fayAccess, `{}`); c != 401 || s(out, "code") != "insufficient_user_authentication" {
 		t.Errorf("start_link of a stale login: %d %v, want the 401 step-up", c, out)
 	}
-	n2 := r.startLinkWith(t, ann, access, `{"current":"correct horse battery"}`)
-	if c, out, _ := r.do(t, "POST", "/users/"+ann+"/link", access, `{"proof":"`+d.token(idpIssuer, "s3", n2)+`"}`); c != 401 || s(out, "code") != "insufficient_user_authentication" {
+	n2 := r.startLinkWith(t, fay, fayAccess, `{"current":"correct horse battery"}`)
+	if c, out, _ := r.do(t, "POST", "/users/"+fay+"/link", fayAccess, `{"proof":"`+d.token(idpIssuer, "s3", n2)+`"}`); c != 401 || s(out, "code") != "insufficient_user_authentication" {
 		t.Errorf("link of a stale login with no current password: %d %v, want the 401 step-up", c, out)
 	}
-	if c, out, _ := r.do(t, "POST", "/users/"+ann+"/link", access, `{"current":"correct horse battery","proof":"`+d.token(idpIssuer, "s3", n2)+`"}`); c != 201 {
+	if c, out, _ := r.do(t, "POST", "/users/"+fay+"/link", fayAccess, `{"current":"correct horse battery","proof":"`+d.token(idpIssuer, "s3", n2)+`"}`); c != 201 {
 		t.Errorf("link of a stale login with the current password: %d %v, want 201", c, out)
 	}
 
