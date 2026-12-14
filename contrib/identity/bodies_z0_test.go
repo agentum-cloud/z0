@@ -12,6 +12,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 var update = stdflag.Bool("update", false, "rewrite testdata golden files")
@@ -58,6 +60,11 @@ func TestTheStaticRefusalOfAnAnonymousBodyCountsNothing(t *testing.T) {
 	}
 }
 
+// providerRig is a rig of the provider (an Issuer and a key encryption key), which mounts /token, /revoke and /introspect at the root of the host.
+func providerRig(t *testing.T) *tokRig {
+	return newCfgRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, identity.WithKeyEncryptionKey(make([]byte, 32)))
+}
+
 // firstMember is the name of the first member of a JSON object written as {"name":"...
 func firstMember(body string) string { return strings.Split(body, `"`)[1] }
 
@@ -65,35 +72,39 @@ func firstMember(body string) string { return strings.Split(body, `"`)[1] }
 // over its length is invalid_request, and a member sent twice is refused as it was before the forms were declared (revoke's, below).
 func TestTheFormRoutesIgnoreWhatTheyDoNotNameAndBoundWhatTheyDo(t *testing.T) {
 	t.Parallel()
-	r := newTokRig(t)
-	post := func(path, form string) (int, map[string]any) {
-		c, out, _ := r.do(t, "POST", path, "", form, "Content-Type", "application/x-www-form-urlencoded")
-		return c, out
-	}
 	for path, form := range map[string]string{
 		"/token":      "grant_type=authorization_code&code=x&client_id=nobody",
 		"/revoke":     "token=x&client_id=nobody",
 		"/introspect": "token=x&client_id=nobody",
 	} {
-		c1, o1 := post(path, form)
-		c2, o2 := post(path, form+"&bogus=1&"+url.QueryEscape("x y")+"=2")
-		if c1 != c2 || fmt.Sprint(o1) != fmt.Sprint(o2) {
-			t.Errorf("%s: an unknown member changed the answer: %d %v, then %d %v", path, c1, o1, c2, o2)
-		}
-		if c, out := post(path, form+"&client_secret="+strings.Repeat("s", 5000)); c != 400 || out["error"] != "invalid_request" {
-			t.Errorf("%s: a member over its length: %d %v, want 400 invalid_request", path, c, out)
-		}
-	}
-	// a member sent twice keeps its own refusal (revoke reads it before it asks who the client is)
-	if c, out := post("/revoke", "token=x&token=y");c != 400 || out["error"] != "invalid_request" {
-		t.Errorf("a token sent twice: %d %v, want 400 invalid_request", c, out)
+		t.Run(path, func(t *testing.T) { // one rig each: a client that fails to authenticate is throttled by address, and the three routes share the address
+			t.Parallel()
+			r := providerRig(t)
+			post := func(form string) (int, map[string]any) {
+				c, out, _ := r.do(t, "POST", path, "", form, "Content-Type", "application/x-www-form-urlencoded")
+				return c, out
+			}
+			c1, o1 := post(form)
+			c2, o2 := post(form + "&bogus=1&" + url.QueryEscape("x y") + "=2")
+			if c1 != c2 || fmt.Sprint(o1) != fmt.Sprint(o2) {
+				t.Errorf("an unknown member changed the answer: %d %v, then %d %v", c1, o1, c2, o2)
+			}
+			if c, out := post(form + "&client_secret=" + strings.Repeat("s", 5000)); c != 400 || out["error"] != "invalid_request" {
+				t.Errorf("a member over its length: %d %v, want 400 invalid_request", c, out)
+			}
+			if path == "/revoke" { // a member sent twice keeps its own refusal (revoke reads it before it asks who the client is)
+				if c, out := post("token=x&token=y"); c != 400 || out["error"] != "invalid_request" {
+					t.Errorf("a token sent twice: %d %v, want 400 invalid_request", c, out)
+				}
+			}
+		})
 	}
 }
 
 // The request body of each declared route is in the OpenAPI document as the Body of its route (a golden: rerun with -update and read the diff).
 func TestTheDocumentWritesTheBodyOfEveryAnonymousRoute(t *testing.T) {
 	t.Parallel()
-	r := newTokRig(t)
+	r := providerRig(t)
 	_, login := r.user(t, "ann@example.com") // the document is read with a token, like every path under WithAuth
 	c, doc, _ := r.do(t, "GET", "/openapi.json", s(login, "access_token"), "")
 	if c != 200 {
@@ -103,7 +114,8 @@ func TestTheDocumentWritesTheBodyOfEveryAnonymousRoute(t *testing.T) {
 	got := map[string]any{}
 	for _, p := range []string{"/auth/signup", "/auth/login", "/auth/otp", "/auth/otp/verify", "/auth/login/mfa", "/auth/login/mfa/enrol", "/auth/login/mfa/enrol/confirm",
 		"/auth/invitations/accept", "/token", "/revoke", "/introspect"} {
-		op, _ := paths[p].(map[string]any)["post"].(map[string]any)
+		item, _ := paths[p].(map[string]any)
+		op, _ := item["post"].(map[string]any)
 		if op == nil || op["requestBody"] == nil {
 			t.Fatalf("%s has no request body in the document", p)
 		}
