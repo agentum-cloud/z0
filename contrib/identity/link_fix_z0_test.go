@@ -284,3 +284,44 @@ func TestLinkThroughTheVerifiersOfTwoProviders(t *testing.T) {
 		t.Error("the second provider's verifier takes the first provider's token")
 	}
 }
+
+// D2: Linked keeps a verifier once. The same verifier given again (an app that calls it for each request) adds nothing, and two providers made by one
+// constructor (two oidc.New share their code) are still two.
+func TestLinkedKeepsAVerifierOnce(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	g, ms := newRealIdP(t, "google-client"), newRealIdP(t, "microsoft-client")
+	for range 3 {
+		r.m.Linked(g.verify)
+	}
+	if n := r.m.LinkVerifiers(); n != 1 {
+		t.Fatalf("%d verifiers after Linked(g) three times, want 1", n)
+	}
+	r.m.Linked(ms.verify)
+	r.m.Linked(g.verify)
+	if n := r.m.LinkVerifiers(); n != 2 {
+		t.Errorf("%d verifiers after a second provider, want 2", n)
+	}
+}
+
+// D4: endLeftKeys goes on after a table that fails. The database refuses the end of every key (a trigger of the test), the first table of the
+// deletes; the link of the same user, the next table, is still ended, and the key is left for the next Prune.
+func TestEndLeftKeysGoesOnAfterATableThatFails(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	d, _ := linkWorld(r)
+	id, tk := r.user(t, "ann@example.com")
+	access := s(tk, "access_token")
+	r.mint(t, access, keyBody("agent"), 201)
+	r.linked(t, d, id, access, "s1")
+	r.sql(t, `CREATE FUNCTION refuse_key_end() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the end of a key is refused'; END $$`)
+	r.sql(t, `CREATE TRIGGER refuse_key_end BEFORE UPDATE ON api_keys FOR EACH ROW WHEN (NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION refuse_key_end()`)
+	r.sql(t, `UPDATE users SET credentials_changed_at = now() + interval '1 minute' WHERE id = $1`, id)
+	r.m.EndLeftKeys(r.app.Context(context.Background()), id)
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE actor = '`+id+`' AND deleted_at IS NULL`); n != 1 {
+		t.Fatalf("%d live keys after the refused end, want 1 (the test needs the first table to have failed)", n)
+	}
+	if n := r.liveLinks(t, id); n != 0 {
+		t.Errorf("%d live links after endLeftKeys, want 0 (the next table goes on after the one that failed)", n)
+	}
+}

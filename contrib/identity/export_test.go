@@ -229,6 +229,12 @@ func (m *Module) Collect(ctx context.Context, id, action string) error {
 	return m.collect(ctx, nil, z0.Event{RecordID: id, Action: action})
 }
 
+// EndLeftKeys is the deletes after a reset's commit, run by a test on its own.
+func (m *Module) EndLeftKeys(ctx context.Context, id string) { m.endLeftKeys(ctx, id) }
+
+// LinkVerifiers is the number of verifiers Linked kept.
+func (m *Module) LinkVerifiers() int { return len(m.linkVerifiers()) }
+
 // SetLeftKeysDeadline sets how long the deletes after a reset's commit may run (a test makes them fail with a nanosecond).
 func (m *Module) SetLeftKeysDeadline(d time.Duration) { m.leftKeys = d }
 
