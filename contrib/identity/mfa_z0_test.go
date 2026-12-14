@@ -348,11 +348,18 @@ func TestMFAChangesAreTold(t *testing.T) {
 	told(identity.PurposeFactorRemoved, identity.PurposeRecoveryCodeUsed)
 }
 
-// A Transport that fails undoes nothing: the factor is turned on and removed all the same.
+// A Transport that fails undoes nothing: the factor is turned on and removed all the same, and each notice is still handed to the Transport.
+// A failed send is retried (the mail plugin's attempts), so a mail handed over again may come before a later notice: the test reads past repeats.
 func TestMFANoticeFailureKeepsTheChange(t *testing.T) {
 	t.Parallel()
 	mails := make(inbox, 10)
-	r := newMailRig(t, func(ctx context.Context, m mail.Message) error { _ = mails.send(ctx, m); return errors.New("down") }, newKEK())
+	r := newMailRig(t, func(ctx context.Context, m mail.Message) error {
+		select { // a full inbox never holds the handler: the retries of a failed send are many
+		case mails <- m:
+		case <-ctx.Done():
+		}
+		return errors.New("down")
+	}, newKEK())
 	_, tk := r.user(t, "ann@example.com")
 	tok := s(tk, "access_token")
 	_, codes := r.confirmed(t, tok)
@@ -360,12 +367,13 @@ func TestMFANoticeFailureKeepsTheChange(t *testing.T) {
 	r.call(t, "DELETE", "/auth/mfa", tok, `{"recovery_code":"`+codes[0]+`"}`, 204, "")
 	r.factor(t, tok, "none", 0)
 	sent := map[string]bool{}
-	for range 4 { // the signup, then the three notices
+	for range 40 { // the signup and the three notices, with their retries between them
 		sent[mails.next(t).Purpose] = true
+		if sent[identity.PurposeFactorAdded] && sent[identity.PurposeFactorRemoved] && sent[identity.PurposeRecoveryCodeUsed] {
+			return
+		}
 	}
-	if !sent[identity.PurposeFactorAdded] || !sent[identity.PurposeFactorRemoved] || !sent[identity.PurposeRecoveryCodeUsed] {
-		t.Fatalf("sent %v", sent)
-	}
+	t.Fatalf("sent %v", sent)
 }
 
 // The throttle counts a code before it is judged: past the limit the right code is refused too.
