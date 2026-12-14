@@ -13,20 +13,6 @@ import (
 // ponytail: no paging; a person with 100 live sessions is the case to page.
 const maxSessions = 100
 
-// personCaller reads the caller of the sessions and second-factor routes: the access token of a person's login. A key, a token issued to
-// an application and an agent are 403 (as in mint), the message naming what only a person has. The token itself is checked in the
-// transaction of the route with tokenOf, so one revoked or expired in the database is a 401 there.
-func personCaller(w http.ResponseWriter, r *http.Request, what string) (p z0.Principal, tokenID string, ok bool) {
-	if p, tokenID, ok = bearer(w, r); !ok {
-		return p, "", false
-	}
-	if p.Kind != z0.KindPerson {
-		problem(w, http.StatusForbidden, "forbidden", "only a person's login has "+what, 0)
-		return p, "", false
-	}
-	return p, tokenID, true
-}
-
 // endOtherSessions is the override of the action end_other_sessions of the user, POST /users/{id}/end_other_sessions: it ends every other login of
 // the caller (every family of their tokens but the one of the access token, the pending steps of a login included, the keys and the consents of
 // the applications not) in the one transaction of the Do that makes the action, and answers {"ended": n}, the number of live sessions it ended.

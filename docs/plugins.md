@@ -22,9 +22,8 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   `CrossOrigin` route itself and no handler sees a preflight. A `Form` route's `Body.Read` reads an `application/x-www-form-urlencoded` form
   (each member once, text only) and runs the same check as a JSON body. `Body` and `Answer` are `z0.Body` values: the fields, written with the schema builders, give
   the check, the size bound of the read and the OpenAPI schema. The start refuses a route with no or a bad ID, an ID or a (method, path) given
-  twice, a core path, an unknown `Calls` entry, a bad body and an override of an action the plugin does not own. `Bearer` below stays
-  until every module has moved to `Routes`.
-- `Handler`, `Seed`, `Settings`, `SettingsResource`, `LoginMethods`, `Bearer`, `Pages` with `PagesPrefix` and `Session`, `OwnerKey` with `OwnerResolve`, `Storage` and `Start`: the argument of the option of the same
+  twice, a core path, an unknown `Calls` entry, a bad body and an override of an action the plugin does not own.
+- `Handler`, `Seed`, `Settings`, `SettingsResource`, `LoginMethods`, `Pages` with `PagesPrefix` and `Session`, `OwnerKey` with `OwnerResolve`, `Storage` and `Start`: the argument of the option of the same
   name that a module used to be given; the rules and the texts of the faults are the same.
 
 `WithPlugin` returns the plugin's `Handler` and the `Option`. The `Handler` is the handle of `z0.AsHandler`: the capability to write as the

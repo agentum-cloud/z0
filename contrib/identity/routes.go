@@ -49,7 +49,7 @@ func (m *Module) routes() []z0.Route {
 		Body:    emailBody,
 		Answer:  z0.Body{z0.String("challenge"), z0.Int("expires_in")},
 		Handler: http.HandlerFunc(m.changeEmail),
-	}}, m.signInRoutes(), m.tokenRoutes())
+	}}, m.factorRoutes(), m.signInRoutes(), m.tokenRoutes())
 	if m.provider() {
 		rs = slices.Concat(rs, m.pageRoutes(), m.protocolRoutes())
 	}
@@ -62,6 +62,30 @@ func (m *Module) routes() []z0.Route {
 		rs = append(rs, d)
 	}
 	return rs
+}
+
+// factorRoutes are the overrides of the second factor of a user, each on the caller's own record (a person's login, no Via): the answer of
+// enrol_factor holds the secret and the otpauth link, shown once. The recovery codes that confirm_factor and regenerate_recovery answer are a
+// list, which a Body cannot declare yet (G3 P3): the document names no Answer for them, and docs/identity.md names `recovery_codes`.
+func (m *Module) factorRoutes() []z0.Route {
+	post := http.MethodPost
+	return []z0.Route{{
+		Method: post, Path: "/users/{id}/enrol_factor", ID: "enrol_factor_user", Status: http.StatusCreated,
+		Summary: "Ask for a new authenticator: the secret and its otpauth link, shown once",
+		Body:    enrolBody, Answer: z0.Body{z0.String("secret"), z0.String("uri")}, Handler: http.HandlerFunc(m.mfaEnroll),
+	}, {
+		Method: post, Path: "/users/{id}/confirm_factor", ID: "confirm_factor_user",
+		Summary: "Confirm the new authenticator with its first code: the recovery codes are answered once as recovery_codes",
+		Body:    confirmBody, Handler: http.HandlerFunc(m.mfaConfirm),
+	}, {
+		Method: post, Path: "/users/{id}/remove_factor", ID: "remove_factor_user", Status: http.StatusNoContent,
+		Summary: "Remove the second factor, against a code of the authenticator or a recovery code",
+		Body:    removeBody, Handler: http.HandlerFunc(m.mfaRemove),
+	}, {
+		Method: post, Path: "/users/{id}/regenerate_recovery", ID: "regenerate_recovery_user",
+		Summary: "Make new recovery codes, the old ones void: they are answered once as recovery_codes, from a login that used the second factor",
+		Body:    enrolBody, Handler: http.HandlerFunc(m.mfaRegenerate),
+	}}
 }
 
 // public is a route that needs no token; status 0 is 200.
@@ -85,7 +109,7 @@ func (m *Module) signInRoutes() []z0.Route {
 		public(post, p+"/login", "login", "Log in with an email and a password; a user with a second factor is answered 401 mfa_required with a challenge", 0, m.login, "create_session"),
 		public(post, p+"/login/mfa", "login_mfa", "The second step of a login: the challenge with a code of the authenticator or with a recovery code", 0, m.loginMFA, "create_session"),
 		public(post, p+"/login/mfa/enrol", "login_mfa_enrol", "Set up the second factor a login is refused for: the secret of a new authenticator and its otpauth link", http.StatusCreated, m.loginEnrol),
-		public(post, p+"/login/mfa/enrol/confirm", "login_mfa_enrol_confirm", "Confirm the new authenticator with its first code: the pair of the login and the recovery codes, shown once", 0, m.loginEnrolConfirm, "factor_user", "create_session"),
+		public(post, p+"/login/mfa/enrol/confirm", "login_mfa_enrol_confirm", "Confirm the new authenticator with its first code: the pair of the login and the recovery codes, shown once", 0, m.loginEnrolConfirm, "confirm_factor_user", "create_session"),
 		public(post, p+"/otp", "otp", "Ask for a code by mail, to verify an address or to reset a password; the answer is the same for every address", http.StatusAccepted, m.otp),
 		public(post, p+"/otp/verify", "otp_verify", "Prove an address with the code of a mail: verify an address, reset a password or complete a change of address", 0, m.otpVerify, "proof_user", "change_user"),
 		public(post, p+"/invitations/accept", "invitations_accept", "Accept an invitation with the token of its mail; no session is started", http.StatusNoContent, m.inviteAccept, "accept_invitation"),
@@ -123,7 +147,7 @@ func (m *Module) pageRoutes() []z0.Route {
 		public(get, loginPath, "login_page", "The login page of an authorization request", 0, read(m.loginPage)),
 		public(post, loginPath, "login_submit", "The login form", 0, write(m.loginSubmit), "create_session"),
 		public(post, mfaPath, "mfa_submit", "The form of the second step of a login", 0, write(m.mfaSubmit), "create_session"),
-		public(post, mfaPath+"/enrol", "mfa_enrol_submit", "The form that turns on the second factor of a login", 0, write(m.enrolSubmit), "factor_user", "create_session"),
+		public(post, mfaPath+"/enrol", "mfa_enrol_submit", "The form that turns on the second factor of a login", 0, write(m.enrolSubmit), "confirm_factor_user", "create_session"),
 		public(get, consentPath, "consent_page", "The consent page of an authorization request", 0, read(m.consentPage)),
 		public(post, consentPath, "consent_submit", "The consent form: approve or deny", 0, write(m.consentSubmit), "create_oauth_grant", "widen_oauth_grant"),
 		public(post, logoutPath, "logout", "Sign out of this browser", 0, write(m.logout)),

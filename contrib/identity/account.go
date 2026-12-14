@@ -48,6 +48,20 @@ func ownBearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID 
 	return p, tokenID, true
 }
 
+// ownPerson is [ownBearer] for the overrides of the second factor: the caller is a person's own login with no Via (the predicate of
+// model.Actor.Persons, internal/model/digest.go:111, which a contrib cannot import: bearer has refused a key, a client's token and a token that
+// is no access token), else 403 with nothing written and nothing answered: the secret and the codes are a person's alone.
+func ownPerson(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
+	if p, tokenID, ok = ownBearer(w, r); !ok {
+		return p, "", false
+	}
+	if p.Kind != z0.KindPerson || p.Via != "" {
+		problem(w, http.StatusForbidden, "forbidden", "only a person's own login has a second factor", 0)
+		return p, "", false
+	}
+	return p, tokenID, true
+}
+
 // reauthWindow is how recent a login (auth_time) must be for a password or email change without the current password (ASVS 6.2.3).
 const reauthWindow = 10 * time.Minute
 

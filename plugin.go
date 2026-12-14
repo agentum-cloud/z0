@@ -58,8 +58,7 @@ type Plugin struct {
 	// name of an action the resource declares.
 	Handler Handler
 	// Routes are the routes the plugin serves itself, each declared with its operationId, its way of authenticating and its OpenAPI entry
-	// (Experimental): the one way to mount an http.Handler (see [Route]). Bearer below does the same for the routes behind the token of
-	// a module not yet moved to Routes, and goes when the last one is.
+	// (Experimental): the one way to mount an http.Handler (see [Route]).
 	Routes []Route
 	// Settings register the plugin's settings (Experimental); every key begins with Name and a dot. A bad declaration or a key given twice, by
 	// one plugin or two, is refused by [New] and by [Run] (exit 2). Without a settings module every [Setting.Get] answers its default.
@@ -76,8 +75,6 @@ type Plugin struct {
 	// Given by several plugins the names are the union. While no plugin declares any, the cell is an open string: an app whose tokens come
 	// from an outside issuer alone (contrib/oidc) has methods of that issuer's own. A name is one word of at most 255 bytes.
 	LoginMethods []string
-	// Bearer wraps the routes the plugin serves behind the token, as [WithMiddleware] does.
-	Bearer func(http.Handler) http.Handler
 	// Pages serves the pages of a user interface under PagesPrefix, such as "/app", as the people of [WithAuth] (Experimental). It adds one
 	// way to carry an identity: under the prefix, and only there, a request with no Authorization header is read by its session cookie
 	// (Session), which goes through the same admission as a bearer token (the audience of the service, the kind of the principal lowered to a
@@ -144,9 +141,6 @@ func WithPlugin(p Plugin) (Handler, Option) {
 			}
 		}
 		opts := []Option{WithSeed(p.Seed), plugSettings(p.Settings...), plugLoginMethods(p.LoginMethods...), plugRoutes(p.Name, p.Routes)}
-		if p.Bearer != nil {
-			opts = append(opts, WithMiddleware(p.Bearer))
-		}
 		if p.Pages != nil || p.PagesPrefix != "" {
 			opts = append(opts, plugPages(p.PagesPrefix, p.Pages, p.Session))
 		} else if p.Session.Verify != nil || p.Session.Cookie != "" || p.Session.Login != "" {

@@ -70,41 +70,6 @@ const (
 	kindService = "service"
 )
 
-// bearerRoutes serves the routes that need a token (the routes of {Prefix}/mfa) behind WithAuth: they cannot be public.
-func (m *Module) bearerRoutes(next http.Handler) http.Handler {
-	p := m.cfg.Prefix
-	mux := http.NewServeMux() // no "/" pattern: a path it does not know is next's, never the mux's redirect or 404
-	taken := map[string][]string{}
-	for _, rt := range []struct {
-		pattern string
-		h       http.HandlerFunc
-	}{
-		{"GET " + p + "/mfa", m.mfaState},
-		{"DELETE " + p + "/mfa", m.mfaRemove},
-		{"POST " + p + "/mfa/totp", m.mfaEnroll},
-		{"POST " + p + "/mfa/totp/confirm", m.mfaConfirm},
-		{"POST " + p + "/mfa/recovery", m.mfaRegenerate},
-	} {
-		mux.HandleFunc(rt.pattern, rt.h)
-		method, path, _ := strings.Cut(rt.pattern, " ")
-		taken[path] = append(taken[path], method)
-	}
-	for path, methods := range taken { // any other method of a path: 405 with the methods it takes, in the order declared
-		allow := strings.Join(methods, ", ")
-		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Allow", allow)
-			problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes "+strings.Join(methods, " or "), 0)
-		})
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, pat := mux.Handler(r); pat != "" { // Handler sets no path values: ServeHTTP matches again
-			mux.ServeHTTP(w, r)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 // Most a key lists: the scopes and the addresses (the verifier reads them for each request).
 const (
 	maxKeyScopes   = 32

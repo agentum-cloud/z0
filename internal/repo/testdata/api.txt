@@ -465,8 +465,6 @@ type Plugin struct {
 
 	LoginMethods []string
 
-	Bearer func(http.Handler) http.Handler
-
 	Pages       func(api http.Handler) http.Handler
 	PagesPrefix string
 	Session     Session

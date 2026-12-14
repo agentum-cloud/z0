@@ -15,9 +15,9 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// User is the resource of the people who log in: the table public.users. Its create and its actions proof, change and factor are made by the
-// identity module alone ([userOnly], z0.Handler.Only): the engine refuses them to every other request whatever the rows say, so the API cannot
-// make a user, verify an address, change it or confirm a factor. The password hash is not a column of it: it lives in identity.password.
+// User is the resource of the people who log in: the table public.users. Its create and its actions proof, change, confirm_factor and remove_factor
+// (and the person's own, [userOnly]) are made by the identity module alone (z0.Handler.Only): the engine refuses them to every other request
+// whatever the rows say, so the API cannot make a user, verify an address, change it or confirm a factor. The password hash is not a column of it: it lives in identity.password.
 //
 // To add fields, embed it in a type of your own named User (the table is users): the type holds z0.Schema and identity.User,
 // and its Fields method returns the fields of identity.User{} and yours (a type that declares its own Actions returns identity.User{}.Actions()
@@ -37,7 +37,10 @@ func (User) Fields() []z0.Field {
 		z0.Time("email_verified_at").Optional().Immutable(),
 		z0.Time("disabled_at").Optional().Immutable().Comment("Set: the user cannot log in. The module's actions disable and enable set and clear it."),
 		z0.String("external_id").MaxLen(255).Unique().Optional().HookSet().NotEdge().Comment("The id of this user in another system: set by the application's own SQL, read-only to the API. Not an edge: the key of a system z0 does not hold."),
-		z0.Time("mfa_confirmed_at").Optional().Immutable().Comment("Set when a second factor is confirmed, empty when it is removed or reset: the module's, read-only. A row of session reads it with count(user ...)."),
+		z0.Time("mfa_confirmed_at").Optional().HookSet().Comment("Set when a second factor is confirmed, empty when it is removed or reset: the Hook sets it on the actions confirm_factor and remove_factor, read-only to the API. A row of session reads it with count(user ...)."),
+		z0.Int("recovery_left").Generated().Comment("How many recovery codes of the second factor are unused: kept by a trigger of the database; empty when none is left."),
+		z0.Bool("mfa_pending").Generated().Comment("True while an authenticator is enrolled and not yet confirmed: kept by a trigger of the database; the code that confirms it may have lapsed (identity.mfa.confirm_ttl)."),
+		z0.Time("mfa_locked_until").Generated().Comment("The instant the authenticator's codes stopped being judged until, after too many wrong ones: kept by a trigger of the database; an instant that has passed, or none, is not locked (a recovery code clears it at once)."),
 		z0.Time("credentials_changed_at").Optional().Immutable().Comment("The instant of the last change that ends the user's keys (a password reset, the proof of an address that had a password): the module's, read-only. A key made before it does not authenticate."),
 		z0.Time("sessions_valid_after").Optional().Immutable().Comment("The instant of the last disable or end_sessions of the user, written at its commit: a login made at or before it (a token, a session, an open code) does not authenticate. Only rises."),
 		z0.Time("factors_reset_at").Optional().Immutable().Comment("The instant of the last factor_reset of the user, written at its commit: a second factor confirmed, and a login, key or consent made, at or before it does not count. Only rises."),
@@ -45,8 +48,8 @@ func (User) Fields() []z0.Field {
 }
 
 // Actions are the module's writes of a user: proof (a code proved: the address verified, and the instant of a credential change), change (the
-// address swapped for the one a code proved) and factor (a second factor confirmed or removed); the person's own change_password and
-// change_email, with end_other_sessions (overrides, judged by the rows); and the four an administrator does through core's
+// address swapped for the one a code proved), confirm_factor and remove_factor (a second factor confirmed or removed, the two Confirms); the
+// person's own change_password, change_email, enrol_factor and regenerate_recovery, with end_other_sessions (overrides, judged by the rows); and the four an administrator does through core's
 // route POST /users/{id}/{action}: end_sessions, factor_reset, disable and enable. These four are no Only of the module: the rows of the application
 // judge the administrator (the age and the methods of the login, the kind, the scopes), an app with no row for one has it closed, and the Hook writes
 // the marks at the commit ([marksOf]). The module's handler only collects the garbage after it ([Module.collect]).
@@ -54,7 +57,10 @@ func (User) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("proof").Input("email_verified_at", "credentials_changed_at"),
 		z0.Act("change").Input("email", "email_key", "email_verified_at"),
-		z0.Act("factor").Input("mfa_confirmed_at"),
+		z0.Act("confirm_factor").Comment("A second factor was confirmed with its first code: the Hook stamps mfa_confirmed_at. The module's route POST /users/{id}/confirm_factor (an override, Only) and the confirmation of a login's enrolment make it; it is a fact the module checked (Confirms), so no row judges it."),
+		z0.Act("remove_factor").Comment("The second factor was removed, against a code or a recovery code: the Hook clears mfa_confirmed_at. The module's route POST /users/{id}/remove_factor (an override, Only); a fact the module checked (Confirms), so no row judges it."),
+		z0.Act("enrol_factor").Comment("A person asked for a new authenticator: the module's route POST /users/{id}/enrol_factor (an override, Only), judged by the rows. The secret is answered once and is in no record."),
+		z0.Act("regenerate_recovery").Comment("A person asked for new recovery codes, the old ones void: the module's route POST /users/{id}/regenerate_recovery (an override, Only), judged by the rows. The codes are answered once and are in no record."),
 		z0.Act("end_sessions").Input("sessions_valid_after").Comment("An administrator ended every login of the user: tokens, sessions and open codes, not the keys and not the consents."),
 		z0.Act("factor_reset").Input("factors_reset_at").Comment("An administrator removed the second factor and its recovery codes, a credential change: the keys and consents of before end too."),
 		z0.Act("disable").Input("disabled_at", "sessions_valid_after").Comment("An administrator disabled the user: every login ends for good, and the keys and consents are refused while the user is disabled."),
@@ -67,12 +73,13 @@ func (User) Actions() []z0.Action {
 
 // userConfirms are the actions of a user that record a fact the module checked itself, a code or a factor (z0.Handler.Confirms): its own write of
 // them needs no row of the application.
-var userConfirms = []z0.Need{{Resource: "user", Op: "proof"}, {Resource: "user", Op: "change"}, {Resource: "user", Op: "factor"}}
+var userConfirms = []z0.Need{{Resource: "user", Op: "proof"}, {Resource: "user", Op: "change"}, {Resource: "user", Op: "confirm_factor"}, {Resource: "user", Op: "remove_factor"}}
 
-// userOnly are the writes of a user the module alone makes (z0.Handler.Only): the create, the three actions of [userConfirms] and the overrides
-// end_other_sessions, change_password and change_email. These are no confirmed fact: they are a person's acts, so the rows of the application
-// judge them ($request.handler = identity).
-var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: "user", Op: "end_other_sessions"}, {Resource: "user", Op: "change_password"}, {Resource: "user", Op: "change_email"}}, userConfirms...)
+// userOnly are the writes of a user the module alone makes (z0.Handler.Only): the create, the actions of [userConfirms] and the overrides
+// end_other_sessions, change_password, change_email, enrol_factor and regenerate_recovery. These are no confirmed fact: they are a person's acts,
+// so the rows of the application judge them ($request.handler = identity).
+var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: "user", Op: "end_other_sessions"}, {Resource: "user", Op: "change_password"}, {Resource: "user", Op: "change_email"},
+	{Resource: "user", Op: "enrol_factor"}, {Resource: "user", Op: "regenerate_recovery"}}, userConfirms...)
 
 // cutS is the SQL scalar of the instant at or before which a login row (a token, a browser session, a pending step, an open code) of the user whose
 // uuid is the expression id is dead: the later of the two marks. A row is live only when its instant is strictly above it. No mark is -infinity.
@@ -191,6 +198,14 @@ func (User) Hook() z0.Hook {
 				return errors.New("a user is made with no second factor, no credential change and no revocation mark")
 			}
 		case z0.OpUpdate, z0.OpPatch:
+			switch req.Action { // the instant of the Do, never the caller's: the factor row of the same transaction holds the same one
+			case "confirm_factor":
+				rec["mfa_confirmed_at"] = stamp(z0.At(ctx))
+				return nil
+			case "remove_factor":
+				rec["mfa_confirmed_at"] = nil
+				return nil
+			}
 			if marks, admin := marksOf[req.Action]; admin || req.Action == "enable" {
 				now := z0.At(ctx) // a body value is overwritten: the instant of the commit is the request's, never the caller's
 				at := stamp(now)

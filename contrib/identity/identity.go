@@ -37,6 +37,10 @@ const newestMigration = marksMigration
 // database that still has an earlier function (20261220000000, which holds nothing, or 20261231000003, which ties an activate to the key's actor).
 const keyMinterMigration = "20261231000004_identity_key_activator_check.sql"
 
+// mfaFieldsMigration is the file that adds the columns recovery_left, mfa_pending and mfa_locked_until of users, identity.mfa.locked_until and the trigger
+// function that keeps them: New refuses a database without them, or the resource User reads columns that are not there.
+const mfaFieldsMigration = "20261231000005_identity_mfa_fields.sql"
+
 // sessionsMigration is the file that makes the table sessions and the triggers that end a family with its record (identity.session_deleted):
 // New refuses a database without them, or a delete of a session would end nothing.
 const sessionsMigration = "20261231000002_identity_sessions.sql"
@@ -109,7 +113,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	// One probe: the index of the newest migration of the module, valid (the earlier ones come before it, and the table users and api_keys,
 	// which its first file references, with them), the key trigger of 20261216000000 where the key table has one (the publication wait
 	// lives only there) and the column kind of the resource APIKey, which the app generates.
-	var migrated, keyKind, keyDigest, credentials, failedAt, marks, sessions, keyMinter bool
+	var migrated, keyKind, keyDigest, credentials, failedAt, marks, sessions, keyMinter, mfaFields bool
 	if err := pool.QueryRow(ctx, `SELECT
 		EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_expires') AND indisvalid)
 		  AND to_regclass('identity.recovery') IS NOT NULL
@@ -129,7 +133,10 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		to_regclass('public.sessions') IS NOT NULL AND to_regproc('identity.session_deleted') IS NOT NULL
 		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.sessions') AND tgname = 'sessions_deleted' AND NOT tgisinternal)
 		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('public.users') AND tgname = 'users_cut_tokens' AND NOT tgisinternal),
-		EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.key_minter_check') AND prosrc LIKE '%TG_OP%')`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter); err != nil {
+		EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.key_minter_check') AND prosrc LIKE '%TG_OP%'),
+		to_regproc('identity.mfa_fields') IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'mfa' AND column_name = 'locked_until')
+		  AND (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name IN ('recovery_left', 'mfa_pending', 'mfa_locked_until')) = 3`).Scan(&migrated, &keyKind, &keyDigest, &credentials, &failedAt, &marks, &sessions, &keyMinter, &mfaFields); err != nil {
 		return nil, fmt.Errorf("identity: %w", err)
 	}
 	if !migrated {
@@ -155,6 +162,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	if !keyMinter {
 		return nil, errors.New("identity: the function identity.key_minter_check is not the one that holds a key within its minter's token and lets a person activate it, which no code checks now: apply " + keyMinterMigration + " of identity.Migrations() (core makes the key; the trigger holds its scopes and audience within the minter's, and an activate asks only a live token)")
+	}
+	if !mfaFields {
+		return nil, errors.New("identity: the columns public.users.recovery_left, mfa_pending and mfa_locked_until, identity.mfa.locked_until or the function identity.mfa_fields do not exist: apply " + mfaFieldsMigration + " of identity.Migrations() (the second factor of a user reads them)")
 	}
 	if len(opt.clients) > 0 && cfg.Issuer == "" {
 		return nil, errors.New("identity: WithClients needs Config.Issuer: the clients are the provider's")
@@ -264,9 +274,9 @@ func (m *Module) needs() []z0.Need {
 
 // Plugin is what the application passes to z0.New or z0.Run next to its schemas, z0.Run(schema.All, m.Plugin()): the module's handler named
 // identity (the handle m keeps for its writes as itself), the routes (and the settings of the token lifetimes, and the lookup of the owners
-// the deploy declares: an address is its user, made unverified with no password when there is none), and the bearer middleware for the
-// routes of {Prefix}/mfa and the administrator's POST {Prefix}/users/{id}/{action}, which need a token and are not yet routes (the person's
-// own POST /users/{id}/change_password and change_email are routes, overrides of the actions of the user), the first table of session and, for a provider, the start. The paths of a person's sessions (GET /sessions, GET and DELETE
+// the deploy declares: an address is its user, made unverified with no password when there is none), the first table of session and, for a provider,
+// the start. The person's own writes of a user are routes, overrides of the actions of the user (POST /users/{id}/change_password, change_email,
+// enrol_factor, confirm_factor, remove_factor, regenerate_recovery and end_other_sessions); the administrator's are core's POST /users/{id}/{action}. The paths of a person's sessions (GET /sessions, GET and DELETE
 // /sessions/{id}) are not listed here: they are the resource session's. The module's own routes, public or behind the token, are declared in
 // [Module.routes]: each its operationId, its OpenAPI entry and its way of authenticating.
 func (m *Module) Plugin() z0.Option { return m.plug }
@@ -286,7 +296,6 @@ func (m *Module) plugin() z0.Plugin {
 		OwnerKey:     ownerKey,
 		OwnerResolve: m.resolveOwner,
 		LoginMethods: loginMethods,
-		Bearer:       m.bearerRoutes,
 		Routes:       m.routes(),
 		Settings:     slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all()),
 	}
