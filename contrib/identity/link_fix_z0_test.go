@@ -314,6 +314,25 @@ func TestLinkThroughTheVerifiersOfTwoProviders(t *testing.T) {
 	}
 }
 
+// endLeftKeys runs inside the request of a password change, a proof or an accepted invitation: a client waits, so a batch PostgreSQL cannot
+// serialize is run again for the request's two seconds, not for Prune's minute. The end of every key fails with 40001 for ever, the deadline of
+// the deletes is twenty seconds, and the call returns long before it.
+func TestEndLeftKeysKeepsTheRequestBudget(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	id, tk := r.user(t, "ann@example.com")
+	r.mint(t, s(tk, "access_token"), keyBody("agent"), 201)
+	r.sql(t, `CREATE FUNCTION always_40001() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced' USING ERRCODE = '40001'; END $$`)
+	r.sql(t, `CREATE TRIGGER always_40001 BEFORE UPDATE ON api_keys FOR EACH ROW WHEN (NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION always_40001()`)
+	r.sql(t, `UPDATE users SET credentials_changed_at = now() + interval '1 minute' WHERE id = $1`, id)
+	r.m.SetLeftKeysDeadline(20 * time.Second)
+	start := time.Now()
+	r.m.EndLeftKeys(r.app.Context(context.Background()), id)
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("endLeftKeys ran %v on a batch that never serializes, want about the request's 2 s (not Prune's minute, up to its 20 s deadline here)", d)
+	}
+}
+
 // D4: endLeftKeys goes on after a table that fails. The database refuses the end of every key (a trigger of the test), the first table of the
 // deletes; the link of the same user, the next table, is still ended, and the key is left for the next Prune.
 func TestEndLeftKeysGoesOnAfterATableThatFails(t *testing.T) {

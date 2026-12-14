@@ -514,7 +514,7 @@ func (m *Module) endLeftKeys(ctx context.Context, userID string) {
 	var err error
 	for _, t := range tables { // a table that fails does not hold the next one back: each failure is joined and logged below
 		for more := true; more; {
-			e := z0.Do(dctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { _, more, e = endLiveRows(tx, t[0], t[1], t[2], userID); return e }, z0.RetryFor(pruneBudget))
+			e := z0.Do(dctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { _, more, e = endLiveRows(tx, t[0], t[1], t[2], userID); return e }) // the request's budget: a client waits (Prune's minute is for Prune alone)
 			if e != nil {
 				err = errors.Join(err, e)
 				break
@@ -568,7 +568,8 @@ func revokeClientTokens(ctx context.Context, tx pgx.Tx, userID string) error {
 const (
 	pruneBatch = 1000
 	prunePause = 100 * time.Millisecond // between two full batches: a backlog of dead rows does not hold the database
-	// pruneBudget is how long a batch of Prune that PostgreSQL could not serialize is run again. A request's write has two seconds (the client waits);
+	// pruneBudget is how long a batch of Prune that PostgreSQL could not serialize is run again (Prune's own runs only: [Module.endLeftKeys] runs inside
+	// a request and keeps the request's budget). A request's write has two seconds (the client waits);
 	// Prune has no client, and one batch (a thousand rows, or clients with the grants of each, up to the cap of a Do) alone may run longer than that
 	// on a loaded database: a try that has outlasted the budget is never run again, so a conflict with any other writer would end the whole Prune.
 	pruneBudget = time.Minute

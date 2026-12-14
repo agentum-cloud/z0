@@ -148,7 +148,11 @@ func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig
 		t.Fatal(err)
 	}
 	_ = dc.Close(ctx)
+	gone := time.Now().Add(10 * time.Second)
 	for n := 1; n > 0; {
+		if time.Now().After(gone) {
+			t.Fatalf("the backend of the DDL connection to %s was still in pg_stat_activity 10 s after Close (%d backends)", name, n)
+		}
 		if err := c.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = $1`, name).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
