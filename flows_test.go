@@ -122,8 +122,8 @@ func engineApp(t *testing.T, mk appMaker, names []string, setup func(base string
 	var opts []Option
 	var wg sync.WaitGroup
 	var prev chan struct{}
-	flowStopped.Store(true) // these tests write the rows of a run themselves; core's own handler z0_flow would drive them
-	t.Cleanup(func() { flowStopped.Store(false) })
+	tuneOf(t).flowStopped.Store(true) // these tests write the rows of a run themselves; core's own handler z0_flow would drive them
+	t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
 	for _, n := range names {
 		if n == fl.HandlerName { // core's handler is registered by the app: its api is the one that runs below, last
 			continue
@@ -144,7 +144,7 @@ func engineApp(t *testing.T, mk appMaker, names []string, setup func(base string
 			return nil
 		}}))
 	}
-	app, ts := mk(t, []Interface{Wicket{}}, append(opts, withOpenFlowRules(), asAnn)...)
+	app, ts := mk(t, []Interface{Wicket{}}, append(append([]Option{withTuning(tuneOf(t))}, opts...), withOpenFlowRules(), asAnn)...)
 	setup(ts.URL)
 	if c, b := send(t, "POST", ts.URL+"/wickets", `{"title":"wake"}`, ""); c != 201 {
 		t.Fatalf("%d %s", c, b)

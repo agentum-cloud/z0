@@ -23,13 +23,19 @@ import (
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
-// quick makes every runner poll fast, from here on in the test binary (tests do not run in parallel).
-func quick(*config) {
-	tune(func(r *outbox.Runner) { r.Poll = 5 * time.Millisecond })
+// quick makes every runner of the app poll fast: it sets the runner hook of the app's tuning (the test's, when withTuning came first, as every
+// maker of the tests gives it; else one of the app's own), from here on in the test.
+func quick(c *config) {
+	if c.tune == nil {
+		c.tune = new(tuning)
+	}
+	f := func(r *outbox.Runner) { r.Poll = 5 * time.Millisecond }
+	c.tune.tuneOutbox.Store(&f)
 }
 
-// tune sets what tuneOutbox adjusts in each runner an app starts from here on; a test keeps tuneOutbox.Load() and puts it back.
-func tune(f func(*outbox.Runner)) { tuneOutbox.Store(&f) }
+// tune sets what the runner hook of t's tuning adjusts in each runner an app of t starts from here on; a test keeps tuneOf(t).tuneOutbox.Load()
+// and puts it back.
+func tune(t testing.TB, f func(*outbox.Runner)) { tuneOf(t).tuneOutbox.Store(&f) }
 
 // sink is a handler that keeps what it got.
 type sink struct {
@@ -133,8 +139,8 @@ func TestCloseWaitsForTheHandlerInFlightButNotLonger(t *testing.T) {
 	// in holds one: a handler that starts before the test waits on it is not lost (unbuffered, the send was dropped and both waited forever)
 	in, release := make(chan struct{}, 1), make(chan struct{})
 	defer close(release)
-	handlerGrace.Set(100 * time.Millisecond)
-	defer handlerGrace.Set(0)
+	tuneOf(t).handlerGrace.Set(100 * time.Millisecond)
+	defer tuneOf(t).handlerGrace.Set(0)
 	a, ts := postgresApp(t, []Interface{Order{}}, quick, withHandler(th("h3", func(ctx context.Context, _ http.Handler, e Event) error {
 		select {
 		case in <- struct{}{}:
@@ -228,18 +234,18 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 		t.Fatal(e.String())
 	}
 	exec(t, u, o.String())
-	handlerGrace.Set(100 * time.Millisecond)
-	defer handlerGrace.Set(0)
-	oldTune := tuneOutbox.Load()
-	tune(func(r *outbox.Runner) { r.Poll, r.Lease = 5*time.Millisecond, 400*time.Millisecond })
-	defer tuneOutbox.Store(oldTune)
+	tuneOf(t).handlerGrace.Set(100 * time.Millisecond)
+	defer tuneOf(t).handlerGrace.Set(0)
+	oldTune := tuneOf(t).tuneOutbox.Load()
+	tune(t, func(r *outbox.Runner) { r.Poll, r.Lease = 5*time.Millisecond, 400*time.Millisecond })
+	defer tuneOf(t).tuneOutbox.Store(oldTune)
 	in, release := make(chan string, 1), make(chan struct{})
 	defer close(release)
-	a, err := newEnv(envOf("DATABASE_URL", u), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error {
+	a, err := newEnv(envOf("DATABASE_URL", u), []Interface{Order{}}, append([]Option{withTuning(tuneOf(t))}, append(allowAllSeed([]Interface{Order{}}), withHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error {
 		in <- ev.ID
 		<-release
 		return nil
-	})))...)
+	})))...)...)
 
 	if err != nil {
 		t.Fatal(err)
@@ -252,7 +258,7 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 	}
 	first := <-in
 	got := make(chan string, 1)
-	b, err := newEnv(envOf("DATABASE_URL", u), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error { got <- ev.ID; return nil })))...) // the same handler: the row is its
+	b, err := newEnv(envOf("DATABASE_URL", u), []Interface{Order{}}, append([]Option{withTuning(tuneOf(t))}, append(allowAllSeed([]Interface{Order{}}), withHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error { got <- ev.ID; return nil })))...)...) // the same handler: the row is its
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,8 +468,8 @@ func nopHandler(context.Context, http.Handler, Event) error { return nil }
 // Close waits for the handler in flight of any of them.
 func TestCloseWaitsForEveryHandlerInFlight(t *testing.T) {
 	in, release := make(chan struct{}, 1), make(chan struct{})
-	handlerGrace.Set(5 * time.Second)
-	defer handlerGrace.Set(0)
+	tuneOf(t).handlerGrace.Set(5 * time.Second)
+	defer tuneOf(t).handlerGrace.Set(0)
 	var second atomic.Bool
 	a, ts := postgresApp(t, []Interface{Order{}}, quick, withHandler(th("h27", nopHandler)), withHandler(th("h28", func(context.Context, http.Handler, Event) error {
 		in <- struct{}{}

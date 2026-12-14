@@ -285,8 +285,8 @@ func TestEachTwoDeliveriesOneEffectPerItemSub(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := eachWorld(t, mk, "10")
 		w.eachRows("b", 10, 20, 30)
-		flowStopped.Store(true)
-		t.Cleanup(func() { flowStopped.Store(false) })
+		tuneOf(t).flowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
 		run := w.eachRun(eachDef("b", itemMk+","+itemPay), "k1")
 		ctx := w.app.carry(t.Context())
 		drive := func() error { return (&flowRunner{e: w.app.flow, ctx: ctx, api: w.app.engineAPI, id: run}).drive() }
@@ -330,19 +330,19 @@ func TestEachCancelledDeliveryThenRestartOneEffectPerItem(t *testing.T) {
 		})
 		w := eachWorld(t, mk, "10")
 		w.eachRows("b", 10, 20, 30)
-		flowStopped.Store(true)
-		t.Cleanup(func() { flowStopped.Store(false) })
+		tuneOf(t).flowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
 		run := w.eachRun(eachDef("b", itemMk+","+itemPay), "k1")
 		lease, cancel := context.WithCancel(w.app.carry(t.Context()))
 		defer cancel()
 		mu.Lock()
 		cancelIt = cancel
 		mu.Unlock()
-		_ = (&flowRunner{e: w.app.flow, ctx: lease, api: tapped(w.app.engineAPI), id: run}).drive()
+		_ = (&flowRunner{e: w.app.flow, ctx: lease, api: w.app.flow.tapped(w.app.engineAPI), id: run}).drive()
 		if got := w.run(run)["status"]; got != fl.RunRunning {
 			t.Fatalf("the cancelled delivery left the run %v, want running: %v", got, w.steps(run))
 		}
-		if err := (&flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: tapped(w.app.engineAPI), id: run}).drive(); err != nil {
+		if err := (&flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.flow.tapped(w.app.engineAPI), id: run}).drive(); err != nil {
 			t.Fatalf("the next delivery: %v", err)
 		}
 		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 3 {
@@ -557,8 +557,8 @@ func TestNothingToUndoSeesItemRows(t *testing.T) {
 // run is not.
 func TestPlanRefusedWhileAnItemIsUnknown(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		flowPoll.Set(time.Hour) // the driver sends once on each move and then waits
-		t.Cleanup(func() { flowPoll.Set(0) })
+		tuneOf(t).flowPoll.Set(time.Hour) // the driver sends once on each move and then waits
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method == "POST" && r.URL.Path == "/refunds" {
 				w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers
@@ -586,9 +586,9 @@ func TestPlanRefusedWhileAnItemIsUnknown(t *testing.T) {
 // try would send it again under a new key, with the first perhaps landed); terminate ends the run.
 func TestEachRetryRefusedWhileAnItemIsUnknown(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		flowPoll.Set(40 * time.Millisecond)
-		flowKeyWindow.Set(1500 * time.Millisecond)
-		t.Cleanup(func() { flowPoll.Set(0); flowKeyWindow.Set(0) })
+		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
+		tuneOf(t).flowKeyWindow.Set(1500 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method == "POST" && r.URL.Path == "/refunds" && strings.Contains(bodyOf(r), `"amount":20`) {
 				w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers

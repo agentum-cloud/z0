@@ -36,7 +36,7 @@ func (r *flowRunner) scan(ev Event, ver map[string]any, a fl.At) error {
 	}
 	cursor, ok := r.cursor(fid, ev.At, true) // the first activation of a flow starts its scan: no date before it is due
 	if !ok {
-		return later()
+		return r.later()
 	}
 	from := cursor // the lower end of the dates that are due: the flow's cursor, but never before the activation of this version
 	if ev.At.After(from) {
@@ -71,7 +71,7 @@ func (r *flowRunner) scan(ev Event, ver map[string]any, a fl.At) error {
 				slog.Warn("flow: a date scan could not read the records", "flow", fid, "version", vid, "status", code)
 				recs = nil
 			default:
-				return later()
+				return r.later()
 			}
 			for _, rec := range recs {
 				due, has := a.Due(rec)
@@ -88,12 +88,12 @@ func (r *flowRunner) scan(ev Event, ver map[string]any, a fl.At) error {
 				case atEnded:
 					return nil
 				case atLater:
-					return later()
+					return r.later()
 				}
 			}
 		}
 		if _, ok = r.cursor(fid, now, false); !ok {
-			return later()
+			return r.later()
 		}
 	}
 	return RetryAt(wall().Add(r.pollEvery()))

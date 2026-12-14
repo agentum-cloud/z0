@@ -21,12 +21,6 @@ import (
 // second, so the table of overrides stays small (a qualified row is one more row, not one more declaration).
 const maxSettingKeys = 1000
 
-// settingsPoll is how often a live setting is reread from the resource.
-// ponytail: a poll of the whole table, no LISTEN/NOTIFY; add it when a second is too slow. Every instance reloads every active row
-// (a qualified row too) each second, with no cap on the rows: a cap, or a reload of what changed since the last poll, when a table grows.
-// A test can change it, so it is atomic (the poller of an app another test started goes on reading it).
-var settingsPoll = tunable{def: time.Second}
-
 // settingsPage is the rows read at a time from the resource.
 const settingsPage = 200
 
@@ -228,14 +222,16 @@ func (o resSource) one(ctx context.Context, key string) (raw json.RawMessage, er
 	return raw, err
 }
 
-// pollSettings reloads the overrides every settingsPoll and swaps the snapshot, until the returned stop is called. A failed read keeps
-// the values in force.
-func pollSettings(src settingSource, snap *settingSnap) (stop func()) {
+// pollSettings reloads the overrides every period (a second: tuning.settingsPoll) and swaps the snapshot, until the returned stop is called. A
+// failed read keeps the values in force.
+// ponytail: a poll of the whole table, no LISTEN/NOTIFY; add it when a second is too slow. Every instance reloads every active row
+// (a qualified row too) each second, with no cap on the rows: a cap, or a reload of what changed since the last poll, when a table grows.
+func pollSettings(src settingSource, snap *settingSnap, period time.Duration) (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		t := time.NewTicker(settingsPoll.Get())
+		t := time.NewTicker(period)
 		defer t.Stop()
 		for {
 			select {

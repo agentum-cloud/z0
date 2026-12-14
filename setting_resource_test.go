@@ -43,11 +43,11 @@ func (BadOvr) Fields() []Field {
 	return []Field{String("key").MaxLen(100), String("value").MaxLen(100), Enum("status").Values("on", "off").Default("on")}
 }
 
-// pollEvery sets settingsPoll to d for the test. Called before the app is made, its restore is a Cleanup that runs after the app's
-// Cleanup has closed the app and so stopped the poller that reads settingsPoll (a deferred restore would run while it still runs).
+// pollEvery sets the settings poll of the test's apps to d. Called before the app is made, its restore is a Cleanup that runs after the app's
+// Cleanup has closed the app and so stopped the poller that reads it (a deferred restore would run while it still runs).
 func pollEvery(t *testing.T, d time.Duration) {
-	settingsPoll.Set(d)
-	t.Cleanup(func() { settingsPoll.Set(0) })
+	tuneOf(t).settingsPoll.Set(d)
+	t.Cleanup(func() { tuneOf(t).settingsPoll.Set(0) })
 }
 
 func TestTheSettingsResourceIsPolledAndChecked(t *testing.T) {
@@ -254,7 +254,7 @@ func TestAFailedPollKeepsTheValuesInForce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stop := pollSettings(f, snap)
+	stop := pollSettings(f, snap, tuneOf(t).settings())
 	defer stop()
 	ctx := withSettings(context.Background(), snap)
 	for f.calls.Load() < 5 { // at least four reads have failed

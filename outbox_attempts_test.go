@@ -22,19 +22,20 @@ import (
 // what each handler's runners got as Max.
 func fastOutbox(t *testing.T) (max func(handler string) []int) {
 	t.Helper()
-	old := tuneOutbox.Load()
+	old := tuneOf(t).tuneOutbox.Load()
 	var mu sync.Mutex
 	got := map[string][]int{}
 	var ticks atomic.Int64
 	base := time.Now()
-	tune(func(r *outbox.Runner) {
+	tune(t, func(r *outbox.Runner) {
 		mu.Lock()
 		got[r.Handler] = append(got[r.Handler], r.Max)
 		mu.Unlock()
 		r.Poll = 5 * time.Millisecond
 		r.Now = func() time.Time { return base.Add(time.Duration(ticks.Add(1)) * 24 * time.Hour) }
 	})
-	t.Cleanup(func() { tuneOutbox.Store(old) })
+
+	t.Cleanup(func() { tuneOf(t).tuneOutbox.Store(old) })
 	return func(handler string) []int { mu.Lock(); defer mu.Unlock(); return append([]int(nil), got[handler]...) }
 }
 
@@ -85,7 +86,7 @@ func TestAttemptsOfAHandlerAreItsOwn(t *testing.T) {
 	idle := th("idle", nopHandler) // two runners, none of them called: every runner of a handler gets the handler's number
 	idle.Attempts, idle.Runners = 5, 2
 	s := testdb.NewStore(t)
-	stop := startOutbox(s, nil, config{handlers: []Handler{hp, h1, hm, idle}}, nil)
+	stop := startOutbox(s, nil, config{handlers: []Handler{hp, h1, hm, idle}, tune: tuneOf(t)}, nil)
 	defer stop()
 	id := enqueue(t, s, "pay", "one", "mail")
 	until(t, "the three rows dead", func() bool {
@@ -126,7 +127,7 @@ func TestRetryAtIsNotCountedAgainstAttempts(t *testing.T) {
 	})
 	h.Attempts = 2
 	s := testdb.NewStore(t)
-	defer startOutbox(s, nil, config{handlers: []Handler{h}}, nil)()
+	defer startOutbox(s, nil, config{handlers: []Handler{h}, tune: tuneOf(t)}, nil)()
 	id := enqueue(t, s, "waiter")
 	// the day-long clock also purges a delivered row at once, so "delivered" is a row that is delivered or already forgotten
 	until(t, "delivered", func() bool {
@@ -150,7 +151,7 @@ func TestAFailureAfterAWaitCountsOnce(t *testing.T) {
 	})
 	h.Attempts = 2
 	s := testdb.NewStore(t)
-	defer startOutbox(s, nil, config{handlers: []Handler{h}}, nil)()
+	defer startOutbox(s, nil, config{handlers: []Handler{h}, tune: tuneOf(t)}, nil)()
 	id := enqueue(t, s, "mixed")
 	until(t, "dead", func() bool { return row(t, s, id, "mixed").Status == model.MsgDead })
 	time.Sleep(50 * time.Millisecond)

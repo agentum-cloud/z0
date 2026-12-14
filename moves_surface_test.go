@@ -225,7 +225,7 @@ func pgStore(t *testing.T, schemas []Interface, opts ...Option) Option {
 // running would log its failed steps into whatever slog default a later test has set.
 func pgNew(t *testing.T, schemas []Interface, opts ...Option) (*App, error) {
 	t.Helper()
-	a, err := newEnv(processEnv(opts), schemas, slices.Concat([]Option{pgStore(t, schemas, opts...)}, opts)...) // the store first: a test option reads the pool after it; a fresh slice
+	a, err := newEnv(processEnv(opts), schemas, slices.Concat([]Option{withTuning(tuneOf(t)), pgStore(t, schemas, opts...)}, opts)...) // the store first: a test option reads the pool after it; a fresh slice
 	if err == nil {
 		t.Cleanup(a.Close)
 	}
@@ -280,7 +280,7 @@ func pgDB(t testing.TB, schemas []Interface, opts ...Option) string {
 func postgresAppWith(t *testing.T, tune func(*pgxpool.Config), schemas []Interface, opts ...Option) (*App, *httptest.Server) {
 	t.Helper()
 	opts = append(allowAllSeed(schemas), opts...)
-	a, err := New(schemas, append([]Option{pgStoreWith(t, tune, schemas, opts...)}, opts...)...)
+	a, err := New(schemas, append([]Option{withTuning(tuneOf(t)), pgStoreWith(t, tune, schemas, opts...)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,8 +13,8 @@ import (
 // TestTheAppSweepsOldFilesAndCloseStopsIt: an app with a File field runs the sweep every purgeEvery and deletes a file nobody claimed
 // for over a day; Close returns, so the job has stopped; an app with no File field starts none.
 func TestTheAppSweepsOldFilesAndCloseStopsIt(t *testing.T) {
-	purgeEvery.Set(10 * time.Millisecond)
-	t.Cleanup(func() { purgeEvery.Set(0) })
+	tuneOf(t).purgeEvery.Set(10 * time.Millisecond)
+	t.Cleanup(func() { tuneOf(t).purgeEvery.Set(0) })
 	a, err := pgNew(t, []Interface{Claim{}}, allowAllSeed([]Interface{Claim{}})...)
 	if err != nil {
 		t.Fatal(err)

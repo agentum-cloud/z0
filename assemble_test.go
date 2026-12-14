@@ -105,11 +105,11 @@ func TestACheckRunsBeforeTheStoreIsOpened(t *testing.T) {
 // countPurges replaces the purge of the Idempotency-Keys by a counter, every 5 ms, until the test ends.
 func countPurges(t *testing.T) *atomic.Int32 {
 	t.Helper()
-	t.Cleanup(func() { purgeEvery.Set(0); purgeStore.Store(nil) })
-	purgeEvery.Set(5 * time.Millisecond)
+	t.Cleanup(func() { tuneOf(t).purgeEvery.Set(0); tuneOf(t).purgeStore.Store(nil) })
+	tuneOf(t).purgeEvery.Set(5 * time.Millisecond)
 	var n atomic.Int32
 	countOnly := func(context.Context, model.Store, time.Time) (int, error) { n.Add(1); return 0, nil }
-	purgeStore.Store(&countOnly)
+	tuneOf(t).purgeStore.Store(&countOnly)
 	return &n
 }
 
@@ -117,7 +117,7 @@ func countPurges(t *testing.T) *atomic.Int32 {
 func stoppedCounting(t *testing.T, n *atomic.Int32, what string) {
 	t.Helper()
 	before := n.Load()
-	time.Sleep(10 * purgeEvery.Get())
+	time.Sleep(10 * tuneOf(t).purge())
 	if after := n.Load(); after != before {
 		t.Errorf("%s: the purge goes on after the App is closed (%d calls, then %d)", what, before, after)
 	}
@@ -132,7 +132,7 @@ func TestStdioPurgesTheKeys(t *testing.T) {
 	pr, pw := io.Pipe()
 	done := make(chan int, 1)
 	go func() {
-		done <- run(ctx, []string{"mcp"}, pgEnv(t, []Interface{Order{}}), pr, &o, &e, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
+		done <- run(ctx, []string{"mcp"}, pgEnv(t, []Interface{Order{}}), pr, &o, &e, []Interface{Order{}}, append([]Option{withTuning(tuneOf(t))}, allowAllSeed([]Interface{Order{}})...)...)
 	}()
 	for end := time.Now().Add(10 * time.Second); n.Load() == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 	}
@@ -169,7 +169,7 @@ func TestCloseWaitsForThePurge(t *testing.T) {
 		finished.Store(true)
 		return 0, nil
 	}
-	purgeStore.Store(&slow)
+	tuneOf(t).purgeStore.Store(&slow)
 	a, err := pgNew(t, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +194,7 @@ func TestStdioMountsNoHTTPMCP(t *testing.T) {
 	}
 }
 
-// The test hook of the outbox runner is a variable of the tests, never a field of the config a user fills with options.
+// The test hook of the outbox runner is in the tuning only the tests give (withTuning), never a field of the config a user fills with options.
 func TestTheConfigCarriesNoRunnerHook(t *testing.T) {
 	t.Parallel()
 	ct := reflect.TypeOf(config{})

@@ -38,8 +38,8 @@ func waitDef(until, timeout string) string {
 // quickPoll makes P of the polls 100 milliseconds for the test.
 func quickPoll(t *testing.T) {
 	t.Helper()
-	flowWaitPollTest.Set(100 * time.Millisecond)
-	t.Cleanup(func() { flowWaitPollTest.Set(0) })
+	tuneOf(t).flowWaitPollTest.Set(100 * time.Millisecond)
+	t.Cleanup(func() { tuneOf(t).flowWaitPollTest.Set(0) })
 }
 
 // refund makes a refund with the body and answers its id.
@@ -292,9 +292,9 @@ func TestUndeterminedKeepsWaiting(t *testing.T) {
 func TestStepRowAfterMatch(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
-		flowPoll.Set(50 * time.Millisecond)
-		flowKeyWindow.Set(1500 * time.Millisecond)
-		t.Cleanup(func() { flowPoll.Set(0); flowKeyWindow.Set(0) })
+		tuneOf(t).flowPoll.Set(50 * time.Millisecond)
+		tuneOf(t).flowKeyWindow.Set(1500 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0) })
 		var mu sync.Mutex
 		var keys []string
 		lost := false
@@ -358,8 +358,8 @@ func TestWaitSurvivesRestart(t *testing.T) {
 // settles the wait: a poll settle leaves woken_by empty.
 func TestPollSettlesWithinP(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		flowWaitPollTest.Set(300 * time.Millisecond)
-		t.Cleanup(func() { flowWaitPollTest.Set(0) })
+		tuneOf(t).flowWaitPollTest.Set(300 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).flowWaitPollTest.Set(0) })
 		tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
 			if r.Method == "GET" && r.URL.Path == "/flow_waits" && r.URL.Query().Get("target_id") != "" { // the wake's lookup
 				wr.Header().Set("Content-Type", "application/json")
@@ -675,8 +675,8 @@ func TestSettleOnce(t *testing.T) {
 func TestCrashAfterSettle(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
-		flowPoll.Set(50 * time.Millisecond)
-		t.Cleanup(func() { flowPoll.Set(0) })
+		tuneOf(t).flowPoll.Set(50 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
 		var mu sync.Mutex
 		settled, dead := false, 0
 		tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
@@ -817,10 +817,10 @@ func TestOtherRecordNoWake(t *testing.T) {
 // delivered again, though the retry delay is shortened to 50 ms.
 func TestWakeRowNeverWaits(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		flowPoll.Set(50 * time.Millisecond)
-		old := tuneOutbox.Load()
-		tune(func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond }) // a row asked for again is delivered again within 70 ms
-		t.Cleanup(func() { flowPoll.Set(0); tuneOutbox.Store(old) })
+		tuneOf(t).flowPoll.Set(50 * time.Millisecond)
+		old := tuneOf(t).tuneOutbox.Load()
+		tune(t, func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond }) // a row asked for again is delivered again within 70 ms
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).tuneOutbox.Store(old) })
 		var mu sync.Mutex
 		got := map[string]int{}
 		countLookups(t, &mu, got, nil)
@@ -905,10 +905,10 @@ func TestEveryWriteLeavesWakeRow(t *testing.T) {
 // the wait at the deadline.
 func TestWakeSettleKeepsPollDeadline(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		flowWaitPollTest.Set(5 * time.Second) // so the next look of the run's row is the deadline
-		old := tuneOutbox.Load()
-		tune(func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond })
-		t.Cleanup(func() { flowWaitPollTest.Set(0); tuneOutbox.Store(old) })
+		tuneOf(t).flowWaitPollTest.Set(5 * time.Second) // so the next look of the run's row is the deadline
+		old := tuneOf(t).tuneOutbox.Load()
+		tune(t, func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond })
+		t.Cleanup(func() { tuneOf(t).flowWaitPollTest.Set(0); tuneOf(t).tuneOutbox.Store(old) })
 		var mu sync.Mutex
 		got := map[string]int{}
 		countLookups(t, &mu, got, nil)

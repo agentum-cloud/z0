@@ -94,7 +94,7 @@ func retWorld(t *testing.T, schemas []Interface, src map[string]string, more ...
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	a, err := New(schemas, append(append(allowAllSeed(schemas), WithPool(pool), asAnn, withSource(src)), more...)...)
+	a, err := New(schemas, append(append(allowAllSeed(schemas), withTuning(tuneOf(t)), WithPool(pool), asAnn, withSource(src)), more...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,8 +387,8 @@ func TestARefusedKeepDoesNotSkipTheEraseOfTheSameResource(t *testing.T) {
 // G4 F1: the loop of the app runs the pass. With a short purgeEvery a tick alone, with no call of the pass, erases a due record (G7 moves the
 // loop to a schedule: this test follows it). Not parallel: purgeEvery is read by every app that starts.
 func TestTheLoopRunsTheRetentionPass(t *testing.T) {
-	t.Cleanup(func() { purgeEvery.Set(0) })
-	purgeEvery.Set(20 * time.Millisecond)
+	t.Cleanup(func() { tuneOf(t).purgeEvery.Set(0) })
+	tuneOf(t).purgeEvery.Set(20 * time.Millisecond)
 	_, ts, pool := retWorld(t, []Interface{Order{}}, map[string]string{"z0.data.erase_after@order": day1})
 	id := erased(t, ts.URL, "orders", `{"number":"a"}`)
 	ageDeleted(t, pool, "orders", id, 9)

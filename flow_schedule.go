@@ -32,7 +32,7 @@ func (r *flowRunner) fire(ev Event, vid string) error {
 		slog.Info("flow: a schedule ended, its flow is gone", "flow", ev.RecordID)
 		return nil
 	default:
-		return later()
+		return r.later()
 	}
 	if flowStr(flow, "active_version_id") != vid { // another version was activated, or this one was put in force again later: the schedule of this row ends
 		slog.Info("flow: a schedule ended, its version is no longer in force", "version", vid)
@@ -45,7 +45,7 @@ func (r *flowRunner) fire(ev Event, vid string) error {
 		slog.Info("flow: a schedule ended, its version is gone", "version", vid)
 		return nil
 	default:
-		return later()
+		return r.later()
 	}
 	ev.RecordID = vid // from here the code reads the event as the version's: its id is the record
 	// The row is the one of the flow's latest activation, or it ends: a version put in force again has a newer row, and the old one (still alive,
@@ -80,7 +80,7 @@ func (r *flowRunner) fire(ev Event, vid string) error {
 			slog.Warn("flow: a schedule's run was refused", "flow", fid, "version", ev.RecordID, "status", code)
 			return RetryAt(r.next(sched, cursor, now))
 		default:
-			return later()
+			return r.later()
 		}
 		cursor = due
 	}

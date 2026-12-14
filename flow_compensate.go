@@ -57,7 +57,7 @@ func (r *flowRunner) undo(run map[string]any, tag string, steps []fl.Step, rows 
 		if code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "step_unknown") { // a step was sent since the rows were read: read them again
 			return true, nil
 		}
-		return bookkeeping(code)
+		return r.bookkeeping(code)
 	}
 	if len(fl.PlanOf(run)) == 0 { // a plan of nothing is never `compensated`
 		return false, r.incident(tag, fl.WhyNothing, "")
@@ -109,7 +109,7 @@ func itemReading(s fl.Step, steps []fl.Step, rows map[string]map[string]any, rd 
 func (r *flowRunner) undone(row map[string]any) (bool, error) {
 	cur, tag, ok := r.get("/flow_steps/" + flowStr(row, "id"))
 	if !ok {
-		return false, later()
+		return false, r.later()
 	}
 	if flowStr(cur, "status") == fl.StepCompensated {
 		return true, nil
@@ -122,5 +122,5 @@ func (r *flowRunner) makeRowWrite(code int, m map[string]any, _ string) (bool, e
 	if code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "not_running") {
 		return false, nil
 	}
-	return bookkeeping(code)
+	return r.bookkeeping(code)
 }

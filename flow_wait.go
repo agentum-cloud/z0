@@ -22,9 +22,6 @@ import (
 // flow_waits is its state, made and settled by the Hook of flow_waits (internal/flow/wait.go), which reads the record and the database's clock.
 // The row of the step is made once, when the wait has ended: completed as matched, or failed with the code of the incident.
 
-// flowWaitPollTest, when above zero, is P for a test (the setting's lowest is ten seconds).
-var flowWaitPollTest tunable
-
 // principalOf is the account the run (its record, or what a start knows of it) acts as: its Via is the whole chain, the accounts its starter acted
 // through and the starter.
 func principalOf(run map[string]any) Principal {
@@ -62,9 +59,9 @@ func readAsRun(ctx context.Context, resource, id string, run map[string]any) (ma
 	return get(qctx, resource, id)
 }
 
-// pollEvery is P.
+// pollEvery is P: the setting's, or a test's (tuning.flowWaitPollTest).
 func (r *flowRunner) pollEvery() time.Duration {
-	if d := flowWaitPollTest.Get(); d > 0 {
+	if d := r.e.tune.waitPoll(); d > 0 {
 		return d
 	}
 	return flowWaitPoll.Get(r.ctx)
@@ -117,7 +114,7 @@ func (r *flowRunner) waitRow(node string) (w map[string]any, tag string, ok bool
 func (r *flowRunner) wait(tag string, s fl.Step, rd fl.Reading, runTry int) (bool, error) {
 	w, wtag, ok := r.waitRow(s.ID)
 	if !ok {
-		return false, later()
+		return false, r.later()
 	}
 	if w == nil {
 		return r.register(tag, s, rd, runTry)
@@ -189,7 +186,7 @@ func (r *flowRunner) register(tag string, s fl.Step, rd fl.Reading, try int) (bo
 			return false, nil
 		}
 	}
-	return bookkeeping(code)
+	return r.bookkeeping(code)
 }
 
 type settleResult int
@@ -221,7 +218,7 @@ func (r *flowRunner) trySettle(w map[string]any, tag, by string) (settleResult, 
 	case code >= 400 && code < 500 && code != 408 && code != 429:
 		return halted, fmt.Errorf("flow: the wait %s was refused: %d", flowStr(w, "id"), code)
 	}
-	return halted, later()
+	return halted, r.later()
 }
 
 // wake is the delivery of a write of a record some run waits for: it asks the Hook to settle each wait on the record, and drives the run whose

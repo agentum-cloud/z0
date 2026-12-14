@@ -21,9 +21,9 @@ import (
 // quickOutbox makes the runner of the outbox look for rows every 20 milliseconds, so that a row that is due is delivered at once.
 func quickOutbox(t *testing.T) {
 	t.Helper()
-	old := tuneOutbox.Load()
-	tune(func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond })
-	t.Cleanup(func() { tuneOutbox.Store(old) })
+	old := tuneOf(t).tuneOutbox.Load()
+	tune(t, func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond })
+	t.Cleanup(func() { tuneOf(t).tuneOutbox.Store(old) })
 }
 
 // The pause and the resume of a run, also one that waits: a paused run sends nothing and settles nothing, and resume goes on from the rows.
@@ -48,10 +48,10 @@ func (w *flowWorld) mustMove(run, name string) {
 // moveRows notes the outbox rows the handler is given for the moves of runs (one row, whatever the number of its deliveries) by the name of the move.
 func moveRows(t *testing.T) func() map[string]int {
 	t.Helper()
-	was := tuneOutbox.Load()
+	was := tuneOf(t).tuneOutbox.Load()
 	var mu sync.Mutex
 	rows := map[string]string{} // the id of the row (the event) to its move
-	tune(func(r *outbox.Runner) {
+	tune(t, func(r *outbox.Runner) {
 		if was != nil {
 			(*was)(r)
 		}
@@ -65,7 +65,8 @@ func moveRows(t *testing.T) func() map[string]int {
 			return deliver(ctx, m)
 		}
 	})
-	t.Cleanup(func() { tuneOutbox.Store(was) })
+
+	t.Cleanup(func() { tuneOf(t).tuneOutbox.Store(was) })
 	return func() map[string]int {
 		mu.Lock()
 		defer mu.Unlock()
@@ -272,8 +273,8 @@ func TestPauseVsTimer(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		quickOutbox(t)
-		flowPoll.Set(100 * time.Millisecond) // a row that asked to be delivered again would be, within the window
-		t.Cleanup(func() { flowPoll.Set(0) })
+		tuneOf(t).flowPoll.Set(100 * time.Millisecond) // a row that asked to be delivered again would be, within the window
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
 		var mu sync.Mutex
 		var run string
 		reads := 0
@@ -348,8 +349,8 @@ func TestResumePastDeadline(t *testing.T) {
 // it had, and the run's own row looks again at min(deadline, now + P), so with a P longer than the wait the incident comes at the deadline.
 func TestResumeKeepsWaiting(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		flowWaitPollTest.Set(5 * time.Second)
-		t.Cleanup(func() { flowWaitPollTest.Set(0) })
+		tuneOf(t).flowWaitPollTest.Set(5 * time.Second)
+		t.Cleanup(func() { tuneOf(t).flowWaitPollTest.Set(0) })
 		w := newFlowWorld(t, mk)
 		t0 := time.Now()
 		_, run := waiting(t, w, "2s")
@@ -373,8 +374,8 @@ func TestResumeKeepsWaiting(t *testing.T) {
 // leaves a new row, which looks at the wait again, so the approval that comes after is settled within P.
 func TestResumeAfterPollEnded(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		flowWaitPollTest.Set(300 * time.Millisecond)
-		t.Cleanup(func() { flowWaitPollTest.Set(0) })
+		tuneOf(t).flowWaitPollTest.Set(300 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).flowWaitPollTest.Set(0) })
 		quickOutbox(t)
 		hideWakes(t)
 		w := newFlowWorld(t, mk)
@@ -707,9 +708,9 @@ func TestRefusedWriteTellsAStrangerNothing(t *testing.T) {
 // nothing of the steps of a run it may not move.
 func TestARefusedMoveOfARunTellsNothingOfItsSteps(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		flowPoll.Set(40 * time.Millisecond)
-		flowKeyWindow.Set(2500 * time.Millisecond)
-		t.Cleanup(func() { flowPoll.Set(0); flowKeyWindow.Set(0) })
+		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
+		tuneOf(t).flowKeyWindow.Set(2500 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method != "POST" || r.URL.Path != "/refunds" {
 				next.ServeHTTP(w, r)

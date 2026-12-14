@@ -35,14 +35,14 @@ func (s stuckStorage) Delete(context.Context, string) error {
 // TestCloseDoesNotWaitForeverForASweepStuckInDelete (18.30, D68): a Storage whose Delete ignores its context holds the sweep; Close waits
 // handlerGrace for it, warns and returns. No Parallel: it sets handlerGrace.
 func TestCloseDoesNotWaitForeverForASweepStuckInDelete(t *testing.T) {
-	handlerGrace.Set(100 * time.Millisecond)
-	t.Cleanup(func() { handlerGrace.Set(0) })
+	tuneOf(t).handlerGrace.Set(100 * time.Millisecond)
+	t.Cleanup(func() { tuneOf(t).handlerGrace.Set(0) })
 	ctx, cancel := context.WithCancel(t.Context())
 	purged := make(chan struct{})
 	close(purged)
 	st := stuckStorage{in: make(chan struct{}, 1), release: make(chan struct{})}
 	t.Cleanup(func() { close(st.release) })
-	a := &App{stopPurge: cancel, purged: purged, swept: make(chan struct{}), stopSettings: func() {}, stopOutbox: func() {}, closeStore: func() {}}
+	a := &App{stopPurge: cancel, purged: purged, swept: make(chan struct{}), stopSettings: func() {}, stopOutbox: func() {}, closeStore: func() {}, tune: tuneOf(t)}
 	go func() {
 		defer close(a.swept)
 		sweepFiles(ctx, doomOne{}, st, 0, time.Millisecond, io.Discard)

@@ -39,7 +39,7 @@ func newEnv(getenv func(string) string, schemas []Interface, opts ...Option) (*A
 func postgresAppEnv(t *testing.T, getenv func(string) string, schemas []Interface, opts ...Option) (*App, *httptest.Server) {
 	t.Helper()
 	opts = append(allowAllSeed(schemas), opts...)
-	a, err := newEnv(ownedEnv(getenv, opts), schemas, append([]Option{pgStore(t, schemas, opts...)}, opts...)...)
+	a, err := newEnv(ownedEnv(getenv, opts), schemas, append([]Option{withTuning(tuneOf(t)), pgStore(t, schemas, opts...)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

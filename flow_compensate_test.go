@@ -177,7 +177,7 @@ func TestCompensateResolvesUnknownFirst(t *testing.T) {
 				var keys []string
 				lost := false
 				calls, _ := tapDeletes(t, false)
-				inner := *flowTap.Load()
+				inner := *tuneOf(t).flowTap.Load()
 				tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 					if r.Method != "POST" || r.URL.Path != "/refunds" {
 						inner(next).ServeHTTP(w, r)
@@ -436,9 +436,9 @@ func TestUndoingIsTheEnginesAlone(t *testing.T) {
 // compensate does not end such a run `compensated`, it stays an incident (and makes no refund), and terminate still ends it.
 func TestCompensateRefusedWhileOutcomeUnknown(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		flowPoll.Set(40 * time.Millisecond)
-		flowKeyWindow.Set(time.Millisecond)
-		t.Cleanup(func() { flowPoll.Set(0); flowKeyWindow.Set(0) })
+		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
+		tuneOf(t).flowKeyWindow.Set(time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method == "POST" && r.URL.Path == "/refunds" {
 				w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers
@@ -577,8 +577,8 @@ func TestPlanSeesTheRowsPastTheFirstPage(t *testing.T) {
 // driver does before it asks: the plan is never made from rows that leave out an effect that may be there.
 func TestPlanRefusedWhileAStepIsUnknown(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		flowPoll.Set(time.Hour) // the driver sends once on each move and then waits
-		t.Cleanup(func() { flowPoll.Set(0) })
+		tuneOf(t).flowPoll.Set(time.Hour) // the driver sends once on each move and then waits
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method == "POST" && r.URL.Path == "/refunds" {
 				w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers

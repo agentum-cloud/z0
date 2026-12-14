@@ -128,9 +128,9 @@ func TestRetryTryPlusOne(t *testing.T) {
 // new try under a new key with no read that can find the effect, and pay twice: it is refused, and the effect is made once.
 func TestRetryOfAnUnknownStepRefused(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		flowPoll.Set(40 * time.Millisecond)
-		flowKeyWindow.Set(300 * time.Millisecond)
-		t.Cleanup(func() { flowPoll.Set(0); flowKeyWindow.Set(0) })
+		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
+		tuneOf(t).flowKeyWindow.Set(300 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0) })
 		var mu sync.Mutex
 		first := true
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {

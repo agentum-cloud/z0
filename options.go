@@ -63,6 +63,8 @@ type config struct {
 
 	// spy is told of each request a rule is asked, before it answers: set only by the tests (withSpy, export_test.go)
 	spy func(context.Context, model.Request)
+	// tune is the test seams of the app: set only by the tests (withTuning, export_test.go); nil is the defaults
+	tune *tuning
 }
 
 // closedNote is the line of assemble, which ddl, migrate and generate do not run because they serve nothing: a resource with no table
@@ -209,7 +211,7 @@ func newConfig(opts []Option) config {
 		o(&c)
 	}
 	c.settings = append(slices.Clone(c.settings), coreSettings...) // core's, whether or not the app registers its own
-	c.flow = &flowEngine{}                                         // the driver of the runs is a handler of the app, the last one
+	c.flow = &flowEngine{tune: c.tune}                             // the driver of the runs is a handler of the app, the last one
 	_, register := registerHandler(c.flow.handler(), true)
 	register(&c)
 	_, retain := registerHandler(Handler{Name: retentionHandler}, true) // the pass of retention.go: an authority only, no outbox

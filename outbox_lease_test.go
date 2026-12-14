@@ -34,10 +34,10 @@ func TestTheLeaseWarningNamesTheHandler(t *testing.T) {
 	defer slog.SetDefault(oldLog)
 	s := testdb.NewStore(t)
 	var calls atomic.Int32
-	old := tuneOutbox.Load()
-	tune(func(r *outbox.Runner) { r.Lease, r.Poll = 200*time.Millisecond, 20*time.Millisecond })
-	defer tuneOutbox.Store(old)
-	var c config
+	old := tuneOf(t).tuneOutbox.Load()
+	tune(t, func(r *outbox.Runner) { r.Lease, r.Poll = 200*time.Millisecond, 20*time.Millisecond })
+	defer tuneOf(t).tuneOutbox.Store(old)
+	c := config{tune: tuneOf(t)}
 	c.handlers = []Handler{{Name: "slow_charge", Func: func(ctx context.Context, _ http.Handler, _ Event) error {
 		if calls.Add(1) == 1 {
 			for end := time.Now().Add(20 * time.Second); calls.Load() < 2 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {

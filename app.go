@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	dec "github.com/agentum-cloud/z0/internal/decision"
@@ -55,6 +54,7 @@ type App struct {
 	engineAPI    http.Handler              // the api of its handler: what starts a run
 	marks        map[string]*handlerMark   // WithHandler: the registrations AsHandler accepts, by name
 	scopeNames   map[string]bool           // the catalogue of the automatic scope check, nil without WithAuth: what Allowed and As check a Principal against, as a request does
+	tune         *tuning                   // the test seams of the app (the config's)
 }
 
 // carry is ctx with the settings of the app: every path that runs code of the app (the token verifier, the middleware, a public handler,
@@ -233,7 +233,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		h = c.mw[i](h)
 	}
 	pctx, stop := context.WithCancel(context.Background())
-	a := &App{timeout: requestTimeout, h: h, store: store, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{}), snap: snap, peers: peersOf(ers)}
+	a := &App{timeout: requestTimeout, h: h, store: store, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{}), snap: snap, peers: peersOf(ers), tune: c.tune}
 	a.marks = make(map[string]*handlerMark, len(c.marks))
 	for _, m := range c.marks {
 		a.marks[m.Name] = m
@@ -254,7 +254,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if rows, st := filesOf(store, c); model.HasFile(rs) {
 		go func() {
 			defer close(a.swept)
-			sweepFiles(pctx, rows, st, model.MaxFileField(rs), purgeEvery.Get(), stderr)
+			sweepFiles(pctx, rows, st, model.MaxFileField(rs), c.tune.purge(), stderr)
 		}()
 	} else {
 		close(a.swept)
@@ -265,11 +265,11 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	a.stopOutbox = startOutbox(store, api, c, a.carry)
 	a.stopSettings = func() {}
 	if c.settingsRes != "" && snap != nil {
-		a.stopSettings = pollSettings(src, snap)
+		a.stopSettings = pollSettings(src, snap, c.tune.settings())
 	}
 	go func() {
 		defer close(a.purged)
-		purgeKeys(pctx, store, rs, purgeEvery.Get(), stderr, func(ctx context.Context) { a.retain(ctx, stderr) })
+		purgeKeys(pctx, store, rs, c.tune.purge(), c.tune, stderr, func(ctx context.Context) { a.retain(ctx, stderr) })
 	}()
 	return a, nil
 }
@@ -365,7 +365,7 @@ func (a *App) Close() {
 		<-a.purged
 		select { // a Storage whose Delete ignores its context must not hold Close for ever
 		case <-a.swept:
-		case <-time.After(handlerGrace.Get()):
+		case <-time.After(a.tune.grace()):
 			slog.Warn("z0: the file sweep is still deleting; Close does not wait for it")
 		}
 		a.stopSettings()
@@ -554,16 +554,9 @@ func refuseQuestion(next http.Handler) http.Handler {
 	})
 }
 
-// Idempotency-Keys older than rest.KeyTTL are forgotten every purgeEvery by rest.PurgeKeys, or by the function a test stores in purgeStore.
-// Both are atomic: the purge of an app another test started goes on reading them.
-var (
-	purgeEvery = tunable{def: time.Hour}
-	purgeStore atomic.Pointer[func(context.Context, model.Store, time.Time) (int, error)]
-)
-
-// purgeKeys forgets the Idempotency-Keys older than rest.KeyTTL every period, until ctx ends, and runs retain (the pass of retention.go). A
-// failure is a line on stderr; the next tick tries again.
-func purgeKeys(ctx context.Context, s model.Store, rs []model.Resource, period time.Duration, stderr io.Writer, retain func(context.Context)) {
+// purgeKeys forgets the Idempotency-Keys older than rest.KeyTTL every period, until ctx ends, by rest.PurgeKeys or by the function a test
+// stores in tune.purgeStore (read at each tick), and runs retain (the pass of retention.go). A failure is a line on stderr; the next tick tries again.
+func purgeKeys(ctx context.Context, s model.Store, rs []model.Resource, period time.Duration, tune *tuning, stderr io.Writer, retain func(context.Context)) {
 	t := time.NewTicker(period)
 	defer t.Stop()
 	for {
@@ -572,7 +565,7 @@ func purgeKeys(ctx context.Context, s model.Store, rs []model.Resource, period t
 			return
 		case <-t.C:
 			purge := rest.PurgeKeys
-			if f := purgeStore.Load(); f != nil {
+			if f := tune.of().purgeStore.Load(); f != nil {
 				purge = *f
 			}
 			if _, err := purge(ctx, s, time.Now().Add(-rest.KeyTTL)); err != nil && ctx.Err() == nil {
@@ -702,7 +695,7 @@ func warnUnboundedTimeouts(ctx context.Context, pool *pgxpool.Pool, stderr io.Wr
 }
 
 // startOutbox starts a runner for each of c's handlers over s, if there are any, and returns what stops them: it tells them to stop,
-// waits for the handlers in flight for handlerGrace, and returns. A handler gets api, the API of the app without the Host check,
+// waits for the handlers in flight for the grace of c's tuning, and returns. A handler gets api, the API of the app without the Host check,
 // the deadline and the middleware, and a context that carries no actor and is bounded by the lease.
 func startOutbox(s model.Store, api http.Handler, c config, carry func(context.Context) context.Context) (stop func()) {
 	if len(c.handlers) == 0 {
@@ -725,7 +718,7 @@ func startOutbox(s model.Store, api http.Handler, c config, carry func(context.C
 			if h.Attempts != 0 {
 				r.Max = h.Attempts
 			}
-			if tune := tuneOutbox.Load(); tune != nil {
+			if tune := c.tune.of().tuneOutbox.Load(); tune != nil {
 				(*tune)(r)
 			}
 			wg.Add(1)
@@ -738,7 +731,7 @@ func startOutbox(s model.Store, api http.Handler, c config, carry func(context.C
 		cancel()
 		select {
 		case <-done:
-		case <-time.After(handlerGrace.Get()):
+		case <-time.After(c.tune.grace()):
 			slog.Warn("outbox: the handler did not end in time; its message stays claimed until the lease ends")
 		}
 	}

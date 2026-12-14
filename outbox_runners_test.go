@@ -136,17 +136,18 @@ func TestRetryAtNeverBuriesAndTheSiblingIsCalledOnce(t *testing.T) {
 // One runner of the app forgets the delivered rows, whatever the handlers and their Runners.
 func TestOnlyOneRunnerOfTheAppPurges(t *testing.T) {
 	var all, purging atomic.Int32
-	old := tuneOutbox.Load()
-	tune(func(r *outbox.Runner) {
+	old := tuneOf(t).tuneOutbox.Load()
+	tune(t, func(r *outbox.Runner) {
 		all.Add(1)
 		if r.Purge {
 			purging.Add(1)
 		}
 	})
-	defer tuneOutbox.Store(old)
+
+	defer tuneOf(t).tuneOutbox.Store(old)
 	a, b := th("a", nil), th("b", nil)
 	a.Runners, b.Runners = 3, 2
-	stop := startOutbox(testdb.NewStore(t), http.NotFoundHandler(), config{handlers: []Handler{a, b}}, nil)
+	stop := startOutbox(testdb.NewStore(t), http.NotFoundHandler(), config{handlers: []Handler{a, b}, tune: tuneOf(t)}, nil)
 	stop()
 	if all.Load() != 5 || purging.Load() != 1 {
 		t.Errorf("%d runners, %d of them purge: want 5 and 1", all.Load(), purging.Load())
@@ -156,15 +157,17 @@ func TestOnlyOneRunnerOfTheAppPurges(t *testing.T) {
 // A handler that answers RetryAt with the zero time, or a time in the past, is called again after a poll, not in a loop (a provider
 // whose RetryAfter is zero does this).
 func TestRetryAtThatIsNotInTheFutureWaitsAPoll(t *testing.T) {
-	old := tuneOutbox.Load()
-	tune(func(r *outbox.Runner) { r.Poll = 50 * time.Millisecond })
-	defer tuneOutbox.Store(old)
+	old := tuneOf(t).tuneOutbox.Load()
+	tune(t, func(r *outbox.Runner) { r.Poll = 50 * time.Millisecond })
+	defer tuneOf(t).tuneOutbox.Store(old)
 	var calls atomic.Int32
 	s := testdb.NewStore(t)
 	stop := startOutbox(s, nil, config{handlers: []Handler{{Name: "zero", Func: func(context.Context, http.Handler, Event) error {
 		calls.Add(1)
 		return RetryAt(time.Time{})
-	}}}}, nil)
+	}}}, tune: tuneOf(t)},
+
+		nil)
 	defer stop()
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		return tx.EnqueueAll([]model.Message{model.Message{ID: model.NewID(), Handler: "zero", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}})
@@ -179,14 +182,14 @@ func TestRetryAtThatIsNotInTheFutureWaitsAPoll(t *testing.T) {
 
 // The Lease of a handler is the lease of its runners: 90 seconds is not cut to the default minute (a call of that length is not delivered twice).
 func TestTheLeaseOfAHandlerReachesItsRunners(t *testing.T) {
-	old := tuneOutbox.Load()
+	old := tuneOf(t).tuneOutbox.Load()
 	got := map[string]time.Duration{}
 	var mu sync.Mutex
-	tune(func(r *outbox.Runner) { mu.Lock(); got[r.Handler] = r.Lease; mu.Unlock() })
-	defer tuneOutbox.Store(old)
+	tune(t, func(r *outbox.Runner) { mu.Lock(); got[r.Handler] = r.Lease; mu.Unlock() })
+	defer tuneOf(t).tuneOutbox.Store(old)
 	slow, plain := th("slow", nil), th("plain", nil)
 	slow.Lease = 90 * time.Second
-	startOutbox(testdb.NewStore(t), http.NotFoundHandler(), config{handlers: []Handler{slow, plain}}, nil)()
+	startOutbox(testdb.NewStore(t), http.NotFoundHandler(), config{handlers: []Handler{slow, plain}, tune: tuneOf(t)}, nil)()
 	if got["slow"] != 90*time.Second || got["plain"] != outbox.Lease {
 		t.Errorf("leases %v, want slow 90s and plain %v", got, outbox.Lease)
 	}
@@ -199,7 +202,7 @@ func TestCloseWaitsForEveryRunnerOfAHandler(t *testing.T) {
 	h := th("many", func(context.Context, http.Handler, Event) error { in <- struct{}{}; <-release; return nil })
 	h.Runners = 3
 	s := testdb.NewStore(t)
-	stop := startOutbox(s, nil, config{handlers: []Handler{h}}, nil)
+	stop := startOutbox(s, nil, config{handlers: []Handler{h}, tune: tuneOf(t)}, nil)
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		for range 3 {
 			if err := tx.EnqueueAll([]model.Message{model.Message{ID: model.NewID(), Handler: "many", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}}); err != nil {

@@ -68,9 +68,9 @@ func newFlowWorld(t *testing.T, mk appMaker, extra ...Option) *flowWorld {
 // retry as busy. Every world is built through it (worldOf, pgBoot).
 func pollOf(t *testing.T) {
 	t.Helper()
-	if flowPoll.n.Load() == 0 {
-		flowPoll.Set(50 * time.Millisecond)
-		t.Cleanup(func() { flowPoll.Set(0) })
+	if tuneOf(t).flowPoll.n.Load() == 0 {
+		tuneOf(t).flowPoll.Set(50 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
 	}
 }
 
@@ -79,8 +79,8 @@ func worldOf(t *testing.T, mk appMaker, schemas []Interface, opts ...Option) *fl
 	t.Helper()
 	pollOf(t)
 	w := &flowWorld{t: t}
-	take := func(c *config) { w.pool = c.pool } // last, so after the WithPool of the maker
-	a, ts := mk(t, schemas, append(slices.Clone(opts), take)...)
+	take := func(c *config) { w.pool = c.pool }                                                // last, so after the WithPool of the maker
+	a, ts := mk(t, schemas, append(append([]Option{withTuning(tuneOf(t))}, opts...), take)...) // the test's seams first: an option such as quick sets them
 	w.app, w.base = a, ts.URL
 	return w
 }
@@ -90,9 +90,9 @@ func worldOf(t *testing.T, mk appMaker, schemas []Interface, opts ...Option) *fl
 // world at rest, not of one that has not got to it yet. A test that waits for a retry due later than two polls waits on its condition or drives the clock.
 func (w *flowWorld) quiet() {
 	w.t.Helper()
-	poll := flowPoll.Get()
+	poll := w.app.tune.poll()
 	window := 2 * poll
-	if p := flowWaitPollTest.Get(); p > 0 { // a waiting run's own row is due every P (quickPoll): that look is rest, a retry is due in one poll
+	if p := w.app.tune.waitPoll(); p > 0 { // a waiting run's own row is due every P (quickPoll): that look is rest, a retry is due in one poll
 		if poll > p/2 { // the cap p/2 holds only then: a retry due in one poll would be rest too, and a "nothing was made" test would pass falsely
 			w.t.Fatalf("quiet: flowPoll %v is slower than half the wait poll %v: a retry cannot be told from a waiting run's look", poll, p)
 		}
@@ -351,12 +351,12 @@ func TestRefusalIsIncidentStepsKept(t *testing.T) {
 // tap wraps the api of the engine's handler for the next delivery: f sees each request and may answer in place of the api.
 func tap(t *testing.T, f func(next http.Handler, w http.ResponseWriter, r *http.Request)) {
 	t.Helper()
-	was := flowTap.Load()
+	was := tuneOf(t).flowTap.Load()
 	wrap := func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f(h, w, r) })
 	}
-	flowTap.Store(&wrap)
-	t.Cleanup(func() { flowTap.Store(was) })
+	tuneOf(t).flowTap.Store(&wrap)
+	t.Cleanup(func() { tuneOf(t).flowTap.Store(was) })
 }
 
 // TestUnknownOutcomeResendsSameKey: a send whose answer is lost (the effect landed, the caller was told 503) is sent again under the same
@@ -366,8 +366,8 @@ func TestUnknownOutcomeResendsSameKey(t *testing.T) {
 		var mu sync.Mutex
 		var keys []string
 		var lost bool
-		flowPoll.Set(50 * time.Millisecond)
-		t.Cleanup(func() { flowPoll.Set(0) })
+		tuneOf(t).flowPoll.Set(50 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method != "POST" || r.URL.Path != "/refunds" {
 				next.ServeHTTP(w, r)
@@ -562,9 +562,9 @@ func TestTheKeyWindowEndsInOutcomeUnknown(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		var keys []string
-		flowPoll.Set(40 * time.Millisecond)
-		flowKeyWindow.Set(2500 * time.Millisecond)
-		t.Cleanup(func() { flowPoll.Set(0); flowKeyWindow.Set(0) })
+		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
+		tuneOf(t).flowKeyWindow.Set(2500 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method != "POST" || r.URL.Path != "/refunds" {
 				next.ServeHTTP(w, r)
@@ -628,8 +628,8 @@ func TestRetiredVersionFinishes(t *testing.T) {
 // drops it, never as invalid text (a cut at settle, not in whyText, would make U+FFFD of it).
 func TestSettleWritesTheWhyCutAtARune(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		flowStopped.Store(true)
-		t.Cleanup(func() { flowStopped.Store(false) })
+		tuneOf(t).flowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("why", defOf(`{"stepId":"hold","delay":"1h"}`))
 		w.rows(fid)

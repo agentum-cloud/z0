@@ -147,8 +147,8 @@ func TestCompensateKeepsTheWait(t *testing.T) {
 // refused, nothing was sent, the plan is empty, and the run is an incident, never `compensated`. A second compensate is refused; terminate ends it.
 func TestCompensateEmptyPlanIsIncident(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		flowPoll.Set(time.Hour) // the driver sends once on each move and then waits
-		t.Cleanup(func() { flowPoll.Set(0) })
+		tuneOf(t).flowPoll.Set(time.Hour) // the driver sends once on each move and then waits
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
 		var mu sync.Mutex
 		posts := 0
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {

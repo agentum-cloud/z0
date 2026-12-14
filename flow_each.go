@@ -90,7 +90,7 @@ func (r *flowRunner) snapshot(run map[string]any, tag string, s fl.Step, rd fl.R
 		}
 		return r.refused(at, try, code, why)
 	default:
-		return false, later()
+		return false, r.later()
 	}
 	b := stepBody(r.id, at, try, "")
 	items := make([]any, len(recs))
@@ -181,7 +181,7 @@ func (r *flowRunner) item(run map[string]any, tag string, def any, steps []fl.St
 			}
 			fresh, ok := r.rows()
 			if !ok {
-				return failed, false, later()
+				return failed, false, r.later()
 			}
 			maps.Copy(rows, fresh)
 		}

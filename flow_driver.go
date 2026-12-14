@@ -33,37 +33,64 @@ const (
 	flowSendWindow = 30 * time.Second
 )
 
-// tunable is a duration a test may change while the runners of other tests' apps go on: atomic, and its default when it is zero (Set(0) restores it).
-type tunable struct {
-	def time.Duration
-	n   atomic.Int64
-}
+// tunable is a duration a test may change while the runners of its app go on: atomic, and the default its reader gives when it is zero
+// (Set(0) restores it).
+type tunable struct{ n atomic.Int64 }
 
 func (t *tunable) Set(d time.Duration) { t.n.Store(int64(d)) }
 
-func (t *tunable) Get() time.Duration {
+func (t *tunable) get(def time.Duration) time.Duration {
 	if n := t.n.Load(); n != 0 {
 		return time.Duration(n)
 	}
-	return t.def
+	return def
 }
 
-// The test seams below are atomic: a test sets them while the outbox runner of an app another test started still reads them.
-var (
-	// flowPoll is how long until what could not be answered now is asked again. A test can shorten it.
-	flowPoll = tunable{def: 10 * time.Second}
-	// flowTap wraps the api the driver writes through; a test sees and changes the requests. Nil is no wrapper.
+// tuning is the test seams of one app, the config's: a test gives its apps its own, so it changes no other test's app. Each is atomic (a
+// test sets it while the runners of its app read it), and the zero value of each, as a nil tuning, is the default.
+type tuning struct {
+	// flowPoll is how long until what could not be answered now is asked again: 10 seconds.
+	flowPoll tunable
+	// flowWaitPollTest, when above zero, is P of a wait (the setting's lowest is ten seconds).
+	flowWaitPollTest tunable
+	// flowKeyWindow is how long the receiving app remembers an Idempotency-Key (24 hours) less a margin, 23 hours: a step is sent again only
+	// inside it, counted from the instant the step was made.
+	flowKeyWindow tunable
+	// handlerGrace is how long a stopping App waits for the handler in flight, and for the file sweep: 30 seconds. After it the message stays
+	// claimed, and its lease ends.
+	handlerGrace tunable
+	// purgeEvery is how often the Idempotency-Keys older than rest.KeyTTL are forgotten, retention runs and the files are swept: an hour.
+	purgeEvery tunable
+	// settingsPoll is how often a live setting is reread from the resource: a second.
+	settingsPoll tunable
+	// flowTap wraps the api the driver writes through; nil is no wrapper.
 	flowTap atomic.Pointer[func(http.Handler) http.Handler]
-	// flowKeyWindow is how long the receiving app remembers an Idempotency-Key (24 hours) less a margin: a step is sent again only inside it,
-	// counted from the instant the step was made. A test can end it.
-	flowKeyWindow = tunable{def: 23 * time.Hour}
-	// flowStopped is true only in a test that writes the rows of a run itself: the handler drives nothing.
+	// flowStopped says the handler of the runs drives nothing: the test writes the rows of a run itself.
 	flowStopped atomic.Bool
-)
+	// tuneOutbox adjusts each runner (its lease and poll) before it starts.
+	tuneOutbox atomic.Pointer[func(*outbox.Runner)]
+	// purgeStore forgets the keys in place of rest.PurgeKeys.
+	purgeStore atomic.Pointer[func(context.Context, model.Store, time.Time) (int, error)]
+}
+
+// of is t, or the defaults when t is nil (a config or an App built by hand).
+func (t *tuning) of() *tuning {
+	if t == nil {
+		return new(tuning)
+	}
+	return t
+}
+
+func (t *tuning) poll() time.Duration      { return t.of().flowPoll.get(10 * time.Second) }
+func (t *tuning) waitPoll() time.Duration  { return t.of().flowWaitPollTest.get(0) }
+func (t *tuning) keyWindow() time.Duration { return t.of().flowKeyWindow.get(23 * time.Hour) }
+func (t *tuning) grace() time.Duration     { return t.of().handlerGrace.get(30 * time.Second) }
+func (t *tuning) purge() time.Duration     { return t.of().purgeEvery.get(time.Hour) }
+func (t *tuning) settings() time.Duration  { return t.of().settingsPoll.get(time.Second) }
 
 // tapped is api as the driver writes through it, wrapped by the test's tap when there is one.
-func tapped(api http.Handler) http.Handler {
-	if f := flowTap.Load(); f != nil {
+func (e *flowEngine) tapped(api http.Handler) http.Handler {
+	if f := e.tune.of().flowTap.Load(); f != nil {
 		return (*f)(api)
 	}
 	return api
@@ -74,6 +101,7 @@ type flowEngine struct {
 	ops fl.Ops
 	// clock, when a test sets it on its app's engine, is the clock the schedules are due by (atomic: the runner of the app reads it).
 	clock atomic.Pointer[func() time.Time]
+	tune  *tuning // the test seams of the app
 }
 
 // now is the instant a schedule is due by: the real clock, or the test's. The waits and the steps of a run read the real clock, and the
@@ -117,10 +145,10 @@ func (e *flowEngine) handler() Handler {
 			return tags
 		},
 		Func: func(ctx context.Context, api http.Handler, ev Event) error {
-			if flowStopped.Load() {
+			if e.tune.of().flowStopped.Load() {
 				return nil
 			}
-			run := &flowRunner{e: e, ctx: ctx, api: tapped(api), id: ev.RecordID}
+			run := &flowRunner{e: e, ctx: ctx, api: e.tapped(api), id: ev.RecordID}
 			if ev.Resource == fl.ResRun {
 				if ev.Op != OpCreate && !fl.Drives(ev.Action) {
 					return nil
@@ -241,12 +269,12 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 func (r *flowRunner) trigger(ev Event, vid, via string) error {
 	ver, _, ok := r.get("/flow_versions/" + vid)
 	if !ok {
-		return later()
+		return r.later()
 	}
 	fid := flowStr(ver, "flow_id")
 	flow, _, ok := r.get("/flows/" + fid)
 	if !ok {
-		return later()
+		return r.later()
 	}
 	res, found := r.e.ops.Resource(ev.Resource)
 	if !found {
@@ -276,7 +304,7 @@ func (r *flowRunner) trigger(ev Event, vid, via string) error {
 		slog.Warn("flow: a trigger made no run", "event", ev.ID, "version", vid, "status", code)
 		return nil
 	default:
-		return later()
+		return r.later()
 	}
 	body := map[string]any{"flow_id": fid, "flow_version_id": vid, "started_by": ev.Actor, "record_id": ev.RecordID, "trigger_key": key,
 		"one_per_record": flow[fl.OneRunKey] != false, "input": r.e.ops.Input(ev.Resource, rec)}
@@ -294,7 +322,7 @@ func (r *flowRunner) trigger(ev Event, vid, via string) error {
 	case code >= 400 && code < 500 && code != 408 && code != 429:
 		return fmt.Errorf("flow: the run of version %s was refused: %d", vid, code)
 	}
-	return later()
+	return r.later()
 }
 
 // runPrincipal is the account of a flow as one of its runs acts: the actor is the flow's id (a rename keeps its grants, a flow made again under
@@ -340,7 +368,8 @@ func flowStr(m map[string]any, k string) string { s, _ := m[k].(string); return 
 // wall is the real clock of a run's waits and steps: a schedule test moves the engine's now, never this.
 func wall() time.Time { return time.Now() }
 
-func later() error { return RetryAt(time.Now().Add(flowPoll.Get())) }
+// later is the retry of what could not be answered now: one poll of the app away.
+func (r *flowRunner) later() error { return RetryAt(time.Now().Add(r.e.tune.poll())) }
 
 // do is one call through api: the status, the answer and its ETag.
 func (r *flowRunner) do(ctx context.Context, method, path string, body any, hdr ...string) (int, map[string]any, string) {
@@ -427,7 +456,7 @@ func (r *flowRunner) driveSafe() (err error) {
 func (r *flowRunner) stuck() error {
 	run, tag, ok := r.get("/flow_runs/" + r.id)
 	if !ok {
-		return later()
+		return r.later()
 	}
 	if status := flowStr(run, "status"); status != fl.RunRunning && status != fl.RunCompensating {
 		return nil
@@ -443,7 +472,7 @@ func (r *flowRunner) drive() error {
 		}
 		run, tag, ok := r.get("/flow_runs/" + r.id)
 		if !ok {
-			return later()
+			return r.later()
 		}
 		status := flowStr(run, "status")
 		if status != fl.RunRunning && status != fl.RunCompensating {
@@ -454,7 +483,7 @@ func (r *flowRunner) drive() error {
 		}
 		ver, _, ok := r.get("/flow_versions/" + flowStr(run, "flow_version_id"))
 		if !ok {
-			return later()
+			return r.later()
 		}
 		steps, err := fl.StepsOf(ver["definition"])
 		if err != nil {
@@ -463,7 +492,7 @@ func (r *flowRunner) drive() error {
 		}
 		rows, ok := r.rows()
 		if !ok {
-			return later()
+			return r.later()
 		}
 		next := r.advance
 		if status == fl.RunCompensating {
@@ -501,7 +530,7 @@ func (r *flowRunner) settle(tag, status, node, why string) error {
 	case code >= 400 && code < 500 && code != 429 && code != 408:
 		return fmt.Errorf("flow: the run %s cannot be moved to %s: %d", r.id, status, code)
 	}
-	return later()
+	return r.later()
 }
 
 // incident moves the run to incident for a reason (a code: fl.Why*, or the code of the step's refused call), writes it on the run with the step, and
@@ -609,14 +638,14 @@ func (r *flowRunner) makeRow(b map[string]any) (bool, error) {
 
 // bookkeeping says what an answer of the api to a write of a row means for the delivery: the rows changed (201, or 409 and 412 where another
 // runner was first), or it fails (a refusal that no waiting mends) or waits.
-func bookkeeping(code int) (again bool, err error) {
+func (r *flowRunner) bookkeeping(code int) (again bool, err error) {
 	switch {
 	case code == 200 || code == 201 || code == 409 || code == 412:
 		return true, nil
 	case code >= 400 && code < 500 && code != 408 && code != 429:
 		return false, fmt.Errorf("flow: a row of the run was refused: %d", code)
 	}
-	return false, later()
+	return false, r.later()
 }
 
 func stepBody(run string, s fl.Step, try int, ifMatch string) map[string]any {
@@ -644,7 +673,7 @@ func (r *flowRunner) delay(s fl.Step, row map[string]any, try int) (bool, error)
 func (r *flowRunner) answer(row map[string]any, status string, outcome map[string]any, due time.Time) (bool, error) {
 	cur, tag, ok := r.get("/flow_steps/" + flowStr(row, "id"))
 	if !ok {
-		return false, later()
+		return false, r.later()
 	}
 	if cur["outcome"] != nil {
 		return true, nil // another runner wrote it
@@ -661,7 +690,7 @@ func (r *flowRunner) answer(row map[string]any, status string, outcome map[strin
 	if code == 422 && !due.IsZero() { // the database's clock says the delay is not over yet
 		return false, RetryAt(due.Add(time.Second))
 	}
-	return bookkeeping(code)
+	return r.bookkeeping(code)
 }
 
 // call sends the call of a step as the account of the run's flow. The first time, the record it acts on is read as that account, the rules are
@@ -706,7 +735,7 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 			case code >= 400 && code < 500 && code != 408 && code != 429: // the account may not read it, or it is gone: no row, no send
 				return r.refused(s, try, code, fl.CallReadRefused)
 			default:
-				return false, later()
+				return false, r.later()
 			}
 		}
 		switch err := Allowed(r.ctx, callRequest(op, res, id, s.Body, old), pr); {
@@ -714,13 +743,13 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 		case errors.Is(err, ErrForbidden):
 			return r.refused(s, try, http.StatusForbidden, fl.CallNotAllowed)
 		default:
-			return false, later()
+			return false, r.later()
 		}
 		return r.makeRow(stepBody(r.id, s, try, ifMatch))
 	}
 	try = tryOf(row)
 	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
-	if wall().After(made.Add(flowKeyWindow.Get())) { // the receiving app no longer remembers the key: the answer is unknown, a person decides
+	if wall().After(made.Add(r.e.tune.keyWindow())) { // the receiving app no longer remembers the key: the answer is unknown, a person decides
 		if _, err := r.answer(row, "failed", map[string]any{"no": map[string]any{"code": fl.OutcomeUnknown}}, time.Time{}); err != nil {
 			return false, err
 		}
@@ -781,7 +810,7 @@ func (r *flowRunner) send(as context.Context, op model.Operation, res model.Reso
 		}
 		return r.answer(row, fl.StepFailed, map[string]any{"no": no}, time.Time{}) // the next read sees it: a listed code goes on, any other ends the run
 	}
-	return false, later() // unknown: the key is still ours, the same request goes again
+	return false, r.later() // unknown: the key is still ours, the same request goes again
 }
 
 // answerAt is a field of the answer of a call, or "outputs/<name>", one of the outputs a table computed.
