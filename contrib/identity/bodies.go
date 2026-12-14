@@ -83,13 +83,20 @@ func withBody(b z0.Body, r z0.Route) z0.Route {
 	return r
 }
 
+// readCapped is b.Read of a body of at most [maxBody] bytes (413 body_too_large beyond): the bound core takes from the fields (twelve bytes a
+// character) is far above it once a body holds a proof (jose.MaxForeignToken) and a client_id, and an anonymous route reads no more.
+func readCapped(b z0.Body, w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	return b.Read(w, r)
+}
+
 // credentials is what [readCredentials] read.
 type credentials struct{ Email, Password string }
 
 // readCredentials reads the body of login and holds the password to the bytes of [passwordSized]. It answers the error itself and
 // returns false.
 func readCredentials(w http.ResponseWriter, r *http.Request) (c credentials, ok bool) {
-	b, ok := credentialsBody.Read(w, r)
+	b, ok := readCapped(credentialsBody, w, r)
 	if !ok {
 		return c, false
 	}
@@ -106,7 +113,7 @@ type signupIn struct{ Email, Password, Proof, ClientID string }
 
 // readSignup reads the body of signup and holds the password to the bytes of [passwordSized]. It answers the error itself and returns false.
 func readSignup(w http.ResponseWriter, r *http.Request) (s signupIn, ok bool) {
-	b, ok := signupBody.Read(w, r)
+	b, ok := readCapped(signupBody, w, r)
 	if !ok {
 		return s, false
 	}

@@ -580,8 +580,8 @@ func readObject(w http.ResponseWriter, req *http.Request, limit int64) (model.Re
 			return nil, false
 		}
 	}
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		refuseBody(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", limit), nil)
+	if e, ok := errors.AsType[*http.MaxBytesError](err); ok { // e.Limit: a handler may hold the body to less than limit
+		refuseBody(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", e.Limit), nil)
 		return nil, false
 	}
 	refuseBody(w, http.StatusBadRequest, codeInvalidBody, syntaxDetail(err), nil)

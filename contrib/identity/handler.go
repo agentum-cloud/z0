@@ -18,7 +18,8 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// maxBody is the largest body of a form or a page post (a JSON route's body is bounded by its declared Body).
+// maxBody is the largest body of a form, a page post, and of login, signup and invitations/accept (readCapped); another JSON route's body is
+// bounded by its declared Body.
 const maxBody = 16 << 10
 
 // gate runs the throttle and answers 429 or 503 itself; it returns false then. A throttle that cannot decide refuses.

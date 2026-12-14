@@ -56,8 +56,8 @@ func readForm(w http.ResponseWriter, req *http.Request, limit int64) (model.Reco
 		return nil, false
 	}
 	b, err := io.ReadAll(http.MaxBytesReader(w, req.Body, limit))
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		refuseBody(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", limit), nil)
+	if e, ok := errors.AsType[*http.MaxBytesError](err); ok { // e.Limit: a handler may hold the body to less than limit
+		refuseBody(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", e.Limit), nil)
 		return nil, false
 	}
 	vals, perr := url.ParseQuery(string(b))
