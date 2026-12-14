@@ -161,11 +161,13 @@ func TestEditedDueMovesTheRun(t *testing.T) {
 	})
 }
 
-// TestNoPastOnActivate: a date that is past when the version is activated makes no run, and no edit of the record makes one.
+// TestNoPastOnActivate: a date that is past when the version is activated makes no run, and no edit of the record makes one, nor tries to (no
+// create refused before_activation in the log).
 func TestNoPastOnActivate(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
+		refused := logged(t)
 		fid, vid := w.atSetup("future", atTrigger("due_at", ""))
 		old := w.invoice("due_at", time.Now().Add(-72*time.Hour), "")
 		w.atActivate(fid, vid)
@@ -182,6 +184,10 @@ func TestNoPastOnActivate(t *testing.T) {
 		w.fired(vid)
 		if got := w.keys(fid); len(got) != 1 || !strings.Contains(got[0], soon) {
 			t.Errorf("runs %v, want one for %s", got, soon)
+		}
+		w.quiet()
+		if n := refused("a date's run was refused"); n != 0 {
+			t.Errorf("%d refused creates for the date before the activation", n)
 		}
 	})
 }
@@ -224,9 +230,9 @@ func TestAtMissedWindowRunsOnce(t *testing.T) {
 	})
 }
 
-// TestDueIntoThePastRunsNextScan: a date that is edited into the past, after the activation and before the cursor, is found by the next scan through
-// the time the record was written; the row of the app does the scans.
-func TestDueIntoThePastRunsNextScan(t *testing.T) {
+// TestDueIntoThePastRunsAtTheWrite: a date that is edited into the past, after the activation and before the cursor, has its run from the row of the
+// write (the scans of the app already reached past it).
+func TestDueIntoThePastRunsAtTheWrite(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).flowWaitPollTest.Set(100 * time.Millisecond)
@@ -382,6 +388,7 @@ func TestAtWhileLiveIsSkipped(t *testing.T) {
 		w.fired(vid)
 		w.fired(mv)
 		w.patchInvoice(a, `{"due_at":"`+stored("due_at", atDue(began, 1))+`"}`)
+		w.quiet() // the rows of the patch are delivered under the old reach, before the scans below: one try of the date per flow
 		w.setNow(atDue(began, 1).Add(time.Hour))
 		w.fired(vid)
 		w.fired(mv)

@@ -27,8 +27,7 @@ import (
 // past the deadline of the request. A write whose first try already outlasts it is a timeout (model.ErrTimeout and ErrContention both), not
 // a contention: the API answers 503 timeout. It is a time and not a number of runs: on a small table SERIALIZABLE's index read locks cover a page,
 // so writers of different records abort each other, and ten runs left 7 to 15% of 20 such writers in contention where 30 left none. The
-// value is tuning. The scan of a date trigger lists the records written since its cursor less this budget: a write that began before the scan and
-// committed after it is stamped inside it.
+// value is tuning.
 const RetryBudget = 2 * time.Second
 
 // Store keeps the records of the resources it was built with.
@@ -179,26 +178,49 @@ func (s *Store) Do(ctx context.Context, fn func(tx model.Tx) error) error {
 // View runs fn in one read-only REPEATABLE READ transaction, so every read of fn sees the same snapshot and a
 // write fails in the database as well as in pgTx. It takes no SIREAD locks, so the read-only anomaly of
 // SERIALIZABLE writers stays possible; SERIALIZABLE READ ONLY DEFERRABLE would close it at the price of waiting.
+// Under [WithSerialRead] it runs SERIALIZABLE READ ONLY instead: PostgreSQL aborts the read or a writer that would
+// make the anomaly, and a read it aborts (40001) is model.ErrContention, made again by its caller, never here.
 // Each read costs BEGIN, its statement and COMMIT.
 func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	begin := "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
+	if SerialRead(ctx) {
+		opts = pgx.TxOptions{IsoLevel: pgx.Serializable, AccessMode: pgx.ReadOnly}
+		begin = "BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY"
+	}
 	timeout := DefaultListTimeout
 	if s.ListTimeout != nil {
 		timeout = s.ListTimeout(ctx)
 	}
 	// no JIT (a compile that costs more than a bounded list), a plan for the values of this request (a cached generic plan misjudges a
 	// list bound to one actor), and a limit on the statement: a slow list holds a pool connection, so it slows the whole app
-	opts.BeginQuery = withActor(ctx, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+	opts.BeginQuery = withActor(ctx, begin,
 		"set_config('jit', 'off', true)", "set_config('plan_cache_mode', 'force_custom_plan', true)",
 		fmt.Sprintf("set_config('statement_timeout', '%dms', true)", timeout.Milliseconds()))
 	err := pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
 		return fn(&pgTx{ctx: ctx, s: s, q: tx})
 	})
-	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "57014" && ctx.Err() == nil { // the timeout above; a client that went away has no context
+	pe, ok := errors.AsType[*pgconn.PgError](err)
+	switch {
+	case ok && pe.Code == "57014" && ctx.Err() == nil: // the timeout above; a client that went away has no context
 		return fmt.Errorf("%w: %w", model.ErrTimeout, err)
+	case ok && pe.Code == "40001":
+		return fmt.Errorf("%w: %w", model.ErrContention, err)
 	}
 	return err
 }
+
+type serialReadKey struct{}
+
+// WithSerialRead is ctx whose reads ([Store.View]) run at SERIALIZABLE READ ONLY: the pages of the scan of a date trigger, which a write that
+// began before the activation of the flow and commits after a page must not miss. The writes under it are as they are.
+// Law: FlowAt.due_attempted
+func WithSerialRead(ctx context.Context) context.Context {
+	return context.WithValue(ctx, serialReadKey{}, true)
+}
+
+// SerialRead says the reads of ctx run at SERIALIZABLE READ ONLY ([WithSerialRead]).
+func SerialRead(ctx context.Context) bool { v, _ := ctx.Value(serialReadKey{}).(bool); return v }
 
 // withActor tells the database who acts, for a trigger or a row-level security policy of the user: the setting z0.actor, local to the
 // transaction (the third argument true), so it ends at COMMIT or ROLLBACK and is safe behind a pooler in transaction mode. It is context, not

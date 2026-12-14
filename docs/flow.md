@@ -209,9 +209,14 @@ refused on `$old` and `$new` as on `$input`.
   which only an indexed field answers (`unindexed_read`). `criteria` reads the record as `$input` as for a write; `$old` and `$new` are refused (no write starts the run), and so is `fields`.
 - **The scan** is the delivery of the row the activation leaves, made again after P (`z0.flow.wait_poll`, default 5 minutes), so a due date is
   seen at most P late. It reads as the account of the flow, page after page, so a record the flow may not read makes no run and a field it may not
-  read is not in the input. It lists the records that came due since the cursor, and the records written since the cursor whose date now lies in the
-  past (a date edited into the past) and after the activation: **a date that was past when the version was activated makes no run**, whatever is
-  edited later and whatever the cursor held (neither window starts before the activation). The cursor moves to the scan's instant once every record of the window has its run.
+  read is not in the input. It first moves the flow's reach (`flows.scan_reach`, never back) to its instant, then lists the records that came due
+  since the cursor, each page at `SERIALIZABLE READ ONLY`, and the cursor moves to the scan's instant once every record of the window has its run.
+  **A write whose date is already reached makes its run from its own row**: each write of a record a date trigger in force watches leaves an outbox
+  row in its own transaction, and its delivery makes the run when the date is at most the reach, however late the write commits (a date edited into
+  the past, a write that waited). A write that began before the activation and commits after a page that missed it is aborted by PostgreSQL and
+  made again, and then has its row; one whose first try outlasted the write budget answers 503 and commits nothing. **A date at or before the
+  activation makes no run**, on either path, whatever is edited later and whatever the cursor held: the dates of a version are those after its
+  activation instant, and the activation instant itself is not covered.
 - **One run for a record and an instant**: the key is `at:<flow>:<record>:<due instant>`. A date edited **before** its run exists moves the run: the
   new instant makes it and the old one none; the create of the run reads the record again and is refused `due_moved` when the date is no longer the
   instant of its key. A date edited **after** its run exists changes nothing: the run keeps the instant of its key and its input. A record whose run

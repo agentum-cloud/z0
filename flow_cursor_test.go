@@ -234,9 +234,9 @@ func TestAVersionActivatedAgainIgnoresItsEarlierRow(t *testing.T) {
 	})
 }
 
-// TestScanListsWhatACommitThatLaggedWrote: the engine's clock two seconds ahead of the database's puts the cursor ahead of the stamp of a record written
-// after the scan; the scan lists the records written since the cursor less the write time budget, so the date edited into the past is still found.
-func TestScanListsWhatACommitThatLaggedWrote(t *testing.T) {
+// TestAWriteBehindTheCursorRunsFromItsRow: the engine's clock two seconds ahead of the database's puts the cursor and the reach ahead of a record
+// written after the scan, due before them; the row of the write finds its date under the reach and makes the run, which no later scan lists.
+func TestAWriteBehindTheCursorRunsFromItsRow(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
@@ -246,6 +246,7 @@ func TestScanListsWhatACommitThatLaggedWrote(t *testing.T) {
 		a := w.invoice("due_at", time.Now(), "") // due after the activation and before the cursor, written after the scan
 		w.setNow(time.Now().Add(3 * time.Second))
 		w.scanAt(vid, began)
+		w.waitRuns(fid, 1)
 		if got := w.keys(fid); len(got) != 1 || !strings.Contains(got[0], a) {
 			t.Fatalf("runs %v, want one for %s", got, a)
 		}

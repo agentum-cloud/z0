@@ -166,6 +166,8 @@ func (e *flowEngine) handler() Handler {
 				var err error
 				if vid, ok := strings.CutPrefix(tag, flowStartTag); ok {
 					err = run.trigger(ev, vid, via)
+				} else if vid, ok := strings.CutPrefix(tag, flowDueTag); ok {
+					err = run.due(ev, vid)
 				} else if tag == flowWakeTag {
 					err = run.wake(ev)
 				} else if vid, ok := strings.CutPrefix(tag, flowScheduleTag+":"); ok && ev.Resource == fl.ResFlow {
@@ -182,6 +184,9 @@ func (e *flowEngine) handler() Handler {
 
 // flowStartTag marks the tag of a write that starts a version: flowStartTag + the id of the version.
 const flowStartTag = "start:"
+
+// flowDueTag marks the tag of a write of a record that an `at` version in force watches: flowDueTag + the id of the version.
+const flowDueTag = "due:"
 
 // flowViaTag marks the tag that holds the Via of the write, the accounts its actor acted through: flowViaTag + the chain.
 const flowViaTag = "via:"
@@ -214,8 +219,11 @@ func (e *flowEngine) waitedFor(ctx context.Context, r Request) bool {
 
 // matchTriggers tags a write with each version in force whose trigger it is: the type is <resource>.<move, else op>, the criteria hold on the
 // record the write left and, with fields, one of them changed. It reads the versions through the write's own transaction, so a version
-// activated before the write is seen and one activated after it never is.
+// activated before the write is seen and one activated after it never is. A version with `at` on the write's resource (trigger_type
+// at:<resource>) tags it flowDueTag + its id when the record the write left has a due after the flow's activation, with no judgement of the
+// criteria: they are judged at the due, by the delivery of the row (due), which commits with the write or not at all.
 // Law: FlowTrigger.judged_at_write
+// Law: FlowAt.due_attempted
 func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 	if r.Op == OpGet || r.Op == OpList || r.New == nil && r.Op != OpDelete {
 		return nil
@@ -229,12 +237,15 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 		slog.Error("flow: the triggers of a write could not be read", "resource", r.Resource, "error", err.Error())
 		panic(err) // the database's error: the write is run again
 	}
-	// every flow of the type (the flows whose version in force has it, copied to the flow by its activation), a page at a time, oldest first
-	err := model.EachPage(ReaderFrom(ctx), fl.ResFlow, []Filter{Eq("trigger_type", typ)}, func(fs []map[string]any) (bool, error) {
+	// every flow of the type or with a date on the resource (the flows whose version in force has it, copied to the flow by its activation), a page
+	// at a time, oldest first
+	err := model.EachPage(ReaderFrom(ctx), fl.ResFlow, []Filter{model.CondIn("trigger_type", typ, fl.KeyAt+r.Resource)}, func(fs []map[string]any) (bool, error) {
 		pointers := make([]any, 0, len(fs))
+		activated := map[string]string{} // the activation of the flow of each version in force
 		for _, f := range fs {
 			if v := flowStr(f, "active_version_id"); v != "" {
 				pointers = append(pointers, v)
+				activated[v] = flowStr(f, fl.ActivatedKey)
 			}
 		}
 		if len(pointers) == 0 {
@@ -246,6 +257,12 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 		}
 		for _, v := range vs {
 			id := flowStr(v, "id")
+			if a, isAt := fl.AtOf(v["definition"]); isAt {
+				if dueAfter(a, r, activated[id]) {
+					tags = append(tags, flowDueTag+id)
+				}
+				continue
+			}
 			switch fires, err := e.ops.Fires(r.Resource, v["definition"], r.At, r.Old, r.New); {
 			case err != nil: // a version in force that cannot be judged: this write is a logged 500 until it is replaced
 				slog.Error("flow: a trigger in force cannot be judged", "version", id, "error", err.Error())
@@ -260,6 +277,18 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 		failed(err)
 	}
 	return tags
+}
+
+// dueAfter says the write r leaves a record of the `at` trigger a whose due is after act, the activation of its flow: no delete, no empty due, and no
+// due at or before the activation, which no path runs.
+// Law: FlowAt.no_run_before_activation
+func dueAfter(a fl.At, r Request, act string) bool {
+	if r.Op == OpDelete || r.New == nil || a.Resource != r.Resource {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339Nano, act)
+	d, has := a.Due(r.New)
+	return err == nil && has && d.After(at)
 }
 
 // trigger makes the run of version vid for the event: as the account of its flow reads the record, and through the engine's api makes the run

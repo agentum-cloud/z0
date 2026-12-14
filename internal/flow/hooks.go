@@ -318,10 +318,12 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 				case !found || versionlife.Str(f, "active_version_id") != versionlife.Str(rec, "flow_version_id"):
 					return model.FieldError{Field: "/flow_version_id", Code: "not_active", Detail: "a due instant makes a run only of the version in force"}
 				}
-				// a due before the version's CURRENT activation never runs, whichever row of an earlier activation brings it (a version activated again)
+				// a due at or before the version's CURRENT activation never runs, whichever row of an earlier activation brings it (a version activated
+				// again): the dues of a version are (activated_at, ...], the activation instant itself is not one
+				// Law: FlowAt.no_run_before_activation
 				if due, ok := KeyDue(key); ok {
-					if at, err := time.Parse(time.RFC3339Nano, versionlife.Str(f, ActivatedKey)); err == nil && due.Before(at) {
-						return model.FieldError{Field: "/trigger_key", Code: "before_activation", Detail: "the due instant is before the activation of the version in force"}
+					if at, err := time.Parse(time.RFC3339Nano, versionlife.Str(f, ActivatedKey)); err == nil && !due.After(at) {
+						return model.FieldError{Field: "/trigger_key", Code: "before_activation", Detail: "the due instant is not after the activation of the version in force"}
 					}
 				}
 				if strings.HasPrefix(key, KeyAt) {
