@@ -590,15 +590,16 @@ func TestARunWithNoStarterIsNeverDirect(t *testing.T) {
 
 // pgBoot makes one database for the app and answers a function that starts the app on it, each call a new process of the same app: what the
 // first one left (the runs, the waits, the outbox rows, the tables) is what the next one finds. PostgreSQL only.
-func pgBoot(t *testing.T, schemas []Interface, opts ...Option) func() (*App, *httptest.Server) {
+func pgBoot(t *testing.T, schemas []Interface, opts ...Option) func() (*flowWorld, *httptest.Server) {
 	t.Helper()
+	pollOf(t)
 	u := scratch(t)
 	var out, errs syncBuffer
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(allowAllSeed(schemas), opts...)...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
 	}
 	exec(t, u, out.String())
-	return func() (*App, *httptest.Server) {
+	return func() (*flowWorld, *httptest.Server) {
 		t.Helper()
 		pool, err := pgxpool.New(context.Background(), u)
 		if err != nil {
@@ -611,17 +612,17 @@ func pgBoot(t *testing.T, schemas []Interface, opts ...Option) func() (*App, *ht
 		}
 		ts := httptest.NewServer(a)
 		t.Cleanup(func() { ts.Close(); a.Close() })
-		return a, ts
+		return &flowWorld{t: t, app: a, base: ts.URL, pool: pool}, ts
 	}
 }
 
 // restarted stops the app of w and starts it again on its database.
-func restarted(t *testing.T, w *flowWorld, ts *httptest.Server, boot func() (*App, *httptest.Server)) *flowWorld {
+func restarted(t *testing.T, w *flowWorld, ts *httptest.Server, boot func() (*flowWorld, *httptest.Server)) *flowWorld {
 	t.Helper()
 	ts.Close()
 	w.app.Close()
-	a, ts2 := boot()
-	return &flowWorld{t: t, app: a, base: ts2.URL}
+	w2, _ := boot()
+	return w2
 }
 
 // TestRemovedOperationIncident: the catalogue is built when the app starts: the app is started again without the operation pay while a run waits
@@ -631,8 +632,7 @@ func TestRemovedOperationIncident(t *testing.T) {
 	chargebackNoPay = false
 	t.Cleanup(func() { chargebackNoPay = false })
 	boot := pgBoot(t, []Interface{Chargeback{}, Remittance{}}, owned, withOpenFlowRules(), asTestActor)
-	a, ts := boot()
-	w := &flowWorld{t: t, app: a, base: ts.URL}
+	w, ts := boot()
 	fid, _ := w.setUp(cbDef(cbWait, cbPay))
 	// the flow may do anything to a chargeback a person approved: no row names pay, which the second start no longer has
 	activate(t, w.app, "", Chargeback{}, "["+strings.Join(append(chargebackBase(fid), `{"key":"flow-all","when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"approved_kind","eq":"person"}]},"then":{"effect":"allow"}}`), ",")+"]")
@@ -663,8 +663,7 @@ func TestRemovedOperationIncident(t *testing.T) {
 func TestRestartAndNewVersion(t *testing.T) {
 	quickPoll(t)
 	boot := pgBoot(t, []Interface{Chargeback{}, Remittance{}}, owned, withOpenFlowRules(), asTestActor)
-	a, ts := boot()
-	w := &flowWorld{t: t, app: a, base: ts.URL}
+	w, ts := boot()
 	fid, v1 := w.setUp(cbDef(cbLook, cbWait, cbRemit))
 	rec := w.chargeback("bob:person", 150)
 	run := w.theRun(fid)

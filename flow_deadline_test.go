@@ -28,8 +28,7 @@ func init() { rowsOf[reflect.TypeOf(Promise{})] = "[" + allowRow + "]" }
 // deadlineWorld is an app with the refunds and the promises, the flow resources open, and every request ann's.
 func deadlineWorld(t *testing.T, mk appMaker) *flowWorld {
 	t.Helper()
-	a, ts := mk(t, []Interface{Refund{}, Promise{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
-	return &flowWorld{t: t, app: a, base: ts.URL}
+	return worldOf(t, mk, []Interface{Refund{}, Promise{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
 }
 
 // promiseWait is a flow that waits for the note of the promise that started it to say ok, with the given members of the wait (a timeout or a

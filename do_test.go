@@ -92,7 +92,7 @@ func init() {
 func doApp(t *testing.T, opts ...Option) (*App, *pgxpool.Pool) {
 	t.Helper()
 	doSeen.mu.Lock()
-	doSeen.lines, doSeen.inHook, doSeen.asked = nil, nil, nil
+	doSeen.lines, doSeen.inHook, doSeen.asked, doSeen.moves = nil, nil, nil, nil
 	doSeen.mu.Unlock()
 	u := scratch(t)
 	schemas := []Interface{DoNote{}, DoLine{}, DoKey{}}

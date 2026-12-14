@@ -206,8 +206,8 @@ func TestPauseVsSend(t *testing.T) {
 				}
 				next.ServeHTTP(wr, r)
 			})
-			a, ts := mk(t, []Interface{Parked{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
-			w := &flowWorld{t: t, app: a, base: ts.URL}
+			w := worldOf(t, mk, []Interface{Parked{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+			a := w.app
 			fid, vid := w.flow("ledger", defOf(`{"stepId":"lg","operationId":"create_parked","requestBody":{"note":"hold"},"outputs":{"pid":"$response.body#/id"}}`))
 			activate(t, a, "", Parked{}, refundRows(fid))
 			run := w.start(fid, vid, "bob", "", "k1")

@@ -64,13 +64,20 @@ func newFlowWorld(t *testing.T, mk appMaker, extra ...Option) *flowWorld {
 	return worldOf(t, mk, []Interface{Refund{}}, append([]Option{owned, withOpenFlowRules(), asAnnUnlessOwner}, extra...)...)
 }
 
-// worldOf serves the app mk makes of the schemas and options as a flowWorld, which holds the app's pool.
-func worldOf(t *testing.T, mk appMaker, schemas []Interface, opts ...Option) *flowWorld {
+// pollOf gives the world of t the 50 ms flowPoll that quiet is sound for, unless the test set its own: a world retries at once, and quiet counts that
+// retry as busy. Every world is built through it (worldOf, pgBoot).
+func pollOf(t *testing.T) {
 	t.Helper()
-	if flowPoll.n.Load() == 0 { // a test that set the poll keeps it; every other world retries at once, and quiet counts that retry as busy
+	if flowPoll.n.Load() == 0 {
 		flowPoll.Set(50 * time.Millisecond)
 		t.Cleanup(func() { flowPoll.Set(0) })
 	}
+}
+
+// worldOf serves the app mk makes of the schemas and options as a flowWorld, which holds the app's pool.
+func worldOf(t *testing.T, mk appMaker, schemas []Interface, opts ...Option) *flowWorld {
+	t.Helper()
+	pollOf(t)
 	w := &flowWorld{t: t}
 	take := func(c *config) { w.pool = c.pool } // last, so after the WithPool of the maker
 	a, ts := mk(t, schemas, append(slices.Clone(opts), take)...)
@@ -83,9 +90,13 @@ func worldOf(t *testing.T, mk appMaker, schemas []Interface, opts ...Option) *fl
 // world at rest, not of one that has not got to it yet. A test that waits for a retry due later than two polls waits on its condition or drives the clock.
 func (w *flowWorld) quiet() {
 	w.t.Helper()
-	window := 2 * flowPoll.Get()
-	if p := flowWaitPollTest.Get(); p > 0 && p/2 < window { // a waiting run's own row is due every P (quickPoll): that look is rest, a retry is due in one poll
-		window = p / 2
+	poll := flowPoll.Get()
+	window := 2 * poll
+	if p := flowWaitPollTest.Get(); p > 0 { // a waiting run's own row is due every P (quickPoll): that look is rest, a retry is due in one poll
+		if poll > p/2 { // the cap p/2 holds only then: a retry due in one poll would be rest too, and a "nothing was made" test would pass falsely
+			w.t.Fatalf("quiet: flowPoll %v is slower than half the wait poll %v: a retry cannot be told from a waiting run's look", poll, p)
+		}
+		window = min(window, p/2)
 	}
 	secs := window.Seconds()
 	eventually(w.t, "the outbox has no row due or claimed", func() bool {
@@ -491,12 +502,12 @@ func TestAHooksWriteInAStepIsJudgedAsTheFlow(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		var seen []Request
-		a, ts := mk(t, []Interface{Bill{}, Stub{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, withSpy("stub", func(_ context.Context, req Request) {
+		w := worldOf(t, mk, []Interface{Bill{}, Stub{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, withSpy("stub", func(_ context.Context, req Request) {
 			mu.Lock()
 			defer mu.Unlock()
 			seen = append(seen, req)
 		}))
-		w := &flowWorld{t: t, app: a, base: ts.URL}
+		a := w.app
 		fid, vid := w.flow("bills", defOf(`{"stepId":"pay","operationId":"pay_bill","parameters":{"id":"`+w.make("/bills", `{}`)+`"}}`))
 		activate(t, a, "", Bill{}, refundRows(fid))
 		activate(t, a, "", Stub{}, `[{"key":"flow","when":{"field":"$actor.id","eq":"`+fid+`"},"then":{"effect":"allow"}},`+stubReads+`]`)

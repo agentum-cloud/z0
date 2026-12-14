@@ -815,8 +815,8 @@ func TestForShareOrdersPlan(t *testing.T) {
 		ledgerHold.in, ledgerHold.out = in, out
 		ledgerHold.Unlock()
 		t.Cleanup(func() { ledgerHold.Lock(); ledgerHold.in = nil; ledgerHold.Unlock() })
-		a, ts := mk(t, []Interface{Parked{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
-		w := &flowWorld{t: t, app: a, base: ts.URL}
+		w := worldOf(t, mk, []Interface{Parked{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+		a := w.app
 		fid, vid := w.flow("ledger", defOf(`{"stepId":"lg","operationId":"create_parked","requestBody":{"note":"hold"},"outputs":{"rid":"$response.body#/id"},`+
 			`"compensate":{"operationId":"delete_parked","parameters":{"id":"$steps.lg.rid"}}}`))
 		activate(t, a, "", Parked{}, refundRows(fid))

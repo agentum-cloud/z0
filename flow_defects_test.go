@@ -39,8 +39,7 @@ func TestATriggerOnAFieldTheAppNoLongerHasIsAFault(t *testing.T) {
 	caskNoNote = false
 	t.Cleanup(func() { caskNoNote = false })
 	boot := pgBoot(t, []Interface{Cask{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
-	a, ts := boot()
-	w := &flowWorld{t: t, app: a, base: ts.URL}
+	w, ts := boot()
 	fid, vid := w.flow("casks", trigDef(`{"type":"cask.create","criteria":{"field":"$input.note","eq":"x"}}`, "1h"))
 	activate(t, w.app, "", Cask{}, refundRows(fid))
 	w.activateVersion(vid)
