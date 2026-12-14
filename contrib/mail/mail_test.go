@@ -255,7 +255,7 @@ func TestACreateIsDeliveredOnce(t *testing.T) {
 	if g.sink.count() != 1 {
 		t.Fatalf("the Transport got %+v", g.sink.got)
 	}
-	// ponytail: a range, not 10 minutes: the runner delivers a moment after the create and z0 has no clock a test can set (question to the lead)
+	// ExpiresIn is the time left at the send, which the runner makes a moment after the create: so (9m50s, 10m], not 10m (lead ruling, 2026-12-15)
 	got := g.sink.got[0]
 	if left := got.ExpiresIn; left <= 9*time.Minute+50*time.Second || left > 10*time.Minute {
 		t.Fatalf("the time left at the delivery: %v", left)
