@@ -200,7 +200,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	clients := m.prov.revokeClients.Get(ctx) // read once: the transaction can run again
-	if !m.callerTx(w, r, c, true, "the database could not answer", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
+	if done, _ := m.callerTx(w, r, c, true, "the database could not answer", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
 		tx := dtx.SQL()
 		// the token is read before this lock by a plain SELECT, which takes none: the order of deleteOpenCodes holds
 		if _, e := tx.Exec(ctx, `SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE`, c.id); e != nil {
@@ -227,7 +227,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 
 // emailBody is the body of POST /users/{id}/change_email, read and documented as one declaration; [EmailKey] is the rule of the address.
 var emailBody = z0.Body{
-	z0.String("email").MaxLen(254),
+	z0.String("email").MaxLen(maxEmail),
 	z0.String("current").MaxLen(maxPassword).Optional().Secret(),
 }
 

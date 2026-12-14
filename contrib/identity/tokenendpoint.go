@@ -25,7 +25,7 @@ import (
 // error writer. A client authenticates as its row says; a request that names no client is a login's refresh (a family with no client).
 func (m *Module) token(w http.ResponseWriter, r *http.Request) {
 	f, ok := form(w, r)
-	if !ok {
+	if !ok || !checkForm(w, f, tokenForm) {
 		return
 	}
 	c, ok := m.authenticate(w, r, f, "token")

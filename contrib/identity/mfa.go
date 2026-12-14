@@ -59,8 +59,10 @@ var callerStale = &factorNo{}
 // callerTx runs fn in one [z0.Do] (SERIALIZABLE) as auth, with the caller's token judged in the same transaction and handed to fn
 // (needFresh: a login within reauthWindow, unless the current password already proved the caller). A factor is the module's own confirmed
 // fact, so its routes pass [z0.AsHandler] (no row, no actor); a write the person asked for passes [z0.AsHandlerFor] with the request's
-// principal, so the write carries them. what is the 503 text. It answers every refusal itself and returns true when fn did its work.
-func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, what string, auth z0.Authority, fn func(z0.Tx, tokenRow) (*factorNo, error)) bool {
+// principal, so the write carries them. what is the 503 text. It answers every refusal itself and returns done when fn did its work, and refused
+// when fn's refusal (its factorNo) was COMMITTED (what it wrote, a wrong code's count, is kept): a transaction that failed, a token that is gone
+// or stale and a refusal of the rows are neither, so a record that says "refused" is true.
+func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, what string, auth z0.Authority, fn func(z0.Tx, tokenRow) (*factorNo, error)) (done, refused bool) {
 	var gone, stale bool
 	var no *factorNo
 	err := z0.Do(r.Context(), auth, func(dtx z0.Tx) error {
@@ -92,10 +94,11 @@ func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, need
 	case no != nil:
 		m.tellLocked(r, c.id, no.tell)
 		problem(w, no.status, no.code, no.detail, 0)
+		return false, true
 	default:
-		return true
+		return true, false
 	}
-	return false
+	return false, false
 }
 
 // The bodies of the four overrides of the second factor: the route's document and the handler's read are each one declaration. The code and
@@ -167,7 +170,7 @@ func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 		busy(w, "sealing the secret failed", err)
 		return
 	}
-	if !m.callerTx(w, r, c, true, factorWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
+	if done, _ := m.callerTx(w, r, c, true, factorWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
 		if err := lockUser(r.Context(), dtx.SQL(), c.id); err != nil {
 			return nil, err
 		}
@@ -180,7 +183,7 @@ func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 			return factorEnabled, nil
 		}
 		return nil, actUser(dtx, c.id, "enrol_factor", nil) // a refusal of the rows rolls the factor back with it
-	}) {
+	}); !done {
 		return
 	}
 	text := base32Plain.EncodeToString(secret)
@@ -359,9 +362,7 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var email string
-	tried := false // a code was judged: not for a gone or stale token
-	confirmed := m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
-		tried = true
+	confirmed, refused := m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
 		if err := lockUser(ctx, dtx.SQL(), p.Actor); err != nil {
 			return nil, err
 		}
@@ -375,12 +376,11 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil, err
 	})
-	if tried { // as the forced enrolment logs the same fact (ASVS V16.3.1)
-		o := "refused"
-		if confirmed {
-			o = "ok"
-		}
-		m.event(r, "enrol", o, "user", p.Actor)
+	switch { // as the forced enrolment logs the same fact (ASVS V16.3.1): "refused" only for a wrong code whose count was committed, never for a transaction that failed
+	case confirmed:
+		m.event(r, "enrol", "ok", "user", p.Actor)
+	case refused:
+		m.event(r, "enrol", "refused", "user", p.Actor)
 	}
 	if !confirmed {
 		return
@@ -410,7 +410,7 @@ func (m *Module) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	shown, digests := newRecovery()
-	if !m.callerTx(w, r, c, true, factorWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
+	if done, _ := m.callerTx(w, r, c, true, factorWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
 		tx := dtx.SQL()
 		if err := lockUser(r.Context(), tx, c.id); err != nil {
 			return nil, err
@@ -423,7 +423,7 @@ func (m *Module) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		return nil, actUser(dtx, c.id, "regenerate_recovery", nil) // a refusal of the rows rolls the new codes back with it
-	}) {
+	}); !done {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": shown})
@@ -455,7 +455,7 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var judgment *judged // nil until a code was judged
-	removed := m.callerTx(w, r, c, true, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
+	removed, refused := m.callerTx(w, r, c, true, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
 		tx := dtx.SQL()
 		if err := lockUser(ctx, tx, c.id); err != nil {
 			return nil, err
@@ -480,7 +480,7 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil, m.markFactor(ctx, dtx, c.id, false)
 	})
-	if judgment != nil && (removed || !judgment.ok) { // an accepted code whose transaction did not commit is no event
+	if removed || refused { // only a judgment that was committed is an event: a transaction that failed, or a token gone or stale, judged nothing
 		o := "refused"
 		switch {
 		case judgment.ok:

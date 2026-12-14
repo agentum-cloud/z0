@@ -362,7 +362,12 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 		m.promptError(w, r, a, c, "access_denied", true)
 		return
 	}
-	ok, err := covers(ctx, m.pool, bs.actor, c.id, m.keptScopes(c, a.scopes), a.audience, consentKind(c, bs.kind)) // the scopes a code would carry: a client narrowed since the request is not asked again for what it lost
+	kept := m.keptScopes(c, a.scopes) // the scopes a code would carry: a client narrowed since the request is not asked again for what it lost
+	if len(kept) == 0 && a.none { // nothing of what was asked is left to give, and no page may ask (OpenID Connect Core 3.1.2.6)
+		m.promptError(w, r, a, c, "invalid_scope", true)
+		return
+	}
+	ok, err := covers(ctx, m.pool, bs.actor, c.id, kept, a.audience, consentKind(c, bs.kind))
 	if ok && !c.trusted && !identityProven(c, a.redirect) {
 		ok = false // RFC 8252 8.6: a public client on a loopback or private-use address could be any program: it is asked every time
 	}
@@ -626,9 +631,9 @@ func consentKind(c client, sessionKind z0.Kind) z0.Kind {
 }
 
 // recordScopes is the scopes of the record a consent writes for a resource: the scopes the live grant of it holds that the client may still
-// have, and the new ones, in order and once each.
+// have, and the new ones the client may have too (a client narrowed since the request loses them), in order and once each.
 func (m *Module) recordScopes(c client, stored, asked []string) []string {
-	return slices.Compact(slices.Sorted(slices.Values(append(m.keptScopes(c, stored), asked...))))
+	return slices.Compact(slices.Sorted(slices.Values(m.keptScopes(c, slices.Concat(stored, asked)))))
 }
 
 // askedScopes is what the consent page names: the scopes of the request, and, when the kind a token would have now rises above the kind the
@@ -697,7 +702,7 @@ func (m *Module) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email, password := r.PostFormValue("username"), r.PostFormValue("password")
-	if !passwordSized(password) || len(email) > 254 {
+	if !passwordSized(password) || len(email) > maxEmail {
 		m.page(w, r, Page{Name: "login", Status: http.StatusUnauthorized, Request: id, CSRF: csrf(w), Failed: true})
 		return
 	}

@@ -62,7 +62,7 @@ func (m *Module) issuable(ctx context.Context, q queryer, aud string) (ok bool, 
 // caller with no resource, is {"active":false} and nothing else. token_type_hint is not read: the prefix of a token says what it is.
 func (m *Module) introspect(w http.ResponseWriter, r *http.Request) {
 	f, ok := form(w, r)
-	if !ok {
+	if !ok || !checkForm(w, f, introspectForm) {
 		return
 	}
 	c, ok := m.authenticate(w, r, f, "introspect")

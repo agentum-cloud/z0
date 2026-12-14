@@ -65,8 +65,8 @@ func (m *Module) routes() []z0.Route {
 }
 
 // factorRoutes are the overrides of the second factor of a user, each on the caller's own record (a person's login, no Via): the answer of
-// enrol_factor holds the secret and the otpauth link, shown once. The recovery codes that confirm_factor and regenerate_recovery answer are a
-// list, which a Body cannot declare yet (G3 P3): the document names no Answer for them, and docs/identity.md names `recovery_codes`.
+// enrol_factor holds the secret and the otpauth link, shown once; confirm_factor and regenerate_recovery answer the recovery codes, a list of
+// strings (z0.Strings: for an Answer only), once.
 func (m *Module) factorRoutes() []z0.Route {
 	post := http.MethodPost
 	return []z0.Route{{
@@ -76,7 +76,7 @@ func (m *Module) factorRoutes() []z0.Route {
 	}, {
 		Method: post, Path: "/users/{id}/confirm_factor", ID: "confirm_factor_user",
 		Summary: "Confirm the new authenticator with its first code: the recovery codes are answered once as recovery_codes",
-		Body:    confirmBody, Handler: http.HandlerFunc(m.mfaConfirm),
+		Body:    confirmBody, Answer: z0.Body{z0.Strings("recovery_codes")}, Handler: http.HandlerFunc(m.mfaConfirm),
 	}, {
 		Method: post, Path: "/users/{id}/remove_factor", ID: "remove_factor_user", Status: http.StatusNoContent,
 		Summary: "Remove the second factor, against a code of the authenticator or a recovery code",
@@ -84,7 +84,7 @@ func (m *Module) factorRoutes() []z0.Route {
 	}, {
 		Method: post, Path: "/users/{id}/regenerate_recovery", ID: "regenerate_recovery_user",
 		Summary: "Make new recovery codes, the old ones void: they are answered once as recovery_codes, from a login that used the second factor",
-		Body:    enrolBody, Handler: http.HandlerFunc(m.mfaRegenerate),
+		Body:    enrolBody, Answer: z0.Body{z0.Strings("recovery_codes")}, Handler: http.HandlerFunc(m.mfaRegenerate),
 	}}
 }
 
@@ -105,14 +105,14 @@ func guards() (read, write func(http.HandlerFunc) http.HandlerFunc) {
 func (m *Module) signInRoutes() []z0.Route {
 	p, post := m.cfg.Prefix, http.MethodPost
 	return []z0.Route{
-		public(post, p+"/signup", "signup", "Sign up (when the application allows it); the answer is the same for a new and a known address", http.StatusAccepted, m.signup, "create_user"),
-		public(post, p+"/login", "login", "Log in with an email and a password; a user with a second factor is answered 401 mfa_required with a challenge", 0, m.login, "create_session"),
-		public(post, p+"/login/mfa", "login_mfa", "The second step of a login: the challenge with a code of the authenticator or with a recovery code", 0, m.loginMFA, "create_session"),
-		public(post, p+"/login/mfa/enrol", "login_mfa_enrol", "Set up the second factor a login is refused for: the secret of a new authenticator and its otpauth link", http.StatusCreated, m.loginEnrol),
-		public(post, p+"/login/mfa/enrol/confirm", "login_mfa_enrol_confirm", "Confirm the new authenticator with its first code: the pair of the login and the recovery codes, shown once", 0, m.loginEnrolConfirm, "confirm_factor_user", "create_session"),
-		public(post, p+"/otp", "otp", "Ask for a code by mail, to verify an address or to reset a password; the answer is the same for every address", http.StatusAccepted, m.otp),
-		public(post, p+"/otp/verify", "otp_verify", "Prove an address with the code of a mail: verify an address, reset a password or complete a change of address", 0, m.otpVerify, "proof_user", "change_user"),
-		public(post, p+"/invitations/accept", "invitations_accept", "Accept an invitation with the token of its mail; no session is started", http.StatusNoContent, m.inviteAccept, "accept_invitation"),
+		withBody(credentialsBody, public(post, p+"/signup", "signup", "Sign up (when the application allows it); the answer is the same for a new and a known address", http.StatusAccepted, m.signup, "create_user")),
+		withBody(credentialsBody, public(post, p+"/login", "login", "Log in with an email and a password; a user with a second factor is answered 401 mfa_required with a challenge", 0, m.login, "create_session")),
+		withBody(mfaLoginBody, public(post, p+"/login/mfa", "login_mfa", "The second step of a login: the challenge with a code of the authenticator or with a recovery code", 0, m.loginMFA, "create_session")),
+		withBody(enrolChallengeBody, public(post, p+"/login/mfa/enrol", "login_mfa_enrol", "Set up the second factor a login is refused for: the secret of a new authenticator and its otpauth link", http.StatusCreated, m.loginEnrol)),
+		withBody(enrolConfirmBody, public(post, p+"/login/mfa/enrol/confirm", "login_mfa_enrol_confirm", "Confirm the new authenticator with its first code: the pair of the login and the recovery codes, shown once", 0, m.loginEnrolConfirm, "confirm_factor_user", "create_session")),
+		withBody(otpBody, public(post, p+"/otp", "otp", "Ask for a code by mail, to verify an address or to reset a password; the answer is the same for every address", http.StatusAccepted, m.otp)),
+		withBody(verifyBody, public(post, p+"/otp/verify", "otp_verify", "Prove an address with the code of a mail: verify an address, reset a password or complete a change of address", 0, m.otpVerify, "proof_user", "change_user")),
+		withBody(inviteBody, public(post, p+"/invitations/accept", "invitations_accept", "Accept an invitation with the token of its mail; no session is started", http.StatusNoContent, m.inviteAccept, "accept_invitation")),
 	}
 }
 
@@ -125,17 +125,18 @@ func (m *Module) tokenRoutes() []z0.Route {
 		t, r := public(http.MethodPost, p+"/token", "token", "Exchange a refresh token for a new access token and a new refresh token (the old one is used up)", 0, token),
 			public(http.MethodPost, p+"/revoke", "revoke", "Revoke a token (RFC 7009)", 0, revoke)
 		t.Authorization, r.Authorization = true, true
+		t.Form, r.Form, t.Body, r.Body = true, true, tokenForm, revokeForm
 		return []z0.Route{t, r}
 	}
 	cop := http.NewCrossOriginProtection()
-	pair := func(path, id, summary string, h http.HandlerFunc) z0.Route { // another origin's script: cors.go
+	pair := func(path, id, summary string, b z0.Body, h http.HandlerFunc) z0.Route { // another origin's script: cors.go
 		r := public(http.MethodPost, path, id, summary, 0, secure(m.registeredOrigin(cop, h)).ServeHTTP)
-		r.Authorization, r.CrossOrigin = true, true
+		r.Authorization, r.CrossOrigin, r.Form, r.Body = true, true, true, b
 		return r
 	}
 	return []z0.Route{
-		pair(tokenPath, "token", "The token endpoint (RFC 6749 3.2): the code, refresh token and client credentials grants", token),
-		pair(revokePath, "revoke", "Revoke a token (RFC 7009)", revoke),
+		pair(tokenPath, "token", "The token endpoint (RFC 6749 3.2): the code, refresh token and client credentials grants", tokenForm, token),
+		pair(revokePath, "revoke", "Revoke a token (RFC 7009)", revokeForm, revoke),
 	}
 }
 
@@ -162,7 +163,7 @@ func (m *Module) protocolRoutes() []z0.Route {
 	read, write := guards()
 	get, post := http.MethodGet, http.MethodPost
 	introspect := public(post, introspectPath, "introspect", "Ask whether a token is valid for this resource server (RFC 7662); a confidential client authenticates as at /token", 0, write(m.logged("introspect", false, m.introspect)))
-	introspect.Authorization = true
+	introspect.Authorization, introspect.Form, introspect.Body = true, true, introspectForm
 	// the two forms are not behind cop: a client and a relying party post them from their own site; each answers with a 303 to its own GET and reads no cookie
 	authorize := public(post, authorizePath, "authorize_post", "The authorization request sent as a form (OpenID Connect Core 3.1.2.1)", 0, read(m.authorizePost))
 	end := public(post, endSessionPath, "end_session_post", "RP-Initiated Logout as a form", 0, read(m.endSessionPost))

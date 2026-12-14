@@ -161,13 +161,11 @@ func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) 
 // POST /mfa/totp does (it replaces an unconfirmed one).
 // ponytail: no cap on how often one challenge asks for a secret; the challenge lives pending_ttl and needs the password.
 func (m *Module) loginEnrol(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		Challenge string `json:"challenge"`
-	}
-	if !decode(w, r, &b, "challenge") {
+	b, ok := enrolChallengeBody.Read(w, r)
+	if !ok {
 		return
 	}
-	userID, text, uri, err := m.enrolSecret(r.Context(), b.Challenge, false)
+	userID, text, uri, err := m.enrolSecret(r.Context(), asString(b["challenge"]), false)
 	switch {
 	case errors.Is(err, errEnrolGone):
 		badCode(w)
@@ -265,16 +263,13 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 // loginEnrolConfirm is POST {Prefix}/login/mfa/enrol/confirm: {challenge, code}. The first code of the new authenticator confirms the factor
 // and issues the login (confirmEnrol): the answer is the pair of tokens and the recovery codes.
 func (m *Module) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		Challenge string `json:"challenge"`
-		Code      string `json:"code"`
-	}
-	if !decode(w, r, &b, "challenge and code") {
+	b, ok := enrolConfirmBody.Read(w, r)
+	if !ok {
 		return
 	}
 	fam := newUUID()
 	var p pair
-	out, st, wait, err := m.confirmEnrol(r, b.Challenge, b.Code, m.pairWriter(fam, &p))
+	out, st, wait, err := m.confirmEnrol(r, asString(b["challenge"]), asString(b["code"]), m.pairWriter(fam, &p))
 	switch st {
 	case loginOK:
 		body := p.json()

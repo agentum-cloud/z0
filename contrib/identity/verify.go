@@ -51,12 +51,10 @@ UPDATE identity.otp o SET attempts = attempts + 1, used_at = CASE WHEN code_dige
 WHERE ` + judgeable("$5::int") + `
 RETURNING used_at IS NOT NULL, user_id::text, signup, address`
 
-type verifyBody struct {
-	Challenge string  `json:"challenge"`
-	Email     string  `json:"email"`
-	Purpose   string  `json:"purpose"`
-	Code      string  `json:"code"`
-	Password  *string `json:"password"`
+// verifyIn is what the handler reads of [verifyBody]; Password is nil when the member was left out or null.
+type verifyIn struct {
+	Challenge, Email, Purpose, Code string
+	Password                        *string
 }
 
 func badCode(w http.ResponseWriter) {
@@ -77,16 +75,18 @@ const (
 // and answers a login; change swaps the address of the user who asked for it, answers 204, starts no session and clears nothing (the one who asked is logged in and proves the new address; only the other open codes end). Every refusal of a code
 // is the same 401 invalid_code.
 func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
-	var b verifyBody
-	if !decode(w, r, &b, "challenge, email, purpose, code and, for a reset, password") {
+	body, ok := verifyBody.Read(w, r)
+	if !ok {
 		return
+	}
+	b := verifyIn{asString(body["challenge"]), asString(body["email"]), asString(body["purpose"]), asString(body["code"]), nil}
+	if p, ok := body["password"].(string); ok {
+		b.Password = &p
 	}
 	reset := b.Purpose == PurposeReset
 	switch {
-	case b.Purpose != PurposeVerify && !reset && b.Purpose != purposeChange,
-		len(b.Challenge) != 43, len(b.Code) < minDigits || len(b.Code) > maxDigits || strings.Trim(b.Code, "0123456789") != "",
-		reset != (b.Password != nil):
-		problem(w, http.StatusBadRequest, "invalid_record", "the body is not what this route takes: a 43 character challenge, "+otpShape+", one of three purposes, a password for a reset only", 0)
+	case reset != (b.Password != nil): // the one rule of the body that a member alone cannot say
+		problem(w, http.StatusBadRequest, "invalid_record", "a password is for a reset only, and a reset needs one", 0)
 		return
 	case reset && !m.passwordOK(r.Context(), *b.Password): // before the code is judged: it stays good for a better password
 		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(r.Context()), 0)

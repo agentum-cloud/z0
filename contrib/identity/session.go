@@ -317,7 +317,7 @@ func (p pair) json() map[string]any {
 // shares with /token (identity.token.address_rate); a logout ends something, so a stranger's requests never stop it.
 func (m *Module) revoke(w http.ResponseWriter, r *http.Request) {
 	f, ok := form(w, r)
-	if !ok {
+	if !ok || !checkForm(w, f, revokeForm) {
 		return
 	}
 	if len(f["token"]) != 1 || f.Get("token") == "" || len(f["token_type_hint"]) > 1 { // an empty parameter counts as omitted (RFC 6749 3.2)

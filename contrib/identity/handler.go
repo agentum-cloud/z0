@@ -4,14 +4,11 @@
 package identity
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -20,63 +17,8 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// maxBody is the largest body of a JSON route: a password of 1024 bytes escaped as \uXXXX is 6 KiB.
+// maxBody is the largest body of a form or a page post (a JSON route's body is bounded by its declared Body).
 const maxBody = 16 << 10
-
-var errTrailing = errors.New("not one JSON object") // data after it, or null
-
-type credentials struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
-}
-
-// read decodes the one JSON object of the body and checks
-// the password length. It answers the error itself and returns false.
-func read(w http.ResponseWriter, r *http.Request) (c credentials, ok bool) {
-	if !decode(w, r, &c, "email and password") {
-		return c, false
-	}
-	if !passwordSized(c.Password) {
-		problem(w, http.StatusBadRequest, "invalid_record", passwordSizeRule, 0)
-		return c, false
-	}
-	return c, true
-}
-
-// decode reads the one JSON object of the body into v (at most 16 KiB, no unknown member). It answers as the core does and returns
-// false: 413 body_too_large, 400 invalid_body for what is not one JSON object, 400 invalid_record for a member the route does not take
-// or one of the wrong type.
-func decode(w http.ResponseWriter, r *http.Request, v any, members string) bool {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
-	if err == nil && string(bytes.TrimSpace(body)) == "null" { // decodes into any struct without a word, core says it is no object
-		err = errTrailing
-	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err == nil {
-		err = dec.Decode(v)
-	}
-	if err == nil {
-		if _, e := dec.Token(); !errors.Is(e, io.EOF) {
-			err = errors.Join(errTrailing, e)
-		}
-	}
-	var tooBig *http.MaxBytesError
-	var wrongType *json.UnmarshalTypeError
-	switch {
-	case err == nil:
-		return true
-	case errors.As(err, &tooBig):
-		problem(w, http.StatusRequestEntityTooLarge, "body_too_large", "body is larger than "+strconv.Itoa(maxBody)+" bytes", 0)
-	case strings.HasPrefix(err.Error(), "json: unknown field "): // encoding/json has no type for it
-		problem(w, http.StatusBadRequest, "invalid_record", strings.TrimPrefix(err.Error(), "json: "), 0)
-	case errors.As(err, &wrongType) && wrongType.Field != "": // "" is a value that is no object at all
-		problem(w, http.StatusBadRequest, "invalid_record", "the member "+strconv.Quote(wrongType.Field)+" has the wrong type", 0)
-	default:
-		problem(w, http.StatusBadRequest, "invalid_body", "the body must be one JSON object with "+members, 0)
-	}
-	return false
-}
 
 // gate runs the throttle and answers 429 or 503 itself; it returns false then. A throttle that cannot decide refuses.
 func (m *Module) gate(w http.ResponseWriter, r *http.Request, kind, key string, account bool) bool {
@@ -122,7 +64,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
 		return
 	}
-	c, ok := read(w, r)
+	c, ok := readCredentials(w, r)
 	if !ok {
 		return
 	}
@@ -244,7 +186,7 @@ func (m *Module) checkLogin(r *http.Request, email, password string) (userID str
 
 // login is POST {Prefix}/login: a password checked by checkLogin, answered with the tokens of a login. Every failure is the same 401.
 func (m *Module) login(w http.ResponseWriter, r *http.Request) {
-	c, ok := read(w, r)
+	c, ok := readCredentials(w, r)
 	if !ok {
 		return
 	}

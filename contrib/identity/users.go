@@ -32,8 +32,8 @@ func (User) Actor() bool { return true }
 // Immutable (only its actions change them) or HookSet (the application's own SQL sets them).
 func (User) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("email").MaxLen(254).Filter().Immutable().Comment("The address as the user typed it."),
-		z0.String("email_key").MaxLen(254).Unique().Immutable().Comment("The address in lower case: what a login matches."),
+		z0.String("email").MaxLen(maxEmail).Filter().Immutable().Comment("The address as the user typed it."),
+		z0.String("email_key").MaxLen(maxEmail).Unique().Immutable().Comment("The address in lower case: what a login matches."),
 		z0.Time("email_verified_at").Optional().Immutable(),
 		z0.Time("disabled_at").Optional().Immutable().Comment("Set: the user cannot log in. The module's actions disable and enable set and clear it."),
 		z0.String("external_id").MaxLen(255).Unique().Optional().HookSet().NotEdge().Comment("The id of this user in another system: set by the application's own SQL, read-only to the API. Not an edge: the key of a system z0 does not hold."),
@@ -276,7 +276,7 @@ type Account struct {
 // email) are refused.
 // ponytail: accept them when an application asks, with NFC and the classes above refused by the unicode tables.
 func EmailKey(email string) (string, error) {
-	if len(email) > 254 {
+	if len(email) > maxEmail {
 		return "", ErrInvalidEmail
 	}
 	at := strings.LastIndexByte(email, '@')

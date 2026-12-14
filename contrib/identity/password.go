@@ -41,6 +41,7 @@ const (
 
 	minPassword = 8    // characters of a new password (ASVS V6.2.1)
 	maxPassword = 1024 // bytes (Django CVE-2013-1443: an unbounded password is a CPU lever)
+	maxEmail    = 254  // characters of an address: the one bound of the column, the key and every body
 
 	hashSlots = 8
 	hashWait  = time.Second

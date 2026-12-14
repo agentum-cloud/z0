@@ -13,10 +13,6 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-type inviteBody struct {
-	Token string `json:"token"`
-}
-
 // errInviteRefused rolls the Do back: nothing of a refused accept is written.
 var errInviteRefused = errors.New("identity: the invitation is refused")
 
@@ -37,11 +33,11 @@ const inviteSQL = `SELECT id::text, email FROM invitations WHERE token_hash = $1
 //
 // Law: Invite.invite_once, Invite.accept_no_role, Invite.accept_refusal_uniform
 func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
-	var b inviteBody
-	if !decode(w, r, &b, "token") {
+	b, ok := inviteBody.Read(w, r)
+	if !ok {
 		return
 	}
-	h := inviteDigest(b.Token)
+	h := inviteDigest(asString(b["token"]))
 	if !m.gate(w, r, "invite", h, false) { // counted before judged
 		return
 	}

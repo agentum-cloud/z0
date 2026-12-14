@@ -146,23 +146,15 @@ func (m *Module) mail(ctx context.Context, msg Message) {
 	}(context.WithoutCancel(ctx))
 }
 
-type otpBody struct {
-	Email   string `json:"email"`
-	Purpose string `json:"purpose"`
-}
-
 // otp is POST {Prefix}/otp: a code for a verify or a reset. It answers 202 {challenge, expires_in} for every address, known or not (a
 // challenge with no user for an unknown one, and for a verify of a verified one): the same statement, the same body.
 func (m *Module) otp(w http.ResponseWriter, r *http.Request) {
-	var b otpBody
-	if !decode(w, r, &b, "email and purpose") {
+	b, ok := otpBody.Read(w, r)
+	if !ok {
 		return
 	}
-	if b.Purpose != PurposeVerify && b.Purpose != PurposeReset {
-		problem(w, http.StatusBadRequest, "invalid_record", "the purpose must be verify or reset", 0)
-		return
-	}
-	key, err := EmailKey(b.Email)
+	purpose := asString(b["purpose"])
+	key, err := EmailKey(asString(b["email"]))
 	if err != nil {
 		problem(w, http.StatusBadRequest, "invalid_record", "the email is not accepted", 0)
 		return
@@ -174,14 +166,14 @@ func (m *Module) otp(w http.ResponseWriter, r *http.Request) {
 	var uid, to *string
 	err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
 		uid, to = nil, nil
-		return tx.QueryRow(r.Context(), otpSQL, ch.id, ch.digest, key, b.Purpose, ch.ttl.Seconds(), z0.At(r.Context())).Scan(&uid, &to)
+		return tx.QueryRow(r.Context(), otpSQL, ch.id, ch.digest, key, purpose,ch.ttl.Seconds(), z0.At(r.Context())).Scan(&uid, &to)
 	})
 	if err != nil {
 		busy(w, "a challenge could not be made", err)
 		return
 	}
 	if uid != nil && to != nil {
-		m.mail(r.Context(), Message{To: *to, Purpose: b.Purpose, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
+		m.mail(r.Context(), Message{To: *to, Purpose: purpose, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
 	}
 	ch.answer(w)
 }

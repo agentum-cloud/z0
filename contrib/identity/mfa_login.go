@@ -153,21 +153,18 @@ func challenged(w http.ResponseWriter, code, detail, challenge string, ttl time.
 
 // loginMFA is POST {Prefix}/login/mfa: {challenge, code} or {challenge, recovery_code}, answered with the tokens of a login.
 func (m *Module) loginMFA(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		Challenge string `json:"challenge"`
-		Code      string `json:"code"`
-		Recovery  string `json:"recovery_code"`
-	}
-	if !decode(w, r, &b, "challenge and code or recovery_code") {
+	body, ok := mfaLoginBody.Read(w, r)
+	if !ok {
 		return
 	}
-	if (b.Code == "") == (b.Recovery == "") {
+	challenge, code, recovery := asString(body["challenge"]), asString(body["code"]), asString(body["recovery_code"])
+	if (code == "") == (recovery == "") { // the one rule of the body that a member alone cannot say (its Comment says it too)
 		problem(w, http.StatusBadRequest, "invalid_record", "give code or recovery_code", 0)
 		return
 	}
 	fam := newUUID()
 	var p pair
-	_, st, wait, err := m.secondStep(r, b.Challenge, b.Code, b.Recovery, m.pairWriter(fam, &p))
+	_, st, wait, err := m.secondStep(r, challenge, code, recovery, m.pairWriter(fam, &p))
 	switch st {
 	case loginOK:
 		writeJSON(w, http.StatusOK, p.json())
