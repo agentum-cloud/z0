@@ -166,7 +166,7 @@ func (m *Module) otp(w http.ResponseWriter, r *http.Request) {
 	var uid, to *string
 	err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
 		uid, to = nil, nil
-		return tx.QueryRow(r.Context(), otpSQL, ch.id, ch.digest, key, purpose,ch.ttl.Seconds(), z0.At(r.Context())).Scan(&uid, &to)
+		return tx.QueryRow(r.Context(), otpSQL, ch.id, ch.digest, key, purpose, ch.ttl.Seconds(), z0.At(r.Context())).Scan(&uid, &to)
 	})
 	if err != nil {
 		busy(w, "a challenge could not be made", err)

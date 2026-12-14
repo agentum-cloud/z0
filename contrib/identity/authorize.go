@@ -363,7 +363,7 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 		return
 	}
 	kept := m.keptScopes(c, a.scopes) // the scopes a code would carry: a client narrowed since the request is not asked again for what it lost
-	if len(kept) == 0 && a.none { // nothing of what was asked is left to give, and no page may ask (OpenID Connect Core 3.1.2.6)
+	if len(kept) == 0 && a.none {     // nothing of what was asked is left to give, and no page may ask (OpenID Connect Core 3.1.2.6)
 		m.promptError(w, r, a, c, "invalid_scope", true)
 		return
 	}

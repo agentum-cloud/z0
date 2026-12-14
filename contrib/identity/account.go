@@ -217,7 +217,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 			return nil, e
 		}
 		return nil, deleteOpenCodes(ctx, tx, c.id)
-	}) {
+	}); !done {
 		return
 	}
 	m.mail(r.Context(), Message{To: c.email, Purpose: PurposePasswordChanged, Locale: locale(r)})
@@ -257,7 +257,7 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 	ch := m.challenge(r.Context())
 	ctx := r.Context()
 	var sent bool
-	if !m.callerTx(w, r, c, true, "the database could not answer", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
+	if done, _ := m.callerTx(w, r, c, true, "the database could not answer", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
 		sent = false
 		if e := actUser(dtx, c.id, "change_email", nil); e != nil { // the rows judge it first: a refused one has written nothing
 			return nil, e
@@ -266,7 +266,7 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change', $6::uuid, $7::text,
 			  now() + $5::float8 * interval '1 second', $8
 			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, ch.ttl.Seconds(), t.family, address, z0.At(ctx)).Scan(&sent)
-	}) {
+	}); !done {
 		return
 	}
 	if sent {

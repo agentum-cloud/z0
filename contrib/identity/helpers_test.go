@@ -229,6 +229,7 @@ func post(m *Module, path, remote string, body any, hdr ...string) (int, string,
 	}
 	req := httptest.NewRequest("POST", path, strings.NewReader(string(b)))
 	req.RemoteAddr = remote
+	req.Header.Set("Content-Type", "application/json") // a declared Body is 415 without it; a caller's pair below wins
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}

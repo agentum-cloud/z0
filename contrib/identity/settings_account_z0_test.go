@@ -218,8 +218,15 @@ func TestALoweredDigitsCutsNoPendingCode(t *testing.T) {
 	if c, out := r.prove(t, ch, "a@example.com", "verify", "1234567", ""); c != 401 {
 		t.Fatalf("a wrong code of a length of the bounds is judged, not refused as malformed: %d %v", c, out)
 	}
-	if c, out := r.prove(t, ch, "a@example.com", "verify", "12345", ""); c != 400 || !strings.Contains(fmt.Sprint(out["detail"]), "6 to 10 digit") {
-		t.Fatalf("a 5 digit code is malformed and the text names the bounds: %d %v", c, out)
+	// core's refusal now: errors[0] at /code, wrong_type, the pattern (the bounds) in its detail
+	c, out := r.prove(t, ch, "a@example.com", "verify", "12345", "")
+	errs, _ := out["errors"].([]any)
+	var first map[string]any
+	if len(errs) > 0 {
+		first, _ = errs[0].(map[string]any)
+	}
+	if c != 400 || first["field"] != "/code" || first["code"] != "wrong_type" || !strings.Contains(fmt.Sprint(first["detail"]), "6,10") {
+		t.Fatalf("a 5 digit code is malformed, at /code, and the detail names the bounds: %d %v", c, out)
 	}
 	if c, out := r.prove(t, ch, "a@example.com", "verify", code, ""); c != 200 {
 		t.Errorf("the 8 digit code made before the change: %d %v", c, out)
@@ -229,7 +236,6 @@ func TestALoweredDigitsCutsNoPendingCode(t *testing.T) {
 // The OpenAPI document writes the bounds of the settings (a code of 6 to 10 digits, a password of at least the floor 8), never the value
 // running now.
 func TestTheDocumentWritesTheBoundsOfTheSettings(t *testing.T) {
-	t.Skip("G3 P3: the sign-in routes carry no Body until P3 restores them, so the document says no bounds now")
 	t.Parallel()
 	r := newStoredRig(t, nil, nil)
 	r.set(t, "identity.otp.digits", "6")

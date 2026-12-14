@@ -26,13 +26,13 @@ func (m *Module) endOtherSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	ended := 0
-	if !m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, true, "the sessions could not be ended", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
+	if done, _ := m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, true, "the sessions could not be ended", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
 		var err error
 		if ended, err = revokeOthers(ctx, dtx.SQL(), p.Actor, t.family, false); err != nil {
 			return nil, err
 		}
 		return nil, actUser(dtx, p.Actor, "end_other_sessions", nil)
-	}) {
+	}); !done {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
