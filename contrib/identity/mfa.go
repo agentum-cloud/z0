@@ -53,9 +53,6 @@ const (
 	factorWhat         = "the second factor could not be changed" // the 503 text of the factor routes
 )
 
-// codeUnknownReference is z0.Code of the refusal of a reference check (an edge's target that is absent, or that the actor may not get).
-const codeUnknownReference = "unknown_reference"
-
 // callerStale is what fn returns to ask for the step-up (a login within reauthWindow) when only fn can tell it is needed.
 var callerStale = &factorNo{}
 
@@ -87,9 +84,9 @@ func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, need
 	})
 	switch {
 	// The rows of the app refuse the write the person asked for, or the check of a reference refuses it (a target the person may not get, such as
-	// their own user when no row lets them: z0.Code is unknown_reference): a refusal is not "try again". Any other invalid body is the module's own
-	// fault, so it is logged by busy and answers 503 as every fault of the module does.
-	case errors.Is(err, z0.ErrForbidden), z0.Code(err) == codeUnknownReference:
+	// their own user when no row lets them): z0.Code names a refusal of the body, which is not "try again" (the code itself is core's, no second copy of it
+	// here). Any other invalid body is the module's own fault, so it is logged by busy and answers 503 as every fault of the module does.
+	case errors.Is(err, z0.ErrForbidden), z0.Code(err) != "":
 		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you do this", 0)
 	case conflict(err): // a unique index refused the write, still there after the one run again: 409, never a 503 (the link of a pair that is linked)
 		problem(w, http.StatusConflict, "conflict", "a record with these values already exists", 0)
