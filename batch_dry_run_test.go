@@ -111,6 +111,7 @@ func saleCall2(t *testing.T, url, del string) (int, string) {
 
 // PostgreSQL never rolls a sequence back, so a dry run leaves a gap in a numbering a trigger draws from a sequence: the real create after a dry run gets the second number.
 func TestADryRunLeavesAGapInASequenceNumberingOnPostgreSQL(t *testing.T) {
+	t.Parallel()
 	url := saleServer(t, true)
 	_, _, b := saleCall(t, "POST", url+"/batch", "", `{"dry_run":true,"operations":[{"resource":"sales","op":"create","body":{"customer":"Ann","qty":1}}]}`)
 	if !strings.Contains(b, `"number":"SO-00001"`) {

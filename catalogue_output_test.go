@@ -17,6 +17,7 @@ import (
 // TestAnOutputSchemaIsWhatTheRouteAnswers: for every row of two resources and the batch, a request
 // with a body the input schema accepts answers 2xx, and its body validates against the output schema (an empty body when there is none).
 func TestAnOutputSchemaIsWhatTheRouteAnswers(t *testing.T) {
+	t.Parallel()
 	// Purchase has a rule, which would close every other resource of the service: one service for each
 	for _, c := range []struct {
 		schema Interface

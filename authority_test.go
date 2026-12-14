@@ -59,6 +59,8 @@ func askedOf(body string) (Request, bool) {
 
 // A1 (L6 one_authority_two_transports): As, AsHandler and AsHandlerFor, each on the Do and on the api write-back, allowed (mod_rowed) and
 // refused (mod_bare): the same verdict, the same stamp and outbox row, and the same request asked of the rule.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestOneAuthorityIsOneRequestOnBothTransports(t *testing.T) {
 	h, opt := plugHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
 	a, pool := modApp(t, opt)
@@ -112,6 +114,7 @@ func (AuthConfirm) Fields() []Field { return []Field{String("body").MaxLen(20).D
 // no narrowing, so a row on the kind alone admits all three; the confirm row (the direct row) refuses all three, with a login token kind in the
 // claims of the Principal too (F2: As and AsHandlerFor drop it). The request's own Principal passes it: TestOnlyAVerifierSaysALogin.
 func TestAPersonRowAdmitsAHandlerForAPersonAndTheConfirmRowWantsALogin(t *testing.T) {
+	t.Parallel()
 	h, opt := plugHandler(Handler{Name: "app_mod"})
 	schemas := []Interface{AuthOpen{}, AuthConfirm{}}
 	a, err := pgNew(t, schemas, append(seedTables(
@@ -143,6 +146,8 @@ func TestAPersonRowAdmitsAHandlerForAPersonAndTheConfirmRowWantsALogin(t *testin
 
 // A6: a delivery's Do and its api write-back are of the request that made the event (Event.RequestID); a Do on a bare context mints an id of
 // its own, a new one each time.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestADeliveryWritesUnderItsEventsRequestID(t *testing.T) {
 	got := make(chan string, 1)
 	var h Handler
@@ -197,6 +202,8 @@ func TestADeliveryWritesUnderItsEventsRequestID(t *testing.T) {
 
 // A7 (D108): a Principal with no actor and a token (a kind, a login claim) is refused everywhere: the Do of As and of AsHandlerFor, the api
 // under either, and Allowed.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestAnActorlessPrincipalWithATokenCannotAct(t *testing.T) {
 	h, opt := plugHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
 	a, _ := modApp(t, opt)
@@ -218,6 +225,8 @@ func TestAnActorlessPrincipalWithATokenCannotAct(t *testing.T) {
 // One rule (design Q4): a caller's question is never marked. Allowed drops the Internal and the Handler a caller puts in req, so a row on
 // $request.handler does not answer it (mod_gated) and the question is still asked, not refused (mod_rowed's person row). A8 (D209): z0's own
 // question, allowedAs, the one MayCreate's create question takes, keeps the mark: the row on $request.handler answers yes.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestAllowedDropsACallersMarkAndZ0sOwnQuestionKeepsIt(t *testing.T) {
 	_, opt := plugHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
@@ -237,6 +246,8 @@ func TestAllowedDropsACallersMarkAndZ0sOwnQuestionKeepsIt(t *testing.T) {
 
 // RT94: a question asked inside a Do of AsHandler is never the handler's own, though the ctx of the Do carries the mark: a person and a
 // visitor are refused on the row of $request.handler, and the handler's own create is admitted (the control).
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestAQuestionInAHandlersDoIsNotTheHandlers(t *testing.T) {
 	h, opt := plugHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
@@ -258,6 +269,8 @@ func TestAQuestionInAHandlersDoIsNotTheHandlers(t *testing.T) {
 
 // RT94: the masked read of a Hook of a write made by AsHandlerFor(h, p) is p's read, not the handler's: a record whose only get row is
 // $request.handler = h is not found.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestAMaskedReadInAHandlersWriteIsNotTheHandlers(t *testing.T) {
 	h, opt := plugHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
@@ -287,6 +300,8 @@ func TestAMaskedReadInAHandlersWriteIsNotTheHandlers(t *testing.T) {
 // A8 end to end (D209, the lead's ruling of 2b): the create question of a version, asked through the real path (the judge's own Asker, as a
 // Hook asks it), carries the Authority of the write it predicts, so the question and the write agree under each authority. The table of
 // decision_version has a row for $request.handler = app_mod; an AsHandler write has no actor id, and its question must not become a visitor's.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestMayCreateAndTheWriteAgreeUnderEachAuthority(t *testing.T) {
 	m, opt := plugHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt, owned)
@@ -387,6 +402,7 @@ func post(a *App, path, bearer string) int {
 // the rows on the amr and the login age; the same Principal given to As or AsHandlerFor (a replay: a handler saved it, a later delivery acts
 // as it) is no login, and neither is a Principal code made with the claims by hand. Do and the api under the Authority agree.
 func TestOnlyAVerifierSaysALogin(t *testing.T) {
+	t.Parallel()
 	a, _, saved := loginApp(t, true)
 	if code := post(a, "/auth_confirms", "login"); code != http.StatusCreated {
 		t.Fatalf("the confirm row refused the request's own login: %d", code)
@@ -418,6 +434,7 @@ func TestOnlyAVerifierSaysALogin(t *testing.T) {
 // Allowed asks and executes nothing, so it keeps the claims of the Principal it is given: the request's own Principal is answered yes by the
 // rows of a login, as the request itself would be (the module that asks may skip the question anyway).
 func TestAllowedKeepsTheLoginClaims(t *testing.T) {
+	t.Parallel()
 	a, _, _ := loginApp(t, false)
 	ctx := a.Context(t.Context())
 	p := Principal{Actor: "pat", Kind: KindPerson, Claims: loginClaims()}

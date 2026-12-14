@@ -135,6 +135,8 @@ func privateRow(tx Tx) error {
 
 // A refused write rolls back the private row written before it, and fails the Do even when fn swallows the error. An absent
 // record and an invalid body are the public errors, and fail it too.
+//
+//testhygiene:serial writes doSeen, package state other tests share
 func TestDoARefusedWriteRollsBackThePrivateRow(t *testing.T) {
 	a, pool := doApp(t, withHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
 	ctx := a.carry(t.Context())
@@ -202,6 +204,8 @@ func TestDoARefusedWriteRollsBackThePrivateRow(t *testing.T) {
 }
 
 // A write a Hook queues inside a Do runs as the Do's authority, one level down, with Outer, and has its own outbox row.
+//
+//testhygiene:serial writes doSeen, package state other tests share
 func TestDoAHookWriteRunsAsTheAuthorityWithOuter(t *testing.T) {
 	a, pool := doApp(t, withHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
 	by := Principal{Actor: "ann", Via: "bot", Kind: KindAgent}
@@ -229,6 +233,8 @@ func TestDoAHookWriteRunsAsTheAuthorityWithOuter(t *testing.T) {
 }
 
 // A forced 40001 leaves the outbox rows of the last run only, and every run stamps the one instant z0.At gives.
+//
+//testhygiene:serial writes doSeen, package state other tests share
 func TestDoARerunLeavesTheOutboxOnceAndOneInstant(t *testing.T) {
 	a, pool := doApp(t, withHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
 	var ats []time.Time
@@ -265,6 +271,8 @@ func TestDoARerunLeavesTheOutboxOnceAndOneInstant(t *testing.T) {
 
 // As(p) is the request the API builds for p, the one z0.Allowed asks: the same Actor, Via, Kind, Internal, Handler and token.
 // z0.Allowed inside fn reads this transaction.
+//
+//testhygiene:serial writes doSeen, package state other tests share
 func TestDoAsIsTheRequestAllowedBuilds(t *testing.T) {
 	a, _ := doApp(t)
 	ctx := a.carry(t.Context())
@@ -304,6 +312,8 @@ func TestDoAsIsTheRequestAllowedBuilds(t *testing.T) {
 }
 
 // A version activated after an Allowed answer decides the Do: the judge reads the policy in the Do's own transaction.
+//
+//testhygiene:serial writes doSeen, package state other tests share
 func TestDoAVersionActivatedAfterAnAllowedDecidesTheDo(t *testing.T) {
 	a, pool := doApp(t, owned)
 	ctx := a.carry(t.Context())
@@ -322,6 +332,8 @@ func TestDoAVersionActivatedAfterAnAllowedDecidesTheDo(t *testing.T) {
 }
 
 // A Do inside a Hook, a question or a Do is refused; the one inside a Do fails the outer Do even when fn swallows its error.
+//
+//testhygiene:serial writes doSeen, package state other tests share
 func TestADoInsideAHookAQuestionOrADoIsRefused(t *testing.T) {
 	a, pool := doApp(t)
 	ctx := a.carry(t.Context())
@@ -363,6 +375,8 @@ func TestADoInsideAHookAQuestionOrADoIsRefused(t *testing.T) {
 
 // Every write of a Tx is the operation a client's is: update, patch, a move (the Hook is told its name), delete and restore, and reads see them.
 // A record is written once in a Do.
+//
+//testhygiene:serial writes doSeen, package state other tests share
 func TestDoWritesEveryOperationOfAClient(t *testing.T) {
 	a, pool := doApp(t)
 	ctx := a.carry(t.Context())
@@ -418,6 +432,8 @@ func TestDoWritesEveryOperationOfAClient(t *testing.T) {
 }
 
 // A Do on a context that is not an app's, with the zero Authority, or read-only, is refused with a plain error.
+//
+//testhygiene:serial writes doSeen, package state other tests share
 func TestDoRefusesWhatItCannotRun(t *testing.T) {
 	a, _ := doApp(t)
 	nothing := func(Tx) error { return nil }
@@ -435,6 +451,8 @@ func TestDoRefusesWhatItCannotRun(t *testing.T) {
 
 // A read of a Tx that fails (an unknown resource, a field the resource has not) fails the Do whatever fn does with the error, and commits no
 // private row written before it.
+//
+//testhygiene:serial writes doSeen, package state other tests share
 func TestDoAReadThatFailsFailsTheDo(t *testing.T) {
 	a, pool := doApp(t)
 	ctx := a.carry(t.Context())
@@ -458,6 +476,8 @@ func TestDoAReadThatFailsFailsTheDo(t *testing.T) {
 
 // A 40001 that fn swallowed (the read of z0.Allowed, or a statement of its own) still aborts the transaction: the Do is run again, not
 // answered with "commit unexpectedly resulted in rollback". The table of the notes is put behind a view whose WHERE raises 40001 once.
+//
+//testhygiene:serial writes doSeen, package state other tests share
 func TestASwallowedSerializationFailureIsRetried(t *testing.T) {
 	a, pool := doApp(t)
 	ctx := a.carry(t.Context())
@@ -497,6 +517,8 @@ func TestASwallowedSerializationFailureIsRetried(t *testing.T) {
 
 // A create of an id that exists (23505) is run again once and then fails; a list-then-delete that a concurrent delete overtakes (40001) runs
 // again and sees no vanished row.
+//
+//testhygiene:serial writes doSeen, package state other tests share
 func TestDoRerunsOnADuplicateOnceAndOnAVanishedRow(t *testing.T) {
 	a, pool := doApp(t)
 	ctx := a.carry(t.Context())

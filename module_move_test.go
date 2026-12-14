@@ -57,6 +57,7 @@ func TestANeedMayNameAMoveOfItsResource(t *testing.T) {
 // The start checks the row of a move by the move's name, as the rows ask a move: a row for the create alone does not admit the module to
 // the move, and with the row the module makes the move through its Do.
 func TestTheStartChecksTheRowOfAMove(t *testing.T) {
+	t.Parallel()
 	const mod = `{"key":"mod","when":{"all":[{"field":"$request.handler","eq":"app_mod"},{"field":"$request.action","in":[%s]}]},"then":{"effect":"allow"}}`
 	needs := []Need{{"mod_step", OpCreate}, {"mod_step", "finish"}}
 

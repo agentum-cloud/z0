@@ -32,6 +32,7 @@ func maskedRefunds(fid, shown, action, fields string) map[string]any {
 // get hides fields patches under a row that lists fields, and moves a record under a row that names the move only; neither step is refused for
 // the fields the get hid (18.13: a patch is the stored record with the patch laid over it).
 func TestAFlowStepOfAnAccountWhoseGetHidesFieldsRunsAsTheRealRequest(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		for _, c := range []struct {
 			name, shown, action, fields, step, field string // the step names the refund by %s

@@ -317,6 +317,8 @@ func cellarSpy(_ context.Context, req Request) {
 func str(v any) string { s, _ := v.(string); return s }
 
 // A Hook and a Rule see the Secret (rec, Old, New) though no answer holds it.
+//
+//testhygiene:serial writes seenByHook, package state other tests share; writes seenByRule, package state other tests share
 func TestSecretIsSeenByHooksAndRules(t *testing.T) {
 	onEachStore(t, func(t *testing.T, app func(...Interface) (string, model.Store)) {
 		seenByHook, seenByRule = nil, nil

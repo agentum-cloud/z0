@@ -81,6 +81,8 @@ func wantScope(t *testing.T, what string, code int, h http.Header, body, scope s
 }
 
 // TestTheScopeNamesComeFromTheSchema: one scope per action endpoint and the ones a schema declares, listable from Go, and "read" cannot be a move.
+//
+//testhygiene:serial writes wrongMoves, package state other tests share
 func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 	wrongMoves = nil // the moves of Wrong are a package global: start clean and leave it clean, so a second run (-count) sees no move
 	t.Cleanup(func() { wrongMoves = nil })
@@ -158,6 +160,7 @@ func TestAnImmutableResourceListsTheScopesOfItsOperations(t *testing.T) {
 // TestTheScopeCheckIsPerToken: a token whose Principal.CheckScopes is false and that holds no name of the catalogue is not checked, one whose
 // CheckScopes is true is (scopes_auto_test.go: one that holds a name of the catalogue is too). A request with no principal is never checked.
 func TestTheScopeCheckIsPerToken(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}})
 		if c, _, b := f.call("n-u|openid profile", "POST", "/purchases", `{}`); c != 201 {
@@ -180,6 +183,7 @@ func TestTheScopeCheckIsPerToken(t *testing.T) {
 // reads; a `pay` token reads nothing and cannot create; a `create` token answers 201 with its record and then reads nothing, its own
 // records included; a token with no scope of it (or only an IdP's own names) is asked for purchases:read.
 func TestScopeExactName(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}})
 		_, _, b := f.call("admin|purchases:create purchases:update", "POST", "/purchases", `{}`)
@@ -239,6 +243,7 @@ func (Strongbox) Fields() []Field {
 // TestAWriteNeedsTheScopeOfItsMove: the route, a raw PATCH of the edge and a plain edit each ask for their own scope; a move and an edit
 // need both.
 func TestAWriteNeedsTheScopeOfItsMove(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}})
 		fresh := func() string {
@@ -293,6 +298,7 @@ func TestAWriteNeedsTheScopeOfItsMove(t *testing.T) {
 // token that holds purchases:read but not the scope of the write is told which one it lacks when the rows let it get the record (one that
 // holds neither is told nothing: the next test), and the record is not found when the rows hide it.
 func TestAWriteReadsItsTargetUnderItsOwnScope(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}}, owned)
 		fresh := func() string {
@@ -354,6 +360,7 @@ func TestAWriteReadsItsTargetUnderItsOwnScope(t *testing.T) {
 // the scope check of every ask of the write. A checked token that holds no scope of purchases gets the one 404 on a write whether the id is
 // live (a new one, a paid one: the scope named by a refusal would tell the state) or absent, and whether the rows allow the write or deny it.
 func TestATokenWithNoScopeOfTheResourceLearnsNothingFromAWrite(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}}, owned)
 		fresh := func() string {
@@ -392,6 +399,7 @@ func TestATokenWithNoScopeOfTheResourceLearnsNothingFromAWrite(t *testing.T) {
 // resource as well as the rows (check A), so a token that may not read customers cannot probe which ids exist by creating an invoice: its
 // answer is the one an absent target gets.
 func TestANewReferenceAsksTheScopeOfItsTargetsRead(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Customer{}, Invoice{}})
 		_, _, b := f.call("admin|customers:create", "POST", "/customers", `{"name":"c"}`)
@@ -414,6 +422,7 @@ func TestANewReferenceAsksTheScopeOfItsTargetsRead(t *testing.T) {
 // TestTheRuleIsAskedBeforeTheScope: a denial stays a denial, so a token without the scope is not told to ask for it when the rule would
 // refuse it anyway; and the control of a move the token lacks the scope for is kept, unless the rule denies it.
 func TestTheRuleIsAskedBeforeTheScope(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}}, owned)
 		_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
@@ -450,6 +459,7 @@ func TestTheRuleIsAskedBeforeTheScope(t *testing.T) {
 
 // TestTheScopeCheckHoldsOnMCP: the hop of /mcp to the API keeps the token's scopes, so a tool is refused as the route is.
 func TestTheScopeCheckHoldsOnMCP(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, scopeToken, []Interface{Purchase{}})
 	ts := httptest.NewServer(f.app)
 	t.Cleanup(ts.Close)

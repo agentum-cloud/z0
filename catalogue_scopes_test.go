@@ -135,6 +135,7 @@ func (w *flowWorld) rowRequest(o Operation) (method, path, body string, h []stri
 // rule refuses them before the scope), a token that holds ONLY the row's Scope passes the scope layer through the real route (the request commits),
 // and a token that holds every OTHER name of its resource is refused with 403 insufficient_scope naming that Scope alone.
 func TestEveryRowIsCheckedThroughItsRoute(t *testing.T) {
+	t.Parallel()
 	schemas := []Interface{Purchase{}, Rot{}, Claim{}, Chronicle{}}
 	ops, err := Operations(schemas)
 	if err != nil {

@@ -173,6 +173,7 @@ func obj(s string) map[string]any {
 
 // TestAVersionIsNeverWritten: a version, in force or not, refuses every write but create and delete, by every road; its row is unchanged.
 func TestAVersionIsNeverWritten(t *testing.T) {
+	t.Parallel()
 	eachKind(t, func(t *testing.T, e *verEnv) {
 		k := e.k
 		p := e.parent()
@@ -232,6 +233,7 @@ func TestAVersionIsNeverWritten(t *testing.T) {
 // TestThePointerMovesByActivateAlone: the pointer is written by the action of the parent: no PATCH, PUT or create names it; the action
 // refuses null, the version in force, another parent's version and a version that is not there.
 func TestThePointerMovesByActivateAlone(t *testing.T) {
+	t.Parallel()
 	eachKind(t, func(t *testing.T, e *verEnv) {
 		k := e.k
 		p, q := e.parent(), e.parent()
@@ -277,6 +279,7 @@ func TestThePointerMovesByActivateAlone(t *testing.T) {
 // TestARefusedActivateLearnsNothingOfTheVersion: a caller who may get the parent but whose table refuses activate is answered 403 whatever
 // version it names: one of this parent, another parent's, one that is not there (no 422 that tells them apart).
 func TestARefusedActivateLearnsNothingOfTheVersion(t *testing.T) {
+	t.Parallel()
 	eachKindWith(t, noActivate(), func(t *testing.T, e *verEnv) {
 		k := e.k
 		p, q := e.parent(), e.parent()
@@ -298,6 +301,7 @@ func TestARefusedActivateLearnsNothingOfTheVersion(t *testing.T) {
 
 // TestTwoActivatesOneRevision: two activates with one If-Match end with one 200 and one 412; without If-Match the answer is 428.
 func TestTwoActivatesOneRevision(t *testing.T) {
+	t.Parallel()
 	eachKind(t, func(t *testing.T, e *verEnv) {
 		k := e.k
 		for range 6 {
@@ -333,6 +337,7 @@ func TestTwoActivatesOneRevision(t *testing.T) {
 
 // TestActivateCrossingDeleteOfV: an activate of V and a delete of V that cross never leave a pointer to a deleted V.
 func TestActivateCrossingDeleteOfV(t *testing.T) {
+	t.Parallel()
 	eachKind(t, func(t *testing.T, e *verEnv) {
 		k := e.k
 		for range 12 {
@@ -362,6 +367,7 @@ func TestActivateCrossingDeleteOfV(t *testing.T) {
 
 // TestDeleteOfTheVersionInForce: the version in force is 409 referenced; any other is deleted.
 func TestDeleteOfTheVersionInForce(t *testing.T) {
+	t.Parallel()
 	eachKind(t, func(t *testing.T, e *verEnv) {
 		k := e.k
 		p := e.parent()
@@ -378,6 +384,7 @@ func TestDeleteOfTheVersionInForce(t *testing.T) {
 
 // TestRollbackIsActivateOfAnOldVersion: an old version is put in force again by the same action, then the version after it is not in force.
 func TestRollbackIsActivateOfAnOldVersion(t *testing.T) {
+	t.Parallel()
 	eachKind(t, func(t *testing.T, e *verEnv) {
 		k := e.k
 		p := e.parent()
@@ -396,6 +403,8 @@ func TestRollbackIsActivateOfAnOldVersion(t *testing.T) {
 
 // TestActivateIsJudgedByTheParentsTable: the table in force of decision judges the activate (a person it does not allow is refused), and the
 // Needs of a handler are asked of the table the activation would put in force.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestActivateIsJudgedByTheParentsTable(t *testing.T) {
 	_, opt := plugHandler(Handler{Name: "app_mod", Needs: []Need{{"mod_rowed", OpCreate}}})
 	a, _ := modApp(t, owned, opt)

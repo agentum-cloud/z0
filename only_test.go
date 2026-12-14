@@ -124,6 +124,7 @@ func TestTheHandlersDoMakesItsOnlyWrites(t *testing.T) {
 // A Hook of another resource, in a person's request, cannot create a chore through its Writer: the whole write is refused.
 // A flow step that creates one is refused too: the run is an incident.
 func TestAHookWriterAndAFlowStepCannotMakeAnOnlyCreate(t *testing.T) {
+	t.Parallel()
 	quickPoll(t)
 	w, _ := onlyWorld(t, choreOnly, owned, withOpenFlowRules())
 	if err := Do(w.app.Context(t.Context()), As(ann), create("chore_note", map[string]any{"mode": "create"})); !errors.Is(err, ErrForbidden) {

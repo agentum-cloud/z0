@@ -48,6 +48,7 @@ func init() { rowsOf[reflect.TypeOf(Approver{})] = "[" + allowRow + "]" }
 
 // 18.27a F5: a Hook's Writer.Patch of a record of an Immutable resource fails, whatever the record: the guard of an Immutable resource comes first.
 func TestAHooksWriterCannotPatchAnImmutableRecord(t *testing.T) {
+	t.Parallel()
 	url := scratch(t)
 	schemas := []Interface{Approver{}, Frozen{}}
 	exec(t, url, seededDDL(t, schemas))
@@ -68,6 +69,7 @@ func TestAHooksWriterCannotPatchAnImmutableRecord(t *testing.T) {
 // 18.27a G1: Resource.Immutable holds off HTTP: a Do and a Hook's Writer cannot update, patch, restore or move a record of it either
 // (a Go error, no wire code); a delete still passes; the HTTP answers are what they were.
 func TestAnImmutableResourceHoldsInADoAndInAHooksWriter(t *testing.T) {
+	t.Parallel()
 	url := scratch(t)
 	schemas := []Interface{Frozen{}}
 	exec(t, url, seededDDL(t, schemas))

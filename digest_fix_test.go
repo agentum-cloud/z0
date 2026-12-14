@@ -54,6 +54,8 @@ var mergePatch = []string{"Content-Type", "application/merge-patch+json"}
 
 // Go-must: the engine owns the digest and the hint on EVERY write: what a Hook leaves in them on a patch or a replace is
 // put back as stored. A forged digest on a pending key does not authenticate; a cleared one does not make an active key pending again.
+//
+//testhygiene:serial writes forge, package state other tests share
 func TestAHookCannotForgeOrClearTheDigestOnAnUpdate(t *testing.T) {
 	digestAppOf(t, []Interface{ForgingKey{}}, func(t *testing.T, u string, store model.Store) {
 		t.Cleanup(stopForge)

@@ -90,6 +90,7 @@ func highID(t *testing.T, body string) string {
 // plain delete carry no member at all, and the collection and the batch (which are never high impact) carry none. In the request
 // body of /batch the variant of such an operation is marked, and no other.
 func TestAHighImpactRowIsMarkedOnEverySurface(t *testing.T) {
+	t.Parallel()
 	ops, err := Operations([]Interface{Purchase{}, Deed{}})
 	if err != nil {
 		t.Fatal(err)
@@ -207,6 +208,7 @@ func TestAHighImpactRowIsMarkedOnEverySurface(t *testing.T) {
 
 // TestAnAppWithNoHighImpactRowWritesNoMember: no OpenAPI extension and no control member, so its documents are what they were.
 func TestAnAppWithNoHighImpactRowWritesNoMember(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Jotting{}})
 		id := highID(t, func() string { _, _, b := hdo(t, "POST", ts.URL+"/jottings", `{}`); return b }())
@@ -247,6 +249,7 @@ func TestHighImpactNamesOnlyTheDelete(t *testing.T) {
 // TestAControlIsMarkedExactlyWhenItsCatalogueRowIsHighImpact: the one source. Over every record and collection of the schemas below,
 // a control carries high_impact if and only if the catalogue row of the same resource and name has the effect high_impact.
 func TestAControlIsMarkedExactlyWhenItsCatalogueRowIsHighImpact(t *testing.T) {
+	t.Parallel()
 	schemas := []Interface{Purchase{}, Deed{}, Jotting{}}
 	ops, err := Operations(schemas)
 	if err != nil {

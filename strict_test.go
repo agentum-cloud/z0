@@ -43,6 +43,7 @@ var mergeHdr = []string{"Content-Type", "application/merge-patch+json"}
 // TestAStrictFieldOverREST: the create starts at the Default, a plain PATCH and PUT of the field are refused unless they are an edge,
 // and a refusal says action_refused after the version is checked.
 func TestAStrictFieldOverREST(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Shipment{}})
 		if c, _, b := hdo(t, "POST", ts.URL+"/shipments", `{"status":"shipped"}`); c != 400 || !strings.Contains(b, "action_refused") {
@@ -79,6 +80,7 @@ func TestAStrictFieldOverREST(t *testing.T) {
 // TestABatchJudgesStrictMovesInOrder: [pay, ship] is the walk new, paid, shipped; [ship, pay] fails at its first item and, the batch
 // being atomic, leaves the record where it was.
 func TestABatchJudgesStrictMovesInOrder(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Shipment{}})
 		one := newShipment(t, ts.URL)
@@ -109,6 +111,7 @@ var strictWrongMoves []Action
 func (StrictWrong) Fields() []Field   { return strictWrong }
 func (StrictWrong) Actions() []Action { return strictWrongMoves }
 
+//testhygiene:serial writes strictWrong, package state other tests share; writes strictWrongMoves, package state other tests share
 func TestAStrictFieldIsRefusedAtStartWithoutItsParts(t *testing.T) {
 	to := []Action{Act("proceed").Sets("s", "b").From("a")}
 	for want, tc := range map[string]struct {

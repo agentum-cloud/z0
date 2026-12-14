@@ -91,6 +91,8 @@ func (f *authFixture) post(t *testing.T, path, body, tok string) {
 
 // A Rule reads the kind of the principal, and the agent behind the write, as Request.Kind and Request.Via; a verifier that says nothing
 // is unknown, never a person.
+//
+//testhygiene:serial writes dealAsked, package state other tests share
 func TestARuleReadsTheKindAndTheAgentOfTheRequest(t *testing.T) {
 	f := newAuth(t, kindVerifier, []Interface{Deal{}})
 	for tok, want := range map[string]dealAsk{
@@ -108,6 +110,8 @@ func TestARuleReadsTheKindAndTheAgentOfTheRequest(t *testing.T) {
 }
 
 // A request with no Principal (no WithAuth) is unknown.
+//
+//testhygiene:serial writes dealAsked, package state other tests share
 func TestARequestWithNoPrincipalIsUnknown(t *testing.T) {
 	_, ts := postgresApp(t, []Interface{Deal{}})
 	takeAsks()
@@ -120,6 +124,8 @@ func TestARequestWithNoPrincipalIsUnknown(t *testing.T) {
 }
 
 // MCP over HTTP carries the kind of the token.
+//
+//testhygiene:serial writes dealAsked, package state other tests share
 func TestMCPCarriesTheKindOfTheToken(t *testing.T) {
 	var created bool // the probe that draws the controls asks the rule as well: every ask carries the kind
 	for _, k := range mcpCreateAsks(t, "agent") {
@@ -134,6 +140,8 @@ func TestMCPCarriesTheKindOfTheToken(t *testing.T) {
 }
 
 // MCP over HTTP acts at most as an agent: a person's token is judged as an agent, as over stdio; an agent and a service keep theirs.
+//
+//testhygiene:serial writes dealAsked, package state other tests share
 func TestMCPKindAtMostAgent(t *testing.T) {
 	for tok, want := range map[string]Kind{"person": KindAgent, "agent": KindAgent, "service": KindService, "unknown": KindUnknown} {
 		asks := mcpCreateAsks(t, tok)
@@ -225,6 +233,7 @@ func (Filer) Hook() Hook {
 	}
 }
 
+//testhygiene:serial writes dealAsked, package state other tests share
 func TestAWritersInnerWriteCarriesTheKind(t *testing.T) {
 	f := newAuth(t, kindVerifier, []Interface{Deal{}, Filer{}})
 	for _, tok := range []string{"person", "agent", "service", "unknown"} {
@@ -296,6 +305,8 @@ func dealPost(p *Principal, title string) apiCall {
 // A handler's api: a request with WithAuthority(As(p)) runs as p, its kind kept, never narrowed (18.4a: presence is the direct row), and
 // never raised (unknown stays unknown, and so does a word that is not a kind, "system" included); one without is the handler's own write,
 // with no actor and the kind unknown (D234).
+//
+//testhygiene:serial writes dealAsked, package state other tests share
 func TestAHandlerAPIRunsAsItsAuthorityWithNoNarrowing(t *testing.T) {
 	calls := []apiCall{
 		dealPost(&Principal{Actor: "pat", Kind: KindPerson, Via: "bot"}, "p"),
@@ -330,6 +341,8 @@ func TestAHandlerAPIRunsAsItsAuthorityWithNoNarrowing(t *testing.T) {
 
 // The Scopes and CheckScopes of WithPrincipal reach the handler's api: a read-only principal reads and cannot write, one with the create
 // scope creates, and none of them gets more than it holds.
+//
+//testhygiene:serial writes dealAsked, package state other tests share
 func TestAHandlerAPIChecksTheScopesOfWithPrincipal(t *testing.T) {
 	read := &Principal{Actor: "pat", Scopes: []string{"deals:list", "deals:read"}, CheckScopes: true}
 	write := &Principal{Actor: "pat", Scopes: []string{"deals:create"}, CheckScopes: true}
@@ -346,6 +359,8 @@ func TestAHandlerAPIChecksTheScopesOfWithPrincipal(t *testing.T) {
 }
 
 // A word that is not one of the four kinds is unknown on every route a principal takes: REST, /batch, MCP over HTTP and stdio.
+//
+//testhygiene:serial writes dealAsked, package state other tests share
 func TestAWordThatIsNotAKindIsUnknown(t *testing.T) {
 	f := newAuth(t, kindVerifier, []Interface{Deal{}})
 	a := authConfig{resource: authRes, verify: kindVerifier}
@@ -371,6 +386,8 @@ func TestAWordThatIsNotAKindIsUnknown(t *testing.T) {
 }
 
 // A10: the public ServeHTTP reads no WithAuthority: the request runs with no actor and no kind.
+//
+//testhygiene:serial writes dealAsked, package state other tests share
 func TestWithAuthorityIsIgnoredByServeHTTP(t *testing.T) {
 	a, err := pgNew(t, []Interface{Deal{}}, allowAllSeed([]Interface{Deal{}})...)
 	if err != nil {
@@ -448,6 +465,8 @@ func TestParseKindIsTheOneVocabulary(t *testing.T) {
 
 // A verifier that returns "system" gets unknown on every path: TestAWordThatIsNotAKindIsUnknown runs it over REST, /batch, MCP
 // and stdio ("system" is one of its words); here the principal a rule reads carries unknown as well.
+//
+//testhygiene:serial writes dealAsked, package state other tests share
 func TestAVerifiersSystemKindIsUnknown(t *testing.T) {
 	f := newAuth(t, func(context.Context, string) (Principal, error) {
 		return Principal{Actor: "u", Kind: "system", Scopes: []string{"deals:view", "deals:write"}, Audience: bothAud}, nil
@@ -467,6 +486,8 @@ func TestAVerifiersSystemKindIsUnknown(t *testing.T) {
 
 // A handler's write-back without WithAuthority reaches the rule as the handler's own write: no actor, the kind unknown (D234; it was a
 // service before 18.4a, round table 55 B).
+//
+//testhygiene:serial writes dealAsked, package state other tests share
 func TestAHandlersWriteBackIsUnknownWithNoActor(t *testing.T) {
 	if codes := inAHandler(t, []apiCall{dealPost(nil, "wb")}); len(codes) != 1 || codes[0] != 201 {
 		t.Fatalf("%v", codes)
@@ -568,6 +589,8 @@ func TestTheInvoiceMailerRowAdmitsOnlyItsHandler(t *testing.T) {
 }
 
 // The mcp command over stdio with neither Z0_ACTOR nor WithAuth has no actor and is unknown; with Z0_ACTOR it is that actor, unknown as well.
+//
+//testhygiene:serial writes dealAsked, package state other tests share
 func TestStdioWithoutAnActorIsUnknown(t *testing.T) {
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +

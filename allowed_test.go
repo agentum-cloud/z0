@@ -168,6 +168,8 @@ func verdictVerifier(_ context.Context, tok string) (Principal, error) { return 
 
 // The answer of Allowed is the answer of the real request of the same principal, whatever its shape, and the rule is asked the same request
 // with the same principal: the one builder, no second path.
+//
+//testhygiene:serial writes portalAnswers, package state other tests share; writes verdictLog, package state other tests share
 func TestAllowedAnswersAsTheRealRequestWould(t *testing.T) {
 	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}})
 	for _, tok := range []string{"person", "agent", "service", "delegated", "unknown", "system", "scoped"} {
@@ -232,6 +234,8 @@ func TestAllowedAnswersAsTheRealRequestWould(t *testing.T) {
 
 // The floor: a kind no token has, an unknown one, an empty actor and an invalid one are refused; a kind wider than the principal's cannot be
 // claimed in the request, and an actor named in it is not the principal.
+//
+//testhygiene:serial writes portalAnswers, package state other tests share; writes verdictLog, package state other tests share
 func TestAllowedKeepsTheFloorAndNeverWidens(t *testing.T) {
 	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}})
 	ctx := f.app.carry(t.Context())
@@ -274,6 +278,8 @@ func TestAllowedKeepsTheFloorAndNeverWidens(t *testing.T) {
 
 // Inside a Hook it answers about a second principal; the outer request's own token (and its scope check) is not the second principal's, and
 // the question asked after the hook has returned is refused.
+//
+//testhygiene:serial writes portalAnswers, package state other tests share
 func TestAllowedInsideAHook(t *testing.T) {
 	portalAnswers.got = map[string]error{}
 	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}})
@@ -370,6 +376,8 @@ func createPortal(h http.Handler, title string) int {
 // On PostgreSQL a Hook that asks about 1,000 requests at once, each inside its SERIALIZABLE transaction, writes nothing (no verdict row) and
 // fails none; pg_locks is sampled DURING each run: the question takes no lock beyond what the plain create takes (no waiting lock, no
 // relation lock stronger than a write's, no tuple or advisory lock), and the time with and without it is logged.
+//
+//testhygiene:serial writes portalAnswers, package state other tests share
 func TestAllowedInAHookWritesNothingOnPostgres(t *testing.T) {
 	h, pool := portalServer(t)
 	var bad atomic.Int32
@@ -441,6 +449,8 @@ func TestAllowedInAHookWritesNothingOnPostgres(t *testing.T) {
 
 // A Hook that asks from several goroutines at once, through a rule that reads, shares the one connection of its transaction: the questions
 // and the hook's own reads go one at a time (run under -race: no data race, no "conn busy").
+//
+//testhygiene:serial writes portalAnswers, package state other tests share
 func TestAllowedFromSeveralGoroutinesOfAHook(t *testing.T) {
 	h, _ := portalServer(t)
 	var wg sync.WaitGroup
@@ -580,6 +590,8 @@ func TestAllowedRefusesWhatNoRealRequestIs(t *testing.T) {
 
 // A hook of a real request that asks takes no second connection: with a pool smaller than the callers every request is answered (a View of
 // its own would wait for a connection the request holds).
+//
+//testhygiene:serial writes portalAnswers, package state other tests share
 func TestAllowedFromAHookTakesNoSecondConnection(t *testing.T) {
 	portalAnswers.got = map[string]error{}
 	schemas := []Interface{Verdict{}, Portal{}}

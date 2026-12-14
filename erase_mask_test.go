@@ -156,6 +156,8 @@ func agedGroup(t *testing.T, pool *pgxpool.Pool, base, transfers string) (dept s
 // Law: Reference.due_closure_erasable. M4 of the G4 security review: z0.data.erase_set_max caps the set one round erases. A due record whose closure
 // alone passes the cap is skipped, with a line at Error that names it, and the pass goes on to the record nobody names; the records that keep it
 // (here three wardens the rows refuse to erase) stay with it.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestTheEraseSetCapSkipsAClosureThatPassesIt(t *testing.T) {
 	src := map[string]string{"z0.data.erase_set_max": "2", "z0.data.erase_after@dept": day1, "z0.data.erase_after@warden": day1}
 	a, ts, pool := retWorld(t, []Interface{Dept{}, Warden{}}, src)
@@ -184,6 +186,7 @@ func TestTheEraseSetCapSkipsAClosureThatPassesIt(t *testing.T) {
 // M4: a closure that is larger than the cap only because its referrers are due too is erased in rounds, the referrers first: no due record
 // starves behind the cap.
 func TestTheEraseSetCapLetsARoundsWorkErasePartOfTheGroup(t *testing.T) {
+	t.Parallel()
 	src := map[string]string{"z0.data.erase_set_max": "2", "z0.data.erase_after@dept": day1, "z0.data.erase_after@transfer": day1}
 	a, ts, pool := retWorld(t, []Interface{Dept{}, Transfer{}}, src)
 	big, kids := agedGroup(t, pool, ts.URL, "transfers")

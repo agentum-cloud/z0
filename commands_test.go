@@ -16,6 +16,7 @@ import (
 // The README table and the doc comment of Run name every command of the table of commands.go, so a command cannot be added in one
 // place only.
 func TestCommandListIsTheSameEverywhere(t *testing.T) {
+	t.Parallel()
 	readme, err := os.ReadFile("README.md")
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +44,8 @@ func TestCommandListIsTheSameEverywhere(t *testing.T) {
 
 // run and migrateCommand dispatch only what the table lists: a command whose row is gone is unknown (exit 2 and the usage), and a
 // word that no row has never was one.
+//
+//testhygiene:serial writes commands, package state other tests share
 func TestOnlyTheTableDispatches(t *testing.T) {
 	for _, w := range [][]string{{"bogus"}, {"migrate"}, {"migrate", "bogus"}, {"hash"}, {}} {
 		if known(w...) {
@@ -61,6 +64,8 @@ func TestOnlyTheTableDispatches(t *testing.T) {
 }
 
 // A row of the table with no dispatch is refused, not served: only serve is the fall-through. That holds for a migrate row as well.
+//
+//testhygiene:serial writes commands, package state other tests share
 func TestARowWithoutDispatchIsRefused(t *testing.T) {
 	all := commands
 	t.Cleanup(func() { commands = all })

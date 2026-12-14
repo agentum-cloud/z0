@@ -126,6 +126,7 @@ func codeOf(row map[string]any) string {
 // TestMatchedAtRegistration: a record approved before the run reaches the wait is seen by the registration, in its own transaction: the wait is made
 // matched, the run does not park, and the next step is made once.
 func TestMatchedAtRegistration(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		rec := w.refund(`{"amount":100}`)
@@ -154,6 +155,7 @@ func TestMatchedAtRegistration(t *testing.T) {
 // TestTimeoutIsIncidentNoSend: a wait that is not matched by its deadline ends in timeout, the run is an incident (wait_timeout, kept on the row of
 // the step), and what follows the wait is never sent.
 func TestTimeoutIsIncidentNoSend(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)
@@ -179,6 +181,7 @@ func TestTimeoutIsIncidentNoSend(t *testing.T) {
 // paid already is not seen paid: the condition is undetermined, the wait goes on to its deadline and ends in timeout. With the field shown it is
 // matched at once (the control), so the mask is the only difference.
 func TestUntilIsJudgedOnWhatTheRunReads(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		for _, c := range []struct{ shown, ends string }{{`["amount","note"]`, fl.RunIncident}, {`["amount","note","status"]`, fl.RunDone}} {
@@ -206,6 +209,7 @@ func TestUntilIsJudgedOnWhatTheRunReads(t *testing.T) {
 // TestTimeoutOnlyIfNotTrue: an approval that commits between the timer and the settle wins: at the settle `until` is TRUE, and TRUE is matched
 // whatever the clock says.
 func TestTimeoutOnlyIfNotTrue(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		var w *flowWorld
@@ -239,6 +243,7 @@ func TestTimeoutOnlyIfNotTrue(t *testing.T) {
 // TestLevelNotEdge: the wait is on the state of the record when it is settled, not on what was written: an approval that is taken back before the
 // settle leaves the run waiting.
 func TestLevelNotEdge(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		var closed atomic.Bool
@@ -271,6 +276,7 @@ func TestLevelNotEdge(t *testing.T) {
 
 // TestUndeterminedKeepsWaiting: a condition on a field that is NULL is not TRUE: the run goes on waiting, sends nothing, and the deadline ends it.
 func TestUndeterminedKeepsWaiting(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)
@@ -290,6 +296,7 @@ func TestUndeterminedKeepsWaiting(t *testing.T) {
 // TestStepRowAfterMatch: the row of the step that follows a wait is made when the wait has ended, so a wait longer than the window of the key does
 // not use the window up: the send is made, lost, made again under the same key, once.
 func TestStepRowAfterMatch(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		tuneOf(t).flowPoll.Set(50 * time.Millisecond)
@@ -334,6 +341,7 @@ func TestStepRowAfterMatch(t *testing.T) {
 // TestWaitSurvivesRestart: the row of the wait is the state: a second runner (another delivery of the run, as after a restart) finds it, registers
 // nothing and waits; the approval then ends the one wait and the run goes on once.
 func TestWaitSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)
@@ -357,6 +365,7 @@ func TestWaitSurvivesRestart(t *testing.T) {
 // TestPollSettlesWithinP: with no wake (the lookup of the waits of a written record answers none), the run's own row looks again within P and
 // settles the wait: a poll settle leaves woken_by empty.
 func TestPollSettlesWithinP(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).flowWaitPollTest.Set(300 * time.Millisecond)
 		t.Cleanup(func() { tuneOf(t).flowWaitPollTest.Set(0) })
@@ -389,6 +398,7 @@ func TestPollSettlesWithinP(t *testing.T) {
 // TestWaitDeadlineIsAbsoluteAndBounded: a wait that names no timeout gets the setting's (7 days), stored as an instant of the database's clock,
 // kind duration; the setting itself cannot exceed 90 days.
 func TestWaitDeadlineIsAbsoluteAndBounded(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		rec := w.refund(`{"amount":100}`)
@@ -420,6 +430,7 @@ func (w *flowWorld) engineWait(run, method, body string) (int, string) {
 
 // TestSettleOnlyFromWaiting: a wait that has ended is not settled again, whatever the write says.
 func TestSettleOnlyFromWaiting(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		rec := w.refund(`{"amount":100}`)
@@ -442,6 +453,7 @@ func TestSettleOnlyFromWaiting(t *testing.T) {
 // TestLatePollAfterMatchKeepsMatched: a wait that matched stays matched: the record taken back and the deadline gone by, a late poll finds the
 // wait ended, and the exit is the one.
 func TestLatePollAfterMatchKeepsMatched(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)
@@ -466,6 +478,7 @@ func TestLatePollAfterMatchKeepsMatched(t *testing.T) {
 // TestRegistrationReadRefused: a run that may not read the record it waits for has no wait: the registration is refused before `until` is judged,
 // the step is failed wait_read_refused, the run an incident, and nothing is sent.
 func TestRegistrationReadRefused(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		rec := w.refund(`{"amount":100}`)
@@ -517,6 +530,7 @@ func TestReadAsRunAsksAsAllowedDoes(t *testing.T) {
 
 // TestWaitRecordGone: a record that is deleted while a run waits for it ends the wait gone and the run in an incident (wait_record_gone).
 func TestWaitRecordGone(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)
@@ -593,6 +607,7 @@ func countLookups(t *testing.T, mu *sync.Mutex, got map[string]int, then func(ne
 // order shifted at random), and every wait is matched, though P is five minutes: the registration reads the record and the write's Match reads
 // the waits, each in its own SERIALIZABLE transaction, so one of them sees the other or the database aborts one and the retry does.
 func TestNoLostWake(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("approve", waitDef(paidUntil, "1h"))
@@ -635,6 +650,7 @@ func TestNoLostWake(t *testing.T) {
 // TestSettleOnce: the timer (the poll), the wake and the approval together, and the wake delivered again, end the wait once: one settle, one step row,
 // one effect.
 func TestSettleOnce(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)
@@ -673,6 +689,7 @@ func TestSettleOnce(t *testing.T) {
 // TestCrashAfterSettle: the delivery that settled the wait dies before it does the next step (the requests after the settle fail): the run's own row
 // finds the wait matched and does the next step, once.
 func TestCrashAfterSettle(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		tuneOf(t).flowPoll.Set(50 * time.Millisecond)
@@ -718,6 +735,7 @@ func TestCrashAfterSettle(t *testing.T) {
 // TestStaleWakeOnLaterWait: a run waits twice for the same record in a row; a wake of the first delivered again while it waits the second settles
 // the second by what the record is now: not yet, so it waits on, and the real write then ends it once.
 func TestStaleWakeOnLaterWait(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		def := `{"trigger":{"type":"refund.patch"},"steps":[` +
 			`{"stepId":"first","wait":{"record":{"resource":"refund","id":"$input.id"},"until":` + paidUntil + `,"timeout":"1h"}},` +
@@ -745,6 +763,7 @@ func TestStaleWakeOnLaterWait(t *testing.T) {
 // TestWakeRetiredVersion: the wake does not look at which version is in force: a run of a version that was retired meanwhile wakes and ends, and the
 // write that woke it starts the runs of the version in force only.
 func TestWakeRetiredVersion(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid := w.make("/flows", `{"name":"versions","one_run_per_record":false}`)
@@ -769,6 +788,7 @@ func TestWakeRetiredVersion(t *testing.T) {
 
 // TestWakeByAnotherFlow: the write that ends the wait is made by a run of another flow: the wake does not ask who wrote.
 func TestWakeByAnotherFlow(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		rec := w.refund(`{"amount":100}`)
@@ -789,6 +809,7 @@ func TestWakeByAnotherFlow(t *testing.T) {
 
 // TestOtherRecordNoWake: a write of a record nobody waits for leaves no wake row (no delivery looks at the waits); a write of the one waited for does.
 func TestOtherRecordNoWake(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		got := map[string]int{}
@@ -816,6 +837,7 @@ func TestOtherRecordNoWake(t *testing.T) {
 // TestWakeRowNeverWaits: a wake that settles nothing (the record is still not what the wait wants) is delivered once and ends: it does not ask to be
 // delivered again, though the retry delay is shortened to 50 ms.
 func TestWakeRowNeverWaits(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).flowPoll.Set(50 * time.Millisecond)
 		old := tuneOf(t).tuneOutbox.Load()
@@ -844,6 +866,7 @@ func TestWakeRowNeverWaits(t *testing.T) {
 
 // TestTriggerAndWakeOnce: a write that starts a run of one flow and wakes a run of another does both, each once.
 func TestTriggerAndWakeOnce(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		rec := w.refund(`{"amount":100}`)
@@ -868,6 +891,7 @@ func TestTriggerAndWakeOnce(t *testing.T) {
 // TestEveryWriteLeavesWakeRow: three writes of the record, the first wake row still pending (the deliveries are held), leave three rows: an
 // approval, its withdrawal and a second approval each have their own, none is dropped for the pending one.
 func TestEveryWriteLeavesWakeRow(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		got := map[string]int{}
@@ -904,6 +928,7 @@ func TestEveryWriteLeavesWakeRow(t *testing.T) {
 // TestWakeSettleKeepsPollDeadline: a wake that settles nothing near the deadline writes nothing, and the run's own row, which never moved, still ends
 // the wait at the deadline.
 func TestWakeSettleKeepsPollDeadline(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).flowWaitPollTest.Set(5 * time.Second) // so the next look of the run's row is the deadline
 		old := tuneOf(t).tuneOutbox.Load()

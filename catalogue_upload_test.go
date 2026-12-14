@@ -17,6 +17,7 @@ import (
 // TestTheRowOfAnUploadIsWhatTheRouteAnswers: the answer of an upload is valid against the OutputSchema of its row, it has no JSON input,
 // and each code the route answers is among the Errors of the row and in the table of the problems.
 func TestTheRowOfAnUploadIsWhatTheRouteAnswers(t *testing.T) {
+	t.Parallel()
 	op := nodeOps(t, Claim{})["upload_claim_receipt"]
 	if op.ID == "" || op.InputSchema != nil || len(op.Fields) != 0 {
 		t.Fatalf("the row of the upload: %+v", op)

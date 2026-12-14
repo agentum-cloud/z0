@@ -26,6 +26,7 @@ func headersWithoutTheClock(h http.Header) string {
 // Disclosure: the full answer (status, headers but Date, body with the id masked) of a hook scope refusal on a record the actor
 // cannot get equals the one of an absent id, for put, patch, a move, delete, restore.
 func TestAHiddenHookScopeRefusalIsTheAnswerOfAnAbsentIdByteForByte(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Coffer{}})
 		const alice, bob = "n-alice|", "n-bob|"
@@ -73,6 +74,7 @@ func TestAHiddenHookScopeRefusalIsTheAnswerOfAnAbsentIdByteForByte(t *testing.T)
 
 // Without WithAuth: the body has the scope member and no header.
 func TestAHookScopeRefusalWithoutWithAuthHasNoChallengeHeader(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Coffer{}})
 		req, _ := http.NewRequest("POST", ts.URL+"/coffers", strings.NewReader(`{"owner":"x","mode":"create:scope"}`))
@@ -92,6 +94,7 @@ func TestAHookScopeRefusalWithoutWithAuthHasNoChallengeHeader(t *testing.T) {
 
 // A batch: the errors item of a create refused for scopes.
 func TestAHookScopeRefusalOfABatchCreateNamesItsItem(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Coffer{}})
 		c, h, b := f.call("n-alice|", "POST", "/batch", `{"operations":[{"resource":"coffers","op":"create","body":{"owner":"n-alice"}},{"resource":"coffers","op":"create","body":{"owner":"n-alice","mode":"create:scope"}}]}`)
@@ -116,6 +119,7 @@ func (Ajar) Hook() Hook {
 	}
 }
 func TestTheHookOfAClosedResourceAsksForScopesOnACreate(t *testing.T) {
+	t.Parallel()
 	f := newScoped(t, postgresApp, []Interface{Coffer{}, Ajar{}})
 	c, h, b := f.call("n-alice|", "POST", "/ajars", `{"text":"no"}`)
 	wantScope(t, "closed create, hook asks", c, h, b, "opens:x")

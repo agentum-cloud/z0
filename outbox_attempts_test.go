@@ -76,6 +76,7 @@ func until(t *testing.T, what string, ok func() bool) {
 // A handler with Attempts has its own number: 3 and 1 are dead after 3 and 1 calls, the default handler of the same event gets 10, and every
 // row keeps its own count.
 func TestAttemptsOfAHandlerAreItsOwn(t *testing.T) {
+	t.Parallel()
 	max := fastOutbox(t)
 	var pay, one, mail atomic.Int32
 	fail := func(n *atomic.Int32) func(context.Context, http.Handler, Event) error {
@@ -117,6 +118,7 @@ func TestAttemptsOfAHandlerAreItsOwn(t *testing.T) {
 
 // Waits are not attempts: twenty RetryAt on a handler of two attempts, then the delivery succeeds on the first attempt.
 func TestRetryAtIsNotCountedAgainstAttempts(t *testing.T) {
+	t.Parallel()
 	fastOutbox(t)
 	var calls atomic.Int32
 	h := th("waiter", func(context.Context, http.Handler, Event) error {
@@ -141,6 +143,7 @@ func TestRetryAtIsNotCountedAgainstAttempts(t *testing.T) {
 
 // A handler that waits and then fails is dead after its own number of failures, not before: one wait, then two failures of two attempts.
 func TestAFailureAfterAWaitCountsOnce(t *testing.T) {
+	t.Parallel()
 	fastOutbox(t)
 	var calls atomic.Int32
 	h := th("mixed", func(context.Context, http.Handler, Event) error {

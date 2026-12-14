@@ -43,6 +43,8 @@ func seenSince() []string {
 // of the hypermedia controls. A change of the spelling of one fails here. The outbox op column of a stored row is pinned on the
 // PostgreSQL by the suite of internal/postgres (emissionOfTheOps). "An unknown action is denied" has no test here: a rule is never asked one (the set is
 // these seven) and a batch with an unknown op answers 400 invalid_operation before any rule.
+//
+//testhygiene:serial writes journalSeen, package state other tests share
 func TestTheActionStringsAreFixed(t *testing.T) {
 	seven := []string{"get", "list", "create", "update", "patch", "delete", "restore"}
 	for i, a := range []model.Op{model.OpGet, model.OpList, model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore} {

@@ -168,6 +168,7 @@ func TestAJSONFieldThroughMCP(t *testing.T) {
 	}
 }
 
+//testhygiene:serial writes jsonBadField, package state other tests share
 func TestAJSONFieldInTheSurfaces(t *testing.T) {
 	if k := JSON("d").Info().Kind; k != "json" {
 		t.Errorf("Info kind %q", k)

@@ -110,6 +110,7 @@ func problem(rw http.ResponseWriter, status int, code string) {
 // TestEachOverTheBoundIsAnIncidentNeverAPrefix: a list of more records than each_max is the incident each_too_many, at the each, with no item row and no
 // send (M1); a list of exactly the bound runs every item.
 func TestEachOverTheBoundIsAnIncidentNeverAPrefix(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := eachWorld(t, mk, "3")
 		w.eachRows("big", 1, 2, 3, 4)
@@ -133,6 +134,7 @@ func TestEachOverTheBoundIsAnIncidentNeverAPrefix(t *testing.T) {
 
 // TestEachRunsOneItemAtATimeInOrder: the requests of the items are made in the order of the snapshot, the steps of one item before the next item.
 func TestEachRunsOneItemAtATimeInOrder(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		var log []string
@@ -171,6 +173,7 @@ func TestEachRunsOneItemAtATimeInOrder(t *testing.T) {
 // TestEachItemsAreJudgedEachAtItsOwnSend: a row that denies the payment of one item's refund only: the items before it ran, the run is an incident at
 // that item's step with not_allowed, and the items after it never ran.
 func TestEachItemsAreJudgedEachAtItsOwnSend(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := eachWorld(t, mk, "10")
 		w.eachRows("b", 10, 20, 30)
@@ -194,6 +197,7 @@ func TestEachItemsAreJudgedEachAtItsOwnSend(t *testing.T) {
 // TestEachRetryResumesAtTheFailedItem: the vendor refuses item 1's refund. The list is read once, for the run and for its retry (a chit made since is
 // not in it); the items done are never sent again; the failed one goes under the key of the next try, by its position: run:each:i:sub:try.
 func TestEachRetryResumesAtTheFailedItem(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		var keys []string
@@ -255,6 +259,7 @@ func TestEachRetryResumesAtTheFailedItem(t *testing.T) {
 // TestEachJoinOutputsAreReadLater: the join keeps the count and the failed (an item that ended in a refusal its step expects counts in failed); a
 // later step reads both.
 func TestEachJoinOutputsAreReadLater(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := eachWorld(t, mk, "10")
 		w.eachRows("b", 10, 20, 30)
@@ -282,6 +287,7 @@ func TestEachJoinOutputsAreReadLater(t *testing.T) {
 
 // TestEachTwoDeliveriesOneEffectPerItemSub: two runners drive the same run at once: one snapshot, and every item's refund is made once.
 func TestEachTwoDeliveriesOneEffectPerItemSub(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := eachWorld(t, mk, "10")
 		w.eachRows("b", 10, 20, 30)
@@ -312,6 +318,7 @@ func TestEachTwoDeliveriesOneEffectPerItemSub(t *testing.T) {
 // refund of item 1 has landed, so the answer may be lost); the next delivery goes on from the rows: every item has one refund, paid, and a send
 // repeated is under the key of its first (the stored answer), never a new one.
 func TestEachCancelledDeliveryThenRestartOneEffectPerItem(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		var keys []string
@@ -364,6 +371,7 @@ func TestEachCancelledDeliveryThenRestartOneEffectPerItem(t *testing.T) {
 // TestEachBodyWhenSkipsAnItem (F4): a body step with a `when` on the item is judged at each item: amounts 10, 20, 30 and `when $item.amount > 15`
 // skip item 0 (its row is skipped) and make two refunds; the run is done.
 func TestEachBodyWhenSkipsAnItem(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := eachWorld(t, mk, "10")
 		w.eachRows("b", 10, 20, 30)
@@ -385,6 +393,7 @@ func TestEachBodyWhenSkipsAnItem(t *testing.T) {
 // TestEachOverTheBytesOfAValueIsAnIncident: a list that is more bytes than a JSON value may hold is the incident each_too_large, at the each, never a
 // prefix and never a write the store refuses: no item runs.
 func TestEachOverTheBytesOfAValueIsAnIncident(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := eachWorld(t, mk, "10")
 		for range 2 {
@@ -409,6 +418,7 @@ func TestEachOverTheBytesOfAValueIsAnIncident(t *testing.T) {
 // 736 items is 1,048,064 bytes and fits a JSON value, that of 737 is 1,049,488 and does not. A list of 737 (small items: the snapshot itself fits) is
 // the incident each_too_large at the each at once, no item runs, and not a `driver` incident at the first compensation.
 func TestEachOverTheBytesOfThePlanIsAnIncident(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := eachWorld(t, mk, "1000")
 		w.eachRows("p", make([]int, 737)...)
@@ -437,6 +447,7 @@ func TestEachOverTheBytesOfThePlanIsAnIncident(t *testing.T) {
 // TestThePlanBoundCountsTheSnapshotsOfTheRun (rwf-2): the each that is being snapshotted counts its own n, an each already snapshotted its items (a
 // failed or missing snapshot none), so two each steps share one plan.
 func TestThePlanBoundCountsTheSnapshotsOfTheRun(t *testing.T) {
+	t.Parallel()
 	done := map[string]any{"status": fl.StepCompleted, "outcome": map[string]any{"ok": map[string]any{"items": []any{map[string]any{}, map[string]any{}, map[string]any{}}}}}
 	rows := map[string]map[string]any{
 		fl.SnapshotNode("a"): done,
@@ -453,6 +464,7 @@ func TestThePlanBoundCountsTheSnapshotsOfTheRun(t *testing.T) {
 // TestEachCompensationUndoesItemsLastFirst: compensate undoes the items last first, each item's steps last first, then the steps before the each; the
 // undo of an item reads that item's own outputs ($steps.mk.rid), and goes under the key run:each:i:sub:undo:try.
 func TestEachCompensationUndoesItemsLastFirst(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		calls, _ := tapDeletes(t, false)
 		w := eachWorld(t, mk, "10")
@@ -492,6 +504,7 @@ func TestEachCompensationUndoesItemsLastFirst(t *testing.T) {
 // TestAnItemUndoReadsItsOwnItem: the undo of an item's step reads that item as $item (a body made of its fields), so the three undos make the three
 // amounts, last item first.
 func TestAnItemUndoReadsItsOwnItem(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		var made []int
@@ -530,6 +543,7 @@ func TestAnItemUndoReadsItsOwnItem(t *testing.T) {
 // TestNothingToUndoSeesItemRows: a run whose only undo is in the body of an each can compensate (it is not nothing_to_undo), and a run whose each has no
 // undo cannot.
 func TestNothingToUndoSeesItemRows(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, _ = tapDeletes(t, false)
 		w := eachWorld(t, mk, "10")
@@ -556,6 +570,7 @@ func TestNothingToUndoSeesItemRows(t *testing.T) {
 // TestPlanRefusedWhileAnItemIsUnknown: an item's step that was sent and has no answer is never left out of the plan (step_unknown), as a step of the
 // run is not.
 func TestPlanRefusedWhileAnItemIsUnknown(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).flowPoll.Set(time.Hour) // the driver sends once on each move and then waits
 		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
@@ -585,6 +600,7 @@ func TestPlanRefusedWhileAnItemIsUnknown(t *testing.T) {
 // TestEachRetryRefusedWhileAnItemIsUnknown: an item whose send went past the window of its key is failed outcome_unknown, and retry is refused (a new
 // try would send it again under a new key, with the first perhaps landed); terminate ends the run.
 func TestEachRetryRefusedWhileAnItemIsUnknown(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
 		tuneOf(t).flowKeyWindow.Set(1500 * time.Millisecond)

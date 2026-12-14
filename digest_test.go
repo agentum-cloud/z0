@@ -386,6 +386,8 @@ func (DigestHooked) Hook() Hook {
 }
 
 // Go-must: no Hook ever reads a plaintext (it sees the field and the hint absent), and what it sets in them is overwritten by core.
+//
+//testhygiene:serial writes vaultForce, package state other tests share; writes vaultSeen, package state other tests share
 func TestNoHookReadsAPlaintext(t *testing.T) {
 	u, store := appOver(t, digestActor, DigestHooked{})
 	vaultSeen.Lock()
@@ -407,6 +409,8 @@ func TestNoHookReadsAPlaintext(t *testing.T) {
 }
 
 // Go-must: the Hook of an activate is told Request.Move activate and holds no plaintext (the resource declares no move of that name).
+//
+//testhygiene:serial writes vaultForce, package state other tests share; writes vaultSeen, package state other tests share
 func TestTheHookSeesTheActivateMoveAndNoValue(t *testing.T) {
 	u, store := appOver(t, digestActor, DigestHooked{})
 	vaultSeen.Lock()
@@ -571,6 +575,8 @@ func TestThePurgeRetiresExpiredPendingKeysOnly(t *testing.T) {
 // Go-must: a 23505 on the digest index is retried with a NEW draw, never answered 409. The random source is fixed by a seed: a first run
 // learns the value the create draws first, a second run holds a live row with the digest of that value, so the first attempt collides.
 // The Hook runs once per attempt: two runs of it show the retry happened (a vacuous pass is a one-attempt create).
+//
+//testhygiene:serial writes vaultForce, package state other tests share; writes vaultSeen, package state other tests share
 func TestADigestCollisionIsRetriedWithANewDraw(t *testing.T) {
 	create := func(t *testing.T, held string) (val string, attempts int, store model.Store) {
 		u, store := appOver(t, digestActor, DigestHooked{})
@@ -622,6 +628,8 @@ func TestADigestCollisionIsRetriedWithANewDraw(t *testing.T) {
 // Go-must: a forced 40001 resets the holder. The Hook of the first activate (A) runs a whole second activate (B) before A draws its value,
 // so A's write fails to serialize and runs again; B's value is the one shown and committed, and A's answer holds no value: the value A drew
 // in its first attempt is forgotten with the attempt.
+//
+//testhygiene:serial writes vaultForce, package state other tests share; writes vaultSeen, package state other tests share
 func TestAForcedRetryOfAnActivateForgetsTheValueOfItsFirstAttempt(t *testing.T) {
 	u, store := appOver(t, digestActor, DigestHooked{})
 	c, body := send(t, "POST", u+"/digest_hookeds", `{"name":"a"}`, "", asHeader("agent", "bot", "")...)
@@ -769,6 +777,8 @@ func (NoteTarget) Hook() Hook {
 // Go-must: the mark of an activate belongs to that write of that record alone: a write the Hook of the
 // activate asks for (another record of the same resource, or another resource) is judged by its own action, never as activate. The table of
 // NoteTarget refuses the action activate, so the activate itself fails if the nested patch of the note were judged as one.
+//
+//testhygiene:serial writes nest, package state other tests share
 func TestAWriteNestedInAnActivateIsJudgedByItsOwnAction(t *testing.T) {
 	u, store := appOver(t, digestActor, ActivateNester{}, NoteTarget{})
 	nest.Lock()
@@ -807,6 +817,7 @@ func TestAWriteNestedInAnActivateIsJudgedByItsOwnAction(t *testing.T) {
 // Go-must (Go test only, not modelled): a handler's Match is given no digest, and the value is in no event: the Event of the row holds ids and
 // metadata only, and the Match's New holds neither the value nor the digest.
 func TestNoMatchOrEventHoldsADigest(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var seen matchSeen
 		verify := func(context.Context, string) (Principal, error) {

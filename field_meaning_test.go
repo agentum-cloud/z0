@@ -86,6 +86,7 @@ func only(want map[string]map[string]any, names ...string) map[string]map[string
 // strict, precision, scale, accept, maxSize, label and title exactly when the field declares it; a move's control and its Operation name the
 // field the move changes; OpenAPI says the same of the schema.
 func TestFieldsCarryTheirMeaning(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Meaningful{}})
 		c, _, b := hdo(t, "POST", ts.URL+"/meaningfuls", `{"name":"PT-1","amount":"1.50","rate":"3"}`)

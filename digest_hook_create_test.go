@@ -67,6 +67,8 @@ func (CountRow) Fields() []Field { return []Field{String("n")} }
 // Go-must: a person's create asks the Hook twice (the create, then the activate). A Hook that writes a NEW record on each call has both
 // writes done; one that patches the SAME record on both calls fails the create (422, nothing stored: a Hook writes a record in one call
 // only, and tells them by req.Move), never a silent pending key.
+//
+//testhygiene:serial writes hookMode, package state other tests share
 func TestAHookThatWritesOnBothCallsOfAPersonsCreate(t *testing.T) {
 	digestAppOf(t, []Interface{ActHookKey{}, CountRow{}}, func(t *testing.T, u string, store model.Store) {
 		setHookMode(t, "count", "")
@@ -104,6 +106,8 @@ func TestAHookThatWritesOnBothCallsOfAPersonsCreate(t *testing.T) {
 
 // Go-must: only the answer of the Hook is "no" to the activate of a create: an error it returns leaves the key pending (201, no value); a
 // panic in that call fails the create (422), never a silent pending key, and nothing is stored.
+//
+//testhygiene:serial writes hookMode, package state other tests share
 func TestAHookThatRefusesOrPanicsOnTheActivateOfAPersonsCreate(t *testing.T) {
 	digestAppOf(t, []Interface{ActHookKey{}, CountRow{}}, func(t *testing.T, u string, store model.Store) {
 		setHookMode(t, "refuse", "")
@@ -186,6 +190,8 @@ func refusedByTheActivate(t *testing.T, schema Interface, mode, path, body strin
 }
 
 // Go-must: an Immutable field the Hook changes on the activate call of a person's create is a 400 `immutable`, as on the route's activate.
+//
+//testhygiene:serial writes hookMode, package state other tests share
 func TestAHookCannotChangeAnImmutableFieldOnTheActivateOfACreate(t *testing.T) {
 	refusedByTheActivate(t, ActImmKey{}, "label", "/act_imm_keys", `{"name":"a","label":"orig"}`, 400, "immutable", "act_imm_key")
 }
@@ -193,6 +199,8 @@ func TestAHookCannotChangeAnImmutableFieldOnTheActivateOfACreate(t *testing.T) {
 // Go-must: a Hook that returns nil on the activate but leaves the record other than the move makes (the status back at pending or at another
 // state, the digest or the hint set) is a 422 hook_refused on both paths, a person's create and the route's activate, and stores nothing; a
 // Hook that leaves the status at the To of the move still works.
+//
+//testhygiene:serial writes hookMode, package state other tests share
 func TestAHookCannotUndoTheActivate(t *testing.T) {
 	digestAppOf(t, []Interface{ActMoveKey{}}, func(t *testing.T, u string, store model.Store) {
 		for _, mode := range []string{"pending", "revoked", "digest", "hint", "keep"} {

@@ -169,6 +169,7 @@ func TestAScopeRefusalOnMCPIsAJSONRPCErrorAndTheSessionLives(t *testing.T) {
 // A plain 403 stays a tool result, and so does a scope refusal where there is no challenge to send (no WithAuth: nothing to step up);
 // an answer that holds a JSON-RPC batch keeps its 200, since sending it again would repeat the calls that wrote.
 func TestOnlyASingleScopeRefusalWithAChallengeIsLifted(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, scopeToken, []Interface{AskedTwice{}})
 	ts := httptest.NewServer(f.app)
 	t.Cleanup(ts.Close)

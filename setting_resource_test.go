@@ -51,6 +51,7 @@ func pollEvery(t *testing.T, d time.Duration) {
 }
 
 func TestTheSettingsResourceIsPolledAndChecked(t *testing.T) {
+	t.Parallel()
 	pollEvery(t, 50*time.Millisecond)
 	_, ts := postgresApp(t, []Interface{Tuned{}, Ovr{}}, plugSettings(sMax), plugSettingsResource("ovrs"))
 	if c, b := send(t, "POST", ts.URL+"/ovrs", `{"key":"nope.no.key","value":"7"}`, ""); c != 422 {
@@ -104,6 +105,7 @@ func TestTheSettingsResourceShapeRefusesTheStart(t *testing.T) {
 }
 
 func TestThePollReadsEveryPageOfTheRows(t *testing.T) {
+	t.Parallel()
 	pollEvery(t, 50*time.Millisecond)
 	const n = settingsPage*2 + 5 // three pages
 	decls := make([]AnySetting, n)
@@ -248,6 +250,7 @@ func (f *flaky) load(context.Context) (map[string]json.RawMessage, error) {
 }
 
 func TestAFailedPollKeepsTheValuesInForce(t *testing.T) {
+	t.Parallel()
 	pollEvery(t, 20*time.Millisecond)
 	f := &flaky{ok: make(chan struct{})}
 	snap, err := newSettingSnap(context.Background(), []settingDecl{sMax.decl()}, f)

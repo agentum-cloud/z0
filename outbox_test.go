@@ -95,6 +95,7 @@ func (s *sink) ops(t *testing.T, want ...string) []Event {
 }
 
 func TestAHandlerGetsOneEventPerWriteAndNoActor(t *testing.T) {
+	t.Parallel()
 	s := &sink{}
 	_, ts := postgresApp(t, []Interface{Order{}}, withHandler(th("h1", s.handle)), quick)
 	c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, "")
@@ -136,6 +137,7 @@ func TestTheOutboxAndOwnerTablesAreInEveryDDL(t *testing.T) {
 }
 
 func TestCloseWaitsForTheHandlerInFlightButNotLonger(t *testing.T) {
+	t.Parallel()
 	// in holds one: a handler that starts before the test waits on it is not lost (unbuffered, the send was dropped and both waited forever)
 	in, release := make(chan struct{}, 1), make(chan struct{})
 	defer close(release)
@@ -173,6 +175,7 @@ func TestServeOnADatabaseWithoutTheOutboxTableRefusesWhenAHandlerIsRegistered(t 
 }
 
 func TestTwoAppsOnOneDatabaseDeliverEachEventOnce(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
 	var o, e syncBuffer
 	nop := withHandler(th("h5", func(context.Context, http.Handler, Event) error { return nil }))
@@ -227,6 +230,7 @@ func TestTwoAppsOnOneDatabaseDeliverEachEventOnce(t *testing.T) {
 // A runner that dies holding a message (here: one whose handler never returns) is recovered by the lease: another app delivers the same
 // message, with the same id.
 func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
 	var o, e syncBuffer
 	nop := withHandler(th("h7", func(context.Context, http.Handler, Event) error { return nil }))
@@ -343,6 +347,7 @@ func (o *order) wait(t *testing.T, n int) []string {
 
 // Several handlers each see every event once when all succeed, one after another in the order given.
 func TestSeveralHandlersEachSeeEveryEventOnceInOrder(t *testing.T) {
+	t.Parallel()
 	var o order
 	_, ts := postgresApp(t, []Interface{Order{}}, withHandler(th("h14", o.handler("a", nil))), withHandler(th("h15", o.handler("b", nil))), withHandler(th("h16", o.handler("c", nil))), quick)
 	for i := range 3 {
@@ -361,6 +366,7 @@ func TestSeveralHandlersEachSeeEveryEventOnceInOrder(t *testing.T) {
 
 // A failing handler is called again and its sibling is not, whichever of them fails: each has its own row; a panic is a failure.
 func TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot(t *testing.T) {
+	t.Parallel()
 	failures := map[string]func(int) error{
 		"error": func(n int) error {
 			if n == 1 {
@@ -405,6 +411,7 @@ func TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot(t *testing.T) {
 
 // A message whose handler keeps failing does not stop the handlers from getting the messages that follow it.
 func TestAFailingMessageDoesNotStopTheNextOnes(t *testing.T) {
+	t.Parallel()
 	var o order
 	bad := func(n int) error { return errors.New("always") }
 	var seen sync.Map
@@ -429,6 +436,7 @@ func TestAFailingMessageDoesNotStopTheNextOnes(t *testing.T) {
 
 // A handler is for its own resources, and the outbox holds the events of all of them: the events of a resource nobody named are not made.
 func TestSeveralHandlersGetTheEventsOfTheirOwnResources(t *testing.T) {
+	t.Parallel()
 	var o order
 	_, ts := postgresApp(t, []Interface{Order{}, Note{}}, withHandler(th("h21", o.handler("a", nil), "order")), withHandler(th("h22", o.handler("b", nil), "note")), withHandler(th("h23", o.handler("all", nil))), quick)
 	if c, b := send(t, "POST", ts.URL+"/notes", `{"body":"x"}`, ""); c != 201 {
@@ -467,6 +475,7 @@ func nopHandler(context.Context, http.Handler, Event) error { return nil }
 
 // Close waits for the handler in flight of any of them.
 func TestCloseWaitsForEveryHandlerInFlight(t *testing.T) {
+	t.Parallel()
 	in, release := make(chan struct{}, 1), make(chan struct{})
 	tuneOf(t).handlerGrace.Set(5 * time.Second)
 	defer tuneOf(t).handlerGrace.Set(0)

@@ -71,6 +71,7 @@ func TestCommittedOfASourceThatIsNoResource(t *testing.T) {
 // Of the settings resource, Committed reads the stored row, not the snapshot (which the poll of an hour never refreshes here): in a Hook
 // through the Hook's reader, in the transaction of the write; outside one, in a read of its own.
 func TestCommittedOfTheSettingsResource(t *testing.T) {
+	t.Parallel()
 	pollEvery(t, time.Hour)
 	a, ts := postgresApp(t, []Interface{Ovr{}, Peek{}}, plugSettings(sMax), plugSettingsResource("ovrs"))
 	if c, b := send(t, "POST", ts.URL+"/ovrs", `{"key":"t.api.max_page","value":"9"}`, ""); c != 201 {

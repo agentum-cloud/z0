@@ -90,6 +90,7 @@ func refuseSends(t *testing.T, keys *[]string) (allow func()) {
 // TestRetryTryPlusOne: the step of an incident is sent again as try 2 under the key run:step:2 (a new row, the refused one stays), and the run goes on to
 // its end; the first try had no effect.
 func TestRetryTryPlusOne(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var keys []string
 		allow := refuseSends(t, &keys)
@@ -127,6 +128,7 @@ func TestRetryTryPlusOne(t *testing.T) {
 // TestRetryOfAnUnknownStepRefused: a step whose send landed and whose answer never came, past its key window, is `outcome_unknown`. A retry would make a
 // new try under a new key with no read that can find the effect, and pay twice: it is refused, and the effect is made once.
 func TestRetryOfAnUnknownStepRefused(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
 		tuneOf(t).flowKeyWindow.Set(300 * time.Millisecond)
@@ -169,6 +171,7 @@ func TestRetryOfAnUnknownStepRefused(t *testing.T) {
 // TestRetryReadsBeforeTheNewTry: a retry reads the record the step acts on again before it makes the new try: the version the new row keeps is the
 // one the record has now, so a call that needs If-Match is not sent with the version of the first try.
 func TestRetryReadsBeforeTheNewTry(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var keys []string
 		allow := refuseSends(t, &keys)
@@ -202,6 +205,7 @@ func TestRetryReadsBeforeTheNewTry(t *testing.T) {
 // TestRetryTimedOutWait: the retry of a wait that timed out registers a new wait, try 2, with a fresh deadline; the run then goes on when the record
 // is paid. The first wait stays as it ended.
 func TestRetryTimedOutWait(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)
@@ -239,6 +243,7 @@ func TestRetryTimedOutWait(t *testing.T) {
 // TestTerminateWhileWaiting: terminate of a run that waits ends it and cancels its wait in the same write; a later approval wakes nothing and
 // no step is made.
 func TestTerminateWhileWaiting(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)
@@ -263,6 +268,7 @@ func TestTerminateWhileWaiting(t *testing.T) {
 // between the settle and the row of the step, between the row and the send; after the send the effect is there, once. The effects are counted by
 // what the step made; the send that meets the stopped run is refused and its step stays unknown.
 func TestTerminateWindows(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		at    string
 		want  int
@@ -347,6 +353,7 @@ func runCtx(w *flowWorld, flow, run, key, node string) context.Context {
 
 // TestRunTokenMissingRunRefused: the token of a run that is not there takes no effect: the write is refused (422 hook_refused, the fault run_not_running) and nothing is made.
 func TestRunTokenMissingRunRefused(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		w.rows("flowx")
@@ -360,6 +367,7 @@ func TestRunTokenMissingRunRefused(t *testing.T) {
 // TestRefusalNotStored: the refusal of a send that meets a stopped run is not kept as the answer of its Idempotency-Key: the same key sent under the
 // token of a run that runs is applied, not answered with the refusal again.
 func TestRefusalNotStored(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
@@ -384,6 +392,7 @@ func TestRefusalNotStored(t *testing.T) {
 // TestStoredAnswerIsReplayedForAStoppedRun: an answer kept under an Idempotency-Key is replayed before the token is checked: the run that sent it was
 // terminated, and the same key under its token answers 201 again, with the same body, and makes no second effect.
 func TestStoredAnswerIsReplayedForAStoppedRun(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
@@ -408,6 +417,7 @@ func TestStoredAnswerIsReplayedForAStoppedRun(t *testing.T) {
 
 // TestPanicOneRunNotOthers: the driver that panics for one run makes that run an incident and goes on with the others.
 func TestPanicOneRunNotOthers(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		first := true
@@ -438,6 +448,7 @@ func TestPanicOneRunNotOthers(t *testing.T) {
 // TestAStepsCallCarriesTheRunsTokenKind: the call of a step is made under token_kind run (As would drop it): the api sees it in the Principal
 // of the call, and the run's key and node with it, which is what lets the write that takes effect ask its run (TestTerminateWindows).
 func TestAStepsCallCarriesTheRunsTokenKind(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		var got map[string]any

@@ -28,6 +28,7 @@ func writeBack(ctx context.Context, api http.Handler, e Event, body string) int 
 
 // A handler given the name of one resource gets the events of it and of no other.
 func TestAHandlerForOneResourceGetsItsEventsOnly(t *testing.T) {
+	t.Parallel()
 	s := &sink{}
 	_, ts := postgresApp(t, []Interface{Order{}, Note{}}, withHandler(th("h1", s.handle, "order")), quick)
 	if c, b := send(t, "POST", ts.URL+"/notes", `{"body":"x"}`, ""); c != 201 {
@@ -72,6 +73,7 @@ func TestAHandlerNamingNoResourceIsRefused(t *testing.T) {
 // the event of the write-back names no actor (the handler's own write, D234), and the middleware of the app, which is for requests from
 // outside, does not run for it.
 func TestAHandlerWritesBackOnceThroughTheAPIAsItsOwnWrite(t *testing.T) {
+	t.Parallel()
 	var (
 		mu     sync.Mutex
 		events []Event
@@ -136,6 +138,7 @@ func (Ward) Fields() []Field { return []Field{String("title").MaxLen(20)} }
 
 // The authority the handler gives its api (WithAuthority) is the actor the rows judge; WithActor on the context is not read (18.4a).
 func TestAPolicyThatRefusesTheAuthorityOfTheAPIRefusesItsWriteBack(t *testing.T) {
+	t.Parallel()
 	codes := make(chan [2]int, 4)
 	h := func(ctx context.Context, api http.Handler, e Event) error {
 		if e.Op != OpCreate {

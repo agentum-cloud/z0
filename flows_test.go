@@ -165,6 +165,7 @@ func engineApp(t *testing.T, mk appMaker, names []string, setup func(base string
 // TestFlowRunsEngineOnly: a run, a step and a wait are written by the handler z0_flow through its api and by nobody else: not a client, not
 // another handler, not that handler without the mark (WithoutInternal). A client's move of a run is a patch of its status and nothing else.
 func TestFlowRunsEngineOnly(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var fid, vid string
 		const target = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
@@ -250,6 +251,7 @@ func TestFlowRunsEngineOnly(t *testing.T) {
 // run that is done frees the slot; with the flag off, or for another flow, there is no limit. The second is the 409 unique_conflict of the
 // index of PostgreSQL (the partial index).
 func TestOneLiveRunIndex(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		const rec1, rec2 = "7c9e6679-7425-40de-944b-e07fc1f90ae7", "9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
 		got := map[string]string{}
@@ -319,6 +321,7 @@ func TestOneLiveRunIndex(t *testing.T) {
 // TestOnePerRecordDefault: a flow asks for one live run per record unless it says otherwise (the column is TRUE at its creation), and the option
 // changes only while no run of the flow is live (running, paused, incident or compensating); a run that is done frees it.
 func TestOnePerRecordDefault(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var fid, vid string
 		got := map[string]string{}

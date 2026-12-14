@@ -43,6 +43,7 @@ func readCatalogue(t *testing.T, body string) catalogueDoc {
 // TestTheCatalogueRouteServesTheOperationsInOrder: the operations member is json.Marshal of z0.Operations of the same schemas, and the
 // resource filter keeps one resource's rows, in the same order, with its vocabulary.
 func TestTheCatalogueRouteServesTheOperationsInOrder(t *testing.T) {
+	t.Parallel()
 	schemas := []Interface{Purchase{}, Docket{}}
 	ops, err := Operations(schemas)
 	if err != nil {

@@ -219,6 +219,8 @@ func TestABatchOfLinesBumpsOncePerWrite(t *testing.T) {
 
 // Carol creates, Alice edits a line, Carol submits: Alice may not approve, Dan may. The rule sees the stored set as Request.Writers,
 // the hypermedia probe asks it with the set too, and no answer holds it.
+//
+//testhygiene:serial writes folioSeen, package state other tests share
 func TestTheWritersOfAFolioAndItsLinesAreWhatTheRuleSees(t *testing.T) {
 	onEachStoreAs(t, folioSchemas, func(t *testing.T, u string, store model.Store, _ string) {
 		f := partID(t, as(t, u, "carol", "POST", "/folios", `{"title":"t"}`, 201))
@@ -365,8 +367,9 @@ func (Odd) Writers() string { return "yes" }
 // while its budget lasts) and the folio ends at one version for each line; the numbers are logged. The count of aborted transactions is
 // the database's own and holds every serialization failure, the lines' inserts included, not the parent's alone: it is higher when the
 // writers are spread over many folios, so it cannot say what the bump costs; the time can.
+//
+//testhygiene:serial it measures contention on one row
 func TestConcurrentLineWritersOfOneFolio(t *testing.T) {
-	// Not parallel: it measures contention on one row.
 	dsn := scratch(t)
 	pool, err := pgxpool.New(t.Context(), dsn)
 	if err != nil {
@@ -491,6 +494,8 @@ func TestAWriteOfAPartOfAPartBumpsTheWholeChain(t *testing.T) {
 // An agent acting for a person is recorded apart from the person: the actor is the person, via is the agent; the person writing
 // themselves is another element with no via. The rule of the folio sees both through Request.Writers, so it may count the
 // person who only instructed the agent, or not.
+//
+//testhygiene:serial writes folioSeen, package state other tests share
 func TestAnAgentActingForAPersonIsRecordedApartFromThem(t *testing.T) {
 	onEachStoreAs(t, folioSchemas, func(t *testing.T, u string, store model.Store, _ string) {
 		f := partID(t, as(t, u, "carol", "POST", "/folios", `{"title":"t"}`, 201))
@@ -523,6 +528,8 @@ func TestAnAgentActingForAPersonIsRecordedApartFromThem(t *testing.T) {
 }
 
 // The verifier of WithAuth says the agent in Principal.Via: the actor stays the person, and a write records both.
+//
+//testhygiene:serial writes folioSeen, package state other tests share
 func TestAPrincipalThatActsThroughAnAgentIsRecordedWithIt(t *testing.T) {
 	verify := func(_ context.Context, token string) (Principal, error) {
 		p := Principal{Actor: "alice", Audience: []string{"http://127.0.0.1"}}

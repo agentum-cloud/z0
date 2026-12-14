@@ -211,6 +211,7 @@ func TestWithPublicHasTheDeadlineAndTheMiddleware(t *testing.T) {
 // Both chains are one list: the first given is the outermost on a public path too, and a path outside the public map does not run the
 // public chain.
 func TestWithPublicMiddlewareOrderAndPaths(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var trace []string
 	mark := func(name string) Option {
@@ -334,6 +335,8 @@ func TestWithPublicPrincipalMiddlewareExampleOfTheDocs(t *testing.T) {
 
 // A panic in a WithPublic handler or a middleware, which run outside the recover of the API, reaches net/http as http.ErrAbortHandler
 // (the connection is dropped, nothing is logged by net/http): no log line holds the value, which may be a credential; the type is logged.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAPublicPanicIsLoggedByTypeNotByValue(t *testing.T) {
 	const secret = "tok-SECRET-4711"
 	pub := plugPublic(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(secret) }), "/pub")

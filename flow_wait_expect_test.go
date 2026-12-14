@@ -39,6 +39,7 @@ func (w *flowWorld) amounts() []float64 {
 // TestWaitTimeoutExpectedGoesOn (Lean wait_timeout_expected_goes_on): the wait times out, its row is failed wait_timeout, the run goes on: the step
 // that reads code ne null is sent, the one that reads eq null is skipped, and the run is done.
 func TestWaitTimeoutExpectedGoesOn(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)
@@ -69,6 +70,7 @@ func eqTimeoutDef(timeout string) string {
 // string is unknown, so the `when` is the incident when_unknown at that step, nothing sent (the reviewer's incident: say `eq null` or `ne` to
 // branch on a wait that may have matched).
 func TestWaitCodeEqualsWaitTimeout(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)
@@ -95,6 +97,7 @@ func TestWaitCodeEqualsWaitTimeout(t *testing.T) {
 // TestWaitMatchedKeepsNoCode (Lean wait_matched_no_code): a matched wait that lists expect has no code: the eq null step runs, the ne null step
 // is skipped.
 func TestWaitMatchedKeepsNoCode(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		rec := w.refund(`{"amount":100}`)
@@ -115,6 +118,7 @@ func TestWaitMatchedKeepsNoCode(t *testing.T) {
 
 // TestWaitDeadlinePastExpected: a deadline already past when the wait is made is a timeout at once, and with expect the run goes on at once.
 func TestWaitDeadlinePastExpected(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := deadlineWorld(t, mk)
 		def := `{"trigger":{"type":"promise.create"},"steps":[{"stepId":"approval","expect":["wait_timeout"],"wait":{"record":{"resource":"promise","id":"$input.id"},"until":` +
@@ -132,6 +136,7 @@ func TestWaitDeadlinePastExpected(t *testing.T) {
 // TestWaitRecordGoneStaysIncident: expect lists wait_timeout only: a record that is deleted while the run waits is still an incident, and neither
 // branch is sent.
 func TestWaitRecordGoneStaysIncident(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)

@@ -32,6 +32,7 @@ func typedInfos() []z0.FieldInfo {
 
 // Match, Bind and Check answer a value that is not of its field's type with an error, whatever the shape of the value, and never panic.
 func TestWrongTypedValuesAreErrorsAndNeverPanics(t *testing.T) {
+	t.Parallel()
 	wrong := []map[string]any{
 		{"amount": 1.5}, {"amount": "abc"}, {"amount": []any{"1"}}, {"amount": true},
 		{"n": 1}, {"n": float64(1)}, {"n": "1"}, {"n": 1.5},

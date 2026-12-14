@@ -94,6 +94,7 @@ func saleCall(t *testing.T, method, url, ifMatch, body string) (int, string, str
 // What a write answers is what the database stored: the number a trigger gave and the total it computed are in the 201, the 200 and
 // the ETag names the body a GET shows (the same ETag, the same bytes).
 func TestAWriteAnswersWhatTheDatabaseStored(t *testing.T) {
+	t.Parallel()
 	url := saleServer(t, true)
 	c, etag, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3}`)
 	if c != 201 || !strings.Contains(b, `"number":"SO-00001"`) || !strings.Contains(b, `"total":30`) || !strings.Contains(b, `"region":"eu"`) {
@@ -125,6 +126,7 @@ func TestAWriteAnswersWhatTheDatabaseStored(t *testing.T) {
 // is 400 invalid_record with the code generated; a replace or a patch that repeats the stored value is fine, so a client may send
 // back what it read.
 func TestAClientCannotWriteAGeneratedField(t *testing.T) {
+	t.Parallel()
 	url := saleServer(t, true)
 	if c, _, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3,"number":"mine"}`); c != 400 || !strings.Contains(b, `"generated"`) || !strings.Contains(b, "/number") {
 		t.Errorf("create naming number: %d %s, want 400 generated on /number", c, b)
@@ -153,6 +155,7 @@ func TestAClientCannotWriteAGeneratedField(t *testing.T) {
 // An app over a database with no trigger of its own (saleServer false) leaves a Generated field empty, and a replace or a patch never
 // clears what is stored.
 func TestAGeneratedFieldIsEmptyWhereNoTriggerFillsIt(t *testing.T) {
+	t.Parallel()
 	url := saleServer(t, false)
 	c, etag, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3}`)
 	if c != 201 || strings.Contains(b, `"number"`) {

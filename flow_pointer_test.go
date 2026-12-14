@@ -54,6 +54,7 @@ func versionsOf(runs []map[string]any) map[string]string {
 // the pointer the next write makes the run of the new version and never of the old one; the rollback (the old version put in force again) is the
 // same, and no write makes a run of two versions of one flow.
 func TestATriggerFlowRunsTheVersionInForce(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid := w.make("/flows", `{"name":"created","one_run_per_record":false}`) // a record may have several runs, so two versions firing would show
@@ -80,6 +81,7 @@ func TestATriggerFlowRunsTheVersionInForce(t *testing.T) {
 // TestAVersionNotInForceMakesNoRun: a version that is no longer in force, and one that never was, makes no run, though its trigger is the very one of
 // the write; a flow none of whose versions is in force makes none; the control is the same write after the activation.
 func TestAVersionNotInForceMakesNoRun(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid := w.make("/flows", `{"name":"retired","one_run_per_record":false}`)
@@ -114,6 +116,7 @@ func TestAVersionNotInForceMakesNoRun(t *testing.T) {
 // TestAManualStartNamesTheVersionInForce: a person starts a run of the version in force, by its id or by the flow's; another version of the flow,
 // a draft or one that was replaced, is refused as not_active (a fault of the Hook, so 422 with the code, never a run).
 func TestAManualStartNamesTheVersionInForce(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, v1 := w.flow("manual", defOf(delayed))
@@ -171,6 +174,7 @@ func (w *flowWorld) driverRuns(fid, vid string, n int) (runs []map[string]any) {
 // the older row of a version put in force again; the create of the run of a due instant refuses a version not in force and an instant before the
 // activation. The versions differ in their schedule (v1 every hour, v2 every two).
 func TestAScheduledFlowRunsTheVersionInForce(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		w.setNow(time.Now().Add(-time.Hour)) // the rows the first activation leaves deliver at once and make no run

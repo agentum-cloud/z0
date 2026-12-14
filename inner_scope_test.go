@@ -99,6 +99,7 @@ func (w *flowWorld) lodger(note string) (path, etag string) {
 // TestAnActionsScopeCoversTheWritesItMakesInside: the token holds the scope of the submit and none of the line; the line is written, and a
 // client that writes the line itself is still asked for its scope. (It was: the submit was refused naming lodger_notes:create.)
 func TestAnActionsScopeCoversTheWritesItMakesInside(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := worldOf(t, mk, []Interface{Lodger{}, LodgerNote{}}, append([]Option{owned, tokenOrAnn}, lodgerSeeds("["+allowRow+"]")...)...)
 		path, etag := w.lodger("line")
@@ -115,6 +116,7 @@ func TestAnActionsScopeCoversTheWritesItMakesInside(t *testing.T) {
 // TestAnInnerWriteIsJudgedByItsRows: the scope names of the token stay in $request.scopes for the rows of the line, which may ask for one; a
 // token without it is refused the submit, and nothing is written.
 func TestAnInnerWriteIsJudgedByItsRows(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		rows := `[{"key":"scoped","when":{"field":"$request.scopes","has":"lodger_notes:create"},"then":{"effect":"allow"}}]`
 		w := worldOf(t, mk, []Interface{Lodger{}, LodgerNote{}}, append([]Option{owned, tokenOrAnn}, lodgerSeeds(rows)...)...)
@@ -131,6 +133,7 @@ func TestAnInnerWriteIsJudgedByItsRows(t *testing.T) {
 // TestARefusedInnerWriteFailsTheWholeRequest: the hook ignores its Writer and the rows refuse the line: the request fails, and the record, the
 // outbox and the key stay as they were.
 func TestARefusedInnerWriteFailsTheWholeRequest(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		deny := `[{"key":"no","when":{"field":"$request.action","ne":null},"then":{"effect":"deny"}}]`
 		w := worldOf(t, mk, []Interface{Lodger{}, LodgerNote{}}, append([]Option{owned, tokenOrAnn}, lodgerSeeds(deny)...)...)
@@ -150,6 +153,7 @@ func TestARefusedInnerWriteFailsTheWholeRequest(t *testing.T) {
 // TestAnOutboxHandlerIsCheckedUnderItsOwnName: the commit of a submit by a token that holds only its scope wakes a handler, whose write of a line
 // is let in by the row that names it; the same write by a client is refused by that row.
 func TestAnOutboxHandlerIsCheckedUnderItsOwnName(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickOutbox(t)
 		var armed atomic.Bool
@@ -184,6 +188,7 @@ func TestAnOutboxHandlerIsCheckedUnderItsOwnName(t *testing.T) {
 
 // TestABatchChecksEachItemsScope: the batch asks the scope of every item; an item without it is a 403 naming it, and nothing is committed.
 func TestABatchChecksEachItemsScope(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := worldOf(t, mk, []Interface{Lodger{}, LodgerNote{}}, append([]Option{owned, tokenOrAnn}, lodgerSeeds("["+allowRow+"]")...)...)
 		path, _ := w.lodger("")
@@ -227,6 +232,7 @@ func TestAToolCallCarriesTheScopeOfItsActionOverItsInnerWrite(t *testing.T) {
 // inside the action; a token that holds the scope of the action alone does both, by the route, as a form of the hypermedia document, and again
 // as the replay of the key (which holds the token to that scope alone). A token without it is refused naming it, never a flow_waits scope.
 func TestAMoveOfARunNeedsItsOwnScopeAlone(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		move string
 		form bool

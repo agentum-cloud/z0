@@ -92,6 +92,8 @@ func TestWithActorReplacesThePrincipal(t *testing.T) {
 
 // WithAuthority(As(p)) on a kept context of a token that checks its scopes runs as p: its CheckScopes decide, not the old token's (on the
 // base the old check survived and refused with 403). The write is p's, created_by p.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestWithAuthorityOnAScopedContextJudgesAsP(t *testing.T) {
 	a, _ := modApp(t)
 	ctx := authConfig{}.into(a.Context(t.Context()), Principal{Actor: "dee", Scopes: []string{"nothing:read"}, CheckScopes: true})
@@ -107,6 +109,8 @@ func TestWithAuthorityOnAScopedContextJudgesAsP(t *testing.T) {
 
 // A10, A2: the api of a handler never uses the actor its context carries (a kept request's, WithActor's, a Do's): with no WithAuthority the
 // write is AsHandler of the handler, no actor and no token; the api of a name the app did not register cannot act (403).
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestHandlerAPIIgnoresTheActorOfItsContext(t *testing.T) {
 	_, opt := plugHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)

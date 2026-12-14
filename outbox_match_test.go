@@ -71,6 +71,8 @@ func (s *matchSeen) all() []Request {
 // A Match is given the write's own request: the Move of a move, the Old and New records without their Secret, and for a write a hook
 // made through the Writer the request of the outer write, copied for each call so that a Match that changes it changes nothing for
 // the next. Event.Tags reaches the handler's Func, and the Func's own copy is not the stored row.
+//
+//testhygiene:serial writes lineHooked, package state other tests share
 func TestAMatchSeesTheMoveTheOuterWriteAndNoSecret(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var quotes, lines, after matchSeen
@@ -181,6 +183,8 @@ func TestAMatchSeesTheMoveTheOuterWriteAndNoSecret(t *testing.T) {
 
 // A handler without a Match and one with it, on one resource: a write the Match selects leaves a row of each and one it does not
 // select a row of the first only; each row is delivered once, with its tags or none.
+//
+//testhygiene:serial writes lineHooked, package state other tests share
 func TestAHandlerWithAMatchAndOneWithoutAreEachDeliveredOnce(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		all, sent := &sink{}, &sink{}

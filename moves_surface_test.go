@@ -44,6 +44,7 @@ func TestMCPRunsAMoveByItsName(t *testing.T) {
 // TestAMoveControlNamesItsInputFieldsOnly: the control of a move says in `fields` the inputs it takes (the explorer draws those and no
 // others), a move without input has none and no body type, and a MoveAny asks for the field it ends in.
 func TestAMoveControlNamesItsInputFieldsOnly(t *testing.T) {
+	t.Parallel()
 	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	var o struct{ ID string }

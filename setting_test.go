@@ -114,6 +114,7 @@ func TestAKeyOfTwoModulesIsRefused(t *testing.T) {
 	}
 }
 
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestGetWithoutASnapshotIsTheDefault(t *testing.T) {
 	b := logs(t)
 	ctx := context.Background()
@@ -137,6 +138,8 @@ func TestGetAnswersAStoredValueWithinTheBounds(t *testing.T) {
 }
 
 // The bounds are the declaration of now: a value stored under a wider one is ignored once, with one line for the key and value.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestGetIgnoresAValueOutsideTheBoundsOfNow(t *testing.T) {
 	b := logs(t)
 	narrow := &Setting[int]{Key: "t.api.max_page", Default: 20, Min: 1, Max: 30, Live: true}
@@ -151,6 +154,7 @@ func TestGetIgnoresAValueOutsideTheBoundsOfNow(t *testing.T) {
 	}
 }
 
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestGetIgnoresAValueThatDoesNotDecode(t *testing.T) {
 	logs(t)
 	for _, c := range []struct {
@@ -207,6 +211,8 @@ func TestARestartSettingKeepsTheStartValue(t *testing.T) {
 }
 
 // A Setting not given to WithSettings, or another Setting with a registered key, answers its default and logs once.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestASettingNotRegisteredAnswersItsDefault(t *testing.T) {
 	b := logs(t)
 	other := &Setting[int]{Key: "t.api.max_page", Default: 9, Min: 1, Max: 100, Live: true}
@@ -291,6 +297,7 @@ func TestGetReadsOnlyTheUnqualifiedKey(t *testing.T) {
 	}
 }
 
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestTheLogOfARedactedSettingHoldsNeitherItsValueNorItsBound(t *testing.T) {
 	b := logs(t)
 	narrow := &Setting[string]{Key: "t.api.hosts", Default: "a", OneOf: []string{"a"}, Redacted: true, Live: true}
@@ -331,6 +338,8 @@ func TestTheRefusalOfARedactedSettingNamesNeitherTheValueNorTheAllowedOnes(t *te
 }
 
 // Get is a map read and a type assertion: no allocation, whatever the kind and whether the value is stored, refused, restart or not registered.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log; testing.AllocsPerRun panics while a parallel test runs
 func TestGetAllocatesNothing(t *testing.T) {
 	logs(t)
 	other := &Setting[int]{Key: "t.api.max_page", Default: 9, Min: 1, Max: 100}
@@ -364,6 +373,8 @@ func BenchmarkGet(b *testing.B) {
 }
 
 // A bad value is logged once for a key and value however many swaps carry it, and the line holds at most 64 bytes of it.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestARefusedValueIsLoggedOnceAndCut(t *testing.T) {
 	b := logs(t)
 	big := `"` + strings.Repeat("x", 1<<20) + `"`

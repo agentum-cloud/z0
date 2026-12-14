@@ -103,6 +103,8 @@ func posting(account, period, amount int) string {
 // A rule of the database that refuses a write (a RAISE EXCEPTION of a trigger, a CHECK) is a 422 database_refused whose detail is the
 // author's message or the constraint's name, in REST, in /batch and in MCP; neither the answer nor the log holds the row (a Secret of
 // it), and any other class of error is a 500 with its text in the log only.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestADatabaseRefusalIsA422(t *testing.T) {
 	url, logs := refusalServer(t)
 	refused := func(what string, code int, body, detail string) {

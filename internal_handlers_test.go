@@ -86,6 +86,8 @@ func handlersApp(t *testing.T, names []string, f func(name string, ctx context.C
 }
 
 // A rule may name the handler: of two handlers, the one it names writes, the other, though Internal too, is refused.
+//
+//testhygiene:serial writes internalAsked, package state other tests share; writes keptCtx, package state other tests share
 func TestARuleNamesTheHandlerThatMayWrite(t *testing.T) {
 	var mu sync.Mutex
 	codes := map[string]int{}
@@ -111,6 +113,8 @@ func TestARuleNamesTheHandlerThatMayWrite(t *testing.T) {
 
 // WithAuthority(As(p)) sends a request through the api of a handler as p alone: no Internal, no Handler, p's own kind with no narrowing
 // (18.4a: WithPrincipal narrowed it to a service); with no authority the request is the handler's own, marked.
+//
+//testhygiene:serial writes internalAsked, package state other tests share
 func TestAsThroughTheAPISendsARequestAsThePrincipalAlone(t *testing.T) {
 	var codes []int
 	internalApp(t, func(ctx context.Context, api http.Handler) {
@@ -144,6 +148,8 @@ func TestAsThroughTheAPISendsARequestAsThePrincipalAlone(t *testing.T) {
 
 // An authenticated context handed to the api (a person's or an agent's, as the authentication of a client's request leaves it, or WithActor's)
 // does not act: the request is the handler's own, no actor and the kind unknown (18.4a A2, A10: the actor was kept, narrowed to a service).
+//
+//testhygiene:serial writes internalAsked, package state other tests share
 func TestAnAuthenticatedContextThroughTheAPIIsTheHandlersOwn(t *testing.T) {
 	internalApp(t, func(ctx context.Context, api http.Handler) {
 		for _, p := range []Principal{{Actor: "ann", Kind: KindPerson}, {Actor: "bob", Kind: KindAgent, Via: "key-1"}} {
@@ -168,6 +174,8 @@ func TestAnAuthenticatedContextThroughTheAPIIsTheHandlersOwn(t *testing.T) {
 }
 
 // A context kept from an Internal request (the context of a hook) and handed to the public ServeHTTP is not the engine's: the mark is cleared.
+//
+//testhygiene:serial writes internalAsked, package state other tests share; writes keptCtx, package state other tests share
 func TestAKeptInternalContextIsNotTheNetworks(t *testing.T) {
 	a, _ := handlersApp(t, []string{"h"}, func(_ string, ctx context.Context, api http.Handler) {
 		apiDo(ctx, api, "POST", "/keepers", `{"title":"k"}`)
@@ -195,6 +203,8 @@ func TestAKeptInternalContextIsNotTheNetworks(t *testing.T) {
 
 // The engine's Idempotency-Keys are apart from every client's, the one with no actor included: a key a client planted does not block the
 // engine's write, and a client that tries the engine's key is refused by the rule as for any other, with no sign that the key was used.
+//
+//testhygiene:serial writes internalAsked, package state other tests share; writes keptCtx, package state other tests share
 func TestTheEnginesIdempotencyKeysAreApartFromClients(t *testing.T) {
 	var planted, own int
 	_, ts := handlersApp(t, []string{"h"}, func(_ string, ctx context.Context, api http.Handler) {
@@ -210,6 +220,8 @@ func TestTheEnginesIdempotencyKeysAreApartFromClients(t *testing.T) {
 }
 
 // Two handlers that use the same key for a write of the same body each make their own write: the owner of a key carries the handler's name.
+//
+//testhygiene:serial writes internalAsked, package state other tests share; writes keptCtx, package state other tests share
 func TestTwoHandlersWithOneKeyEachWriteOnce(t *testing.T) {
 	var mu sync.Mutex
 	ids := map[string]string{}
@@ -316,6 +328,8 @@ func TestAClientActorCannotBeTheOwnerOfTheEnginesKeys(t *testing.T) {
 }
 
 // A client of a signed-in app, whatever its kind, never makes a request Internal: the forgery test of an app whose clients have actors.
+//
+//testhygiene:serial writes internalAsked, package state other tests share
 func TestASignedInClientNeverMakesARequestInternal(t *testing.T) {
 	f := newAuth(t, kindVerifier, []Interface{Cashbook{}, Bond{}, Wicket{}}, withHandler(Handler{Name: "owner"}))
 	takeInternalAsks()
@@ -391,6 +405,8 @@ func TestTheOutboxRowOfAnInternalWriteNamesTheHandler(t *testing.T) {
 
 // The context of a client's request, handed to the api, is not the client's: a visitor mark is cleared and the token of that request is not
 // visible to the rules, and its scopes are not checked: the api acts as a service of that actor, with no token (18.1, one identity value).
+//
+//testhygiene:serial writes internalAsked, package state other tests share; writes wicketSawPrincipal, package state other tests share
 func TestAnAuthenticatedContextThroughTheAPIKeepsNeitherTheVisitorMarkNorTheToken(t *testing.T) {
 	wicketSawPrincipal.Store(false)
 	var codes []int

@@ -146,6 +146,7 @@ func TestTheNewTypesThroughTheAPI(t *testing.T) {
 	}
 }
 
+//testhygiene:serial writes oneField, package state other tests share
 func TestATextHasNoIndex(t *testing.T) {
 	for _, f := range []Field{Text("a").Unique(), Text("a").Sort(), Text("a").MaxLen(2 << 20).Unique(), Decimal("a", 0, 0), Decimal("a", 5, 6), Decimal("a", 1001, 0), String("a").Min(1).MaxLen(5)} {
 		oneField = f

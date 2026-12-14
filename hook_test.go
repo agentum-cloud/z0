@@ -92,8 +92,9 @@ func TestAHookRunsInBatchAndMCP(t *testing.T) {
 
 // An idempotent replay runs neither the hook nor the rule; a Check that fails on the record the hook left is a 400 where the actor
 // can get the record and a 404 where not.
+//
+//testhygiene:serial hookCalls counts the hook of every Job in the package: a parallel test that writes a Job would count here
 func TestAHookHasOneRunAndItsCheckIsHidden(t *testing.T) {
-	// not parallel: hookCalls counts the hook of every Job in the package, and a parallel test that writes a Job would count here
 	a, err := pgNew(t, []Interface{Job{}}, allowAllSeed([]Interface{Job{}})...)
 	if err != nil {
 		t.Fatal(err)

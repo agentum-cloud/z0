@@ -49,6 +49,7 @@ func nilIfEmpty(s string) any {
 // TestIncidentNotAllowedSaysWhy (the trial's Case B): the rules refuse the call: the run is an incident at the step with why not_allowed, the step has
 // ONE failed row, try 1, and nothing was sent. The retry clears both, makes try 2 (the failed row stays), and with the rules restored the run is done.
 func TestIncidentNotAllowedSaysWhy(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		w.rows("")
@@ -79,6 +80,7 @@ func TestIncidentNotAllowedSaysWhy(t *testing.T) {
 
 // TestIncidentReadRefusedSaysWhy: the account of the run may not read the record the call acts on: why is read_refused, one failed row, nothing sent.
 func TestIncidentReadRefusedSaysWhy(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		id := w.make("/refunds", `{"amount":40}`)
@@ -98,6 +100,7 @@ func TestIncidentReadRefusedSaysWhy(t *testing.T) {
 
 // TestIncidentOfASentRefusalSaysItsCode: a call that was sent and refused 409 precondition_failed, with no `expect`: why is that code.
 func TestIncidentOfASentRefusalSaysItsCode(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tapPay(t, http.StatusConflict, "precondition_failed")
 		w := newFlowWorld(t, mk)
@@ -116,6 +119,7 @@ func TestIncidentOfASentRefusalSaysItsCode(t *testing.T) {
 
 // TestIncidentOfTheEnginesOwnReasons: a `when`, a value and an `end` that cannot be computed say their constant and the step.
 func TestIncidentOfTheEnginesOwnReasons(t *testing.T) {
+	t.Parallel()
 	look := `{"stepId":"look","when":{"field":"$steps.hold.hs","eq":"open"},"operationId":"create_refund","requestBody":{"amount":3}}`
 	pay := `{"stepId":"pay","operationId":"pay_refund","parameters":{"id":"$steps.hold.hid"}}`
 	fin := `{"stepId":"fin","operationId":"create_refund","requestBody":{"amount":3},"end":{"field":"$steps.hold.hs","eq":"open"}}`
@@ -141,6 +145,7 @@ func TestIncidentOfTheEnginesOwnReasons(t *testing.T) {
 
 // TestIncidentOfTheDriverHasNoNode: a driver that panics for a run makes it an incident with why driver and no step.
 func TestIncidentOfTheDriverHasNoNode(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/flow_steps") {
@@ -162,6 +167,7 @@ func TestIncidentOfTheDriverHasNoNode(t *testing.T) {
 // TestARefusedCallIsNeverKept: a save refuses `expect` of a code of a call refused before it was sent (the list of codes a step may expect is closed),
 // and a row of such a call is never "kept" whatever `expect` lists, so a flow never walks past a call the rules refused.
 func TestARefusedCallIsNeverKept(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid := w.make("/flows", `{"name":"refund"}`)
@@ -187,6 +193,7 @@ func TestARefusedCallIsNeverKept(t *testing.T) {
 
 // TestNoClientWritesWhyOrNode: a patch or a move that writes node or why is refused; the engine's rows are the only writer.
 func TestNoClientWritesWhyOrNode(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		w.rows("")
@@ -206,6 +213,7 @@ func TestNoClientWritesWhyOrNode(t *testing.T) {
 
 // TestTerminateKeepsWhy: a terminated run keeps the pair, the record of why it ended.
 func TestTerminateKeepsWhy(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		w.rows("")
@@ -226,6 +234,7 @@ func TestTerminateKeepsWhy(t *testing.T) {
 // TestStepHookAdmitsOnlyTheRefusalCodes: the engine may make a failed row of a call refused before it was sent; a failed create with any other code, or
 // with a code of the list and no status, is refused.
 func TestStepHookAdmitsOnlyTheRefusalCodes(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("refund", defOf(mkStep))

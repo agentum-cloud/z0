@@ -122,6 +122,7 @@ func TestAConfirmingWriteOfTheHandlerNeedsNoRow(t *testing.T) {
 
 // (1, write_back_default) The keeper's write-back, with no authority given, is the same request: its prove commits with no row.
 func TestAConfirmingWriteBackNeedsNoRow(t *testing.T) {
+	t.Parallel()
 	quickPoll(t)
 	for name, rows := range map[string]string{"no row": createOnlyRows, "deny-all": denyActionRows} {
 		t.Run(name, func(t *testing.T) {
@@ -291,6 +292,7 @@ func TestAConfirmingActionFromAStateOutsideItsFromIsJudgedByTheRows(t *testing.T
 
 // (fact_skips_no_guard, the version) The stage keeps the If-Match check: a write-back of prove with a stale version is 412 under deny-all.
 func TestAConfirmingWriteBackWithAStaleVersionIsRefused(t *testing.T) {
+	t.Parallel()
 	quickPoll(t)
 	got := make(chan int, 4)
 	w, keeper, _ := attestWorld(t, func(ctx context.Context, api http.Handler, e Event) error {

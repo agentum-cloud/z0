@@ -125,6 +125,7 @@ func stoppedCounting(t *testing.T, n *atomic.Int32, what string) {
 
 // A z0 mcp session purges the Idempotency-Keys as the HTTP server does, and stops when the session ends.
 func TestStdioPurgesTheKeys(t *testing.T) {
+	t.Parallel()
 	n := countPurges(t)
 	var o, e syncBuffer
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -148,6 +149,7 @@ func TestStdioPurgesTheKeys(t *testing.T) {
 
 // Close stops the purge of an App made by New.
 func TestCloseStopsThePurge(t *testing.T) {
+	t.Parallel()
 	n := countPurges(t)
 	a, err := pgNew(t, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
 	if err != nil {
@@ -161,6 +163,7 @@ func TestCloseStopsThePurge(t *testing.T) {
 
 // Close waits for a purge in flight.
 func TestCloseWaitsForThePurge(t *testing.T) {
+	t.Parallel()
 	countPurges(t) // restores purgeEvery and purgeStore at the end
 	var inflight, finished atomic.Bool
 	slow := func(context.Context, model.Store, time.Time) (int, error) {

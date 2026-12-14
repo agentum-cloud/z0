@@ -55,6 +55,7 @@ func TestAnEventIsACloudEvent(t *testing.T) {
 
 // TestADeliveredCreateAndMoveAreCloudEvents: the events a handler gets for a create and a move, on PostgreSQL.
 func TestADeliveredCreateAndMoveAreCloudEvents(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
 		_, ts := mk(t, []Interface{Purchase{}}, withHandler(th("h1", s.handle)), quick)
@@ -85,6 +86,7 @@ func TestADeliveredCreateAndMoveAreCloudEvents(t *testing.T) {
 // TestAnEventCarriesTheKindAndViaOfItsWriter: the kind and the Via of the actor of a write are in its event and its CloudEvent data, as they are
 // kept in the outbox row and read back.
 func TestAnEventCarriesTheKindAndViaOfItsWriter(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
 		a, _ := mk(t, []Interface{Purchase{}}, withHandler(th("h1", s.handle)), quick)

@@ -122,6 +122,7 @@ func TestEraseOfAReferencedRecordIs409(t *testing.T) {
 // Go-must 3 (in_use): a flow run that is running, paused, incident or compensating and names the record refuses its erase with 409 in_use,
 // whatever the rows say, and writes nothing; once the run is done the erase goes.
 func TestEraseUnderALiveRunIs409InUse(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var base, fid, vid string
 		var gotLive, gotDone int
@@ -194,6 +195,7 @@ func TestEraseReleasesItsFiles(t *testing.T) {
 // Go-must (rows): an erase is judged by the rows of its resource (here a deny for the actor ben) and asks the scope `<plural>:erase`, and
 // by that scope alone; a refused erase leaves the record there.
 func TestEraseIsJudgedByRowsAndItsScope(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Shred{}})
 		_, _, b := f.call("ann|shreds:create", "POST", "/shreds", `{}`)

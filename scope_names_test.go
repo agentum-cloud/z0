@@ -97,6 +97,7 @@ func TestEveryOperationHasItsOwnScopeName(t *testing.T) {
 // TestAPatchAndAPutAskTheirOwnScopes (test 2): an update-only token is refused a PATCH and commits the PUT; a read-only token gets the record
 // and is refused the list; each refusal names the scope that is missing.
 func TestAPatchAndAPutAskTheirOwnScopes(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := scopeWorld(t, mk, "["+allowRow+"]")
 		one := w.made("/purchases", `{}`)
@@ -127,6 +128,7 @@ func TestAPatchAndAPutAskTheirOwnScopes(t *testing.T) {
 // TestAnActionPatchedWithAnotherEditAsksThePatchScope (test 3): a PATCH that makes the edge of pay and edits a field outside its Input asks
 // ":patch" as well; inside the Input the action's scope alone commits.
 func TestAnActionPatchedWithAnotherEditAsksThePatchScope(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := scopeWorld(t, mk, "["+allowRow+"]")
 		merge := []string{"Content-Type", "application/merge-patch+json"}
@@ -146,6 +148,7 @@ func TestAnActionPatchedWithAnotherEditAsksThePatchScope(t *testing.T) {
 // TestADigestActivatesAndRegeneratesUnderItsOwnScope (test 4): the activate and the regenerate of a Digest resource ask their own names, and
 // ":update" no longer opens them.
 func TestADigestActivatesAndRegeneratesUnderItsOwnScope(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := scopeWorld(t, mk, "["+allowRow+"]")
 		one := w.made("/rots", `{"name":"a"}`, "X-Kind", "agent") // an agent's create is pending: a person activates it
@@ -165,6 +168,7 @@ func TestADigestActivatesAndRegeneratesUnderItsOwnScope(t *testing.T) {
 // TestAFileIsUploadedAndReadUnderItsOwnScope (test 5): the upload, the download and the open each pass with their own scope alone (no create,
 // update or read), and are refused with the others'; a get row that denies still gives 404.
 func TestAFileIsUploadedAndReadUnderItsOwnScope(t *testing.T) {
+	t.Parallel()
 	png := "\x89PNG\r\n\x1a\n"
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := scopeWorld(t, mk, "["+allowRow+"]")

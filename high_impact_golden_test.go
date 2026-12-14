@@ -27,6 +27,7 @@ var goldenTime = regexp.MustCompile(`\d{4}-\d\d-\d\dT[0-9:.]+Z`)
 // document of an app with no high-impact operation, byte for byte, with files written by the version that had no such member
 // (times replaced; -update rewrites them: do it only to review a change of the document grammar).
 func TestTheDocumentsOfAnAppWithNoHighImpactRowAreTheBytesOfBefore(t *testing.T) {
+	t.Parallel()
 	const id = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Plain{}})

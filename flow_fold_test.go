@@ -15,6 +15,7 @@ import (
 // `fold` of a literal with WithSearchFold, never with DefaultFold alone. The app's fold maps "đ" to "d" (DefaultFold leaves it), so "Đức" folds to
 // "duc" in the app and to "đuc" by default: a refund noted "duc" starts the flow only in the app that has the fold.
 func TestAFlowFoldsWithTheFoldOfTheApp(t *testing.T) {
+	t.Parallel()
 	own := func(s string) string { return strings.NewReplacer("đ", "d").Replace(model.DefaultFold(s)) }
 	for _, custom := range []bool{false, true} {
 		onPostgres(t, func(t *testing.T, mk appMaker) {

@@ -129,6 +129,8 @@ func absentCreate(ctx context.Context, t *testing.T, auth Authority, resource st
 // A free key makes the record and answers its id; a taken key makes nothing and answers the id of the record that holds it: the store is as it
 // was (one row, version 1, no UPDATE trigger fired, one outbox row), the body of the second call is not kept, and a key held only by a deleted
 // record is free.
+//
+//testhygiene:serial writes absentHooks, package state other tests share
 func TestCreateIfAbsentMakesOnceAndAnswersTheHolder(t *testing.T) {
 	a, pool, _ := absentApp(t, withHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
 	ctx := a.carry(t.Context())
@@ -160,6 +162,8 @@ func TestCreateIfAbsentMakesOnceAndAnswersTheHolder(t *testing.T) {
 
 // A partial unique key (live rows and the tuple's own condition): the conflict target and the look for the holder both name it, so a seat that
 // is released is free, and a seat that is held answers its holder.
+//
+//testhygiene:serial writes absentHooks, package state other tests share
 func TestCreateIfAbsentGoesByThePartialIndex(t *testing.T) {
 	a, _, _ := absentApp(t)
 	ctx := a.carry(t.Context())
@@ -184,6 +188,8 @@ func TestCreateIfAbsentGoesByThePartialIndex(t *testing.T) {
 // What the call issues to the database does not tell whether the key was taken: the same statements in the same order, the one insert-or-select
 // statement and the one outbox statement in both, whatever the Match reads; and the rows are not the same only where they must be: one outbox
 // row for the free key, none for the taken one.
+//
+//testhygiene:serial writes absentHooks, package state other tests share
 func TestCreateIfAbsentIssuesTheSameStatementsForATakenAndAFreeKey(t *testing.T) {
 	var reads atomic.Int32
 	a, pool, log := absentApp(t, withHandler(Handler{Name: "rec", Func: (&sink{}).handle, Resources: []string{"absent_user"}, Match: func(ctx context.Context, _ Request) []string {
@@ -249,6 +255,8 @@ func TestCreateIfAbsentIssuesTheSameStatementsForATakenAndAFreeKey(t *testing.T)
 
 // The judge and the Hook come first for a taken key as for a free one; a resource with no unique key, with two (the call names none) and a Hook
 // that asks for a write (the record may not be made) are refused loudly, and each fails the Do.
+//
+//testhygiene:serial writes absentHooks, package state other tests share
 func TestCreateIfAbsentRefusals(t *testing.T) {
 	a, _, _ := absentApp(t)
 	ctx := a.carry(t.Context())
@@ -280,6 +288,8 @@ func TestCreateIfAbsentRefusals(t *testing.T) {
 
 // A resource with two unique keys: CreateIfAbsentOn goes by the one it names (a key of its own, in any order of a tuple's columns), answers the holder of
 // that key whatever the other key says, refuses a name that is none of its keys with the ones it has, and a record whose other key is taken ends the Do.
+//
+//testhygiene:serial writes absentHooks, package state other tests share
 func TestCreateIfAbsentOnNamesTheKey(t *testing.T) {
 	a, _, _ := absentApp(t)
 	ctx := a.carry(t.Context())
@@ -312,6 +322,8 @@ func TestCreateIfAbsentOnNamesTheKey(t *testing.T) {
 
 // Two Dos that make the same key: the second one waits for the first, and when the first commits it ends in 40001 and runs again, and its
 // second run finds the key taken (made false, the first one's id).
+//
+//testhygiene:serial writes absentHooks, package state other tests share
 func TestCreateIfAbsentTwoTransactionsOneKey(t *testing.T) {
 	a, pool, _ := absentApp(t)
 	ctx := a.carry(t.Context())

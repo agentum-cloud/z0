@@ -118,6 +118,7 @@ func (w *flowWorld) liveRefunds(amount float64) (n int) {
 // TestCompensateReverseOrder: compensate calls the undo of each completed step, last first, and ends compensated: every undone step is compensated, its
 // undo has a row of its own, and what the steps made is gone. A step that was refused has nothing to undo.
 func TestCompensateReverseOrder(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		calls, _ := tapDeletes(t, false)
 		w := newFlowWorld(t, mk)
@@ -151,6 +152,7 @@ func TestCompensateReverseOrder(t *testing.T) {
 // TestUndoKey: the undo of a step is sent under run:step:undo:try, a key of its own (try is the run's, which the compensate move raised), so it never
 // meets the key of the step's own call.
 func TestUndoKey(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		calls, _ := tapDeletes(t, false)
 		w := newFlowWorld(t, mk)
@@ -170,6 +172,7 @@ func TestUndoKey(t *testing.T) {
 // TestCompensateResolvesUnknownFirst: a step that was sent and has no answer (its effect landed, the answer was lost) is sent again under its own key
 // before the plan is made, never undone blind: the stored answer is replayed, the step completes with its output, and its undo is the first of the plan.
 func TestCompensateResolvesUnknownFirst(t *testing.T) {
+	t.Parallel()
 	for _, landed := range []bool{true, false} { // the effect landed and the answer was lost, or the send never arrived
 		t.Run("landed "+strconv.FormatBool(landed), func(t *testing.T) {
 			onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -230,6 +233,7 @@ func TestCompensateResolvesUnknownFirst(t *testing.T) {
 
 // TestCompensationStillPatchesPlanned: planned is a check of the Hook, not a HookSet field: the engine's PATCH of it still lands, and the plan with it.
 func TestCompensationStillPatchesPlanned(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, _ = tapDeletes(t, true)
 		w := newFlowWorld(t, mk)
@@ -245,6 +249,7 @@ func TestCompensationStillPatchesPlanned(t *testing.T) {
 // TestRefusedUndoIsIncident: an undo the api refuses makes the run an incident again, with its plan; retry never goes forward from there; compensate
 // again goes on from the plan as the next try (a new key), the step already undone stays undone, and the run ends compensated.
 func TestRefusedUndoIsIncident(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		calls, allow := tapDeletes(t, true)
 		w := newFlowWorld(t, mk)
@@ -293,6 +298,7 @@ func TestRefusedUndoIsIncident(t *testing.T) {
 // undo is refused before it is sent (no DELETE reaches the api), its row `undo:a` is failed with not_allowed, the run is an incident whose why is
 // WhyUndo at the step a, and what the step made is still there.
 func TestUndoTheRulesRefuseIsARefusedRowAndAnIncident(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		calls, _ := tapDeletes(t, false)
 		w := newFlowWorld(t, mk)
@@ -349,6 +355,7 @@ func panicOnPlan(t *testing.T) {
 // made (status compensating; try, undoing, plan, planned and node kept), no step after the delay is made, and the run ends compensated, its one
 // completed step undone (18.42: compensate has a target, a step that declares compensate was sent).
 func TestCompensateResumesAnUndoingIncident(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		panicOnPlan(t)
 		w := newFlowWorld(t, mk)
@@ -387,6 +394,7 @@ func TestCompensateResumesAnUndoingIncident(t *testing.T) {
 // TestUndoingIsTheEnginesAlone: the mark of a compensation is written by the compensate move and by nothing else: a manual start that gives it is refused
 // (400 generated), a client's PATCH or another move that carries it is refused, and the mark never goes back to false.
 func TestUndoingIsTheEnginesAlone(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("hand", `{"trigger":{"type":"refund.update"},"steps":[`+reserve("a", 1)+`,{"stepId":"hold","delay":"1h"}]}`) // a step that declares compensate: the move has a target
@@ -435,6 +443,7 @@ func TestUndoingIsTheEnginesAlone(t *testing.T) {
 // TestCompensateRefusedWhileOutcomeUnknown: a step whose outcome is unknown past its key window may have an effect, so it is never left out of a plan:
 // compensate does not end such a run `compensated`, it stays an incident (and makes no refund), and terminate still ends it.
 func TestCompensateRefusedWhileOutcomeUnknown(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
 		tuneOf(t).flowKeyWindow.Set(time.Millisecond)
@@ -484,6 +493,7 @@ func (w *flowWorld) stepCount(run string) (n int) {
 // TestCompensateWithMoreThanAPageOfRows: a run of 100 steps whose undo is refused twice has 201 rows (100 forward, 99 undone and 2 refused undos): more
 // than the 200 a page holds. The driver and the plan read all of them, so the compensation ends compensated, each effect is undone once, and none is made again.
 func TestCompensateWithMoreThanAPageOfRows(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickOutbox(t)
 		calls, allow := tapDeletes(t, true)
@@ -532,6 +542,7 @@ func TestCompensateWithMoreThanAPageOfRows(t *testing.T) {
 // TestPlanSeesTheRowsPastTheFirstPage: a step refused 200 times (a retry makes a row each) and then completed has 200 failed rows before its completed
 // one, which is on the second page. The plan reads the second page, so the step is undone; a plan made from the first page alone would leave it done.
 func TestPlanSeesTheRowsPastTheFirstPage(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickOutbox(t)
 		var keys []string
@@ -576,6 +587,7 @@ func TestPlanSeesTheRowsPastTheFirstPage(t *testing.T) {
 // TestPlanRefusedWhileAStepIsUnknown: the Hook of the run refuses the plan while a call step has been sent and has no answer (step_unknown), whatever the
 // driver does before it asks: the plan is never made from rows that leave out an effect that may be there.
 func TestPlanRefusedWhileAStepIsUnknown(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).flowPoll.Set(time.Hour) // the driver sends once on each move and then waits
 		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
@@ -606,6 +618,7 @@ func TestPlanRefusedWhileAStepIsUnknown(t *testing.T) {
 // TestOnlyAnUndoneStepBecomesCompensated: a step is `compensated` only when its undo is completed (its row is the answer to "was it undone"): the write is
 // refused for a step whose undo has no completed row yet, and for a step that is not in the plan, though the run compensates and has its plan.
 func TestOnlyAnUndoneStepBecomesCompensated(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		held, release := make(chan struct{}), make(chan struct{})
 		var once sync.Once
@@ -650,6 +663,7 @@ func flowAcrossWait(w *flowWorld, extra ...string) (rec, run string) {
 // TestCompensateAcrossWait (scenario 17): reserve, wait for the payment, the shipment is refused, compensate: the reservation is released once. The
 // wait is not undone and is not in the plan.
 func TestCompensateAcrossWait(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		calls, _ := tapDeletes(t, false)
@@ -674,6 +688,7 @@ func TestCompensateAcrossWait(t *testing.T) {
 // TestCompensateWhileWaiting: compensate of a run that waits cancels its wait in the same write and undoes the steps before it; an approval that comes
 // later wakes nothing. A step with no `compensate` call is not in the plan.
 func TestCompensateWhileWaiting(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		calls, _ := tapDeletes(t, false)
@@ -701,6 +716,7 @@ func TestCompensateWhileWaiting(t *testing.T) {
 // TestWaitNeverInUndoPlan: the plan holds the completed steps that have an undo call and nothing else: not the wait, not a step with no `compensate`,
 // not a step that was refused.
 func TestWaitNeverInUndoPlan(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)
@@ -723,6 +739,7 @@ func TestWaitNeverInUndoPlan(t *testing.T) {
 // Idempotency-Key (the same key under a token that takes it is applied); so is the token of an undo while the run runs, and the undo of a step that is not
 // in the plan.
 func TestLateForwardAfterPlanRefused(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		held, release := make(chan struct{}), make(chan struct{})
 		var once sync.Once
@@ -808,6 +825,8 @@ func init() { rowsOf[reflect.TypeOf(Parked{})] = "[" + allowRow + "]" }
 // TestForShareOrdersPlan: a call in flight holds its run FOR SHARE until it commits, so a compensate that commits meanwhile waits for it, and the plan,
 // made after, sees the answer of that call: the step is completed and its undo is the plan. Nothing the
 // call made is left out of the plan.
+//
+//testhygiene:serial writes ledgerHold, package state other tests share
 func TestForShareOrdersPlan(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		in, out := make(chan struct{}), make(chan struct{})

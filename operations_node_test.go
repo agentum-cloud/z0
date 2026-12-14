@@ -128,6 +128,7 @@ func TestAnInputSchemaIsWhatTheRouteAccepts(t *testing.T) {
 
 // TestTheFormIsTheFieldsOfTheHypermedia: Fields of a write is the _fields of the document, and of a move the _fields of its control.
 func TestTheFormIsTheFieldsOfTheHypermedia(t *testing.T) {
+	t.Parallel()
 	ops := nodeOps(t, Purchase{})
 	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)

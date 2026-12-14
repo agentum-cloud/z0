@@ -385,8 +385,9 @@ func TestARefusedKeepDoesNotSkipTheEraseOfTheSameResource(t *testing.T) {
 }
 
 // G4 F1: the loop of the app runs the pass. With a short purgeEvery a tick alone, with no call of the pass, erases a due record (G7 moves the
-// loop to a schedule: this test follows it). Not parallel: purgeEvery is read by every app that starts.
+// loop to a schedule: this test follows it).
 func TestTheLoopRunsTheRetentionPass(t *testing.T) {
+	t.Parallel()
 	t.Cleanup(func() { tuneOf(t).purgeEvery.Set(0) })
 	tuneOf(t).purgeEvery.Set(20 * time.Millisecond)
 	_, ts, pool := retWorld(t, []Interface{Order{}}, map[string]string{"z0.data.erase_after@order": day1})

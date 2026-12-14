@@ -38,6 +38,7 @@ func referencedApp(t *testing.T, schemas []Interface) context.Context {
 // A Do deletes as a client's DELETE does: while a live record names the record, the delete is refused as Referenced (check B of the
 // law of references), and once the namer is deleted it goes through.
 func TestADoRefusesToDeleteARecordALiveRecordNames(t *testing.T) {
+	t.Parallel()
 	ctx := referencedApp(t, []Interface{Dept{}, Transfer{}})
 	var dept, transfer string
 	if err := Do(ctx, As(ann), func(tx Tx) error {
@@ -110,6 +111,8 @@ func (NamedNode) Hook() Hook {
 // namer it leaves, one level down too, is Referenced and nothing stays written; a node it makes naming the deleted one fails check A
 // at once (the deleted record is stored before its queue runs), and one that restores the record it deletes is refused (a record
 // is written once on a chain).
+//
+//testhygiene:serial writes named, package state other tests share
 func TestADeleteIsCheckedAfterTheWritesItsHookAsksFor(t *testing.T) {
 	ctx := referencedApp(t, []Interface{NamedNode{}})
 	live := func() (n int) {

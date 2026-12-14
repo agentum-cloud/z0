@@ -47,6 +47,7 @@ func TestRunnersAndLeaseOfAHandlerAreChecked(t *testing.T) {
 
 // A handler with Runners delivers its messages at once; a handler of the same resource is not delayed by its slow calls.
 func TestRunnersMakeASlowHandlerFastAndDoNotDelayASibling(t *testing.T) {
+	t.Parallel()
 	var slow, fast, inflight atomic.Int32
 	release := make(chan struct{}) // the slow calls hold until the fast handler is seen to be done
 	free := sync.OnceFunc(func() { close(release) })
@@ -88,6 +89,7 @@ func TestRunnersMakeASlowHandlerFastAndDoNotDelayASibling(t *testing.T) {
 
 // The lease of a handler is its own: a call longer than it is delivered again, one shorter is not.
 func TestTheLeaseOfAHandlerIsItsOwn(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	h := th("short", func(context.Context, http.Handler, Event) error {
 		if calls.Add(1) == 1 { // the first call outlives the lease: it ends when the message is delivered again
@@ -110,6 +112,7 @@ func TestTheLeaseOfAHandlerIsItsOwn(t *testing.T) {
 
 // RetryAt, wrapped or not, gives the attempt back: twelve waits on a message of ten attempts, then delivered; the sibling is called once.
 func TestRetryAtNeverBuriesAndTheSiblingIsCalledOnce(t *testing.T) {
+	t.Parallel()
 	var waits, sibling atomic.Int32
 	var attempts atomic.Int32 // the largest Event.Attempt seen
 	a := th("waiter", func(_ context.Context, _ http.Handler, e Event) error {
@@ -135,6 +138,7 @@ func TestRetryAtNeverBuriesAndTheSiblingIsCalledOnce(t *testing.T) {
 
 // One runner of the app forgets the delivered rows, whatever the handlers and their Runners.
 func TestOnlyOneRunnerOfTheAppPurges(t *testing.T) {
+	t.Parallel()
 	var all, purging atomic.Int32
 	old := tuneOf(t).tuneOutbox.Load()
 	tune(t, func(r *outbox.Runner) {
@@ -157,6 +161,7 @@ func TestOnlyOneRunnerOfTheAppPurges(t *testing.T) {
 // A handler that answers RetryAt with the zero time, or a time in the past, is called again after a poll, not in a loop (a provider
 // whose RetryAfter is zero does this).
 func TestRetryAtThatIsNotInTheFutureWaitsAPoll(t *testing.T) {
+	t.Parallel()
 	old := tuneOf(t).tuneOutbox.Load()
 	tune(t, func(r *outbox.Runner) { r.Poll = 50 * time.Millisecond })
 	defer tuneOf(t).tuneOutbox.Store(old)
@@ -182,6 +187,7 @@ func TestRetryAtThatIsNotInTheFutureWaitsAPoll(t *testing.T) {
 
 // The Lease of a handler is the lease of its runners: 90 seconds is not cut to the default minute (a call of that length is not delivered twice).
 func TestTheLeaseOfAHandlerReachesItsRunners(t *testing.T) {
+	t.Parallel()
 	old := tuneOf(t).tuneOutbox.Load()
 	got := map[string]time.Duration{}
 	var mu sync.Mutex

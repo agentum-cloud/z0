@@ -33,8 +33,9 @@ func (s stuckStorage) Delete(context.Context, string) error {
 }
 
 // TestCloseDoesNotWaitForeverForASweepStuckInDelete (18.30, D68): a Storage whose Delete ignores its context holds the sweep; Close waits
-// handlerGrace for it, warns and returns. No Parallel: it sets handlerGrace.
+// handlerGrace for it, warns and returns.
 func TestCloseDoesNotWaitForeverForASweepStuckInDelete(t *testing.T) {
+	t.Parallel()
 	tuneOf(t).handlerGrace.Set(100 * time.Millisecond)
 	t.Cleanup(func() { tuneOf(t).handlerGrace.Set(0) })
 	ctx, cancel := context.WithCancel(t.Context())

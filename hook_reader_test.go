@@ -130,6 +130,8 @@ func (l *logSink) String() string              { l.mu.Lock(); defer l.mu.Unlock(
 // On PostgreSQL, an error of the Reader of a hook (here the table of the lines is gone: 42P01, which aborts the transaction) is answered
 // as the database's, a 500 whose logged cause is the error itself and not "current transaction is aborted", for a create, an update, a
 // patch and a delete: the engine does not read the aborted transaction to decide what to answer.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestADatabaseErrorOfTheHookReaderKeepsItsCauseOnPostgreSQL(t *testing.T) {
 	url, pool := cartServer(t)
 	_, tag, b := saleCall(t, "POST", url+"/carts", "", `{}`)

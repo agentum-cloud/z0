@@ -91,6 +91,8 @@ func orderStatus(t *testing.T, body string) (status string, version string) {
 
 // TestTheOrderLifecycleIsMoves: the moves over REST, a raw PATCH on an edge as the move for the rule and the outbox, the batch, the
 // controls, the request id, and the refusals of a move from the wrong state.
+//
+//testhygiene:serial writes orderSeen, package state other tests share
 func TestTheOrderLifecycleIsMoves(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
@@ -235,6 +237,7 @@ func TestTheRequestIDIsOneForTheRequest(t *testing.T) {
 
 // TestTwoRacingMovesHaveOneWinner: two pays with one version: one 200 and one 412.
 func TestTwoRacingMovesHaveOneWinner(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Purchase{}})
 		_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
@@ -262,6 +265,7 @@ var wrongMoves []Action
 
 func (Wrong) Actions() []Action { return wrongMoves }
 
+//testhygiene:serial writes wrongMoves, package state other tests share
 func TestBadMovesAreRefusedAtStart(t *testing.T) {
 	t.Cleanup(func() { wrongMoves = nil })
 	for want, ms := range map[string][]Action{
@@ -318,6 +322,8 @@ func (WrongHookSet) Actions() []Action { return hookSetMoves }
 var hookSetMoves []Action // not wrongMoves: that one is read by the tests that list every schema
 
 // 18.27a G2: an action whose Input or whose field is a HookSet field can never run (every route answers 400 generated): New refuses it.
+//
+//testhygiene:serial writes hookSetMoves, package state other tests share
 func TestAnActionOfAHookSetFieldIsRefusedAtStart(t *testing.T) {
 	for want, ms := range map[string][]Action{
 		"Input \"hx\" cannot be written":                       {Act("x").Sets("s", "b").From("a").Input("hx")},
@@ -348,6 +354,8 @@ func waitEvents(t *testing.T, s *sink, n int) []Event {
 
 // TestAMovePlusAnEditAsksTheRuleTwice: a PATCH that makes an edge and edits another field is the move and the plain patch to the
 // rule; a move with only its own input asks once.
+//
+//testhygiene:serial writes orderSeen, package state other tests share
 func TestAMovePlusAnEditAsksTheRuleTwice(t *testing.T) {
 	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
@@ -403,6 +411,8 @@ func TestAWriteThatMakesTwoMovesIsRefused(t *testing.T) {
 
 // TestAMoveAnyRouteIsTheMoveItMakes: POST /purchases/{id}/reopen {"status":"paid"} makes the edge pay, so the rule, the scope check
 // and the outbox see pay (what a PATCH of the same body is), never the route's own name.
+//
+//testhygiene:serial writes orderSeen, package state other tests share
 func TestAMoveAnyRouteIsTheMoveItMakes(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
@@ -485,6 +495,8 @@ func steeredSpy(_ context.Context, req Request) {
 // TestAHookThatSteersTheRouteIsRefused: a route is the write of its own move (review 18.2a F1, which turned S24 ruling 1): a Hook that
 // turns pay into ship is a 400 action_refused and writes nothing; a PATCH of the same body is the move the final record makes, for the
 // rule and the outbox.
+//
+//testhygiene:serial writes steeredSeen, package state other tests share
 func TestAHookThatSteersTheRouteIsRefused(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
@@ -534,6 +546,7 @@ func (Owned) Actions() []Action { return []Action{Act("pay").Sets("status", "pai
 
 // TestAMovePlusAnEditIsHeldToThePatchScope: eve may pay bob's record, not patch it, so her pay with an edit is refused.
 func TestAMovePlusAnEditIsHeldToThePatchScope(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Owned{}})
 		_, _, b := f.call("n-bob|", "POST", "/owneds", `{}`)
@@ -576,6 +589,7 @@ func TestTwoMovesMayNotShareAnOperationID(t *testing.T) {
 
 // TestTheAnswerOfTheAuthLayerHasTheRequestID: a 401 has the X-Request-Id too, the request's own when the option trusts it.
 func TestTheAnswerOfTheAuthLayerHasTheRequestID(t *testing.T) {
+	t.Parallel()
 	good := "0b9c8f6e-1d2a-4c3b-8a4d-5e6f70819a2b"
 	f := newScoped(t, postgresApp, []Interface{Purchase{}}, WithRequestIDHeader())
 	for _, path := range []string{"/purchases", "/openapi.json", "/mcp"} {

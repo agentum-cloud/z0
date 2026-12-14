@@ -26,6 +26,8 @@ func (Binder) Scopes() []string  { return binderScopes }
 // TestTwoOperationsNeverShareAScope: the start refuses a resource in which two operations (or an operation and a name Scopes() declares) need
 // one scope name, whatever made the name: `open_receipt` is the scope of the open of the File field "receipt", so an action of that name would
 // let the holder of one run the other (Scopes.one_op_one_scope).
+//
+//testhygiene:serial writes binderActions, package state other tests share; writes binderScopes, package state other tests share
 func TestTwoOperationsNeverShareAScope(t *testing.T) {
 	for name, c := range map[string]struct {
 		acts   []Action

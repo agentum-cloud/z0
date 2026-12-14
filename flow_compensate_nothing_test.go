@@ -46,6 +46,7 @@ func (w *flowWorld) runKeys(run string) map[string]any {
 // TestCompensateNothingToUndo (Lean `compensate_needs_a_target`): an incident run whose only step was refused has nothing to undo: compensate is 422
 // and the run is as it was, no row of an undo is made, and retry still works.
 func TestCompensateNothingToUndo(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		run := w.incidentAfter()
@@ -65,6 +66,7 @@ func TestCompensateNothingToUndo(t *testing.T) {
 
 // TestCompensateKnownRefusedIsNoTarget: a step that declares compensate and was refused with a known code sent nothing: it is no target.
 func TestCompensateKnownRefusedIsNoTarget(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		paid := w.paidRefund()
@@ -85,6 +87,7 @@ func TestCompensateKnownRefusedIsNoTarget(t *testing.T) {
 // nothing_to_undo, the run as it was. Mutant: the `s.Undo == nil` guard of undoTargets (internal/flow/plan.go) removed makes `mk` a target, and the
 // move is 200.
 func TestCompensateCompletedStepWithNoUndoIsNoTarget(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		run := w.incidentAfter(mkStep)
@@ -104,6 +107,7 @@ func TestCompensateCompletedStepWithNoUndoIsNoTarget(t *testing.T) {
 // TestCompensateRefusedToAStranger: the table is asked before the Hook tells the state of the run: a caller the table refuses is answered 403, with nothing of
 // the run's steps; a caller it allows is told nothing_to_undo, for the same run.
 func TestCompensateRefusedToAStranger(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAuthWorld(t, mk)
 		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
@@ -125,6 +129,7 @@ func TestCompensateRefusedToAStranger(t *testing.T) {
 
 // TestCompensateKeepsTheWait: the refusal is made before the waits are cancelled: a run that waits, with no step to undo, keeps its wait; terminate ends it.
 func TestCompensateKeepsTheWait(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)
@@ -146,6 +151,7 @@ func TestCompensateKeepsTheWait(t *testing.T) {
 // TestCompensateEmptyPlanIsIncident (Lean `empty_plan_is_incident`): a step is sent and has no answer, so compensate is allowed; the step is sent again and
 // refused, nothing was sent, the plan is empty, and the run is an incident, never `compensated`. A second compensate is refused; terminate ends it.
 func TestCompensateEmptyPlanIsIncident(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).flowPoll.Set(time.Hour) // the driver sends once on each move and then waits
 		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
@@ -197,6 +203,7 @@ func TestCompensateEmptyPlanIsIncident(t *testing.T) {
 // TestCompensateAfterAFailedSettle (Lean `compensate_resumes_an_undoing_incident`): every step is undone and the write of `compensated` was refused once: the
 // run is an incident whose steps are all compensated; compensate is allowed (a compensated row is a target) and ends `compensated`, with no new undo.
 func TestCompensateAfterAFailedSettle(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		refusedOnce, deletes := false, 0

@@ -60,6 +60,7 @@ func (AskedTwice) Hook() Hook {
 // and an edit: both); a hook that asks for scopes is asked first and its refusal names its own (it must name them all); over 32 it is a
 // plain 403, never cut short.
 func TestOneChallengeNamesEveryScope(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{AskedTwice{}})
 		_, _, b := f.call("admin|asked_twices:create", "POST", "/asked_twices", `{}`)

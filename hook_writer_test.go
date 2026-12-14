@@ -323,6 +323,8 @@ const nobody = "0a1b2c3d-9999-4222-8333-444455556666"
 
 // The Hook of a write a hook asks for sees the outer write as the route made it: a raw PATCH is the move "close" (the derived one), from
 // the stored record (Old) to the new one (New).
+//
+//testhygiene:serial writes noted, package state other tests share
 func TestTheOuterOfAnInnerWriteIsTheDerivedMoveFromTheStoredRecord(t *testing.T) {
 	eachStore(t, func(t *testing.T, url string) {
 		noted.Lock()
@@ -342,6 +344,8 @@ func TestTheOuterOfAnInnerWriteIsTheDerivedMoveFromTheStoredRecord(t *testing.T)
 
 // An inner Patch changes the fields it names and keeps the others; an inner Restore of an id nobody has is a 404; the hook gets the
 // error of an invalid body at the call.
+//
+//testhygiene:serial writes noted, package state other tests share
 func TestAnInnerWriteIsAPatchAndARestoreOfAnAbsentIDIsNotFound(t *testing.T) {
 	eachStore(t, func(t *testing.T, url string) {
 		_, _, b := saleCall(t, "POST", url+"/gauges", "", `{"a":"x","b":"y"}`)
@@ -401,6 +405,8 @@ func (Seal) Hook() Hook {
 }
 
 // What a hook does to the outer request it is shown does not reach the next write: each is given its own copy of the writers.
+//
+//testhygiene:serial writes noted, package state other tests share
 func TestTheOuterWritersOfEachInnerWriteAreItsOwnCopy(t *testing.T) {
 	onEachStoreAs(t, []Interface{Mint{}, Seal{}}, func(t *testing.T, u string, _ model.Store, _ string) {
 		note(func() { noted.seen = nil })
@@ -594,6 +600,8 @@ func TestAClientWriteAsksForAThousandWritesAndNoMore(t *testing.T) {
 
 // A write to a record the chain already wrote (the outer's own, or one a sibling wrote) is refused at the call; a hook that
 // swallows the error of its Writer fails all the same.
+//
+//testhygiene:serial writes noted, package state other tests share
 func TestAWriteToARecordOfItsOwnChainIsRefusedAndASwallowedErrorStillFails(t *testing.T) {
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		note(func() { noted.errs = nil })
@@ -615,6 +623,8 @@ func TestAWriteToARecordOfItsOwnChainIsRefusedAndASwallowedErrorStillFails(t *te
 
 // The Writer of a delete's hook writes (its tick is kept with the delete); it answers ErrNoWriter in a restore hook and after the hook
 // returned, in a Rule and in a plain context.
+//
+//testhygiene:serial writes noted, package state other tests share
 func TestTheWriterOfAnythingButAWritingHookAnswersErrNoWriter(t *testing.T) {
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		note(func() { noted.errs = nil })
@@ -790,6 +800,8 @@ func TestTheAnswerHoldsTheVersionAnInnerPartWriteBumped(t *testing.T) {
 }
 
 // The inner write is not the move of the outer: its hook sees no move, and its event names none.
+//
+//testhygiene:serial writes noted, package state other tests share
 func TestTheInnerWriteDoesNotInheritTheMoveOfTheOuter(t *testing.T) {
 	note(func() { noted.moves = nil })
 	s := &sink{}
@@ -812,6 +824,8 @@ func TestTheInnerWriteDoesNotInheritTheMoveOfTheOuter(t *testing.T) {
 }
 
 // Each inner write has its event, in the commit of the outer and with its request id; a refused submit leaves none.
+//
+//testhygiene:serial writes noted, package state other tests share
 func TestEveryInnerWriteHasItsEventWithTheRequestOfTheOuter(t *testing.T) {
 	s := &sink{}
 	_, ts := postgresApp(t, []Interface{Voucher{}, VoucherLine{}}, withHandler(th("h2", s.handle)), quick)

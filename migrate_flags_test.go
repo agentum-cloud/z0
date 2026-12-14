@@ -12,6 +12,8 @@ import (
 
 // TestTheMigrateDirIsZ0MigrationsFromTheWorkingDirectory fixes the meaning of -dir alone: its default is z0/migrations, taken
 // from the working directory, and the four migrate subcommands take it and no other command does.
+//
+//testhygiene:serial t.Chdir: the working directory is the process's
 func TestTheMigrateDirIsZ0MigrationsFromTheWorkingDirectory(t *testing.T) {
 	schemas := []Interface{Order{}}
 	if code, _, errs := do(t, envOf(), schemas, "nope"); code != 2 || !strings.Contains(errs, "-dir (default z0/migrations)") {

@@ -131,6 +131,7 @@ func failing(t *testing.T, pool *pgxpool.Pool, name string, n int) {
 
 // An attempt is judged by PostgreSQL's latest error that is not 25P02 (the first, when no savepoint recovered from one), whatever fn did with it.
 func TestTheLatestErrorDecidesTheAttempt(t *testing.T) {
+	t.Parallel()
 	pool := serializablePool(t)
 	ctx := context.Background()
 	failing(t, pool, "once", 1)

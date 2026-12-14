@@ -225,6 +225,7 @@ func (c *payCalls) count() int { c.mu.Lock(); defer c.mu.Unlock(); return c.n }
 // no request the run makes: pay's $actor is the flow, $actor.via the starter, and the approver is nowhere in its chain. The laws: FlowAuthority
 // waker_not_in_run_request and person_approves_run_pays.
 func TestWakerNotPrincipal(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		var mu sync.Mutex
@@ -285,6 +286,7 @@ func TestWakerNotPrincipal(t *testing.T) {
 // TestAgentCreatedPersonApprovedPaysOnce (scenario 18 as one run): an agent makes the chargeback, the run waits, a person approves, the pay row
 // reads approved_kind eq person, and pay is sent once, with the If-Match of the version read when the step's row was made.
 func TestAgentCreatedPersonApprovedPaysOnce(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		pays := tapPays(t)
@@ -318,6 +320,7 @@ func TestAgentCreatedPersonApprovedPaysOnce(t *testing.T) {
 // TestAgentSelfApprove403: the agent that made the chargeback may not approve it (a row), nor write the mark itself (the Hook): the answers are
 // refusals, the record is as it was, and the run still waits; a person's approval then pays.
 func TestAgentSelfApprove403(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		pays := tapPays(t)
@@ -355,6 +358,7 @@ func TestAgentSelfApprove403(t *testing.T) {
 // body says the mark is agent: a create or a patch that names the mark is refused, and the pay stays refused by the row: the run is an incident
 // and nothing was sent.
 func TestApprovedKindGenerated(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		pays := tapPays(t)
@@ -394,6 +398,7 @@ func TestApprovedKindGenerated(t *testing.T) {
 // record that is not there (FlowWait: a record that cannot be read is not found), the wait ends gone, the run is an incident and nothing is sent.
 // The code is wait_read_refused: the record is there, the account may not read it (a deleted one is wait_record_gone, the next test).
 func TestHiddenRecordIncident(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		pays := tapPays(t)
@@ -420,6 +425,7 @@ func TestHiddenRecordIncident(t *testing.T) {
 
 // TestDeletedRecordIncident: the chargeback is deleted while the run waits for it: the wait ends gone, the run is an incident, nothing is sent.
 func TestDeletedRecordIncident(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		pays := tapPays(t)
@@ -450,6 +456,7 @@ const noBotPays = `{"key":"no-bot-pays","when":{"all":[{"field":"$request.action
 // through BOTH, the agent and the person: a row that stops whoever acts through bot stops the flow's pay too. The same chargeback made by the person
 // is paid (the control, so the row is the only difference).
 func TestAgentForPersonStaysInTheRunChain(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		for _, c := range []struct{ maker, ends string }{{"ann:agent:bot", fl.RunIncident}, {"ann:person", fl.RunDone}} {
@@ -476,6 +483,7 @@ func TestAgentForPersonStaysInTheRunChain(t *testing.T) {
 // TestFlowStartedByFlowCarriesTheChain: flow A's write starts flow B. B's calls carry the whole chain: the agent that started A, the person it acted
 // for, and A: a row that stops the agent stops B's call (the row names B only so that the refusal is B's), and B's run keeps A as its starter.
 func TestFlowStartedByFlowCarriesTheChain(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		for _, c := range []struct{ maker, ends string }{{"ann:agent:bot", fl.RunIncident}, {"ann:person", fl.RunDone}} {
@@ -506,6 +514,7 @@ func TestFlowStartedByFlowCarriesTheChain(t *testing.T) {
 // TestFlowsThatStartEachOtherStopAtTheChainBound: flow A's write starts B and B's write starts A, with no end the definitions can see. Each run
 // adds its starter to the chain, and the run that would hold more than MaxChain ids is an incident when it is driven: nothing after it is made.
 func TestFlowsThatStartEachOtherStopAtTheChainBound(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newAuthWorld(t, mk)
@@ -552,6 +561,7 @@ func TestFlowsThatStartEachOtherStopAtTheChainBound(t *testing.T) {
 
 // TestManualStartKeepsTheStartersChain: an agent that starts a run by hand for a person (actor ann, via bot) leaves both in the run's chain.
 func TestManualStartKeepsTheStartersChain(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAuthWorld(t, mk)
 		fid, vid := w.flow("hand", `{"trigger":{"type":"chargeback.create"},"steps":[{"stepId":"hold","delay":"1h"}]}`)
@@ -572,6 +582,7 @@ func TestManualStartKeepsTheStartersChain(t *testing.T) {
 // demands a direct login (the documented direct row: the admin rows) must not admit it, whatever the empty chain looks like; the control row without the
 // condition admits it, so the condition is the only difference.
 func TestARunWithNoStarterIsNeverDirect(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		for _, c := range []struct{ name, cond, ends string }{{"direct", `,{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`, fl.RunIncident}, {"any", ``, fl.RunDone}} {
@@ -626,6 +637,8 @@ func restarted(t *testing.T, w *flowWorld, ts *httptest.Server, boot func() (*fl
 
 // TestRemovedOperationIncident: the catalogue is built when the app starts: the app is started again without the operation pay while a run waits
 // for its approval, and when the wait has ended the run is an incident at the send. The record is as the approval left it.
+//
+//testhygiene:serial writes chargebackNoPay, package state other tests share
 func TestRemovedOperationIncident(t *testing.T) {
 	quickPoll(t)
 	chargebackNoPay = false
@@ -660,6 +673,7 @@ func TestRemovedOperationIncident(t *testing.T) {
 // TestRestartAndNewVersion: the run enters the wait, the app restarts, a new version of the flow is put in force, the chargeback is approved: it is
 // the same run, on its first version, with the outputs it made before the wait (the amount it read), and the next step is sent once, with them.
 func TestRestartAndNewVersion(t *testing.T) {
+	t.Parallel()
 	quickPoll(t)
 	boot := pgBoot(t, []Interface{Chargeback{}, Remittance{}}, owned, withOpenFlowRules(), asTestActor)
 	w, ts := boot()
@@ -775,6 +789,7 @@ func (w *flowWorld) paidBy(fid string, pays *payCalls) bool {
 
 // TestTableNamesFlowStoredAsID: a table saved with {"flow": "refunds"} reads, once saved, the id of the flow and no name; the flow it names pays.
 func TestTableNamesFlowStoredAsID(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		pays := tapPays(t)
@@ -792,6 +807,7 @@ func TestTableNamesFlowStoredAsID(t *testing.T) {
 
 // TestRenamedFlowIsStillJudgedByID: the flow is renamed after the table was saved; the table holds its id, so the flow still pays.
 func TestRenamedFlowIsStillJudgedByID(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		pays := tapPays(t)
@@ -809,6 +825,7 @@ func TestRenamedFlowIsStillJudgedByID(t *testing.T) {
 // TestRecreatedFlowInheritsNothing: the flow is deleted and another is made with its name; the table holds the id of the first, so the new one is
 // paid nothing: its account may not read the chargeback, so its trigger makes no run and nothing is sent.
 func TestRecreatedFlowInheritsNothing(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		pays := tapPays(t)
@@ -840,6 +857,7 @@ func TestRecreatedFlowInheritsNothing(t *testing.T) {
 // TestUnreadableFlowIsUnknownFlow: a save by someone the rules of flow refuse a get is told "unknown_flow" of a flow that is there exactly as of
 // one that is not: the same code, the same pointer, the same words, and no id.
 func TestUnreadableFlowIsUnknownFlow(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		noOwnerGets := func(c *config) {
 			ts := []map[string]any{{"name": "allow-flow", "resource": "flow", "table": tableOf(`[` + allowRow + `,{"key":"no-owner-gets","when":{"all":[{"field":"$actor.id","eq":"` + tableOwner + `"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"deny"}}]`)}}
@@ -877,6 +895,7 @@ func TestSeedNamesNoFlow(t *testing.T) {
 // TestActivationOfRefDraftAfterDelete: a draft saved with the name holds the id; the flow is deleted; the activation re-resolves nothing and
 // succeeds, and the id it holds is the id of a flow that is gone, so it grants nothing live.
 func TestActivationOfRefDraftAfterDelete(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAuthWorld(t, mk)
 		fid := w.make("/flows", `{"name":"refunds"}`) // a flow with no version: a version in force is not deleted, and a flow it names is not either

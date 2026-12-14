@@ -17,6 +17,7 @@ import (
 // TestCursorNeverBeforeActivation: a schedule after an `at` (the cursor the `at` left lies before the activation and a schedule does not read it), an `at`
 // after a schedule (a cursor set by hand, as an earlier scan left it), and an `at` after an event version in whose time a date fell due.
 func TestCursorNeverBeforeActivation(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		t.Run("at then schedule", func(t *testing.T) {
 			w := newAtWorld(t, mk)
@@ -96,6 +97,7 @@ func (w *flowWorld) activatedAt(vid string) time.Time {
 
 // TestActivatedAtIsTheActivation: every activation stamps the flow with the instant of the move, which is the At of the row it leaves; no client writes it.
 func TestActivatedAtIsTheActivation(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, v1, began := w.atFlow("stamp", "due_at", "") // began is the cursor the app's own delivery of the row set: its At is not before the stamp
@@ -130,6 +132,7 @@ func TestActivatedAtIsTheActivation(t *testing.T) {
 
 // TestPatchActivatedAtIsGenerated: a PATCH that names activated_at is 400 generated, and the stamp stays.
 func TestPatchActivatedAtIsGenerated(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, v1, began := w.atFlow("stamp", "due_at", "")
@@ -146,6 +149,7 @@ func TestPatchActivatedAtIsGenerated(t *testing.T) {
 // TestADueBeforeTheActivationIsRefused: the create of the run of a due instant before the activation of the version in force is 422 before_activation,
 // for a schedule and for a date, whichever row brings it; the first due instant after it is made.
 func TestADueBeforeTheActivationIsRefused(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		create := func(body string) (int, string) {
@@ -180,6 +184,7 @@ func TestADueBeforeTheActivationIsRefused(t *testing.T) {
 // TestAVersionActivatedAgainIgnoresItsEarlierRow: v1 is retired by v2 and activated again; the row its first activation left is still alive and delivered
 // late. It ends without a run (a date or a schedule instant that fell due while v1 was retired is not v1's), and the row of the second activation goes on.
 func TestAVersionActivatedAgainIgnoresItsEarlierRow(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		t.Run("at", func(t *testing.T) { // a rollback within the poll time
 			w := newAtWorld(t, mk)
@@ -232,6 +237,7 @@ func TestAVersionActivatedAgainIgnoresItsEarlierRow(t *testing.T) {
 // TestScanListsWhatACommitThatLaggedWrote: the engine's clock two seconds ahead of the database's puts the cursor ahead of the stamp of a record written
 // after the scan; the scan lists the records written since the cursor less the write time budget, so the date edited into the past is still found.
 func TestScanListsWhatACommitThatLaggedWrote(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid, began := w.atFlow("skew", "due_at", "")

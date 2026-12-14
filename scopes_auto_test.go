@@ -13,6 +13,7 @@ import "testing"
 // purchases:create) and reads; under a table that denies, the refusal is a plain 403 forbidden, never a request for a scope; a scope
 // never grants what the table denies.
 func TestAScopeOfTheCatalogueChecksTheToken(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}}, owned)
 		_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
@@ -33,6 +34,7 @@ func TestAScopeOfTheCatalogueChecksTheToken(t *testing.T) {
 // TestATokenWithNoNameOfTheCatalogueIsJudgedByTheTableAlone: `openid profile` alone, and a Principal with no scope at all, are not checked
 // (the table allows and denies as for any token); a name beside them that the catalogue holds checks the token.
 func TestATokenWithNoNameOfTheCatalogueIsJudgedByTheTableAlone(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}}, owned)
 		_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
@@ -63,6 +65,7 @@ func TestATokenWithNoNameOfTheCatalogueIsJudgedByTheTableAlone(t *testing.T) {
 
 // TestAScopeTheAppNamesInDecisionTablesIsOfTheCatalogue: a token whose only name is one a schema declares (Purchase's billing:audit) is checked.
 func TestAScopeTheAppNamesInDecisionTablesIsOfTheCatalogue(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Purchase{}})
 		c, h, b := f.call("n-u|billing:audit", "GET", "/purchases", "")

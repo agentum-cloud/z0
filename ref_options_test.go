@@ -86,6 +86,7 @@ var (
 // TestRefFilterSaysWhereItsChoicesAre: the Ref filters of the search control (the edge and its _in list) carry options {href, value}, and
 // search, the prefix parameter of the target's Title, only when the target has a Title that declares Search; no other parameter has options.
 func TestRefFilterSaysWhereItsChoicesAre(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := searchOf(t, refApp(t, mk, personCreates, refReader))
 		for name, want := range map[string]any{
@@ -109,6 +110,7 @@ func TestRefFilterSaysWhereItsChoicesAre(t *testing.T) {
 // TestARefFilterOffersNoChoicesOfATargetThePersonCannotList: the person's rows give no list of the suppliers, so the filters on the supplier
 // have no options and name no search (the others keep theirs); and the plain JSON list is as before.
 func TestARefFilterOffersNoChoicesOfATargetThePersonCannotList(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := searchOf(t, refApp(t, mk, personCreates)) // no row lets a person get or list a supplier
 		for _, name := range []string{"supplier_id", "supplier_id_in"} {
@@ -128,6 +130,7 @@ func TestARefFilterOffersNoChoicesOfATargetThePersonCannotList(t *testing.T) {
 // TestARefFilterNamesNoSearchOnAMaskedTitle: the supplier rows list the suppliers and show their phone and not their name, so the choices are
 // there and the search by name is not: the Title is hidden on every record.
 func TestARefFilterNamesNoSearchOnAMaskedTitle(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := searchOf(t, refApp(t, mk, personCreates, refNoName))
 		for _, name := range []string{"supplier_id", "supplier_id_in"} {
@@ -195,6 +198,7 @@ func (Unit) Edges() []Edge   { return []Edge{To("parent", Unit{}).Optional()} }
 // TestARefFilterToItsOwnResourceOffersTheListItself: the target is the resource the list is of, so the target's list is that list: the
 // options name its href and the prefix of its title. (A person who cannot list it is refused the page itself.)
 func TestARefFilterToItsOwnResourceOffersTheListItself(t *testing.T) {
+	t.Parallel()
 	seed := func(rows ...string) []byte {
 		return []byte(`[{"name":"units","resource":"unit","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
 			`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}]`)
@@ -268,6 +272,7 @@ func refFound(t *testing.T, base string, options any, text string) []map[string]
 // search with them: the offer is only an offer, the server finds by the title only the records the person may read. The search made through
 // the offered href does not find the other tenant's record, whose title matches.
 func TestARefFilterOffersTheListOfATargetTheActorReadsThroughANarrowerRow(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		base := refApp(t, mk, personCreates, refNarrow)
 		refSuppliers(t, base, [2]string{"Acme Open", "open"}, [2]string{"Acme Shut", "shut"})
@@ -287,6 +292,7 @@ func TestARefFilterOffersTheListOfATargetTheActorReadsThroughANarrowerRow(t *tes
 // TestARefFilterKeepsSearchWhereTheTitleIsHiddenOnSomeRecords: the supplier rows list every supplier and show the name only on those whose
 // phone is "open" (a mask with a condition on the record): search is offered, and a record that hides its name never matches a prefix.
 func TestARefFilterKeepsSearchWhereTheTitleIsHiddenOnSomeRecords(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		base := refApp(t, mk, personCreates, refNoName, refOpenNames)
 		refSuppliers(t, base, [2]string{"Acme Open", "open"}, [2]string{"Acme Shut", "shut"})
@@ -306,6 +312,7 @@ func TestARefFilterKeepsSearchWhereTheTitleIsHiddenOnSomeRecords(t *testing.T) {
 // TestTheSearchControlOfAListWithARefFilterIsTheBytesOfTheGolden compares the collection of payables, with one record and the options of
 // its three Ref filters, byte for byte with testdata/ref_filter_collection.json (times replaced; -update rewrites it).
 func TestTheSearchControlOfAListWithARefFilterIsTheBytesOfTheGolden(t *testing.T) {
+	t.Parallel()
 	const supplier, payable = "7c9e6679-7425-40de-944b-e07fc1f90ae7", "0b7a3d52-91c8-4f1e-8a34-5d6e2f0c9b11"
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		base := refApp(t, mk, personCreates, refReader)

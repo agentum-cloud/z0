@@ -44,6 +44,7 @@ func (Claimer) Hook() Hook {
 // An app's z0.Do as a person (no handler mark) names no id for a flow, whichever of Create and CreateIfAbsent it calls: the same fault
 // invalid_id the API gives. The rows of the flows allow the create, so only the guard refuses it.
 func TestAnAppsDoTakesNoChosenActorID(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		a, _ := mk(t, []Interface{Chargeback{}}, owned, asTestActor, withOpenFlowRules())
 		ctx := a.Context(t.Context())
@@ -80,6 +81,7 @@ func TestAnAppsDoTakesNoChosenActorID(t *testing.T) {
 // refused at its creation (module_resource), and no step ever reaches the id guard with a flow. The test pins that road, which the Lean list
 // names ("a flow step that creates a flow with a chosen id is refused"), and that nothing is stored.
 func TestAFlowStepCannotCreateAFlow(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid := w.make("/flows", `{"name":"host"}`)
@@ -98,6 +100,7 @@ func TestAFlowStepCannotCreateAFlow(t *testing.T) {
 // invalid_id on every road (REST, /batch, MCP), so a flow cannot be made with the id of a user and act as that user. A resource that
 // is no actor's keeps the id a client chose.
 func TestActorResourceTakesNoChosenID(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Chargeback{}, Claimer{}}, owned, asTestActor, withOpenFlowRules()) // the table of the flows allows every create: only the guard refuses
 		owner := tableOwner + ":person"

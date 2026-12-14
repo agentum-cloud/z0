@@ -366,6 +366,7 @@ func (l *logBuffer) Write(p []byte) (int, error) {
 }
 func (l *logBuffer) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
 
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAuthTheTokenIsInNoLogLineAndNoAnswer(t *testing.T) {
 	var log logBuffer
 	old := slog.Default()

@@ -193,6 +193,8 @@ func TestTheWindowOfARegenerateIsTheSettingFromTheRequestClock(t *testing.T) {
 
 // Go-must 3: a create, PUT or PATCH that names the previous digest or the window end is 400 generated and changes nothing; a PUT or PATCH that
 // leaves them out keeps both (the Go keeps the window end on a PUT, where the Lean model drops it, and fails closed); a Hook cannot set either.
+//
+//testhygiene:serial writes forge, package state other tests share
 func TestThePreviousDigestAndTheWindowEndAreMadeByTheRegenerateAlone(t *testing.T) {
 	u, store := appOver(t, digestActor, Rot{}, ForgingRot{})
 	id, _ := rotCreate(t, u, "rots")
@@ -252,6 +254,7 @@ func TestThePreviousDigestAndTheWindowEndAreMadeByTheRegenerateAlone(t *testing.
 // Go-must 2: a draw is redone, with no 409, when a live row holds its digest as the current OR the previous one. The random source is fixed: a
 // first run learns the draws of a create, an activate and a regenerate, and each later run seeds a row whose previous digest is one of them.
 func TestADrawHeldByAnotherRowAsItsPreviousDigestIsRedone(t *testing.T) {
+	t.Parallel()
 	run := func(t *testing.T, held string) (create, activate, regenerated string) {
 		u, store := appOver(t, digestActor, Rot{})
 		cryptotest.SetGlobalRandom(t, 11) // after the app is up: both runs draw the same values in the same order

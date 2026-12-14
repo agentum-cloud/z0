@@ -107,6 +107,7 @@ func atKeys(fid string, recs map[string]time.Time) []string {
 
 // TestDateTriggerOncePerDue: two scanners that ask at once make one run of a record's due instant, and a later scan the run of the next one.
 func TestDateTriggerOncePerDue(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		for _, k := range atKinds {
 			t.Run(k.name, func(t *testing.T) {
@@ -142,6 +143,7 @@ func TestDateTriggerOncePerDue(t *testing.T) {
 
 // TestEditedDueMovesTheRun: a date edited before its run exists moves it: the run is for the new instant, and the old one makes none.
 func TestEditedDueMovesTheRun(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid, began := w.atFlow("moved", "due_at", "")
@@ -161,6 +163,7 @@ func TestEditedDueMovesTheRun(t *testing.T) {
 
 // TestNoPastOnActivate: a date that is past when the version is activated makes no run, and no edit of the record makes one.
 func TestNoPastOnActivate(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid := w.atSetup("future", atTrigger("due_at", ""))
@@ -185,6 +188,7 @@ func TestNoPastOnActivate(t *testing.T) {
 
 // TestAtMissedWindowRunsOnce: a window of three days with several dates in it makes one run for each record, and a second scan makes none.
 func TestAtMissedWindowRunsOnce(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid := w.atSetup("outage", atTrigger("due_date", ""))
@@ -208,6 +212,7 @@ func TestAtMissedWindowRunsOnce(t *testing.T) {
 // TestDueIntoThePastRunsNextScan: a date that is edited into the past, after the activation and before the cursor, is found by the next scan through
 // the time the record was written; the row of the app does the scans.
 func TestDueIntoThePastRunsNextScan(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).flowWaitPollTest.Set(100 * time.Millisecond)
 		t.Cleanup(func() { tuneOf(t).flowWaitPollTest.Set(0) })
@@ -226,6 +231,7 @@ func TestDueIntoThePastRunsNextScan(t *testing.T) {
 
 // TestEditAfterRunDoesNotMove: once the run of a date exists, editing the date changes it not: the run keeps the instant of its key and its input.
 func TestEditAfterRunDoesNotMove(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid, began := w.atFlow("kept", "due_at", "")
@@ -245,6 +251,7 @@ func TestEditAfterRunDoesNotMove(t *testing.T) {
 // TestDueMovedAtCreate: the create of the run reads the record again in its own transaction: a date that is not the instant of the key, a record that is
 // gone and a record of another id are no run.
 func TestDueMovedAtCreate(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid, began := w.atFlow("moved-at-create", "due_at", "")
@@ -278,6 +285,7 @@ func TestDueMovedAtCreate(t *testing.T) {
 // TestAtScanIsMasked: the scan reads as the flow's account: a record it may not read makes no run, a field it may not read is not in the input and
 // leaves a criteria undetermined, whatever its value.
 func TestAtScanIsMasked(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		trig := func(criteria string) string { return atTrigger("due_at", `,"criteria":`+criteria) }
@@ -315,6 +323,7 @@ func TestAtScanIsMasked(t *testing.T) {
 
 // TestAtScanPagesAll: more records than a page are all scanned: no silent cap.
 func TestAtScanPagesAll(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid, began := w.atFlow("many", "due_at", "")
@@ -340,6 +349,8 @@ func TestAtScanPagesAll(t *testing.T) {
 
 // TestAtWhileLiveIsSkipped: a record whose run is live has no second run for another date (one run per flow and record), with a line in the log; a flow
 // that allows several makes it.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAtWhileLiveIsSkipped(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
@@ -373,6 +384,7 @@ func TestAtWhileLiveIsSkipped(t *testing.T) {
 
 // TestAtManualStart: a person starts an `at` flow on a record as for an event flow: the record is the input, the criteria are judged on it.
 func TestAtManualStart(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid, vid, began := w.atFlow("hand", "due_at", `,"criteria":{"field":"$input.amount","gt":100}`)
@@ -393,6 +405,7 @@ func TestAtManualStart(t *testing.T) {
 // TestAtRunChain: a run of a date has no starter and an empty chain: a row that asks for the direct row refuses its call, and a row that names the flow
 // allows it; the record it is for is the run's own.
 func TestAtRunChain(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		for _, c := range []struct{ name, rows, want string }{
 			{"direct", `[{"key":"direct","when":{"all":[{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}}]`, fl.RunIncident},
@@ -428,6 +441,7 @@ func TestAtRunChain(t *testing.T) {
 
 // TestAtSaveRefusals: what a date trigger may not be, each at its pointer.
 func TestAtSaveRefusals(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		fid := w.make("/flows", `{"name":"refusals"}`)

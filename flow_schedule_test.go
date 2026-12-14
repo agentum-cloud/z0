@@ -98,6 +98,7 @@ func (w *flowWorld) keys(fid string) []string {
 
 // TestScheduleTwoRunnersOneRun: two runners that ask at once, with three due instants missed, make one run, of the last, and it keeps its instant.
 func TestScheduleTwoRunnersOneRun(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid, began := w.scheduled("nightly", hourly)
@@ -122,6 +123,7 @@ func TestScheduleTwoRunnersOneRun(t *testing.T) {
 // TestScheduleStraddlingDeliveries: a delivery that computed an instant before another committed a later one makes no run: the later run is the
 // record, so the window that was missed has one run, not one for each of two deliveries whose clocks straddle an instant.
 func TestScheduleStraddlingDeliveries(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid, began := w.scheduled("straddle", hourly)
@@ -148,6 +150,7 @@ func TestScheduleStraddlingDeliveries(t *testing.T) {
 // If d1 commits first (its delivery's clock was before d2), the create of d2 is made: two runs, as two deliveries in a row make. Never two runs of one
 // instant, and never a run of an instant at or before one that has its run.
 func TestScheduleCommitOrders(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid, began := w.scheduled("orders", hourly)
@@ -178,6 +181,7 @@ func TestScheduleCommitOrders(t *testing.T) {
 
 // TestMissedWindowRunsOnce: an outage of three days is one run, of the last due instant, and the next delivery makes none.
 func TestMissedWindowRunsOnce(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid, began := w.scheduled("outage", hourly)
@@ -196,6 +200,7 @@ func TestMissedWindowRunsOnce(t *testing.T) {
 
 // TestScheduleFirstDueAfterActivation: a schedule begun at 10:30 makes no run at 10:31 (nor at the instant itself, nor just before 11:00), and one at 11:00.
 func TestScheduleFirstDueAfterActivation(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid, began := w.scheduled("hourly", hourly)
@@ -218,6 +223,7 @@ func TestScheduleFirstDueAfterActivation(t *testing.T) {
 // TestActivateBetweenDuesOneRunEach: a new version between two due instants takes over the schedule: each instant has one run, the first of the
 // version that was in force then, the second of the new one.
 func TestActivateBetweenDuesOneRunEach(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, v1, began := w.scheduled("handover", hourly)
@@ -248,6 +254,7 @@ func TestActivateBetweenDuesOneRunEach(t *testing.T) {
 
 // TestRetiredVersionEndsSchedule: the row of a version that is no longer in force makes no run and is done; the run's create refuses it too.
 func TestRetiredVersionEndsSchedule(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, v1, began := w.scheduled("retired", hourly)
@@ -271,6 +278,7 @@ func TestRetiredVersionEndsSchedule(t *testing.T) {
 
 // TestScheduleKeepsAttempts: 72 deliveries that make a run each are all answered RetryAt (which the outbox gives back, so the row's attempts stay 1).
 func TestScheduleKeepsAttempts(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid, began := w.scheduled("seventy-two", hourly)
@@ -287,6 +295,7 @@ func TestScheduleKeepsAttempts(t *testing.T) {
 // TestScheduleRunHasNoStarter: a run of a schedule has no starter and an empty chain: it is never direct, so a row that asks for the direct row
 // refuses its call, and a row that names the flow's id allows it.
 func TestScheduleRunHasNoStarter(t *testing.T) {
+	t.Parallel()
 	const create = `{"trigger":{"schedule":{"every":"1h"}},"steps":[` + mkStep + `]}`
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		for _, c := range []struct{ name, rows, want string }{
@@ -323,6 +332,7 @@ func TestScheduleRunHasNoStarter(t *testing.T) {
 
 // TestScheduleRunsOverlap: a run that is still live does not stop the next due instant from making its run.
 func TestScheduleRunsOverlap(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid, began := w.scheduled("overlap", hourly)
@@ -350,6 +360,7 @@ func faultsOf(m map[string]any) []string {
 
 // TestScheduleSaveRefusals: what a schedule may not be, each at its pointer.
 func TestScheduleSaveRefusals(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid := w.make("/flows", `{"name":"refusals"}`)
@@ -392,6 +403,7 @@ func TestScheduleSaveRefusals(t *testing.T) {
 
 // TestScheduleHasNoInput: a step of a schedule reads no $input field (there is no record).
 func TestScheduleHasNoInput(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid := w.make("/flows", `{"name":"noinput"}`)
@@ -404,6 +416,7 @@ func TestScheduleHasNoInput(t *testing.T) {
 
 // TestTheCursorIsTheEnginesAlone: no client writes the cursor of a flow, on a create or a change.
 func TestTheCursorIsTheEnginesAlone(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		if code, _ := w.call("POST", "/flows", `{"name":"mine","scanned_until":"2026-01-01T00:00:00Z"}`); code != 422 && code != 400 {

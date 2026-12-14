@@ -29,6 +29,7 @@ func (VersionLine) Edges() []Edge   { return []Edge{To("decision_version", decis
 // RT98 sec M1: a Part edge onto an Immutable resource (a version of core, an app's own) is refused at start: the bump of a part's write
 // would change a record that is created and deleted, never written.
 func TestAPartOfAnImmutableResourceIsRefusedAtStart(t *testing.T) {
+	t.Parallel()
 	for what, schemas := range map[string][]Interface{
 		"a version of core":       {VersionLine{}},
 		"an Immutable of the app": {Locked{}, LockedLine{}},

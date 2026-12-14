@@ -93,6 +93,7 @@ func hideWakes(t *testing.T) {
 // TestPauseWhileWaiting: a run that waits is paused; the approval that comes meanwhile settles nothing (the wait stays waiting); resume settles it
 // from the stored state and the step after the wait is sent once.
 func TestPauseWhileWaiting(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		quickOutbox(t)
@@ -127,6 +128,8 @@ func TestPauseWhileWaiting(t *testing.T) {
 // TestPauseVsSend (witness pause_send_resume_once): a pause that commits before the send reaches the operation's transaction, while it is in it, or
 // after it, leaves the effect made once whatever the order: a send that meets the paused run is refused, kept as no answer, and sent again under the
 // same Idempotency-Key after resume.
+//
+//testhygiene:serial writes ledgerHold, package state other tests share
 func TestPauseVsSend(t *testing.T) {
 	for _, c := range []struct {
 		at     string
@@ -270,6 +273,7 @@ func TestPauseVsSend(t *testing.T) {
 // TestPauseVsTimer: the wake of an approval and the polls that come while the run is paused settle nothing, and the run's own row ends instead of
 // being asked again: after the one pending look, the driver reads the run no more.
 func TestPauseVsTimer(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		quickOutbox(t)
@@ -313,6 +317,7 @@ func TestPauseVsTimer(t *testing.T) {
 // TestResumePastDeadline: a wait whose deadline passed while the run was paused is not timed out by the pause: at resume the record decides, as it is
 // then. Not approved: timeout and the incident wait_timeout. Approved while paused: matched, whatever the clock says.
 func TestResumePastDeadline(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		approve bool
@@ -348,6 +353,7 @@ func TestResumePastDeadline(t *testing.T) {
 // TestResumeKeepsWaiting: a pause keeps the stored end of a wait: after resume the wait goes on with the deadline
 // it had, and the run's own row looks again at min(deadline, now + P), so with a P longer than the wait the incident comes at the deadline.
 func TestResumeKeepsWaiting(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).flowWaitPollTest.Set(5 * time.Second)
 		t.Cleanup(func() { tuneOf(t).flowWaitPollTest.Set(0) })
@@ -373,6 +379,7 @@ func TestResumeKeepsWaiting(t *testing.T) {
 // TestResumeAfterPollEnded: the poll row of the run ended while it was paused, and no wake finds the wait (the lookup of the wake finds none): resume
 // leaves a new row, which looks at the wait again, so the approval that comes after is settled within P.
 func TestResumeAfterPollEnded(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).flowWaitPollTest.Set(300 * time.Millisecond)
 		t.Cleanup(func() { tuneOf(t).flowWaitPollTest.Set(0) })
@@ -395,6 +402,7 @@ func TestResumeAfterPollEnded(t *testing.T) {
 // TestPauseKeepsDeadline: a pause and a resume write nothing to the wait: its deadline and its kind are what they were, for a wait that has a
 // duration (a pause keeps the stored end) and for one that has an instant.
 func TestPauseKeepsDeadline(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{fl.DeadlineDuration, fl.DeadlineInstant} {
 		t.Run(kind, func(t *testing.T) { pauseKeepsDeadline(t, kind) })
 	}
@@ -430,6 +438,7 @@ func pauseKeepsDeadline(t *testing.T, kind string) {
 // TestResumeDueDelay: the delay of a run that came due while it was paused ends at resume (its timer is the instant of its row), and nothing was sent
 // while paused.
 func TestResumeDueDelay(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("slow", defOf(delayed, mkStep))
@@ -452,6 +461,7 @@ func TestResumeDueDelay(t *testing.T) {
 // TestTerminateFromPaused: terminate of a paused run that waits ends it and cancels its wait in the same write; neither a later approval nor a resume
 // changes anything.
 func TestTerminateFromPaused(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)
@@ -474,6 +484,7 @@ func TestTerminateFromPaused(t *testing.T) {
 
 // TestCompensateFromPaused: compensate of a paused run that waits cancels its wait and undoes the steps before it once.
 func TestCompensateFromPaused(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		calls, _ := tapDeletes(t, false)
@@ -494,6 +505,7 @@ func TestCompensateFromPaused(t *testing.T) {
 
 // TestPausedIsLive: a paused run still holds the record of its flow: a second trigger makes no run; the record is free once the run is terminated.
 func TestPausedIsLive(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		w := newFlowWorld(t, mk)
@@ -518,6 +530,7 @@ func TestPausedIsLive(t *testing.T) {
 // Hook of the run writes paused_at with the move, so the rule is asked for the move and for the plain patch it also is (core's rule for a move
 // that changes another field); a row that names the move names `patch` too.
 func TestPauseResumeScopes(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAuthWorld(t, mk)
 		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
@@ -544,6 +557,7 @@ func TestPauseResumeScopes(t *testing.T) {
 // patch too. That patch row opens no field: with it a client cannot write the status (core asks for the move too), the try, the plan, the mark of a
 // compensation or paused_at, with a move or without; the body of a move is ignored, and the fields stay what the engine made them.
 func TestPatchRowCannotWriteServerFields(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAuthWorld(t, mk)
 		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
@@ -617,6 +631,7 @@ func TestPatchRowCannotWriteServerFields(t *testing.T) {
 // was. Where the write is no declared move (incident to paused) the Hook of the run refuses it, 422 hook_refused, and its fault names the state the
 // run is in; where it is another declared move (incident to running is retry) the route's own check does, 400 invalid_record with the fault action_refused.
 func TestPauseRefusedStates(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		release := make(chan struct{})
@@ -679,6 +694,7 @@ func TestPauseRefusedStates(t *testing.T) {
 // whatever state the run is in: the Hook of the run does not say, before the rule, that the move is no move of the state the run is in. The answer
 // to a resume or a retry of a running run is that of a pause of it.
 func TestRefusedWriteTellsAStrangerNothing(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAuthWorld(t, mk)
 		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
@@ -707,6 +723,7 @@ func TestRefusedWriteTellsAStrangerNothing(t *testing.T) {
 // outcome_unknown) to a caller the table lets retry it; a caller the table refuses (it may read the run) is answered by the table, 403, and learns
 // nothing of the steps of a run it may not move.
 func TestARefusedMoveOfARunTellsNothingOfItsSteps(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
 		tuneOf(t).flowKeyWindow.Set(2500 * time.Millisecond)
@@ -745,6 +762,7 @@ func TestARefusedMoveOfARunTellsNothingOfItsSteps(t *testing.T) {
 // Now the try is HookSet: a body that names it is a 400 generated before the table is asked, for the caller the table refuses (it was a 403)
 // and for the agent it allows, and the try stays.
 func TestNonMoveWriteOfARunIsNeverLetThroughByTheHooksOwnQuestion(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAuthWorld(t, mk)
 		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
@@ -769,6 +787,7 @@ func TestNonMoveWriteOfARunIsNeverLetThroughByTheHooksOwnQuestion(t *testing.T) 
 // TestResumeKeepsTheRunsChain: who resumes is never in the run: the run's calls are the flow's account through the chain of its starter. An agent that
 // resumes a run a person started does not make a row `$actor.via has bot` fire on its calls; the agent that started the run still does, whoever resumes.
 func TestResumeKeepsTheRunsChain(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		quickOutbox(t)

@@ -20,6 +20,7 @@ func (Invoice) Edges() []Edge {
 }
 
 func TestEdgesBecomeRefFieldsAndLinks(t *testing.T) {
+	t.Parallel()
 	rs, err := resources([]Interface{Customer{}, Invoice{}})
 	if err != nil {
 		t.Fatal(err)

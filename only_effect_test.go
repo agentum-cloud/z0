@@ -159,6 +159,7 @@ func TestOnlyG22NewRefusesASecondWayToAnOnlyEffect(t *testing.T) {
 // G23 (review F4): in ann's request a Hook's Writer that changes rebase's Input is refused whole; inside the handler's Do a Hook-inner
 // close commits; a flow step's PATCH of ref is a run error.
 func TestOnlyG23AHookWriterOrAFlowStepCannotMakeAnOnlyEffect(t *testing.T) {
+	t.Parallel()
 	quickPoll(t)
 	w, h := onlyWorld(t, choreNoCreate, owned, withOpenFlowRules())
 	ctx := w.app.Context(t.Context())

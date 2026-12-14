@@ -26,6 +26,7 @@ func (w *flowWorld) crossingFlow(name, trigger string) (fid string) {
 
 // TestThresholdCrossingStartsOneRun: 12 to 8 crosses 10 and starts one run; 8 to 5 (already under) and 12 to 11 (still over) start none.
 func TestThresholdCrossingStartsOneRun(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid := w.crossingFlow("crossing", `{"type":"refund.patch","criteria":`+crossing+`}`)
@@ -45,6 +46,7 @@ func TestThresholdCrossingStartsOneRun(t *testing.T) {
 // TestConcurrentCrossingsStartOneRun: two patches of one record, 12 to 9 and 12 to 8, race on one ETag; the loser is refused 412, reads again and
 // patches again, so its $old is the row the winner left, and only the first write crossed: one run.
 func TestConcurrentCrossingsStartOneRun(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid := w.crossingFlow("crossing", `{"type":"refund.patch","criteria":`+crossing+`}`)
@@ -74,6 +76,7 @@ func TestConcurrentCrossingsStartOneRun(t *testing.T) {
 
 // TestFieldsAndOldTogether: `fields` still asks that a listed field changed; $old is read after it.
 func TestFieldsAndOldTogether(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid := w.crossingFlow("both", `{"type":"refund.patch","fields":["amount"],"criteria":{"field":"$old.amount","gt":10}}`)
@@ -96,6 +99,7 @@ func TestFieldsAndOldTogether(t *testing.T) {
 // TestHandStartHasNoOld: a start by hand follows no write, so $old is undetermined and the criteria are not met (422 criteria_not_met); a flow
 // that reads only $new starts, as one that reads $input does.
 func TestHandStartHasNoOld(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		oldFlow := w.crossingFlow("old", `{"type":"refund.patch","criteria":{"field":"$old.amount","gt":10}}`)

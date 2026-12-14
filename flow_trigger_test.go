@@ -106,6 +106,7 @@ func (w *flowWorld) waitRuns(flowID string, n int) []map[string]any {
 
 // TestOneEventOneRun: an event delivered twice makes one run (trigger_key event:version); the run knows the record and holds it as its input.
 func TestOneEventOneRun(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid := w.make("/flows", `{"name":"created","one_run_per_record":false}`) // the record may have several runs: the key alone makes one of an event
@@ -135,6 +136,7 @@ func TestOneEventOneRun(t *testing.T) {
 
 // TestRetiredVersionDoesNotFire: only the version in force fires: a draft never, and one an activation retired no more.
 func TestRetiredVersionDoesNotFire(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, v1 := w.flow("created", trigDef(`{"type":"refund.create"}`, "1h"))
@@ -154,6 +156,7 @@ func TestRetiredVersionDoesNotFire(t *testing.T) {
 
 // TestFieldsFilter: with fields, a run starts when one of them changed between the old and the new record.
 func TestFieldsFilter(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("changed", trigDef(`{"type":"refund.patch","fields":["amount"]}`, "1s"))
@@ -174,6 +177,7 @@ func TestFieldsFilter(t *testing.T) {
 
 // TestUpdateAndPatchAreTwoEvents: a PUT is refund.update, a PATCH is refund.patch.
 func TestUpdateAndPatchAreTwoEvents(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		upd, uv := w.flow("upd", trigDef(`{"type":"refund.update"}`, "1h"))
@@ -201,6 +205,8 @@ func TestUpdateAndPatchAreTwoEvents(t *testing.T) {
 
 // TestOneLiveRunPerRecord: while a run of the flow lives for a record a second event makes no run and logs one line; after it is done a run is
 // made; two flows of one record have a run each.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestOneLiveRunPerRecord(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		lines := logged(t)
@@ -237,6 +243,7 @@ func TestOneLiveRunPerRecord(t *testing.T) {
 // TestManualStartRefusals: a person's POST /flow_runs is refused 422 not_found for a record they cannot read, the same answer as for a record
 // that is not there; 422 for a version not in force and for a record that fails the criteria, 403 with no create row; a good one makes a run.
 func TestManualStartRefusals(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("hand", trigDef(`{"type":"refund.update","criteria":{"field":"$input.amount","gt":100}}`, "1s"))
@@ -285,6 +292,7 @@ func TestManualStartRefusals(t *testing.T) {
 // TestManualStartInputIsASnapshot: the input of a manual start is the starter's read of the record when the run is made; the record edited before
 // the driver gets to the run changes nothing: the steps read the old value.
 func TestManualStartInputIsASnapshot(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		mk1 := `{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":"$input.amount"}}`
@@ -338,6 +346,7 @@ func maskedRefundRows(fids []string, starter, flowSees string) string {
 // hidden from either is absent from the stored input, from the answer of the start and from every later read, and the criteria are judged on that
 // input, so a hidden field is undetermined and its value is no oracle.
 func TestManualStartInputIsMasked(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("hand", trigDef(`{"type":"refund.update"}`, "1h"))
@@ -390,6 +399,7 @@ func TestManualStartInputIsMasked(t *testing.T) {
 // TestManualStartBody: the body names exactly one of flow_id (the version in force of that flow) and flow_version_id, and the record: neither and
 // both are 422 one_of, and the run made has both ids whichever was given.
 func TestManualStartBody(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("hand", trigDef(`{"type":"refund.update"}`, "1h"))
@@ -435,6 +445,7 @@ func toJSON(x any) string { b, _ := json.Marshal(x); return string(b) }
 // TestSelfTriggerNeverFires: a flow whose steps would make its own event is refused at the save; a flow that writes the record its trigger is
 // about, as another event, makes no run of itself.
 func TestSelfTriggerNeverFires(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid := w.make("/flows", `{"name":"self"}`)
@@ -465,6 +476,7 @@ var _ = context.Background
 // the body of the engine says: the owner may turn it on between the engine's read of the flow and the insert, and a run that did not ask for it
 // must not go live then.
 func TestOnePerRecordOfAnEngineRunIsTheFlows(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		for _, c := range []struct {
@@ -488,6 +500,7 @@ func TestOnePerRecordOfAnEngineRunIsTheFlows(t *testing.T) {
 // TestMoreThan200VersionsOfAnEventTypeAreAllRead: the versions in force of one event type are read page by page, never cut at one page: with 201 of
 // them, the newest still makes its run.
 func TestMoreThan200VersionsOfAnEventTypeAreAllRead(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		activate(t, w.app, "", Refund{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+

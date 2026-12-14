@@ -272,6 +272,8 @@ func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 
 // A Handler with no Func is a module: its mark is registered (its Needs are checked at start, AsHandler of it acts) and it has no outbox
 // row and no runner.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestAHandlerWithNoFuncHasNoOutbox(t *testing.T) {
 	m, opt := plugHandler(Handler{Name: "app_mod", Needs: []Need{{"mod_rowed", OpCreate}}})
 	// core's own handler (z0_flow) is always registered: the Func-less one adds a mark and no handler to it
@@ -325,6 +327,8 @@ func TestAFunclessHandlerWithAnOutboxMemberIsRefused(t *testing.T) {
 }
 
 // AsHandler of a Handler the app did not register (a literal, the zero value) cannot act, whatever its name.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestAsHandlerOfALiteralHandlerIsRefused(t *testing.T) {
 	_, opt := plugHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
@@ -338,6 +342,8 @@ func TestAsHandlerOfALiteralHandlerIsRefused(t *testing.T) {
 // A1, A3 (L6 one_authority_two_transports, hook_writes_inherit): one name with a Func and a handle sends ONE request on both transports: the
 // api write-back and the Do of AsHandler are kind unknown with the mark and no actor, and a Hook's writes keep the mark on both (18.4a: the
 // write-back's Hook writes were unmarked before).
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestAHandlersApiAndItsDoAreOneRequest(t *testing.T) {
 	h, opt := plugHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
 	a, pool := modApp(t, opt)
@@ -377,6 +383,8 @@ func TestAHandlersApiAndItsDoAreOneRequest(t *testing.T) {
 
 // A2 (L6 one_name_one_request, replaces G14 one_name_two_paths): for ONE name with a Func and a handle, a row on the kind service refuses
 // both the write-back and the Do of AsHandler (kind unknown on both); a row on $request.handler = the name admits both.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestOneNameOneRequestAKindRowAdmitsNeither(t *testing.T) {
 	h, opt := plugHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
 	a, _ := modApp(t, opt)
@@ -406,6 +414,8 @@ func TestOneNameOneRequestAKindRowAdmitsNeither(t *testing.T) {
 // AsHandler's request has Internal, Handler = the name, no actor, the kind unknown and no created_by, the outbox row
 // carries the handler; a row on the kind service refuses it, a row on the handler admits it, a service key does not match that row; no row
 // at all refuses it as undetermined, a deny row as a plain refusal, both logged with the module; a handle the app did not issue cannot act.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log; writes modSeen, package state other tests share
 func TestAsHandlerIsTheHandlersOwnRequest(t *testing.T) {
 	var logs syncBuffer
 	old := slog.Default()
@@ -467,6 +477,8 @@ func TestAsHandlerIsTheHandlersOwnRequest(t *testing.T) {
 
 // A module whose rows do not let it read a record is told what a person is told, the record is not there (ErrNotFound), and unlike a person
 // it is logged with the module, the resource and the operation, so its author learns the row is missing. A person's own not found is not logged.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log; writes modSeen, package state other tests share
 func TestAModuleThatMayNotReadARecordGetsNotFoundAndALogLine(t *testing.T) {
 	var logs syncBuffer
 	old := slog.Default()
@@ -499,6 +511,8 @@ func TestAModuleThatMayNotReadARecordGetsNotFoundAndALogLine(t *testing.T) {
 }
 
 // A row on $request.handler alone admits a handler's write-back and the module, not a person.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestARowOnInternalAdmitsTheHandlerAndTheModule(t *testing.T) {
 	m, opt := plugHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
@@ -519,6 +533,8 @@ func TestARowOnInternalAdmitsTheHandlerAndTheModule(t *testing.T) {
 
 // A key the module puts in the context it gives Do is seen by the Hook of the write and by the Hook of the write that Hook asked for; a
 // request of the network, with whatever header, sees it in neither.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestTheModulesContextKeyReachesItsHooksAndNoPublicRequest(t *testing.T) {
 	a, _ := modApp(t)
 	ctx := a.Context(t.Context())
@@ -543,6 +559,8 @@ func TestTheModulesContextKeyReachesItsHooksAndNoPublicRequest(t *testing.T) {
 
 // The Writer of a delete's Hook: the line it deletes is deleted with the box, judged as the Do's authority with the delete as Outer; a Hook
 // that queues a write and then refuses leaves everything as it was.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestTheHookOfADeleteWritesThroughItsWriter(t *testing.T) {
 	a, pool := modApp(t)
 	ctx := a.Context(t.Context())
@@ -584,6 +602,8 @@ func TestTheHookOfADeleteWritesThroughItsWriter(t *testing.T) {
 // The start: it refuses a module whose row the app has not written (no row, a deny row), naming the first Need it finds unmet (the seed's
 // activation of a table refuses at the first, as the API's activation of a version does), not one that is there; WithStart runs after it with
 // the app's context, so it may Do as the module, and its error stops New.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestTheStartChecksTheRowsOfAModuleThenRunsWithStart(t *testing.T) {
 	_, opt := plugHandler(Handler{Name: "app_mod", Needs: []Need{{"mod_bare", OpCreate}, {"mod_deny", OpCreate}, {"mod_rowed", OpCreate}}})
 	started := false
@@ -622,6 +642,8 @@ func TestTheStartChecksTheRowsOfAModuleThenRunsWithStart(t *testing.T) {
 
 // A version the Do itself activates decides the Do's later writes: the write after it is refused (the same Do's write before it, and the
 // same write with no activation, pass).
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestAVersionTheDoActivatedDecidesItsLaterWrites(t *testing.T) {
 	a, pool := modApp(t, owned)
 	ctx := a.Context(t.Context())
@@ -661,6 +683,8 @@ func TestAVersionTheDoActivatedDecidesItsLaterWrites(t *testing.T) {
 
 // A Hook's Writer write inside an AsHandler Do keeps the module's mark: the rows the app wrote for the module, per resource and op, judge it, with
 // Outer. A person's Do, a handler's api write and a resource the module has no row for do not get it, and the refusal fails the Do loudly.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestTheWritesAHookAsksInAModulesDoOrApiAreTheModulesOwn(t *testing.T) {
 	m, opt := plugHandler(Handler{Name: "app_mod"})
 	a, pool := modApp(t, opt)
@@ -703,6 +727,8 @@ func TestTheWritesAHookAsksInAModulesDoOrApiAreTheModulesOwn(t *testing.T) {
 
 // z0.Allowed(tx.Context(), ...) inside fn reads the Do's own transaction, not a dry run on another one. A version the Do activated after
 // a yes makes the next answer no (a rule); a yes promises nothing: the Hook refuses the write that follows and the Do fails.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestAllowedInADoReadsTheDosOwnTransaction(t *testing.T) {
 	a, pool := modApp(t, owned)
 	ctx := a.Context(t.Context())
@@ -752,6 +778,8 @@ func TestAllowedInADoReadsTheDosOwnTransaction(t *testing.T) {
 
 // AsHandler from the context of a request (RevokeGrant's documented ctx): the person's token, actor, claims and scope check do not ride on the
 // module's request. A scope-checked token that does not name the resource would refuse the module's write, and a rule would see a Principal.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestAsHandlerFromARequestsContextCarriesNoPrincipalAndNoScopeCheck(t *testing.T) {
 	m, opt := plugHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)
@@ -771,6 +799,8 @@ func TestAsHandlerFromARequestsContextCarriesNoPrincipalAndNoScopeCheck(t *testi
 
 // As(p) from a context a handler marked (a handler's api call that reaches a module's code): p's write is p's own, never the handler's or a
 // module's. A row on $request.handler alone would admit it as the module if As kept the mark.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestAsClearsAMarkTheContextCarries(t *testing.T) {
 	a, _ := modApp(t)
 	marked := model.WithActor(a.Context(t.Context()), model.Actor{Handler: "app_mod"})

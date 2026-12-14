@@ -27,6 +27,7 @@ type syncLog struct {
 func (l *syncLog) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
 func (l *syncLog) String() string              { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
 
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestTheLeaseWarningNamesTheHandler(t *testing.T) {
 	var lg syncLog
 	oldLog := slog.Default()

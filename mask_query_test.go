@@ -74,6 +74,7 @@ func idsOf(p lockerPage) []string {
 // records that hide it as NULL (last ascending, first descending, by id), and a cursor carries no hidden value; pages of one record
 // return every record once, in the order of one page.
 func TestMaskFilterSortCursor(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		base, ids := lockers(t, mk, []string{personCreates, lockerReaders, openPouches},
 			[2]any{"closed", 1}, [2]any{"open", 2}, [2]any{"closed", 3}, [2]any{"open", 4}, [2]any{"closed", 5})
@@ -132,6 +133,7 @@ func (Satchel) Fields() []Field { return []Field{String("title").MaxLen(20), Tex
 // The page bound weighs a record after its mask, so a page's length never tells of a hidden value: twelve satchels whose hidden
 // bodies weigh about 1 MiB each (over the 8 MiB bound in all) come in one page, as twelve whose bodies weigh one byte do.
 func TestMaskAPageWeighsTheMaskedRecords(t *testing.T) {
+	t.Parallel()
 	seed := []byte(`[{"name":"satchels","resource":"satchel","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
 		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + personCreates + `,` + lockerReaders + `]}}]`)
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -153,6 +155,7 @@ func TestMaskAPageWeighsTheMaskedRecords(t *testing.T) {
 // A row whose condition reads a field it hides still tells of that field through the records it shows (not proved in Lean): rank-three
 // shows only the locker of rank 3, without its rank, and so says that its rank is 3.
 func TestMaskARowThatReadsAHiddenFieldTellsItByItsRecords(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		base, ids := lockers(t, mk, []string{personCreates, rankThree}, [2]any{"a", 1}, [2]any{"b", 3})
 		p := listPouches(t, base, "")

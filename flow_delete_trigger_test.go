@@ -20,6 +20,7 @@ func (w *flowWorld) remove(id string) {
 
 // TestADeleteTriggerStartsOneRunOnTheDeletedRow: the run's input is the deleted row, with no document member of the hypermedia answer.
 func TestADeleteTriggerStartsOneRunOnTheDeletedRow(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid := w.crossingFlow("gone", `{"type":"refund.delete","criteria":{"field":"$old.amount","gt":10}}`)
@@ -47,6 +48,8 @@ func TestADeleteTriggerStartsOneRunOnTheDeletedRow(t *testing.T) {
 
 // TestADeleteTriggerOnATableThatRefusesTheRead: the table the flow's account is asked refuses the deleted record (as it refuses the live one): the
 // run is not made and the delivery is done, as for an update trigger whose record the flow cannot read; a record the table allows makes its run.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestADeleteTriggerOnATableThatRefusesTheRead(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
@@ -70,6 +73,7 @@ func TestADeleteTriggerOnATableThatRefusesTheRead(t *testing.T) {
 
 // TestARestoreTriggerReadsOld: a restore leaves a live record and replaces the deleted one, which is $old.
 func TestARestoreTriggerReadsOld(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid := w.crossingFlow("back", `{"type":"refund.restore","criteria":{"field":"$old.amount","gt":10}}`)

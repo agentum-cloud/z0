@@ -136,6 +136,8 @@ func internalApp(t *testing.T, f func(ctx context.Context, api http.Handler)) *A
 
 // A request through the api of a handler is Internal, whatever principal it runs as, a read included; the rule of a resource that opts in
 // lets it through, one that does not still refuses it, and the principal of the call is what it was.
+//
+//testhygiene:serial writes internalAsked, package state other tests share
 func TestARequestThroughAHandlersAPIIsInternal(t *testing.T) {
 	var codes []int
 	var marked bool
@@ -190,6 +192,8 @@ func equalInts(a, b []int) bool {
 
 // Nothing a client or a caller supplies sets Internal: not the HTTP pipeline with every header and field one can think of, not batch, not MCP,
 // not a context with WithPrincipal handed to the public ServeHTTP.
+//
+//testhygiene:serial writes internalAsked, package state other tests share
 func TestNothingButAHandlersAPISetsInternal(t *testing.T) {
 	a, ts := postgresApp(t, []Interface{Cashbook{}, Conduit{}, Lockbox{}, Wicket{}})
 	takeInternalAsks()
@@ -241,6 +245,8 @@ func TestNothingButAHandlersAPISetsInternal(t *testing.T) {
 
 // A3 (L6 hook_writes_inherit): a write a hook asks for through its Writer under a call through the api carries the handler's mark, as under
 // its Do (18.4a; it was unmarked), and a question of Allowed asked inside an Internal write is the question of its principal alone.
+//
+//testhygiene:serial writes internalAsked, package state other tests share
 func TestAHooksWriteUnderTheAPIIsMarkedAndAQuestionIsNot(t *testing.T) {
 	var codes []int
 	internalApp(t, func(ctx context.Context, api http.Handler) {

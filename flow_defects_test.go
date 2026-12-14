@@ -34,6 +34,8 @@ func init() {
 
 // TestATriggerOnAFieldTheAppNoLongerHasIsAFault: a version in force whose criteria read a field the app no longer has cannot be judged. A write of
 // its trigger_type is a 500 that commits nothing (never "not met"), and a run started by hand is refused 422 hook_refused with the fault.
+//
+//testhygiene:serial writes caskNoNote, package state other tests share
 func TestATriggerOnAFieldTheAppNoLongerHasIsAFault(t *testing.T) {
 	quickPoll(t)
 	caskNoNote = false
@@ -63,6 +65,7 @@ func TestATriggerOnAFieldTheAppNoLongerHasIsAFault(t *testing.T) {
 
 // TestAnAppResourceNamedFlowSomethingFiresItsTrigger: only the five resources of the engine start nothing; an app resource named flow_invoice does.
 func TestAnAppResourceNamedFlowSomethingFiresItsTrigger(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := worldOf(t, mk, []Interface{FlowInvoice{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
 		fid, vid := w.flow("invoices", trigDef(`{"type":"flow_invoice.create"}`, "1h"))

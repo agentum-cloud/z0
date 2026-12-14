@@ -399,6 +399,7 @@ func (Tome) Fields() []Field { return []Field{String("text").MaxLen(500).Filter(
 // TestPrefixWidestFold: 500 characters that the fold widens the most (U+FDFA gives 18 letters: 1,500 bytes become over 16,000) are
 // written, and found by a prefix, on PostgreSQL: the entry of the folded index stays within what PostgreSQL takes.
 func TestPrefixWidestFold(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		seed := `[{"name":"tomes","resource":"tome","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
 			`"default":{"effect":"deny"},"rows":[{"key":"all","when":{"all":[{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]}}]`
@@ -452,6 +453,7 @@ func TestRefoldSearch(t *testing.T) {
 // TestPrefixFoldIsInNoEvent: the folded column is no part of a record, so no event a handler gets and no row of the outbox holds it (the
 // REST documents, which the MCP tools carry, are held to the same by the list and OpenAPI tests).
 func TestPrefixFoldIsInNoEvent(t *testing.T) {
+	t.Parallel()
 	s := &sink{}
 	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
 		s.mu.Lock()

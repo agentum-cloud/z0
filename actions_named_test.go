@@ -118,6 +118,7 @@ func (Rev) Hook() Hook {
 // L1 immutable_only_by_named_input: a Hook that turns the route of close into cancel, or into no action, is a 400 action_refused, so the
 // Immutable ref never changes under a write the rule judges as cancel or as a plain PATCH.
 func TestAHookThatDivertsANamedActionIsRefused(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Rev{}})
 		for _, body := range []string{`{"ref":"divert"}`, `{"ref":"stay"}`} {
@@ -170,6 +171,8 @@ func init() {
 // L1 immutable_only_by_named_input: the route of reopen whose body also makes close's edge is judged as close, as a PATCH of the same
 // body is (TestAMoveAnyRouteIsTheMoveItMakes), and a write judged as another action opens no Input of the route's: ref is refused as
 // immutable, and the record stays.
+//
+//testhygiene:serial writes reoSeen, package state other tests share
 func TestANamedRouteJudgedAsAnotherActionOpensNoInput(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Reopener{}})
@@ -206,6 +209,7 @@ func refOf(t *testing.T, body string) string {
 // L1 immutable_only_by_named_input and named_body_sets_input: the route of rebase, and Tx.Action, change the Immutable ref (the Hook's
 // change of it included); the route's body holds the Input alone; the Hook of another named action cannot change ref.
 func TestAnImmutableFieldChangesOnlyByTheNamedActionThatInputsIt(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		a, ts := mk(t, []Interface{Errand{}})
 		_, _, b := hdo(t, "POST", ts.URL+"/errands", `{"ref":"r1"}`)
@@ -242,6 +246,7 @@ func TestAnImmutableFieldChangesOnlyByTheNamedActionThatInputsIt(t *testing.T) {
 // L1 unnamed_keeps_immutable: a PATCH (one that derives close, whose Input holds ref, included), a PUT, a batch patch, a Do's Tx.Patch and a Hook's Writer never
 // change the Immutable ref, even inside the route of an action that names another record.
 func TestADerivedActionNeverOpensAnImmutableField(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		a, ts := mk(t, []Interface{Errand{}})
 		_, _, b := hdo(t, "POST", ts.URL+"/errands", `{"ref":"r1"}`)
@@ -278,6 +283,8 @@ func TestADerivedActionNeverOpensAnImmutableField(t *testing.T) {
 
 // An action with no Enum (Act with no Sets) is offered on every record, is asked of the rule and written to the outbox under its name,
 // writes no "" key, is never derived from a PATCH, and refuses a Hook that makes another action with it.
+//
+//testhygiene:serial writes errandSeen, package state other tests share
 func TestAnActionOfNoEnumIsOfferedAndNeverDerived(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
@@ -326,6 +333,7 @@ func TestAnActionOfNoEnumIsOfferedAndNeverDerived(t *testing.T) {
 
 // The scope of an action with no Enum is its name, as any action's.
 func TestTheScopeOfAnActIsItsName(t *testing.T) {
+	t.Parallel()
 	got, err := Scopes([]Interface{Errand{}})
 	if err != nil || !slices.Contains(got, "errands:remark") || !slices.Contains(got, "errands:rebase") {
 		t.Errorf("the scopes: %v %v", got, err)
@@ -344,6 +352,8 @@ func TestTheScopeOfAnActIsItsName(t *testing.T) {
 
 // L2 module_mark_person: AsHandlerFor(h, p) is the handler's Do with p's actor, via and kind, never a higher kind; its Hook's writes keep
 // the mark; a handle the app did not issue cannot act.
+//
+//testhygiene:serial writes modSeen, package state other tests share
 func TestAHandlerDoAsAPersonKeepsKindAndHandler(t *testing.T) {
 	h, opt := plugHandler(Handler{Name: "app_mod"})
 	a, _ := modApp(t, opt)

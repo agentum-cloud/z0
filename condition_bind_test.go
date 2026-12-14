@@ -80,6 +80,7 @@ func TestGrantConditionScopesTheOrdersOfARegion(t *testing.T) {
 // Match is the engine's own check of one record of a schema: a bound filter, an Any and an All judge it, a NULL field satisfies nothing,
 // and a filter that reads an aggregate, which needs a transaction, is refused.
 func TestMatchJudgesARecordOfASchema(t *testing.T) {
+	t.Parallel()
 	rec := map[string]any{"region": "x", "amount": "12.50"}
 	for _, c := range []struct {
 		f    Filter
@@ -112,6 +113,7 @@ func TestMatchJudgesARecordOfASchema(t *testing.T) {
 
 // A $request reference binds like any other slot.
 func TestRequestSlotBinds(t *testing.T) {
+	t.Parallel()
 	c, err := ParseCondition([]byte(`{"all": [{"field": "region", "eq": {"ref": "$request.action"}}, {"field": "amount", "gt": {"ref": "$input.floor"}}]}`))
 	if err != nil {
 		t.Fatal(err)

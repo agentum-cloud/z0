@@ -29,6 +29,8 @@ func TestAHandlerPanicNamesTheTypeNotTheValue(t *testing.T) {
 }
 
 // The same panic, with PostgreSQL: the row of the outbox a handler fails on holds the type of the value in last_error, never the value.
+//
+//testhygiene:serial writes doSeen, package state other tests share
 func TestAHandlerPanicIsStoredAsItsTypeInLastError(t *testing.T) {
 	boom := Handler{Name: "boom", Attempts: 1, Resources: []string{"do_note"}, Func: func(context.Context, http.Handler, Event) error { panic(panicSecret) }}
 	a, pool := doApp(t, withHandler(boom))

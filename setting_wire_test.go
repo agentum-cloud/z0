@@ -37,6 +37,7 @@ func withSource(m map[string]string) Option {
 }
 
 func TestARequestAndAHandlerReadTheSnapshotOfTheApp(t *testing.T) {
+	t.Parallel()
 	got := make(chan int, 1)
 	h := withHandler(th("hs", func(ctx context.Context, _ http.Handler, _ Event) error {
 		select {
@@ -56,6 +57,7 @@ func TestARequestAndAHandlerReadTheSnapshotOfTheApp(t *testing.T) {
 	}
 }
 
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestWithoutSettingsAnAppAnswersTheDefaults(t *testing.T) {
 	b := logs(t)
 	_, ts := postgresApp(t, []Interface{Tuned{}})

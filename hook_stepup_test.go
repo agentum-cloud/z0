@@ -34,6 +34,7 @@ func init() { rowsOf[reflect.TypeOf(StepUpNote{})] = "[" + allowRow + "]" } // t
 // section 3) and a WWW-Authenticate challenge that names max_age (none for a negative age), with the same member in the problem;
 // nothing is stored, and a note the hook lets through is created.
 func TestAHookStepUpIsThe401OfRFC9470(t *testing.T) {
+	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{StepUpNote{}})
 		const tok = "n-u|"
