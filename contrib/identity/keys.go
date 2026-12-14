@@ -70,7 +70,7 @@ const (
 	kindService = "service"
 )
 
-// bearerRoutes serves the routes that need a token (POST {Prefix}/password and /email, the routes of /mfa) behind WithAuth: they cannot be public.
+// bearerRoutes serves the routes that need a token (the routes of {Prefix}/mfa) behind WithAuth: they cannot be public.
 func (m *Module) bearerRoutes(next http.Handler) http.Handler {
 	p := m.cfg.Prefix
 	mux := http.NewServeMux() // no "/" pattern: a path it does not know is next's, never the mux's redirect or 404
@@ -79,8 +79,6 @@ func (m *Module) bearerRoutes(next http.Handler) http.Handler {
 		pattern string
 		h       http.HandlerFunc
 	}{
-		{"POST " + p + "/password", m.changePassword},
-		{"POST " + p + "/email", m.changeEmail},
 		{"GET " + p + "/mfa", m.mfaState},
 		{"DELETE " + p + "/mfa", m.mfaRemove},
 		{"POST " + p + "/mfa/totp", m.mfaEnroll},

@@ -69,11 +69,11 @@
           ]}
         },
         {
-          "key": "identity-ends-others",
+          "key": "identity-own-user",
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.handler", "eq": "identity"},
-            {"field": "$request.action", "eq": "end_other_sessions"},
+            {"field": "$request.action", "in": ["end_other_sessions", "change_password", "change_email"]},
             {"field": "id", "eq": {"ref": "$actor.id"}}
           ]}
         }

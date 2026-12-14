@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,8 +16,9 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// bearer reads the caller of POST {Prefix}/password and /email: an access token of the module. A key never changes a password or an
-// address; a refresh token is no Principal at all. It answers 401 or 403 itself and returns false then.
+// bearer reads the caller of a person's own change (POST /users/{id}/change_password, change_email and end_other_sessions): an access token of
+// the module. A key never changes a password or an address; a refresh token is no Principal at all. It answers 401 or 403 itself and returns
+// false then.
 func bearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
 	p, ok = z0.PrincipalFrom(r.Context())
 	tokenID, _ = p.Claims["token_id"].(string)
@@ -31,6 +33,19 @@ func bearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID str
 		return p, tokenID, true
 	}
 	return p, "", false
+}
+
+// ownBearer is [bearer] for the overrides of the action of a user on themselves: the id of the path must be the caller's, else 404 (the same
+// answer for another's id and an unknown one), before any body is read.
+func ownBearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
+	if p, tokenID, ok = bearer(w, r); !ok {
+		return p, "", false
+	}
+	if !strings.EqualFold(r.PathValue("id"), p.Actor) {
+		problem(w, http.StatusNotFound, "not_found", "no such user", 0)
+		return p, "", false
+	}
+	return p, tokenID, true
 }
 
 // reauthWindow is how recent a login (auth_time) must be for a password or email change without the current password (ASVS 6.2.3).
@@ -134,32 +149,37 @@ func (m *Module) reauth(w http.ResponseWriter, r *http.Request, kind string, p z
 	return c, true
 }
 
-type passwordBody struct {
-	Current string `json:"current"`
-	New     string `json:"new"`
+// passwordBody is the body of POST /users/{id}/change_password: the route's document and the handler's read are this one declaration. The
+// floor of the Body is the least the setting identity.password.min_length can be (the running minimum is [Module.passwordOK]'s) and the
+// ceiling is in characters, below the 1024 bytes [maxPassword] that [Module.reauth] and the hash keep.
+var passwordBody = z0.Body{
+	z0.String("current").MaxLen(maxPassword).Optional().Secret(),
+	z0.String("new").MinLen(minPassword).MaxLen(maxPassword).Secret(),
 }
 
-// changePassword is POST {Prefix}/password (a Bearer access token): the current password or a fresh login, a new password of 8 to 1024
-// bytes. One transaction reads the token again, sets the hash and revokes the user's other sessions (the caller's family and the keys stay);
-// the address is told through the Sender. 204.
+// changePassword is the override of the action change_password of the user, POST /users/{id}/change_password (an access token of the person's
+// own login): the current password or a fresh login, a new password of 8 to 1024 bytes. One transaction reads the token again, makes the action
+// (the rows of the app judge it), sets the hash and revokes the user's other sessions (the caller's family and the keys stay); the address is
+// told through the Sender. 204. The password is in no record, event, outbox row or error.
 func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := bearer(w, r)
+	p, tokenID, ok := ownBearer(w, r)
 	if !ok {
 		return
 	}
-	var b passwordBody
-	if !decode(w, r, &b, "current and new") {
+	b, ok := passwordBody.Read(w, r)
+	if !ok {
 		return
 	}
-	if !m.passwordOK(r.Context(), b.New) {
+	current, next := asString(b["current"]), asString(b["new"])
+	if !m.passwordOK(r.Context(), next) {
 		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(r.Context()), 0)
 		return
 	}
-	c, ok := m.reauth(w, r, "password", p, tokenID, b.Current)
+	c, ok := m.reauth(w, r, "password", p, tokenID, current)
 	if !ok {
 		return
 	}
-	hash, err := m.hash.make(r.Context(), b.New) // before the transaction: it can run many times
+	hash, err := m.hash.make(r.Context(), next) // before the transaction: it can run many times
 	if err != nil {
 		hashFailed(w, err)
 		return
@@ -170,6 +190,9 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 		tx := dtx.SQL()
 		// the token is read before this lock by a plain SELECT, which takes none: the order of deleteOpenCodes holds
 		if _, e := tx.Exec(ctx, `SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE`, c.id); e != nil {
+			return nil, e
+		}
+		if e := actUser(dtx, c.id, "change_password", nil); e != nil { // the rows judge it first: a refused one has written nothing
 			return nil, e
 		}
 		if _, e := tx.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
@@ -188,29 +211,32 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-type emailBody struct {
-	Email   string `json:"email"`
-	Current string `json:"current"`
+// emailBody is the body of POST /users/{id}/change_email, read and documented as one declaration; [EmailKey] is the rule of the address.
+var emailBody = z0.Body{
+	z0.String("email").MaxLen(254),
+	z0.String("current").MaxLen(maxPassword).Optional().Secret(),
 }
 
-// changeEmail is POST {Prefix}/email (a Bearer access token): the current password or a fresh login, and the new address. It sends a
+// changeEmail is the override of the action change_email of the user, POST /users/{id}/change_email (an access token of the person's own
+// login): the current password or a fresh login, and the new address. It makes the action (the rows of the app judge it), sends a
 // verify code to the NEW address (the challenge keeps the family of the caller's session: it is judged only while that session lives) and answers 202 {challenge, expires_in} whether that address is free or taken (for a taken one the
 // challenge belongs to no user). The address changes when the code is verified at POST {Prefix}/otp/verify.
 func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := bearer(w, r)
+	p, tokenID, ok := ownBearer(w, r)
 	if !ok {
 		return
 	}
-	var b emailBody
-	if !decode(w, r, &b, "email and current") {
+	b, ok := emailBody.Read(w, r)
+	if !ok {
 		return
 	}
-	key, err := EmailKey(b.Email)
+	address, current := asString(b["email"]), asString(b["current"])
+	key, err := EmailKey(address)
 	if err != nil {
 		problem(w, http.StatusBadRequest, "invalid_record", "the email is not accepted", 0)
 		return
 	}
-	c, ok := m.reauth(w, r, "email", p, tokenID, b.Current)
+	c, ok := m.reauth(w, r, "email", p, tokenID, current)
 	if !ok || !m.sendGate(w, r, key) {
 		return
 	}
@@ -219,15 +245,18 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 	var sent bool
 	if !m.callerTx(w, r, c, true, "the database could not answer", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
 		sent = false
+		if e := actUser(dtx, c.id, "change_email", nil); e != nil { // the rows judge it first: a refused one has written nothing
+			return nil, e
+		}
 		return nil, dtx.SQL().QueryRow(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, address, expires_at, created_at)
 			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change', $6::uuid, $7::text,
 			  now() + $5::float8 * interval '1 second', $8
-			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, ch.ttl.Seconds(), t.family, b.Email, z0.At(ctx)).Scan(&sent)
+			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, ch.ttl.Seconds(), t.family, address, z0.At(ctx)).Scan(&sent)
 	}) {
 		return
 	}
 	if sent {
-		m.mail(r.Context(), Message{To: b.Email, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
+		m.mail(r.Context(), Message{To: address, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
 	}
 	ch.answer(w)
 }

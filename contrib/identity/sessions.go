@@ -5,7 +5,6 @@ package identity
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -35,12 +34,8 @@ func personCaller(w http.ResponseWriter, r *http.Request, what string) (p z0.Pri
 // `session`, as no brake does (G3 Go-must 7). An id that is not the caller's is 404, a key or a token issued to an application 403
 // (bearer), a login older than reauthWindow the 401 step-up (ASVS V7.5.2), checked in the Do's transaction, after the rows.
 func (m *Module) endOtherSessions(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := bearer(w, r)
+	p, tokenID, ok := ownBearer(w, r)
 	if !ok {
-		return
-	}
-	if !strings.EqualFold(r.PathValue("id"), p.Actor) { // the same answer for another's id and an unknown one
-		problem(w, http.StatusNotFound, "not_found", "no such user", 0)
 		return
 	}
 	ctx := r.Context()

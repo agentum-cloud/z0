@@ -76,8 +76,8 @@ func TestPasswordChange(t *testing.T) {
 	if c, _, _ := r.do(t, "POST", "/auth/password", "", body("", newPw)); c != 401 {
 		t.Errorf("no token: %d", c)
 	}
-	if c, _, h := r.do(t, "GET", "/auth/password", access, ""); c != 405 || h.Get("Allow") != "POST" {
-		t.Errorf("GET: %d", c)
+	if c, _, h := r.do(t, "GET", "/users/"+id+"/change_password", access, ""); c != 405 || h.Get("Allow") != "POST" { // the route itself: the new path, not the shim
+		t.Errorf("GET: %d %v", c, h)
 	}
 	if c, out, _ := r.do(t, "POST", "/auth/password", access, body("wrong password!", newPw)); c != 403 || s(out, "code") != "invalid_credentials" {
 		t.Errorf("a wrong current password: %d %v", c, out)

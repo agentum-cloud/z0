@@ -177,7 +177,8 @@ func model(rec map[string]any, k string) int64 {
 	return -1
 }
 
-// The code of a change of address: one row, a patch with the new address.
+// A change of address: the person's request is one row (the action change_email, which the rows judged: it names the person and holds no
+// address), and the code of the change is one more, a patch with the new address.
 func TestEmailChangeEvent(t *testing.T) {
 	t.Parallel()
 	ev := &userEvents{}
@@ -188,11 +189,12 @@ func TestEmailChangeEvent(t *testing.T) {
 	if c != 202 {
 		t.Fatalf("POST /email: %d %v", c, out)
 	}
+	r.newest(t, before, "patch", id, 3, id)
 	m := r.mails.next(t)
 	if c, out := r.prove(t, s(out, "challenge"), "new@example.com", "change", m.Code, ""); c != 204 {
 		t.Fatalf("change: %d %v", c, out)
 	}
-	r.newest(t, before, "patch", id, 3, "")
+	r.newest(t, before+1, "patch", id, 4, "")
 	req := ev.last(t, z0.OpPatch)
 	if req.Old["email"] != r.email || req.New["email"] != "new@example.com" || req.New["email_key"] != "new@example.com" {
 		t.Errorf("Match was given old %v new %v", req.Old, req.New)

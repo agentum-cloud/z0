@@ -45,7 +45,8 @@ func (User) Fields() []z0.Field {
 }
 
 // Actions are the module's writes of a user: proof (a code proved: the address verified, and the instant of a credential change), change (the
-// address swapped for the one a code proved) and factor (a second factor confirmed or removed); and the four an administrator does through core's
+// address swapped for the one a code proved) and factor (a second factor confirmed or removed); the person's own change_password and
+// change_email, with end_other_sessions (overrides, judged by the rows); and the four an administrator does through core's
 // route POST /users/{id}/{action}: end_sessions, factor_reset, disable and enable. These four are no Only of the module: the rows of the application
 // judge the administrator (the age and the methods of the login, the kind, the scopes), an app with no row for one has it closed, and the Hook writes
 // the marks at the commit ([marksOf]). The module's handler only collects the garbage after it ([Module.collect]).
@@ -59,6 +60,8 @@ func (User) Actions() []z0.Action {
 		z0.Act("disable").Input("disabled_at", "sessions_valid_after").Comment("An administrator disabled the user: every login ends for good, and the keys and consents are refused while the user is disabled."),
 		z0.Act("enable").Input("disabled_at").Comment("An administrator enabled the user: the keys and consents work again, nothing that ended for good comes back."),
 		z0.Act("end_other_sessions").Comment("A person ended every login of their own but the one they asked from: the module's route POST /users/{id}/end_other_sessions (an override, Only), judged by the rows."),
+		z0.Act("change_password").Comment("A person set a new password for themselves: the module's route POST /users/{id}/change_password (an override, Only), judged by the rows. The password is in no record."),
+		z0.Act("change_email").Comment("A person asked to change their own address: the module's route POST /users/{id}/change_email (an override, Only), judged by the rows. The address changes later, by the change of a code that proved it."),
 	}
 }
 
@@ -66,9 +69,10 @@ func (User) Actions() []z0.Action {
 // them needs no row of the application.
 var userConfirms = []z0.Need{{Resource: "user", Op: "proof"}, {Resource: "user", Op: "change"}, {Resource: "user", Op: "factor"}}
 
-// userOnly are the writes of a user the module alone makes (z0.Handler.Only): the create, the three actions of [userConfirms] and the override
-// end_other_sessions. The last is no confirmed fact: it is a person's act, so the rows of the application judge it ($request.handler = identity).
-var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: "user", Op: "end_other_sessions"}}, userConfirms...)
+// userOnly are the writes of a user the module alone makes (z0.Handler.Only): the create, the three actions of [userConfirms] and the overrides
+// end_other_sessions, change_password and change_email. These are no confirmed fact: they are a person's acts, so the rows of the application
+// judge them ($request.handler = identity).
+var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: "user", Op: "end_other_sessions"}, {Resource: "user", Op: "change_password"}, {Resource: "user", Op: "change_email"}}, userConfirms...)
 
 // cutS is the SQL scalar of the instant at or before which a login row (a token, a browser session, a pending step, an open code) of the user whose
 // uuid is the expression id is dead: the later of the two marks. A row is live only when its instant is strictly above it. No mark is -infinity.

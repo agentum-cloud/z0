@@ -32,6 +32,23 @@ func (m *Module) routes() []z0.Route {
 		Status:  http.StatusOK,
 		Answer:  z0.Body{z0.Int("ended")},
 		Handler: http.HandlerFunc(m.endOtherSessions),
+	}, {
+		Method:  http.MethodPost,
+		Path:    "/users/{id}/change_password",
+		ID:      "change_password_user",
+		Summary: "Change the caller's password: with the current password, or within ten minutes of the login",
+		Status:  http.StatusNoContent,
+		Body:    passwordBody,
+		Handler: http.HandlerFunc(m.changePassword),
+	}, {
+		Method:  http.MethodPost,
+		Path:    "/users/{id}/change_email",
+		ID:      "change_email_user",
+		Summary: "Ask to change the caller's address: a code is sent to the new address, and it changes when the code is verified at otp/verify",
+		Status:  http.StatusAccepted,
+		Body:    emailBody,
+		Answer:  z0.Body{z0.String("challenge"), z0.Int("expires_in")},
+		Handler: http.HandlerFunc(m.changeEmail),
 	}}, m.signInRoutes(), m.tokenRoutes())
 	if m.provider() {
 		rs = slices.Concat(rs, m.pageRoutes(), m.protocolRoutes())

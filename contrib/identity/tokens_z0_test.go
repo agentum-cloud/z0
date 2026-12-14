@@ -152,8 +152,28 @@ func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config),
 	return r
 }
 
+// ownRoute is the SHIM of the tests written for POST /auth/password and POST /auth/email, the routes before they became the overrides POST
+// /users/{id}/change_password and /users/{id}/change_email (G3 P2d): it maps the old path to the new one, with the id read from the token's own
+// row (an access token's actor, else the nil uuid: a key, a refresh token and no token are refused before the id is read, 403 or 401, as the old test
+// wanted). A test that is
+// about the route itself (its path, method, operationId, a 404 or a 405) calls the new path and never goes through this.
+func (r *tokRig) ownRoute(t *testing.T, method, path, token string) string {
+	t.Helper()
+	action, ok := strings.CutPrefix(path, "/auth/")
+	if method != "POST" || !ok || (action != "password" && action != "email") {
+		return path
+	}
+	d := sha256.Sum256([]byte(token))
+	var id string
+	if err := r.pool.QueryRow(context.Background(), `SELECT coalesce((SELECT actor::text FROM identity.token WHERE digest = $1), '00000000-0000-0000-0000-000000000000')`, d[:]).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return "/users/" + id + "/change_" + action
+}
+
 func (r *tokRig) do(t *testing.T, method, path, token, body string, hdr ...string) (int, map[string]any, http.Header) {
 	t.Helper()
+	path = r.ownRoute(t, method, path, token)
 	if method == "DELETE" && strings.HasPrefix(path, "/sessions/") && !slices.Contains(hdr, "If-Match") { // a core delete wants the ETag of the record: read it first, as a client does
 		_, _, h := r.do(t, "GET", path, token, "")
 		hdr = append(hdr, "If-Match", cmp.Or(h.Get("ETag"), `"1"`))
