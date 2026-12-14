@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// box is a Sender that keeps what it is given.
+// box is a Transport that keeps what it is given.
 type box struct{ ch chan Message }
 
 func newBox() *box { return &box{ch: make(chan Message, 200)} }
@@ -34,7 +34,7 @@ func (b *box) next(t *testing.T) Message {
 	}
 }
 
-// none checks that nothing is sent (it waits a little: the Sender runs in a goroutine).
+// none checks that nothing is sent (it waits a little: the Transport runs in a goroutine).
 func (b *box) none(t *testing.T, why string) {
 	t.Helper()
 	select {
@@ -83,7 +83,7 @@ func otpBodyOf(email, purpose string) creds { return creds{"email": email, "purp
 
 var codeRe = regexp.MustCompile(`^[0-9]{8}$`)
 
-// A signup of a new address sends a verify code; of a taken one, a message with no code to the address the user has. The Sender runs after
+// A signup of a new address sends a verify code; of a taken one, a message with no code to the address the user has. The Transport runs after
 // the commit (the row is there when it is called), the answer holds the challenge and not the code, the logs hold neither.
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
@@ -109,7 +109,7 @@ func TestSignupSendsTheMail(t *testing.T) {
 		t.Errorf("message: %+v", msg)
 	}
 	if seen != 1 {
-		t.Errorf("the Sender ran before the commit: %d rows", seen)
+		t.Errorf("the Transport ran before the commit: %d rows", seen)
 	}
 	if strings.Contains(body, msg.Code) {
 		t.Error("the code is in the answer")

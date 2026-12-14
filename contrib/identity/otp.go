@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -98,7 +99,7 @@ func (m *Module) sendGate(w http.ResponseWriter, r *http.Request, key string) bo
 	return refuse(w, ok, retry, err)
 }
 
-// locale is the Accept-Language of the request, cut so that a client cannot make the Sender carry a megabyte.
+// locale is the Accept-Language of the request, cut so that a client cannot make the mail carry a megabyte.
 func locale(r *http.Request) string {
 	l := r.Header.Get("Accept-Language")
 	if len(l) > 100 {
@@ -128,7 +129,14 @@ func (m *Module) mail(ctx context.Context, msg Message) {
 	if msg.ExpiresIn > 0 {
 		rec["expires_in"] = json.Number(strconv.FormatInt(int64(msg.ExpiresIn/time.Second), 10))
 	}
+	select { // the goroutines in flight are bounded: a flood of requests loses mail (logged) and never memory
+	case m.mailSlots <- struct{}{}:
+	default:
+		slog.Warn("identity: the mail was not queued: 64 in flight", "purpose", msg.Purpose)
+		return
+	}
 	go func(ctx context.Context) {
+		defer func() { <-m.mailSlots }()
 		defer func() {
 			if v := recover(); v != nil {
 				slog.Error("identity: the mail was not queued: panic", "purpose", msg.Purpose)
@@ -137,7 +145,10 @@ func (m *Module) mail(ctx context.Context, msg Message) {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error { _, err := tx.Create("mail", rec); return err })
-		if err != nil {
+		switch {
+		case errors.Is(err, z0.ErrForbidden): // a wiring fault of the app, not a passing one: every mail is lost until the row is there
+			slog.Error("identity: the mail was not queued: no row lets the module create a mail (add the row of contrib/mail: $request.handler = identity, create, on mail)", "purpose", msg.Purpose, "error", err)
+		case err != nil:
 			slog.Warn("identity: the mail was not queued", "purpose", msg.Purpose, "error", err)
 		}
 	}(context.WithoutCancel(ctx))

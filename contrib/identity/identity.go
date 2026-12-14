@@ -92,6 +92,7 @@ type Module struct {
 	prov      providerSettings
 	reg       registrationSettings
 	fetch     *fetcher                                       // the one fetch of a client metadata document (cimdfetch.go)
+	mailSlots chan struct{}                                  // the mails being queued: at most cap(mailSlots) goroutines of otp.go mail
 	cimdSlots chan struct{}                                  // the fetches in flight
 	cimdNew   atomic.Int64                                   // of them, the fetches of a document that is not cached: at most cap(cimdSlots) minus the reserved ones
 	spy       atomic.Pointer[func(z0.Request, z0.Principal)] // a test's double (export_test.go) told of each question the module puts to the rows; nil in an app
@@ -226,7 +227,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the trigger identity.client_deleted still ends the grants of a deleted client in SQL, which no row of the application judges: apply " + clientDeletedMigration + " of identity.Migrations() (the delete of a client then ends them through the engine)")
 		}
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), allowed: z0.Allowed, hash: newHasher(), leftKeys: 30 * time.Second}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, hash: newHasher(), leftKeys: 30 * time.Second}
 	m.thr = &throttle{m: m}
 	m.self, m.plug = z0.WithPlugin(m.plugin())
 	dummy, err := m.hash.make(ctx, "dummy password never matched")

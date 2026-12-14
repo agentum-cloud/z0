@@ -43,7 +43,7 @@ type offboard struct {
 	mails inbox
 }
 
-// newOffboard is a provider's app with ann, bob (the administrator, named by a row of the table of user) and a Sender.
+// newOffboard is a provider's app with ann, bob (the administrator, named by a row of the table of user) and a Transport.
 func newOffboard(t *testing.T, extra ...string) *offboard {
 	t.Helper()
 	mails := make(inbox, 32)
@@ -171,7 +171,7 @@ func (o *offboard) hold(t *testing.T) held {
 	return h
 }
 
-// mailed reads the Sender's messages until one has the purpose.
+// mailed reads the Transport's messages until one has the purpose.
 func (o *offboard) mailed(t *testing.T, purpose string) mail.Message {
 	t.Helper()
 	for range 8 {

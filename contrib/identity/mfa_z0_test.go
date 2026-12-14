@@ -348,7 +348,7 @@ func TestMFAChangesAreTold(t *testing.T) {
 	told(identity.PurposeFactorRemoved, identity.PurposeRecoveryCodeUsed)
 }
 
-// A Sender that fails undoes nothing: the factor is turned on and removed all the same.
+// A Transport that fails undoes nothing: the factor is turned on and removed all the same.
 func TestMFANoticeFailureKeepsTheChange(t *testing.T) {
 	t.Parallel()
 	mails := make(inbox, 10)

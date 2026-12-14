@@ -20,9 +20,15 @@ import (
 // The helpers of the internal tests, for the external ones.
 var NewDB = newDB
 
+// CaptureLogs is logs: what the module logs for the length of the test (serial).
+var CaptureLogs = logs
+
 // Spy tells f of each question the module puts to the rows itself: a mint's create of api_key (before the write), a registration's
 // create of oauth_client and a consent's create or widen of oauth_grant, with who asks. A test double that counts or watches; the rows alone answer.
 func (m *Module) Spy(f func(z0.Request, z0.Principal)) { m.spy.Store(&f) }
+
+// MailSlots is the channel of the mails being queued: a test fills it to see the bound.
+func MailSlots(m *Module) chan struct{} { return m.mailSlots }
 
 // Self is the handle of the module's handler, for a test that acts as it (z0.AsHandlerFor).
 func (m *Module) Self() z0.Handler { return m.self }

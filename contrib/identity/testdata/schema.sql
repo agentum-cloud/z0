@@ -519,7 +519,6 @@ CREATE TABLE "mails" (
   "expires_in" bigint NULL,
   "code" text NULL,
   "state" text NOT NULL,
-  "attempts" bigint NULL,
   PRIMARY KEY ("id")
 );
 

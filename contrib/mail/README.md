@@ -10,7 +10,7 @@ z0.Run(schemas, mailPlugin, z0.WithSeed(seed) /* the two rows below */)
 
 ## The resource
 
-`mail` has `purpose` (what the message is for: the Transport renders by it), `ref` (the record it is about), `to`, `locale`, `expires_in` (seconds), `code` (a **Secret**), `state` and `attempts`. A create always starts at `queued`. Only the handler named `mail` patches or deletes a row (`Only`); every other write of one is a 403 whatever the rows say.
+`mail` has `purpose` (what the message is for: the Transport renders by it), `ref` (the record it is about), `to` (one address: no name, list, quote, bracket or line break, so a header built from it holds no other), `locale`, `expires_in` (seconds, from the create), `code` (a **Secret**) and `state`. A create always starts at `queued`. Only the handler named `mail` patches or deletes a row (`Only`); every other write of one is a 403 whatever the rows say.
 
 ## The rows the app writes
 
@@ -21,15 +21,19 @@ The resource is closed until the app says who may use it:
 
 Both are in `examples/identity/seed.json`. A row that reads `mail` shows no `code`.
 
+A row that lets a writer create a mail lets its holder make the app send any purpose, code and address as itself (a forged `reset` through the real Transport): give it to the module and to the flows that send, nobody else. A reader of `mail` sees `to` and `purpose`, and a `purpose` such as `account_exists` marks an address that is registered.
+
 ## The code
 
-`code` is a Secret: no answer, event, audit row, outbox row or expression of a row holds it, and a row of the policy cannot name it. The handler reads it only inside `z0.Do(AsHandler)`, sends between two `Do`s, and wipes it in the patch that sets `sent`, `dropped` or `failed`.
+`code` is a Secret: no answer, event, audit row, outbox row or expression of a row holds it, and a row of the policy cannot name it. The handler reads it only inside `z0.Do(AsHandler)`, sends between two `Do`s, and wipes it in the patch that sets `sent`, `dropped` or `failed`. The code is closed to every API and data path, not to trusted Go: an app's own `Do` (`Tx.Get`, `Tx.List`, a Hook's reader) reads the column raw.
 
 ## Delivery
 
 - At least once, 20 attempts, a 90 s lease. An error of the Transport is retried; the text is stored in the outbox row, so it must not hold the code. The last failure ends the row `failed`.
 - A crash between the send and the wipe sends twice. A provider that dedups does it by `Message.ID` (the record's id, the same at every redelivery).
 - A redelivery of an ended row sends nothing.
+- `Message.ExpiresIn` is the time left at the delivery (`expires_in` less the time since the create, rounded up to a second). A message with none left is `dropped` and not sent.
+- On the last attempt the code is wiped before the Transport runs, so a crash in it leaves no code in a queued row. The one window left is a crash before that commit: the row stays `queued` with its code until the outbox redelivers it, and a process that is gone for good leaves it there.
 
 ## The setting `mail.send.enabled`
 

@@ -177,7 +177,7 @@ var passwordBody = z0.Body{
 // revokes the user's other sessions (the caller's family stays). The keys, the consents and the links to other providers' sign-ins made before the
 // instant stop authenticating at the commit, and are deleted after it ([Module.endLeftKeys]): a password changed because another held it must not
 // leave that one's key or sign-in. The same transaction revokes every live token of an application of the person ([revokeClientTokens]), so they
-// end at the commit and the person consents again; the deleted grants only tidy (the trigger grant_ended). The address is told through the Sender. 204. The password is in no record, event, outbox row or error.
+// end at the commit and the person consents again; the deleted grants only tidy (the trigger grant_ended). The address is told through the mail plugin. 204. The password is in no record, event, outbox row or error.
 func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownBearer(w, r)
 	if !ok {

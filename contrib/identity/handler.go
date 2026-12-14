@@ -57,7 +57,7 @@ func hashFailed(w http.ResponseWriter, err error) {
 }
 
 // signup answers 202 {challenge, expires_in} whether the address is new or taken: no second user, no sign of the first. A new address gets
-// a verify code through the Sender, a taken one a "account_exists" message to the address the user has (no code); the challenge row is made
+// a verify code through the mail plugin, a taken one a "account_exists" message to the address the user has (no code); the challenge row is made
 // in both cases, for a taken address with no user, so that nobody can use it.
 func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	if !m.acct.signupOpen.Get(r.Context()) {

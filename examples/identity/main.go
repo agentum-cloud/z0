@@ -119,8 +119,8 @@ func sender(ctx context.Context, m mail.Message) error {
 	return send(ctx, addr, "noreply@example.test", m.To, []byte(msg))
 }
 
-// send is smtp.SendMail with a deadline on the whole exchange: SendMail has none, so a server that never answers would hold one of the
-// 64 delivery goroutines until the app stops.
+// send is smtp.SendMail with a deadline on the whole exchange: SendMail has none, so a server that never answers would hold
+// one delivery past its 90 s lease.
 func send(ctx context.Context, addr, from, to string, msg []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

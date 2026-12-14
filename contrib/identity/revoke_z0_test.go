@@ -49,7 +49,7 @@ func newLeaving(t *testing.T) *leaving {
 // newLeavingOn is newLeaving with the app's own options (its tables).
 func newLeavingOn(t *testing.T, opts []z0.Option) *leaving { return newLeavingMail(t, nil, opts) }
 
-// newLeavingMail is newLeavingOn with a Sender.
+// newLeavingMail is newLeavingOn with a Transport.
 func newLeavingMail(t *testing.T, send mail.Transport, opts []z0.Option) *leaving {
 	t.Helper()
 	kek := make([]byte, 32)

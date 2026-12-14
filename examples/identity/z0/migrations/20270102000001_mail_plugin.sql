@@ -17,7 +17,6 @@ CREATE TABLE "mails" (
   "expires_in" bigint NULL,
   "code" text NULL,
   "state" text NOT NULL,
-  "attempts" bigint NULL,
   PRIMARY KEY ("id")
 );
 -- Create index "mails_created_at_id_idx" to table: "mails"

@@ -11,14 +11,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/agentum-cloud/z0"
 )
 
 // Message is what the Transport is given. ID is the record's id, stable across redeliveries: a provider's idempotency key. Code is the
-// Secret member (a code, a token): never log or store it. ExpiresIn is how long it is good for, 0 when it has no end.
+// Secret member (a code, a token): never log or store it. ExpiresIn is how long it is still good for at the delivery (what is left of the
+// writer's expires_in, rounded up to a second; a message with none left is dropped, never sent), 0 when it has no end.
 type Message struct {
 	ID, To, Purpose, Ref, Code, Locale string
 	ExpiresIn                          time.Duration
@@ -44,17 +44,19 @@ const (
 
 const attempts = 20
 
+// address is one address: no control, space, comma, semicolon, colon, bracket, quote or second @, so a header built from it holds no other.
+const address = `^[^\x00-\x20\x7f@,;:<>()\[\]\\"]+@[^\x00-\x20\x7f@,;:<>()\[\]\\"]+$`
+
 // Fields lists the members of a row.
 func (Mail) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("purpose").MaxLen(63).Filter().Comment("What the message is for: verify, reset, invite ... The Transport renders by it."),
 		z0.String("ref").MaxLen(36).Optional().Comment("The record the message is about (an invitation's id)."),
-		z0.String("to").MaxLen(320).Comment("The address."),
+		z0.String("to").MaxLen(320).Pattern(address).Comment("One address, nothing else (no name, no list, no line break)."),
 		z0.String("locale").MaxLen(100).Optional().Comment("The Accept-Language the request carried."),
-		z0.Int("expires_in").Optional().Comment("Seconds the code is good for."),
+		z0.Int("expires_in").Optional().Comment("Seconds the code is good for, counted from the create; the Transport is told what is left."),
 		z0.String("code").MaxLen(512).Optional().Secret().Comment("A code or token for the Transport alone, wiped when the row ends."),
 		z0.Enum("state").Values(queued, sent, dropped, failed).Default(queued).Filter().Comment("Forced to queued at the create; the handler ends it."),
-		z0.Int("attempts").Optional().Comment("Which delivery ended the row."),
 	}
 }
 
@@ -62,7 +64,7 @@ func (Mail) Fields() []z0.Field {
 func (Mail) Hook() z0.Hook {
 	return func(_ context.Context, r z0.Request, rec map[string]any) error {
 		if r.Op == z0.OpCreate {
-			rec["state"], rec["attempts"] = queued, json.Number("0")
+			rec["state"] = queued
 		}
 		return nil
 	}
@@ -96,6 +98,10 @@ func New(send Transport) (z0.Handler, z0.Option) {
 func deliver(ctx context.Context, h z0.Handler, send Transport, e z0.Event) error {
 	as := z0.AsHandler(h)
 	ended := false
+	finish := func(tx z0.Tx, state string) error { // the one patch that ends a row: the state, the code wiped
+		_, err := tx.Patch("mail", e.RecordID, map[string]any{"state": state, "code": nil})
+		return err
+	}
 	end := func(state string) error { // on a ctx of its own: the lease may be over, and a dead row must still lose its code
 		ended = true
 		ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -104,11 +110,11 @@ func deliver(ctx context.Context, h z0.Handler, send Transport, e z0.Event) erro
 			if rec, ok, err := tx.Get("mail", e.RecordID); err != nil || !ok || rec["state"] != queued { // the end of the last attempt may follow a read that failed: a row ended already is left as it is
 				return err
 			}
-			_, err := tx.Patch("mail", e.RecordID, map[string]any{"state": state, "code": nil, "attempts": json.Number(strconv.Itoa(e.Attempt))})
-			return err
+			return finish(tx, state)
 		}, z0.RetryFor(10*time.Second)) // the budget of ectx: a dead row must lose its code, not lose a race
 	}
-	if e.Attempt >= attempts { // the last try: a dead row keeps no code, whatever happens from here (a read that fails, a Transport that panics)
+	last := e.Attempt >= attempts
+	if last { // the last try: a dead row keeps no code, whatever happens from here (a read that fails, a Transport that panics)
 		defer func() {
 			if !ended {
 				_ = end(failed)
@@ -124,15 +130,23 @@ func deliver(ctx context.Context, h z0.Handler, send Transport, e z0.Event) erro
 			return err
 		}
 		if !enabled.Get(tx.Context()) {
-			_, err = tx.Patch("mail", e.RecordID, map[string]any{"state": dropped, "code": nil, "attempts": json.Number(strconv.Itoa(e.Attempt))})
-			return err
+			return finish(tx, dropped)
 		}
-		m, due = Message{ID: e.RecordID, To: text(rec["to"]), Purpose: text(rec["purpose"]), Ref: text(rec["ref"]), Code: text(rec["code"]), Locale: text(rec["locale"])}, true
+		m = Message{ID: e.RecordID, To: text(rec["to"]), Purpose: text(rec["purpose"]), Ref: text(rec["ref"]), Code: text(rec["code"]), Locale: text(rec["locale"])}
 		if n, ok := rec["expires_in"].(json.Number); ok { // the number of a record is a json.Number
-			s, _ := n.Int64()
-			m.ExpiresIn = time.Duration(s) * time.Second
+			if s, _ := n.Int64(); s > 0 {
+				left := time.Duration(s)*time.Second - z0.At(tx.Context()).Sub(e.At) // e.At is the create's instant: a late retry is not told the code is good for its whole life
+				if left <= 0 {
+					return finish(tx, dropped)
+				}
+				m.ExpiresIn = (left + time.Second - 1).Truncate(time.Second) // never 0, which means no end
+			}
 		}
-		return nil
+		due = true
+		if last { // the code is gone before the send: a crash in it, or an end that fails, leaves no code in a queued row
+			_, err = tx.Patch("mail", e.RecordID, map[string]any{"code": nil})
+		}
+		return err
 	})
 	if err != nil || !due {
 		return err

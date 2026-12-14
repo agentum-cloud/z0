@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/agentum-cloud/z0 v0.4.0
+	github.com/agentum-cloud/z0/contrib/mail v0.4.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	golang.org/x/crypto v0.60.0
@@ -13,7 +14,6 @@ require (
 
 require (
 	ariga.io/atlas v1.4.0 // indirect
-	github.com/agentum-cloud/z0/contrib/mail v0.4.0
 	github.com/agext/levenshtein v1.2.1 // indirect
 	github.com/apparentlymart/go-textseg/v13 v13.0.0 // indirect
 	github.com/apparentlymart/go-textseg/v15 v15.0.0 // indirect

@@ -147,11 +147,11 @@ func msg(to string) map[string]any {
 	return map[string]any{"to": to, "purpose": "verify", "ref": "r1", "code": secret, "expires_in": json.Number("600")}
 }
 
-// row is the raw row: state, code (NULL: ""), attempts.
-func (g *rig) row(id string) (state, code string, attempts int) {
+// row is the raw row: state, code (NULL: "").
+func (g *rig) row(id string) (state, code string) {
 	g.t.Helper()
 	var c *string
-	if err := g.pool.QueryRow(context.Background(), `SELECT state, code, attempts FROM mails WHERE id = $1`, id).Scan(&state, &c, &attempts); err != nil {
+	if err := g.pool.QueryRow(context.Background(), `SELECT state, code FROM mails WHERE id = $1`, id).Scan(&state, &c); err != nil {
 		g.t.Fatal(err)
 	}
 	if c != nil {
@@ -164,7 +164,7 @@ func (g *rig) row(id string) (state, code string, attempts int) {
 func (g *rig) ends(id string) string {
 	g.t.Helper()
 	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if s, _, _ := g.row(id); s != "queued" {
+		if s, _ := g.row(id); s != "queued" {
 			return s
 		}
 	}
@@ -248,11 +248,20 @@ func TestACreateIsDeliveredOnce(t *testing.T) {
 	if s := g.ends(id); s != "sent" {
 		t.Fatalf("state %s", s)
 	}
-	if _, code, n := g.row(id); code != "" || n != 1 {
-		t.Fatalf("code %q attempts %d", code, n)
+	if _, code := g.row(id); code != "" {
+		t.Fatalf("code %q", code)
 	}
-	want := mail.Message{ID: id, To: "a@example.com", Purpose: "verify", Ref: "r1", Code: secret, ExpiresIn: 10 * time.Minute}
-	if g.sink.count() != 1 || g.sink.got[0] != want {
+	want := mail.Message{ID: id, To: "a@example.com", Purpose: "verify", Ref: "r1", Code: secret}
+	if g.sink.count() != 1 {
+		t.Fatalf("the Transport got %+v", g.sink.got)
+	}
+	// ponytail: a range, not 10 minutes: the runner delivers a moment after the create and z0 has no clock a test can set (question to the lead)
+	got := g.sink.got[0]
+	if left := got.ExpiresIn; left <= 9*time.Minute+50*time.Second || left > 10*time.Minute {
+		t.Fatalf("the time left at the delivery: %v", left)
+	}
+	got.ExpiresIn = 0
+	if got != want {
 		t.Fatalf("the Transport got %+v", g.sink.got)
 	}
 	ctx := g.app.Context(context.Background())
@@ -325,7 +334,7 @@ func TestOnlyTheHandlerChangesARow(t *testing.T) {
 	if c, _ := g.as("alice", "DELETE", "/mails/"+id, ""); c != 403 {
 		t.Fatalf("DELETE: %d", c)
 	}
-	c, b := g.as("alice", "POST", "/mails", `{"to":"d@example.com","purpose":"x","state":"sent","attempts":9}`)
+	c, b := g.as("alice", "POST", "/mails", `{"to":"d@example.com","purpose":"x","state":"sent"}`)
 	if c != 201 || !strings.Contains(b, `"state":"queued"`) && !strings.Contains(b, `"state": "queued"`) {
 		t.Fatalf("a forged create: %d %s", c, b)
 	}
@@ -342,19 +351,19 @@ func TestAFailureRetriesThenWipes(t *testing.T) {
 	ctx := g.app.Context(context.Background())
 	id := g.write(msg("e@example.com"))
 	time.Sleep(200 * time.Millisecond) // the runner's own first try may run: it fails, and the row stays queued with its code
-	e := z0.Event{ID: "e", RecordID: id, Attempt: 3}
+	e := z0.Event{ID: "e", RecordID: id, Attempt: 3, At: time.Now()}
 	if err := mail.Deliver(ctx, g.h, g.sink.send, e); err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatalf("the error of a failed send: %v", err)
 	}
-	if s, code, _ := g.row(id); s != "queued" || code != secret {
+	if s, code := g.row(id); s != "queued" || code != secret {
 		t.Fatalf("after a failed try the row is %s %q", s, code)
 	}
 	e.Attempt = 20
 	if err := mail.Deliver(ctx, g.h, g.sink.send, e); err == nil {
 		t.Fatal("the last attempt did not fail")
 	}
-	if s, code, n := g.row(id); s != "failed" || code != "" || n != 20 {
-		t.Fatalf("after the last attempt: %s %q %d", s, code, n)
+	if s, code := g.row(id); s != "failed" || code != "" {
+		t.Fatalf("after the last attempt: %s %q", s, code)
 	}
 }
 
@@ -369,7 +378,7 @@ func lastAttempt(t *testing.T, send mail.Transport) (g *rig, id string, err erro
 	ctx, cancel := context.WithTimeout(g.app.Context(context.Background()), 300*time.Millisecond)
 	defer cancel()
 	defer func() { _ = recover() }() // the panic of the Transport goes on through Deliver
-	err = mail.Deliver(ctx, g.h, send, z0.Event{ID: "e", RecordID: id, Attempt: 20})
+	err = mail.Deliver(ctx, g.h, send, z0.Event{ID: "e", RecordID: id, Attempt: 20, At: time.Now()})
 	return g, id, err
 }
 
@@ -380,8 +389,8 @@ func TestTheLastAttemptOverrunningTheLeaseWipes(t *testing.T) {
 	if err == nil {
 		t.Fatal("the last attempt did not fail")
 	}
-	if s, code, n := g.row(id); s != "failed" || code != "" || n != 20 {
-		t.Fatalf("after the overrun: %s %q %d", s, code, n)
+	if s, code := g.row(id); s != "failed" || code != "" {
+		t.Fatalf("after the overrun: %s %q", s, code)
 	}
 }
 
@@ -389,8 +398,8 @@ func TestTheLastAttemptOverrunningTheLeaseWipes(t *testing.T) {
 func TestTheLastAttemptPanickingWipes(t *testing.T) {
 	t.Parallel()
 	g, id, _ := lastAttempt(t, func(context.Context, mail.Message) error { panic("boom") })
-	if s, code, n := g.row(id); s != "failed" || code != "" || n != 20 {
-		t.Fatalf("after the panic: %s %q %d", s, code, n)
+	if s, code := g.row(id); s != "failed" || code != "" {
+		t.Fatalf("after the panic: %s %q", s, code)
 	}
 }
 
@@ -403,16 +412,16 @@ func TestTheLastAttemptThatCannotReadTheRowWipes(t *testing.T) {
 	id := g.write(msg("h@example.com"))
 	dead, cancel := context.WithCancel(g.app.Context(context.Background()))
 	cancel()
-	if err := mail.Deliver(dead, g.h, g.sink.send, z0.Event{ID: "e", RecordID: id, Attempt: 20}); err == nil {
+	if err := mail.Deliver(dead, g.h, g.sink.send, z0.Event{ID: "e", RecordID: id, Attempt: 20, At: time.Now()}); err == nil {
 		t.Fatal("a dead ctx read the row")
 	}
-	if s, code, n := g.row(id); s != "failed" || code != "" || n != 20 {
-		t.Fatalf("after the dead lease: %s %q %d", s, code, n)
+	if s, code := g.row(id); s != "failed" || code != "" {
+		t.Fatalf("after the dead lease: %s %q", s, code)
 	}
-	if err := mail.Deliver(g.app.Context(context.Background()), g.h, g.sink.send, z0.Event{ID: "e", RecordID: id, Attempt: 20}); err != nil {
+	if err := mail.Deliver(g.app.Context(context.Background()), g.h, g.sink.send, z0.Event{ID: "e", RecordID: id, Attempt: 20, At: time.Now()}); err != nil {
 		t.Fatalf("a redelivery of an ended row: %v", err)
 	}
-	if s, _, _ := g.row(id); s != "failed" {
+	if s, _ := g.row(id); s != "failed" {
 		t.Fatalf("a redelivery changed the ended row to %s", s)
 	}
 }
@@ -427,7 +436,7 @@ func TestOffDropsAndWipes(t *testing.T) {
 	if s := g.ends(id); s != "dropped" {
 		t.Fatalf("state %s", s)
 	}
-	if _, code, _ := g.row(id); code != "" || g.sink.count() != 0 {
+	if _, code := g.row(id); code != "" || g.sink.count() != 0 {
 		t.Fatalf("code %q, %d sends", code, g.sink.count())
 	}
 }
@@ -438,5 +447,90 @@ func TestNoRowNoStart(t *testing.T) {
 	_, err := build(t, seed(rowWriter))
 	if err == nil || !strings.Contains(err.Error(), "mail") {
 		t.Fatalf("start: %v", err)
+	}
+}
+
+// T1: `to` is one address: a name, a list, a line break (a header injected into the mail the Transport builds) or a second @ is a 400 on `to` and
+// makes no row; a plain address is 201.
+func TestToIsOneAddress(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, rowMail, rowWriter, rowAlice)
+	for _, to := range []string{"a@b.test\r\nBcc: x@y.test", "A <a@b.test>", "a@b.test, c@d.test", "a@b.test;c@d.test", "a@b@c.test", "a b@c.test", "@b.test", "a@"} {
+		body, _ := json.Marshal(map[string]any{"to": to, "purpose": "x"})
+		if c, b := g.as("alice", "POST", "/mails", string(body)); c != 400 || !strings.Contains(b, `"field":"/to"`) {
+			t.Errorf("%q: %d %s", to, c, b)
+		}
+	}
+	var n int
+	_ = g.pool.QueryRow(context.Background(), `SELECT count(*) FROM mails`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d rows after the refusals", n)
+	}
+	if c, b := g.as("alice", "POST", "/mails", `{"to":"a@b.test","purpose":"x"}`); c != 201 {
+		t.Fatalf("a plain address: %d %s", c, b)
+	}
+}
+
+// T2: a message whose code has expired by the delivery (a retry after the outbox's delay) is dropped, never sent; one still good is sent with
+// what is left of its life.
+func TestAnExpiredCodeIsDroppedNotSent(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, rowMail, rowWriter)
+	g.sink.err = errors.New("smtp down") // the runner's own tries leave the rows queued
+	ctx := g.app.Context(context.Background())
+	var got []mail.Message
+	var mu sync.Mutex
+	send := func(_ context.Context, m mail.Message) error {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, m)
+		return nil
+	}
+	late, soon := g.write(msg("i@example.com")), g.write(msg("j@example.com"))
+	time.Sleep(200 * time.Millisecond)
+	if err := mail.Deliver(ctx, g.h, send, z0.Event{ID: "e", RecordID: late, Attempt: 5, At: time.Now().Add(-11 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if s, code := g.row(late); s != "dropped" || code != "" {
+		t.Fatalf("the expired message: %s %q", s, code)
+	}
+	mu.Lock()
+	n := len(got)
+	mu.Unlock()
+	if n != 0 {
+		t.Fatalf("the Transport got an expired code: %+v", got)
+	}
+	if err := mail.Deliver(ctx, g.h, send, z0.Event{ID: "e", RecordID: soon, Attempt: 5, At: time.Now().Add(-4 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || got[0].ExpiresIn <= 5*time.Minute+59*time.Second || got[0].ExpiresIn > 6*time.Minute {
+		t.Fatalf("what is left of the life: %+v", got)
+	}
+	if s, code := g.row(soon); s != "sent" || code != "" {
+		t.Fatalf("the message with time left: %s %q", s, code)
+	}
+}
+
+// T3: on the last attempt the code is gone from the row before the Transport runs (a crash in it, or an end that fails, leaves none behind),
+// while the Transport still has it in the Message.
+func TestTheLastAttemptWipesBeforeTheSend(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, rowMail, rowWriter)
+	g.sink.err = errors.New("smtp down")
+	id := g.write(msg("k@example.com"))
+	time.Sleep(200 * time.Millisecond)
+	var inRow *string
+	var held string
+	send := func(ctx context.Context, m mail.Message) error {
+		held = m.Code
+		return g.pool.QueryRow(ctx, `SELECT code FROM mails WHERE id = $1`, id).Scan(&inRow)
+	}
+	if err := mail.Deliver(g.app.Context(context.Background()), g.h, send, z0.Event{ID: "e", RecordID: id, Attempt: 20, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if held != secret || inRow != nil {
+		t.Fatalf("the Message held %q, the row %v", held, inRow)
 	}
 }

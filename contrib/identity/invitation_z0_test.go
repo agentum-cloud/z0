@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"reflect"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
@@ -533,6 +535,10 @@ func TestInviteFlowExpiresAnUnansweredInvitation(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	var same bool // the wait ends when the invitation does: its deadline is expires_at, so the flow and the accept agree
+	if err := r.pool.QueryRow(context.Background(), `SELECT w.deadline = i.expires_at FROM flow_waits w JOIN invitations i ON i.id = $1 WHERE w.status = 'waiting'`, id).Scan(&same); err != nil || !same {
+		t.Fatalf("the deadline of the wait is not expires_at: %v %v", same, err)
+	}
 	if _, err := r.pool.Exec(context.Background(), `UPDATE flow_waits SET deadline = now() - interval '1 second' WHERE status = 'waiting'`); err != nil {
 		t.Fatal(err)
 	}
@@ -553,5 +559,87 @@ func TestInviteFlowExpiresAnUnansweredInvitation(t *testing.T) {
 	}
 	if c, _, _ := r.accept(token); c != 401 {
 		t.Errorf("accept after the expiry: %d", c)
+	}
+}
+
+// revokeRaw is POST /invitations/{id}/revoke as the admin with the If-Match of version v; it never fails the test, so goroutines may call it.
+func (r *invRig) revokeRaw(id string, v int) int {
+	req, _ := http.NewRequest("POST", r.srv.URL+"/invitations/"+id+"/revoke", strings.NewReader(""))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+r.admin)
+	req.Header.Set("If-Match", fmt.Sprintf(`"%d"`, v))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0
+	}
+	_ = res.Body.Close()
+	return res.StatusCode
+}
+
+// Law: Invite.invite_final. An accept and a revoke of one invitation, started together (the revoke's If-Match read first), end in one of two
+// ways and never a mix: the accept wins (204, accepted, one verified user, the revoke refused) or the revoke wins (2xx, revoked, the accept 401, no user).
+func TestInviteAcceptRacesRevoke(t *testing.T) {
+	t.Parallel()
+	r := newInviteRig(t, true)
+	for i := range 8 {
+		email := fmt.Sprintf("race%d@example.com", i)
+		id, token := r.invite(t, email)
+		var v int
+		if err := r.pool.QueryRow(context.Background(), `SELECT version FROM invitations WHERE id = $1`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		var accept, revoke int
+		gate := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-gate
+			if i%4 == 1 { // odd rounds: one side starts late, either one
+				time.Sleep(rand.N(30 * time.Millisecond))
+			}
+			accept, _, _ = r.accept(token)
+		}()
+		go func() {
+			defer wg.Done()
+			<-gate
+			if i%4 == 3 {
+				time.Sleep(rand.N(30 * time.Millisecond))
+			}
+			revoke = r.revokeRaw(id, v)
+		}()
+		close(gate)
+		wg.Wait()
+		st, hashed := r.state(t, id)
+		users := r.users(t, email)
+		switch {
+		case accept == 204 && revoke/100 != 2 && st == "accepted" && !hashed && users == 1:
+		case revoke/100 == 2 && accept == 401 && st == "revoked" && !hashed && users == 0:
+		default:
+			t.Errorf("round %d: accept %d, revoke %d, state %s, hashed %v, users %d", i, accept, revoke, st, hashed, users)
+		}
+	}
+}
+
+// Law: Invite.token_ni. The token and its digest are in no log line, through the invite, the delivery, the accept and a second accept (401).
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestInviteTokenIsInNoLog(t *testing.T) {
+	out := identity.CaptureLogs(t)
+	r := newInviteRig(t, true)
+	id, token := r.invite(t, "nolog@example.com")
+	var hash string
+	if err := r.pool.QueryRow(context.Background(), `SELECT token_hash FROM invitations WHERE id = $1`, id).Scan(&hash); err != nil || hash == "" {
+		t.Fatalf("hash %q %v", hash, err)
+	}
+	if c, _, _ := r.accept(token); c != 204 {
+		t.Fatalf("accept: %d", c)
+	}
+	if c, _, _ := r.accept(token); c != 401 {
+		t.Fatalf("the second accept: %d", c)
+	}
+	if l := out.String(); strings.Contains(l, token) || strings.Contains(l, hash) {
+		t.Fatalf("the log holds the token or its digest:\n%s", l)
 	}
 }
