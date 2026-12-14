@@ -29,6 +29,7 @@ func TestEveryTypeAcceptsASample(t *testing.T) {
 		IP:      "10.0.0.1",
 		CIDR:    "10.0.0.0/8",
 		JSON:    map[string]any{"a": []any{json.Number("1")}},
+		Strings: []any{"a", "b\nc"},
 	}
 	if len(Types) != int(TypeCount) {
 		t.Errorf("%d entries in types for %d constants", len(Types), TypeCount)
@@ -46,6 +47,33 @@ func TestEveryTypeAcceptsASample(t *testing.T) {
 		case !info.Check(v):
 			t.Errorf("type %d rejects its own sample", ty)
 		}
+	}
+}
+
+// TestStringsIsAListOfTextsAndStoredNowhere: Strings takes an array of texts and nothing else, and a stored resource that has one is
+// refused (an Unstored one, which no table holds, may: it is the shape of a route's Answer).
+func TestStringsIsAListOfTextsAndStoredNowhere(t *testing.T) {
+	check := Types[Strings].Check
+	for name, v := range map[string]any{"a list": []any{"a", "b"}, "an empty list": []any{}, "a text": "a", "a number in it": []any{json.Number("1")}, "a null in it": []any{nil}, "a NUL": []any{"a\x00"}, "an object": map[string]any{}} {
+		if got := check(v); got != (name == "a list" || name == "an empty list") {
+			t.Errorf("%s: Check says %v", name, got)
+		}
+	}
+	if Types[Strings].Schema["type"] != "array" {
+		t.Errorf("the schema is %v, want an array", Types[Strings].Schema)
+	}
+	f := Field{Name: "codes", Type: Strings}
+	r := Resource{Name: "codeset", Plural: "codesets", Fields: []Field{f}}
+	if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "for a route's Answer") {
+		t.Errorf("a stored resource with a Strings field: %v, want it refused, naming the Answer", err)
+	}
+	r.Unstored = true
+	if err := r.Validate(); err != nil {
+		t.Errorf("an unstored resource with a Strings field: %v", err)
+	}
+	f.MaxLength = 5
+	if err := (Resource{Name: "codeset", Plural: "codesets", Unstored: true, Fields: []Field{f}}).Validate(); err == nil {
+		t.Errorf("a Strings field with a MaxLength is refused: it is no text")
 	}
 }
 

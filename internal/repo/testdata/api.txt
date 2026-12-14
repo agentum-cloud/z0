@@ -63,6 +63,8 @@ type Body []Field
 
 func (b Body) Check(rec map[string]any) error
 
+func (b Body) Pick(rec map[string]any) map[string]any
+
 func (b Body) Read(w http.ResponseWriter, r *http.Request) (map[string]any, bool)
 
 func (b Body) Schema() map[string]any
@@ -610,6 +612,8 @@ type Storage interface {
 }
 
 func String(name string) *FieldBuilder
+
+func Strings(name string) *FieldBuilder
 
 const SubjectSlot = condition.Subject
 

@@ -194,7 +194,7 @@ function documentView(doc, parentFields) {
 }
 
 // The input kind of each type of z0 (a test holds the table to model.Types); a bool is not here: inputFor draws it as a select.
-const KINDS = { string: "text", int: "number", time: "text", email: "email", phone: "tel", url: "url", domain: "text", text: "text", date: "date", decimal: "text", ip: "text", cidr: "text", ref: "text", file: "text", json: "text" };
+const KINDS = { string: "text", int: "number", time: "text", email: "email", phone: "tel", url: "url", domain: "text", text: "text", date: "date", decimal: "text", ip: "text", cidr: "text", ref: "text", file: "text", json: "text", strings: "text" };
 
 function inputFor(f, initial) {
   const value = initial !== undefined ? initial : f.default;

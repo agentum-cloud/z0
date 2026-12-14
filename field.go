@@ -166,6 +166,10 @@ type FieldError = model.FieldError
 // (never int or float64: that is a 400 wrong_type). It cannot be Filter, Sort, Unique, an Enum or have a Default; a Hook checks its shape. Experimental.
 func JSON(name string) *FieldBuilder { return newField(name, model.JSON) }
 
+// Strings is a list of texts, for the Answer of a [Route] only (the recovery codes a confirmed factor gives): the start refuses it in a
+// route's Body (a request list has no size bound) and in a stored resource. Experimental.
+func Strings(name string) *FieldBuilder { return newField(name, model.Strings) }
+
 // File is a file a client uploads first (POST /{plural}/{name}/upload) and the record names later: a write sets the field to the id of
 // a file the same actor uploaded, and the record's own write claims it (one answer, 400 file_unavailable, for a file that is another's, already held, not
 // stored or absent). It needs MaxSize and Accept. It cannot be Filter, Sort, Unique or Secret, or have a Default. Its column holds the id of the

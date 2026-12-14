@@ -270,6 +270,9 @@ func (r Resource) check() (ps []*Problem) {
 			} else if err := f.validateRules(); err != nil {
 				ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q: %v", r.Name, f.Name, err))
 			} else {
+				if f.Type == Strings && !r.Unstored {
+					ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is a list of strings, which is for a route's Answer: a stored resource has none", r.Name, f.Name))
+				}
 				if f.Sort && (!ordered(f.Type) || f.Optional) {
 					ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be sorted: Sort needs an Int, Time, Date or Decimal field that is not Optional", r.Name, f.Name))
 				}

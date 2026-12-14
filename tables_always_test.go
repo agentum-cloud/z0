@@ -89,11 +89,14 @@ func TestASchemaDeclaresAScope(t *testing.T) {
 	wantScope(t, "a token with the declared name only is checked", c, h, b, "tidbits:list")
 }
 
-// A scope name of a schema that is empty, holds a space, is longer than 255 bytes, or is one of an IdP's own (openid, profile, email,
-// offline_access: a token that holds it would be checked against it and refused everywhere) is refused by the command (exit 2) naming the resource.
+// A scope name of a schema that is empty, holds a space, a quote, a backslash, a control or a non-ASCII character (RFC 6749 §3.3: the name
+// is written unescaped in a WWW-Authenticate challenge), is longer than 255 bytes, or is one of an IdP's own (openid, profile, email,
+// offline_access: a token that holds it would be checked against it and refused everywhere) is refused by the command (exit 2) naming the
+// resource; `a:b` and `routes:x` are names.
 func TestABadScopeNameIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, sc := range map[string]string{"a space": "a b", "empty": "", "256 bytes": strings.Repeat("x", 256),
+		"a quote": `a"b`, "a backslash": `a\b`, "a control": "a\x01b", "a tab": "a\tb", "a delete": "a\x7fb", "non-ASCII": "tên", "a no-break space": "a b",
 		"openid": "openid", "profile": "profile", "email": "email", "offline_access": "offline_access"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -103,5 +106,11 @@ func TestABadScopeNameIsRefused(t *testing.T) {
 				t.Errorf("Scopes() of %q: exit %d, %q, want exit 2 naming the resource", sc, code, e.String())
 			}
 		})
+	}
+	for _, sc := range []string{"a:b", "routes:x", "x" + strings.Repeat("y", 254), "a~b!c"} { // RFC 6749 §3.3: every printable ASCII but space, quote and backslash
+		var o, e syncBuffer
+		if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{badScopes{names: []string{sc}}}); code != 0 {
+			t.Errorf("Scopes() of %q: exit %d, %q, want it kept", sc, code, e.String())
+		}
 	}
 }

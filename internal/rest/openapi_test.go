@@ -5,6 +5,7 @@ package rest
 
 import (
 	"bytes"
+	"encoding/json"
 	"flag"
 	"os"
 	"runtime/debug"
@@ -79,6 +80,49 @@ func TestOpenAPIGolden(t *testing.T) {
 	}
 	if !bytes.Equal(append(got, '\n'), want) {
 		t.Fatalf("OpenAPI output differs from %s; rerun with -update and review the diff", golden)
+	}
+}
+
+// TestAnActionWithNoInputDocumentsNoBodyAnswers (K2.9): an action that declares no Input takes no body (Body none), so its operation lists
+// no 413 or 415, says nothing of a body's media type and has no requestBody; the same action with an Input has all of them.
+func TestAnActionWithNoInputDocumentsNoBodyAnswers(t *testing.T) {
+	fields := []model.Field{{Name: "carrier", Type: model.String, MaxLength: 5, Optional: true}, {Name: "state", Type: model.String, Enum: []string{"new", "done"}, Default: "new", Strict: true}}
+	for name, c := range map[string]struct {
+		input []string
+		body  bool
+	}{"no Input": {nil, false}, "an Input": {[]string{"carrier"}, true}} {
+		r := model.Resource{Name: "job", Plural: "jobs", Fields: fields, Moves: []model.Move{{Name: "go", Field: "state", To: "done", From: []string{"new"}, Input: c.input}}}
+		got, err := OpenAPI(model.Link([]model.Resource{r}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Paths map[string]map[string]json.RawMessage `json:"paths"` // a path item also has a `parameters` array: each member stays raw
+		}
+		if err := json.Unmarshal(got, &doc); err != nil {
+			t.Fatal(err)
+		}
+		var op struct {
+			Responses   map[string]json.RawMessage `json:"responses"`
+			RequestBody json.RawMessage            `json:"requestBody"`
+		}
+		raw, ok := doc.Paths["/jobs/{id}/go"]["post"]
+		if !ok || json.Unmarshal(raw, &op) != nil {
+			t.Fatalf("%s: the document has no POST /jobs/{id}/go", name)
+		}
+		_, has413 := op.Responses["413"]
+		_, has415 := op.Responses["415"]
+		if has413 != c.body || has415 != c.body || (len(op.RequestBody) > 0) != c.body {
+			t.Errorf("%s: 413 %v, 415 %v, requestBody %v, want all %v", name, has413, has415, len(op.RequestBody) > 0, c.body)
+		}
+		for _, word := range []string{"invalid_body", "unsupported_media"} {
+			if bytes.Contains(raw, []byte(word)) {
+				t.Errorf("%s: the operation says %q", name, word)
+			}
+		}
+		if says := bytes.Contains(raw, []byte("the Content-Type is not JSON")); says != c.body {
+			t.Errorf("%s: the operation says the Content-Type is not JSON: %v, want %v", name, says, c.body)
+		}
 	}
 }
 

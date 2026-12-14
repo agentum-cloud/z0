@@ -210,6 +210,10 @@ member of `Values`); an empty list, more than 200 values or a bad one (the answe
 A repeated value changes nothing. A cursor is opaque: it is valid only for the filters and the sort of the list it came from (used with other
 ones it is 400), and it is not promised across releases.
 
+### Strings
+
+`z0.Strings("recovery_codes")` is a list of texts for the `Answer` of a [Route](plugins.md): its OpenAPI schema is an array of strings. It is answer-only: a schema that declares it in a stored resource does not start (a list is no column), and neither does a route that puts it in its `Body`, because a request list has no size bound (a `MaxItems` is added when a route first reads one). Experimental.
+
 ### JSON
 
 `z0.JSON("data")` holds any JSON value (an object, an array, a string, a number or a boolean; `null` means absent) in a `jsonb` column. It takes `Optional`, `Immutable`, `Secret` and `Comment`; not `Filter`, `Sort`, `Unique`, `Enum` or `Default`: a [Hook](#hooks) checks its shape. A value is at most 1 MiB encoded and 64 levels deep; every fault is one item of one 400 `invalid_record`, at its own pointer (`/data/a/0`, code `too_deep`, `too_large`, `forbidden_character`, `wrong_type`). A repeated member name is a 400 `invalid_body` with its pointer, on REST, in a batch and through the MCP tool. Numbers stay exact: they are kept as text, written as PostgreSQL's numeric prints them (`1e2` is `100`, `-0` is `0`, `12.50` stays `12.50`), and a number over 1,000 digits once written out is refused. The members of an object come back sorted by name: the order a client sent them is not kept.

@@ -178,6 +178,7 @@ value is refused with `invalid_id` (400, field `/id`), and an id that is taken, 
 | `cidr` | string | an IP network such as `10.0.0.0/8`, with no host bits set |
 | `file` | object | a file id, shown as its metadata; controls `download_<field>`, `open_<field>` |
 | `json` | any value | numbers exact; object members answered sorted |
+| `strings` | array | texts for a route's answer only, no resource has one |
 | `ref` | string | the id of a live record of another resource (an edge): a UUID in lower case; a record that is not there or is deleted answers 400 `unknown_reference` |
 
 In a query string a value is its JSON form as text, as above.

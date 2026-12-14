@@ -39,6 +39,9 @@ var specimen = func() model.Resource {
 		if ty == model.File {
 			continue // its column holds the id of a row of z0_files (a foreign key), which the file tests of each store cover
 		}
+		if ty == model.Strings {
+			continue // it is never stored: a resource that has one is refused (the Answer of a route is its only place)
+		}
 		f := model.Field{Name: "v_" + ty.String(), Type: ty, Optional: true}
 		switch ty {
 		case model.Decimal:

@@ -486,6 +486,9 @@ func (c config) oneRoute(d routeDecl, rows map[string]catalogueRow, known, taken
 	for _, f := range d.Body.faults() {
 		fault("Body: %s", f)
 	}
+	for _, f := range d.Body.listFaults() {
+		fault("Body: %s", f)
+	}
 	if d.Form {
 		for _, f := range d.Body.formFaults() {
 			fault("Body: %s", f)

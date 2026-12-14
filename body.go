@@ -84,6 +84,30 @@ func (b Body) Check(rec map[string]any) error {
 	return engine.Check(model.Resource{Fields: fs}, model.Record(seen))
 }
 
+// Pick is the members of rec that b declares, for a reader that ignores the others (a form of RFC 6749 §3.2, 7009 §2.1 and 7662 §2.1 says
+// the server ignores a parameter it does not know, which Check refuses). rec is not changed. Experimental.
+func (b Body) Pick(rec map[string]any) map[string]any {
+	fs, _ := b.fields()
+	out := make(map[string]any, len(fs))
+	for _, f := range fs {
+		if v, ok := rec[f.Name]; ok {
+			out[f.Name] = v
+		}
+	}
+	return out
+}
+
+// listFaults is what a request body may not hold: a list of strings has no size bound or check of its members (it is for an Answer).
+func (b Body) listFaults() (out []string) {
+	fs, _ := b.fields()
+	for _, f := range fs {
+		if f.Type == model.Strings {
+			out = append(out, fmt.Sprintf("field %q is %s: a request list has no size bound, so a list of strings is for an Answer only", f.Name, f.Type))
+		}
+	}
+	return out
+}
+
 // formFaults is what a body may not hold in a Form route: a form member is text, so a number or a flag has no form to be sent in.
 func (b Body) formFaults() (out []string) {
 	fs, _ := b.fields()

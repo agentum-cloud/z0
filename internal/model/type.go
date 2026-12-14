@@ -10,6 +10,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,7 @@ const (
 	Ref       // the id of a record of another resource, held by an edge
 	File      // the id of a row of z0_files: a file uploaded first and claimed by the record
 	JSON      // any JSON value, as jsonb: members sorted on every answer, numbers exact; no filter, sort or index
+	Strings   // a list of texts, for the Answer of a route only: no stored resource has one, and no request body (it has no size bound)
 	TypeCount // the number of types, not a type
 )
 
@@ -305,6 +307,23 @@ var Types = map[Type]typeInfo{
 		Check:   func(v any) bool { return JSONFaults(v) == nil },
 		SqlType: "jsonb", codec: jsonCodec, Strict: true, Unindexed: true,
 	},
+	Strings: {
+		Name:    "strings",
+		Form:    "a list of texts",
+		Schema:  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		Check:   validStrings,
+		SqlType: "jsonb", codec: plain, Unindexed: true, // never stored: a resource that has one is refused (Resource.check)
+	},
+}
+
+// validStrings is the check of Strings: a decoded JSON array whose every member is a text a String takes.
+func validStrings(v any) bool {
+	xs, ok := v.([]any)
+	if !ok {
+		return false
+	}
+	one := str(true, func(string) bool { return true })
+	return !slices.ContainsFunc(xs, func(x any) bool { return !one(x) })
 }
 
 // str makes the check of a type of text, whose value is a JSON string; lines says TAB, LF and CR may be in it.
