@@ -38,14 +38,14 @@ func TestStrangersCannotHoldTheReservedSlotsWithTheirOwnCachedDocuments_Spec_CIM
 			t.Fatalf("the stale document of %d: %d", i, w.Code)
 		}
 	}
-	if got := countWhere(t, r.pool, "identity.client_metadata", "failed_at IS NOT NULL"); got != n {
+	if got := countWhere(t, r.pool, "client_metadata", "failed_at IS NOT NULL"); got != n {
 		t.Fatalf("%d failures written, want %d", got, n)
 	}
 	before := r.hits.Load() // the negative cache: no new fetch before min_ttl
 	if w := getFrom(r.m, authz(cfx{id: urls[0]}, chal), "[2001:db8:2:0::1]"); w.Code != http.StatusSeeOther || r.hits.Load() != before {
 		t.Errorf("inside min_ttl: %d, %d fetches", w.Code, r.hits.Load()-before)
 	}
-	exec(t, r.pool, `UPDATE identity.client_metadata SET failed_at = now() - interval '1 hour' WHERE url <> $1`, r.id) // min_ttl has passed
+	exec(t, r.pool, `UPDATE client_metadata SET failed_at = now() - interval '1 hour' WHERE url <> $1`, r.id) // min_ttl has passed
 	r.set(metaDoc(r.id, map[string]any{"redirect_uris": []string{cb, "https://app.example.com/cb2"}}), 200, "")
 	release, waiting := slowHostRig(r)
 	var wg sync.WaitGroup
@@ -86,15 +86,15 @@ func TestASuccessfulRefreshEndsTheMarkOfAFailure_Spec_CIMD26(t *testing.T) {
 	r.expire(t, false)
 	r.set("", 503, "")
 	get(r.m, authz(r.client(), chal))
-	if countWhere(t, r.pool, "identity.client_metadata", "failed_at IS NOT NULL") != 1 {
+	if countWhere(t, r.pool, "client_metadata", "failed_at IS NOT NULL") != 1 {
 		t.Fatal("the failure was not written")
 	}
-	exec(t, r.pool, `UPDATE identity.client_metadata SET failed_at = now() - interval '1 hour'`)
+	exec(t, r.pool, `UPDATE client_metadata SET failed_at = now() - interval '1 hour'`)
 	r.set(metaDoc(r.id, nil), 200, "")
 	if w := get(r.m, authz(r.client(), chal)); w.Code != http.StatusSeeOther {
 		t.Fatal(w.Code)
 	}
-	if countWhere(t, r.pool, "identity.client_metadata", "failed_at IS NOT NULL") != 0 {
+	if countWhere(t, r.pool, "client_metadata", "failed_at IS NOT NULL") != 0 {
 		t.Error("a fetch that succeeded left the mark of the failure")
 	}
 }
@@ -119,7 +119,7 @@ func TestAGrantAloneKeepsTheRowOfItsDocument_Spec_CIMD27(t *testing.T) {
 			t.Fatalf("flood %d: %d", i, w.Code)
 		}
 	}
-	if n := countWhere(t, r.pool, "identity.client_metadata", "url = $1", r.id); n != 1 {
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1", r.id); n != 1 {
 		t.Fatalf("the row of the client a grant stands on: %d", n)
 	}
 	r.expire(t, false)
@@ -149,7 +149,7 @@ func TestStaleServedOnTheRefreshBudgetIsBoundedByStaleLimit_Spec_CIMD26(t *testi
 	if w := getFrom(r.m, authz(r.client(), chal), "198.51.100.9"); w.Code != http.StatusSeeOther || r.hits.Load() != before {
 		t.Errorf("inside the bound: %d, %d fetches", w.Code, r.hits.Load()-before)
 	}
-	exec(t, r.pool, `UPDATE identity.client_metadata SET expires_at = now() - interval '2 hours'`) // past stale_limit, inside stale_until
+	exec(t, r.pool, `UPDATE client_metadata SET expires_at = now() - interval '2 hours'`) // past stale_limit, inside stale_until
 	if w := getFrom(r.m, authz(r.client(), chal), "198.51.100.9"); w.Code != http.StatusServiceUnavailable || r.hits.Load() != before {
 		t.Errorf("past stale_limit: %d, %d fetches", w.Code, r.hits.Load()-before)
 	}

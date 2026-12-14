@@ -85,7 +85,7 @@ const (
 	seededClientRows = moduleDeletesClients + `,` + moduleCreatesClients + `,` + operatorWritesClients + `,` + identityReadsClients
 	// identityReadsClients is the row that lets the consent's create of a grant check the edge to its client (`oauth_client_id`) with no person get row.
 	identityReadsClients = `{"key":"identity-reads-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
-	// moduleCreatesClients is the row of WithClients: the module's own create of a declared client (the start refuses without it when clients are declared).
+	// moduleCreatesClients is the row of a static client's seed record: the module's own create of it, judged by the seed tables at the first install.
 	moduleCreatesClients = `{"key":"module-creates-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 )
 

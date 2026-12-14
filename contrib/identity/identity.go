@@ -29,6 +29,10 @@ import (
 // application admit one by one (docs/identity.md "The rows of the module").
 const moduleName = "identity"
 
+// clientMetadataMigration is the file that moves the cache of the client metadata documents from identity.client_metadata to the resource
+// public.client_metadata (an id, the columns of a record and the soft delete an eviction is): New refuses a provider's database without it.
+const clientMetadataMigration = "20270102000000_identity_client_metadata_resource.sql"
+
 // newestMigration is the newest file of Migrations() whose columns New looks for (a later file changes data only).
 const newestMigration = marksMigration
 
@@ -203,15 +207,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		return nil, errors.New("identity: the table identity.proof_used or the column signup_client of identity.otp do not exist: apply " + doorProofMigration + " of identity.Migrations() (a proof of a sign-up or an accept works once, and a verify asks its client's mode again)")
 	}
 	if cfg.SignupOpen && cfg.Issuer != "" {
-		return nil, errors.New("identity: Config.SignupOpen is the global switch of a module without the provider: with Config.Issuer the mode of each client (ClientSpec.Signup, the field signup of oauth_clients) decides who may sign up")
-	}
-	if len(opt.clients) > 0 && cfg.Issuer == "" {
-		return nil, errors.New("identity: WithClients needs Config.Issuer: the clients are the provider's")
-	}
-	for _, s := range opt.clients {
-		if err := checkSpec(s); err != nil {
-			return nil, err
-		}
+		return nil, errors.New("identity: Config.SignupOpen is the global switch of a module without the provider: with Config.Issuer the mode of each client (the field signup of oauth_clients, which a static client's seed record gives) decides who may sign up")
 	}
 	if len(opt.previousKEKs) > 0 && (!isKEK(opt.kek) || slices.ContainsFunc(opt.previousKEKs, notKEK)) {
 		return nil, errors.New("identity: WithPreviousKeyEncryptionKeys needs WithKeyEncryptionKey, and every key is 32 bytes")
@@ -224,7 +220,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		if err := pool.QueryRow(ctx, `SELECT
 			EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = to_regclass('public.signing_keys') AND c.contype = 'x' AND c.condeferrable AND c.condeferred AND c.convalidated
 			  AND pg_get_constraintdef(c.oid) LIKE 'EXCLUDE USING btree (alg WITH =, status WITH =) WHERE (%''active''%''next''%deleted_at IS NULL%') AND to_regclass('identity.signing_horizon') IS NOT NULL,
-			to_regclass('identity.auth_request') IS NOT NULL AND to_regclass('identity.client_metadata') IS NOT NULL AND to_regclass('public.oauth_clients') IS NOT NULL AND to_regproc('identity.client_deleted') IS NOT NULL
+			to_regclass('identity.auth_request') IS NOT NULL AND to_regclass('public.client_metadata') IS NOT NULL AND to_regclass('public.oauth_clients') IS NOT NULL AND to_regproc('identity.client_deleted') IS NOT NULL
 			  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('identity.token_grant') AND indisvalid)
 			  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.oauth_grants_actor_client_id_audience_key') AND indisvalid)
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'auth_request' AND column_name = 'hint_sub')
@@ -233,7 +229,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'resource')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'post_logout_redirect_uris')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'signup')
-			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'identity' AND table_name = 'client_metadata' AND column_name = 'post_logout_redirect_uris')
+			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'client_metadata' AND column_name = 'deleted_at')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_grants' AND column_name = 'consent_amr')
 			  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_grants' AND column_name = 'consent_auth_time'),
 			EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.client_deleted') AND prosrc NOT LIKE '%oauth_grants%')`).Scan(&keys, &prov, &clientTrigger); err != nil {
@@ -243,7 +239,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the table signing_keys is missing or old: add identity.SigningKey to the schemas, run z0 migrate diff, then apply 20261203000003_identity_signing_keys.sql, 20261203000004_identity_signing_keys_index.sql, 20261212000000_identity_signing_key_fixed.sql, 20261213000000_identity_signing_key_deferred.sql and 20261214000000_identity_signing_horizon.sql of identity.Migrations()")
 		}
 		if !prov {
-			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql, 20261204000002_identity_oauth_grants_index.sql and 20261205000000_identity_client_metadata.sql, 20261206000000_identity_oidc.sql, 20261207000000_identity_logout.sql, 20261219000000 to 20261219000002 (a grant for each resource) and 20261229000000_identity_grant_consent_login.sql (the columns consent_amr and consent_auth_time of oauth_grants) of identity.Migrations(), and the members id_token_alg, post_logout_redirect_uris and signup of OAuthClient (z0 migrate diff)")
+			return nil, errors.New("identity: the provider's tables are missing or old: add identity.OAuthClient and identity.OAuthGrant to the schemas, run z0 migrate diff, then apply 20261204000000_identity_provider.sql, 20261204000001_identity_token_grant_index.sql, 20261204000002_identity_oauth_grants_index.sql, 20261205000000_identity_client_metadata.sql, 20261206000000_identity_oidc.sql, 20261207000000_identity_logout.sql, 20261219000000 to 20261219000002 (a grant for each resource), 20261229000000_identity_grant_consent_login.sql (the columns consent_amr and consent_auth_time of oauth_grants) and " + clientMetadataMigration + " (the cache of the client metadata documents, the resource ClientMetadata of the schema public) of identity.Migrations(), and the members id_token_alg, post_logout_redirect_uris and signup of OAuthClient (z0 migrate diff)")
 		}
 		if !clientTrigger {
 			return nil, errors.New("identity: the trigger identity.client_deleted still ends the grants of a deleted client in SQL, which no row of the application judges: apply " + clientDeletedMigration + " of identity.Migrations() (the delete of a client then ends them through the engine)")
@@ -284,7 +280,7 @@ func (m *Module) Close() {
 // that embeds [User] instead.
 func (m *Module) Resources() []z0.Interface {
 	if m.provider() {
-		return []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}, LoginIdentity{}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{}}
+		return []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}, LoginIdentity{}, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{}, ClientMetadata{}}
 	}
 	return []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}, LoginIdentity{}}
 }
@@ -293,23 +289,21 @@ func (m *Module) Resources() []z0.Interface {
 // app refuses naming the missing one; docs/identity.md "The rows the module needs"). A write of the module that goes through the
 // engine as the module itself adds its Need here.
 func (m *Module) needs() []z0.Need {
-	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}, {Resource: "session", Op: z0.OpCreate}, // a revoked key, the keys a password reset ends after its commit, Prune of the keys that expired; the create of a user (its proof, change and factor are Confirms: no row); the record of each login
+	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}, {Resource: "session", Op: z0.OpCreate}, // a revoked key, the keys a password reset ends after its commit, the hourly prune of the keys that expired; the create of a user (its proof, change and factor are Confirms: no row); the record of each login
 		{Resource: "login_identity", Op: z0.OpCreate}, {Resource: "login_identity", Op: z0.OpDelete}} // the link the action link makes; the links a credential change ends after its commit
 	if !m.provider() {
 		return own // the grants and the rest are the provider's
 	}
 	// grantOnly is not here: a consent is the person's (the row names the person, and no start probe stands for one), and an app with no row
-	// for it refuses every consent at run time, as it did before Only.
-	if len(m.opt.clients) > 0 {
-		own = append(own, z0.Need{Resource: "oauth_client", Op: z0.OpCreate}) // WithClients: the declared clients, made at the start (their secrets are the deploy's, written by SQL)
-	}
+	// for it refuses every consent at run time, as it did before Only. Nor is the create of oauth_client: a static client is a seed record, which
+	// the seed tables of the app judge at the first install, and the start probes nothing for it.
 	return append(own, []z0.Need{
 		{Resource: "oauth_grant", Op: z0.OpDelete},  // RevokeGrant: the operator or the host ends a grant, no end user acting
-		{Resource: "oauth_client", Op: z0.OpDelete}, // a registration that makes room, and Prune: a registered client nobody holds a consent for goes
-		{Resource: "signing_key", Op: z0.OpCreate},  // AddNextKey
-		{Resource: "signing_key", Op: "rotate"},     // Rotate
+		{Resource: "oauth_client", Op: z0.OpDelete}, // a registration that makes room, and the hourly prune: a registered client nobody holds a consent for goes
+		{Resource: "signing_key", Op: z0.OpCreate},  // the scheduled rotation's next key
+		{Resource: "signing_key", Op: "rotate"},     // the scheduled rotation
 		{Resource: "signing_key", Op: "retire"},     // the retire of the active key that the Hook of a rotate queues
-		{Resource: "signing_key", Op: "rewrap"},     // Rewrap: the sealed key sealed again under the current key encryption key (signingOnly)
+		{Resource: "signing_key", Op: "rewrap"},     // the rewrap of the start: the sealed key sealed again under the current key encryption key (signingOnly)
 	}...)
 }
 
@@ -323,8 +317,8 @@ func (m *Module) needs() []z0.Need {
 func (m *Module) Plugin() z0.Option { return m.plug }
 
 // plugin is the [z0.Plugin] of the module: with the seed of session (session_ask.go; an app's own seed may not name that resource) and, for a
-// provider, with the start (the first key of each algorithm, the rewrap and the declared clients, after the app checked the rows of the module, before
-// it serves). A test that runs an app with no table of session, or with no first key, clears them (export_test.go).
+// provider, with the start (the first key of each algorithm and the rewrap, after the app checked the rows of the module, before it serves) and with
+// the Prune of the hourly loop (the expired rows, the scheduled rotation of the keys). A test that runs an app with no table of session, or with no first key, clears them (export_test.go).
 func (m *Module) plugin() z0.Plugin {
 	only := slices.Concat(userOnly, inviteOnly, linkOnly)
 	if m.provider() {
@@ -341,6 +335,7 @@ func (m *Module) plugin() z0.Plugin {
 		Settings:     slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all()),
 	}
 	p.Seed = identitySeed
+	p.Prune = func(ctx context.Context) error { _, err := m.prune(ctx); return err }
 	if m.provider() {
 		p.Start = m.start
 	}

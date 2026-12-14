@@ -138,7 +138,7 @@ func TestAChangedDocumentTheModuleMayNotEndFailsLoudlyAndEndsNothing(t *testing.
 	if got := out.String(); !strings.Contains(got, "identity") || !strings.Contains(got, "oauth_grant") {
 		t.Errorf("the refusal is not logged with the module and the resource:\n%s", got)
 	}
-	if n := countWhere(t, r.pool, "identity.client_metadata", "url = $1 AND scopes LIKE '%notes:write%' AND scopes NOT LIKE '%notes:read%'", r.id); n != 0 {
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND scopes LIKE '%notes:write%' AND scopes NOT LIKE '%notes:read%'", r.id); n != 0 {
 		t.Error("the changed document was stored although its revocation was refused")
 	}
 }
@@ -161,7 +161,7 @@ func TestAChangedDocumentEndsMoreGrantsThanOneTransactionMay(t *testing.T) {
 	if n := countRows(t, r.pool, `SELECT count(*) FROM z0_outbox WHERE resource = 'oauth_grant' AND op = 'delete' AND handler = 'grants'`); n != clientGrantsBatch+2 {
 		t.Errorf("%d outbox rows of a delete, want %d (the consent and the bulk)", n, clientGrantsBatch+2)
 	}
-	if n := countWhere(t, r.pool, "identity.client_metadata", "url = $1 AND scopes = 'notes:write'", r.id); n != 1 {
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND scopes = 'notes:write'", r.id); n != 1 {
 		t.Error("the changed document was not stored after the last batch")
 	}
 }

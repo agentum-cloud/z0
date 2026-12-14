@@ -106,7 +106,7 @@ func (r *docRig) client() cfx { return cfx{id: r.id} }
 // expire ends the freshness of the cached document (the next use fetches again); stale ends its use altogether.
 func (r *docRig) expire(t *testing.T, stale bool) {
 	t.Helper()
-	q := `UPDATE identity.client_metadata SET expires_at = now() - interval '1 second'`
+	q := `UPDATE client_metadata SET expires_at = now() - interval '1 second'`
 	if stale {
 		q += `, stale_until = now() - interval '1 second'`
 	}
@@ -114,7 +114,7 @@ func (r *docRig) expire(t *testing.T, stale bool) {
 }
 
 func (r *docRig) cached(t *testing.T) int {
-	return countWhere(t, r.pool, "identity.client_metadata", "true")
+	return countWhere(t, r.pool, "client_metadata", "true")
 }
 
 // The whole flow for a client that is a document: the code, the token, a kind no higher than agent, no row of oauth_clients, one fetch.
@@ -281,7 +281,7 @@ func TestTheCacheFollowsTheHeadersBetweenTheBounds_Spec_CIMD29(t *testing.T) {
 	r, _ := newDocRig(t, true)
 	_, chal := pkce()
 	for cc, want := range map[string]time.Duration{"max-age=3600": time.Hour, "max-age=31536000": 24 * time.Hour, "max-age=1": 5 * time.Minute, "no-store": 5 * time.Minute, "": 5 * time.Minute, "max-age=0": 5 * time.Minute} {
-		exec(t, r.pool, `DELETE FROM identity.client_metadata`)
+		exec(t, r.pool, `DELETE FROM client_metadata`)
 		r.set(metaDoc(r.id, nil), 200, cc)
 		before := r.hits.Load()
 		for range 3 {
@@ -290,7 +290,7 @@ func TestTheCacheFollowsTheHeadersBetweenTheBounds_Spec_CIMD29(t *testing.T) {
 			}
 		}
 		var secs float64
-		if err := r.pool.QueryRow(context.Background(), `SELECT extract(epoch FROM expires_at - fetched_at) FROM identity.client_metadata`).Scan(&secs); err != nil {
+		if err := r.pool.QueryRow(context.Background(), `SELECT extract(epoch FROM expires_at - fetched_at) FROM client_metadata`).Scan(&secs); err != nil {
 			t.Fatal(err)
 		}
 		if r.hits.Load()-before != 1 || time.Duration(secs*float64(time.Second)).Round(time.Second) != want {
@@ -303,7 +303,7 @@ func TestTheCacheFollowsTheHeadersBetweenTheBounds_Spec_CIMD29(t *testing.T) {
 	before := r.hits.Load()
 	get(r.m, authz(r.client(), chal))
 	var name string
-	_ = r.pool.QueryRow(context.Background(), `SELECT name FROM identity.client_metadata`).Scan(&name)
+	_ = r.pool.QueryRow(context.Background(), `SELECT name FROM client_metadata`).Scan(&name)
 	if r.hits.Load()-before != 1 || name != "Renamed" {
 		t.Errorf("a refetch after the lifetime: %d, %q", r.hits.Load()-before, name)
 	}
@@ -338,7 +338,7 @@ func TestADocumentServerThatFailsIsATransientFailure_Spec_CIMD26_28(t *testing.T
 	if st != 503 || out["error"] != "temporarily_unavailable" || w.Header().Get("Retry-After") == "" {
 		t.Errorf("token past the bound: %d %v", st, out)
 	}
-	exec(t, r.pool, `DELETE FROM identity.client_metadata`)
+	exec(t, r.pool, `DELETE FROM client_metadata`)
 	for _, s := range []int{500, 429, 503} {
 		r.set("", s, "")
 		if w := get(r.m, authz(r.client(), chal2)); w.Code != http.StatusServiceUnavailable {
@@ -586,16 +586,16 @@ func TestAStaleDocumentIsServedWhenTheServerFailsOrOurLimitsForbidAFetch_Spec_CI
 	})
 	r.set(metaDoc(r.id, nil), 200, "")
 	// no-store: never kept past its lifetime
-	exec(t, r.pool, `DELETE FROM identity.client_metadata`)
+	exec(t, r.pool, `DELETE FROM client_metadata`)
 	r.set(metaDoc(r.id, nil), 200, "no-store")
 	get(r.m, authz(r.client(), chal))
-	if n := countWhere(t, r.pool, "identity.client_metadata", "stale_until = expires_at"); n != 1 {
+	if n := countWhere(t, r.pool, "client_metadata", "stale_until = expires_at"); n != 1 {
 		t.Error("a no-store document has a stale bound after its lifetime")
 	}
-	exec(t, r.pool, `DELETE FROM identity.client_metadata`)
+	exec(t, r.pool, `DELETE FROM client_metadata`)
 	r.set(metaDoc(r.id, nil), 200, "max-age=60")
 	get(r.m, authz(r.client(), chal))
-	if n := countWhere(t, r.pool, "identity.client_metadata", "stale_until > expires_at + interval '1 hour'"); n != 1 {
+	if n := countWhere(t, r.pool, "client_metadata", "stale_until > expires_at + interval '1 hour'"); n != 1 {
 		t.Error("a document with a lifetime has no stale bound")
 	}
 }
@@ -638,7 +638,7 @@ func TestTheDocumentLimitCountsLiveRowsAndPruneKeepsWhatAGrantStandsOn(t *testin
 		if _, err := r.m.Prune(appCtx(r.m)); err != nil {
 			t.Fatal(err)
 		}
-		if n := countWhere(t, r.pool, "identity.client_metadata", "url = $1", r.id); n != want {
+		if n := countWhere(t, r.pool, "client_metadata", "url = $1", r.id); n != want {
 			t.Errorf("%s: %d rows", what, n)
 		}
 	}
@@ -649,7 +649,7 @@ func TestTheDocumentLimitCountsLiveRowsAndPruneKeepsWhatAGrantStandsOn(t *testin
 	prune(1, "a live token, no live grant")
 	exec(t, r.pool, `UPDATE identity.token SET revoked_at = now() WHERE client_id = $1`, r.id)
 	prune(0, "no consent stands")
-	if n := countWhere(t, r.pool, "identity.client_metadata", "url = $1", other); n != 1 {
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1", other); n != 1 {
 		t.Error("a live row was pruned")
 	}
 }
@@ -816,7 +816,7 @@ func TestStaleServedOnOurOwnLimitsIsBoundedAndLogged_Spec_CIMD26(t *testing.T) {
 	if !strings.Contains(logs.String(), "served stale") || !strings.Contains(logs.String(), r.id) {
 		t.Errorf("the stale serve was not logged: %q", logs.String())
 	}
-	exec(t, r.pool, `UPDATE identity.client_metadata SET expires_at = now() - interval '2 hours'`) // past stale_limit (an hour), inside stale_until (a day)
+	exec(t, r.pool, `UPDATE client_metadata SET expires_at = now() - interval '2 hours'`) // past stale_limit (an hour), inside stale_until (a day)
 	if w := getWithin(t, r.m, authz(r.client(), chal), ""); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("past stale_limit: %d", w.Code)
 	}
@@ -828,7 +828,7 @@ func TestStaleServedOnOurOwnLimitsIsBoundedAndLogged_Spec_CIMD26(t *testing.T) {
 // cachedBy reads the urls of the documents cached, oldest first.
 func (r *docRig) urls(t *testing.T) []string {
 	t.Helper()
-	rows, err := r.pool.Query(context.Background(), `SELECT url FROM identity.client_metadata ORDER BY fetched_at`)
+	rows, err := r.pool.Query(context.Background(), `SELECT url FROM client_metadata ORDER BY fetched_at`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -877,12 +877,12 @@ func TestAFullCacheDropsTheOldestRowThatNoConsentStandsOn(t *testing.T) {
 			t.Fatalf("flood %d: %d", i, w.Code)
 		}
 	}
-	if n := countWhere(t, r.pool, "identity.client_metadata", "url = $1", r.id); n != 1 || r.cached(t) != limit {
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1", r.id); n != 1 || r.cached(t) != limit {
 		t.Errorf("the row of the client a grant stands on: %d; rows %d", n, r.cached(t))
 	}
 	// the limit reached with every row consented to: the new document is refused (a transient failure), nothing is dropped
 	r.m.reg.cimdMaxDocs.Default = 1
-	exec(t, r.pool, `DELETE FROM identity.client_metadata WHERE url <> $1`, r.id)
+	exec(t, r.pool, `DELETE FROM client_metadata WHERE url <> $1`, r.id)
 	if w := get(r.m, authz(cfx{id: r.other("new")}, chal)); w.Code != http.StatusServiceUnavailable || r.cached(t) != 1 {
 		t.Errorf("every row has a consent: %d, %d rows", w.Code, r.cached(t))
 	}

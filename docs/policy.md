@@ -137,7 +137,7 @@ What some rows must say, because the code asks them:
   members of a key the verifier reads cannot be changed by a row (a Hook refuses it). The key limit is the deny row `key-limit`; the fresh login of a mint is the module's, a row `login-required` on `$request.auth_age` may only tighten it.
 - **The OAuth clients and consent.** `trusted`, `pkce_required` false and the `person` ceiling of an `oauth_client` are judged by the rows
   (the `register` row states the safe values in its conditions; an admin's row lists the `fields` a patch may change), the secrets of a client are the
-  module's alone (the Hook's field code `module_only`), and the deploy sets the three with `identity.WithClients` (the command `z0identity client add|set` is gone). Consent is a create of `oauth_grants` asked with `z0.Allowed`,
+  module's alone (the Hook's field code `module_only`), and the deploy gives the three in the seed record of a static client (docs/identity.md, "Static clients are seed records"; the command `z0identity client add|set` is gone). Consent is a create of `oauth_grants` asked with `z0.Allowed`,
   by the actor of the browser session, with the kind of that session lowered to the client's ceiling, before the consent page and
   before a trusted client skips it. What a token of the grant may be is the lower of the client's ceiling and the session's kind, taken
   by the provider at every issue, so a row cannot widen it. The rows of `examples/identity/testdata/seed.json` are an example.

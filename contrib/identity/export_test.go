@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -135,6 +137,127 @@ func asModule(ctx context.Context, pool *pgxpool.Pool, fn func(tx z0.Tx) error) 
 	}
 	defer app.Close()
 	return z0.Do(app.Context(ctx), z0.AsHandlerFor(h, z0.Principal{Actor: adminActor, Kind: z0.KindPerson}), fn)
+}
+
+// ClientSpec is a static client as a test makes it (AddClient): the fixture of what a seed record {"name", "resource": "oauth_client", "record"} makes at
+// the first install, made as the module (the rows of the app admit the module's create). Trusted, NoPKCE and a person Ceiling are what the rows of a
+// registrant never admit. A deploy has no such function: its static clients are seed records, and their secrets are made through the API.
+type ClientSpec struct {
+	// ID is the client_id: the test chooses it, or one is drawn.
+	ID string
+	// Secret is the client's secret (at least 32 characters when given; one is drawn for a method other than none): the module stores its sha256
+	// digest only.
+	Secret       string
+	Name         string
+	RedirectURIs []string
+	// PostLogoutRedirectURIs are where a logout the client asked for may return to (RP-Initiated Logout): none is fine.
+	PostLogoutRedirectURIs []string
+	Scopes                 []string // the scopes a token of the client may carry
+	Ceiling                string   // person, agent or service; empty is agent
+	Method                 string   // none, client_secret_basic or client_secret_post; empty is none
+	Trusted                bool     // skips the consent page, never the consent question
+	NoPKCE                 bool     // a conformance client that does not send a challenge: it needs NoPKCEReason (ASVS 5.0 V10.4.6 L2 does not allow it)
+	NoPKCEReason           string   // why PKCE is off: required
+	Resource               string   // the https address of the resource server the client is (it needs a secret), "" for none
+	// Actor is the id of the user a machine acts as: the client then signs in as itself (client_credentials). It needs a secret, an agent or
+	// service ceiling, no redirect address and neither openid nor offline_access among its scopes. It never changes.
+	Actor string
+	// Signup is the sign-in mode of the client: closed, invitation or open (see [OAuthClient]). Required by clientRecord (AddClient gives closed).
+	Signup string
+}
+
+var errNoPKCEReason = errors.New("identity: turning PKCE off for a client needs a reason (a client with pkce_required false does not meet ASVS 5.0 V10.4.6 L2: use it for a conformance client only)")
+
+var errPublicPKCE = errors.New("identity: PKCE is never turned off for a public client (auth method none): it has no secret, so the challenge is all that proves it is the one that asked")
+
+var errActorNotLive = errors.New("identity: the actor is the id of a live user")
+
+// clientRecord judges a spec and makes the record of its client: the id, and for a client that authenticates its secret (the app's, or 32 random
+// bytes, returned this once: createClient keeps its digest in the row of oauth_client_secret).
+func clientRecord(s ClientSpec) (id, secret string, rec map[string]any, err error) {
+	if s.Ceiling == "" {
+		s.Ceiling = "agent"
+	}
+	if s.Method == "" {
+		s.Method = authNone
+	}
+	if s.Name == "" || len(s.Name) > 100 {
+		return "", "", nil, errors.New("identity: a client needs a name of at most 100 characters, plain text")
+	}
+	if !slices.Contains([]string{modeClosed, modeInvitation, modeOpen}, s.Signup) {
+		return "", "", nil, errors.New("identity: a client needs a sign-in mode, picked by whoever declares it: Signup is closed, invitation or open")
+	}
+	if s.NoPKCE && strings.TrimSpace(s.NoPKCEReason) == "" {
+		return "", "", nil, errNoPKCEReason
+	}
+	if k := z0.ParseKind(s.Ceiling); k != z0.KindPerson && k != z0.KindAgent && k != z0.KindService {
+		return "", "", nil, errors.New("identity: the ceiling is person, agent or service")
+	}
+	if s.Method != authNone && s.Method != authBasic && s.Method != authPost {
+		return "", "", nil, errors.New("identity: the auth method is none, client_secret_basic or client_secret_post")
+	}
+	if s.NoPKCE && s.Method == authNone {
+		return "", "", nil, errPublicPKCE
+	}
+	redirects := make([]any, len(s.RedirectURIs))
+	for i, r := range s.RedirectURIs {
+		redirects[i] = r
+	}
+	if s.Actor == "" { // a machine's redirects, ceiling, method and scopes are judged by the Hook of the client
+		if err := checkRedirects(redirects); err != nil {
+			return "", "", nil, err
+		}
+	}
+	postLogout := make([]any, len(s.PostLogoutRedirectURIs))
+	for i, r := range s.PostLogoutRedirectURIs {
+		postLogout[i] = r
+	}
+	if err := checkPostLogout(postLogout, s.Method == authNone); err != nil {
+		return "", "", nil, err
+	}
+	if id = s.ID; id == "" {
+		id = randomID(24)
+	}
+	rec = map[string]any{
+		"client_id": id, "name": s.Name, "redirect_uris": redirects, "allowed_scopes": strings.Join(s.Scopes, " "), "kind_ceiling": s.Ceiling,
+		"token_endpoint_auth_method": s.Method, "pkce_required": !s.NoPKCE, "trusted": s.Trusted, "source": sourceStatic, "post_logout_redirect_uris": postLogout, "signup": s.Signup,
+	}
+	if s.Method != authNone {
+		if secret = s.Secret; secret == "" {
+			secret = randomID(32)
+		}
+	}
+	if s.Resource != "" {
+		rec["resource"] = s.Resource
+	}
+	if s.Actor != "" {
+		rec["actor"] = s.Actor
+	}
+	return id, secret, rec, nil
+}
+
+// createClient writes the record clientRecord made, in the Do of the module (the Hook admits the values only the module gives under its own
+// write), and for a client that authenticates the row of its secret. The actor of a machine is a live user, read in the transaction that writes
+// the client.
+func createClient(tx z0.Tx, rec map[string]any, secret string) error {
+	if actor, _ := rec["actor"].(string); actor != "" {
+		var live bool
+		if e := tx.SQL().QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id::text = $1 AND disabled_at IS NULL AND deleted_at IS NULL)`, actor).Scan(&live); e != nil {
+			return e
+		}
+		if !live {
+			return errActorNotLive
+		}
+	}
+	made, e := tx.Create("oauth_client", rec)
+	if e != nil || secret == "" {
+		return e
+	}
+	// The secret a test gives is written by SQL, the row and its digest together, in the same transaction: core draws the
+	// value of a Digest field and shows it to a signed-in person only, and the start has none, so no write of the engine can hand it one. The
+	// test owns this secret; a deploy has none: the rows of the app say who makes or regenerates one through the API.
+	_, e = tx.SQL().Exec(tx.Context(), `INSERT INTO oauth_client_secrets (id, version, created_at, updated_at, client, secret) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2)`, made["id"], z0.DigestOf(secret))
+	return e
 }
 
 // AddClient makes a static client as the module and returns its id and, for a client that authenticates, its secret.
@@ -280,3 +403,19 @@ func (m *Module) Judge(ctx context.Context, userID, code, recovery string) (ok b
 func TOTPCode(secret []byte, step int64) string { return hotp(secret, uint64(step), totpDigits) } // #nosec G115 -- a test's step
 
 const TOTPStepSQL = totpStepSQL
+
+// Prune is the module's job of the hourly loop, run by a test on its own (the loop calls it as the plugin's Prune).
+func (m *Module) Prune(ctx context.Context) (int64, error) { return m.prune(ctx) }
+
+// Rewrap is the rewrap the start runs, run by a test on its own.
+func (m *Module) Rewrap(ctx context.Context) (int, []string, error) { return m.rewrap(ctx) }
+
+// AddNextKey is the module's own create of the next key, which the scheduled rotation makes.
+func (m *Module) AddNextKey(ctx context.Context, alg string) (string, error) {
+	return m.addNextKey(ctx, alg)
+}
+
+// Rotate is the module's own rotation, which the schedule makes.
+func (m *Module) Rotate(ctx context.Context, alg string) (string, error) {
+	return m.rotateKey(ctx, alg)
+}

@@ -40,7 +40,7 @@ func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(100
 // resources are the app's types. z0.Scopes(resources()) is the one list of scope names: one for each operation (notes:read, notes:list,
 // notes:create...), which identity.WithScopes takes, so a key or a client token holds exactly the names z0 checks.
 func resources() []z0.Interface {
-	return []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.Invitation{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthClientSecret{}, identity.OAuthGrant{}, identity.Session{}, identity.LoginIdentity{}}
+	return []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.Invitation{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthClientSecret{}, identity.OAuthGrant{}, identity.Session{}, identity.LoginIdentity{}, identity.ClientMetadata{}}
 }
 
 // seed is who may do what, as permission tables (seed.json; the module has no rule of its own, so without its tables the users and the

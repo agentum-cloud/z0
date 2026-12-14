@@ -24,7 +24,7 @@ func TestTheProviderMigrationsKeepTheLiveTokensOfTheOldSchema(t *testing.T) {
 	_, tk := r.user(t, "old@example.com")
 	acc, ref := s(tk, "access_token"), s(tk, "refresh_token")
 	// the schema as the release before the provider left it
-	for _, q := range []string{`DROP INDEX identity.token_grant`, `DROP INDEX public.oauth_grants_actor_client_id_audience_key`, `DROP TRIGGER oauth_clients_deleted ON public.oauth_clients`, `DROP TRIGGER oauth_clients_removed ON public.oauth_clients`, `DROP FUNCTION identity.client_deleted()`, `DROP TABLE identity.auth_request`, `DROP TABLE identity.client_metadata`, `DROP TABLE identity.registration`,
+	for _, q := range []string{`DROP INDEX identity.token_grant`, `DROP INDEX public.oauth_grants_actor_client_id_audience_key`, `DROP TRIGGER oauth_clients_deleted ON public.oauth_clients`, `DROP TRIGGER oauth_clients_removed ON public.oauth_clients`, `DROP FUNCTION identity.client_deleted()`, `DROP TABLE identity.auth_request`, `DROP TABLE public.client_metadata`, `DROP TABLE identity.registration`,
 		`ALTER TABLE identity.token DROP COLUMN redirect_uri, DROP COLUMN code_challenge, DROP COLUMN nonce`, `ALTER TABLE public.oauth_clients DROP COLUMN id_token_alg, DROP COLUMN post_logout_redirect_uris`} {
 		r.exec(t, q)
 	}
@@ -32,7 +32,7 @@ func TestTheProviderMigrationsKeepTheLiveTokensOfTheOldSchema(t *testing.T) {
 		t.Fatalf("New on the old schema: %v", err)
 	}
 	for _, f := range []string{"20261204000000_identity_provider.sql", "20261204000001_identity_token_grant_index.sql", "20261204000002_identity_oauth_grants_index.sql", "20261205000000_identity_client_metadata.sql", "20261206000000_identity_oidc.sql", "20261207000000_identity_logout.sql", "20261215000000_identity_acr.sql",
-		"20261219000000_identity_grant_per_resource_data.sql", "20261219000001_identity_oauth_grants_resource_index.sql", "20261219000002_identity_oauth_grants_resource_drop.sql"} {
+		"20261219000000_identity_grant_per_resource_data.sql", "20261219000001_identity_oauth_grants_resource_index.sql", "20261219000002_identity_oauth_grants_resource_drop.sql", "20270102000000_identity_client_metadata_resource.sql"} {
 		sql, err := fs.ReadFile(identity.Migrations(), f)
 		if err != nil {
 			t.Fatal(err)
@@ -77,7 +77,7 @@ func TestTheProviderMigrationsKeepTheLiveTokensOfTheOldSchema(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM pg_indexes WHERE indexname IN ('token_grant', 'oauth_grants_actor_client_id_audience_key')`); n != 2 {
 		t.Errorf("%d of the two indexes", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.client_metadata`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM client_metadata`); n != 0 {
 		t.Errorf("%d rows in the new cache", n)
 	}
 }

@@ -37,5 +37,8 @@
   {"name": "oauth_client_secret", "resource": "oauth_client_secret", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
     {"key": "module-creates-secrets", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "create"}]}, "then": {"effect": "allow"}},
     {"key": "admin-writes-secrets","when": {"all": [{"field": "$request.action", "in": ["create", "regenerate", "activate"]}, {"field": "$request.kind", "eq": "person"}, {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}]}, "then": {"effect": "allow"}}
+  ]}},
+  {"name": "client_metadata", "resource": "client_metadata", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
+    {"key": "admin-reads-and-evicts-documents","when": {"all": [{"field": "$request.action", "in": ["get", "list", "delete"]}, {"field": "$request.kind", "eq": "person"}, {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]}, {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}]}, "then": {"effect": "allow"}}
   ]}}
 ]

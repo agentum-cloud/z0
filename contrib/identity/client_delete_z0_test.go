@@ -231,15 +231,16 @@ func TestAClientDeleteEndsMoreGrantsThanOnePageHolds(t *testing.T) {
 }
 
 // With more live grants than one delete ends (the writes a chain may queue) the delete is refused, before anything is written, and says to end the
-// grants first; EndGrantsOf ends them in batches, and the delete that follows succeeds.
+// grants first through the API (a /batch of their deletes: endGrantsInBatches does the same deletes, as the module, a transaction at a time); the
+// delete that follows succeeds. There is no method of the module for it any more.
 //
 //testhygiene:serial writes of 1202 grants; under the load of the parallel tests it ended in SQLSTATE 40001 ("too many concurrent writes")
 func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *testing.T) {
 	m, pool, c, ann := deleteRig(t, personEndsAnyGrant)
 	manyGrants(t, pool, ann, c.id, 1200)
 	err := deleteClientAsPerson(t, m, ann, c.id) // a person is told the reason; a module is given the answer of a missing record
-	if err == nil || !strings.Contains(err.Error(), "EndGrantsOf") || !strings.Contains(err.Error(), "1000") {
-		t.Fatalf("the delete: %v, want an error that names the cap and EndGrantsOf", err)
+	if err == nil || !strings.Contains(err.Error(), "/batch") || !strings.Contains(err.Error(), "1000") {
+		t.Fatalf("the delete: %v, want an error that names the cap and /batch", err)
 	}
 	err = deleteClientAsModule(t, m, c.id)
 	if err == nil {
@@ -251,20 +252,18 @@ func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *tes
 	if n := countWhere(t, pool, "oauth_grants", clientLiveGrants, c.id); n != 1202 {
 		t.Errorf("%d live grants after the refusal, want 1202", n)
 	}
-	if err := m.EndGrantsOf(appCtx(m), c.id); err != nil {
-		t.Fatal(err)
-	}
+	endGrantsInBatches(t, m, c.id)
 	if n := countWhere(t, pool, "oauth_grants", clientLiveGrants, c.id); n != 0 {
-		t.Errorf("%d live grants after EndGrantsOf", n)
+		t.Errorf("%d live grants after the batches", n)
 	}
 	if n := deleteOutbox(t, pool, c.id); n != 1202 {
 		t.Errorf("%d outbox rows of the grants' deletes, want 1202", n)
 	}
 	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != 0 {
-		t.Errorf("%d tokens live after EndGrantsOf", n)
+		t.Errorf("%d tokens live after the batches", n)
 	}
 	if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND deleted_at IS NULL", c.id); n != 1 {
-		t.Errorf("EndGrantsOf deleted the client (%d live rows)", n)
+		t.Errorf("the batches deleted the client (%d live rows)", n)
 	}
 	if err := deleteClientAsPerson(t, m, ann, c.id); err != nil {
 		t.Errorf("the delete after the grants ended: %v", err)
@@ -272,8 +271,8 @@ func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *tes
 }
 
 // The cap is exact: the delete of the client is one of the writes a chain may queue, so a client with 999 live grants is ended by its delete, and one
-// with 1000 (the cap) or 1001 is refused with the error that names EndGrantsOf, not the engine's generic one. The rig makes two grants already.
-func TestAClientWithExactlyTheCapOfGrantsIsRefusedWithTheEndGrantsOfError(t *testing.T) {
+// with 1000 (the cap) or 1001 is refused with the error that names /batch, not the engine's generic one. The rig makes two grants already.
+func TestAClientWithExactlyTheCapOfGrantsIsRefusedWithTheBatchError(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		more, live int
@@ -287,8 +286,8 @@ func TestAClientWithExactlyTheCapOfGrantsIsRefusedWithTheEndGrantsOfError(t *tes
 			switch {
 			case !tc.refused && err != nil:
 				t.Fatalf("%d live grants: %v", tc.live, err)
-			case tc.refused && (err == nil || !strings.Contains(err.Error(), "EndGrantsOf")):
-				t.Fatalf("%d live grants: %v, want the error that names EndGrantsOf", tc.live, err)
+			case tc.refused && (err == nil || !strings.Contains(err.Error(), "/batch")):
+				t.Fatalf("%d live grants: %v, want the error that names /batch", tc.live, err)
 			}
 			want := tc.live
 			if !tc.refused {
@@ -298,6 +297,21 @@ func TestAClientWithExactlyTheCapOfGrantsIsRefusedWithTheEndGrantsOfError(t *tes
 				t.Errorf("%d live grants after the delete, want %d", n, want)
 			}
 		})
+	}
+}
+
+// endGrantsInBatches ends the live grants of the client, and the tokens it holds, as the module through the engine, clientGrantsBatch grants a
+// transaction: the deletes a person's /batch makes, under the rows that let the module end them.
+func endGrantsInBatches(t *testing.T, m *Module, clientID string) {
+	t.Helper()
+	for more := true; more; {
+		err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
+			more, e = endClientGrants(tx.Context(), tx, clientID)
+			return e
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

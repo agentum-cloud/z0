@@ -76,7 +76,7 @@ func (m *Module) client(ctx context.Context, q queryer, id string) (client, bool
 	c := client{id: id, ceiling: "agent", method: authNone, pkce: true, source: sourceCIMD}
 	var redirects, postLogout []byte
 	var scopes string
-	err := q.QueryRow(ctx, `SELECT name, redirect_uris, scopes, post_logout_redirect_uris FROM identity.client_metadata WHERE url = $1 AND stale_until > now()`, id).Scan(&c.name, &redirects, &scopes, &postLogout)
+	err := q.QueryRow(ctx, `SELECT name, redirect_uris, scopes, post_logout_redirect_uris FROM client_metadata WHERE url = $1 AND stale_until > now() AND deleted_at IS NULL`, id).Scan(&c.name, &redirects, &scopes, &postLogout)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return client{}, false, nil
 	}
@@ -115,8 +115,9 @@ func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) 
 		return terminal("a client identifier is not an identifier of this server")
 	}
 	var fresh, usable, inBound, failing, backoff bool
-	switch err := m.pool.QueryRow(ctx, `SELECT expires_at > now(), stale_until > now(), expires_at + make_interval(secs => $2) > now(), failed_at IS NOT NULL,
-		coalesce(failed_at + make_interval(secs => $3) > now(), false) FROM identity.client_metadata WHERE url = $1`,
+	// an evicted row (deleted_at) is no cache: nothing is fresh or usable, so the document is fetched again (the row stays as the record of the last accepted redirects)
+	switch err := m.pool.QueryRow(ctx, `SELECT expires_at > now() AND deleted_at IS NULL, stale_until > now() AND deleted_at IS NULL, expires_at + make_interval(secs => $2) > now(), failed_at IS NOT NULL,
+		coalesce(failed_at + make_interval(secs => $3) > now(), false) FROM client_metadata WHERE url = $1`,
 		id, m.reg.cimdStaleLimit.Get(ctx).Seconds(), m.reg.cimdMin.Get(ctx).Seconds()).Scan(&fresh, &usable, &inBound, &failing, &backoff); {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
@@ -196,7 +197,7 @@ func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) 
 	changed := func(tx pgx.Tx) (bool, error) { // what the client may do changed: the consents were given to another document
 		var oldRedirects []byte
 		var oldScopes string
-		switch err := tx.QueryRow(ctx, `SELECT redirect_uris, scopes FROM identity.client_metadata WHERE url = $1`, id).Scan(&oldRedirects, &oldScopes); {
+		switch err := tx.QueryRow(ctx, `SELECT redirect_uris, scopes FROM client_metadata WHERE url = $1`, id).Scan(&oldRedirects, &oldScopes); {
 		case errors.Is(err, pgx.ErrNoRows):
 			return false, nil
 		case err != nil:
@@ -205,10 +206,16 @@ func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) 
 		return !sameJSON(oldRedirects, rj) || oldScopes != scopes, nil
 	}
 	return m.storeDocument(ctx, id, changed, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO identity.client_metadata (url, name, redirect_uris, scopes, fetched_at, expires_at, stale_until, requester, post_logout_redirect_uris)
-			VALUES ($1, $2, $3::jsonb, $4, now(), now() + make_interval(secs => $5), now() + make_interval(secs => $6), $7, $8::jsonb)
-			ON CONFLICT (url) DO UPDATE SET name = EXCLUDED.name, redirect_uris = EXCLUDED.redirect_uris, scopes = EXCLUDED.scopes,
-			  fetched_at = EXCLUDED.fetched_at, expires_at = EXCLUDED.expires_at, stale_until = EXCLUDED.stale_until, failed_at = NULL, post_logout_redirect_uris = EXCLUDED.post_logout_redirect_uris`,
+		// an evicted row of the address comes back as the one row of it (the unique index holds the live rows only: an insert beside it would be a second
+		// row, and the comparison with the last accepted document would read either)
+		if _, err := tx.Exec(ctx, `UPDATE client_metadata SET deleted_at = NULL, deleted_by = NULL WHERE url = $1 AND deleted_at IS NOT NULL`, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO client_metadata (id, version, created_at, updated_at, url, name, redirect_uris, scopes, fetched_at, expires_at, stale_until, requester, post_logout_redirect_uris)
+			VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, now(), now() + make_interval(secs => $5), now() + make_interval(secs => $6), $7, $8::jsonb)
+			ON CONFLICT (url) WHERE deleted_at IS NULL DO UPDATE SET name = EXCLUDED.name, redirect_uris = EXCLUDED.redirect_uris, scopes = EXCLUDED.scopes,
+			  fetched_at = EXCLUDED.fetched_at, expires_at = EXCLUDED.expires_at, stale_until = EXCLUDED.stale_until, failed_at = NULL, post_logout_redirect_uris = EXCLUDED.post_logout_redirect_uris,
+			  version = client_metadata.version + 1, updated_at = now()`,
 			id, rm.name, string(rj), scopes, ttl.Seconds(), stale.Seconds(), who, pj)
 		return err
 	})
@@ -225,8 +232,8 @@ func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) 
 func (m *Module) makeRoom(ctx context.Context, who string) error {
 	limit, perAddr := int(m.reg.cimdMaxDocs.Get(ctx)), int(m.reg.cimdPerAddr.Get(ctx))
 	var live, all, mine int
-	if err := m.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE stale_until > now()), count(*), count(*) FILTER (WHERE stale_until > now() AND requester = $1)
-		FROM identity.client_metadata`, who).Scan(&live, &all, &mine); err != nil {
+	if err := m.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE stale_until > now() AND deleted_at IS NULL), count(*), count(*) FILTER (WHERE stale_until > now() AND deleted_at IS NULL AND requester = $1)
+		FROM client_metadata`, who).Scan(&live, &all, &mine); err != nil {
 		return err
 	}
 	if all >= limit && all > live {
@@ -280,7 +287,7 @@ func (m *Module) staleOr(ctx context.Context, id string, usable bool, err error)
 		return err
 	}
 	return m.serializable(ctx, false, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE identity.client_metadata SET failed_at = now() WHERE url = $1`, id)
+		_, err := tx.Exec(ctx, `UPDATE client_metadata SET failed_at = now() WHERE url = $1`, id)
 		return err
 	})
 }
@@ -292,7 +299,7 @@ func (m *Module) staleOr(ctx context.Context, id string, usable bool, err error)
 // prune deletes such a row only when the client holds no live grant or token.
 func (m *Module) dropDocument(ctx context.Context, id string, failure error, revoke bool) error {
 	if err := m.storeDocument(ctx, id, func(pgx.Tx) (bool, error) { return revoke, nil }, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE identity.client_metadata SET expires_at = now(), stale_until = now() WHERE url = $1`, id)
+		_, err := tx.Exec(ctx, `UPDATE client_metadata SET expires_at = now(), stale_until = now() WHERE url = $1`, id)
 		return err
 	}); err != nil {
 		return err
@@ -300,13 +307,14 @@ func (m *Module) dropDocument(ctx context.Context, id string, failure error, rev
 	return failure
 }
 
-// deadDocuments deletes, up to $1, the client metadata rows past their use that no grant and no live token stands on.
-const deadDocuments = `DELETE FROM identity.client_metadata WHERE url IN (SELECT c.url FROM identity.client_metadata c WHERE c.stale_until <= now()
+// deadDocuments deletes, up to $1, the client metadata rows past their use (or evicted) that no grant and no live token stands on. These are
+// the cache's own deletes, by SQL: an evicted row is a row nothing stands on any more, and goes first.
+const deadDocuments = `DELETE FROM client_metadata WHERE url IN (SELECT c.url FROM client_metadata c WHERE (c.stale_until <= now() OR c.deleted_at IS NOT NULL)
 	AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.url AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
 	AND NOT EXISTS (SELECT 1 FROM identity.token t WHERE t.client_id = c.url AND t.revoked_at IS NULL AND t.expires_at > now()) LIMIT $1)`
 
 // oldestDocument deletes the live document fetched longest ago (of the requester $1 when it is not empty) that no live grant and no live token stands on.
-const oldestDocument = `DELETE FROM identity.client_metadata WHERE url = (SELECT c.url FROM identity.client_metadata c WHERE c.stale_until > now() AND ($1 = '' OR c.requester = $1)
+const oldestDocument = `DELETE FROM client_metadata WHERE url = (SELECT c.url FROM client_metadata c WHERE c.stale_until > now() AND c.deleted_at IS NULL AND ($1 = '' OR c.requester = $1)
 	AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.url AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
 	AND NOT EXISTS (SELECT 1 FROM identity.token t WHERE t.client_id = c.url AND t.revoked_at IS NULL AND t.expires_at > now())
 	ORDER BY c.fetched_at LIMIT 1 FOR UPDATE SKIP LOCKED)`
@@ -347,16 +355,6 @@ func (m *Module) storeDocument(ctx context.Context, id string, changed func(pgx.
 		}
 	}
 	return nil
-}
-
-// EndGrantsOf ends every live consent given to the client with this id, as the module (z0.AsHandler): each grant is deleted by the engine (the
-// Hook, the row of the app for $request.handler = identity, the outbox row of the delete) in batches of 500 a transaction, every token that carries
-// the client_id is revoked in the last, and the client itself stays. It is the way to a delete of a client that has more live grants than one delete
-// of the API ends (a thousand): end them here, then delete the client. ctx is one of an app ([z0.App.Context]). A refusal of the rows, or a grant they
-// hide from the module, is an error that matches z0.ErrForbidden or z0.ErrNotFound, logged: the grants of the batch that failed are still live, and
-// the batches before it stay ended.
-func (m *Module) EndGrantsOf(ctx context.Context, clientID string) error {
-	return m.storeDocument(ctx, clientID, func(pgx.Tx) (bool, error) { return true, nil }, func(pgx.Tx) error { return nil })
 }
 
 // endClientGrants deletes, in tx, up to clientGrantsBatch live grants of a client through the engine and reports whether more may be left; when

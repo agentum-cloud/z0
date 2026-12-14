@@ -33,7 +33,7 @@ import (
 // encryption key, is a Secret and is in no answer. Two writes come through the API, each judged by the rows: a create (POST with {"alg"}
 // only) adds the next key, which the Hook makes and seals, and the action rotate (next to active) makes it the signing one and retires the
 // active key in the same transaction by a queued action retire, which the rows must allow too. The module also makes and rotates keys itself
-// ([Module.AddNextKey], [Module.Rotate]), through the same engine as the module: the app writes its rows for $request.handler = identity
+// (the scheduled rotation, [Module.addNextKey] and [Module.rotateKey]), through the same engine as the module: the app writes its rows for $request.handler = identity
 // (create, rotate and retire), and the start refuses to run without them. Every other write is refused.
 //
 // A key is `next` (published in the JWKS, not yet signing), `active` (signs; one for each algorithm) or `retired` (in the JWKS until
@@ -80,7 +80,7 @@ func (SigningKey) Actions() []z0.Action {
 // signingOnly are the writes of a signing key the module alone makes (z0.Handler.Only): the rewrap.
 var signingOnly = []z0.Need{{Resource: "signing_key", Op: "rewrap"}}
 
-// moduleKey is the context key under which the module gives itself to the Do of its own key writes (the start, AddNextKey, Rotate, Rewrap), so
+// moduleKey is the context key under which the module gives itself to the Do of its own key writes (the start, the scheduled rotation, the rewrap), so
 // that a SigningKey listed by hand (the declaration `ddl` and `migrate` need before any module exists, m == nil) can still serve the module's
 // own Do. Only the module sets it; a request of the API, a flow, MCP or another module's Hook inside a Do never carries it.
 type moduleKey struct{}
@@ -126,7 +126,7 @@ func (s SigningKey) Hook() z0.Hook {
 	}
 }
 
-// rewrap is the action rewrap, the module's own ([Module.Rewrap]): the body is empty and the Hook seals the private key again under
+// rewrap is the action rewrap, the module's own (kek.go: rewrap): the body is empty and the Hook seals the private key again under
 // the current key encryption key. Nothing else of the key changes, its status included.
 func (s SigningKey) rewrap(ctx context.Context, req z0.Request, rec map[string]any) error {
 	m := s.module(ctx, req)
@@ -163,7 +163,7 @@ func keepsKey(req z0.Request, rec map[string]any, free ...string) error {
 
 // addNext is the create: the body is {"alg"} alone; the key, its public JWK, its sealed private key and not_before are the module's.
 // The rows are asked first: a caller they refuse gets their answer (z0.ErrAsRule) before any work, and draws no key. The module's own create
-// (Module.AddNextKey) is no caller of that kind (it has no actor and no kind): the Do that carries it judges it by the rows of the module, after
+// (Module.addNextKey) is no caller of that kind (it has no actor and no kind): the Do that carries it judges it by the rows of the module, after
 // this Hook.
 func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]any) error {
 	if req.Handler != moduleName {
@@ -240,7 +240,7 @@ func (s SigningKey) rotate(ctx context.Context, req z0.Request, rec map[string]a
 
 // Errors of the key life.
 var (
-	ErrNoNextKey         = errors.New("identity: there is no next key of this algorithm: add one with AddNextKey and wait for it to be published")
+	ErrNoNextKey         = errors.New("identity: there is no next key of this algorithm: POST a signing key (or set identity.keys.rotate_every) and wait for it to be published")
 	ErrKeyNotPublished   = errors.New("identity: the next key has not been published long enough: clients may not have fetched it yet")
 	ErrNextKeyExists     = errors.New("identity: a next key of this algorithm already exists")
 	ErrNoSigningKey      = errors.New("identity: there is no active signing key")
@@ -251,13 +251,13 @@ var (
 // WithKeyEncryptionKey is the 32-byte key that seals the private signing keys at rest (AES-256-GCM). It is required when Config.Issuer is
 // set: the module refuses to start without it, and has no default. Keep it out of the database and out of the backups of it (an
 // environment variable, a file, a secret manager).
-// To change it, give the old one to [WithPreviousKeyEncryptionKeys] and run [Module.Rewrap] (docs/identity.md, "Changing the key encryption key").
+// To change it, give the old one to [WithPreviousKeyEncryptionKeys] and start the app: the start seals again what the old one sealed (docs/identity.md, "Changing the key encryption key").
 func WithKeyEncryptionKey(key []byte) Option {
 	return func(o *options) { o.kek = slices.Clone(key) }
 }
 
 // WithPreviousKeyEncryptionKeys are key encryption keys of 32 bytes that only open: what one of them sealed is still read, and everything
-// new is sealed with the key of [WithKeyEncryptionKey], which they need. Drop them once [Module.Rewrap] reports nothing left.
+// new is sealed with the key of [WithKeyEncryptionKey], which they need. Drop them once the start has sealed everything again (the log line "identity: rewrap at the start" says how many rows it did).
 func WithPreviousKeyEncryptionKeys(keys ...[]byte) Option {
 	return func(o *options) {
 		for _, k := range keys {
@@ -280,7 +280,7 @@ func newKeySettings(o options) keySettings {
 	return keySettings{
 		maxAge:  dur("identity.keys.jwks_max_age", "How long a client may keep the JWKS (Cache-Control max-age); a next key signs no earlier than this after it was published.", o.jwksAge, 0, 24*time.Hour),
 		retired: dur("identity.keys.retired_window", "How long a retired signing key stays in the JWKS: at least the life of the longest token it signed.", o.retiredWindow, time.Minute, 30*day),
-		rotate:  dur("identity.keys.rotate_every", "How old the active signing key of an algorithm may get before Prune publishes a next key, and rotates it in once the JWKS max-age has passed: 0 is off (the keys rotate when the app calls AddNextKey and Rotate).", 0, 0, 3650*day),
+		rotate:  dur("identity.keys.rotate_every", "How old the active signing key of an algorithm may get before the hourly prune publishes a next key, and rotates it in once the JWKS max-age has passed: 0 is off (the keys rotate when an administrator rotates them through the API).", 0, 0, 3650*day),
 	}
 }
 
@@ -378,7 +378,7 @@ func (m *Module) newRow(alg, status string) (keyRow, error) {
 	return keyRow{p.KID, alg, string(jwk), sealed, status}, nil
 }
 
-// start is the WithStart function of the module: the first key of each algorithm that has no active one. The app has checked the rows of the
+// start is the Plugin.Start of the module: the first key of each algorithm that has no active one, then the rewrap under the current key encryption key. The app has checked the rows of the
 // module before it runs, on every start (a restart under rows that refuse the module fails there, naming them).
 func (m *Module) start(ctx context.Context) error {
 	for _, alg := range m.algs() {
@@ -387,16 +387,16 @@ func (m *Module) start(ctx context.Context) error {
 		}
 	}
 	if len(m.opt.previousKEKs) > 0 { // the sealed rows of an older key encryption key are sealed again under the current one, as the module
-		if n, unopened, err := m.Rewrap(ctx); err != nil {
+		if n, unopened, err := m.rewrap(ctx); err != nil {
 			return fmt.Errorf("identity: rewrap at the start: %w", err)
 		} else if n > 0 || len(unopened) > 0 {
 			slog.Info("identity: rewrap at the start", "resealed", n, "unopened", unopened)
 		}
 	}
-	return m.ensureClients(ctx)
+	return nil
 }
 
-// rotateDue is the schedule of the signing keys (the setting identity.keys.rotate_every, 0 is off), run by [Module.Prune]: for each algorithm, a
+// rotateDue is the schedule of the signing keys (the setting identity.keys.rotate_every, 0 is off), run by [Module.prune]: for each algorithm, a
 // next key is rotated in once the JWKS max-age has passed since it was published (ErrKeyNotPublished is "not yet"), and when there is none and the
 // active key is older than the period, one is published. Nothing is made while the setting is 0. ctx is the context of an app.
 func (m *Module) rotateDue(ctx context.Context) error {
@@ -414,12 +414,12 @@ func (m *Module) rotateDue(ctx context.Context) error {
 		var err error
 		switch {
 		case hasNext:
-			_, err = m.Rotate(ctx, alg)
+			_, err = m.rotateKey(ctx, alg)
 			if errors.Is(err, ErrKeyNotPublished) || errors.Is(err, ErrNoNextKey) {
 				err = nil
 			}
 		case old:
-			_, err = m.AddNextKey(ctx, alg)
+			_, err = m.addNextKey(ctx, alg)
 			if errors.Is(err, ErrNextKeyExists) {
 				err = nil
 			}
@@ -507,7 +507,7 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 // announce it. A client may hold an answer for the max-age it announced, so a lowering of the setting frees a new key only when the
 // answers sent before it have expired: when the value seen differs from the last one seen, the horizon becomes the later of itself and now
 // plus the last value (a bound on the instant of the change, which is no later than now). Every JWKS answer asks first, in the transaction
-// that reads its keys, so an answer that announced a value is preceded by the sight of it; AddNextKey and Rotate ask too. The trigger of
+// that reads its keys, so an answer that announced a value is preceded by the sight of it; addNextKey and rotateKey ask too. The trigger of
 // signing_keys reads the row (the value last seen and the horizon) to give a next key its not_before and to hold a rotate. The first
 // sight (the table is new) starts the horizon at now plus the value seen: the answers sent before the table existed announced it too.
 // The one row is written only when the value changes. It runs in tx.
@@ -526,14 +526,14 @@ func (m *Module) horizon(ctx context.Context, tx pgx.Tx, age time.Duration) (err
 	return err
 }
 
-// AddNextKey makes a key of alg and publishes it in the JWKS as `next`, to sign no earlier than the JWKS max-age (setting
-// identity.keys.jwks_max_age) from now: [Module.Rotate] refuses before. It returns the kid. ErrNextKeyExists: one next key at a time.
+// addNextKey makes a key of alg and publishes it in the JWKS as `next`, to sign no earlier than the JWKS max-age (setting
+// identity.keys.jwks_max_age) from now: [Module.rotateKey] refuses before. It returns the kid. ErrNextKeyExists: one next key at a time.
 //
-// It is the module's own create of a signing key, through the engine as the module ([z0.AsHandler]): the Hook of the key, the rows of the app for
+// It is the module's own create of a signing key (the scheduled rotation's; a person's is POST /signing_keys), through the engine as the module ([z0.AsHandler]): the Hook of the key, the rows of the app for
 // $request.handler = identity (docs/identity.md "The rows the module needs") and the outbox row of the write. ctx is the context of an app
 // ([z0.App.Context], or a request's). A row the app removed since its start, or one that denies, is an error that matches [z0.ErrForbidden] and is
 // logged; nothing is written then. (A create that the Hook of another module's resource, or the constraint of one next key, refuses is an error too.)
-func (m *Module) AddNextKey(ctx context.Context, alg string) (kid string, err error) {
+func (m *Module) addNextKey(ctx context.Context, alg string) (kid string, err error) {
 	if !m.provider() {
 		return "", errNoProvider
 	}
@@ -562,16 +562,16 @@ func (m *Module) AddNextKey(ctx context.Context, alg string) (kid string, err er
 	return kid, nil
 }
 
-// Rotate makes the next key of alg the active one and the active one retired, in one transaction: a signer sees one or the other, never
+// rotateKey makes the next key of alg the active one and the active one retired, in one transaction: a signer sees one or the other, never
 // none. The retired key stays in the JWKS for the retired window (setting identity.keys.retired_window). It refuses without a next key
 // (ErrNoNextKey) and before the next key has been published for the JWKS max-age (ErrKeyNotPublished): until then a client holding the
 // old JWKS could not verify what the new key signs. It returns the kid that now signs.
 //
-// It is the module's own action rotate through the engine as the module ([z0.AsHandler]), as [Module.AddNextKey] is its create: the Hook of the key
+// It is the module's own action rotate through the engine as the module ([z0.AsHandler]), as [Module.addNextKey] is its create: the Hook of the key
 // queues the retire of the active key, which the rows of the app must admit too, and each write leaves its outbox row. A refusal is an error and is
 // logged, and both keys stay as they were: it matches [z0.ErrForbidden], or [z0.ErrNotFound] when the rows do not let the module see the key (as
 // a person is told).
-func (m *Module) Rotate(ctx context.Context, alg string) (kid string, err error) {
+func (m *Module) rotateKey(ctx context.Context, alg string) (kid string, err error) {
 	if !m.provider() {
 		return "", errNoProvider
 	}

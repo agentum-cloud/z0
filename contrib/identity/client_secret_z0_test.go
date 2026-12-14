@@ -35,7 +35,7 @@ const (
 )
 
 // newSecretRig is an app whose rows let anyone create a client (clientRows, when given, are the rows of oauth_client instead) and a person
-// write the secrets; the secret of a static client is the deploy's (SQL), so no row is for the module.
+// write the secrets; a static client is a seed record, and its secret is made through the API like any other.
 func newSecretRig(t *testing.T, clientRows ...string) *regRig {
 	t.Helper()
 	return newSecretRigOf(t, false, clientRows...)
@@ -44,6 +44,12 @@ func newSecretRig(t *testing.T, clientRows ...string) *regRig {
 // newSecretRigOf is newSecretRig; own is an app that declares identity.OAuthClientSecret{} itself (not the module's Resources) and reads its
 // settings from a stored table, as examples/identity does.
 func newSecretRigOf(t *testing.T, own bool, clientRows ...string) *regRig {
+	t.Helper()
+	return newSecretRigWith(t, nil, own, clientRows...)
+}
+
+// newSecretRigWith is newSecretRigOf with options of the app too (a seed with a record, say).
+func newSecretRigWith(t *testing.T, extra []z0.Option, own bool, clientRows ...string) *regRig {
 	t.Helper()
 	if clientRows == nil {
 		clientRows = []string{moduleDeletesClients, allowAllRow, visitorRow}
@@ -72,8 +78,8 @@ func newSecretRigOf(t *testing.T, own bool, clientRows ...string) *regRig {
 	if own {
 		resources = append(slices.DeleteFunc(resources, func(i z0.Interface) bool { _, ok := i.(identity.OAuthClientSecret); return ok }), identity.OAuthClientSecret{}, SettingRow{})
 	}
-	app, err := z0.New(resources, append(append(append([]z0.Option{m.Plugin()}, opts...), z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
-		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", clientRows...), tableOf("oauth_client_secret", "", personWritesSecrets))...)...)
+	app, err := z0.New(resources, append(append(append(append([]z0.Option{m.Plugin()}, opts...), z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
+		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", clientRows...), tableOf("oauth_client_secret", "", personWritesSecrets))...), extra...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +198,7 @@ func TestAPersonWhoCannotGetAClientCannotMakeItsSecret(t *testing.T) {
 
 // Go-musts 3 to 5 (regenerate, overlap, lookup): a regenerate shows the new value once; the old one opens /token until the window ends and then
 // answers what an unknown client answers (L4); a second regenerate ends the first value at once; a secret opens its own client only (L3); a
-// deleted secret or client opens nothing. A static client's deploy secret works (createClient sets its digest by SQL).
+// deleted secret or client opens nothing. A static client made by the test helper (its digest written by SQL) opens /token with its own secret only.
 func TestRegeneratingAClientSecretKeepsTheOldOneForTheWindow(t *testing.T) {
 	t.Parallel()
 	r := newSecretRig(t)

@@ -67,7 +67,7 @@ func (m *Module) readable(w http.ResponseWriter, r *http.Request, id string) (bo
 		// and writes nothing. A browser client was at /authorize before it calls here, so its document is held.
 		var held []byte
 		var redirects []string
-		err := m.pool.QueryRow(r.Context(), `SELECT redirect_uris FROM identity.client_metadata WHERE url = $1`, id).Scan(&held)
+		err := m.pool.QueryRow(r.Context(), `SELECT redirect_uris FROM client_metadata WHERE url = $1`, id).Scan(&held)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}

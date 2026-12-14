@@ -193,29 +193,6 @@ func TestClientCreateNeedsSignupMode(t *testing.T) {
 	}
 }
 
-// Law: Accounts.picked_mode_breaks. A static client the deploy declares carries its mode: a ClientSpec with no Signup, or one that is no mode, fails
-// New (the deploy picks it, like the admin), and a valid one is stored; a client that exists is left as it is.
-func TestStaticClientNeedsSignupMode(t *testing.T) {
-	t.Parallel()
-	spec := func(mode string) identity.ClientSpec {
-		return identity.ClientSpec{ID: "declared-" + mode, Name: "Declared", RedirectURIs: []string{"https://app.example.com/cb"}, Scopes: []string{"notes:read"}, Signup: mode}
-	}
-	cfg := identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost"}
-	for _, mode := range []string{"", "sometimes", "OPEN"} {
-		pool := identity.NewDB(t, nil)
-		if _, err := identity.New(context.Background(), pool, cfg, newKEK(), identity.WithScopes("notes:read"), identity.WithClients(spec(mode))); err == nil || !strings.Contains(err.Error(), "Signup") {
-			t.Errorf("New with the mode %q: %v, want a refusal that names Signup", mode, err)
-		}
-	}
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, providerSeed(noteTable), newKEK(), identity.WithClients(spec("closed"), spec("invitation"), spec("open")))
-	for _, mode := range []string{"closed", "invitation", "open"} {
-		var got string
-		if err := r.pool.QueryRow(context.Background(), `SELECT coalesce(signup, '') FROM oauth_clients WHERE client_id = $1 AND source = 'static'`, "declared-"+mode).Scan(&got); err != nil || got != mode {
-			t.Errorf("the declared client with the mode %s is stored with %q: %v", mode, got, err)
-		}
-	}
-}
-
 // Law: Accounts.doors_of_mode. A registered client (RFC 7591) has no mode, whatever its body says: it is stored NULL and both doors refuse it, as they
 // refuse a metadata-document client (no row); an admin's patch to open admits it.
 func TestRegisteredClientHasNoMode(t *testing.T) {

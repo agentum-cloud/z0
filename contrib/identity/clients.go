@@ -28,7 +28,7 @@ const (
 	authPost  = "client_secret_post"
 )
 
-// The sources of a client: a static one is declared by the deploy (WithClients) and is the only one the consent page presents as
+// The sources of a client: a static one is a seed record of the deploy ({"name", "resource": "oauth_client", "record"} of z0.WithSeed, made once at the first install) and is the only one the consent page presents as
 // the deploy's; an api one is created through the API by a person, an agent or a service (the Hook writes it, never the request); a dynamic one is
 // registered by the client itself (POST /register). The consent page says that every client but a static one made itself known.
 const (
@@ -42,7 +42,7 @@ const maxRedirects = 10
 
 // The sign-in modes of a client (its field signup): what an outside sign-in or an invitation may do through the client. closed admits neither,
 // invitation admits an accepted invitation, open admits that and a sign-up. There is no default and no mapping from a purpose to a mode: the
-// admin (or the deploy, by [ClientSpec.Signup]) picks one for each client. A registered (dynamic) client has none (NULL), which admits nothing.
+// admin (or the deploy, by the `signup` of a seed record) picks one for each client. A registered (dynamic) client has none (NULL), which admits nothing.
 const (
 	modeClosed     = "closed"
 	modeInvitation = "invitation"
@@ -75,7 +75,7 @@ func admitted(ctx context.Context, q queryer, clientID string, modes ...string) 
 // conditions on a create and list the fields a patch may change. A confidential client's secret is not here: it is the row of [OAuthClientSecret]
 // (a public, dynamic or CIMD client has none). The Hook of a delete ends every live grant of the client through the engine
 // (a delete of oauth_grant for each, as an inner write of the delete): the rows of oauth_grant must let the actor of the delete end them,
-// so a person who deletes a client needs a row for that; a client with 1000 grants or more is refused until [Module.EndGrantsOf].
+// so a person who deletes a client needs a row for that; a client with 1000 grants or more is refused until its grants are ended through the API (a /batch of their deletes).
 type OAuthClient struct {
 	z0.Schema
 	declared []string // the scopes the application declares (set by the module's Resources); nil: the Hook does not check them, issuance still does
@@ -97,7 +97,7 @@ func (OAuthClient) Fields() []z0.Field {
 		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and the rows admit it."),
 		z0.Enum("source").Values(sourceStatic, sourceAPI, sourceDynamic).Default(sourceAPI).Immutable().Comment("How the client was made: static by the operator, api through the API (written by the module, never by the request), dynamic by the client itself. A dynamic client never carries trusted or pkce_required false."),
 		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the module's own write; a registrant's rows leave it out."),
-		z0.String("actor").MaxLen(36).Optional().Immutable().Comment("The id of the user a machine acts as: a client with one signs in as itself (client_credentials) and has no redirect address. Set by the module's own write (WithClients); a registrant's rows leave it out."),
+		z0.String("actor").MaxLen(36).Optional().Immutable().Comment("The id of the user a machine acts as: a client with one signs in as itself (client_credentials) and has no redirect address. Set by an administrator's create (the rows of the app admit it); a registrant's rows leave it out."),
 		z0.String("owner").MaxLen(255).Optional().Immutable().Filter().Comment("The id of the user who registered the client."),
 		z0.Enum("signup").Values(modeClosed, modeInvitation, modeOpen).Optional().Filter().Comment("What a sign-in through this client may do for a person with no account: closed admits nothing, invitation admits the accept of an invitation, open admits that and a sign-up. Required at a create, with no default: the admin (or the deploy) picks it; a registrant's rows admit closed only. A registered client has none, which admits nothing; clearing it fails closed."),
 	}
@@ -123,7 +123,7 @@ func (o OAuthClient) Hook() z0.Hook {
 			return errors.New("a registration makes the one dynamic client it was given")
 		}
 		create := req.Op == z0.OpCreate
-		operated := req.Handler == moduleName // the module's own write (the static clients of the start): the values only it gives are its word
+		operated := req.Handler == moduleName // the module's own write (a static client, a seed record of the first install): the values only it gives are its word
 		if operated && (registering || create && (rec["client_id"] == nil || !same(rec["source"], sourceStatic))) {
 			return errors.New("the module makes a static client with the id it gives")
 		}
@@ -138,7 +138,7 @@ func (o OAuthClient) Hook() z0.Hook {
 		case operated: // the module made the client_id and the source (static), and is no owner
 		case create:
 			rec["client_id"], rec["owner"] = randomID(24), ownerOf(req.Actor)
-			rec["source"] = sourceAPI // whatever the body says: static is the module's alone (WithClients), dynamic is made by POST /register
+			rec["source"] = sourceAPI // whatever the body says: static is the module's alone (a seed record), dynamic is made by POST /register
 		}
 		switch {
 		case registering: // a registered client has no mode, whatever its body says; the admin's patch may give one
@@ -220,7 +220,7 @@ const grantsPage = 200 // the most the Reader of a Hook lists at once
 // row of the app hides one from the list). Each is judged as the delete is, with the delete as Outer, so a row of the app that refuses the grant's
 // delete fails the client's delete, loudly, and leaves the client and every grant as they were. The trigger of the grant ends its tokens; the
 // trigger of the client revokes the rest. A delete ends fewer than grantsPerDelete grants (the writes one chain may queue, its own among them): a client with that many or more is
-// refused, before anything is queued, with an error that says to end the grants first with [Module.EndGrantsOf], which does it in batches.
+// refused, before anything is queued, with an error that says to end the grants first through the API (a /batch of their deletes).
 func endGrantsOfClient(ctx context.Context, clientID string) error {
 	if clientID == "" {
 		return nil
@@ -249,7 +249,7 @@ func endGrantsOfClient(ctx context.Context, clientID string) error {
 		}
 		switch {
 		case len(ids) >= grantsPerDelete:
-			return fmt.Errorf("the client has %d live grants or more, more than one delete ends: end its grants first with the identity module's EndGrantsOf, which ends them in batches, then delete the client", grantsPerDelete)
+			return fmt.Errorf("the client has %d live grants or more, more than one delete ends: end its grants first through the API (POST /batch with a delete of each grant, up to a thousand writes a request), then delete the client", grantsPerDelete)
 		case len(page) < grantsPage:
 			for _, id := range ids {
 				if err := w.Delete("oauth_grant", id); err != nil {
@@ -258,7 +258,7 @@ func endGrantsOfClient(ctx context.Context, clientID string) error {
 			}
 			return nil
 		case fresh == 0:
-			return errors.New("the client has more than 200 grants made at one instant: end them first with the identity module's EndGrantsOf")
+			return errors.New("the client has more than 200 grants made at one instant: end them first through the API (POST /batch with a delete of each grant)")
 		}
 	}
 }

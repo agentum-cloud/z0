@@ -170,7 +170,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		return e
 	})
 	if err == nil && out == proved && b.Purpose != purposeChange {
-		m.endLeftKeys(r.Context(), userID) // more keys than one Do ends (keysPerDo): they stopped authenticating at the commit; a failure is logged, the next Prune ends them
+		m.endLeftKeys(r.Context(), userID) // more keys than one Do ends (keysPerDo): they stopped authenticating at the commit; a failure is logged, the next hourly prune ends them
 	}
 	if err == nil {
 		o := "ok"

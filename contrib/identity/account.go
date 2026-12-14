@@ -234,7 +234,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	}); !done {
 		return
 	}
-	m.endLeftKeys(ctx, c.id) // the keys, consents and links that stopped authenticating at the commit (more than one Do ends): a failure is logged, the next Prune ends them
+	m.endLeftKeys(ctx, c.id) // the keys, consents and links that stopped authenticating at the commit (more than one Do ends): a failure is logged, the next hourly prune ends them
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
 }

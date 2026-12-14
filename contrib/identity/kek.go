@@ -18,7 +18,7 @@ import (
 func isKEK(k []byte) bool  { return len(k) == 32 }
 func notKEK(k []byte) bool { return !isKEK(k) }
 
-// rewrapBatch is how many rows one transaction of [Module.Rewrap] reads and seals again.
+// rewrapBatch is how many rows one transaction of rewrap reads and seals again.
 const rewrapBatch = 100
 
 // The two places that hold a sealed secret, every row of them (a retired signing key and an unconfirmed factor too). read takes the id the
@@ -38,17 +38,19 @@ var sealedTables = []struct {
 
 type sealedRow struct{ ID, Name, Kind, Sealed string }
 
-// Rewrap seals every private signing key and every second factor secret that one of the previous key encryption keys of the module
+// rewrap seals every private signing key and every second factor secret that one of the previous key encryption keys of the module
 // ([WithPreviousKeyEncryptionKeys]) sealed again, under its current one ([WithKeyEncryptionKey]), in SERIALIZABLE batches; a row that the
 // current key already opens is left alone. It returns how many rows it sealed again and the rows that open with no key given (another key, or
-// a row copied from another place), which it does not touch. Nothing left to do is (0, none). Run it only when every running module holds the
-// current key: a module that has only an older key would go on sealing under it, and could not open what Rewrap wrote.
+// a row copied from another place), which it does not touch. Nothing left to do is (0, none). The start of the app runs it when a previous key is
+// given (a job: its writes are retried for startupBudget); run it only when every running module holds the current key: a module that has only
+// an older key would go on sealing under it, and could not open what rewrap wrote. It is no public method: a TOTP secret is credential material,
+// and a signing key reseals through its own action rewrap.
 //
 // A signing key is written as the module through the engine ([z0.AsHandler]): a patch of the key, judged by the rows of the app (docs/identity.md
 // "The rows the module needs"), with the Hook of the key, a new version and an outbox row for each key; ctx is the context of an app
 // ([z0.App.Context]). A key row that was deleted by hand (the key table refuses a delete) is not patched and not read: nothing can use it. The
 // second factors are the module's private table, written in the same way as before. A module without the provider reads no signing key.
-func (m *Module) Rewrap(ctx context.Context) (resealed int, unopened []string, err error) {
+func (m *Module) rewrap(ctx context.Context) (resealed int, unopened []string, err error) {
 	if !isKEK(m.opt.kek) || slices.ContainsFunc(m.opt.previousKEKs, notKEK) {
 		return 0, nil, errors.New("identity: a key encryption key is 32 bytes")
 	}
