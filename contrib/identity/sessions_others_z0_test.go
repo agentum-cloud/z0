@@ -169,7 +169,8 @@ func TestEndOtherSessionsKeepsCurrentKeysAndGrants(t *testing.T) {
 	}
 }
 
-// A key, whatever its scopes, ends no session (403, nothing changed); the id of another person is 404, as an unknown one. No If-Match is asked.
+// A key or a token issued to an application, whatever its scopes, ends no session, changes no password and starts no change of address (403,
+// nothing changed); the id of another person is 404, as an unknown one. No If-Match is asked.
 func TestAKeyOrAConnectorEndsNoSession(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
@@ -178,20 +179,37 @@ func TestAKeyOrAConnectorEndsNoSession(t *testing.T) {
 	a1 := s(first, "access_token")
 	_, second := r.do2(t, "ann@example.com")
 	key := s(r.mint(t, a1, `{"name":"k","kind":"agent","scopes":["notes:read","users:read"],"audience":["`+resource+`"]}`, 201), "key")
-	if c, out, _ := r.do(t, "POST", endOthers(id), key, ""); c != 403 {
-		t.Errorf("a key: %d %v", c, out)
-	}
-	if c, out, _ := r.do(t, "POST", endOthers(bobID), a1, ""); c != 404 {
-		t.Errorf("another person's id: %d %v", c, out)
-	}
-	if c, out, _ := r.do(t, "POST", endOthers("00000000-0000-4000-8000-000000000001"), a1, ""); c != 404 {
-		t.Errorf("an unknown id: %d %v", c, out)
+	connector := clientToken(t, r, id, "app", "users:end_other_sessions", "users:change_password", "users:change_email")
+	hash, otps := r.hashOf(t, id), r.count(t, `SELECT count(*) FROM identity.otp`)
+	for _, a := range []struct{ action, body string }{
+		{"end_other_sessions", ""},
+		{"change_password", `{"new":"a brand new password"}`},
+		{"change_email", `{"email":"new@example.com"}`},
+	} {
+		path := func(user string) string { return "/users/" + user + "/" + a.action }
+		for name, tok := range map[string]string{"a key": key, "a connector token": connector} {
+			if c, out, _ := r.do(t, "POST", path(id), tok, a.body); c != 403 {
+				t.Errorf("%s at %s: %d %v", name, a.action, c, out)
+			}
+		}
+		if c, out, _ := r.do(t, "POST", path(bobID), a1, a.body); c != 404 {
+			t.Errorf("%s of another person's id: %d %v", a.action, c, out)
+		}
+		if c, out, _ := r.do(t, "POST", path("00000000-0000-4000-8000-000000000001"), a1, a.body); c != 404 {
+			t.Errorf("%s of an unknown id: %d %v", a.action, c, out)
+		}
 	}
 	if c, _, _ := r.do(t, "GET", "/users/"+id, second, ""); c != 200 {
 		t.Errorf("the other login after the refusals: %d", c)
 	}
 	if c, _, _ := r.do(t, "GET", "/users/"+bobID, s(bob, "access_token"), ""); c != 200 {
 		t.Errorf("bob's login after the refusals: %d", c)
+	}
+	if got := r.hashOf(t, id); got != hash {
+		t.Error("a refused change of password changed the hash")
+	}
+	if n := r.count(t, `SELECT count(*) FROM identity.otp`); n != otps {
+		t.Errorf("a refused change of address made a challenge (%d, were %d)", n, otps)
 	}
 }
 
@@ -211,6 +229,17 @@ func TestADenyRowOnSessionDeleteStopsNoBrake(t *testing.T) {
 	}
 	if n := r.liveRecords(t, id); n != 1 {
 		t.Errorf("%d records of ann live, want the current one", n)
+	}
+	// the password change is a brake too: the deny row of session stops neither it nor the end of the other logins it makes
+	_, third := r.do2(t, "ann@example.com")
+	if c, out, _ := r.do(t, "POST", poPath(id, "change_password"), a1, `{"new":"a brand new password"}`); c != 204 {
+		t.Fatalf("the rows of session deny every delete, the password change: %d %v", c, out)
+	}
+	if c, _, _ := r.do(t, "GET", "/users/"+id, third, ""); c != 401 {
+		t.Errorf("the other login after the password change: %d", c)
+	}
+	if n := r.liveRecords(t, id); n != 1 {
+		t.Errorf("%d records of ann live after the password change, want the current one", n)
 	}
 }
 

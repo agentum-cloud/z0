@@ -120,7 +120,7 @@ Send no `Authorization` header to `/token` or `/revoke`: the token goes in the f
 `POST {Prefix}/revoke` (and `POST /revoke` with `Config.Issuer`), form body `token=...`: 200 `{}` for a token that is none or unknown (RFC 7009), 400 `invalid_request` for a missing or empty token. A client authenticates
 as at `/token` (`client_id`, and its secret) and revokes only the tokens it was issued (a token issued to another party is 400 `unauthorized_client` and untouched); a request that names no client revokes a login's token or key. A refresh
 token ends its family, an access token of a client that token only, one of a login its family; a key is deleted. It answers 503 when the write failed. With
-the provider on, core's `GET /oauth_grants?expand=oauth_client` and `DELETE /oauth_grants/{id}` list and end the person's consents, and `GET /account` is the page for the same (docs/identity.md). A person ends their other logins with `POST /users/{id}/end_other_sessions` (the module's first route override; the app's `user` table needs the row `identity-ends-others`), and the page ends a session as the handler `identity` for the person: its row is one of `session` (`$request.handler` `identity`, kind `person`), and `$request.auth_age` is not set there.
+the provider on, core's `GET /oauth_grants?expand=oauth_client` and `DELETE /oauth_grants/{id}` list and end the person's consents, and `GET /account` is the page for the same (docs/identity.md). A person ends their other logins with `POST /users/{id}/end_other_sessions` (the module's first route override; the app's `user` table needs the row `identity-own-user`, which admits `change_password` and `change_email` too), and the page ends a session as the handler `identity` for the person: its row is one of `session` (`$request.handler` `identity`, kind `person`), and `$request.auth_age` is not set there.
 The revoke route is public (no `Authorization`), described in `/openapi.json` (with a token, like every path under `WithAuth`),
 and its body is at most 16 KiB; the query string is never read.
 
@@ -224,11 +224,11 @@ and `/email`, and the same for an address that has no user. A later send never c
   the address, revokes **every** token and key, ends every other open code and answers a login; `change` swaps the address of the user who
   asked for it (stored as typed, its match key in lower case; 204, no session) and tells the **old** address; if another user has the address by then it is a 409 `email_taken`, after
   the proof, and the code is spent.
-- `POST /password` (Bearer, an access token of the module: a key or a refresh token is refused) `{"current"?,"new"}`: needs the current
+- `POST /users/{id}/change_password` (Bearer, an access token of the module: a key, a token issued to a client or a refresh token is refused; `{id}` is the caller's own, any other is 404; an override of the action `change_password`, judged by the row `identity-own-user`) `{"current"?,"new"}`: needs the current
   password OR a login within the last 10 minutes (`auth_time`, which a refresh copies and never renews; a token with none is stale; 401
   `insufficient_user_authentication`, the step-up of RFC 9470 with `max_age="600"`). It revokes the user's **other** sessions (the caller's family and the keys stay), ends the user's open codes, tells the
   address (`password_changed`) and answers 204. A user with no password sets one this way when the login is fresh.
-- `POST /email` (Bearer, access token) `{"email","current"?}`, the same freshness rule: 202 `{"challenge","expires_in"}` whether the new
+- `POST /users/{id}/change_email` (Bearer, access token; the override of `change_email`, the same row and the same id rule) `{"email","current"?}`, the same freshness rule: 202 `{"challenge","expires_in"}` whether the new
   address is free or taken (for a taken one the row has no user and no mail is sent). The code goes to the NEW address; `POST /otp/verify`
   with purpose `change` completes it, but only while the session that asked for it is alive.
 
