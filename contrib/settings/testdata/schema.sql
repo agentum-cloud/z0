@@ -290,6 +290,33 @@ CREATE INDEX "flow_scans_created_at_id_idx" ON "flow_scans" ("created_at", "id")
 
 CREATE INDEX "flow_scans_updated_at_id_idx" ON "flow_scans" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE TABLE "flow_tasks" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "schedule_started_at" timestamptz NOT NULL,
+  "due_at" timestamptz NOT NULL,
+  "flow_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "flow_tasks_flow_id_schedule_started_at_key" ON "flow_tasks" ("flow_id", "schedule_started_at") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_tasks_created_at_id_idx" ON "flow_tasks" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_tasks_updated_at_id_idx" ON "flow_tasks" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_tasks_due_at_created_at_id_idx" ON "flow_tasks" ("due_at", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_tasks_flow_id_created_at_id_idx" ON "flow_tasks" ("flow_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
 CREATE TABLE "approval_requests" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
@@ -436,6 +463,9 @@ CONSTRAINT "flow_waits_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES 
 
 ALTER TABLE "flow_scans" ADD
 CONSTRAINT "flow_scans_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_tasks" ADD
+CONSTRAINT "flow_tasks_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 
 ALTER TABLE "approvals" ADD
 CONSTRAINT "approvals_approval_request_id_fkey" FOREIGN KEY ("approval_request_id") REFERENCES "approval_requests" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;

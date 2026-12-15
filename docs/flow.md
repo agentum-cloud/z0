@@ -10,7 +10,7 @@ person; a run can be paused, resumed, retried, terminated and compensated, and a
 
 **The flow engine needs PostgreSQL**, as every app of z0 does: it relies on SERIALIZABLE writes, a row lock inside them and the outbox.
 
-## The six resources
+## The seven resources
 
 | Resource | What it is |
 |---|---|
@@ -20,13 +20,16 @@ person; a run can be paused, resumed, retried, terminated and compensated, and a
 | `flow_steps` | one try of one step of a run, with its `outcome`; `sends`, `sent_at` and `last_sent_at` (the sends of its call, by the database's clock), and who settled an unknown outcome and when (`settled_by`, `settled_kind`, `settled_via`, `settled_at`); written by the engine, read by people |
 | `flow_waits` | the wait of a run for a record, with its absolute `deadline` and its `status`; written by the engine, read by people |
 | `flow_scans` | the scan state of an `at` version, one row for each version (`flow_version_id`, unique): `scanned_until`, the cursor, and `scan_reach`, the end of the latest scan that began; written by the engine, read by people; deleted with its version |
+| `flow_tasks` | what the end of a flow's schedule leaves for a person: `flow_id`, `schedule_started_at` (the start of the schedule that ended) and `due_at` (the first due instant of it that no run fired), unique on the flow and the start; made by the activation that ends the schedule, never written; a person closes one by deleting it ("Schedules") |
 
 Like every resource they are **closed** until a permission table opens them. The first tables of an app that has owners
 ([policy.md](policy.md), "The first policy") open them: an owner reads and authors flows and versions, activates flows, starts a run by hand and reads
 runs, steps, waits and scans; nobody writes a step, a wait or a scan, and **no row opens an action of a run**: who may `pause`, `resume`, `retry`, `terminate`,
 `compensate` or `settle` a run is a row an app adds to the table of `flow_runs` ("Who may move a run" below). The same tables let
 the engine's own requests through (`$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
-before these tables existed has the six closed until it writes them. A table of `flow_scans` an app writes itself needs the row of the seed that lets the engine
+before these tables existed has the seven closed until it writes them. The seed opens no row of `flow_tasks`: who reads and deletes the tasks is
+a row an app adds. The seed's row `engine` of `flow_runs` names `retry`, the move the engine makes after a settle that landed ("Settle"): a table of
+`flow_runs` an app writes itself needs it too, or a person's `retry` goes on in its place. A table of `flow_scans` an app writes itself needs the row of the seed that lets the engine
 `get`, `list`, `create` and `patch` it (`engine`: `$request.handler` `z0_flow`): without it the engine cannot write the scan state of a date trigger, and no date makes a
 run. The row `ends-with-version` of the seed (`delete` once the version of the row is gone, the cascade of the delete of the version) lets the version's delete end its scan row; a table of an app that has no such row refuses the delete of a version that was ever scanned (409 `referenced`). A schedule needs no such row: it keeps no cursor.
 
@@ -183,8 +186,13 @@ effect is made once. A refused call is an incident, with the steps already done 
   reads after another delivery committed a later instant makes no run; two creates that overlap may both commit, and then both runs are made, in the
   serial order of their instants, as two deliveries in a row make them. **A schedule is the flow's, not a version's**: while the versions in force one
   after another carry a schedule, every due instant from its start runs once (a missed window once, under the version in force when it fires), so a
-  window missed before a handover runs after it. When no version in force carries a schedule, the schedule ends; a later activation starts a new
-  schedule from its own instant and never fires what fell due before it. The start is `flows.schedule_started_at` (the instant of the activation that
+  window missed before a handover runs after it. When no version in force carries a schedule, the schedule ends with a task naming the first due
+  instant not fired; a later activation starts a new schedule from its own instant and never fires what fell due before it.
+- **The task of an end.** The activation that ends a schedule (of a version with no `schedule`, over one that had it) makes, in its own transaction,
+  one row of `flow_tasks`: the flow, the start of the schedule, and `due_at`, the next due instant after the later of the start and the latest run
+  of the schedule. So no due instant is lost silently, across any number of ends and new starts: each was run, or a task names the first that was
+  not. A task is unique on the flow and the start; no client and no handler makes one, none is written (`PUT` and `PATCH` have no route, a `POST`
+  is 422), and a person closes one by deleting it, as the rows of the table of `flow_tasks` let them. The start is `flows.schedule_started_at` (the instant of the activation that
   put a version with a schedule in force while none was; kept by a handover to a version with one, cleared by one with none; no client writes it):
   the create of a run refuses a due instant at or before it (422 `before_start`), and the row of an earlier activation, delivered late, ends. **A window that was missed** (the engine was down, or a
   version was activated late) holds several due instants and makes **one** run, for the last of them. The row ends when its version is no longer in force.
@@ -249,13 +257,16 @@ refused on `$old` and `$new` as on `$input`.
   `run:step:try`, and `undo` for the undo of a step, with its key `run:step:undo:try`. The write of the operation it calls reads the row of the run
   `FOR SHARE` in its own transaction and takes effect only while the run is `running` (a forward key; also while it is `compensating` and has no
   plan yet, for the one step that was sent and not answered), or `compensating` with its plan and the step in it (an undo key): a send that is already
-  on its way when `terminate` commits is refused (422, a fault `run_not_running`) and has no effect. The
+  on its way when `terminate` commits is refused (422, a fault `run_not_running`) and has no effect. The write also reads the row of the step the
+  call is of, and takes effect only while that row is of the run and the node and still `active`: a request of an older try still in flight (its row
+  answered, made `outcome_unknown`, or settled "not landed" and retried) is refused the same way, whatever the clocks. The
   refusal is never kept under the `Idempotency-Key`, and a key that already has an answer is replayed before the check, so the step the refusal
   left unknown is sent again, under the same key, if the run is run again. A run that is not there refuses too. The row of a step, and a wait,
   are made only for a run that is running; the row of an undo, only for a run that compensates with its plan, for a step in it.
 - **The sends of a step.** Each send of a call is recorded on its row before the request leaves, in a write of its own, by the database's clock:
-  `sends` counts them, `sent_at` is the first and `last_sent_at` the latest. The request's deadline is absolute, `last_sent_at` plus 30 seconds,
-  and L is twice that: no request of the step lands after `last_sent_at` + L. The step is sent again under its key only while now + L is before
+  `sends` counts them, `sent_at` is the first and `last_sent_at` the latest. The request's deadline is 30 seconds, counted both from the commit of
+  that write on the engine's clock and from `last_sent_at` on the database's, whichever ends first, and L is twice that: no request of the step lands
+  after `last_sent_at` + L, whatever the skew of the clocks. The step is sent again under its key only while now + L is before
   `sent_at` + the window its key is remembered in (23 hours); past it the same write makes the step `failed` with `outcome_unknown`, and nothing is
   sent. A row that was never sent (made, then the run paused) is never unknown: it is sent at resume as a first send, whatever the clock.
 - **A run that the driver cannot go on with** (it panics, or the api refuses a row of the run for a reason no waiting mends) is an incident, written in
@@ -295,10 +306,13 @@ what became of it, with the action `settle` of the run (from `incident`; `POST /
 - It is taken **once**, for the latest row of the node whose outcome is unknown, and only for a row that was sent; a second settle, a row that
   was answered or never sent, and a settle before `last_sent_at` + L (a request may still land; the fault says the instant) are 422 (`not_unknown`,
   `never_sent`, `in_flight`). Two settles at once: one wins, the other is 422.
-- **Landed**: the step is `completed` with those outputs, as its answer; `retry` goes on from the next step without sending it again, and
-  `compensate` undoes it, its undo reading the outputs the claim gave. **Not landed**: the step is `failed` with the code `not_landed`, a definite
-  no that no `expect` walks past; `retry` sends the step as the next try, under its own key (`run:step:<try+1>`), and `compensate` has nothing of
-  it to undo. Either way the run stays an `incident` until the next move.
+- **Landed**: the step is `completed` with those outputs, as its answer, and the run goes on by itself: the settle wakes the engine, which makes
+  the move `retry` as its own write (one outbox row; `retry`'s rules hold, so another step still unknown keeps the run an `incident`) and drives the
+  run from the next step. No `retry` ever sends a completed step again. A run moved after the settle (a person's `retry`, `compensate` or
+  `terminate`) is that move's; if the engine stops before its move, the run stays an `incident` with the step completed, and a person's `retry`
+  goes on from the next step. `compensate` undoes the step, its undo reading the outputs the claim gave. **Not landed**: the step is `failed` with
+  the code `not_landed`, a definite no that no `expect` walks past, and the run stays an `incident`; `retry` sends the step as the next try, under
+  its own key (`run:step:<try+1>`), and `compensate` has nothing of it to undo.
 - The row records who settled (`settled_by`, `settled_kind`, `settled_via`) and when (`settled_at`, the database's clock). The run keeps the claim
   (`settled`).
 - **z0 trusts the claim.** Look at the target after the instant z0 shows (`last_sent_at` + L), never before: a wrong "not landed" pays twice, a
