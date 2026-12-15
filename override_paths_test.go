@@ -107,7 +107,7 @@ func ovTok(scopes string) string { return "s." + base64.RawURLEncoding.EncodeToS
 // The tables of the override paths: four eyes on a dispatch (a request cited, with a vote of approve) and on an outbox retry; a patch of a
 // carrier that cites no request; a packet labelled no.
 const (
-	patchCited   = `{"key":"patch-cited","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.approval_request","eq":null}]},"then":{"effect":"deny"}}`
+	patchCited    = `{"key":"patch-cited","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.approval_request","eq":null}]},"then":{"effect":"deny"}}`
 	noPacketNo    = `{"key":"no-no","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"label","eq":"no"}]},"then":{"effect":"deny"}}`
 	approveVotes  = `[{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"}]}}}}]`
 	ovCarrierPath = "/carriers/"
