@@ -173,7 +173,7 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	// the action of docs/outbox.md that runs a dead message again (Store.Requeue), on a row the upgrade gave its message_id
 	var judged postgres.OutboxJudged
 	var due time.Time
-	if err := db.QueryRow(t.Context(), `SELECT message_id::text, status, attempts, last_error, due_at FROM z0_outbox WHERE id = $1::uuid AND handler = 'h'`, expired).Scan(&judged.MessageID, &judged.Status, &judged.Attempts, &judged.LastError, &due); err != nil {
+	if err := db.QueryRow(t.Context(), `SELECT message_id::text, status, attempts, last_error, due_at, revision FROM z0_outbox WHERE id = $1::uuid AND handler = 'h'`, expired).Scan(&judged.MessageID, &judged.Status, &judged.Attempts, &judged.LastError, &due, &judged.Revision); err != nil {
 		t.Fatal(err)
 	}
 	judged.Due = model.TimeText(due)
