@@ -23,7 +23,7 @@ import (
 type Tote struct{ Schema }
 
 func (Tote) Fields() []Field {
-	return []Field{String("title").MaxLen(20).Filter(), Int("rank").Optional().Filter(), String("note").MaxLen(20).Optional().Filter()}
+	return []Field{String("title").MaxLen(20).Filter(), Int("rank").Optional().Filter(), String("note").MaxLen(20).Optional().Filter(), Text("blob").Optional()}
 }
 func (Tote) Edges() []Edge { return []Edge{To("peer", Tote{}).Optional()} }
 func (Tote) Hook() Hook {
@@ -47,12 +47,16 @@ func (Tote) Hook() Hook {
 	}
 }
 
-// A Rib is a cascade child of a tote, and of a second one (other): a rib both of whose totes are members of one set delete is written once.
+// A Rib is a cascade child of a tote, and of a second one (other): a rib both of whose totes are members of one set delete is written once. A
+// rib may hang below another (up), a cascade too: a chain of them passes the depth bound.
 type Rib struct{ Schema }
 
-func (Rib) Fields() []Field { return []Field{String("label").MaxLen(20).Optional()} }
+func (Rib) Fields() []Field {
+	return []Field{String("label").MaxLen(20).Optional(), Text("blob").Optional()}
+}
 func (Rib) Edges() []Edge {
-	return []Edge{To("tote", Tote{}).Cascade().Ref("ribs"), To("other", Tote{}).Optional().Cascade().Ref("other_ribs")}
+	return []Edge{To("tote", Tote{}).Cascade().Ref("ribs"), To("other", Tote{}).Optional().Cascade().Ref("other_ribs"),
+		To("up", Rib{}).Optional().Cascade().Ref("downs")}
 }
 
 const (
@@ -67,11 +71,16 @@ const (
 )
 
 // setApp is an app of Tote and Rib on a scratch database under the rows given (tote's and rib's), with the handler set_watch, which gives
-// every write of both an outbox row, and the handler set_mod, a name the rows may give writes to. It answers the app's context, the pool and set_mod.
-func setApp(t *testing.T, tote, rib []string) (context.Context, *pgxpool.Pool, Handler) {
+// every write of both an outbox row, and the handler set_mod, a name the rows may give writes to; inputs are the inputs of tote's table. It answers
+// the app's context, the pool and set_mod.
+func setApp(t *testing.T, tote, rib []string, inputs ...string) (context.Context, *pgxpool.Pool, Handler) {
 	t.Helper()
 	tbl := func(res string, rows []string) string {
-		return `{"name":"t-` + res + `","resource":"` + res + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
+		in := ""
+		if res == "tote" {
+			in = `"inputs":[` + strings.Join(inputs, ",") + `],`
+		}
+		return `{"name":"t-` + res + `","resource":"` + res + `","table":{"hit":"PRIORITY",` + in + `"outputs":[{"name":"effect","values":["deny","allow"]},` +
 			`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
 	}
 	_, watch := plugHandler(Handler{Name: "set_watch", Resources: []string{"tote", "rib"}, Func: func(context.Context, http.Handler, Event) error { return nil }})
@@ -180,33 +189,45 @@ func TestAHandlersSetIsEveryMatchOrNothing(t *testing.T) {
 }
 
 // Go-must 2 (SetWrite.set_is_each): every member is judged as its own delete or patch is, before any write, and one refusal refuses the whole: a
-// row (a locked tote), the Hook (a hooked tote) and a cascade child whose row refuses (a stuck rib): nothing is written, no outbox row.
+// row (a locked tote), the Hook (a hooked tote), a cascade child whose row refuses (a stuck rib) and the depth bound (a chain of five ribs below
+// the third tote, one level past maxDepth; its ribs name a tote outside the set): nothing is written, no outbox row.
 func TestASetWriteRefusedForOneMemberWritesNothing(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		third map[string]any
-		rib   string // the label of a rib of the third tote, "" for none
+		ribs  []string // the labels of a chain of ribs below the third tote, the first its child, each next one below the last
 	}{
-		{"a row", map[string]any{"title": "locked", "note": "batch"}, ""},
-		{"the hook", map[string]any{"title": "hooked", "note": "batch"}, ""},
-		{"a child's row", map[string]any{"title": "box", "note": "batch"}, "stuck"},
+		{"a row", map[string]any{"title": "locked", "note": "batch"}, nil},
+		{"the hook", map[string]any{"title": "hooked", "note": "batch"}, nil},
+		{"a child's row", map[string]any{"title": "box", "note": "batch"}, []string{"stuck"}},
+		{"the bound", map[string]any{"title": "box", "note": "batch"}, []string{"1", "2", "3", "4", "5"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			ctx, pool, _ := setApp(t, []string{allowRow, toteLocked}, []string{allowRow, ribStuck})
-			ids := totes(t, ctx, map[string]any{"title": "box", "note": "batch"}, map[string]any{"title": "box", "note": "batch"}, c.third)
-			if c.rib != "" {
-				if err := Do(ctx, As(ann), func(tx Tx) error {
-					_, err := tx.Create("rib", map[string]any{"tote_id": ids[2], "label": c.rib})
-					return err
-				}); err != nil {
-					t.Fatal(err)
+			ids := totes(t, ctx, map[string]any{"title": "box", "note": "batch"}, map[string]any{"title": "box", "note": "batch"}, c.third, map[string]any{"title": "home"})
+			if err := Do(ctx, As(ann), func(tx Tx) error {
+				up := ""
+				for _, label := range c.ribs {
+					rib := map[string]any{"tote_id": ids[2], "label": label}
+					if up != "" { // below the last rib, and of the home tote, so the third tote reaches it through the chain alone
+						rib = map[string]any{"tote_id": ids[3], "up_id": up, "label": label}
+					}
+					rec, err := tx.Create("rib", rib)
+					if err != nil {
+						return err
+					}
+					up, _ = rec["id"].(string)
 				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
 			}
 			before := liveTotes(t, pool)
-			if err := Do(ctx, As(ann), func(tx Tx) error { _, err := tx.DeleteWhere("tote", Eq("note", "batch")); return err }); err == nil {
-				t.Error("the delete of a set with a refused member committed")
+			err := Do(ctx, As(ann), func(tx Tx) error { _, err := tx.DeleteWhere("tote", Eq("note", "batch")); return err })
+			if ref, deep := errors.AsType[*engine.Referenced](err); err == nil || c.name == "the bound" && (!deep || !ref.Cascade) {
+				t.Errorf("the delete of a set with a refused member: %v, want refused (the bound: 409 referenced, nested too deep)", err)
 			}
 			if c.name == "a row" {
 				if err := Do(ctx, As(ann), func(tx Tx) error {
@@ -249,6 +270,61 @@ func TestASetIsJudgedOnItsSnapshot(t *testing.T) {
 	}
 	if got := liveTotes(t, pool); got != "" {
 		t.Errorf("live after the set: %q", got)
+	}
+}
+
+// R-1 with a rule (SetWrite Go-must 2: a count of the rule over the same table, "not the user's last grant" over a set of two): the row keeps the
+// last live tote titled "last"; the deletes one by one refuse the second, and the set of the two, each judged on the snapshot where the other is
+// live, goes.
+func TestARuleOverTheSameTableJudgesASetOnItsSnapshot(t *testing.T) {
+	t.Parallel()
+	others := `{"name":"others","value":{"count":{"resource":"tote","where":{"all":[{"field":"title","eq":"last"},{"field":"id","ne":{"ref":"$record.id"}}]}}}}`
+	keepLast := `{"key":"keep-last","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"title","eq":"last"},{"field":"$input.others","eq":0}]},"then":{"effect":"deny"}}`
+	ctx, pool, _ := setApp(t, []string{allowRow, keepLast}, []string{allowRow}, others)
+	ids := totes(t, ctx, map[string]any{"title": "last"}, map[string]any{"title": "last"})
+	err := Do(ctx, As(ann), func(tx Tx) error {
+		for _, id := range ids {
+			if _, err := tx.Delete("tote", id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("the deletes one by one of the last two: %v, want ErrForbidden: the control proves nothing", err)
+	}
+	var n int
+	if err := Do(ctx, As(ann), func(tx Tx) (err error) { n, err = tx.DeleteWhere("tote", Eq("title", "last")); return err }); err != nil || n != 2 {
+		t.Errorf("the set of the two: %d %v", n, err)
+	}
+	if got := liveTotes(t, pool); got != "" {
+		t.Errorf("live after the set: %q", got)
+	}
+}
+
+// M1 (SetWrite.handler_set_exact, Reference.cascade_is_chain): a set and a cascade go whole past the 8 MiB at which the store cuts a page: 600 totes
+// of 20 KB, and 600 ribs of 20 KB below one tote, are each more than one page cut short by its bytes; every match is deleted and none stays live.
+func TestASetAndACascadeOfLargeRecordsGoWhole(t *testing.T) {
+	t.Parallel()
+	ctx, pool, _ := setApp(t, []string{allowRow}, []string{allowRow})
+	parent := totes(t, ctx, map[string]any{"title": "parent"})[0]
+	for _, q := range []string{
+		`INSERT INTO totes (id, version, created_at, updated_at, title, blob) SELECT gen_random_uuid(), 1, now(), now(), 'big', repeat('x', 20000) FROM generate_series(1, 600)`,
+		`INSERT INTO ribs (id, version, created_at, updated_at, tote_id, blob) SELECT gen_random_uuid(), 1, now(), now(), '` + parent + `', repeat('x', 20000) FROM generate_series(1, 600)`,
+	} {
+		if _, err := pool.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n int
+	if err := Do(ctx, As(ann), func(tx Tx) (err error) { n, err = tx.DeleteWhere("tote", Eq("title", "big")); return err }); err != nil || n != 600 {
+		t.Errorf("the set of 600 large totes: %d %v, want 600", n, err)
+	}
+	if err := Do(ctx, As(ann), func(tx Tx) error { _, err := tx.Delete("tote", parent); return err }); err != nil {
+		t.Errorf("the delete of a tote with 600 large ribs: %v", err)
+	}
+	if live := numberOf(t, pool, `SELECT (SELECT count(*) FROM totes WHERE deleted_at IS NULL) + (SELECT count(*) FROM ribs WHERE deleted_at IS NULL)`); live != 0 {
+		t.Errorf("%d totes and ribs live", live)
 	}
 }
 

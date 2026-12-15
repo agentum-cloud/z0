@@ -268,7 +268,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the trigger identity.client_deleted still ends the grants of a deleted client in SQL, which no row of the application judges: apply " + clientDeletedMigration + " of identity.Migrations() (the delete of a client then ends them through the engine)")
 		}
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, hash: newHasher()} //mutant:equivalent const-swap the slots of the fetches (8) and the mails (64) are tuning bounds the tests read by cap(); no contract names the numbers
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, hash: newHasher()}
 	m.thr = &throttle{m: m}
 	m.self, m.plug = z0.WithPlugin(m.plugin())
 	dummy, err := m.hash.make(ctx, "dummy password never matched")

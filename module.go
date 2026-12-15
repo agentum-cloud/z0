@@ -52,9 +52,11 @@ func AsHandler(h Handler) Authority {
 // request's context), never one it builds. In the handler of an override route the request's own actor and Via are covered as for [As]: the scope
 // of the row was asked once, and the Do's writes ask none (the rows judge them); a Principal the module builds with that actor and Via is
 // covered too, whatever its Scopes and CheckScopes, which widens nothing (the module chooses its Principal and the rows judge every write). The start check of the Needs asks as the zero actor, so a row a Need relies on tests
-// $request.handler, never the kind. A Handler the app did not register, or a Principal [As] refuses, cannot act.
+// $request.handler, never the kind. A Handler the app did not register, or a Principal [As] refuses, cannot act. The Do records the principal the
+// verifier of the request it starts from gave, login claims included, out of reach of the module's code: only [Allowed] of the owner reads it.
 func AsHandlerFor(h Handler, p Principal) Authority {
 	return Authority{func(ctx context.Context) (context.Context, bool) {
+		rec := verified(ctx)
 		ctx, ok := AsHandler(h).ctx(ctx)
 		if !ok {
 			return nil, false
@@ -63,8 +65,25 @@ func AsHandlerFor(h Handler, p Principal) Authority {
 		if !ok {
 			return nil, false
 		}
-		return engine.UnderOverride(ctx), true // Law: Replay.override_do_is_inner
+		return context.WithValue(engine.UnderOverride(ctx), recordedKey{}, rec), true // Law: Replay.override_do_is_inner
 	}}
+}
+
+// recordedKey holds, on the context of a Do of [AsHandlerFor], the principal the verifier gave the request the Do started from (a *Principal,
+// nil for none). A Do of [As] holds it too, nil: the actor of an authority's context is never a verifier's. Only z0 sets it.
+type recordedKey struct{}
+
+// verified is the principal the edge's verifier placed on ctx ([PrincipalFrom], its login claims included), nil off a request (a job, a purge)
+// and on a context whose actor an authority built ([As], [AsHandlerFor]).
+// Law: ModuleWrite.only_owner_asks
+func verified(ctx context.Context) *Principal {
+	if _, built := ctx.Value(recordedKey{}).(*Principal); built {
+		return nil
+	}
+	if p, ok := PrincipalFrom(ctx); ok {
+		return &p
+	}
+	return nil
 }
 
 // plugStart: see Plugin.Start.

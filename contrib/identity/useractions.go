@@ -39,7 +39,7 @@ func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error 
 // factorReset is the override of the action factor_reset of the user, POST /users/{id}/factor_reset: an administrator's (the request's principal, its
 // login claims included). One SERIALIZABLE Do of the module acting for the administrator (so the event and updated_by name them) asks the rows
 // first, as the administrator, the action itself (z0.Allowed in the module's own Do passes the claim: the rows judge the action as if no module
-// claimed it, Actions.only_owner_asks). A refusal answers 404 when the rows do not let the administrator get the user either (as an unknown one,
+// claimed it, as the principal the request's verifier gave, with its login: ModuleWrite.only_owner_asks). A refusal answers 404 when the rows do not let the administrator get the user either (as an unknown one,
 // as core's route does), else 403, or the 401 of a step-up (a login too old, of too few methods) or the 403 insufficient_scope the API gives.
 // Then [Module.resetFactor] makes the whole reset in
 // that transaction; any refusal of its writes (a row of the app that refuses or hides from the module the delete of a key, a grant or a link) fails

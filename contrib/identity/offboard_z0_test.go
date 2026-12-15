@@ -702,7 +702,7 @@ func (o *offboard) unreset(t *testing.T, keys, grants int) {
 	}
 }
 
-// B' (18.7): the override judges the administrator by the rows of the action, asked with z0.Allowed in the module's own Do (Actions.only_owner_asks):
+// B' (18.7): the override judges the administrator by the rows of the action, asked with z0.Allowed in the module's own Do (ModuleWrite.only_owner_asks):
 // a login older than the row allows (auth_age lte 300) answers the 401 step-up of RFC 9470 that asks for a fresh login (max_age 0, the re-ask of the
 // judge), as core's route did, and writes nothing; a fresh login resets (204). Mutation: the step-up dropped from the refusal of z0.Allowed (a 403).
 func TestAStaleAdministratorsFactorResetIsAStepUp(t *testing.T) {
@@ -719,6 +719,25 @@ func TestAStaleAdministratorsFactorResetIsAStepUp(t *testing.T) {
 	_, tk := o.r.login(t, "bob@example.com", annPassword)
 	if c := o.act(t, s(tk, "access_token"), o.ann, "factor_reset"); c != 204 {
 		t.Errorf("a fresh administrator's factor reset: %d, want 204", c)
+	}
+}
+
+// G19 (ModuleWrite.only_owner_asks): the override's question judges the administrator's login as the request's verifier gave it. A row of the
+// action that needs mfa refuses bob's password login (403, or the 401 of a step-up) and writes nothing; the same token, once its login carries
+// mfa, resets (204).
+// Law: ModuleWrite.only_owner_asks
+func TestAnAdminRowThatNeedsMFAJudgesTheAdministratorsLogin(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	o.rows(t, `{"key":"admin-resets-mfa","when":{"all":[{"field":"$request.action","eq":"factor_reset"},{"field":"$request.amr","has":"mfa"},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`)
+	o.r.confirmed(t, o.annTok)
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 401 && c != 403 {
+		t.Errorf("an administrator whose login has no mfa: %d, want 401 or 403", c)
+	}
+	o.unreset(t, 0, 0)
+	o.r.sql(t, `UPDATE identity.token SET amr = '{pwd,otp,mfa}' WHERE actor = $1 AND kind = 'access'`, o.bob)
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
+		t.Errorf("an administrator whose login has mfa: %d, want 204", c)
 	}
 }
 

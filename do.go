@@ -57,7 +57,7 @@ func As(p Principal) Authority {
 		if !ok {
 			return nil, false
 		}
-		return engine.UnderOverride(ctx), true // Law: Replay.override_do_is_inner
+		return context.WithValue(engine.UnderOverride(ctx), recordedKey{}, (*Principal)(nil)), true // Law: Replay.override_do_is_inner
 	}}
 }
 

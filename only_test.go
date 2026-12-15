@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 )
@@ -204,8 +205,9 @@ func TestAnAppHookInsideTheHandlersDoKeepsTheMarkForAnOnlyCreate(t *testing.T) {
 }
 
 // An Only action is no control a person is offered, and z0.Allowed answers no for it, but to its owner asking inside its own Do for the
-// principal that Do acts for (Actions.only_owner_asks): then the rows judge it. In that Do for another principal, in a Do of AsHandler or As,
+// principal that Do acts for (ModuleWrite.only_owner_asks): then the rows judge it. In that Do for another principal, in a Do of AsHandler or As,
 // and outside a Do it stays refused.
+// Law: ModuleWrite.only_others_no
 func TestAnOnlyActionIsNoControlAndAllowedSaysNo(t *testing.T) {
 	t.Parallel()
 	w, h := onlyWorld(t, choreOnly)
@@ -237,6 +239,101 @@ func TestAnOnlyActionIsNoControlAndAllowedSaysNo(t *testing.T) {
 		if c.ok && err != nil || !c.ok && !errors.Is(err, ErrForbidden) {
 			t.Errorf("%s: Allowed of the rebase: %v, want allowed %v", name, err, c.ok)
 		}
+	}
+}
+
+// A Bastion's create is claimed by the handler bastions (G19's tests). Its rows: the handler's mark; mfa-admin with a login of mfa; kind-admin as a
+// person; age-admin with a login younger than five minutes. No row admits anyone else.
+type Bastion struct{ Schema }
+
+func (Bastion) Fields() []Field { return []Field{String("label").MaxLen(20).Default("")} }
+
+func init() {
+	rowsOf[reflect.TypeOf(Bastion{})] = `[{"key":"handler","when":{"field":"$request.handler","eq":"bastions"},"then":{"effect":"allow"}},` +
+		`{"key":"mfa","when":{"all":[{"field":"$actor.id","eq":"mfa-admin"},{"field":"$request.amr","has":"mfa"}]},"then":{"effect":"allow"}},` +
+		`{"key":"person","when":{"all":[{"field":"$actor.id","eq":"kind-admin"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},` +
+		`{"key":"fresh","when":{"all":[{"field":"$actor.id","eq":"age-admin"},{"field":"$request.auth_age","lt":300}]},"then":{"effect":"allow"}}]`
+}
+
+// G19 (ModuleWrite.only_owner_asks, only_others_no, owner_module_do_no): the owner's Allowed of its claimed create judges the principal the
+// request's verifier gave, recorded by the Do of AsHandlerFor, never the claims the module passes; the Do's principal and the recorded one must
+// both be who (actor, kind, via, and each login claim who carries); with nothing recorded the rows meet no login. Every other question is no.
+// Law: ModuleWrite.only_owner_asks
+// Law: ModuleWrite.only_others_no
+// Law: ModuleWrite.owner_module_do_no
+func TestTheOwnerJudgesTheVerifiedPrincipalNeverTheClaimsItPasses(t *testing.T) {
+	t.Parallel()
+	h, o := plugHandler(Handler{Name: "bastions", Only: []Need{{"bastion", OpCreate}}})
+	w := worldOf(t, postgresApp, []Interface{Bastion{}}, o, asAnnUnlessOwner)
+	base := w.app.Context(t.Context())
+	request := func(p Principal) context.Context { return authConfig{}.into(base, p) } // as the edge's verifier puts p on a request
+	create := Request{Resource: "bastion", Op: OpCreate, New: map[string]any{}}
+	now := time.Now().Unix()
+	mfa := map[string]any{"token_kind": "access", "amr": []string{"pwd", "otp", "mfa"}, "auth_time": now}
+	pwd := map[string]any{"token_kind": "access", "amr": []string{"pwd"}, "auth_time": now}
+	person := func(id string, claims map[string]any) Principal {
+		return Principal{Actor: id, Kind: KindPerson, Claims: claims}
+	}
+	mfaOn, mfaOff, mfaBare := person("mfa-admin", mfa), person("mfa-admin", pwd), person("mfa-admin", nil)
+	kindAdmin, ageAdmin := person("kind-admin", nil), person("age-admin", nil)
+	agent := Principal{Actor: "kind-admin", Kind: KindAgent}
+	viaBot := Principal{Actor: "kind-admin", Kind: KindPerson, Via: "bot"}
+	bob := person("bob", pwd)
+	ask := func(name string, ctx context.Context, a Authority, who Principal) error {
+		t.Helper()
+		var err error
+		if derr := Do(ctx, a, func(tx Tx) error { err = Allowed(tx.Context(), create, who); return nil }); derr != nil {
+			t.Fatalf("%s: the Do: %v", name, derr)
+		}
+		return err
+	}
+	for _, c := range []struct {
+		name string
+		ctx  context.Context
+		auth Authority
+		who  Principal
+		ok   bool
+	}{
+		{"an admin who logged in with mfa", request(mfaOn), AsHandlerFor(h, mfaOn), mfaOn, true},
+		{"an admin who logged in with mfa, asked with no claims", request(mfaOn), AsHandlerFor(h, mfaBare), mfaBare, true},
+		{"an admin who logged in without mfa", request(mfaOff), AsHandlerFor(h, mfaOff), mfaOff, false},
+		{"an admin who logged in without mfa, asked with no claims", request(mfaOff), AsHandlerFor(h, mfaBare), mfaBare, false},
+		{"an admin who logged in without mfa, asked with fabricated mfa claims", request(mfaOff), AsHandlerFor(h, mfaOn), mfaOn, false},
+		{"a Do off a request, asked with fabricated mfa claims", base, AsHandlerFor(h, mfaOn), mfaOn, false},
+		{"a person's Do, asked as that person", base, AsHandlerFor(h, kindAdmin), kindAdmin, true},
+		{"an agent's Do, asked as a person of the same actor", base, AsHandlerFor(h, agent), kindAdmin, false},
+		{"a Do with a via, asked with none", base, AsHandlerFor(h, viaBot), kindAdmin, false},
+		{"a Do for the admin started from bob's request", request(bob), AsHandlerFor(h, kindAdmin), kindAdmin, false},
+		{"a fresh login, recorded", request(person("age-admin", pwd)), AsHandlerFor(h, ageAdmin), ageAdmin, true},
+		{"nothing recorded, asked with a fresh auth_time", base, AsHandlerFor(h, ageAdmin), person("age-admin", pwd), false},
+		{"a row on the handler alone", base, AsHandlerFor(h, ann), ann, false},
+		{"the owner's AsHandler Do", request(mfaOn), AsHandler(h), mfaOn, false},
+		{"the admin's own As Do", request(mfaOn), As(mfaOn), mfaOn, false},
+		{"the owner's Do, asked of another principal", request(mfaOn), AsHandlerFor(h, mfaOn), kindAdmin, false},
+	} {
+		if err := ask(c.name, c.ctx, c.auth, c.who); c.ok && err != nil || !c.ok && !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s: Allowed of the claimed create: %v, want allowed %v", c.name, err, c.ok)
+		}
+	}
+	if err := Allowed(request(mfaOn), create, mfaOn); !errors.Is(err, ErrForbidden) {
+		t.Errorf("the admin's plain request, no Do: %v, want ErrForbidden", err)
+	}
+	// the claims PrincipalFrom answers are a copy: a module that writes mfa into them changes nothing of the request its Do records
+	ctx := request(mfaOff)
+	forged, _ := PrincipalFrom(ctx)
+	forged.Claims["amr"] = []string{"pwd", "otp", "mfa"}
+	if err := ask("a forged copy of the request's principal", ctx, AsHandlerFor(h, forged), mfaBare); !errors.Is(err, ErrForbidden) {
+		t.Errorf("an admin without mfa whose module wrote mfa into PrincipalFrom's claims: %v, want ErrForbidden", err)
+	}
+	// an AsHandlerFor whose context an As built records none (Do refuses it there; its authority would record nothing)
+	if err := Do(request(mfaOn), As(mfaOn), func(tx Tx) error {
+		actx, ok := AsHandlerFor(h, mfaOn).ctx(tx.Context())
+		if rec, _ := actx.Value(recordedKey{}).(*Principal); !ok || rec != nil {
+			t.Errorf("an AsHandlerFor under an As: %v, recorded %v, want none", ok, rec)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

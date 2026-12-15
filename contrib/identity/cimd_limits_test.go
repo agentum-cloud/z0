@@ -25,6 +25,9 @@ func TestStrangersCannotHoldTheReservedSlotsWithTheirOwnCachedDocuments_Spec_CIM
 	access := issued(t, r.m, r.client(), "ann@example.com")["access_token"].(string)
 	_, chal := pkce()
 	n := cap(r.m.cimdSlots)
+	if n != 8 { // docs/identity.md: eight fetches at once
+		t.Fatalf("%d fetch slots, want the eight the documentation names", n)
+	}
 	open := n - int(r.m.reg.cimdReserved.Get(context.Background()))
 	urls := make([]string, n)
 	for i := range n { // the stranger caches documents of his own while they answer fast

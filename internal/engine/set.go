@@ -15,7 +15,8 @@ import (
 // setPage is how many records one read of a set takes; the set itself has no bound.
 const setPage = 500 //mutant:equivalent const-swap the page size changes how many reads a set takes, never which records it holds
 
-// listAll is the ids of every live record of resource that q's filters pick, read setPage at a time in the order (created_at, id).
+// listAll is the ids of every live record of resource that q's filters pick, read setPage at a time in the order (created_at, id), until a read
+// finds none: a page of large records is cut short at model.PageBytes before the set ends, so a short page is no end.
 func listAll(tx model.Tx, resource string, q model.Query) ([]string, error) {
 	q.SortField, q.SortType, q.Limit = "created_at", model.Time, setPage
 	var ids []string
@@ -24,12 +25,12 @@ func listAll(tx model.Tx, resource string, q model.Query) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		if len(recs) == 0 {
+			return ids, nil
+		}
 		for _, rec := range recs {
 			id, _ := rec["id"].(string)
 			ids = append(ids, id)
-		}
-		if len(recs) < setPage {
-			return ids, nil
 		}
 		last := recs[len(recs)-1]
 		q.After = &model.Position{Value: last["created_at"], ID: fmt.Sprint(last["id"])}

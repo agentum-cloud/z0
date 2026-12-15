@@ -292,9 +292,9 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 type onlyAskerKey struct{}
 
 // AsOnlyOwner is ctx, the context of a question (z0.Allowed), marked as asked by the handler h inside its own Do for the principal that Do acts
-// for: the key check of Only passes h's entries, and the rows judge the question unmarked ($request.handler empty), with that principal's claims,
-// as if the action were not claimed. Only z0.Allowed sets it.
-// Law: Actions.only_owner_asks
+// for: the key check of Only passes h's entries, and the rows judge the question unmarked ($request.handler empty), as the principal the Do
+// recorded from its request's verifier (none: without login claims), as if the action were not claimed. Only z0.Allowed sets it.
+// Law: ModuleWrite.only_owner_asks
 func AsOnlyOwner(ctx context.Context, h string) context.Context {
 	return context.WithValue(ctx, onlyAskerKey{}, h)
 }

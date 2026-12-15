@@ -384,7 +384,7 @@ func TestACascadePastMaxDepthIsReferenced(t *testing.T) {
 // Law Reference.cascade_is_chain (C2 after 18.7): the children of an edge have no cap on their number, so one request's cascade is bounded by its
 // depth (TestACascadePastMaxDepthIsReferenced) and by its time: the request's context, whose deadline (30 s, cli.go requestTimeout) cancels the
 // statement on the server. A cascade whose context ends while it runs fails at its next statement and writes nothing: the team and every badge
-// stay live.
+// stay live, and no outbox row is left; the same delete with a live context goes, with its rows (the control).
 func TestACascadeEndsWithItsRequestsContextAndWritesNothing(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -420,10 +420,41 @@ func TestACascadeEndsWithItsRequestsContextAndWritesNothing(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := deleteIn(t, ctx, s, rs, "team", team); err == nil || judged.Load() < 10 {
+	on, err := model.EnableOutbox(rs, []model.OutboxHandler{{Name: "h"}}) // the delete's resources give every write an outbox row
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteIn(t, ctx, s, on, "team", team); err == nil || judged.Load() < 10 {
 		t.Fatalf("a cascade of 1,000 badges whose context ended after %d judgements: %v, want an error", judged.Load(), err)
 	}
 	liveAll(t, s, true, all...)
+	if n := pendingOf(t, s); n != 0 {
+		t.Errorf("%d outbox rows after a cascade its context ended, want none", n)
+	}
+	if err := deleteIn(t, t.Context(), s, on, "team", team); err != nil {
+		t.Fatalf("the same delete with a live context: %v", err)
+	}
+	if n := pendingOf(t, s); n != len(all) {
+		t.Errorf("%d outbox rows after the delete of the team and its badges, want %d: the control proves nothing", n, len(all))
+	}
+}
+
+// pendingOf claims every outbox row of the handler h and answers how many there were.
+func pendingOf(t *testing.T, s model.Store) (n int) {
+	t.Helper()
+	for {
+		ok := false
+		if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
+			_, ok, err = tx.Claim("r", "h", time.Now().AddDate(10, 0, 0), time.Minute)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			return n
+		}
+		n++
+	}
 }
 
 // deleteIn runs the delete of the record id of resource in its own transaction.

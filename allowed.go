@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"reflect"
 	"strings"
 	"unicode/utf8"
 
@@ -56,30 +57,47 @@ var ErrUndetermined = model.ErrUndetermined
 //
 // An entry of [Handler.Only] is refused to every question, as to every request that is not its owner's, with one exception: the owner judging
 // its caller. Asked with the context of the owner's own Do ([Tx.Context] of a [Do] of [AsHandlerFor]) for the principal that Do acts for (the same
-// Actor and Via; pass the request's own, [PrincipalFrom], whose login claims the question keeps), the question passes the claim and the rows
-// judge it as that principal's, unmarked, as if the action were not claimed: the override of an action asks so before it writes. Outside that
-// Do (a Hook, a question, any other context) or for any other principal it stays refused.
+// Actor, Kind and Via) the question passes the claim, and the rows judge it unmarked, as if the action were not claimed: the override of an action
+// asks so before it writes. When that Do started from a request, p must also be the principal the request's verifier gave (the same Actor, Kind
+// and Via, and each of the claims token_kind, auth_time and amr p carries the verified one: pass [PrincipalFrom] of the request), and the rows
+// judge THAT principal with its login, never the claims p carries; a Do off a request (a job) is judged as p without those claims, so a row that
+// reads the login refuses. Outside that Do (a Hook, a question, any other context) or for any other principal it stays refused.
 //
 //	if err := z0.Allowed(ctx, z0.Request{Resource: "order", Op: z0.OpCreate, New: rec}, who); err != nil {
 //		return err // who may not create it
 //	}
 func Allowed(ctx context.Context, req Request, p Principal) error {
 	req.Handler = "" // a caller's question is never marked: only z0's own (allowedAs) carries the mark of the write it asks for
-	if h := ownerAsking(ctx, p); h != "" {
-		ctx = engine.AsOnlyOwner(ctx, h)
+	if h, judged := ownerAsking(ctx, p); h != "" {
+		ctx, p = engine.AsOnlyOwner(ctx, h), judged
 	}
 	return allowedAs(ctx, req, p)
 }
 
-// ownerAsking is the handler of the Do whose own context ctx is when that Do acts for p ([AsHandlerFor]: its actor has p's Actor and Via): the
-// owner of an Only entry judging its caller. "" for any other context (no Do, a Hook, a question, a Do of [AsHandler] or [As]) and any other p.
-// Law: Actions.only_owner_asks
-func ownerAsking(ctx context.Context, p Principal) string {
+// ownerAsking is the handler of the Do whose own context ctx is when that Do acts for who ([AsHandlerFor]: its actor has who's Actor, Kind and
+// Via) and who is the principal the Do recorded from its request's verifier (the same Actor, Kind and Via, and each login claim who carries the
+// recorded one), with the principal the rows then judge: the recorded one, or who without its login claims when the Do recorded none. "" for any
+// other context (no Do, a Hook, a question, a Do of [AsHandler] or [As]) and any other who.
+// Law: ModuleWrite.only_owner_asks
+func ownerAsking(ctx context.Context, who Principal) (string, Principal) {
 	a := model.ActorFrom(ctx)
-	if _, inDo := ctx.Value(doKey{}).(*doState); !inDo || model.InHook(ctx) || model.IsQuestion(ctx) || a.Handler == "" || a.ID == "" || a.ID != p.Actor || a.Via != p.Via {
-		return ""
+	if _, inDo := ctx.Value(doKey{}).(*doState); !inDo || model.InHook(ctx) || model.IsQuestion(ctx) || a.Handler == "" || a.ID == "" ||
+		a.ID != who.Actor || a.Via != who.Via || a.Kind != who.Kind {
+		return "", who
 	}
-	return a.Handler
+	rec, _ := ctx.Value(recordedKey{}).(*Principal)
+	if rec == nil {
+		return a.Handler, withoutLogin(who)
+	}
+	if rec.Actor != who.Actor || rec.Via != who.Via || rec.Kind != who.Kind {
+		return "", who
+	}
+	for _, k := range verifierClaims {
+		if v, ok := who.Claims[k]; ok && !reflect.DeepEqual(v, rec.Claims[k]) {
+			return "", who
+		}
+	}
+	return a.Handler, *rec
 }
 
 // allowedAs is Allowed with req's handler mark kept: the create question of a version life (versionlife.MayCreate), whose req is the
@@ -149,12 +167,15 @@ func asPrincipal(ctx context.Context, p Principal) (context.Context, bool) {
 func withoutLogin(p Principal) Principal {
 	if p.Claims != nil {
 		p.Claims = maps.Clone(p.Claims)
-		delete(p.Claims, "token_kind")
-		delete(p.Claims, "auth_time")
-		delete(p.Claims, "amr")
+		for _, k := range verifierClaims {
+			delete(p.Claims, k)
+		}
 	}
 	return p
 }
+
+// verifierClaims are the claims only a verifier may set: the kind of the token and how and when its login was proven.
+var verifierClaims = [...]string{"token_kind", "auth_time", "amr"}
 
 // WriteInsufficientScope answers r when err, an error of [Allowed], refuses for scopes the token lacks: the 403 insufficient_scope the
 // API gives, with the scope member and, under WithAuth, the WWW-Authenticate challenge; and when it refuses for a login the rows would

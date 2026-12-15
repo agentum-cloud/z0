@@ -78,10 +78,13 @@ func ParseKind(s string) Kind { return model.ParseKind(s) }
 func NarrowKind(k, ceiling Kind) Kind { return model.NarrowKind(k, ceiling) }
 
 // PrincipalFrom returns the [Principal] that the verifier of [WithAuth] gave the request ctx belongs to; false on a public path, in an App
-// without WithAuth, and under a [WithActor] given after it (a new actor has no token).
+// without WithAuth, and under a [WithActor] given after it (a new actor has no token). Its Claims are a copy: changing them changes nothing of
+// the request.
 func PrincipalFrom(ctx context.Context) (Principal, bool) {
 	a := model.ActorFrom(ctx)
-	return principal(a), a.Token != nil
+	p := principal(a)
+	p.Claims = maps.Clone(p.Claims)
+	return p, a.Token != nil
 }
 
 // principal is the Principal of a: its token's part when it has one.
