@@ -24,8 +24,7 @@ const (
 // OutboxTable is the table of the outbox. It exists only in an app that registered a handler: Realm, DDL, Drift and
 // the PostgreSQL Store take it as an extra table. A row is one (message, handler): id is the event's, shared by the handlers, and message_id
 // (gen_random_uuid, unique) names this row alone: the resource outbox_message, its actions and the statements of an operator name it so, never by id,
-// which would reach the rows of the event's other handlers. enqueued_at is the database's clock at the insert (clock_timestamp), never the Go clock
-// that created_at carries (Event.At): when the database saw the row, for an operator; no statement of z0 reads it.
+// which would reach the rows of the event's other handlers.
 var OutboxTable = Table{
 	Name: "z0_outbox",
 	Columns: []Column{
@@ -34,11 +33,10 @@ var OutboxTable = Table{
 		{"status", "text", false}, {"attempts", "integer", false}, {"due_at", "timestamptz", false},
 		{"claimed_by", "text", true}, {"claimed_until", "timestamptz", true}, {"last_error", "text", true},
 		{"action", "text", true}, {"request_id", "text", true}, {"tags", "text[]", true}, {"internal_by", "text", true},
-		{"kind", "text", true}, {"via", "text", true}, {"message_id", "uuid", false}, {"enqueued_at", "timestamptz", false},
-		{"revision", "bigint", false},
+		{"kind", "text", true}, {"via", "text", true}, {"message_id", "uuid", false}, {"revision", "bigint", false},
 	},
 	PrimaryKey: []string{"id", "handler"},
-	Defaults:   map[string]string{"message_id": "gen_random_uuid()", "enqueued_at": "clock_timestamp()", "revision": "1"}, // PostgreSQL fills them: an insert names none, and a column added to a live table fills its rows
+	Defaults:   map[string]string{"message_id": "gen_random_uuid()", "revision": "1"}, // PostgreSQL fills them: an insert names none, and a column added to a live table fills its rows
 	Indexes: []Index{{Name: "z0_outbox_due_idx", Columns: []string{"handler", "due_at", "id"},
 		Where: "(status = ANY (ARRAY['pending'::text, 'claimed'::text]))"}, // the rows still to deliver: the table's tail
 		{Name: "z0_outbox_message_id_key", Columns: []string{"message_id"}, Unique: true}},
@@ -190,8 +188,8 @@ func CheckTags(tags []string) error {
 }
 
 // OutboxTx is the part of a Tx that keeps the outbox. Every time of a row is a parameter, never the database's clock, so a test
-// controls it; the exceptions are enqueued_at, which says when the database saw the row, and the liveness of an instance, whose heartbeat
-// and its age are PostgreSQL's alone (OutboxInstancesTable). A row is named by (id, handler) everywhere
+// controls it; the exception is the liveness of an instance, whose heartbeat and its age are PostgreSQL's alone (OutboxInstancesTable). A
+// row is named by (id, handler) everywhere
 // the runner reads it, and by message_id for an operator's retry or discard.
 type OutboxTx interface {
 	// EnqueueAll writes the rows ms (the ID and Handler of each set by the caller) as pending with no attempt, due at their At, in

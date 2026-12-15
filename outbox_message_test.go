@@ -54,9 +54,9 @@ func obApp(t *testing.T, v Verifier, rows string, more ...table) *obFix {
 func (f *obFix) row(handler, status string) string {
 	f.t.Helper()
 	var id string
-	err := f.db.QueryRow(f.t.Context(), `INSERT INTO z0_outbox (id, handler, resource, record_id, op, version, created_at, status, attempts, due_at, last_error, message_id, enqueued_at)
+	err := f.db.QueryRow(f.t.Context(), `INSERT INTO z0_outbox (id, handler, resource, record_id, op, version, created_at, status, attempts, due_at, last_error, message_id)
 		VALUES (gen_random_uuid(), $1::text, 'bare', gen_random_uuid(), 'create', 1, now(), $2::text, CASE WHEN $2::text = 'pending' THEN 0 ELSE 3 END, now(),
-		CASE WHEN $2::text = 'dead' THEN 'boom' END, gen_random_uuid(), clock_timestamp()) RETURNING message_id::text`, handler, status).Scan(&id)
+		CASE WHEN $2::text = 'dead' THEN 'boom' END, gen_random_uuid()) RETURNING message_id::text`, handler, status).Scan(&id)
 	if err != nil {
 		f.t.Fatal(err)
 	}

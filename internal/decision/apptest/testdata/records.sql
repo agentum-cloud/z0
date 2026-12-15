@@ -408,7 +408,6 @@ CREATE TABLE "z0_outbox" (
   "kind" text NULL,
   "via" text NULL,
   "message_id" uuid NOT NULL DEFAULT gen_random_uuid(),
-  "enqueued_at" timestamptz NOT NULL DEFAULT clock_timestamp(),
   "revision" bigint NOT NULL DEFAULT 1,
   PRIMARY KEY ("id", "handler")
 );

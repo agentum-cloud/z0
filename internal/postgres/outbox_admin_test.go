@@ -458,24 +458,6 @@ func TestARetriedRowIsClaimedFromZeroAndAPurgeKeepsTheDead(t *testing.T) {
 	}
 }
 
-// The clocks: enqueued_at is the database's, never the Go clock that created_at (Event.At) carries.
-func TestEnqueuedAtIsTheDatabaseClock(t *testing.T) {
-	t.Parallel()
-	a := newAdmin(t)
-	var before time.Time
-	if err := a.db.QueryRow(t.Context(), `SELECT clock_timestamp()`).Scan(&before); err != nil {
-		t.Fatal(err)
-	}
-	_, ids := a.rows("pending", "h") // its Event.At is base, in 2026-11
-	var created, enqueued, after time.Time
-	if err := a.db.QueryRow(t.Context(), `SELECT created_at, enqueued_at, clock_timestamp() FROM z0_outbox WHERE message_id = $1::uuid`, ids[0]).Scan(&created, &enqueued, &after); err != nil {
-		t.Fatal(err)
-	}
-	if !created.Equal(base) || enqueued.Before(before) || enqueued.After(after) {
-		t.Errorf("created_at %v enqueued_at %v, database clock %v to %v: want created_at the event's and enqueued_at the database's", created, enqueued, before, after)
-	}
-}
-
 // The statements of an operator, and the claim, the end and the purge of a runner, run at READ COMMITTED: a trigger notes the isolation level of
 // every change of z0_outbox that the store makes.
 func TestTheOutboxStatementsRunAtReadCommitted(t *testing.T) {

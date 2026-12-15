@@ -25,8 +25,8 @@ func TestADiffOfTheOutboxEndsWithTheView(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "migrations")
 	cfg := migrate.Config{Dir: dir, DevURL: dev}
 
-	old := model.OutboxTable // the table of the previous release: no message_id, no enqueued_at, no unique index on it
-	old.Columns = slices.DeleteFunc(slices.Clone(old.Columns), func(c model.Column) bool { return c.Name == "message_id" || c.Name == "enqueued_at" })
+	old := model.OutboxTable // the table of the previous release: no message_id, no unique index on it
+	old.Columns = slices.DeleteFunc(slices.Clone(old.Columns), func(c model.Column) bool { return c.Name == "message_id" })
 	old.Indexes = old.Indexes[:1]
 	// the file name is a timestamp of one second and the name: two diffs inside a second sort by name, so the names are in order
 	first, err := migrate.Diff(ctx, cfg, fixture, "a_start", old)
@@ -59,9 +59,9 @@ func TestADiffOfTheOutboxEndsWithTheView(t *testing.T) {
 	if strings.Count(string(text2), "VIEW") != 2 {
 		t.Errorf("want one DROP VIEW and one CREATE OR REPLACE VIEW:\n%s", text2)
 	}
-	// the columns carry their defaults, so PostgreSQL fills the rows that are there (G7 M1): an ADD COLUMN NOT NULL without one fails on a live table
-	if !strings.Contains(string(text2), `"message_id" uuid NOT NULL DEFAULT gen_random_uuid()`) || !strings.Contains(string(text2), `"enqueued_at" timestamptz NOT NULL DEFAULT clock_timestamp()`) {
-		t.Errorf("the upgrade does not give the columns their defaults:\n%s", text2)
+	// the column carries its default, so PostgreSQL fills the rows that are there (G7 M1): an ADD COLUMN NOT NULL without one fails on a live table
+	if !strings.Contains(string(text2), `"message_id" uuid NOT NULL DEFAULT gen_random_uuid()`) {
+		t.Errorf("the upgrade does not give the column its default:\n%s", text2)
 	}
 	if err := migrate.Check(ctx, cfg, fixture, model.OutboxTable); err != nil {
 		t.Errorf("after the diff: %v\nthe first file:\n%s\nthe second:\n%s", err, cut, text2)
@@ -85,9 +85,9 @@ func TestADiffOfTheOutboxEndsWithTheView(t *testing.T) {
 			}
 		}
 	}
-	var keyed, stamped bool
-	if err := db.QueryRow(`SELECT message_id IS NOT NULL, enqueued_at IS NOT NULL FROM z0_outbox`).Scan(&keyed, &stamped); err != nil || !keyed || !stamped {
-		t.Errorf("the row that was there has a key %v and an instant %v (%v), want both", keyed, stamped, err)
+	var keyed bool
+	if err := db.QueryRow(`SELECT message_id IS NOT NULL FROM z0_outbox`).Scan(&keyed); err != nil || !keyed {
+		t.Errorf("the row that was there has a key %v (%v), want one", keyed, err)
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM outbox_messages`).Scan(&n); err != nil { // what Store.needTable asks of the view

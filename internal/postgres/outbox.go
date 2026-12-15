@@ -17,8 +17,8 @@ import (
 
 // The statements of the outbox are built from model.OutboxTable and name every column they use (see keys.go). Every time of a row is
 // a parameter, never now(), so a test controls the clock (the liveness of an instance is the exception: its heartbeat and the claim's fence are
-// PostgreSQL's now() alone); enqueued_at is the one the database sets (its default, clock_timestamp()), and message_id is
-// its default gen_random_uuid(): the key of a row for an operator's retry or discard (outbox_admin.go). The insert names neither (model.OutboxTable.Defaults).
+// PostgreSQL's now() alone); message_id is its default gen_random_uuid(): the key of a row for an operator's retry or discard (outbox_admin.go).
+// The insert never names it (model.OutboxTable.Defaults).
 var (
 	outboxName = `"` + model.OutboxTable.Name + `"`
 	outboxSel  = selectList(model.OutboxTable)

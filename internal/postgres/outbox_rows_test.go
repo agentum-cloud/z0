@@ -42,7 +42,7 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	}
 	// the table as v0.3.0 made it: key (id), no handler column, the index on (due_at, id)
 	if _, err := db.Exec(t.Context(), `DROP VIEW outbox_messages; DROP INDEX z0_outbox_due_idx;
-		ALTER TABLE z0_outbox DROP CONSTRAINT z0_outbox_pkey, DROP COLUMN handler, DROP COLUMN tags, DROP COLUMN message_id, DROP COLUMN enqueued_at, ADD PRIMARY KEY (id);
+		ALTER TABLE z0_outbox DROP CONSTRAINT z0_outbox_pkey, DROP COLUMN handler, DROP COLUMN tags, DROP COLUMN message_id, ADD PRIMARY KEY (id);
 		CREATE INDEX z0_outbox_due_idx ON z0_outbox (due_at, id) WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]))`); err != nil {
 		t.Fatal(err)
 	}
