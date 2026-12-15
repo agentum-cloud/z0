@@ -478,7 +478,20 @@ func worldOptions(verify z0.Verifier) []z0.Option {
 
 // NewPooledWorld is NewWorld for a test that runs in parallel: the world has a database and a pool of its own (z0.WithPool), and sets no
 // environment variable (t.Setenv forbids t.Parallel). The default way of opening the pool stays under the tests of NewWorld.
-func NewPooledWorld(t *testing.T) *World {
+func NewPooledWorld(t *testing.T) *World { t.Helper(); return newPooledWorld(t, itemVerify) }
+
+// NewPooledWorldMCP is NewPooledWorld whose tokens are accepted on /mcp too (its audience beside the API's): a test that sends one write by
+// REST, MCP tools/call and /batch.
+func NewPooledWorldMCP(t *testing.T) *World {
+	t.Helper()
+	return newPooledWorld(t, func(ctx context.Context, tok string) (z0.Principal, error) {
+		p, err := itemVerify(ctx, tok)
+		p.Audience = append(p.Audience, itemAud+"/mcp")
+		return p, err
+	})
+}
+
+func newPooledWorld(t *testing.T, verify z0.Verifier) *World {
 	t.Helper()
 	cfg, err := pgxpool.ParseConfig(newItemDB(t, fixtureSQL))
 	if err != nil {
@@ -494,7 +507,7 @@ func NewPooledWorld(t *testing.T) *World {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close) // after the app closes, which leaves the pool open
-	return serve(t, []z0.Interface{fixture.Item{}}, append(worldOptions(itemVerify), z0.WithPool(pool))...)
+	return serve(t, []z0.Interface{fixture.Item{}}, append(worldOptions(verify), z0.WithPool(pool))...)
 }
 
 //go:embed testdata/fixture.sql

@@ -165,6 +165,7 @@ func (m *Module) pairWriter(fam string, p *pair) func(dtx z0.Tx, actor string, a
 // recordSession makes the record of the session of the family fam, in the transaction that issued its tokens (the trigger of the table reads
 // them). The module's own row lets it (z0.Handler.Needs), and the Hook of Session refuses any other maker.
 func recordSession(dtx z0.Tx, fam, user, kind string) error {
+	//z0vet:clock the session record's auth_time: the request's instant, the one clock of the marks; the now() comparisons are of identity.token's auth_time
 	_, err := dtx.Create("session", map[string]any{"id": fam, "user_id": user, "kind": kind, "auth_time": z0.At(dtx.Context()).UTC().Format(time.RFC3339Nano)})
 	return err
 }

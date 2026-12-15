@@ -223,7 +223,7 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	if age > 0 {
 		notBefore = req.At.Add(age)
 	}
-	rec["not_before"] = stamp(notBefore)
+	rec["not_before"] = stamp(notBefore) //z0vet:clock a wait proposed from the request's instant (age > 0): the trigger takes the later of it and clock_timestamp(), so a host ahead only lengthens it
 	return nil
 }
 
@@ -241,7 +241,7 @@ func (s SigningKey) rotate(ctx context.Context, req z0.Request, rec map[string]a
 	if err != nil || len(act) == 0 {
 		return err
 	}
-	return z0.WriterFrom(ctx).Patch(req.Resource, fmt.Sprint(act[0]["id"]), map[string]any{
+	return z0.WriterFrom(ctx).Patch(req.Resource, fmt.Sprint(act[0]["id"]), map[string]any{ //z0vet:clock the retired key stays in the JWKS for hours past the request's instant; a skew moves that end by the skew alone
 		"status": "retired", "retire_at": stamp(req.At.Add(m.keys.retired.Get(ctx)))})
 }
 

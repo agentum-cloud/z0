@@ -1,0 +1,219 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// Package claims reports a verifier's Principal that reaches $request.token without passing the admission (18.3 M1: a verifier's token that
+// claimed token_kind run was judged as an engine run's; the admission now drops the claims only the engine sets). In the root package of the
+// module, three rules, each with its table of "<file>: <function>":
+//
+//   - a call of a value of the type Verifier is made only in the functions of verifierCalls, and those are called only from the functions
+//     of admission (a verifier's answer is read by the admission alone);
+//   - a model.Token that holds Claims (what $request.token and the decision read) is built only in the functions of tokenMakers;
+//   - every Principal given to a function of tokenMakers is a variable that the call of a function of admission assigned, in the same
+//     function, and nothing else (a field set after it, p.Kind = ..., keeps it admitted), or a parameter of a function of engineMade (the
+//     principals the engine makes: As, a run's call, a module's Do), which no verifier answer reaches.
+//
+// A line of a table that matches nothing is reported at the package clause. Test files are not read. What it does not see: a function
+// passed as a value (a method value of the admission or of a token maker), and what the admission does with the claims (its strip is held by
+// TestVerifierRunClaimsDropped).
+package claims
+
+import (
+	"go/ast"
+	"go/types"
+	"path"
+	"strings"
+
+	"github.com/agentum-cloud/z0/internal/layerrule"
+	"golang.org/x/tools/go/analysis"
+)
+
+// tables are the functions each rule names, with the reason of each.
+type tables struct{ verifierCalls, admission, tokenMakers, engineMade map[string]string }
+
+var root = tables{
+	verifierCalls: map[string]string{"auth.go: call": "runs the verifier on a goroutine of its own, for admit"},
+	admission: map[string]string{
+		"auth.go: admit": "the admission: the verifier's answer checked against the audience, the run's claims dropped",
+		"auth.go: stdio": "Z0_TOKEN through admit, the agent's kind narrowed",
+	},
+	tokenMakers: map[string]string{"auth.go: into": "the one place a principal becomes the actor and its token"},
+	engineMade:  map[string]string{"allowed.go: asPrincipal": "the principals of As, Allowed, a run's call and a module's Do: the engine's or a module's, never a verifier's"},
+}
+
+// Analyzer reports a verifier's Principal that reaches $request.token without the admission; its flag module is the root module.
+var Analyzer = newAnalyzer(root)
+
+func newAnalyzer(t tables) *analysis.Analyzer {
+	a := &analysis.Analyzer{
+		Name: "claims",
+		Doc:  "report a call of a Verifier, a model.Token with Claims or a Principal given to the token's maker outside the admission (authConfig.admit)",
+	}
+	module := layerrule.Root
+	a.Flags.StringVar(&module, "module", layerrule.Root, "the path of the root module, whose root package holds Verifier, Principal and admit")
+	a.Run = func(pass *analysis.Pass) (any, error) {
+		if pass.Pkg.Path() != module {
+			return nil, nil
+		}
+		return nil, (&checker{pass: pass, module: module, t: t, used: map[string]bool{}}).run()
+	}
+	return a
+}
+
+type checker struct {
+	pass   *analysis.Pass
+	module string
+	t      tables
+	used   map[string]bool
+	decl   map[*types.Func]string // the key of every function of the package
+}
+
+func (c *checker) run() error {
+	var files []*ast.File
+	for _, f := range c.pass.Files {
+		if !strings.HasSuffix(c.pass.Fset.File(f.Pos()).Name(), "_test.go") {
+			files = append(files, f)
+		}
+	}
+	verifier, _ := c.pass.Pkg.Scope().Lookup("Verifier").(*types.TypeName)
+	principal, _ := c.pass.Pkg.Scope().Lookup("Principal").(*types.TypeName)
+	if len(files) == 0 || verifier == nil || principal == nil {
+		return nil
+	}
+	c.decl = map[*types.Func]string{}
+	for _, f := range files {
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok {
+				if obj, ok := c.pass.TypesInfo.Defs[fn.Name].(*types.Func); ok {
+					c.decl[obj] = path.Base(c.pass.Fset.File(f.Pos()).Name()) + ": " + fn.Name.Name
+				}
+			}
+		}
+	}
+	for _, f := range files {
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil {
+				c.function(fn, verifier.Type(), principal.Type())
+			}
+		}
+	}
+	for _, tb := range []map[string]string{c.t.verifierCalls, c.t.admission, c.t.tokenMakers, c.t.engineMade} {
+		for key := range tb {
+			if !c.used[key] {
+				c.pass.Reportf(files[0].Package, "the line %q matches nothing: delete it from the tables of internal/z0vet/claims", key)
+			}
+		}
+	}
+	return nil
+}
+
+func (c *checker) mark(tb map[string]string, key string) bool {
+	_, ok := tb[key]
+	if ok {
+		c.used[key] = true
+	}
+	return ok
+}
+
+func (c *checker) function(fn *ast.FuncDecl, verifier, principal types.Type) {
+	where := c.decl[c.pass.TypesInfo.Defs[fn.Name].(*types.Func)]
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.CallExpr:
+			if t := c.pass.TypesInfo.TypeOf(x.Fun); t != nil && types.Identical(t, verifier) {
+				if !c.mark(c.t.verifierCalls, where) {
+					c.pass.Reportf(x.Pos(), "calls a Verifier in %s: a verifier's answer is read by the admission alone (authConfig.admit drops the claims only the engine sets); call admit, or name %q in verifierCalls of internal/z0vet/claims with its reason", where, where)
+				}
+				return true
+			}
+			callee := c.callee(x)
+			if _, ok := c.t.verifierCalls[callee]; ok && !c.mark(c.t.admission, where) {
+				c.pass.Reportf(x.Pos(), "calls %s, which runs the verifier, from %s: only the admission reads a verifier's answer; call admit", callee, where)
+			}
+			if c.mark(c.t.tokenMakers, callee) {
+				for _, a := range x.Args {
+					if t := c.pass.TypesInfo.TypeOf(a); t != nil && types.Identical(t, principal) {
+						c.admitted(fn, a, where)
+					}
+				}
+			}
+		case *ast.CompositeLit:
+			if n, _ := types.Unalias(c.pass.TypesInfo.TypeOf(x)).(*types.Named); n != nil && n.Obj().Name() == "Token" && n.Obj().Pkg() != nil &&
+				n.Obj().Pkg().Path() == c.module+"/internal/model" && holds(x, "Claims") && !c.mark(c.t.tokenMakers, where) {
+				c.pass.Reportf(x.Pos(), "builds a model.Token with Claims in %s: $request.token is built from an admitted principal in one place (auth.go into); call it, or name %q in tokenMakers of internal/z0vet/claims with its reason", where, where)
+			}
+		}
+		return true
+	})
+}
+
+// admitted reports the Principal a, given to a token maker in fn, unless the admission assigned it there or fn is the engine's and a its parameter.
+func (c *checker) admitted(fn *ast.FuncDecl, a ast.Expr, where string) {
+	id, ok := ast.Unparen(a).(*ast.Ident)
+	var v *types.Var
+	if ok {
+		v, _ = c.pass.TypesInfo.ObjectOf(id).(*types.Var)
+	}
+	if v != nil && c.param(fn, v) && c.mark(c.t.engineMade, where) {
+		return
+	}
+	defs, good := 0, v != nil
+	if v != nil {
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			as, ok := n.(*ast.AssignStmt)
+			if !ok {
+				return true
+			}
+			for _, l := range as.Lhs {
+				if lid, ok := l.(*ast.Ident); ok && c.pass.TypesInfo.ObjectOf(lid) == v {
+					defs++
+					call, ok := as.Rhs[0].(*ast.CallExpr)
+					good = good && len(as.Rhs) == 1 && ok && c.mark(c.t.admission, c.callee(call))
+				}
+			}
+			return true
+		})
+	}
+	if defs == 0 || !good {
+		c.pass.Reportf(a.Pos(), "gives the token's maker a Principal in %s that the admission did not assign: a verifier's claims would reach $request.token unchecked (18.3 M1); take it from admit (or stdio), or name %q in engineMade of internal/z0vet/claims when the engine makes it", where, where)
+	}
+}
+
+func (c *checker) param(fn *ast.FuncDecl, v *types.Var) bool {
+	for _, f := range fn.Type.Params.List {
+		for _, n := range f.Names {
+			if c.pass.TypesInfo.Defs[n] == v {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// callee is the key of the function of this package that call calls, "" for any other.
+func (c *checker) callee(call *ast.CallExpr) string {
+	var id *ast.Ident
+	switch f := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		id = f
+	case *ast.SelectorExpr:
+		id = f.Sel
+	default:
+		return ""
+	}
+	fn, _ := c.pass.TypesInfo.Uses[id].(*types.Func)
+	if fn == nil {
+		return ""
+	}
+	return c.decl[fn.Origin()]
+}
+
+func holds(lit *ast.CompositeLit, field string) bool {
+	for _, e := range lit.Elts {
+		if kv, ok := e.(*ast.KeyValueExpr); ok {
+			if k, ok := kv.Key.(*ast.Ident); ok && k.Name == field {
+				return true
+			}
+		}
+	}
+	return false
+}

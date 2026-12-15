@@ -208,6 +208,7 @@ type sessionView struct {
 // sessionViews lists, in the Do of tx, the live sessions of actor: the engine's list of `session` (raw, as the page's own questions are), newest
 // first. A session is live while its record's expires_at is ahead; the record has no use time, so an idle browser session is listed until its tokens lapse.
 func sessionViews(tx z0.Tx, actor, current string) ([]sessionView, error) {
+	//z0vet:clock a page's list of sessions: a skew moves the edge of what is listed by the skew; a session's own check (ownsLiveSession) is the database's clock
 	recs, err := tx.List("session", maxSessions, z0.Eq("user_id", actor), z0.Gt("expires_at", z0.At(tx.Context()).UTC().Format(time.RFC3339Nano)))
 	if err != nil {
 		return nil, err

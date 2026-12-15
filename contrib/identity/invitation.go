@@ -116,6 +116,7 @@ func (i Invitation) Hook() z0.Hook {
 			if ttl == nil {
 				ttl = newInviteTTL()
 			}
+			//z0vet:clock an invitation's expires_at is compared with the request's instant (inviteSQL's $2), never now(): the name is another table's
 			rec["expires_at"] = z0.At(ctx).Add(ttl.Get(ctx)).UTC().Format(time.RFC3339Nano)
 		case req.Action == inviteSend:
 			return i.send(ctx, req, rec)

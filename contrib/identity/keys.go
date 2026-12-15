@@ -145,7 +145,7 @@ func (k APIKey) mint(ctx context.Context, p z0.Principal, rec map[string]any, ki
 	end, set := instantOf(rec["expires_at"])
 	switch {
 	case rec["expires_at"] == nil:
-		if longest > 0 {
+		if longest > 0 { //z0vet:clock a key's lifetime from the request's instant, as a body's expires_at is judged (below): a skew moves the end of days by the skew alone
 			rec["expires_at"] = now.Add(longest).UTC().Format(time.RFC3339Nano)
 		}
 	case !set || !end.After(now):
