@@ -210,6 +210,10 @@
               "name": "flow_scan"
             },
             {
+              "href": "/flow_tasks",
+              "name": "flow_task"
+            },
+            {
               "href": "/approval_requests",
               "name": "approval_request"
             },

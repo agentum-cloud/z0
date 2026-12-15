@@ -85,7 +85,7 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 
 // coreResource says whether name is one of core's seven resources, the decision tables and the flows, which every app has.
 func coreResource(name string) bool {
-	return slices.Contains([]string{"decision", "decision_version", "flow", "flow_version", "flow_run", "flow_step", "flow_wait", "flow_scan", "approval_request", "approval"}, name)
+	return slices.Contains([]string{"decision", "decision_version", "flow", "flow_version", "flow_run", "flow_step", "flow_wait", "flow_scan", "flow_task", "approval_request", "approval"}, name)
 }
 
 func mustOp(t *testing.T, ops []Operation, id string) Operation {
