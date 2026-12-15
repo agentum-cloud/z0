@@ -269,15 +269,14 @@ func maskQuery(r model.Resource, q *model.Query, shown map[string]model.Cond) {
 	fs := make([]model.Where, len(q.Filters))
 	for i, f := range q.Filters {
 		fs[i] = f
-		w, ok := q.Mask[f.Field]
-		if !ok {
-			continue
-		}
-		if empty, err := model.Eval(nil, f, model.Record{}); err == nil && empty == model.TriTrue { // a client's filter reads no store
-			is := model.Where{Cmp: model.Unless, Sub: []model.Where{{Cmp: model.All, Sub: w}, {Cmp: model.Any}}} // (shown) IS TRUE
-			fs[i] = model.Where{Cmp: model.Any, Sub: []model.Where{{Cmp: model.Not, Sub: []model.Where{is}}, f}}
-		} else {
-			fs[i] = model.Where{Cmp: model.All, Sub: append(slices.Clip(w), f)}
+		if w, ok := q.Mask[f.Field]; ok {
+			// a client's filter reads no store; an error is TriFalse
+			if empty, _ := model.Eval(nil, f, model.Record{}); empty == model.TriTrue {
+				is := model.Where{Cmp: model.Unless, Sub: []model.Where{{Cmp: model.All, Sub: w}, {Cmp: model.Any}}} // (shown) IS TRUE
+				fs[i] = model.Where{Cmp: model.Any, Sub: []model.Where{{Cmp: model.Not, Sub: []model.Where{is}}, f}}
+			} else {
+				fs[i] = model.Where{Cmp: model.All, Sub: append(slices.Clip(w), f)}
+			}
 		}
 	}
 	q.Filters = fs
