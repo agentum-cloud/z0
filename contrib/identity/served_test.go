@@ -107,11 +107,6 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 var (
 	// moduleRow is the module's own delete of a grant: the start of a provider's app refuses to run without it.
 	moduleRow = ShippedRow("oauth_grant", "module-ends-grants")
-	// moduleClientRow is the module's own delete of a registered client (a registration that makes room, Prune) and its read of the client a
-	// consent names (the edge of the grant).
-	moduleClientRow = ShippedRow("oauth_client", "module-deletes-clients") + "," + ShippedRow("oauth_client", "identity-reads-clients")
-	// moduleKeyRow is the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired).
-	moduleKeyRow = ShippedRow("api_key", "module-ends-keys")
 	// moduleWritesUser is the module's create of a user (a sign-up, CreateUser, AddUser) and its get of one (check A of the module's write of a
 	// session, a link, a consent or a machine client reads the user it names as the module).
 	moduleWritesUser = ShippedRow("user", "identity-writes-user") + "," + ShippedRow("user", "identity-reads-users")
