@@ -268,6 +268,10 @@ CREATE UNIQUE INDEX "flow_runs_trigger_key_key" ON "flow_runs" ("trigger_key") W
 
 CREATE UNIQUE INDEX "flow_runs_one_live_key" ON "flow_runs" ("flow_id", "record_id") WHERE ((deleted_at IS NULL) AND one_per_record AND (status = ANY (ARRAY['running'::text, 'paused'::text, 'incident'::text, 'compensating'::text])));
 
+CREATE INDEX "flow_runs_record_id_all_idx" ON "flow_runs" ("record_id");
+
+CREATE INDEX "flow_runs_input_contains_idx" ON "flow_runs" USING GIN ("input" jsonb_path_ops);
+
 CREATE INDEX "flow_runs_created_at_id_idx" ON "flow_runs" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_runs_updated_at_id_idx" ON "flow_runs" ("updated_at", "id") WHERE (deleted_at IS NULL);
@@ -395,6 +399,10 @@ CREATE TABLE "approval_requests" (
   PRIMARY KEY ("id")
 );
 
+CREATE INDEX "approval_requests_record_id_all_idx" ON "approval_requests" ("record_id");
+
+CREATE INDEX "approval_requests_input_contains_idx" ON "approval_requests" USING GIN ("input" jsonb_path_ops);
+
 CREATE INDEX "approval_requests_created_at_id_idx" ON "approval_requests" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "approval_requests_updated_at_id_idx" ON "approval_requests" ("updated_at", "id") WHERE (deleted_at IS NULL);
@@ -483,18 +491,6 @@ CREATE TABLE "z0_owner" (
 
 CREATE UNIQUE INDEX "z0_owner_owners_key" ON "z0_owner" ("owners_key");
 
-ALTER TABLE "team_links" ADD
-CONSTRAINT "team_links_child_id_fkey" FOREIGN KEY ("child_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
-CONSTRAINT "team_links_parent_id_fkey" FOREIGN KEY ("parent_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "shares" ADD
-CONSTRAINT "shares_folder_id_fkey" FOREIGN KEY ("folder_id") REFERENCES "folders" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
-CONSTRAINT "shares_team_id_fkey" FOREIGN KEY ("team_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "papers" ADD
-CONSTRAINT "papers_folder_id_fkey" FOREIGN KEY ("folder_id") REFERENCES "folders" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
-CONSTRAINT "papers_team_id_fkey" FOREIGN KEY ("team_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
 ALTER TABLE "decisions" ADD
 CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 
@@ -528,3 +524,15 @@ CREATE OR REPLACE VIEW outbox_messages AS SELECT
   NULL::text AS updated_by, NULL::timestamptz AS deleted_at, NULL::text AS deleted_by,
   handler, resource, record_id::text AS record_id, op, status, attempts::bigint AS attempts, due_at, last_error, action, request_id, id::text AS event_id
 FROM z0_outbox;
+
+ALTER TABLE "team_links" ADD
+CONSTRAINT "team_links_child_id_fkey" FOREIGN KEY ("child_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "team_links_parent_id_fkey" FOREIGN KEY ("parent_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "shares" ADD
+CONSTRAINT "shares_folder_id_fkey" FOREIGN KEY ("folder_id") REFERENCES "folders" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "shares_team_id_fkey" FOREIGN KEY ("team_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "papers" ADD
+CONSTRAINT "papers_folder_id_fkey" FOREIGN KEY ("folder_id") REFERENCES "folders" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "papers_team_id_fkey" FOREIGN KEY ("team_id") REFERENCES "teams" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;

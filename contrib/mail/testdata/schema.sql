@@ -29,58 +29,6 @@ CREATE INDEX "decisions_updated_at_id_idx" ON "decisions" ("updated_at", "id") W
 
 CREATE INDEX "decisions_active_version_id_created_at_id_idx" ON "decisions" ("active_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE TABLE "z0_idempotency" (
-  "actor" text NOT NULL,
-  "key" text NOT NULL,
-  "fingerprint" bytea NOT NULL,
-  "value" bytea NOT NULL,
-  "created_at" timestamptz NOT NULL,
-  PRIMARY KEY ("actor", "key")
-);
-
-CREATE INDEX "z0_idempotency_created_at_idx" ON "z0_idempotency" ("created_at");
-
-CREATE TABLE "z0_outbox" (
-  "id" uuid NOT NULL,
-  "handler" text NOT NULL,
-  "resource" text NOT NULL,
-  "record_id" uuid NOT NULL,
-  "op" text NOT NULL,
-  "version" bigint NOT NULL,
-  "actor" text NULL,
-  "created_at" timestamptz NOT NULL,
-  "status" text NOT NULL,
-  "attempts" integer NOT NULL,
-  "due_at" timestamptz NOT NULL,
-  "claimed_by" text NULL,
-  "claimed_until" timestamptz NULL,
-  "last_error" text NULL,
-  "action" text NULL,
-  "request_id" text NULL,
-  "tags" text[] NULL,
-  "internal_by" text NULL,
-  "kind" text NULL,
-  "via" text NULL,
-  "message_id" uuid NOT NULL DEFAULT gen_random_uuid(),
-  "enqueued_at" timestamptz NOT NULL DEFAULT clock_timestamp(),
-  PRIMARY KEY ("id", "handler")
-);
-
-CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
-
-CREATE UNIQUE INDEX "z0_outbox_message_id_key" ON "z0_outbox" ("message_id");
-
-CREATE TABLE "z0_owner" (
-  "id" uuid NOT NULL,
-  "owners" text NOT NULL,
-  "owners_key" text NOT NULL,
-  "at" timestamptz NOT NULL,
-  "request_id" text NULL,
-  PRIMARY KEY ("id")
-);
-
-CREATE UNIQUE INDEX "z0_owner_owners_key" ON "z0_owner" ("owners_key");
-
 CREATE TABLE "decision_versions" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
@@ -281,57 +229,6 @@ CREATE INDEX "flow_waits_status_created_at_id_idx" ON "flow_waits" ("status", "c
 
 CREATE INDEX "flow_waits_flow_run_id_created_at_id_idx" ON "flow_waits" ("flow_run_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE TABLE "mails" (
-  "id" uuid NOT NULL,
-  "version" bigint NOT NULL,
-  "created_at" timestamptz NOT NULL,
-  "updated_at" timestamptz NOT NULL,
-  "created_by" text NULL,
-  "created_kind" text NULL,
-  "created_via" text NULL,
-  "updated_by" text NULL,
-  "deleted_at" timestamptz NULL,
-  "deleted_by" text NULL,
-  "purpose" text NOT NULL,
-  "ref" text NULL,
-  "to" text NOT NULL,
-  "locale" text NULL,
-  "expires_in" bigint NULL,
-  "code" text NULL,
-  "state" text NOT NULL,
-  PRIMARY KEY ("id")
-);
-
-CREATE INDEX "mails_created_at_id_idx" ON "mails" ("created_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "mails_updated_at_id_idx" ON "mails" ("updated_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "mails_purpose_created_at_id_idx" ON "mails" ("purpose", "created_at", "id") WHERE (deleted_at IS NULL);
-
-CREATE INDEX "mails_state_created_at_id_idx" ON "mails" ("state", "created_at", "id") WHERE (deleted_at IS NULL);
-
-ALTER TABLE "decisions" ADD
-CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "decision_versions" ADD
-CONSTRAINT "decision_versions_decision_id_fkey" FOREIGN KEY ("decision_id") REFERENCES "decisions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "flows" ADD
-CONSTRAINT "flows_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "flow_versions" ADD
-CONSTRAINT "flow_versions_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "flow_runs" ADD
-CONSTRAINT "flow_runs_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
-CONSTRAINT "flow_runs_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "flow_steps" ADD
-CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "flow_waits" ADD
-CONSTRAINT "flow_waits_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
 CREATE TABLE "flow_scans" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
@@ -418,6 +315,80 @@ CREATE INDEX "approvals_updated_at_id_idx" ON "approvals" ("updated_at", "id") W
 
 CREATE INDEX "approvals_approval_request_id_created_at_id_idx" ON "approvals" ("approval_request_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE TABLE "z0_idempotency" (
+  "actor" text NOT NULL,
+  "key" text NOT NULL,
+  "fingerprint" bytea NOT NULL,
+  "value" bytea NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  PRIMARY KEY ("actor", "key")
+);
+
+CREATE INDEX "z0_idempotency_created_at_idx" ON "z0_idempotency" ("created_at");
+
+CREATE TABLE "z0_outbox" (
+  "id" uuid NOT NULL,
+  "handler" text NOT NULL,
+  "resource" text NOT NULL,
+  "record_id" uuid NOT NULL,
+  "op" text NOT NULL,
+  "version" bigint NOT NULL,
+  "actor" text NULL,
+  "created_at" timestamptz NOT NULL,
+  "status" text NOT NULL,
+  "attempts" integer NOT NULL,
+  "due_at" timestamptz NOT NULL,
+  "claimed_by" text NULL,
+  "claimed_until" timestamptz NULL,
+  "last_error" text NULL,
+  "action" text NULL,
+  "request_id" text NULL,
+  "tags" text[] NULL,
+  "internal_by" text NULL,
+  "kind" text NULL,
+  "via" text NULL,
+  "message_id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "enqueued_at" timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY ("id", "handler")
+);
+
+CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
+
+CREATE UNIQUE INDEX "z0_outbox_message_id_key" ON "z0_outbox" ("message_id");
+
+CREATE TABLE "z0_owner" (
+  "id" uuid NOT NULL,
+  "owners" text NOT NULL,
+  "owners_key" text NOT NULL,
+  "at" timestamptz NOT NULL,
+  "request_id" text NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "z0_owner_owners_key" ON "z0_owner" ("owners_key");
+
+ALTER TABLE "decisions" ADD
+CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "decision_versions" ADD
+CONSTRAINT "decision_versions_decision_id_fkey" FOREIGN KEY ("decision_id") REFERENCES "decisions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flows" ADD
+CONSTRAINT "flows_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_versions" ADD
+CONSTRAINT "flow_versions_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_runs" ADD
+CONSTRAINT "flow_runs_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "flow_runs_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_steps" ADD
+CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_waits" ADD
+CONSTRAINT "flow_waits_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
 ALTER TABLE "flow_scans" ADD
 CONSTRAINT "flow_scans_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 
@@ -429,3 +400,32 @@ CREATE OR REPLACE VIEW outbox_messages AS SELECT
   NULL::text AS updated_by, NULL::timestamptz AS deleted_at, NULL::text AS deleted_by,
   handler, resource, record_id::text AS record_id, op, status, attempts::bigint AS attempts, due_at, last_error, action, request_id, id::text AS event_id
 FROM z0_outbox;
+
+CREATE TABLE "mails" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "purpose" text NOT NULL,
+  "ref" text NULL,
+  "to" text NOT NULL,
+  "locale" text NULL,
+  "expires_in" bigint NULL,
+  "code" text NULL,
+  "state" text NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "mails_created_at_id_idx" ON "mails" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "mails_updated_at_id_idx" ON "mails" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "mails_purpose_created_at_id_idx" ON "mails" ("purpose", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "mails_state_created_at_id_idx" ON "mails" ("state", "created_at", "id") WHERE (deleted_at IS NULL);

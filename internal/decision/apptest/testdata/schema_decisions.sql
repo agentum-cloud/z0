@@ -411,9 +411,6 @@ CREATE TABLE "z0_owner" (
 
 CREATE UNIQUE INDEX "z0_owner_owners_key" ON "z0_owner" ("owners_key");
 
-ALTER TABLE "refund_approvals" ADD
-CONSTRAINT "refund_approvals_refund_id_fkey" FOREIGN KEY ("refund_id") REFERENCES "refunds" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
 ALTER TABLE "decisions" ADD
 CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 
@@ -447,3 +444,6 @@ CREATE OR REPLACE VIEW outbox_messages AS SELECT
   NULL::text AS updated_by, NULL::timestamptz AS deleted_at, NULL::text AS deleted_by,
   handler, resource, record_id::text AS record_id, op, status, attempts::bigint AS attempts, due_at, last_error, action, request_id, id::text AS event_id
 FROM z0_outbox;
+
+ALTER TABLE "refund_approvals" ADD
+CONSTRAINT "refund_approvals_refund_id_fkey" FOREIGN KEY ("refund_id") REFERENCES "refunds" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
