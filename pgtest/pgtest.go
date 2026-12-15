@@ -174,7 +174,7 @@ func missing(err error) bool {
 func create(t testing.TB, options string) (string, error) {
 	t.Helper()
 	dsn := DSN()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), Patience) // a CREATE DATABASE queues behind the others of a loaded gate
 	defer cancel()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
