@@ -5,13 +5,11 @@ package identity_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +18,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
 // 18.2b, roles.md §2 tests 1 to 8 with identity's lookup: the deploy declares the owners by address (Z0_OWNER), once per set, in the start's
@@ -125,19 +124,16 @@ func tablesNaming(t *testing.T, pool *pgxpool.Pool, id string) string {
 	return ownerText(t, pool, `SELECT count(*)::text FROM decision_versions v JOIN decisions d ON d.active_version_id = v.id WHERE v.deleted_at IS NULL AND v."table"::text LIKE $1`, `%"`+id+`"%`)
 }
 
-// coreTables is how many permission tables core puts in force for the owners at a start, as a string like tablesNaming: the entries of its seed
-// document, the one source of the count (a new core resource with a table changes the document and no test). The app's own tables name no owner.
-func coreTables(t *testing.T) string {
+// coreTables is how many permission tables core puts in force for the owners at a start, as a string like tablesNaming: the decisions of the
+// database whose resource the app does not declare, core's seeded tables (a new core resource with a table changes no test). The app's own
+// tables name no owner.
+func (d *deployRig) coreTables(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile("../../internal/decision/seeds/decisions.json")
-	if err != nil {
-		t.Fatal(err)
+	var app []string
+	for _, r := range append(d.m.Resources(), Note{}, mail.Mail{}) { // the module's, the test's and the mail plugin's
+		app = append(app, z0.ResourceName(r))
 	}
-	var entries []struct{ Resource string }
-	if err := json.Unmarshal(b, &entries); err != nil {
-		t.Fatal(err)
-	}
-	return strconv.Itoa(len(entries))
+	return ownerText(t, d.pool, `SELECT count(*)::text FROM decisions WHERE resource <> ALL($1)`, app)
 }
 
 // written is what a declaration writes: the owner rows, the versions and the users, counted.
@@ -182,8 +178,8 @@ func TestADeployNamesTheOwnerAndStarts(t *testing.T) {
 		AND NOT EXISTS (SELECT 1 FROM identity.password p WHERE p.user_id = u.id)`, ann); n != "1" {
 		t.Errorf("ann is not an unverified user with no password")
 	}
-	if n := tablesNaming(t, d.pool, ann); n != coreTables(t) {
-		t.Errorf("tables naming ann: %s, want %s", n, coreTables(t))
+	if n := tablesNaming(t, d.pool, ann); n != d.coreTables(t) {
+		t.Errorf("tables naming ann: %s, want %s", n, d.coreTables(t))
 	}
 	if got := ownerText(t, d.pool, `SELECT string_agg(owners, ' ') FROM z0_owner`); got != `["ann@example.com"]` {
 		t.Errorf("the owner rows: %s", got)
@@ -262,8 +258,8 @@ func handOver(t *testing.T) (d *deployRig, b *tokRig, ann, annTok, edit string) 
 func TestARedeployHandsOverToTheNewOwner(t *testing.T) {
 	d, b, ann, annTok, edit := handOver(t)
 	bob := liveID(t, d.pool, bobMail)
-	if nb, na := tablesNaming(t, d.pool, bob), tablesNaming(t, d.pool, ann); nb != coreTables(t) || na != "0" {
-		t.Errorf("after the hand-over %s tables name bob and %s ann, want %s and 0", nb, na, coreTables(t))
+	if nb, na := tablesNaming(t, d.pool, bob), tablesNaming(t, d.pool, ann); nb != d.coreTables(t) || na != "0" {
+		t.Errorf("after the hand-over %s tables name bob and %s ann, want %s and 0", nb, na, d.coreTables(t))
 	}
 	if got := ownerText(t, d.pool, `SELECT active_version_id FROM decisions WHERE resource = 'note'`); got != edit {
 		t.Errorf("the table of note in force: %s, want ann's edit %s", got, edit)
@@ -325,7 +321,7 @@ func TestAnOldReplicaChangesNothing(t *testing.T) {
 //testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestReplicasStartingTogetherWriteOnce(t *testing.T) {
 	d := newDeploy(t, "")
-	before := ownerText(t, d.pool, `SELECT (count(*) + `+coreTables(t)+`)::text FROM decision_versions`) // the new set's declaration puts core's tables in force again
+	before := ownerText(t, d.pool, `SELECT (count(*) + `+d.coreTables(t)+`)::text FROM decision_versions`) // the new set's declaration puts core's tables in force again
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
 	t.Setenv("Z0_OWNER", annMail) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
@@ -341,8 +337,8 @@ func TestReplicasStartingTogetherWriteOnce(t *testing.T) {
 	if got := ownerText(t, d.pool, `SELECT (SELECT count(*) FROM z0_owner) || ' ' || (SELECT count(*) FROM users) || ' ' || (SELECT count(*) FROM decision_versions)`); got != "2 1 "+before {
 		t.Errorf("owner rows, users, versions: %s, want 2 1 %s", got, before)
 	}
-	if n := tablesNaming(t, d.pool, liveID(t, d.pool, annMail)); n != coreTables(t) {
-		t.Errorf("tables naming ann: %s, want %s", n, coreTables(t))
+	if n := tablesNaming(t, d.pool, liveID(t, d.pool, annMail)); n != d.coreTables(t) {
+		t.Errorf("tables naming ann: %s, want %s", n, d.coreTables(t))
 	}
 }
 
@@ -438,8 +434,8 @@ func TestAStartCreatedOwnerPassesTheCheck(t *testing.T) {
 	}
 	d.restart(t, annMail+","+bobMail)
 	for _, mail := range []string{annMail, bobMail} {
-		if id := liveID(t, d.pool, mail); id == "" || tablesNaming(t, d.pool, id) != coreTables(t) {
-			t.Errorf("%s: id %q named by %s tables, want %s", mail, id, tablesNaming(t, d.pool, id), coreTables(t))
+		if id := liveID(t, d.pool, mail); id == "" || tablesNaming(t, d.pool, id) != d.coreTables(t) {
+			t.Errorf("%s: id %q named by %s tables, want %s", mail, id, tablesNaming(t, d.pool, id), d.coreTables(t))
 		}
 	}
 }
@@ -474,8 +470,8 @@ func TestInitOwnerIsTheDeclaration(t *testing.T) {
 		t.Fatalf("init --owner: %v %s", err, out)
 	}
 	ann := liveID(t, d.pool, annMail)
-	if n := tablesNaming(t, d.pool, ann); n != coreTables(t) {
-		t.Errorf("tables naming ann after init: %s, want %s", n, coreTables(t))
+	if n := tablesNaming(t, d.pool, ann); n != d.coreTables(t) {
+		t.Errorf("tables naming ann after init: %s, want %s", n, d.coreTables(t))
 	}
 	before := written(t, d.pool)
 	d.restart(t, annMail)
@@ -540,8 +536,8 @@ func poisoned(t *testing.T) (d *deployRig, b *tokRig, ann, annTok string) {
 func TestAHandOverIsJudgedByTheShippedTableNotTheLiveOne(t *testing.T) {
 	d, b, ann, annTok := poisoned(t)
 	bob := liveID(t, d.pool, bobMail)
-	if nb, na := tablesNaming(t, d.pool, bob), tablesNaming(t, d.pool, ann); nb != coreTables(t) || na != "0" {
-		t.Errorf("after the hand-over %s tables name bob and %s ann, want %s and 0", nb, na, coreTables(t))
+	if nb, na := tablesNaming(t, d.pool, bob), tablesNaming(t, d.pool, ann); nb != d.coreTables(t) || na != "0" {
+		t.Errorf("after the hand-over %s tables name bob and %s ann, want %s and 0", nb, na, d.coreTables(t))
 	}
 	if c, _ := manage(t, b, annTok, "note", notes); c != 403 {
 		t.Errorf("ann's management write after the hand-over: %d, want 403", c)
@@ -588,8 +584,8 @@ func TestAHandOverIsRefusedWhenTheShippedTableDeniesTheCreate(t *testing.T) {
 				t.Fatalf("carol's proof: %d %v", c, out)
 			}
 			d.restart(t, "carol@example.com")
-			if n := tablesNaming(t, d.pool, liveID(t, d.pool, "carol@example.com")); n != coreTables(t) {
-				t.Errorf("tables naming carol: %s, want %s", n, coreTables(t))
+			if n := tablesNaming(t, d.pool, liveID(t, d.pool, "carol@example.com")); n != d.coreTables(t) {
+				t.Errorf("tables naming carol: %s, want %s", n, d.coreTables(t))
 			}
 		})
 	}
@@ -637,7 +633,7 @@ func TestEveryCredentialOfAnUnverifiedOwnerRefusesTheStart(t *testing.T) {
 			before := written(t, d.pool)
 			_, err := d.start(t, c.owner(id))
 			if c.refused == "" {
-				if err != nil || tablesNaming(t, d.pool, id) != coreTables(t) {
+				if err != nil || tablesNaming(t, d.pool, id) != d.coreTables(t) {
 					t.Errorf("the start: %v, want ann declared", err)
 				}
 				return
