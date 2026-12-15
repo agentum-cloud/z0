@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -21,20 +22,40 @@ import (
 var itemFields = []string{"status", "amount", "flag", "owner", "label", "stage"}
 
 // twinPending are the writes ("<hidden field> <kind of write>") by which develop still tells the twins apart, with the story that closes the
-// leak. A listed one must still tell them apart (the test fails when it no longer does: delete the line); an unlisted one never may.
-var twinPending = map[string]string{
-	// a write row that lists fields judges a hidden field by comparing values: the twin whose stored value the body (or the PUT's empty
-	// value) repeats passes, the other is refused (MaskWrite M-2: by provenance, never by value)
-	"flag patch": "18.62 MaskWrite", "flag put": "18.62 MaskWrite", "amount put": "18.62 MaskWrite", "status put": "18.62 MaskWrite",
-	// the hidden Strict stage: a PATCH or a /batch patch naming it moves it on one twin, and a PUT that leaves it out answers by its stored
-	// value (18.62 H-1, MaskWrite named_outside_unknown and put_of_get_keeps)
-	"stage patch": "18.62 MaskWrite", "stage batch": "18.62 MaskWrite", "stage put": "18.62 MaskWrite",
+// leak. A listed one must still tell them apart (the test fails when it no longer does: delete the line); an unlisted one never may. Each is
+// a line "twins <key>" of testdata/pending.txt, which only shrinks (TestPendingOnlyShrinks). 18.62 (MaskWrite) closed the seven it held.
+var twinPending = map[string]string{}
+
+// TestPendingOnlyShrinks: every write twinPending or pathPending lists is a line of testdata/pending.txt, and tools/mergegate fails a branch
+// that adds a line to that file (W6-GATES M-4), so a new leak is closed, never listed.
+func TestPendingOnlyShrinks(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile("testdata/pending.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := map[string]bool{}
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			base[l] = true
+		}
+	}
+	for _, p := range []struct {
+		name string
+		m    map[string]string
+	}{{"twins", twinPending}, {"paths", pathPending}} {
+		for k := range p.m {
+			if !base[p.name+" "+k] {
+				t.Errorf("%q is not in testdata/pending.txt: a new leak is closed, not listed", p.name+" "+k)
+			}
+		}
+	}
 }
 
 // TestTwinRecordsAnswerAlikeUnderAMask is MaskWrite's write_noninterference and batch_noninterference (z0-laws main, Z0laws/MaskWrite.lean)
 // as a property: for every field of the item that a reader's mask hides, two records that differ only in that field answer the same random
-// sequence of writes of that reader (a PATCH, a PUT of its own GET, a /batch patch, the action submit when it does not move the hidden
-// field) with the same status, code, field list and masked body; a guarded hidden field keeps its stored value, and any other is either kept
+// sequence of writes of that reader (a PATCH, a PUT of its own GET, a /batch patch, the action submit on its route or as /batch's op when
+// it does not move the hidden field) with the same status, code, field list and masked body; a guarded hidden field keeps its stored value, and any other is either kept
 // on both or written alike on both. The tables are drawn too: the reader's write rows may list fields and refuse by a shown field. Seeded;
 // a failure prints the seed, the field and the trial.
 func TestTwinRecordsAnswerAlikeUnderAMask(t *testing.T) {
@@ -104,7 +125,9 @@ func twinTable(rng *rand.Rand, f string) string {
 				fs = append(fs, x)
 			}
 		}
-		extra = append(extra, `"fields":`+q(fs))
+		if len(fs) > 0 { // "fields" names at least one field: an empty list is a fault that closes the table
+			extra = append(extra, `"fields":`+q(fs))
+		}
 	}
 	rows = append(rows, apptest.RowJSON("write", "allow", `{"field":"$actor.id","eq":"bob"},{"field":"$request.action","in":["patch","update","submit"]}`, extra...))
 	return apptest.TableJSON("", rows...)
@@ -225,7 +248,7 @@ func decode(out []byte) map[string]any {
 }
 
 // twinStep sends one drawn write of bob to both twins and checks the answers and the stored f; it returns why they differ ("" when they agree)
-// and the kind of the write (patch, put, batch or submit).
+// and the kind of the write (patch, put, batch, submit or batchsubmit).
 func twinStep(w *apptest.World, rng *rand.Rand, f string, a, b *twin) (string, string) {
 	w.T.Helper()
 	before := [2]any{stored(w, a)[f], stored(w, b)[f]}
@@ -236,7 +259,7 @@ func twinStep(w *apptest.World, rng *rand.Rand, f string, a, b *twin) (string, s
 	}
 	kinds := []string{"patch", "put", "batch"}
 	if f != "stage" {
-		kinds = append(kinds, "submit") // the action's own route moves stage: exempt when stage is the hidden field
+		kinds = append(kinds, "submit", "batchsubmit") // the action (its route, /batch's op) moves stage: exempt when stage is the hidden field
 	}
 	kind := kinds[rng.IntN(len(kinds))]
 	if kind == "put" { // bob's own GET, edited
@@ -265,6 +288,8 @@ func twinStep(w *apptest.World, rng *rand.Rand, f string, a, b *twin) (string, s
 			code, out = w.Call("bob", "PUT", "/items/"+t.id, string(raw), "If-Match", `"`+t.version+`"`)
 		case "batch":
 			code, out = w.Call("bob", "POST", "/batch", fmt.Sprintf(`{"operations":[{"resource":"items","op":"patch","id":%q,"if_match":%s,"body":%s}]}`, t.id, t.version, raw))
+		case "batchsubmit":
+			code, out = w.Call("bob", "POST", "/batch", fmt.Sprintf(`{"operations":[{"resource":"items","op":"submit","id":%q,"if_match":%s}]}`, t.id, t.version))
 		default:
 			code, out = w.Call("bob", "POST", "/items/"+t.id+"/submit", "{}", "If-Match", `"`+t.version+`"`)
 		}

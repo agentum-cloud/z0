@@ -55,12 +55,12 @@ func (a authConfig) cli(ctx context.Context, token string) func() context.Contex
 
 // the 18.3 M1 class: a path that reads the verifier's answer past the admission
 func (a authConfig) shortcut(ctx context.Context, token string) context.Context {
-	p, _ := a.verify(ctx, token) // want `calls a Verifier in auth.go: shortcut`
-	return a.into(ctx, p)        // want `gives the token's maker a Principal in auth.go: shortcut that the admission did not assign`
+	p, _ := a.verify(ctx, token) // want `calls a Verifier in auth.go: authConfig.shortcut`
+	return a.into(ctx, p)        // want `gives the token's maker a Principal in auth.go: authConfig.shortcut that the admission did not assign`
 }
 
 func (a authConfig) around(ctx context.Context, token string) context.Context {
-	p, _ := a.call(ctx, token) // want `calls auth.go: call, which runs the verifier, from auth.go: around`
+	p, _ := a.call(ctx, token) // want `calls auth.go: authConfig.call, which runs the verifier, from auth.go: authConfig.around`
 	return a.into(ctx, p)      // want `that the admission did not assign`
 }
 
@@ -77,4 +77,33 @@ func (a authConfig) built(ctx context.Context) context.Context {
 func token(c map[string]any) *model.Token {
 	_ = &model.Token{Scopes: nil}  // no claims: no $request.token kind
 	return &model.Token{Claims: c} // want `builds a model.Token with Claims in auth.go: token`
+}
+
+// the natural style of 18.3 M1 (W6-GATES L-1): the claims set after the admission, or a token's claims set after it is built
+func (a authConfig) setAfter(ctx context.Context, token string) context.Context {
+	p, _ := a.admit(ctx, token)
+	p.Claims = map[string]any{"token_kind": "run"} // want `sets Principal.Claims in auth.go: authConfig.setAfter`
+	return a.into(ctx, p)
+}
+
+func (a authConfig) setKey(ctx context.Context, token string) context.Context {
+	p, _ := a.admit(ctx, token)
+	(p.Claims)["token_kind"] = "run" // want `sets Principal.Claims in auth.go: authConfig.setKey`
+	return a.into(ctx, p)
+}
+
+func tokenAfter(p Principal) *model.Token {
+	t := &model.Token{Scopes: nil}
+	t.Claims = p.Claims // want `sets model.Token.Claims in auth.go: tokenAfter`
+	return t
+}
+
+// a method named as the admission on another type is not the admission (W6-GATES L-2)
+type fake struct{}
+
+func (fake) admit(_ context.Context, _ string) (Principal, int) { return Principal{}, 0 }
+
+func (a authConfig) fooled(ctx context.Context, token string) context.Context {
+	p, _ := fake{}.admit(ctx, token)
+	return a.into(ctx, p) // want `in auth.go: authConfig.fooled that the admission did not assign`
 }

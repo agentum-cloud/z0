@@ -27,8 +27,9 @@ state of the process (the `slog` default, the environment, a package variable ot
 `clock` reports an instant of Go's clock (`time.Now`, `z0.At`, a `Request`'s `At`, or a value made of one) written into a column that the
 package's SQL (its constants and its `migrations/*.sql`) compares with the database's clock: two clocks order that column by their skew. Let
 the database stamp it, or mark a use by design `//z0vet:clock <reason>`. `claims` keeps a verifier's `Principal` behind the admission: only
-`authConfig.call` calls a `Verifier`, only `admit` calls it, `$request.token` (a `model.Token` with `Claims`) is built in `into` alone, and
-every `Principal` given to `into` comes from `admit` (or `stdio`) or is the engine's own (`asPrincipal`).
+`authConfig.call` calls a `Verifier`, only `admit` calls it, `$request.token` (a `model.Token` with `Claims`) is built in `into` alone, a
+`Principal`'s `Claims` are set by the admission and the engine's own functions alone, and every `Principal` given to `into` comes from
+`admit` (or `stdio`) or is the engine's own (`asPrincipal`).
 All of them fail the gate. Build it with `go build ./cmd/z0vet` in `internal/z0vet`
 and run `go vet -vettool=<binary> -txonly ./...` to run one analyzer alone.
 `bin/check --compile` answers one question, whether everything still compiles: gofmt, then `go build`, `go vet` and a test compile

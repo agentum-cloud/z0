@@ -14,16 +14,17 @@ import (
 )
 
 // pathPending are the operations whose paths develop still tells apart, with the story that closes it; a listed one must still differ (the
-// test fails when it no longer does: delete the line), an unlisted one never.
+// test fails when it no longer does: delete the line), an unlisted one never. Each is a line "paths <op>" of testdata/pending.txt, which
+// only shrinks (TestPendingOnlyShrinks).
 var pathPending = map[string]string{}
 
 // TestOneWriteAnswersAlikeOnEveryPath is the path equivalence of OverridePaths (mcp_as_rest, batch_as_alone; z0-laws main) and Replay's one
 // dispatch, as a property: one write (a create, a patch, the action submit) sent by REST, by MCP tools/call run and as the one item of a
 // /batch, under a random table and as a random caller, commits on all three or on none; REST and /batch refuse with the same status and code;
 // and the records the three leave are alike. MCP is compared for an agent's and a service's token (MCP judges a person's as an agent's) where
-// the caller can open the document that would offer the control (a document it may not read offers none). The action through /batch is the
-// patch that derives it, compared where the caller sees stage. An override is not drawn: develop refuses it on MCP and /batch by design (docs/plugins.md), which W6-OV changes, and
-// its tests draw it. Seeded; a failure prints the seed and the trial.
+// the caller can open the document that would offer the control (a document it may not read offers none). The action goes through /batch as
+// its own operation (`"op": "submit"`) and is compared on every trial. An override is not drawn: develop refuses it on MCP and /batch by
+// design (docs/plugins.md), which W6-OV changes, and its tests draw it. Seeded; a failure prints the seed and the trial.
 func TestOneWriteAnswersAlikeOnEveryPath(t *testing.T) {
 	t.Parallel()
 	const seed, trials = 20261216, 300
@@ -107,20 +108,14 @@ func onePath(w *apptest.World, rng *rand.Rand, tok, op string) (string, bool, bo
 	}
 	rest := answerOf(code, out)
 	restID := idOf(op, recs[0], out)
-	if op == "submit" { // the patch that derives the action is the action only where the caller sees stage: a plain write naming a hidden
-		// guarded field is outside it (MaskWrite), the action's own route is not; a record the caller may not get hides every field
-		if c, d := w.Call(tok, "GET", "/items/"+recs[1].id, ""); c != 200 || decode(d)["stage"] == nil {
-			return "", rest.status/100 == 2, false
-		}
-	}
-	// /batch
+	// /batch: the same operation, the action by its own op (MaskWrite M-3: only the action's route, Tx.Action or its /batch op moves stage)
 	switch op {
 	case "create":
 		batch = fmt.Sprintf(`{"operations":[{"resource":"items","op":"create","body":%s}]}`, input)
 	case "patch":
 		batch = fmt.Sprintf(`{"operations":[{"resource":"items","op":"patch","id":%q,"if_match":%s,"body":%s}]}`, recs[1].id, recs[1].version, input)
 	default:
-		batch = fmt.Sprintf(`{"operations":[{"resource":"items","op":"patch","id":%q,"if_match":%s,"body":{"stage":"review"}}]}`, recs[1].id, recs[1].version)
+		batch = fmt.Sprintf(`{"operations":[{"resource":"items","op":"submit","id":%q,"if_match":%s}]}`, recs[1].id, recs[1].version)
 	}
 	code, out = w.Call(tok, "POST", "/batch", batch)
 	bat := answerOf(code, out)

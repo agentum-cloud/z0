@@ -3,14 +3,16 @@
 
 // Package claims reports a verifier's Principal that reaches $request.token without passing the admission (18.3 M1: a verifier's token that
 // claimed token_kind run was judged as an engine run's; the admission now drops the claims only the engine sets). In the root package of the
-// module, three rules, each with its table of "<file>: <function>":
+// module, three rules, each with its table of "<file>: <function>" (a method is "<file>: <type>.<method>"):
 //
 //   - a call of a value of the type Verifier is made only in the functions of verifierCalls, and those are called only from the functions
 //     of admission (a verifier's answer is read by the admission alone);
-//   - a model.Token that holds Claims (what $request.token and the decision read) is built only in the functions of tokenMakers;
+//   - a model.Token that holds Claims (what $request.token and the decision read) is built, or has its Claims set, only in the functions of
+//     tokenMakers, and a Principal's Claims are set (p.Claims = ..., p.Claims[k] = ...) only in the functions of admission and of
+//     claimSetters (the engine's own: a strip, the principal read back from its token, a run's call);
 //   - every Principal given to a function of tokenMakers is a variable that the call of a function of admission assigned, in the same
-//     function, and nothing else (a field set after it, p.Kind = ..., keeps it admitted), or a parameter of a function of engineMade (the
-//     principals the engine makes: As, a run's call, a module's Do), which no verifier answer reaches.
+//     function, and nothing else (a field other than Claims set after it, p.Kind = ..., keeps it admitted), or a parameter of a function of
+//     engineMade (the principals the engine makes: As, a run's call, a module's Do), which no verifier answer reaches.
 //
 // A line of a table that matches nothing is reported at the package clause. Test files are not read. What it does not see: a function
 // passed as a value (a method value of the admission or of a token maker), and what the admission does with the claims (its strip is held by
@@ -28,16 +30,21 @@ import (
 )
 
 // tables are the functions each rule names, with the reason of each.
-type tables struct{ verifierCalls, admission, tokenMakers, engineMade map[string]string }
+type tables struct{ verifierCalls, admission, tokenMakers, engineMade, claimSetters map[string]string }
 
 var root = tables{
-	verifierCalls: map[string]string{"auth.go: call": "runs the verifier on a goroutine of its own, for admit"},
+	verifierCalls: map[string]string{"auth.go: authConfig.call": "runs the verifier on a goroutine of its own, for admit"},
 	admission: map[string]string{
-		"auth.go: admit": "the admission: the verifier's answer checked against the audience, the run's claims dropped",
-		"auth.go: stdio": "Z0_TOKEN through admit, the agent's kind narrowed",
+		"auth.go: authConfig.admit": "the admission: the verifier's answer checked against the audience, the run's claims dropped",
+		"auth.go: authConfig.stdio": "Z0_TOKEN through admit, the agent's kind narrowed",
 	},
-	tokenMakers: map[string]string{"auth.go: into": "the one place a principal becomes the actor and its token"},
+	tokenMakers: map[string]string{"auth.go: authConfig.into": "the one place a principal becomes the actor and its token"},
 	engineMade:  map[string]string{"allowed.go: asPrincipal": "the principals of As, Allowed, a run's call and a module's Do: the engine's or a module's, never a verifier's"},
+	claimSetters: map[string]string{
+		"allowed.go: withoutLogin": "a module's principal without the claims only a verifier may set: it only removes",
+		"auth.go: principal":       "the Principal of an actor read back from its token, which into built from an admitted one",
+		"flow_driver.go: runCall":  "the engine's own run principal (principalOf) with the key and node of its call: no verifier's answer reaches it",
+	},
 }
 
 // Analyzer reports a verifier's Principal that reaches $request.token without the admission; its flag module is the root module.
@@ -84,7 +91,11 @@ func (c *checker) run() error {
 		for _, d := range f.Decls {
 			if fn, ok := d.(*ast.FuncDecl); ok {
 				if obj, ok := c.pass.TypesInfo.Defs[fn.Name].(*types.Func); ok {
-					c.decl[obj] = path.Base(c.pass.Fset.File(f.Pos()).Name()) + ": " + fn.Name.Name
+					name := fn.Name.Name
+					if r := obj.Type().(*types.Signature).Recv(); r != nil {
+						name = named(r.Type()).Obj().Name() + "." + name
+					}
+					c.decl[obj] = path.Base(c.pass.Fset.File(f.Pos()).Name()) + ": " + name
 				}
 			}
 		}
@@ -96,7 +107,7 @@ func (c *checker) run() error {
 			}
 		}
 	}
-	for _, tb := range []map[string]string{c.t.verifierCalls, c.t.admission, c.t.tokenMakers, c.t.engineMade} {
+	for _, tb := range []map[string]string{c.t.verifierCalls, c.t.admission, c.t.tokenMakers, c.t.engineMade, c.t.claimSetters} {
 		for key := range tb {
 			if !c.used[key] {
 				c.pass.Reportf(files[0].Package, "the line %q matches nothing: delete it from the tables of internal/z0vet/claims", key)
@@ -137,13 +148,44 @@ func (c *checker) function(fn *ast.FuncDecl, verifier, principal types.Type) {
 				}
 			}
 		case *ast.CompositeLit:
-			if n, _ := types.Unalias(c.pass.TypesInfo.TypeOf(x)).(*types.Named); n != nil && n.Obj().Name() == "Token" && n.Obj().Pkg() != nil &&
-				n.Obj().Pkg().Path() == c.module+"/internal/model" && holds(x, "Claims") && !c.mark(c.t.tokenMakers, where) {
+			if c.token(c.pass.TypesInfo.TypeOf(x)) && holds(x, "Claims") && !c.mark(c.t.tokenMakers, where) {
 				c.pass.Reportf(x.Pos(), "builds a model.Token with Claims in %s: $request.token is built from an admitted principal in one place (auth.go into); call it, or name %q in tokenMakers of internal/z0vet/claims with its reason", where, where)
+			}
+		case *ast.AssignStmt:
+			for _, l := range x.Lhs {
+				if ix, ok := ast.Unparen(l).(*ast.IndexExpr); ok { // p.Claims[k] = v sets them too
+					l = ix.X
+				}
+				s, _ := ast.Unparen(l).(*ast.SelectorExpr)
+				sel := c.pass.TypesInfo.Selections[s]
+				if s == nil || sel == nil || sel.Kind() != types.FieldVal || sel.Obj().Name() != "Claims" {
+					continue
+				}
+				switch n := named(sel.Recv()); {
+				case n != nil && types.Identical(n, principal) && !c.mark(c.t.admission, where) && !c.mark(c.t.claimSetters, where):
+					c.pass.Reportf(l.Pos(), "sets Principal.Claims in %s: a principal's claims are set by the admission (authConfig.admit) and the engine alone, or a verifier's claims pass it unchecked (18.3 M1); name %q in claimSetters of internal/z0vet/claims with its reason", where, where)
+				case c.token(sel.Recv()) && !c.mark(c.t.tokenMakers, where):
+					c.pass.Reportf(l.Pos(), "sets model.Token.Claims in %s: $request.token is built from an admitted principal in one place (auth.go into); call it, or name %q in tokenMakers of internal/z0vet/claims with its reason", where, where)
+				}
 			}
 		}
 		return true
 	})
+}
+
+// token says t is model.Token of this module (or a pointer to it).
+func (c *checker) token(t types.Type) bool {
+	n := named(t)
+	return n != nil && n.Obj().Name() == "Token" && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == c.module+"/internal/model"
+}
+
+// named is the named type of t or of what t points to, nil for any other.
+func named(t types.Type) *types.Named {
+	if p, ok := types.Unalias(t).(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	n, _ := types.Unalias(t).(*types.Named)
+	return n
 }
 
 // admitted reports the Principal a, given to a token maker in fn, unless the admission assigned it there or fn is the engine's and a its parameter.
