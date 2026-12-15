@@ -78,7 +78,7 @@ func (r *flowRunner) snapshot(run map[string]any, tag string, s fl.Step, rd fl.R
 		}
 		q.Set(k, fmt.Sprint(v))
 	}
-	_, auth := runCall(run, fl.KeyForward, at.ID)
+	_, auth := runCall(run, fl.KeyForward, at.ID, "") // a list: no write, so no row to fence
 	as := WithAuthority(context.WithoutCancel(r.ctx), auth)
 	most := flowEachMax.Get(r.ctx)
 	recs, code := r.listAll(as, "/"+res.Plural, q, most+1)

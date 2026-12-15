@@ -18,8 +18,8 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 		t.Fatal(err)
 	}
 	batch := mustOp(t, ops, "batch")
-	if len(ops) != 12+13+46+12+11 || batch.Scope != "" || batch.Effect != EffectWrite || !batch.Idempotent { // with core's 13 of the decisions, 46 of the flows and 12 of the approvals, and an erase of each of the eleven resources
-		t.Fatalf("want batch among 12+13+46+12+11 operations, got %d: %+v", len(ops), batch)
+	if len(ops) != 12+13+50+12+12 || batch.Scope != "" || batch.Effect != EffectWrite || !batch.Idempotent { // with core's 13 of the decisions, 50 of the flows and 12 of the approvals, and an erase of each of the twelve resources
+		t.Fatalf("want batch among 12+13+50+12+12 operations, got %d: %+v", len(ops), batch)
 	}
 	if !slices.IsSortedFunc(ops, func(a, b Operation) int { return strings.Compare(a.Path+" "+a.Method, b.Path+" "+b.Method) }) {
 		t.Errorf("the operations are not in the order of the OpenAPI paths")
@@ -170,14 +170,12 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 	}{
 		{"flow", "flows", []string{"activate"}}, {"flow_version", "flow_versions", nil},
 		{"flow_run", "flow_runs", []string{"retry", "pause", "resume", "compensate", "terminate", "settle"}}, {"flow_step", "flow_steps", nil}, {"flow_wait", "flow_waits", nil},
-		{"flow_scan", "flow_scans", nil},
+		{"flow_scan", "flow_scans", nil}, {"flow_task", "flow_tasks", nil},
 	} {
 		want["list_"+r.plural], want["get_"+r.name] = row{OpList, ResultPage, r.plural + ":list"}, row{OpGet, ResultRecord, r.plural + ":read"}
 		want["create_"+r.name], want["delete_"+r.name] = row{OpCreate, ResultRecord, r.plural + ":create"}, row{OpDelete, ResultNone, r.plural + ":delete"}
-		if r.name != "flow_version" { // a version is immutable: no update, no patch, no restore
+		if r.name != "flow_version" && r.name != "flow_task" { // a version and a task are immutable: no update, no patch, no restore
 			want["update_"+r.name], want["patch_"+r.name] = row{OpUpdate, ResultRecord, r.plural + ":update"}, row{OpPatch, ResultRecord, r.plural + ":patch"}
-		}
-		if r.name != "flow_version" {
 			want["restore_"+r.name] = row{OpRestore, ResultRecord, r.plural + ":restore"}
 		}
 		for _, m := range r.moves {
@@ -193,9 +191,9 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 			want["restore_"+r.name], want["cancel_"+r.name] = row{OpRestore, ResultRecord, r.plural + ":restore"}, row{OpPatch, ResultRecord, r.plural + ":cancel"}
 		}
 	}
-	// an erase row on every stored resource, an Immutable one too (the plurals of all twelve, by their names)
+	// an erase row on every stored resource, an Immutable one too (the plurals of all thirteen, by their names)
 	for name, plural := range map[string]string{"claim": "claims", "purchase": "purchases", "decision": "decisions", "decision_version": "decision_versions",
-		"flow": "flows", "flow_version": "flow_versions", "flow_run": "flow_runs", "flow_step": "flow_steps", "flow_wait": "flow_waits", "flow_scan": "flow_scans",
+		"flow": "flows", "flow_version": "flow_versions", "flow_run": "flow_runs", "flow_step": "flow_steps", "flow_wait": "flow_waits", "flow_scan": "flow_scans", "flow_task": "flow_tasks",
 		"approval_request": "approval_requests", "approval": "approvals"} {
 		want["erase_"+name] = row{OpErase, ResultNone, plural + ":erase"}
 	}

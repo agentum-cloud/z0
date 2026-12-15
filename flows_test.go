@@ -20,10 +20,10 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// flowResources are the six resources the flow engine keeps its records in, by name.
-var flowResources = []string{"flow", "flow_version", "flow_run", "flow_step", "flow_wait", "flow_scan"}
+// flowResources are the seven resources the flow engine keeps its records in, by name.
+var flowResources = []string{"flow", "flow_version", "flow_run", "flow_step", "flow_wait", "flow_scan", "flow_task"}
 
-// withOpenFlowRules opens the named flow resources (all six when none is named) to every request: an allow-all table each, put beside the
+// withOpenFlowRules opens the named flow resources (all seven when none is named) to every request: an allow-all table each, put beside the
 // seed the options before it gave.
 func withOpenFlowRules(names ...string) Option {
 	if len(names) == 0 {
@@ -46,7 +46,7 @@ var asAnn = WithMiddleware(func(next http.Handler) http.Handler {
 	})
 })
 
-// TestFlowResourcesClosed: the six flow resources are core's, and with no table in force every road to them is 403, whichever the method.
+// TestFlowResourcesClosed: the seven flow resources are core's, and with no table in force every road to them is 403, whichever the method.
 func TestFlowResourcesClosed(t *testing.T) {
 	t.Parallel()
 	_, ts := postgresApp(t, []Interface{Bare{}})
@@ -61,6 +61,7 @@ func TestFlowResourcesClosed(t *testing.T) {
 		"flow_steps":    {nil, `{"flow_run_id":"` + id + `","node":"n","try":1}`},
 		"flow_waits":    {nil, `{"flow_run_id":"` + id + `","node":"w","try":1,"resource":"wicket","target_id":"` + id + `","until":{},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration"}`},
 		"flow_scans":    {nil, `{"flow_version_id":"` + id + `"}`},
+		"flow_tasks":    {nil, `{"flow_id":"` + id + `","schedule_started_at":"2026-12-07T00:00:00Z","due_at":"2026-12-07T01:00:00Z"}`},
 	} {
 		moves := c.moves
 		roads := []struct{ method, path, body string }{
@@ -79,7 +80,7 @@ func TestFlowResourcesClosed(t *testing.T) {
 			// a road to a record that is not there may answer 404 (no table can have made one), never a record
 			byID := strings.Contains(r.path, id) && r.method != "GET"
 			// an immutable version has no road to write it (RT98): the method is not taken
-			noRoad := plural == "flow_versions" && (r.method == "PUT" || r.method == "PATCH") && code == 405
+			noRoad := (plural == "flow_versions" || plural == "flow_tasks") && (r.method == "PUT" || r.method == "PATCH") && code == 405
 			if code != 403 && !noRoad && (!byID || code != 404) || strings.Contains(body, `"id":"`) {
 				t.Errorf("%s %s: %d %.200s, want 403", r.method, r.path, code, body)
 			}

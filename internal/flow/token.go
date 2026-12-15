@@ -39,8 +39,14 @@ func TxGuardFrom(ctx context.Context) TxGuard {
 // "The run's token"). It reads the row of the run FOR SHARE, so a stop that commits meanwhile waits for the write, or makes the database abort one
 // of the two and the retry sees the stop; the call takes effect only while its run is in a status that takes that kind of key. The refusal is
 // ErrRunNotRunning, which the write turns into an answer that is never kept under its Idempotency-Key. A run that is not there refuses too.
+//
+// The call is also fenced by its try (FlowSettle Go-must 4b): row is the step row whose call it is (the try its key names), and the write takes
+// effect only while that row is of this run and node and still active (sent, with no answer). A request of an older try still in flight after a
+// "not landed" and a retry, or after its row was answered or made unknown, is refused by z0's own api whatever the clocks: its row is no longer
+// active, and the new try has a row of its own. An active row is always its node's latest try (a new try's row is made only over a failed one), and
+// a step row is never deleted.
 // Law: FlowTry.inv_answer
-func TokenGuard(run, key, node string) TxGuard {
+func TokenGuard(run, key, node, row string) TxGuard {
 	return func(tx model.Tx) error {
 		r, found, err := tx.GetForShare(ResRun, run)
 		switch {
@@ -50,6 +56,20 @@ func TokenGuard(run, key, node string) TxGuard {
 			return ErrRunNotRunning
 		}
 		if !takes(r, key, node) {
+			return ErrRunNotRunning
+		}
+		s, found, err := tx.Get(ResStep, row)
+		switch {
+		case err != nil:
+			return err
+		case !found || versionlife.Str(s, "flow_run_id") != run || versionlife.Str(s, "status") != StepActive:
+			return ErrRunNotRunning
+		}
+		want := node
+		if key == KeyUndo {
+			want = UndoPrefix + node
+		}
+		if versionlife.Str(s, "node") != want {
 			return ErrRunNotRunning
 		}
 		return nil

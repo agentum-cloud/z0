@@ -97,7 +97,7 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 		"decisions:list", "decisions:create", "decisions:read", "decisions:update", "decisions:patch", "decisions:delete", "decisions:restore", "decisions:erase", "decisions:activate", "decisions:evaluate",
 		// a version is Immutable: no :update and no :restore, as its catalogue has no such row
 		"decision_versions:list", "decision_versions:create", "decision_versions:read", "decision_versions:delete", "decision_versions:erase",
-		// core's six flow resources
+		// core's seven flow resources; a task is Immutable
 		"flows:list", "flows:create", "flows:read", "flows:update", "flows:patch", "flows:delete", "flows:restore", "flows:erase", "flows:activate",
 		"flow_versions:list", "flow_versions:create", "flow_versions:read", "flow_versions:delete", "flow_versions:erase",
 		"flow_runs:list", "flow_runs:create", "flow_runs:read", "flow_runs:update", "flow_runs:patch", "flow_runs:delete", "flow_runs:restore", "flow_runs:erase",
@@ -105,6 +105,7 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 		"flow_steps:list", "flow_steps:create", "flow_steps:read", "flow_steps:update", "flow_steps:patch", "flow_steps:delete", "flow_steps:restore", "flow_steps:erase",
 		"flow_waits:list", "flow_waits:create", "flow_waits:read", "flow_waits:update", "flow_waits:patch", "flow_waits:delete", "flow_waits:restore", "flow_waits:erase",
 		"flow_scans:list", "flow_scans:create", "flow_scans:read", "flow_scans:update", "flow_scans:patch", "flow_scans:delete", "flow_scans:restore", "flow_scans:erase",
+		"flow_tasks:list", "flow_tasks:create", "flow_tasks:read", "flow_tasks:delete", "flow_tasks:erase",
 		// core's two approval resources; an approval is Immutable: no :update and no :restore
 		"approval_requests:list", "approval_requests:create", "approval_requests:read", "approval_requests:update", "approval_requests:patch", "approval_requests:delete", "approval_requests:restore", "approval_requests:erase", "approval_requests:cancel",
 		"approvals:list", "approvals:create", "approvals:read", "approvals:delete", "approvals:erase",

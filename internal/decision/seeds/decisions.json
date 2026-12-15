@@ -12,7 +12,7 @@
     {"key":"engine-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
  {"name":"flow-runs-access","resource":"flow_run","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
-    {"key":"engine","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
+    {"key":"engine","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","retry"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
  {"name":"flow-steps-access","resource":"flow_step","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
     {"key":"engine","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},

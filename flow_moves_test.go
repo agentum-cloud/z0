@@ -345,10 +345,21 @@ func TestTerminateWindows(t *testing.T) {
 	}
 }
 
-// runCtx is the context of a call of the run: its flow's account, the claims of its token, the guard of its run.
+// runCtx is the context of a call of the run: its flow's account, the claims of its token, the guard of its run and of the step row the call is of:
+// the row of the node there is, or one made here active at try 1, as the driver makes it before it sends (none when the run is not there).
 func runCtx(w *flowWorld, flow, run, key, node string) context.Context {
-	_, auth := runCall(map[string]any{"id": run, "flow_id": flow, "started_by": "bob"}, key, node)
-	return WithAuthority(w.app.carry(w.t.Context()), auth)
+	rowNode := node
+	if key == fl.KeyUndo {
+		rowNode = fl.UndoPrefix + node
+	}
+	var row string
+	ctx := w.t.Context()
+	if err := w.pool.QueryRow(ctx, `SELECT id::text FROM flow_steps WHERE flow_run_id = $1 AND node = $2 ORDER BY try DESC LIMIT 1`, run, rowNode).Scan(&row); err != nil {
+		_ = w.pool.QueryRow(ctx, `INSERT INTO flow_steps (id, version, created_at, updated_at, node, try, status, flow_run_id)
+			SELECT gen_random_uuid(), 1, now(), now(), $2, 1, 'active', id FROM flow_runs WHERE id = $1 RETURNING id::text`, run, rowNode).Scan(&row)
+	}
+	_, auth := runCall(map[string]any{"id": run, "flow_id": flow, "started_by": "bob"}, key, node, row)
+	return WithAuthority(w.app.carry(ctx), auth)
 }
 
 // TestRunTokenMissingRunRefused: the token of a run that is not there takes no effect: the write is refused (422 hook_refused, the fault run_not_running) and nothing is made.

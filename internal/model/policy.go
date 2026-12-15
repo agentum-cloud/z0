@@ -939,6 +939,7 @@ type Hooked struct {
 	// erase judge a deleted record so): the record is returned as stored, unmasked, for core's own hooks (the approval of a restore or an erase).
 	GetDeleted Getter
 	Step       func(resource, id string, patch map[string]any) error // queues a patch marked as a step of the write whose Hook is called
+	StepCreate func(resource string, rec map[string]any) error       // queues a create marked as such a step
 }
 
 // WithHooked returns a context that carries h, the services of the hook being called; nil clears them (a question's context carries none).
@@ -1080,6 +1081,15 @@ type stepKey struct{}
 func QueueStep(ctx context.Context, resource, id string, patch map[string]any) error {
 	if h := hookedOf(ctx); h != nil && h.Step != nil {
 		return h.Step(resource, id, patch)
+	}
+	return ErrNoWriter
+}
+
+// QueueCreateStep queues a create of a record as a step of the write whose Hook calls it, as QueueStep queues a patch (the task an ended schedule
+// leaves, made by the activate that ends it). It is core's alone, as QueueStep is.
+func QueueCreateStep(ctx context.Context, resource string, rec map[string]any) error {
+	if h := hookedOf(ctx); h != nil && h.StepCreate != nil {
+		return h.StepCreate(resource, rec)
 	}
 	return ErrNoWriter
 }

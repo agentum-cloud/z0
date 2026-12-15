@@ -66,6 +66,8 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 			r.Hook = waitHook(spec.MayCreate, ops, read, timeout)
 		case ResScan: // the scan state of an `at` version: the engine's alone, a client reads it
 			r.Hook = scanHook(spec.MayCreate)
+		case ResTask:
+			r.Hook = taskHook(spec.MayCreate)
 		}
 		out[i] = r
 	}
@@ -97,38 +99,130 @@ func guardOneRun(ctx context.Context, req model.Request, rec map[string]any) err
 
 // scheduleStart keeps the start of the flow's schedule as an activation leaves it (ScheduleStartKey): a version that carries a `schedule` taking force
 // while the one it replaces carried none starts the schedule at the instant of the activation; a handover from a version that carries one keeps the
-// start, so a window the old row missed runs after it; a version that carries none ends the schedule.
+// start, so a window the old row missed runs after it; a version that carries none ends the schedule, and this transaction leaves its task (endTask).
 // Law: Schedule.handover_runs_missed_once
 func scheduleStart(ctx context.Context, req model.Request, rec map[string]any) error {
 	id := versionlife.Str(rec, "active_version_id")
 	if req.Action != "activate" && (req.Old != nil || id == "") { // no activation (ParentHook's rule)
 		return nil
 	}
-	carries := func(vid string) (bool, error) {
+	carries := func(vid string) (Schedule, bool, error) {
 		if vid == "" {
-			return false, nil
+			return Schedule{}, false, nil
 		}
 		v, found, err := model.ReaderFrom(ctx).Get(ResVersion, vid)
 		if err != nil || !found {
-			return false, err
+			return Schedule{}, false, err
 		}
-		_, ok := ScheduleOf(v["definition"])
-		return ok, nil
+		s, ok := ScheduleOf(v["definition"])
+		return s, ok, nil
 	}
-	now, err := carries(id)
+	_, now, err := carries(id)
 	if err != nil {
 		return err
 	}
-	was, err := carries(versionlife.Str(req.Old, "active_version_id"))
+	sched, was, err := carries(versionlife.Str(req.Old, "active_version_id"))
 	switch {
 	case err != nil:
 		return err
+	case !now && was && req.Old[ScheduleStartKey] != nil:
+		rec[ScheduleStartKey] = nil
+		return endTask(ctx, versionlife.Str(req.Old, "id"), sched, instant(req.Old[ScheduleStartKey]))
 	case !now:
 		rec[ScheduleStartKey] = nil
 	case !was || req.Old[ScheduleStartKey] == nil:
 		rec[ScheduleStartKey] = rec[ActivatedKey]
 	}
 	return nil
+}
+
+// endTask is the task the end of the schedule of flow fid leaves, made by the transaction that ends it (a step of the activate): the first due
+// instant of the schedule that no run fired, so no due instant is lost silently across an end and a later start. It is one for each schedule
+// (unique on the flow and the start).
+// Law: Schedule.end_writes_one_task
+func endTask(ctx context.Context, fid string, s Schedule, start time.Time) error {
+	if start.IsZero() {
+		return nil
+	}
+	due, ok, err := firstNotFired(s, start, func(d time.Time) (bool, error) {
+		runs, err := model.ReaderFrom(ctx).List(ResRun, 1, model.CondEq("flow_id", fid), model.CondCmp(DueKey, model.Gte, model.TimeText(d)))
+		return len(runs) > 0, err
+	})
+	if err != nil || !ok { // a sequence with no instant left has nothing to name
+		return err
+	}
+	return model.QueueCreateStep(ctx, ResTask, map[string]any{"flow_id": fid, ScheduleStartKey: model.TimeText(start), DueKey: model.TimeText(due)})
+}
+
+// firstNotFired is the first due instant of s after start that no run of the schedule fired: the next one after the later of start and the latest
+// due_at of its runs (each run is at a due instant, and none at or before the start: before_start). runAtOrAfter(d) says a run of the flow has a
+// due_at at or after d; it is asked over the due sequence, doubling then halving the index, so an end after years of runs reads a few rows.
+// Law: Schedule.ended_task_names_first_not_fired
+func firstNotFired(s Schedule, start time.Time, runAtOrAfter func(time.Time) (bool, error)) (time.Time, bool, error) {
+	var dues []time.Time
+	at := func(i int) (time.Time, bool) {
+		for len(dues) <= i {
+			from := start
+			if len(dues) > 0 {
+				from = dues[len(dues)-1]
+			}
+			d, ok := s.Next(from)
+			if !ok {
+				return time.Time{}, false
+			}
+			dues = append(dues, d)
+		}
+		return dues[i], true
+	}
+	fired := func(i int) (bool, error) {
+		d, ok := at(i)
+		if !ok {
+			return false, nil
+		}
+		return runAtOrAfter(d)
+	}
+	lo, hi := -1, 0 // fired(lo) (or lo is -1), and hi is the first index found not fired
+	for {
+		f, err := fired(hi)
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		if !f {
+			break
+		}
+		lo, hi = hi, 2*hi+1
+	}
+	for hi-lo > 1 {
+		mid := lo + (hi-lo)/2
+		f, err := fired(mid)
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		if f {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	d, ok := at(hi)
+	return d, ok, nil
+}
+
+// taskHook is the Hook of flow_tasks: a task is made by the transaction that ends a flow's schedule alone (endTask, a step of the activate of the
+// flow), never by a client or a handler, and never written; a person closes it by deleting it, as the rows of the table let them.
+func taskHook(mayCreate hook) hook {
+	return func(ctx context.Context, req model.Request, rec map[string]any) error {
+		switch {
+		case req.Op == model.OpDelete || req.Op == model.OpRestore:
+			return nil
+		case req.Op == model.OpCreate && model.IsStep(req) && req.Outer.Resource == ResFlow && req.Outer.Action == "activate":
+			return nil
+		}
+		if err := mayCreate(ctx, req, rec); err != nil {
+			return err
+		}
+		return fmt.Errorf("%s is made by the end of a schedule alone: a client reads and deletes it", req.Resource)
+	}
 }
 
 // isEngine says req is the engine's own bookkeeping: made through the api of its handler, which only core hands out.
@@ -194,13 +288,15 @@ func ended(status string) bool {
 }
 
 // engineMove is the engine's own change of a run: no status leaves one that ended (a stop is final whoever writes after it), and the plan is
-// made once.
+// made once. The engine's retry (the driver goes on after a settle that landed) is the move retry, with its rules (retryRun).
 func engineMove(ctx context.Context, req model.Request, rec map[string]any) error {
 	from := versionlife.Str(req.Old, "status")
 	if ended(from) && rec["status"] != req.Old["status"] {
 		return model.FieldError{Field: "/status", Code: "ended", Detail: "a run that is over does not change"}
 	}
 	switch {
+	case req.Action == MoveRetry:
+		return retryRun(ctx, req, rec)
 	case rec["planned"] == true && req.Old["planned"] != true: // the plan is made once, by the Hook, in the transaction that sets it
 		return planning(ctx, req, rec)
 	case rec["planned"] != req.Old["planned"]:
@@ -224,14 +320,7 @@ func moveRun(ctx context.Context, req model.Request, rec map[string]any, send fu
 	case MovePause:
 		rec["paused_at"] = model.TimeText(req.At)
 	case MoveRetry:
-		if req.Old["undoing"] == true || req.Old["planned"] == true {
-			return model.FieldError{Field: "/status", Code: "compensating", Detail: "a run that began to compensate goes on by compensate, never forward"}
-		}
-		if err := noUnknownStep(ctx, req.Old); err != nil {
-			return err
-		}
-		rec["try"] = next
-		rec["node"], rec["why"] = nil, nil // the incident is over; terminate keeps them, the record of why the run ended
+		return retryRun(ctx, req, rec)
 	case MoveCompensate:
 		if err := nothingToUndo(ctx, req.Old); err != nil { // before anything is written or cancelled: the run stays whole
 			return err
@@ -245,6 +334,21 @@ func moveRun(ctx context.Context, req model.Request, rec map[string]any, send fu
 	case "terminate":
 		return cancelWaits(ctx, versionlife.Str(req.Old, "id"))
 	}
+	return nil
+}
+
+// retryRun is the move retry, a person's or the engine's: refused to a run that began to compensate and while a step of its try is unknown; it adds
+// one to the try (the rows the engine makes next are the next try; a step that is completed is never made again, so a step settled landed is not
+// sent again) and ends the incident (node and why).
+func retryRun(ctx context.Context, req model.Request, rec map[string]any) error {
+	if req.Old["undoing"] == true || req.Old["planned"] == true {
+		return model.FieldError{Field: "/status", Code: "compensating", Detail: "a run that began to compensate goes on by compensate, never forward"}
+	}
+	if err := noUnknownStep(ctx, req.Old); err != nil {
+		return err
+	}
+	rec["try"] = json.Number(strconv.FormatInt(intOf(req.Old["try"])+1, 10)) // a whole number in the Record form
+	rec["node"], rec["why"] = nil, nil                                       // the incident is over; terminate keeps them, the record of why the run ended
 	return nil
 }
 

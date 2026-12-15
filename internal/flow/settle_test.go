@@ -293,7 +293,7 @@ func TestLandingIsTwiceTheDeadline(t *testing.T) {
 func TestTheHooksOfTheFlowResources(t *testing.T) {
 	t.Parallel()
 	var rs []model.Resource
-	for _, n := range []string{ResFlow, ResVersion, ResRun, ResStep, ResWait, ResScan, "other"} {
+	for _, n := range []string{ResFlow, ResVersion, ResRun, ResStep, ResWait, ResScan, ResTask, "other"} {
 		rs = append(rs, model.Resource{Name: n})
 	}
 	out := Hooks(rs, func(context.Context, model.Request) error { return nil }, nil, nil, func() Sending { return Sending{} })
@@ -346,7 +346,7 @@ func TestScheduleStart(t *testing.T) {
 	sched := map[string]any{"definition": map[string]any{"trigger": map[string]any{"schedule": map[string]any{"every": "1h"}}}}
 	none := map[string]any{"definition": map[string]any{"steps": []any{}}}
 	rd := &txReader{recs: map[string]map[string]any{"s1": sched, "s2": sched, "n": none}}
-	ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: rd})
+	ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: rd, StepCreate: func(string, map[string]any) error { return nil }}) // the task of an end: TestEndTask
 	const act, began = "2026-12-15T10:30:00Z", "2026-12-15T08:00:00Z"
 	for _, c := range []struct {
 		name, action, from, to string

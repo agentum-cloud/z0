@@ -334,6 +334,15 @@ func (h *Handle) step(resource, id string, patch map[string]any) error {
 	return err
 }
 
+// stepCreate is a Create whose request carries the mark of a step, as step is a Patch; only Hooked.StepCreate reaches it.
+func (h *Handle) stepCreate(resource string, rec map[string]any) error {
+	_, _, err := h.write(resource, "", func(r model.Resource) (string, error) { return h.prepCreate(r, &rec) }, func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
+		out, err := OpCreate(model.WithStep(ctx, true), tx, r, rec, by)
+		return out, err == nil, err
+	})
+	return err
+}
+
 func (h *Handle) patch(resource, id string, patch map[string]any, step bool) (model.Record, error) {
 	out, _, err := h.write(resource, id, func(r model.Resource) (string, error) { return prepPatch(r, &patch, id) },
 		func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {

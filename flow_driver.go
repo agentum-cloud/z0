@@ -125,7 +125,7 @@ func (e *flowEngine) handler() Handler {
 		Name: fl.HandlerName,
 		Match: func(ctx context.Context, r Request) []string {
 			switch {
-			case r.Resource == fl.ResRun && (r.Op == OpCreate || fl.Drives(r.Action)): // a run is driven when it is made, and again when an operator retries, resumes or compensates it
+			case r.Resource == fl.ResRun && (r.Op == OpCreate || fl.Drives(r.Action, r.New)): // a run is driven when it is made, and again when an operator retries, resumes or compensates it, or settles a step as landed
 				return []string{"run"}
 			case r.Resource == fl.ResFlow && r.Action == "activate": // the row of a schedule: the version put in force, as this transaction reads it
 				vid, _ := r.New["active_version_id"].(string)
@@ -156,7 +156,10 @@ func (e *flowEngine) handler() Handler {
 			}
 			run := &flowRunner{e: e, ctx: ctx, api: e.tapped(api), id: ev.RecordID}
 			if ev.Resource == fl.ResRun {
-				if ev.Op != OpCreate && !fl.Drives(ev.Action) {
+				switch {
+				case ev.Action == fl.MoveSettle: // a settle has a row only when its step landed (Match)
+					return run.settled(ev)
+				case ev.Op != OpCreate && !fl.Drives(ev.Action, nil):
 					return nil
 				}
 				return run.driveSafe()
@@ -370,15 +373,15 @@ func runPrincipal(flowID, runID, chain string) Principal {
 }
 
 // runCall is the account of run as it makes one call under a key of kind key for the step node (principalOf, whose claims also say the kind of
-// key and the step), and the authority of that call: the account, and the guard that makes the write that takes effect ask its run in its own
-// transaction (fl.TokenGuard), put on the context the api of the handler applies. [As] keeps no token_kind, and the run's is real (the engine's
-// own), so the authority is built without the strip.
-func runCall(run map[string]any, key, node string) (Principal, Authority) {
+// key and the step), and the authority of that call: the account, and the guard that makes the write that takes effect ask its run and the step
+// row (row, "" before the row is made: no write then) in its own transaction (fl.TokenGuard), put on the context the api of the handler applies.
+// [As] keeps no token_kind, and the run's is real (the engine's own), so the authority is built without the strip.
+func runCall(run map[string]any, key, node, row string) (Principal, Authority) {
 	p := principalOf(run)
 	claims := maps.Clone(p.Claims)
 	claims["key"], claims["node"] = key, node
 	p.Claims = claims
-	guard := fl.TokenGuard(flowStr(run, "id"), key, node)
+	guard := fl.TokenGuard(flowStr(run, "id"), key, node, row)
 	return p, Authority{func(ctx context.Context) (context.Context, bool) {
 		ctx, ok := asPrincipal(model.Unmarked(ctx), p)
 		if !ok {
@@ -491,6 +494,32 @@ func (r *flowRunner) driveSafe() (err error) {
 		}
 	}
 	return err
+}
+
+// settled is the delivery of a settle whose step landed: the run goes on by itself, as a person's retry would make it. The driver moves it from
+// incident to running by the move retry, its own write through its api (the path of its other moves of the run), and drives it from the step after
+// the settled one, which is completed and never sent again. A run moved since the settle (its version is not the event's: a person retried,
+// compensated or terminated it) is that move's; a retry refused (another step of the run is still unknown) or not let through by the rows leaves the
+// run an incident, for a person's retry. A driver that stops before its move leaves the same: the step completed, the run an incident.
+// Law: FlowSettle.settle_landed_continues
+func (r *flowRunner) settled(ev Event) error {
+	run, tag, ok := r.get("/flow_runs/" + r.id)
+	if !ok {
+		return r.later()
+	}
+	n, _ := run["version"].(json.Number)
+	if v, _ := n.Int64(); flowStr(run, "status") != fl.RunIncident || v != ev.Version {
+		return nil
+	}
+	switch code, m, _ := r.do(r.ctx, "PATCH", "/flow_runs/"+r.id, map[string]any{"status": fl.RunRunning}, "If-Match", tag); {
+	case code == http.StatusOK:
+		return r.driveSafe()
+	case code >= 500 || code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || contended(code, m):
+		return r.later()
+	default:
+		slog.Info("flow: a run settled as landed stays an incident", "run", r.id, "status", code, "faults", faultCodes(m))
+		return nil
+	}
 }
 
 // stuck makes the run an incident when it still runs, with the version it reads now; a run that is not running any longer is left as it is.
@@ -758,7 +787,7 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 		*v = bound
 	}
 	kind, node := keyOf(s)
-	pr, auth := runCall(run, kind, node)
+	pr, auth := runCall(run, kind, node, flowStr(row, "id"))
 	as := WithAuthority(context.WithoutCancel(r.ctx), auth)
 	id, _ := s.Parameters["id"].(string)
 	record := "/" + res.Plural + "/" + url.PathEscape(id)
@@ -835,13 +864,19 @@ func (r *flowRunner) refused(s fl.Step, try, status int, code string) (bool, err
 	return r.makeRow(b)
 }
 
-// send makes the effect: the request of the call under the key run:step:try, the same one however often it is sent. Its deadline is absolute,
-// from the committed instant of the send (row's last_sent_at), so no request of the step outlasts last_sent_at + L. What the step keeps of the
-// answer is its outputs and nothing else.
+// send makes the effect: the request of the call under the key run:step:try, the same one however often it is sent. Its deadline is the earlier
+// of the deadline of a send counted from now, after the write that recorded the send committed, and the same counted from that write's instant on
+// the database's clock (last_sent_at): an instance's clock ahead of the database's cuts the request short, one behind it never lengthens it. So no
+// request of the step outlasts last_sent_at + L, the instant a settle waits for, whatever the clocks. What the step keeps of the answer is its
+// outputs and nothing else.
+// Law: FlowSettle.settle_before_landing_pays_twice
 func (r *flowRunner) send(as context.Context, op model.Operation, res model.Resource, s fl.Step, row map[string]any, id, ifMatch string, try int) (bool, error) {
 	last, _ := time.Parse(time.RFC3339Nano, flowStr(row, fl.LastSentAtKey))
-	ctx, cancel := context.WithDeadline(as, last.Add(r.e.tune.sending().Deadline)) // a row with no instant has the zero one: a deadline already past
+	deadline := r.e.tune.sending().Deadline
+	ctx, cancel := context.WithTimeout(as, deadline)
 	defer cancel()
+	ctx, stop := context.WithDeadline(ctx, last.Add(deadline)) // a row with no instant has the zero one: a deadline already past
+	defer stop()
 	path := "/" + res.Plural + strings.ReplaceAll(op.Path, "{id}", url.PathEscape(id))
 	var hdr []string
 	if op.Version {

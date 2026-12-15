@@ -13,7 +13,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The six resources of the flow engine.
+// The seven resources of the flow engine.
 const (
 	ResFlow    = "flow"
 	ResVersion = "flow_version"
@@ -21,6 +21,7 @@ const (
 	ResStep    = "flow_step"
 	ResWait    = "flow_wait"
 	ResScan    = "flow_scan"
+	ResTask    = "flow_task"
 )
 
 // HandlerName is the Name of the outbox handler of the engine: the one writer of the runs, the steps and the waits. A write is the engine's own
@@ -129,8 +130,14 @@ type Sending struct {
 // Landing is L: the deadline of a send, and as long again for a request that left to be accepted.
 func (s Sending) Landing() time.Duration { return 2 * s.Deadline }
 
-// Drives says a move of a run is one the driver goes on from.
-func Drives(move string) bool {
+// Drives says a move of a run is one the driver goes on from: retry, compensate and resume, and a settle whose claim (run, the record the move
+// left) says the step landed, after which the driver itself moves the run on by retry. A settle that did not land leaves the run to a person.
+// Law: FlowSettle.settle_landed_continues
+func Drives(move string, run map[string]any) bool {
+	if move == MoveSettle {
+		c, _ := run[SettledKey].(map[string]any)
+		return c["landed"] == true
+	}
 	return move == MoveRetry || move == MoveCompensate || move == MoveResume
 }
 

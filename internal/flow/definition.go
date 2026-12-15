@@ -81,10 +81,10 @@ func newCatalogue(rs []model.Resource, allowed func(context.Context, model.Reque
 	return c
 }
 
-// OwnResource says name is one of the six resources of the engine: a flow neither starts from them nor calls them, and a write of them
+// OwnResource says name is one of the seven resources of the engine: a flow neither starts from them nor calls them, and a write of them
 // starts and wakes nothing.
 func OwnResource(name string) bool {
-	return slices.Contains([]string{ResFlow, ResVersion, ResRun, ResStep, ResWait, ResScan}, name)
+	return slices.Contains([]string{ResFlow, ResVersion, ResRun, ResStep, ResWait, ResScan, ResTask}, name)
 }
 
 // check is the Check of the version life of a flow: it reads the definition of rec, refuses every fault of it, and writes the server fields.

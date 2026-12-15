@@ -8,8 +8,8 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The flow engine's six resources are core's, as the decision tables are: a flow, the versions of its definition, the runs of a version, the
-// steps of a run, the waits of a run and the scan state of an `at` version (docs/flow.md, "The six resources"). The permission table in force of a
+// The flow engine's seven resources are core's, as the decision tables are: a flow, the versions of its definition, the runs of a version, the
+// steps of a run, the waits of a run, the scan state of an `at` version and the task an ended schedule leaves (docs/flow.md, "The seven resources"). The permission table in force of a
 // resource judges it; one with none is closed. The hooks are in internal/flow and are set at assembly with the judge's.
 
 // flow is the name of a flow and the version in force.
@@ -179,3 +179,26 @@ func (flowScan) Fields() []Field {
 func (flowScan) Edges() []Edge {
 	return []Edge{To("flow_version", flowVersion{}).Unique().Immutable().Cascade()}
 }
+
+// flowTask is what the end of a flow's schedule leaves for a person: the first due instant of it that no run fired (docs/flow.md, "Schedules"). The
+// transaction that ends the schedule makes it, as a step of the activate (internal/flow); no client and no handler makes one, and none is written. A
+// person reads it and closes it by deleting it, as the rows of its table let them; the seed opens none.
+// Law: Schedule.end_writes_one_task
+type flowTask struct{ Schema }
+
+// Immutable: a task is made, read and deleted, never written.
+func (flowTask) Immutable() bool { return true }
+
+// Fields lists the task.
+func (flowTask) Fields() []Field {
+	return []Field{
+		Time(fl.ScheduleStartKey).Comment("The start of the schedule that ended: the flow's schedule_started_at then."),
+		Time(fl.DueKey).Filter().Comment("The first due instant of the schedule that no run fired: the next after the later of its latest run and its start."),
+	}
+}
+
+// Edges: the flow whose schedule ended; a delete of the flow deletes its tasks.
+func (flowTask) Edges() []Edge { return []Edge{To("flow", flow{}).Immutable().Cascade()} }
+
+// Indexes: one task for each schedule of a flow (its start), however often the end is made again.
+func (flowTask) Indexes() []Index { return []Index{Unique("flow", fl.ScheduleStartKey)} }

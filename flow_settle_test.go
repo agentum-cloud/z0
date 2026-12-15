@@ -5,6 +5,7 @@ package z0
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -134,7 +135,8 @@ func (w *flowWorld) retry(run string) (int, map[string]any) {
 }
 
 // TestSettleLandedGoesOnFromTheStep (FlowSettle settle_landed_continues; Go-must 5): the first send landed and its answer was lost; "landed" carries
-// each output the step declares and no other, the step is completed with them, and retry goes on from the next step: the step is not sent again.
+// each output the step declares and no other, the step is completed with them, and the run goes on by itself: the driver moves it from incident to
+// running by retry, its own write, and drives it from the next step. The step is not sent again.
 func TestSettleLandedGoesOnFromTheStep(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -149,19 +151,49 @@ func TestSettleLandedGoesOnFromTheStep(t *testing.T) {
 				t.Errorf("%s: %d %v", bad, code, m)
 			}
 		}
+		allow()
 		if code, m := w.settle(run, `{"node":"a","landed":true,"outputs":{"rid":"`+rid+`"}}`); code != 200 {
 			t.Fatalf("settle: %d %v", code, m)
 		}
 		if st := w.stepRows(run, "a")[0]; st["status"] != fl.StepCompleted || w.outputOf(run, "a") != rid {
 			t.Fatalf("the step %v", st)
 		}
+		w.until(run, fl.RunDone)
+		if got := keys(); len(got) != 2 || got[0] != run+":a:1" || got[1] != run+":b:2" || len(w.refunds()) != 2 || w.run(run)["try"] != float64(2) {
+			t.Errorf("keys %v, refunds %v, the run %v", got, w.refunds(), w.run(run))
+		}
+	})
+}
+
+// TestARetryNeverReopensASettledStep (FlowSettle settle_landed_continues; Go-must 5): a driver that stops between the settle and its move leaves the
+// run an incident and the step completed; a person's retry then goes on from the next step and never sends the settled one again (it would pay
+// twice).
+func TestARetryNeverReopensASettledStep(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		settleWindows(t)
+		keys, allow := sendsLost(t, true)
+		w := newFlowWorld(t, mk)
+		run, row := w.unknownRun("crash", defOf(reserve("a", 40), `{"stepId":"b","operationId":"create_refund","requestBody":{"amount":41}}`), "a")
+		landedAfter(t, row)
+		rid := flowStr(w.refunds()[0], "id")
 		allow()
+		tuneOf(t).flowStopped.Store(true) // the driver stops before its move: the delivery of the settle moves nothing
+		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
+		if code, m := w.settle(run, `{"node":"a","landed":true,"outputs":{"rid":"`+rid+`"}}`); code != 200 {
+			t.Fatalf("settle: %d %v", code, m)
+		}
+		w.quiet()
+		if r, st := w.run(run), w.stepRows(run, "a"); r["status"] != fl.RunIncident || len(st) != 1 || st[0]["status"] != fl.StepCompleted {
+			t.Fatalf("after the settle and no move: the run %v, the step %v", r["status"], st)
+		}
+		tuneOf(t).flowStopped.Store(false)
 		if code, m := w.retry(run); code != 200 {
 			t.Fatalf("retry: %d %v", code, m)
 		}
 		w.until(run, fl.RunDone)
-		if got := keys(); len(got) != 2 || got[0] != run+":a:1" || !strings.HasSuffix(got[1], ":b:2") || len(w.refunds()) != 2 {
-			t.Errorf("keys %v, refunds %v", got, w.refunds())
+		if got := keys(); len(got) != 2 || got[0] != run+":a:1" || got[1] != run+":b:2" || w.liveRefunds(40) != 1 || len(w.stepRows(run, "a")) != 1 {
+			t.Errorf("keys %v, refunds %v, rows of a %v", got, w.refunds(), w.stepRows(run, "a"))
 		}
 	})
 }
@@ -172,18 +204,86 @@ func TestSettleLandedIsUndone(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		settleWindows(t)
-		sendsLost(t, true)
+		_, allow := sendsLost(t, true)
 		w := newFlowWorld(t, mk)
-		run, row := w.unknownRun("undone", defOf(reserve("a", 40)), "a")
+		run, row := w.unknownRun("undone", defOf(reserve("a", 40), `{"stepId":"hold","delay":"1h"}`), "a")
 		landedAfter(t, row)
 		rid := flowStr(w.refunds()[0], "id")
+		allow()
 		if code, m := w.settle(run, `{"node":"a","landed":true,"outputs":{"rid":"`+rid+`"}}`); code != 200 {
 			t.Fatalf("settle: %d %v", code, m)
 		}
+		w.until(run, fl.RunRunning) // the driver went on, to the hold
+		eventually(t, "the run holds", func() bool { return len(w.stepRows(run, "hold")) == 1 })
 		w.mustMove(run, "compensate")
 		w.until(run, fl.RunCompensated)
 		if n := w.liveRefunds(40); n != 0 {
 			t.Errorf("%d refunds left", n)
+		}
+	})
+}
+
+// TestATryFencesItsCall (FlowSettle Go-must 4b): a call takes effect only while its step row is of its run and node and active. A request of a try that
+// was answered, of a try settled "not landed" while the next try runs, with the row of another node or of another run, is refused (422
+// run_not_running) by z0's own api and makes nothing; the call of an active row is applied.
+func TestATryFencesItsCall(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		settleWindows(t)
+		keys, allow := sendsLost(t, false)
+		w := newFlowWorld(t, mk)
+		run, row := w.unknownRun("fence", defOf(mkStep, `{"stepId":"hold","delay":"1h"}`), "mk")
+		landedAfter(t, row)
+		if code, m := w.settle(run, `{"node":"mk","landed":false}`); code != 200 {
+			t.Fatalf("settle: %d %v", code, m)
+		}
+		allow()
+		if code, m := w.retry(run); code != 200 {
+			t.Fatalf("retry: %d %v", code, m)
+		}
+		eventually(t, "the run holds", func() bool { return len(w.stepRows(run, "hold")) == 1 })
+		fid := flowStr(w.run(run), "flow_id")
+		other := w.start(fid, flowStr(w.run(run), "flow_version_id"), "bob", recB, "k2")
+		eventually(t, "the other run holds", func() bool { return len(w.stepRows(other, "hold")) == 1 })
+		rows := w.stepRows(run, "mk")
+		if len(rows) != 2 || codeOf(rows[0]) != fl.NotLanded || rows[1]["status"] != fl.StepCompleted {
+			t.Fatalf("the rows of mk: %v", rows)
+		}
+		live := runCtx(w, fid, run, fl.KeyForward, "zz") // an active row made for the node zz of the run
+		var zz string
+		_ = w.pool.QueryRow(t.Context(), `SELECT id::text FROM flow_steps WHERE flow_run_id = $1 AND node = 'zz'`, run).Scan(&zz)
+		send := func(ctx context.Context, key string) int {
+			code, _, _ := apiReq(ctx, w.app.engineAPI, "POST", "/refunds", `{"amount":40}`, "Idempotency-Key", key)
+			return code
+		}
+		before := w.effects()
+		for name, c := range map[string]struct {
+			run, node, row string
+		}{
+			"the try settled not landed": {run, "mk", flowStr(rows[0], "id")},
+			"the try answered":           {run, "mk", flowStr(rows[1], "id")},
+			"another node's row":         {run, "yy", zz},
+			"another run's row":          {other, "zz", zz},
+		} {
+			_, auth := runCall(map[string]any{"id": c.run, "flow_id": fid, "started_by": "bob"}, fl.KeyForward, c.node, c.row)
+			if code := send(WithAuthority(w.app.carry(t.Context()), auth), "stray-"+name); code != 422 {
+				t.Errorf("%s: %d, want 422 run_not_running", name, code)
+			}
+		}
+		if w.effects() != before {
+			t.Errorf("a stray call made a refund: %d, was %d", w.effects(), before)
+		}
+		if code := send(live, "live"); code != 201 || w.effects() != before+1 {
+			t.Errorf("the call of an active row: %d", code)
+		}
+		var mine []string
+		for _, k := range keys() {
+			if strings.HasPrefix(k, run) {
+				mine = append(mine, k)
+			}
+		}
+		if !slices.Equal(mine, []string{run + ":mk:1", run + ":mk:2"}) {
+			t.Errorf("the driver's keys %v", keys())
 		}
 	})
 }

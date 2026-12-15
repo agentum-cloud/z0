@@ -5,6 +5,7 @@ package z0
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -315,6 +316,84 @@ func TestAScheduleIsTheFlows(t *testing.T) {
 				}
 				if code, m := w.call("PATCH", "/flows/"+fid, `{"schedule_started_at":"2020-01-01T00:00:00Z"}`, "If-Match", w.etag("/flows/"+fid), "Content-Type", "application/merge-patch+json"); code != 400 {
 					t.Errorf("a client wrote the start: %d %v", code, m)
+				}
+			})
+		}
+	})
+}
+
+// tasksOf are the tasks of the flow as its api lists them (flow_tasks, opened by the world's rows).
+func (w *flowWorld) tasksOf(fid string) []map[string]any {
+	w.t.Helper()
+	_, page := w.call("GET", "/flow_tasks?flow_id="+fid, "")
+	var out []map[string]any
+	items, _ := page["items"].([]any)
+	for _, x := range items {
+		out = append(out, x.(map[string]any))
+	}
+	return out
+}
+
+// TestAnEndedScheduleLeavesItsTask (Schedule retire_reinstate_names_task, end_writes_one_task, ended_task_names_first_not_fired; Go-must 7): the engine
+// down since before a due instant, B (no schedule) activated, then A put back, then the engine back: one task naming the first instant not fired,
+// written by B's activation, and one run, of the first instant after A came back; the late rows and a second runner make nothing more. With a run
+// before the end, the task names the instant after it. A client makes no task and writes none; a person closes one by deleting it.
+func TestAnEndedScheduleLeavesItsTask(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		for _, fired := range []bool{false, true} {
+			t.Run(fmt.Sprint("a run before the end ", fired), func(t *testing.T) {
+				w := newFlowWorld(t, mk)
+				fid, a, _ := w.scheduled("ended", hourly)
+				first := w.activatedAt(a)
+				began := time.Now().Add(-5 * time.Hour)
+				w.startedAt(fid, began) // the schedule began five hours ago, and the engine was down since
+				want := hourAfter(began)
+				if fired { // a runner fired once, two instants late: one run, of the last due instant
+					w.setNow(want.Add(time.Hour + time.Second))
+					w.fired(a)
+					want = want.Add(2 * time.Hour)
+				}
+				w.setNow(time.Now().Add(-6 * time.Hour)) // no delivery of the runner fires while the test moves the versions
+				b := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+defOf(`{"stepId":"hold","delay":"1h"}`)+`}`)
+				w.activateVersion(b) // the schedule ends: its task
+				if err := w.deliver(a, first); err != nil {
+					t.Fatalf("the row of A, no longer in force: %v", err)
+				}
+				w.activateVersion(a) // put back: a new schedule from its activation
+				back := w.activatedAt(a)
+				w.setNow(hourAfter(back).Add(time.Second))
+				w.fired(a)
+				w.fired(a) // a second runner
+				if err := w.deliver(a, first); err != nil {
+					t.Fatalf("the late row of A: %v", err)
+				}
+				tasks := w.tasksOf(fid)
+				if len(tasks) != 1 {
+					t.Fatalf("tasks %v, want one", tasks)
+				}
+				due, _ := time.Parse(time.RFC3339Nano, flowStr(tasks[0], fl.DueKey))
+				start, _ := time.Parse(time.RFC3339Nano, flowStr(tasks[0], fl.ScheduleStartKey))
+				if !due.Equal(want) || !start.Equal(began.Truncate(time.Microsecond)) {
+					t.Fatalf("the task %v, want one naming %s of the schedule begun %s", tasks[0], want, began)
+				}
+				wantRuns := []string{scheduleKey(fid, hourAfter(back))}
+				if fired {
+					wantRuns = append(wantRuns, scheduleKey(fid, want.Add(-time.Hour)))
+					slices.Sort(wantRuns)
+				}
+				if runs := w.keys(fid); !slices.Equal(runs, wantRuns) {
+					t.Fatalf("runs %v, want %v", runs, wantRuns)
+				}
+				id := flowStr(tasks[0], "id")
+				if code, m := w.call("POST", "/flow_tasks", `{"flow_id":"`+fid+`","schedule_started_at":"2020-01-01T00:00:00Z","due_at":"2020-01-01T01:00:00Z"}`); code != 422 {
+					t.Errorf("a client made a task: %d %v", code, m)
+				}
+				if code, m := w.call("PATCH", "/flow_tasks/"+id, `{"due_at":"2020-01-01T01:00:00Z"}`, "If-Match", w.etag("/flow_tasks/"+id), "Content-Type", "application/merge-patch+json"); code < 400 || code >= 500 {
+					t.Errorf("a client wrote a task: %d %v", code, m)
+				}
+				if code, m := w.call("DELETE", "/flow_tasks/"+id, "", "If-Match", w.etag("/flow_tasks/"+id)); code != 204 || len(w.tasksOf(fid)) != 0 {
+					t.Errorf("the task closed: %d %v, left %v", code, m, w.tasksOf(fid))
 				}
 			})
 		}
