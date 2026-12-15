@@ -375,7 +375,7 @@ func TestACascadePastMaxDepthIsReferenced(t *testing.T) {
 			_, _, err := engine.OpDelete(t.Context(), tx, rs[0], root, model.Stamp{}, 0)
 			return err
 		})
-		if ref, refused := errors.AsType[*engine.Referenced](err); c.ok != (err == nil) || !c.ok && (!refused || !ref.Cascade) {
+		if ref, refused := errors.AsType[*engine.Referenced](err); c.ok != (err == nil) || !c.ok && (!refused || !ref.Cascade || !strings.Contains(err.Error(), "nested deeper than one request deletes")) {
 			t.Errorf("a delete of a root with %d generations below it: %v", c.levels, err)
 		}
 	}

@@ -165,9 +165,10 @@ func TestAHandlersSetIsEveryMatchOrNothing(t *testing.T) {
 	t.Parallel()
 	ctx, pool, mod := setApp(t, []string{toteWrites, toteReadsOpen, toteReadsShut, toteModOpen}, []string{allowRow})
 	totes(t, ctx, map[string]any{"title": "open", "note": "h"}, map[string]any{"title": "shut", "note": "h"})
-	err := Do(ctx, AsHandler(mod), func(tx Tx) error { _, err := tx.DeleteWhere("tote", Eq("note", "h")); return err })
-	if !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrForbidden) {
-		t.Errorf("a handler's set with a match its rows refuse: %v, want refused", err)
+	refusedN := -1
+	err := Do(ctx, AsHandler(mod), func(tx Tx) (err error) { refusedN, err = tx.DeleteWhere("tote", Eq("note", "h")); return err })
+	if !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrForbidden) || refusedN != 0 {
+		t.Errorf("a handler's set with a match its rows refuse: %d %v, want 0 and refused", refusedN, err)
 	}
 	if got := liveTotes(t, pool); got != "open:-:h shut:-:h" {
 		t.Errorf("live after the refused set: %q", got)

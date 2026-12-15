@@ -13,7 +13,7 @@ import (
 )
 
 // setPage is how many records one read of a set takes; the set itself has no bound.
-const setPage = 500
+const setPage = 500 //mutant:equivalent const-swap the page size changes how many reads a set takes, never which records it holds
 
 // listAll is the ids of every live record of resource that q's filters pick, read setPage at a time in the order (created_at, id).
 func listAll(tx model.Tx, resource string, q model.Query) ([]string, error) {
