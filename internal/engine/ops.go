@@ -398,10 +398,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 				return nil, nil, false, fault(err)
 			}
 		}
-		keepDigest(r, old, rec) // the engine alone makes the digest and the hint: whatever the hook left in them goes
-		if err := checkImmutable(r, old, rec, namedInput(ctx, r, old, rec)); err != nil && !held {
-			return nil, nil, false, fault(err)
-		}
+		keepDigest(r, old, rec)                // the engine alone makes the digest and the hint: whatever the hook left in them goes
 		req.Action = derived(ctx, r, old, rec) // after the hook, so the rule sees the move of the record the hook left
 	}
 	in, err := admits(ctx, rd, r, req, old, rec)
@@ -418,9 +415,11 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 }
 
 // finish is the one body of an update, a patch, a delete and a restore: the record, the hook and the rule (target), the If-Match test,
-// then end, what each does with the record it found and what target left of it (nil for a delete and a restore), and the field mask
-// of the decision (end gets the reader the rule asked, which keeps it).
-func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, mk func(model.Record) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
+// then the guards that compare a value with the stored one (checkGenerated of the client's body, nil for none, and checkMoves), then end,
+// what each does with the record it found and what target left of it (nil for a delete and a restore), and the field mask of the
+// decision (end gets the reader the rule asked, which keeps it). The guards come after the rule and the version (D235): a caller the rule
+// refuses, or whose version is stale, gets that answer whatever the stored value of a field its mask hides.
+func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, body model.Record, mk func(model.Record) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
 	if !r.Changes(op) { // the catalogue has no such row, so no route reaches here (Resource.Changes): z0.Do and a Hook's Writer do
 		return nil, false, notChanged(r)
 	}
@@ -433,6 +432,9 @@ func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		return nil, false, err
 	}
 	if rec != nil {
+		if err := checkGenerated(r, old, body); err != nil {
+			return nil, false, err
+		}
 		if err := checkMoves(ctx, r, old, rec); err != nil {
 			return nil, false, err
 		}
@@ -451,11 +453,11 @@ func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by 
 // there is no live record the actor can see.
 func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = withBody(begin(ctx, by), rec)
-	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, func(old model.Record) (model.Record, error) {
-		if err := checkGenerated(r, old, rec); err != nil {
-			return nil, err
+	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, rec, func(old model.Record) (model.Record, error) {
+		if errs := madeFaults(r, rec); errs != nil { // with any value: no stored value is read
+			return nil, newInvalid(errs)
 		}
-		return keepSecrets(r, old, model.StampUpdate(old, rec, by)), nil
+		return keepSecrets(r, old, model.StampUpdate(old, maps.Clone(rec), by)), nil // a copy: rec stays the client's body, which finish judges
 	}, stored(ctx, tx, r, model.OpUpdate, by))
 }
 
@@ -463,9 +465,9 @@ func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec
 // is tested by Check, the way a whole record is; its error is an *Invalid.
 func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patch model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = withBody(begin(ctx, by), patch)
-	return finish(ctx, tx, r, model.OpPatch, id, ifMatch, func(old model.Record) (model.Record, error) {
-		if err := checkGenerated(r, old, patch); err != nil {
-			return nil, err
+	return finish(ctx, tx, r, model.OpPatch, id, ifMatch, patch, func(old model.Record) (model.Record, error) {
+		if errs := madeFaults(r, patch); errs != nil { // with any value: no stored value is read
+			return nil, newInvalid(errs)
 		}
 		return mergeChecked(r, old, patch, by)
 	}, stored(ctx, tx, r, model.OpPatch, by))
@@ -502,7 +504,7 @@ func merged(old, patch model.Record, by model.Stamp, ok func(model.Record) error
 // Law: Reference.delete_chain_preserves
 func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = begin(ctx, by)
-	return finish(ctx, tx, r, model.OpDelete, id, ifMatch, nil, func(old, _ model.Record, rd *reader) (model.Record, bool, error) {
+	return finish(ctx, tx, r, model.OpDelete, id, ifMatch, nil, nil, func(old, _ model.Record, rd *reader) (model.Record, bool, error) {
 		if err := queueCascade(ctx, tx, r, id); err != nil {
 			return nil, false, err
 		}
@@ -522,7 +524,7 @@ func OpDelete(ctx context.Context, tx model.Tx, r model.Resource, id string, by 
 // is not tested against the scope: the actor has to see the deleted one.
 func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = begin(ctx, by)
-	return finish(ctx, tx, r, model.OpRestore, id, ifMatch, nil, func(old, _ model.Record, rd *reader) (model.Record, bool, error) {
+	return finish(ctx, tx, r, model.OpRestore, id, ifMatch, nil, nil, func(old, _ model.Record, rd *reader) (model.Record, bool, error) {
 		if model.IsLive(old) {
 			out, err := masked(tx, r, old, rd.mask)
 			return out, err == nil, err
@@ -538,7 +540,7 @@ func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by
 // Law: Reference.erase_preserves
 func OpErase(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = begin(ctx, by)
-	return finish(ctx, tx, r, model.OpErase, id, ifMatch, nil, func(old, _ model.Record, _ *reader) (model.Record, bool, error) {
+	return finish(ctx, tx, r, model.OpErase, id, ifMatch, nil, nil, func(old, _ model.Record, _ *reader) (model.Record, bool, error) {
 		if err := checkNotInUse(tx, r, id); err != nil {
 			return nil, false, err
 		}

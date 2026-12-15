@@ -24,7 +24,8 @@ func (Holder) Fields() []Field { return []Field{String("name").MaxLen(20).Option
 
 // Meter has Strict fields that no action sets: count (an Int at 0), locked (a Bool at false), level and flag (an Int and a Bool with no
 // Default) and the edge holder (none). recount, an action with no Sets, and close, which a PATCH derives, hold them in their Input. Its
-// Hook changes count, locked or holder_id when note names it.
+// Hook changes count, locked or holder_id when note names it, and on a recount whose note is "other:<id>" asks its Writer to patch the
+// count of the meter id.
 type Meter struct{ Schema }
 
 func (Meter) Fields() []Field {
@@ -46,8 +47,10 @@ func (Meter) Actions() []Action {
 }
 
 func (Meter) Hook() Hook {
-	return func(_ context.Context, _ Request, rec map[string]any) error {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
 		switch note, _ := rec["note"].(string); {
+		case strings.HasPrefix(note, "other:") && req.Action == "recount":
+			return WriterFrom(ctx).Patch("meter", strings.TrimPrefix(note, "other:"), map[string]any{"count": json.Number("99")})
 		case note == "count":
 			rec["count"] = json.Number("7")
 		case note == "locked":
@@ -201,6 +204,138 @@ func TestAStrictFieldNoActionSetsChangesOnlyByItsAction(t *testing.T) {
 			t.Errorf("close with its Input: %d %s", c, b)
 		} else if rec, _ := getMeter(t, two); fmt.Sprint(rec["level"]) != "3" || rec["flag"] != true || rec["status"] != "closed" {
 			t.Errorf("the meter after close: %v", rec)
+		}
+	})
+}
+
+// Law: Actions.strict_any_by_action (review L-3 of 18.62): the Writer of a recount's Hook that patches the count of another meter makes a
+// plain patch (the route's action names its own record alone), refused as an invalid write of the Hook, and the whole Do with it; the
+// /batch operations of recount and of
+// close, whose Inputs hold count, are those actions.
+func TestAStrictFieldNoActionSetsHoldsInAWritersPatchAndMovesByABatchAction(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		a, ts := mk(t, []Interface{Meter{}, Holder{}})
+		_, _, b := hdo(t, "POST", ts.URL+"/meters", `{}`)
+		first := idOf(t, b)
+		_, _, b = hdo(t, "POST", ts.URL+"/meters", `{}`)
+		second := idOf(t, b)
+		if c, _, b := hdo(t, "PATCH", ts.URL+"/meters/"+first, `{"note":"other:`+second+`"}`, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json"); c != 200 {
+			t.Fatalf("PATCH note: %d %s", c, b)
+		}
+		err := Do(a.Context(t.Context()), As(ann), func(tx Tx) error {
+			_, err := tx.Action("meter", first, "recount", map[string]any{"count": json.Number("3")})
+			return err
+		})
+		if err == nil || !strings.Contains(err.Error(), "the hook wrote an invalid meter") { // the Strict fault of a body the client never sent: a Hook's refusal
+			t.Errorf("a recount whose Hook's Writer patches the count of another meter: the Do answered %v, want the hook's invalid write", err)
+		}
+		for _, id := range []string{first, second} {
+			if rec, _ := getMeter(t, ts.URL+"/meters/"+id); fmt.Sprint(rec["count"]) != "0" {
+				t.Errorf("the meter %s after the refused Do: %v", id, rec)
+			}
+		}
+		_, v := getMeter(t, ts.URL+"/meters/"+second)
+		recount := `{"operations":[{"resource":"meters","op":"recount","id":"` + second + `","if_match":` + strings.Trim(v, `"`) + `,"body":{"count":5}}]}`
+		if c, _, b := hdo(t, "POST", ts.URL+"/batch", recount); c != 200 {
+			t.Fatalf("a batch recount: %d %s", c, b)
+		}
+		rec, v := getMeter(t, ts.URL+"/meters/"+second)
+		if fmt.Sprint(rec["count"]) != "5" {
+			t.Errorf("count after the batch recount: %v", rec)
+		}
+		closing := `{"operations":[{"resource":"meters","op":"close","id":"` + second + `","if_match":` + strings.Trim(v, `"`) + `,"body":{"count":6}}]}`
+		if c, _, b := hdo(t, "POST", ts.URL+"/batch", closing); c != 200 {
+			t.Fatalf("a batch close with count: %d %s", c, b)
+		}
+		if rec, _ := getMeter(t, ts.URL+"/meters/"+second); fmt.Sprint(rec["count"]) != "6" || rec["status"] != "closed" {
+			t.Errorf("the meter after the batch close: %v", rec)
+		}
+	})
+}
+
+// Badge holds, where the get row of its table hides them, a Strict Bool no action sets (vip, promote's Input), an Immutable Int and a
+// HookSet String its Hook fills on the create. Lanyard is the same record under another table.
+type Badge struct{ Schema }
+
+func (Badge) Fields() []Field {
+	return []Field{Bool("vip").Default(false).Strict(), Int("imm").Optional().Immutable(), String("note").MaxLen(60).Optional(), String("hs").MaxLen(20).Optional().HookSet()}
+}
+
+func (Badge) Actions() []Action { return []Action{Act("promote").Input("vip")} }
+
+func (Badge) Hook() Hook {
+	return func(_ context.Context, req Request, rec map[string]any) error {
+		if req.Op == OpCreate {
+			rec["hs"] = "abc"
+		}
+		return nil
+	}
+}
+
+type Lanyard struct{ Schema }
+
+func (Lanyard) Fields() []Field   { return Badge{}.Fields() }
+func (Lanyard) Actions() []Action { return Badge{}.Actions() }
+func (Lanyard) Hook() Hook        { return Badge{}.Hook() }
+
+// hiddenTable is the table of res whose get and list row shows note alone, and whose other row allows the actions writes (a JSON list).
+func hiddenTable(res, writes string) string {
+	return `{"name":"m-` + res + `","resource":"` + res + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` +
+		`{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow","fields":["note"]}},` +
+		`{"key":"write","when":{"field":"$request.action","in":` + writes + `},"then":{"effect":"allow"}}]}}`
+}
+
+// D235 (review H-1 and M-1 of 18.62): the guards that compare a write with the stored value (a Strict field no action sets, an Immutable
+// field, a HookSet field) answer after the rule and the version. A caller whose table hides the field and refuses the patch (a badge) gets
+// the rule's 403 whatever the guess and whatever its If-Match; a caller the rule lets patch (a lanyard) gets the 412 of a stale If-Match
+// whatever the guess, then the guard's 400 for a changed value and a 200 for the stored one.
+func TestAGuardOfAHiddenFieldAnswersAfterTheRuleAndTheVersion(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		seed := WithSeed([]byte("[" + hiddenTable("badge", `["create","promote"]`) + "," + hiddenTable("lanyard", `["create","promote","patch"]`) + "]"))
+		_, ts := mk(t, []Interface{Badge{}, Lanyard{}}, seed)
+		for _, plural := range []string{"badges", "lanyards"} {
+			c, _, b := hdo(t, "POST", ts.URL+"/"+plural, `{"imm":42}`)
+			if c != 201 {
+				t.Fatalf("create a %s: %d %s", plural, c, b)
+			}
+			one := ts.URL + "/" + plural + "/" + idOf(t, b)
+			if c, _, b := hdo(t, "POST", one+"/promote", `{"vip":true}`, "If-Match", `"1"`); c != 200 {
+				t.Fatalf("promote a %s: %d %s", plural, c, b)
+			}
+			rec, v := getMeter(t, one)
+			if rec["vip"] != nil || rec["imm"] != nil || rec["hs"] != nil {
+				t.Fatalf("the get of a %s shows a hidden field: %v", plural, rec)
+			}
+			for _, g := range []struct{ field, wrong, right, code string }{
+				{"vip", `false`, `true`, model.CodeMoveRefused},
+				{"imm", `41`, `42`, model.CodeImmutable},
+				{"hs", `"abd"`, `"abc"`, model.CodeGenerated},
+			} {
+				for _, guess := range []string{g.wrong, g.right} {
+					body := `{"` + g.field + `":` + guess + `}`
+					for _, ifMatch := range []string{`"99"`, v} {
+						c, _, b := hdo(t, "PATCH", one, body, "If-Match", ifMatch, "Content-Type", "application/merge-patch+json")
+						want, code := 403, ""
+						switch {
+						case plural == "badges":
+						case ifMatch != v:
+							want = 412
+						case guess == g.wrong:
+							want, code = 400, g.code
+						default:
+							want = 200
+						}
+						if c != want || !strings.Contains(b, code) {
+							t.Errorf("a %s: PATCH %s with If-Match %s: %d %s, want %d %s", plural, body, ifMatch, c, b, want, code)
+						}
+						if c == 200 {
+							_, v = getMeter(t, one)
+						}
+					}
+				}
+			}
 		}
 	})
 }

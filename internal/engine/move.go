@@ -56,7 +56,8 @@ func named(ctx context.Context, r model.Resource, old model.Record) string {
 	return m.action
 }
 
-// namedInput is the Input of the action the route names for the write of old to rec: the Immutable fields that write may change. It
+// namedInput is the Input of the action the route names for the write of old to rec: the Immutable fields, and the Strict fields no
+// action sets, that write may change. It
 // opens only when the write is judged as that action: a named route whose record makes another action's edge too, and so is judged as
 // that one (Derive), opens none. A write Derive faults (the route's edge not made) keeps it open: checkMoves refuses it as action_refused.
 // A derived action never opens one.
@@ -88,11 +89,16 @@ func activating(ctx context.Context, r model.Resource, old model.Record) bool {
 	return m.core && named(ctx, r, old) != ""
 }
 
-// checkMoves is the fault of a write that is not a legal step of the declared moves: it makes the moves of two fields, it is not
-// the move the route names, or it breaks a Strict field (it starts a record away from the Default, or changes the field by no edge).
-// old is nil for a create.
+// checkMoves is the fault of a write that is not a legal step of the declared moves: it changes an Immutable field, or a Strict field no
+// action sets, outside the Input of the action the route names (checkImmutable), it makes the moves of two fields, it is not the move the
+// route names, or it breaks a Strict field (it starts a record away from the Default, or changes the field by no edge). old is nil for a
+// create. Every write asks it after the rule and the If-Match test (finish, OpCreate, activatedAtCreate), never before: each of these
+// compares a value with the stored one, so the answer to a caller the rule refuses never depends on a value its mask hides (D235).
 func checkMoves(ctx context.Context, r model.Resource, old, rec model.Record) error {
 	if old != nil {
+		if err := checkImmutable(r, old, rec, namedInput(ctx, r, old, rec)); err != nil {
+			return err
+		}
 		if _, err := r.Derive(old, rec, named(ctx, r, old)); err != nil {
 			field := ""
 			if m, ok := r.MoveByName(named(ctx, r, old)); ok {

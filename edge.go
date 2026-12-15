@@ -65,7 +65,7 @@ func (b *EdgeBuilder) Unique() *EdgeBuilder { b.f.Unique = true; return b }
 func (b *EdgeBuilder) Immutable() *EdgeBuilder { b.f.Immutable = true; return b }
 
 // Strict makes the edge change only by the route of an action whose Input holds it, as [FieldBuilder.Strict]. An edge has no Default,
-// so a Strict edge is Optional and a record starts with none. Experimental.
+// so a Strict edge must be [EdgeBuilder.Optional] (else the schema is refused at start) and a record starts with none. Experimental.
 func (b *EdgeBuilder) Strict() *EdgeBuilder { b.f.Strict = true; return b }
 
 // Part says the record is a part of the record the edge names, as a line is of an order: every write of it (create, update, patch,

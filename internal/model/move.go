@@ -106,7 +106,8 @@ func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 // at its start, the Default or none for an Optional field with none, compared by SameValue over the field's type. A later write changes a
 // field an action sets only by a legal step: the value kept, an edge of a declared move, or, from a value that is no longer in Values,
 // the Default. closed names the fields (nil: none) whose stale step to the Default is refused too: those whose Default is the To of an
-// action the writer does not own. Any other Strict field (StrictIn) is checkImmutable's after a create. field is "" when the write is fine.
+// action the writer does not own. Any other Strict field (StrictIn) is the engine's checkImmutable's after a create, which the engine asks
+// after the rule. field is "" when the write is fine.
 // Law: Actions.strict_any_born
 func (r Resource) StrictFault(old, rec map[string]any, closed []string) (field, why string) {
 	for _, f := range r.Fields {
@@ -114,8 +115,11 @@ func (r Resource) StrictFault(old, rec map[string]any, closed []string) (field, 
 		case !f.Strict:
 		case old == nil:
 			if d := DefaultValue(f); !SameValue(f, rec[f.Name], d) {
-				if d == nil {
+				switch {
+				case d == nil && r.StrictIn(f):
 					return f.Name, "a new record leaves it empty: only an action whose Input holds it sets it"
+				case d == nil:
+					return f.Name, "a new record leaves it empty: only its actions set it"
 				}
 				return f.Name, fmt.Sprintf("a new record starts at %q, the Default, and goes on by the actions", fmt.Sprint(d))
 			}

@@ -555,7 +555,8 @@ func TestPauseResumeScopes(t *testing.T) {
 
 // TestPatchRowCannotWriteServerFields: a move of a run needs a row for the move and, because its Hook writes paused_at or the try, a row for the plain
 // patch too. That patch row opens no field: with it a client cannot write the status (core asks for the move too), the try, the plan, the mark of a
-// compensation or paused_at, with a move or without; the body of a move is ignored, and the fields stay what the engine made them.
+// compensation or paused_at, with a move or without; the body of a move is ignored, and the fields stay what the engine made them. A plain
+// patch the row allows meets the Hook first (422: only the engine writes a run), as the guard of a HookSet field answers after the rule (D235).
 func TestPatchRowCannotWriteServerFields(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -590,9 +591,9 @@ func TestPatchRowCannotWriteServerFields(t *testing.T) {
 			who, method, body string
 			want              int
 		}{
-			{"pat", "PATCH", `{"status":"paused"}`, 403}, {"pat", "PATCH", `{"try":7}`, 400},
-			{"pat", "PATCH", `{"paused_at":"2000-01-01T00:00:00Z"}`, 400}, {"pat", "PATCH", `{"planned":true,"plan":["hold"]}`, 400}, {"pat", "PATCH", `{"undoing":true}`, 400},
-			{"pat", "PUT", `{"status":"running","try":9}`, 400},
+			{"pat", "PATCH", `{"status":"paused"}`, 403}, {"pat", "PATCH", `{"try":7}`, 422},
+			{"pat", "PATCH", `{"paused_at":"2000-01-01T00:00:00Z"}`, 422}, {"pat", "PATCH", `{"planned":true,"plan":["hold"]}`, 422}, {"pat", "PATCH", `{"undoing":true}`, 422},
+			{"pat", "PUT", `{"status":"running","try":9}`, 422},
 			{"eve", "PATCH", `{"status":"paused","try":9}`, 400}, {"eve", "PATCH", `{"status":"paused","paused_at":"2000-01-01T00:00:00Z"}`, 400},
 			{"eve", "PATCH", `{"status":"paused","undoing":true}`, 400},
 		} {
@@ -759,8 +760,8 @@ func TestARefusedMoveOfARunTellsNothingOfItsSteps(t *testing.T) {
 // TestNonMoveWriteOfARunIsNeverLetThroughByTheHooksOwnQuestion: a client's write of a run that is no move is the engine's alone, whatever the table
 // says of a question the Hook rebuilt. The row below allows a patch only through the agent bot ($actor.via): the question the Hook asked once
 // dropped the agent, got a no, and the Hook returned nil, so the table's own answer to the whole request (a yes) let the write of the try through.
-// Now the try is HookSet: a body that names it is a 400 generated before the table is asked, for the caller the table refuses (it was a 403)
-// and for the agent it allows, and the try stays.
+// Now the try is HookSet, and the guard of a HookSet field answers after the table (D235): the caller the table refuses gets its 403, the agent
+// it allows the Hook's 422 (only the engine writes a run), and the try stays.
 func TestNonMoveWriteOfARunIsNeverLetThroughByTheHooksOwnQuestion(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -774,7 +775,7 @@ func TestNonMoveWriteOfARunIsNeverLetThroughByTheHooksOwnQuestion(t *testing.T) 
 		whole["try"] = 9
 		put, _ := json.Marshal(whole)
 		for _, m := range []struct{ method, body, ctype string }{{"PATCH", `{"try":9}`, "application/merge-patch+json"}, {"PUT", string(put), "application/json"}} {
-			for who, want := range map[string]int{"ann:agent:bot": 400, "mallory:person": 400} {
+			for who, want := range map[string]int{"ann:agent:bot": 422, "mallory:person": 403} {
 				code, _, b := w.as(who, m.method, "/flow_runs/"+run, m.body, "If-Match", w.etag("/flow_runs/"+run), "Content-Type", m.ctype)
 				if code != want || w.run(run)["try"] != was {
 					t.Errorf("%s %ss the try of a run: %d %s, want %d and the try %v, it is %v", who, m.method, code, b, want, was, w.run(run)["try"])

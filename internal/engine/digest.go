@@ -96,12 +96,7 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 		rec = hooked
 	}
 	if err == nil {
-		if err = checkActivated(r, pending, rec, model.ActivateMove); err == nil {
-			if err = checkImmutable(r, pending, rec, namedInput(ctx, r, pending, rec)); err == nil {
-				err = checkMoves(ctx, r, pending, rec)
-			}
-		}
-		if err != nil {
+		if err = checkActivated(r, pending, rec, model.ActivateMove); err != nil {
 			return nil, false, err
 		}
 	}
@@ -117,6 +112,9 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 	}
 	if stepUp != nil {
 		return nil, false, stepUp
+	}
+	if err := checkMoves(ctx, r, pending, rec); err != nil { // after the rule, as finish holds them for the route's activate
+		return nil, false, err
 	}
 	if err := give(tx, r, d, rec, h); err != nil {
 		return nil, false, err
@@ -291,8 +289,8 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 	if declared {
 		patch[m.Field] = m.To
 	}
-	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, func(old model.Record) (model.Record, error) {
-		if err := checkGenerated(r, old, body); err != nil { // the body is the client's: it may not name the digest, the hint or a field z0 or a module sets
+	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record) (model.Record, error) {
+		if err := checkGenerated(r, nil, body); err != nil { // the body is the client's: it may not name the digest, the hint or a field z0 or a module sets, with any value (no Input is one), so the answer reads no stored value before the rule
 			return nil, err
 		}
 		for k, v := range body { // the members of a declared activate move's Input only; the undeclared move takes none
@@ -344,8 +342,8 @@ func OpRegenerate(ctx context.Context, tx model.Tx, r model.Resource, id string,
 	}
 	h.Reset()
 	ctx = withCore(ctx, r, id, model.RegenerateMove)
-	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, func(old model.Record) (model.Record, error) {
-		if err := checkGenerated(r, old, body); err != nil {
+	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record) (model.Record, error) {
+		if err := checkGenerated(r, nil, body); err != nil { // with any value, as the activate's: the regenerate takes no member
 			return nil, err
 		}
 		if len(body) > 0 { // the regenerate takes no member

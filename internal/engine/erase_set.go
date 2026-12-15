@@ -172,7 +172,7 @@ func (h *Handle) judgeMembers(order []*member) error {
 		}
 		r := h.peers[m.Resource]
 		ctx := begin(model.WithActor(h.ctx, model.Actor{Handler: m.Handler}), h.by)
-		_, ok, err := finish(ctx, h.tx, r, model.OpErase, m.ID, 0, nil, func(_, _ model.Record, _ *reader) (model.Record, bool, error) {
+		_, ok, err := finish(ctx, h.tx, r, model.OpErase, m.ID, 0, nil, nil, func(_, _ model.Record, _ *reader) (model.Record, bool, error) {
 			return nil, true, checkNotInUse(h.tx, r, m.ID)
 		})
 		_, refused := errors.AsType[*model.Refusal](err)

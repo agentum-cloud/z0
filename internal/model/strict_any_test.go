@@ -84,6 +84,7 @@ func TestAStrictFieldOfAnyTypeIsDeclaredWithAStartAndAnAction(t *testing.T) {
 			r.Moves[1].Input = append(r.Moves[1].Input, "pin")
 		}},
 		{"no start", "needs a Default or Optional()", func(r *Resource) { r.Fields[1].Default = nil }},
+		{"a required edge", "needs a Default or Optional()", func(r *Resource) { r.Fields[4].Optional = false }}, // an edge has no Default: To(...).Strict() needs Optional()
 		{"no Input holds it", "no action changes it", func(r *Resource) { r.Moves[1].Input = []string{"count", "locked", "owner_id"} }},
 		{"set, no Default", "an action sets it: it needs a Default", func(r *Resource) { r.Fields[0].Default, r.Fields[0].Optional = nil, true }},
 		{"set, Optional", "it cannot be Optional", func(r *Resource) { r.Fields[0].Optional = true }},

@@ -185,7 +185,7 @@ func FieldDocs(r Resource, plurals map[string]string, in map[string]any) []map[s
 		if f.Immutable {
 			d["immutable"] = true
 		}
-		if f.Strict { // changed only by the moves that name it (see Move.Field)
+		if f.Strict { // changed only by its actions: the edges of the moves that set it (Move.Field), else the action whose Input holds it (Resource.StrictIn)
 			d["strict"] = true
 		}
 		if f.Type == Decimal {

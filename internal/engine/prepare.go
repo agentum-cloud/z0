@@ -148,10 +148,11 @@ func PrepareBody(r model.Resource, kind model.BodyKind, rec model.Record) error 
 	return PrepareReplace(r, rec)
 }
 
-// checkImmutable is the fault of a write that gives an Immutable field of r, or a Strict field no action sets (StrictIn), other than open
-// another value than old has (SameValue over the field's type; none is the same as none). open is the Input of the action the route
-// names (namedInput), never a derived one's. It runs on the record the engine ends with, after the hook, so a body, a merge, a hook and
-// a Hook's own write are all held to it.
+// checkImmutable judges two kinds of field: it is the fault of a write that gives an Immutable field of r (code immutable), or a Strict
+// field no action sets (StrictIn, code action_refused), other than open another value than old has (SameValue over the field's type;
+// none is the same as none). open is the Input of the action the route names (namedInput), never a derived one's. checkMoves asks it on
+// the record the engine ends with, after the hook, the rule and the version, so a body, a merge, a hook and a Hook's own write are all
+// held to it, and a caller the rule refuses learns nothing of the stored value. effectFault asks it of its view too.
 // Law: Actions.strict_any_by_action
 func checkImmutable(r model.Resource, old, rec model.Record, open []string) error {
 	var errs []FieldError
@@ -171,15 +172,13 @@ func checkImmutable(r model.Resource, old, rec model.Record, open []string) erro
 }
 
 // checkGenerated is the fault of a body that names a Generated or HookSet field of r: on a create (old nil) with any value, else with
-// a value other than old's (a replace may repeat what a get showed). The body is the client's: PrepareCreate asks it before the defaults go in.
+// a value other than old's (a replace may repeat what a get showed). The body is the client's: PrepareCreate asks it before the defaults go in,
+// finish after the rule and the version (it compares with the stored value, which the caller's mask may hide: D235; a replace and a patch
+// ask madeFaults first), and the activate and the regenerate, whose body names no such field, with old nil.
 func checkGenerated(r model.Resource, old, body model.Record) error {
-	var errs []FieldError
+	errs := madeFaults(r, body)
 	for _, f := range r.Fields {
-		if _, named := body[f.Name]; named && f.ServerSet() { // a digest and its hint are refused with any value, a repeat of the stored one included
-			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is made by z0 and shown once, in the answer of POST /%s", f.Name, r.Plural)})
-			continue
-		}
-		if v, named := body[f.Name]; (f.Generated || f.HookSet) && named && (old == nil || !model.SameValue(f, old[f.Name], v)) {
+		if v, named := body[f.Name]; (f.Generated || f.HookSet) && !f.ServerSet() && named && (old == nil || !model.SameValue(f, old[f.Name], v)) {
 			who := "the database"
 			if f.HookSet {
 				who = "the module"
@@ -191,6 +190,17 @@ func checkGenerated(r model.Resource, old, body model.Record) error {
 		return nil
 	}
 	return newInvalid(errs)
+}
+
+// madeFaults are the faults of a body that names a field z0 makes (a digest and its hint, Field.ServerSet): refused with any value, a repeat
+// of the stored one included. They read no stored value, so a replace and a patch ask them first, before the merge and the Hook.
+func madeFaults(r model.Resource, body model.Record) (errs []FieldError) {
+	for _, f := range r.Fields {
+		if _, named := body[f.Name]; named && f.ServerSet() {
+			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is made by z0 and shown once, in the answer of POST /%s", f.Name, r.Plural)})
+		}
+	}
+	return errs
 }
 
 // PrepareReplace is Prepare for a replace (PUT): a Secret field the body leaves out is not required, as the client cannot read it
