@@ -133,13 +133,17 @@ var guards = [...]guard{
 		}
 		return nil
 	}},
-	{func(r model.Resource, f model.Field) bool { return len(r.Only) > 0 && (f.Strict || f.Immutable || onlyReads(r, f)) }, // effectFault's view
-		func(ctx context.Context, r model.Resource, old, rec, _ model.Record) error { return onlyFault(ctx, r, old, rec) }},
+	{func(r model.Resource, f model.Field) bool {
+		return len(r.Only) > 0 && (f.Strict || f.Immutable || onlyReads(r, f))
+	}, // effectFault's view
+		func(ctx context.Context, r model.Resource, old, rec, _ model.Record) error {
+			return onlyFault(ctx, r, old, rec)
+		}},
 	{func(_ model.Resource, f model.Field) bool { return f.Type == model.File }, nil},
 }
 
 // guarded says some guard reads the stored value of f to decide a write: such a field the caller's mask hides is outside its write (outsideOf).
-// Law: MaskWrite.narrow_guarded_breaks
+// Law: MaskWrite.noninterference_any_order
 func guarded(r model.Resource, f model.Field) bool {
 	return slices.ContainsFunc(guards[:], func(g guard) bool { return g.reads(r, f) })
 }

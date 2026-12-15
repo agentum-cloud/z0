@@ -71,16 +71,16 @@ type Request struct {
 	// (only the outer request binds it), so a citation never widens what a Hook's inner write may do.
 	// Law: ApprovalRequest.never_widens
 	Approval    string
-	approvalRec string // the record Approval was verified for ("" for none): see Citation.Bind and Request.OfRecord
-	step        bool   // set by MarkStep, read by IsStep
-	plainOf     string // set by PlainAsk, read by PlainOf
+	approvalRec string          // the record Approval was verified for ("" for none): see Citation.Bind and Request.OfRecord
+	step        bool            // set by MarkStep, read by IsStep
+	plainOf     string          // set by PlainAsk, read by PlainOf
 	named       map[string]bool // set by Named, read by NamedOf
 }
 
 // Named is req with the provenance of its write: each field the caller's mask hides on the stored record, true when the write changes it by
 // provenance (the client's body names it, or its Hook changed it). Resource.Edits counts such a field changed by that alone, never by comparing
 // its new value with the stored one, which the caller cannot read; nil: every field by its value. The engine sets it for a client's write.
-// Law: MaskWrite.changed
+// Law: MaskWrite.declassify_any_order
 func Named(req Request, named map[string]bool) Request {
 	req.named = named
 	return req

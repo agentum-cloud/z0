@@ -24,7 +24,7 @@ import (
 // checkDepth refuses with *model.TooDeep the write of rec (old is the stored record, nil for a create) that would pass K. An edge the caller's
 // mask hides (hidden: reader.named) is left as it is when, and only when, the write does not name it, never by comparing values.
 // Law: Path.reparent_keeps_depth
-// Law: MaskWrite.changed
+// Law: MaskWrite.noninterference_any_order
 func checkDepth(ctx context.Context, tx model.Tx, r model.Resource, old, rec model.Record, hidden map[string]bool) error {
 	k := model.DefaultPathDepth
 	if r.PathDepth != nil {

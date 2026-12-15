@@ -89,7 +89,7 @@ func withBody(ctx context.Context, body model.Record) context.Context {
 // by comparing values: a guess of the stored target sent again is asked as a change.
 // ponytail: a patch of one field reads every Ref of the record; read only the changed ones when a hot path shows it.
 // Law: Reference.step_preserves
-// Law: MaskWrite.changed
+// Law: MaskWrite.declassify_any_order
 func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec model.Record, hidden map[string]bool) error {
 	var errs []FieldError
 	type view struct { // what the actor can get of a target resource: the records that satisfy fs, none when !can
