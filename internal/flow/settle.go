@@ -82,7 +82,7 @@ func settleRun(ctx context.Context, req model.Request, rec map[string]any, landi
 		if !isMap || len(m) != len(names) || slices.ContainsFunc(names, func(n string) bool { _, has := m[n]; return !has }) {
 			return bad("a step that landed carries each output it declares and no other: " + strings.Join(names, ", "))
 		}
-		patch = map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": m}}
+		patch = map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": m, "no": nil}} // a merge: the unknown is gone
 	}
 	return model.QueueStep(ctx, ResStep, versionlife.Str(row, "id"), patch)
 }

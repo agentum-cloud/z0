@@ -811,12 +811,17 @@ func (r *flowRunner) sent(row map[string]any) (map[string]any, bool, error) {
 	n, _ := cur[fl.SendsKey].(json.Number)
 	sends, _ := n.Int64()
 	code, m, _ := r.do(r.ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{fl.SendsKey: sends + 1}, "If-Match", tag)
-	if code == http.StatusOK {
+	switch {
+	case code == http.StatusOK && m["outcome"] != nil: // past the window: unknown, a person settles it
 		r.wrote = m
-		if m["outcome"] != nil { // past the window: unknown, a person settles it
+		return nil, true, nil
+	case code == http.StatusOK:
+		r.wrote = m
+		return m, false, nil
+	case code == http.StatusUnprocessableEntity: // another runner answered after the read above: the rule of the step (answered) speaks before the version does
+		if now, _, ok := r.get("/flow_steps/" + flowStr(row, "id")); ok && now["outcome"] != nil {
 			return nil, true, nil
 		}
-		return m, false, nil
 	}
 	again, err := r.bookkeeping(code)
 	return nil, again, err

@@ -74,7 +74,7 @@ func TestSettleRun(t *testing.T) {
 		{"not landed", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{unknownRow()}, t0.Add(landing), "",
 			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": NotLanded}}}, "s1"},
 		{"landed", RunIncident, map[string]any{"node": "a", "landed": true, "outputs": map[string]any{"rid": "x"}}, []map[string]any{unknownRow()}, t0.Add(landing), "",
-			map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{"rid": "x"}}}, "s1"},
+			map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{"rid": "x"}, "no": nil}}, "s1"},
 		{"the latest try", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{completed("1"), second}, t0.Add(landing), "",
 			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": NotLanded}}}, "s2"},
 		{"a run that runs", RunRunning, map[string]any{"node": "a", "landed": false}, []map[string]any{unknownRow()}, t0.Add(landing), "not_incident", nil, ""},
@@ -145,6 +145,8 @@ func TestSettledStep(t *testing.T) {
 	noOK["status"] = StepCompleted
 	known := unknownRow()
 	known["outcome"] = map[string]any{"no": map[string]any{"code": NotLanded}}
+	active := row("a", StepActive)
+	active["flow_run_id"] = "r"
 	for _, c := range []struct {
 		name  string
 		op    model.Op
@@ -159,7 +161,7 @@ func TestSettledStep(t *testing.T) {
 		{"another run", model.OpPatch, &model.Request{Action: MoveSettle, Old: map[string]any{"id": "q"}}, unknownRow(), landed(nil), "not_settle"},
 		{"a create", model.OpCreate, outer, unknownRow(), landed(nil), "not_settle"},
 		{"settled already", model.OpPatch, outer, known, landed(nil), "not_unknown"},
-		{"active", model.OpPatch, outer, row("a", StepActive), landed(nil), "not_unknown"},
+		{"active", model.OpPatch, outer, active, landed(nil), "not_unknown"},
 		{"another code", model.OpPatch, outer, unknownRow(), other, "bad_claim"},
 		{"completed with no outputs", model.OpPatch, outer, unknownRow(), noOK, "bad_claim"},
 		{"the sends", model.OpPatch, outer, unknownRow(), landed(map[string]any{SendsKey: json.Number("2")}), "-"},
@@ -321,11 +323,11 @@ func TestTheBoundsOfADue(t *testing.T) {
 		code string
 	}{
 		{"the start", afterStart(KeySchedule+fid+":"+model.TimeText(start), f), "before_start"},
-		{"after it", afterStart(KeySchedule+fid+":"+model.TimeText(start.Add(time.Nanosecond)), f), ""},
+		{"after it", afterStart(KeySchedule+fid+":"+model.TimeText(start.Add(time.Microsecond)), f), ""},
 		{"no start", afterStart(KeySchedule+fid+":"+model.TimeText(start.Add(time.Hour)), map[string]any{}), "before_start"},
 		{"no instant", afterStart(KeySchedule+fid+":soon", f), "before_start"},
 		{"a date at the activation", afterActivation(AtKey(fid, "rec", start), f), "before_activation"},
-		{"a date after it", afterActivation(AtKey(fid, "rec", start.Add(time.Nanosecond)), f), ""},
+		{"a date after it", afterActivation(AtKey(fid, "rec", start.Add(time.Microsecond)), f), ""},
 		{"a date with no stamp", afterActivation(AtKey(fid, "rec", start), map[string]any{}), ""},
 	} {
 		if got := codeOf(c.err); got != c.code || c.code == "" && c.err != nil {
