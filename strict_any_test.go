@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -254,16 +255,20 @@ func TestAStrictFieldNoActionSetsHoldsInAWritersPatchAndMovesByABatchAction(t *t
 	})
 }
 
-// Badge holds a Strict Bool no action sets (vip, promote's Input), a required Immutable Int, a HookSet String its Hook fills on the create
-// and a plain String memo. Lanyard, Medal and Pennant are the same record under other tables: the get row of a badge's and a lanyard's
-// table hides all but note (memo is write-only there), a medal's and a pennant's shows them.
+// Badge holds a Strict Bool no action sets (vip, promote's Input), a required Immutable Int, a required HookSet String its Hook fills on the
+// create, an Enum stage that pay and ship move (not Strict: a PATCH that makes an edge is that action) and a plain String memo. Lanyard, Medal
+// and Pennant are the same record under other tables: the get row of a badge's and a lanyard's table hides all but note (memo is write-only
+// there), a medal's and a pennant's shows them.
 type Badge struct{ Schema }
 
 func (Badge) Fields() []Field {
-	return []Field{Bool("vip").Default(false).Strict(), Int("imm").Immutable(), String("note").MaxLen(60).Optional(), String("hs").MaxLen(20).Optional().HookSet(), String("memo").MaxLen(20).Optional()}
+	return []Field{Bool("vip").Default(false).Strict(), Int("imm").Max(100).Immutable(), String("note").MaxLen(60).Optional(), String("hs").MaxLen(20).HookSet(), String("memo").MaxLen(20).Optional(),
+		Enum("stage").Values("new", "paid", "shipped").Default("new")}
 }
 
-func (Badge) Actions() []Action { return []Action{Act("promote").Input("vip")} }
+func (Badge) Actions() []Action {
+	return []Action{Act("promote").Input("vip"), Act("pay").Sets("stage", "paid").From("new"), Act("ship").Sets("stage", "shipped").From("paid")}
+}
 
 func (Badge) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
@@ -373,15 +378,16 @@ func TestAGuardAnswersAfterTheRuleAndTheVersion(t *testing.T) {
 	})
 }
 
-// Review M-2 of 18.62: a guarded field the caller's mask hides is outside its write. A patch that names one (by PATCH, a /batch patch or
-// Tx.Patch) gets the answer of a member that is no field of the resource, whatever the guess and whatever the If-Match, whether the rows let
-// the caller patch (a lanyard) or not (a badge); a PUT keeps the stored value of each, the required imm too, so a GET then a PUT of what it
-// showed succeeds, and so does a PUT with any guess of them, and no hidden guarded value changes. The hidden memo, which no guard compares,
-// is written by a PATCH and a PUT as before.
+// Review M-2 of 18.62 (z0-laws MaskWrite: named_outside_unknown, put_of_get_keeps, write_only_writes): a guarded field the caller's mask
+// hides is outside its write. A write that names one (by PATCH, PUT, a /batch patch or update, or Tx.Patch) gets the answer of a member that
+// is no field of the resource, whatever the guess and whatever the If-Match, whether the rows let the caller patch (a lanyard) or not (a
+// badge); a PUT that leaves them out keeps the stored value of each, the required imm and hs and vip off its Default too, so a GET then a PUT
+// of what it showed succeeds, and no hidden guarded value changes. The hidden memo, which no guard reads, is written by a PATCH and a PUT as
+// before.
 func TestAFieldTheMaskHidesIsOutsideTheWrite(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		seed := WithSeed([]byte("[" + hiddenTable("badge", `["create","promote"]`) + "," + hiddenTable("lanyard", `["create","promote","patch","update"]`) + "]"))
+		seed := WithSeed([]byte("[" + hiddenTable("badge", `["create","promote"]`) + "," + hiddenTable("lanyard", `["create","promote","patch","update","pay","ship"]`) + "]"))
 		a, ts := mk(t, []Interface{Badge{}, Lanyard{}}, seed)
 		stored := func(resource, url string) model.Record {
 			t.Helper()
@@ -433,17 +439,25 @@ func TestAFieldTheMaskHidesIsOutsideTheWrite(t *testing.T) {
 			if res == "badge" {
 				continue
 			}
-			if c, _, b := hdo(t, "PUT", one, putOf(rec, "", ""), "If-Match", v); c != 200 { // the GET showed no field: vip goes in at its Default, imm and hs are left out
+			if c, _, b := hdo(t, "PUT", one, putOf(rec, "", ""), "If-Match", v); c != 200 { // the GET showed note alone: vip, imm and hs are kept, none at its Default
 				t.Errorf("a GET then a PUT of what it showed: %d %s", c, b)
 			}
 			unchanged("a PUT of what the GET showed", res, one)
 			for _, g := range guards {
 				_, v = getMeter(t, one)
-				if c, _, b := hdo(t, "PUT", one, `{"note":"seen","`+g.field+`":`+g.wrong+`}`, "If-Match", v); c != 200 {
-					t.Errorf("a PUT that guesses %s=%s: %d %s, want 200 (a hidden member is not read)", g.field, g.wrong, c, b)
+				for _, guess := range []string{g.wrong, g.right} {
+					c, _, b := hdo(t, "PUT", one, `{"note":"seen","`+g.field+`":`+guess+`}`, "If-Match", v)
+					uc, _, ub := hdo(t, "PUT", one, `{"note":"seen","nofield":`+guess+`}`, "If-Match", v)
+					if c != 400 || c != uc || b != strings.ReplaceAll(ub, "nofield", g.field) {
+						t.Errorf("a PUT that names %s=%s: %d %s, want the answer of a member that is no field: %d %s", g.field, guess, c, b, uc, ub)
+					}
+					batch := `{"operations":[{"resource":"lanyards","op":"update","id":"` + id + `","if_match":` + strings.Trim(v, `"`) + `,"body":{"note":"seen","` + g.field + `":` + guess + `}}]}`
+					if c, _, b := hdo(t, "POST", ts.URL+"/batch", batch); c != 400 || !strings.Contains(b, model.CodeUnknownField) {
+						t.Errorf("a batch update that names %s=%s: %d %s, want 400 %s", g.field, guess, c, b, model.CodeUnknownField)
+					}
 				}
 			}
-			unchanged("a PUT with guesses", res, one)
+			unchanged("the PUTs that name a hidden guarded field", res, one)
 			_, v = getMeter(t, one)
 			if c, _, b := hdo(t, "PATCH", one, `{"memo":"patched"}`, "If-Match", v, "Content-Type", "application/merge-patch+json"); c != 200 || stored(res, one)["memo"] != "patched" {
 				t.Errorf("a PATCH of the write-only memo: %d %s, stored %v", c, b, stored(res, one))
@@ -453,6 +467,180 @@ func TestAFieldTheMaskHidesIsOutsideTheWrite(t *testing.T) {
 				t.Errorf("a PUT of the write-only memo: %d %s, stored %v", c, b, stored(res, one))
 			}
 			unchanged("the writes of memo", res, one)
+		}
+	})
+}
+
+// lanyardAt is a lanyard made with imm 42 and moved by the actions moves, by their routes, and its URL.
+func lanyardAt(t *testing.T, url string, moves ...string) string {
+	t.Helper()
+	c, _, b := hdo(t, "POST", url+"/lanyards", `{"imm":42}`)
+	if c != 201 {
+		t.Fatalf("create a lanyard: %d %s", c, b)
+	}
+	one := url + "/lanyards/" + idOf(t, b)
+	for i, m := range moves {
+		if c, _, b := hdo(t, "POST", one+"/"+m, `{}`, "If-Match", fmt.Sprintf(`"%d"`, i+1)); c != 200 {
+			t.Fatalf("%s a lanyard: %d %s", m, c, b)
+		}
+	}
+	return one
+}
+
+// rawSet writes set into the stored record of resource at url, past the engine: a value a limit raised since would refuse.
+func rawSet(t *testing.T, a *App, resource, url string, set map[string]any) {
+	t.Helper()
+	if err := a.store.Do(t.Context(), func(tx model.Tx) error {
+		rec, _, err := tx.Get(resource, url[strings.LastIndex(url, "/")+1:])
+		if err != nil {
+			return err
+		}
+		for k, v := range set {
+			rec[k] = v
+		}
+		return tx.Update(resource, rec)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// MaskWrite Go-must 2 (review M-3 of the law): an Enum field a declared action moves is guarded, so where the caller's mask hides it a plain
+// write that names it, an edge of pay or ship included, answers unknown_field whatever the stored value: lanyards at new, paid and shipped
+// give one answer to every value, by PATCH and by a /batch patch; only the action's route moves it, and the PUT of the GET keeps it.
+func TestAHiddenMovedEnumIsOutsideAPlainWrite(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		_, ts := mk(t, []Interface{Lanyard{}}, WithSeed([]byte("["+hiddenTable("lanyard", `["create","patch","update","pay","ship"]`)+"]")))
+		stages := map[string]string{"new": lanyardAt(t, ts.URL), "paid": lanyardAt(t, ts.URL, "pay"), "shipped": lanyardAt(t, ts.URL, "pay", "ship")}
+		answers := map[string]bool{}
+		for at, one := range stages {
+			id := one[strings.LastIndex(one, "/")+1:]
+			rec, v := getMeter(t, one)
+			for _, to := range []string{"new", "paid", "shipped"} {
+				c, _, b := hdo(t, "PATCH", one, `{"stage":"`+to+`"}`, "If-Match", v, "Content-Type", "application/merge-patch+json")
+				if c != 400 || !strings.Contains(b, model.CodeUnknownField) {
+					t.Errorf("a lanyard at %s: PATCH stage=%s: %d %s, want 400 %s", at, to, c, b, model.CodeUnknownField)
+				}
+				answers[b] = true
+				batch := `{"operations":[{"resource":"lanyards","op":"patch","id":"` + id + `","if_match":` + strings.Trim(v, `"`) + `,"body":{"stage":"` + to + `"}}]}`
+				if c, _, b := hdo(t, "POST", ts.URL+"/batch", batch); c != 400 || !strings.Contains(b, model.CodeUnknownField) {
+					t.Errorf("a lanyard at %s: a batch patch of stage=%s: %d %s, want 400 %s", at, to, c, b, model.CodeUnknownField)
+				}
+			}
+			if c, _, b := hdo(t, "PUT", one, putOf(rec, "", ""), "If-Match", v); c != 200 {
+				t.Errorf("a lanyard at %s: a GET then a PUT of what it showed: %d %s", at, c, b)
+			}
+		}
+		if len(answers) != 1 {
+			t.Errorf("the PATCHes of a hidden stage answer by its stored value: %v", answers)
+		}
+	})
+}
+
+// MaskWrite Go-must 5 (check_all_breaks, check_outside_breaks, check_by_equality_breaks): Check skips, by provenance, a value that comes from
+// the store where the caller's mask hides its field, never by comparing values. A lanyard's stored memo (write-only) and imm (outside) break
+// limits raised since (written past the engine): a PATCH of note and the PUT of the GET succeed, where a pennant, which shows both, is
+// refused; a PATCH that sends the hidden memo with a value that breaks its limit is refused, whether the stored memo is that value or another.
+func TestCheckSkipsAHiddenStoredValueByProvenance(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		seed := WithSeed([]byte("[" + hiddenTable("lanyard", `["create","patch","update"]`) + "," + guardTable("pennant", "", `["create","patch","update"]`) + "]"))
+		a, ts := mk(t, []Interface{Lanyard{}, Pennant{}}, seed)
+		long := strings.Repeat("x", 25) // memo is MaxLen(20), imm Max(100)
+		lan, twin := lanyardAt(t, ts.URL), lanyardAt(t, ts.URL)
+		rawSet(t, a, "lanyard", lan, map[string]any{"memo": long, "imm": json.Number("500")})
+		rawSet(t, a, "lanyard", twin, map[string]any{"memo": "ok"})
+		c, _, b := hdo(t, "POST", ts.URL+"/pennants", `{"imm":42}`)
+		if c != 201 {
+			t.Fatalf("create a pennant: %d %s", c, b)
+		}
+		pen := ts.URL + "/pennants/" + idOf(t, b)
+		rawSet(t, a, "pennant", pen, map[string]any{"memo": long, "imm": json.Number("500")})
+		patch := func(url, body string) (int, string) {
+			_, v := getMeter(t, url)
+			c, _, b := hdo(t, "PATCH", url, body, "If-Match", v, "Content-Type", "application/merge-patch+json")
+			return c, b
+		}
+		var sent []string
+		for _, one := range []string{lan, twin} { // check_by_equality: the sent memo is checked, whatever is stored
+			c, b := patch(one, `{"memo":"`+long+`"}`)
+			if c != 400 || !strings.Contains(b, `"/memo"`) {
+				t.Errorf("a PATCH of the hidden memo past its limit: %d %s, want 400 at /memo", c, b)
+			}
+			sent = append(sent, b)
+		}
+		if len(sent) == 2 && sent[0] != sent[1] {
+			t.Errorf("a PATCH of the hidden memo answers by its stored value: %s and %s", sent[0], sent[1])
+		}
+		if c, b := patch(lan, `{"note":"a"}`); c != 200 { // check_all: the memo and imm the PATCH leaves out come from the store
+			t.Errorf("a PATCH of note beside a hidden stored memo and imm past their limits: %d %s, want 200", c, b)
+		}
+		if c, b := patch(pen, `{"note":"a"}`); c != 400 || !strings.Contains(b, `"/memo"`) || !strings.Contains(b, `"/imm"`) {
+			t.Errorf("a PATCH of note beside a shown stored memo and imm past their limits: %d %s, want 400 at both", c, b)
+		}
+		rec, v := getMeter(t, lan)
+		if c, _, b := hdo(t, "PUT", lan, putOf(rec, "", ""), "If-Match", v); c != 200 { // check_outside: imm is kept, never checked
+			t.Errorf("a GET then a PUT of what it showed, with a hidden imm past its limit: %d %s, want 200", c, b)
+		}
+		var stored model.Record
+		if err := a.store.View(t.Context(), func(tx model.Tx) (err error) {
+			stored, _, err = tx.Get("lanyard", lan[strings.LastIndex(lan, "/")+1:])
+			return err
+		}); err != nil || fmt.Sprint(stored["imm"]) != "500" {
+			t.Errorf("the hidden imm after the PUT: %v %v", stored["imm"], err)
+		}
+	})
+}
+
+// Plaque is a Placard whose get row hides its edge: customer_id is write-only to its clients.
+type Plaque struct{ Schema }
+
+func (Plaque) Fields() []Field { return Placard{}.Fields() }
+func (Plaque) Edges() []Edge   { return []Edge{To("customer", Customer{}).Optional()} }
+
+// MaskWrite Go-must 6 (ref_by_value_breaks; RefScope amended): for a Ref the caller's mask hides, the write changes it when the body names it.
+// A PATCH that sends the stored target again asks the token's customers:read as one that names another target does, so a right and a wrong
+// guess get one answer; with customers:read it commits, and a PATCH that leaves it out asks nothing. (A shown Ref sent again asks nothing:
+// TestAnUnchangedReferenceOfAWriteAsksNoReadScope.)
+func TestAHiddenReferenceNamedAgainAsksItsReadScope(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		seed := WithSeed([]byte("[" + guardTable("plaque", `,"fields":["name"]`, `["create","patch","update"]`) + "," + guardTable("customer", "", `["create"]`) + "]"))
+		f := newScoped(t, mk, []Interface{Customer{}, Plaque{}}, seed)
+		var ids []string
+		for _, name := range []string{"c", "o"} {
+			_, _, b := f.call("admin|customers:create", "POST", "/customers", `{"name":"`+name+`"}`)
+			ids = append(ids, idOf(t, b))
+		}
+		c, _, b := f.call("admin|plaques:create customers:read", "POST", "/plaques", `{"name":"p","customer_id":"`+ids[0]+`"}`)
+		if c != 201 {
+			t.Fatalf("the plaque: %d %s", c, b)
+		}
+		path := "/plaques/" + idOf(t, b)
+		version := 1
+		patch := func(tok, body string) (int, string) {
+			c, _, b := f.call(tok, "PATCH", path, body, "If-Match", `"`+strconv.Itoa(version)+`"`, "Content-Type", "application/merge-patch+json")
+			if c == 200 {
+				version++
+			}
+			return c, b
+		}
+		var guesses []string
+		for _, id := range ids {
+			c, b := patch("u|plaques:patch", `{"customer_id":"`+id+`"}`)
+			if c != 400 || !strings.Contains(b, `"unknown_reference"`) {
+				t.Errorf("a PATCH that names the hidden Ref (%s), no customers:read: %d %s, want 400 unknown_reference", id, c, b)
+			}
+			guesses = append(guesses, b)
+		}
+		if guesses[0] != guesses[1] {
+			t.Errorf("the right and the wrong guess of a hidden Ref answer apart: %s and %s", guesses[0], guesses[1])
+		}
+		if c, b := patch("u|plaques:patch customers:read", `{"customer_id":"`+ids[0]+`"}`); c != 200 {
+			t.Errorf("a PATCH that names the hidden Ref, with customers:read: %d %s, want 200", c, b)
+		}
+		if c, b := patch("u|plaques:patch", `{"name":"n"}`); c != 200 {
+			t.Errorf("a PATCH that leaves the hidden Ref out: %d %s, want 200", c, b)
 		}
 	})
 }

@@ -129,7 +129,7 @@ func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.
 func asksOf(r model.Resource, req model.Request, old, rec model.Record) []model.Request {
 	req.Old, req.New = old, rec
 	asks := []model.Request{req}
-	if m, ok := r.MoveByName(req.Action); ok && rec != nil && len(r.Edits(m, old, rec)) > 0 {
+	if m, ok := r.MoveByName(req.Action); ok && rec != nil && len(r.Edits(m, old, rec, model.NamedOf(req))) > 0 {
 		asks = append(asks, model.PlainAsk(req))
 	}
 	return asks
@@ -322,6 +322,9 @@ type reader struct {
 	// keeps no value of them, and the table is not read a second time. A write the rows did not judge (a step, a confirmed fact) has none.
 	hides      []string
 	hidesKnown bool
+	// named is the provenance of a client's update or patch (finish): each field the caller's mask hides on the stored record, true when the
+	// body names it or the Hook changed it. Such a field changed when, and only when, it is true (MaskWrite.changed); nil: by value.
+	named map[string]bool
 }
 
 // memo holds what the rules of one probe read, in the read-only snapshot of its View: that snapshot cannot change under it. Every key is

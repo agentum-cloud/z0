@@ -48,8 +48,10 @@ func stepUpOf(err error) *model.Refusal {
 // runHook gives the hook of r the new record rec (stamped or merged; a copy, so a refusal leaves rec alone) and returns the
 // record it leaves, or an error: a *HookRefusal when the hook refused (or panicked: logged, never shown, as a rule that panics is),
 // a *model.Refusal when it asked for scopes (see callHook), an *Invalid when the record fails its Check after the hook. The system fields are the engine's: the hook's change to any of
-// them is undone, so a hook cannot move a write to another id or version. A resource with no hook returns rec as it is.
-func runHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, rec model.Record) (model.Record, error) {
+// them is undone, so a hook cannot move a write to another id or version. A resource with no hook returns rec as it is. hidden is the
+// provenance of a client's write (reader.named, nil for none): a field it holds as false came from the store, and the Check after the hook
+// skips it, as a Secret, when the hook leaves it as it was (MaskWrite.fromStore), never by comparing it with a value the caller sent.
+func runHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, rec model.Record, hidden map[string]bool) (model.Record, error) {
 	if r.Hook == nil {
 		return rec, nil
 	}
@@ -84,7 +86,10 @@ func runHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Reque
 	normalize(r, next)
 	user := maps.Clone(next)
 	model.StripSystem(user)
-	unchanged := func(f model.Field) bool { return f.Secret && model.SameValue(f, rec[f.Name], next[f.Name]) } // checked before the hook
+	unchanged := func(f model.Field) bool { // checked before the hook, or held by provenance
+		named, isHidden := hidden[f.Name]
+		return (f.Secret || isHidden && !named) && model.SameValue(f, rec[f.Name], next[f.Name])
+	}
 	if err := check(r, user, unchanged); err != nil {
 		return nil, err
 	}

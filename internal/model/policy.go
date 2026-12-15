@@ -74,7 +74,20 @@ type Request struct {
 	approvalRec string // the record Approval was verified for ("" for none): see Citation.Bind and Request.OfRecord
 	step        bool   // set by MarkStep, read by IsStep
 	plainOf     string // set by PlainAsk, read by PlainOf
+	named       map[string]bool // set by Named, read by NamedOf
 }
+
+// Named is req with the provenance of its write: each field the caller's mask hides on the stored record, true when the write changes it by
+// provenance (the client's body names it, or its Hook changed it). Resource.Edits counts such a field changed by that alone, never by comparing
+// its new value with the stored one, which the caller cannot read; nil: every field by its value. The engine sets it for a client's write.
+// Law: MaskWrite.changed
+func Named(req Request, named map[string]bool) Request {
+	req.named = named
+	return req
+}
+
+// NamedOf is the provenance Named set on req, nil for none.
+func NamedOf(req Request) map[string]bool { return req.named }
 
 // PlainAsk is req as the plain ask of its action: the edits the write makes besides the action, asked as a patch with no action. PlainOf
 // gives the action back, so the changed set a row that lists fields reads is Resource.Edits past that action's own field and Input.

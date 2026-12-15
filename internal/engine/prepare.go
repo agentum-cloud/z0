@@ -173,8 +173,8 @@ func checkImmutable(r model.Resource, old, rec model.Record, open []string) erro
 
 // checkGenerated is the fault of a body that names a Generated or HookSet field of r: on a create (old nil) with any value, else with
 // a value other than old's (a replace may repeat what a get showed). The body is the client's: PrepareCreate asks it before the defaults go in,
-// finish after the rule and the version (it compares with the stored value, which the caller's mask may hide: D235; a replace and a patch
-// ask madeFaults first), and the activate and the regenerate, whose body names no such field, with old nil.
+// checkMoves (its guard) after the rule and the version (a replace and a patch ask madeFaults first, and a field the caller's mask hides is
+// outside the write), and the activate and the regenerate, whose body names no such field, with old nil.
 func checkGenerated(r model.Resource, old, body model.Record) error {
 	errs := madeFaults(r, body)
 	for _, f := range r.Fields {
@@ -204,21 +204,21 @@ func madeFaults(r model.Resource, body model.Record) (errs []FieldError) {
 }
 
 // PrepareReplace is Prepare for a replace (PUT): a Secret field the body leaves out is not required, as the client cannot read it
-// back, nor is a HookSet field, which the client cannot write; OpUpdate keeps the stored value. A Secret sent as null is removed
-// (refused when required); a HookSet field sent with another value than the stored one is refused by checkGenerated. No Default goes
-// into a HookSet field the body leaves out or sends as null: checkGenerated judges the client's body, as in PrepareCreate, and an omitted
-// one keeps the stored value, never its Default. An Immutable field the body leaves out is not required here: OpUpdate keeps it when the
-// caller's mask hides it (outside), and requires it otherwise.
+// back; OpUpdate keeps the stored value. A Secret sent as null is removed (refused when required). A guarded field (one a guard reads the
+// stored value of: Strict, Immutable, HookSet, Generated, a moved Enum, a File...) is left to OpUpdate as the body has it, with no Default and
+// no Check: whether the caller's mask hides it decides whether it is outside the write (refused when named, kept as stored) or takes the
+// body's value or its Default, and only OpUpdate knows the caller.
+// Law: MaskWrite.put_of_get_keeps
 func PrepareReplace(r model.Resource, rec model.Record) error {
-	empty := map[string]bool{} // the HookSet members the body leaves out (false) or sends as null (true)
+	empty := map[string]bool{} // the guarded members the body leaves out (false) or sends as null (true)
 	for _, f := range r.Fields {
-		if v, sent := rec[f.Name]; f.HookSet && v == nil {
+		if v, sent := rec[f.Name]; guarded(r, f) && v == nil {
 			empty[f.Name] = sent
 		}
 	}
 	err := prepare(r, rec, false, func(f model.Field) bool {
 		_, sent := rec[f.Name] // prepare calls skip after it has put the Defaults into rec, so sent is always true for a field that has a Default
-		return (f.Secret || f.HookSet || f.Immutable) && !sent || f.ServerSet()
+		return guarded(r, f) || f.Secret && !sent || f.ServerSet()
 	})
 	for name, sent := range empty {
 		if sent {
@@ -230,11 +230,11 @@ func PrepareReplace(r model.Resource, rec model.Record) error {
 	return err
 }
 
-// keepSecrets is rec with each Secret or HookSet field it leaves out, and each Generated field and each guarded field hidden names (the
-// caller's mask hides it: outside), set as old has it.
-func keepSecrets(r model.Resource, old, rec model.Record, hidden map[string]bool) model.Record {
+// keepSecrets is rec with each Secret or HookSet field it leaves out, and each Generated field and each field outside the caller's write
+// (outsideOf), set as old has it.
+func keepSecrets(r model.Resource, old, rec model.Record, outside map[string]bool) model.Record {
 	for _, f := range r.Fields {
-		kept := f.Generated || hidden[f.Name]
+		kept := f.Generated || outside[f.Name]
 		if _, sent := rec[f.Name]; (f.Secret || f.HookSet || f.ServerSet()) && !sent || kept {
 			if v, ok := old[f.Name]; ok {
 				rec[f.Name] = v

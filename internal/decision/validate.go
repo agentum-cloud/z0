@@ -301,6 +301,60 @@ func checkRows(cat App, res model.Resource, t Table, lists map[string]bool) (war
 	return warns
 }
 
+// WarnReadsHidden is a row that reads a field some get or list row of the same table can hide ([checkHidden]).
+const WarnReadsHidden = "reads_hidden"
+
+// checkHidden warns reads_hidden for each row of t whose when reads a field that some allow get or list row of t leaves out of its fields
+// ([Plan.hides], over every caller): a row that may judge a patch or an update and reads f, $old.f or $new.f tells the principals it judges
+// that field's bit with every answer (the write's answer is that row's yes or no, never the value), and a get or list row that lists fields
+// and reads one it leaves out gives the bit away through the get. It warns and never refuses (refusing such a table is a product decision);
+// a scan of the atoms over any caller, so it may warn too often.
+// Law: MaskWrite.write_declassify
+func checkHidden(cat App, res model.Resource, t Table) (warns []Warning) {
+	p := Compile(cat, res, t)
+	if p.Closed != "" {
+		return nil
+	}
+	hides := p.hides()
+	if len(hides) == 0 {
+		return nil
+	}
+	for j := range p.rows {
+		r := &p.rows[j]
+		if r.when == nil {
+			continue
+		}
+		write := slices.ContainsFunc([]model.Op{model.OpPatch, model.OpUpdate}, func(op model.Op) bool { may, _ := actionIs(r.when, string(op)); return may })
+		get := r.then.Effect == allow && r.then.HasFields && mayRead(r.when)
+		var names []string
+		r.when.Atoms(func(a *condition.Node) {
+			refs := []string{a.Field}
+			a.EachValue(func(v *condition.Value) {
+				if v.Kind == condition.Ref {
+					refs = append(refs, v.RefText())
+				}
+			})
+			for _, ref := range refs {
+				name, stored := strings.CutPrefix(ref, "$old.")
+				if !stored {
+					name, stored = strings.CutPrefix(ref, "$new.")
+				}
+				switch {
+				case strings.HasPrefix(name, "$"), !slices.Contains(hides, name), slices.Contains(names, name):
+				case write, get && !stored && !slices.Contains(r.then.Fields, name):
+					names = append(names, name)
+				}
+			}
+		})
+		if names != nil {
+			warns = append(warns, Warning{WarnReadsHidden, fmt.Sprintf("/rows/%d/when", j), fmt.Sprintf("the row reads %s, which a get "+
+				"row of this table can hide: every answer of the row tells the principals it judges whether its condition on that field holds",
+				strings.Join(names, ", "))})
+		}
+	}
+	return warns
+}
+
 // highImpact says the action a of r is declared high impact: a move that carries HighImpact, or a delete (and its erase) r lists in HighImpact.
 func highImpact(r model.Resource, a string) bool {
 	if m, ok := r.MoveByName(a); ok {

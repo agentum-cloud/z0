@@ -100,3 +100,18 @@ func TestAStrictFieldOfAnyTypeIsDeclaredWithAStartAndAnAction(t *testing.T) {
 		}
 	}
 }
+
+// MaskWrite.changed (Go-must 6): a field named holds (the caller's mask hides it) is changed when the write names it, never by its values: a
+// value sent again is a change, a value the write moves without naming it is none; a field named does not hold is judged by its values.
+func TestEditsCountAHiddenFieldByProvenance(t *testing.T) {
+	t.Parallel()
+	r := Resource{Name: "doc", Fields: []Field{{Name: "a", Type: String}, {Name: "b", Type: String}, {Name: "c", Type: String}}}
+	old := map[string]any{"a": "x", "b": "x", "c": "x"}
+	rec := map[string]any{"a": "x", "b": "y", "c": "y"}
+	if got := r.Edits(Move{}, old, rec, nil); strings.Join(got, ",") != "b,c" {
+		t.Errorf("by value: %v", got)
+	}
+	if got := r.Edits(Move{}, old, rec, map[string]bool{"a": true, "b": false}); strings.Join(got, ",") != "a,c" {
+		t.Errorf("a named again and b moved unnamed, both hidden: %v, want a,c", got)
+	}
+}

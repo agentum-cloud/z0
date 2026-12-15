@@ -89,15 +89,34 @@ func activating(ctx context.Context, r model.Resource, old model.Record) bool {
 	return m.core && named(ctx, r, old) != ""
 }
 
-// checkMoves is the fault of a write that is not a legal step of the declared moves: it changes an Immutable field, or a Strict field no
-// action sets, outside the Input of the action the route names (checkImmutable), it makes the moves of two fields, it is not the move the
-// route names, or it breaks a Strict field (it starts a record away from the Default, or changes the field by no edge). old is nil for a
-// create. Every write asks it after the rule and the If-Match test (finish, OpCreate, activatedAtCreate), never before: each of these
-// compares a value with the stored one, so the answer to a caller the rule refuses never depends on a value its mask hides (D235).
-func checkMoves(ctx context.Context, r model.Resource, old, rec model.Record) error {
-	if old != nil {
-		if err := checkImmutable(r, old, rec, namedInput(ctx, r, old, rec)); err != nil {
-			return err
+// A guard is one check of a write that reads the stored record, old, to decide: reads declares each field whose stored value it reads, and
+// check reads only that field's stored and new value (the step g (o g) (n g) of the law), and accepts a value the write leaves as it is. The
+// guarded fields are derived from these declarations alone (guarded), never from a list of kinds; TestEachGuardReadsOnlyWhatItDeclares holds
+// each guard to its own. A check that reads a stored value to decide about another field is a rule, not a guard.
+// Law: MaskWrite.noninterference_any_order
+type guard struct {
+	reads func(r model.Resource, f model.Field) bool
+	check func(ctx context.Context, r model.Resource, old, rec, body model.Record) error // nil: claimFiles, which commit runs with the store
+}
+
+// guards are the checks of a write that read old, in the order checkMoves asks them, then claimFiles's declaration: a File field the write
+// changes is claimed anew, so its stored value decides whether a claim is made.
+var guards = [...]guard{
+	{func(_ model.Resource, f model.Field) bool { return f.Generated || f.HookSet }, func(_ context.Context, r model.Resource, old, _, body model.Record) error {
+		if old == nil { // a create's body is PrepareCreate's, judged before the defaults go in
+			return nil
+		}
+		return checkGenerated(r, old, body)
+	}},
+	{func(r model.Resource, f model.Field) bool { return f.Immutable || r.StrictIn(f) }, func(ctx context.Context, r model.Resource, old, rec, _ model.Record) error {
+		if old == nil {
+			return nil
+		}
+		return checkImmutable(r, old, rec, namedInput(ctx, r, old, rec))
+	}},
+	{moved, func(ctx context.Context, r model.Resource, old, rec, _ model.Record) error {
+		if old == nil {
+			return nil
 		}
 		if _, err := r.Derive(old, rec, named(ctx, r, old)); err != nil {
 			field := ""
@@ -106,11 +125,54 @@ func checkMoves(ctx context.Context, r model.Resource, old, rec model.Record) er
 			}
 			return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: err.Error()}})
 		}
+		return nil
+	}},
+	{func(_ model.Resource, f model.Field) bool { return f.Strict }, func(_ context.Context, r model.Resource, old, rec, _ model.Record) error {
+		if field, why := r.StrictFault(old, rec, nil); field != "" {
+			return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: why}})
+		}
+		return nil
+	}},
+	{func(r model.Resource, f model.Field) bool { return len(r.Only) > 0 && (f.Strict || f.Immutable || onlyReads(r, f)) }, // effectFault's view
+		func(ctx context.Context, r model.Resource, old, rec, _ model.Record) error { return onlyFault(ctx, r, old, rec) }},
+	{func(_ model.Resource, f model.Field) bool { return f.Type == model.File }, nil},
+}
+
+// guarded says some guard reads the stored value of f to decide a write: such a field the caller's mask hides is outside its write (outsideOf).
+// Law: MaskWrite.narrow_guarded_breaks
+func guarded(r model.Resource, f model.Field) bool {
+	return slices.ContainsFunc(guards[:], func(g guard) bool { return g.reads(r, f) })
+}
+
+// moved says f is the Enum field of a declared move: the move a write derives, and its From, read the stored value.
+func moved(r model.Resource, f model.Field) bool {
+	return slices.ContainsFunc(r.Moves, func(m model.Move) bool { return m.Field == f.Name })
+}
+
+// onlyReads says f is the field or an Input of an action r.Only gives a handler: effectFault holds it Strict or Immutable for any other request.
+func onlyReads(r model.Resource, f model.Field) bool {
+	return slices.ContainsFunc(r.Moves, func(m model.Move) bool {
+		_, only := r.ActionOwner(m.Name)
+		return only && (m.Field == f.Name || slices.Contains(m.Input, f.Name))
+	})
+}
+
+// checkMoves is the fault of a write that a guard refuses: it names a Generated or HookSet field with another value than the stored one
+// (body is the client's, nil for none), it changes an Immutable field, or a Strict field no action sets, outside the Input of the action the
+// route names (checkImmutable), it makes the moves of two fields, it is not the move the route names, or it breaks a Strict field (it starts
+// a record away from the Default, or changes the field by no edge), or the effect of another's action (onlyFault). old is nil for a create.
+// Every write asks it after the rule and the If-Match test (finish, OpCreate, activatedAtCreate), never before (D235, defence in depth: a
+// guarded field the caller's mask hides is outside its write, so no guard compares a value of it the caller sent).
+func checkMoves(ctx context.Context, r model.Resource, old, rec, body model.Record) error {
+	for _, g := range guards {
+		if g.check == nil {
+			continue
+		}
+		if err := g.check(ctx, r, old, rec, body); err != nil {
+			return err
+		}
 	}
-	if field, why := r.StrictFault(old, rec, nil); field != "" {
-		return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: why}})
-	}
-	return onlyFault(ctx, r, old, rec)
+	return nil
 }
 
 // onlyFault is the fault of a write that makes the effect of an action r.Only gives to another handler than the request's: for such a request the action's Enum field is Strict (its edges are derived and refused by ruleScope's key check), with

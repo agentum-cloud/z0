@@ -88,7 +88,7 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 	}
 	req := request(ctx, r, model.OpPatch)
 	req.Action, req.Old = model.ActivateMove, pending
-	hooked, err := runHook(ctx, tx, r, req, rec)
+	hooked, err := runHook(ctx, tx, r, req, rec, nil)
 	stepUp := stepUpOf(err) // z0.StepUp: held as OpCreate holds it, the rule is asked first (a refusal of the rule leaves the key pending), and the 401 is the answer where it allows
 	if stepUp != nil {
 		err = nil
@@ -113,7 +113,7 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 	if stepUp != nil {
 		return nil, false, stepUp
 	}
-	if err := checkMoves(ctx, r, pending, rec); err != nil { // after the rule, as finish holds them for the route's activate
+	if err := checkMoves(ctx, r, pending, rec, nil); err != nil { // after the rule, as finish holds them for the route's activate
 		return nil, false, err
 	}
 	if err := give(tx, r, d, rec, h); err != nil {
@@ -289,7 +289,7 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 	if declared {
 		patch[m.Field] = m.To
 	}
-	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record, _ map[string]bool) (model.Record, error) { // a core move: no field is outside it
+	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record, _ func() (map[string]bool, error)) (model.Record, error) { // a core move: no field is outside it
 		if err := checkGenerated(r, nil, body); err != nil { // the body is the client's: it may not name the digest, the hint or a field z0 or a module sets, with any value (no Input is one), so the answer reads no stored value before the rule
 			return nil, err
 		}
@@ -342,7 +342,7 @@ func OpRegenerate(ctx context.Context, tx model.Tx, r model.Resource, id string,
 	}
 	h.Reset()
 	ctx = withCore(ctx, r, id, model.RegenerateMove)
-	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record, _ map[string]bool) (model.Record, error) { // a core move: no field is outside it
+	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record, _ func() (map[string]bool, error)) (model.Record, error) { // a core move: no field is outside it
 		if err := checkGenerated(r, nil, body); err != nil { // with any value, as the activate's: the regenerate takes no member
 			return nil, err
 		}

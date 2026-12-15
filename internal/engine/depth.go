@@ -21,17 +21,25 @@ import (
 // compute; so it is for a join resource whose walks meet (a shortest walk may skip the new link). A pair of edges with no unique pair
 // (an event such as transfers(from, to)) is checked at read only: the rule that a walked join resource declares one is the save's (15.7).
 
-// checkDepth refuses with *model.TooDeep the write of rec (old is the stored record, nil for a create) that would pass K.
+// checkDepth refuses with *model.TooDeep the write of rec (old is the stored record, nil for a create) that would pass K. An edge the caller's
+// mask hides (hidden: reader.named) is left as it is when, and only when, the write does not name it, never by comparing values.
 // Law: Path.reparent_keeps_depth
-func checkDepth(ctx context.Context, tx model.Tx, r model.Resource, old, rec model.Record) error {
+// Law: MaskWrite.changed
+func checkDepth(ctx context.Context, tx model.Tx, r model.Resource, old, rec model.Record, hidden map[string]bool) error {
 	k := model.DefaultPathDepth
 	if r.PathDepth != nil {
 		k = r.PathDepth(ctx)
 	}
+	kept := func(name string, v any) bool {
+		if changed, isHidden := hidden[name]; isHidden {
+			return !changed
+		}
+		return old[name] == v
+	}
 	id, _ := rec["id"].(string)
 	for _, f := range r.Fields {
 		parent, _ := rec[f.Name].(string)
-		if f.Type != model.Ref || f.Target != r.Name || parent == "" || old != nil && old[f.Name] == parent {
+		if f.Type != model.Ref || f.Target != r.Name || parent == "" || old != nil && kept(f.Name, parent) {
 			continue
 		}
 		var down *model.Expr
@@ -53,7 +61,7 @@ func checkDepth(ctx context.Context, tx model.Tx, r model.Resource, old, rec mod
 		}
 		c, _ := rec[child].(string)
 		p, _ := rec[parent].(string)
-		if c == "" || p == "" || old != nil && model.IsLive(old) && old[child] == c && old[parent] == p {
+		if c == "" || p == "" || old != nil && model.IsLive(old) && kept(child, c) && kept(parent, p) {
 			continue
 		}
 		// U over the links from the parent up, H over the links from the child down: the down walk is the up walk with key and edge swapped

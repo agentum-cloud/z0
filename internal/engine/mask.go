@@ -6,6 +6,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 
@@ -120,25 +121,16 @@ func hiddenOf(ctx context.Context, rd *reader, r model.Resource, recs ...model.R
 	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(names, table)))), nil
 }
 
-// guarded says a write of f is judged against its stored value: a Strict field (StrictIn or an Enum an action sets), an Immutable, a
-// HookSet or a Generated one. A Secret is never shown, and a plain field is written whatever is stored.
-func guarded(f model.Field) bool { return f.Strict || f.Immutable || f.HookSet || f.Generated }
-
-// outside is the guarded fields the caller's mask hides on old, the stored record of its update or patch: what its get of old leaves out,
-// which is the mask of the write's own decision (the judge gives a write the mask of the get rows), and every guarded field when no get row
-// shows old. They are outside the caller's write (D235, review M-2 of 18.62): a patch that names one is refused as a member that is no field,
-// a replace keeps each as stored, so no guard compares a value the caller cannot read. A hidden field no guard compares (a write-only one) is
-// the caller's to write. The rows are asked as the get, without the token (the write's own ask checks it), and only when the answer can
-// matter: a replace of a resource with a guarded field, a patch that names one. The write of the action the route names (its Input is the
-// action's), a write made for an outer one (a Hook's Writer, a cascade, a step) and a handler's own write see every field. Its law, the
-// masked write, is in z0-laws Mask.lean.
-// ponytail: one more ask of the rows for such a write; take the mask from the write's own ask if target ever asks before the merge.
-func outside(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, body model.Record) (map[string]bool, error) {
-	asks := slices.ContainsFunc(r.Fields, func(f model.Field) bool {
-		_, sent := body[f.Name]
-		return guarded(f) && (sent || op == model.OpUpdate)
-	})
-	if !asks || r.Policy == nil || named(ctx, r, old) != "" || outerFrom(ctx) != nil || model.InternalFrom(ctx) != "" {
+// hiddenOn is the fields the caller's mask hides on old, the stored record of its update or patch: what its get of old leaves out, which is
+// the mask of the write's own decision (the judge gives a write the mask of the get rows), and every field when no get row shows old. It is
+// nil when no mask bounds the write: a resource with no rule (the engine's own fixtures), the write of the action the route names (its Input
+// is the action's), a write made for an outer one (a Hook's Writer, a cascade, a step) and a handler's own write, which see every field. The
+// rows are asked as the get, without the token (the write's own ask checks it). The mask reads the record as Mask does.
+// ponytail: one more ask of the rows, made only when the answer can matter (clientWrite); take the mask from the write's own ask if target ever
+// asks before the merge.
+// Law: MaskWrite.noninterference_any_order
+func hiddenOn(ctx context.Context, tx model.Tx, r model.Resource, old model.Record) (map[string]bool, error) {
+	if r.Policy == nil || named(ctx, r, old) != "" || outerFrom(ctx) != nil || model.InternalFrom(ctx) != "" {
 		return nil, nil
 	}
 	rd := &reader{tx: tx, peers: r.Peers}
@@ -152,19 +144,95 @@ func outside(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, ol
 			return nil, err
 		}
 	}
-	var fail map[string]bool
 	if shows {
-		if fail, err = failing(tx, r, rd.mask, old); err != nil {
-			return nil, err
-		}
+		return failing(tx, r, rd.mask, old)
 	}
-	out := map[string]bool{}
+	all := make(map[string]bool, len(r.Fields))
 	for _, f := range r.Fields {
-		if guarded(f) && (!shows || fail[f.Name]) {
+		all[f.Name] = true
+	}
+	return all, nil
+}
+
+// outsideOf is the guarded fields of hidden: outside the caller's write. A body that names one answers unknown_field (unknownOutside), and the
+// record keeps its stored value, on a replace too. A hidden field no guard reads (a write-only one) is the caller's to write.
+// Law: MaskWrite.put_of_get_keeps
+func outsideOf(r model.Resource, hidden map[string]bool) map[string]bool {
+	var out map[string]bool
+	for _, f := range r.Fields {
+		if hidden[f.Name] && guarded(r, f) {
+			if out == nil {
+				out = map[string]bool{}
+			}
 			out[f.Name] = true
 		}
 	}
-	return out, nil
+	return out
+}
+
+// unknownOutside is the refusal of a body that names a field outside the caller's write: each is a member that is no field of the resource
+// (unknown_field, the answer Check gives one), whatever its value. It reads no stored value of such a field, and every other check comes after.
+// Law: MaskWrite.named_outside_unknown
+func unknownOutside(r model.Resource, body model.Record, hidden map[string]bool) error {
+	var errs []FieldError
+	for _, f := range r.Fields {
+		if _, sent := body[f.Name]; sent && hidden[f.Name] && guarded(r, f) {
+			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeUnknownField, Detail: fmt.Sprintf("unknown field %q", f.Name)})
+		}
+	}
+	if errs == nil {
+		return nil
+	}
+	return newInvalid(errs)
+}
+
+// clientWrite is the body of a client's update or patch (finish): mk makes the new record of old, given mask, which asks the caller's mask
+// once (hiddenOn), and only when the answer can matter: a replace, a body that names a guarded field (unknownOutside comes first), a Check
+// that fails (mergeChecked), and a body that names a field with the value it keeps (by provenance it changes, by value it does not). In every
+// other write value and provenance agree, so no rows are asked. rd keeps the provenance the rule and check A read (reader.named).
+// Law: MaskWrite.write_noninterference
+func clientWrite(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, body model.Record, rd *reader, mk func(old model.Record, mask func() (map[string]bool, error)) (model.Record, error)) (model.Record, error) {
+	var hidden map[string]bool
+	asked := false
+	mask := func() (map[string]bool, error) {
+		if !asked {
+			h, err := hiddenOn(ctx, tx, r, old)
+			if err != nil {
+				return nil, err
+			}
+			hidden, asked = h, true
+		}
+		return hidden, nil
+	}
+	sent := func(keep func(model.Field) bool) bool {
+		return slices.ContainsFunc(r.Fields, func(f model.Field) bool { _, in := body[f.Name]; return in && keep(f) })
+	}
+	if op == model.OpUpdate || sent(func(f model.Field) bool { return guarded(r, f) }) {
+		h, err := mask()
+		if err != nil {
+			return nil, err
+		}
+		if err := unknownOutside(r, body, h); err != nil {
+			return nil, err
+		}
+	}
+	rec, err := mk(old, mask)
+	if err != nil {
+		return nil, err
+	}
+	if !asked && sent(func(f model.Field) bool { return model.SameValue(f, old[f.Name], rec[f.Name]) }) {
+		if _, err := mask(); err != nil {
+			return nil, err
+		}
+	}
+	rd.named = nil
+	if len(hidden) > 0 {
+		rd.named = make(map[string]bool, len(hidden))
+		for name := range hidden {
+			_, rd.named[name] = body[name]
+		}
+	}
+	return rec, nil
 }
 
 // maskOf is shown as the filters of each field (Query.Mask), nil for none: what a store weighs a page with.

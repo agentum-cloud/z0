@@ -149,13 +149,21 @@ func (r Resource) StrictIn(f Field) bool {
 // Edits are the fields a write of old to rec changes besides the move m it is (Move{} for none): the one changed set the engine (an
 // action's plain ask) and a row that lists fields both read. It leaves out m's field and Input (the
 // action's own, asked as the action), a HookSet field (no body writes one: its change is the Hook's), the system fields and the writers.
-// A changed key r does not declare is kept: no row lists it, so a row that lists fields refuses it (closed). Sorted.
+// A changed key r does not declare is kept: no row lists it, so a row that lists fields refuses it (closed). A field named holds (the
+// caller's mask hides it: Named) changed by provenance alone, never by its values. Sorted.
 // Law: HookSetEdit.p10_reads
-func (r Resource) Edits(m Move, old, rec map[string]any) []string {
+// Law: MaskWrite.changed
+func (r Resource) Edits(m Move, old, rec map[string]any, named map[string]bool) []string {
 	var out []string
 	own := func(name string) bool { return name == m.Field || slices.Contains(m.Input, name) }
+	changed := func(f Field) bool {
+		if n, hidden := named[f.Name]; hidden {
+			return n
+		}
+		return !sameAsked(f, old[f.Name], rec[f.Name])
+	}
 	for _, f := range r.Fields {
-		if !f.HookSet && !own(f.Name) && !sameAsked(f, old[f.Name], rec[f.Name]) {
+		if !f.HookSet && !own(f.Name) && changed(f) {
 			out = append(out, f.Name)
 		}
 	}

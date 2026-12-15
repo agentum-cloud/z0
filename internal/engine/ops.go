@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"slices"
 )
 
 import "github.com/agentum-cloud/z0/internal/model"
@@ -185,10 +184,10 @@ func bumpParents(tx model.Tx, peers map[string]model.Resource, r model.Resource,
 func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record, by model.Stamp, rd *reader) (model.Record, error) {
 	shown := rd.mask
 	if op != model.OpDelete {
-		if err := checkTargets(ctx, tx, r, old, rec); err != nil {
+		if err := checkTargets(ctx, tx, r, old, rec, rd.named); err != nil {
 			return nil, err
 		}
-		if err := checkDepth(ctx, tx, r, old, rec); err != nil {
+		if err := checkDepth(ctx, tx, r, old, rec, rd.named); err != nil {
 			return nil, err
 		}
 	}
@@ -272,7 +271,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	}
 	req := request(ctx, r, model.OpCreate)
 	stamped := model.StampCreate(rec, by)
-	rec, err := runHook(ctx, tx, r, req, stamped)
+	rec, err := runHook(ctx, tx, r, req, stamped, nil)
 	stepUp := stepUpOf(err)                               // z0.StepUp: held like the next, and answered 401 only where the rule allows
 	held := errors.Is(err, errAsTheRule) || stepUp != nil // the rule is asked of the record as the hook got it, and the write is refused whatever it says
 	if held {
@@ -302,7 +301,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	if held {
 		return nil, cmp.Or(stepUp, &model.Refusal{Resource: r.Name})
 	}
-	if err := checkMoves(ctx, r, nil, rec); err != nil { // after the hook and the rule, like an update's
+	if err := checkMoves(ctx, r, nil, rec, nil); err != nil { // after the hook and the rule, like an update's
 		return nil, err
 	}
 	var pending model.Record // the record before the activate a person's create is, when the table allowed it
@@ -387,7 +386,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		}
 		req.Action = derived(ctx, r, old, rec) // the hook sees the move the write makes, the route's or the edge a raw patch makes
 		made := rec
-		rec, err = runHook(ctx, tx, r, req, made)
+		rec, err = runHook(ctx, tx, r, req, made, rd.named)
 		switch stepUp = stepUpOf(err); {
 		case errors.Is(err, errAsTheRule) || stepUp != nil: // the rule is asked of the record as the hook got it, and the write is refused whatever it says (as OpCreate's)
 			held, rec = true, made
@@ -401,6 +400,12 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		}
 		keepDigest(r, old, rec)                // the engine alone makes the digest and the hint: whatever the hook left in them goes
 		req.Action = derived(ctx, r, old, rec) // after the hook, so the rule sees the move of the record the hook left
+		for name, n := range rd.named {        // a hidden field the Hook changed is changed by the write: the Hook is the module's own
+			if f, _ := r.Field(name); !n && !model.SameValue(f, made[name], rec[name]) {
+				rd.named[name] = true
+			}
+		}
+		req = model.Named(req, rd.named)
 	}
 	in, err := admits(ctx, rd, r, req, old, rec)
 	if _, refused := errors.AsType[*model.Refusal](err); refused {
@@ -416,27 +421,19 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 }
 
 // finish is the one body of an update, a patch, a delete and a restore: the record, the hook and the rule (target), the If-Match test,
-// then the guards that compare a value with the stored one (checkGenerated of the client's body, nil for none, and checkMoves), then end,
-// what each does with the record it found and what target left of it (nil for a delete and a restore), and the field mask of the
-// decision (end gets the reader the rule asked, which keeps it). The guards come after the rule and the version (D235): a caller the rule
-// refuses, or whose version is stale, gets that answer whatever the stored value of a field its mask hides. mk gets the guarded fields the
-// caller's mask hides on old (outside), which are outside its write: it never writes them, and no guard compares a value of them the body holds.
-func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, body model.Record, mk func(old model.Record, hidden map[string]bool) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
+// then the guards that compare a value with the stored one (checkMoves, with the client's body, nil for none), then end, what each does
+// with the record it found and what target left of it (nil for a delete and a restore), and the field mask of the decision (end gets the
+// reader the rule asked, which keeps it). mk makes the new record through clientWrite, which refuses first a body that names a field outside
+// the caller's write and gives mk the caller's mask; the guards come after the rule and the version (D235, defence in depth).
+func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, body model.Record, mk func(old model.Record, mask func() (map[string]bool, error)) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
 	if !r.Changes(op) { // the catalogue has no such row, so no route reaches here (Resource.Changes): z0.Do and a Hook's Writer do
 		return nil, false, notChanged(r)
 	}
-	var hidden map[string]bool
+	rd := &reader{tx: tx, peers: r.Peers}
 	var made func(model.Record) (model.Record, error)
 	if mk != nil {
-		made = func(old model.Record) (model.Record, error) {
-			var err error
-			if hidden, err = outside(ctx, tx, r, op, old, body); err != nil {
-				return nil, err
-			}
-			return mk(old, hidden)
-		}
+		made = func(old model.Record) (model.Record, error) { return clientWrite(ctx, tx, r, op, old, body, rd, mk) }
 	}
-	rd := &reader{tx: tx, peers: r.Peers}
 	old, rec, ok, err := target(ctx, tx, r, op, id, made, rd)
 	if err != nil || !ok {
 		return nil, false, err
@@ -445,10 +442,7 @@ func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		return nil, false, err
 	}
 	if rec != nil {
-		if err := checkGenerated(r, old, without(body, hidden)); err != nil {
-			return nil, false, err
-		}
-		if err := checkMoves(ctx, r, old, rec); err != nil {
+		if err := checkMoves(ctx, r, old, rec, body); err != nil {
 			return nil, false, err
 		}
 	}
@@ -462,21 +456,37 @@ func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by 
 	}
 }
 
-// OpUpdate makes rec (the new user fields) the record id; ok is false when
-// there is no live record the actor can see. A guarded field the caller's mask hides keeps its stored value, whatever rec holds (outside).
+// OpUpdate makes rec (the new user fields, PrepareReplace's) the record id; ok is false when there is no live record the actor can see. The
+// guarded fields PrepareReplace left are given here, where the caller's mask is known: one outside the caller's write keeps its stored value
+// (a body that names it is refused before), any other takes the body's value or its Default (none for a field the module or the database
+// gives) and is held to Check.
+// Law: MaskWrite.put_of_get_keeps
 func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = withBody(begin(ctx, by), rec)
-	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, rec, func(old model.Record, hidden map[string]bool) (model.Record, error) {
-		errs := madeFaults(r, rec) // with any value: no stored value is read
+	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, rec, func(old model.Record, mask func() (map[string]bool, error)) (model.Record, error) {
+		hidden, err := mask()
+		if err != nil {
+			return nil, err
+		}
+		out := outsideOf(r, hidden)
+		full := maps.Clone(rec) // a copy: rec stays the client's body, which finish judges
 		for _, f := range r.Fields {
-			if f.Immutable && !f.Optional && rec[f.Name] == nil && !hidden[f.Name] { // PrepareReplace leaves it here: a hidden one is kept as stored
-				errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeRequired, Detail: fmt.Sprintf("field %q is required", f.Name)})
+			if guarded(r, f) && !out[f.Name] && !f.Given() && f.Default != nil && full[f.Name] == nil {
+				full[f.Name] = model.DefaultValue(f)
 			}
+		}
+		errs := madeFaults(r, rec) // with any value: no stored value is read
+		if err := check(r, full, func(f model.Field) bool {
+			_, sent := rec[f.Name]
+			return !guarded(r, f) || out[f.Name] || f.HookSet && !sent || f.ServerSet() // PrepareReplace held the others; an unsent HookSet field is kept
+		}); err != nil {
+			inv, _ := errors.AsType[*Invalid](err)
+			errs = append(errs, inv.Errs...)
 		}
 		if errs != nil {
 			return nil, newInvalid(errs)
 		}
-		return keepSecrets(r, old, model.StampUpdate(old, maps.Clone(rec), by), hidden), nil // a copy: rec stays the client's body, which finish judges
+		return keepSecrets(r, old, model.StampUpdate(old, full, by), out), nil
 	}, stored(ctx, tx, r, model.OpUpdate, by))
 }
 
@@ -484,46 +494,35 @@ func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec
 // is tested by Check, the way a whole record is; its error is an *Invalid.
 func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patch model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = withBody(begin(ctx, by), patch)
-	return finish(ctx, tx, r, model.OpPatch, id, ifMatch, patch, func(old model.Record, hidden map[string]bool) (model.Record, error) {
+	return finish(ctx, tx, r, model.OpPatch, id, ifMatch, patch, func(old model.Record, mask func() (map[string]bool, error)) (model.Record, error) {
 		if errs := madeFaults(r, patch); errs != nil { // with any value: no stored value is read
 			return nil, newInvalid(errs)
 		}
-		return mergeChecked(r, old, patch, by, hidden)
+		return mergeChecked(r, old, patch, by, mask)
 	}, stored(ctx, tx, r, model.OpPatch, by))
 }
 
 // mergeChecked is old with patch merged in, tested by Check the way a whole record is, and stamped: the one body of a patch and of the
-// activate of a Digest resource, so the members of either are held to the field rules. A field hidden names (outside) is not a field of r for
-// the patch: a patch that names it is refused as a member that is no field, with any value, and the record keeps its stored value.
-func mergeChecked(r model.Resource, old, patch model.Record, by model.Stamp, hidden map[string]bool) (model.Record, error) {
-	view := r
-	if len(hidden) > 0 {
-		view.Fields = slices.DeleteFunc(slices.Clone(r.Fields), func(f model.Field) bool { return hidden[f.Name] })
-	}
-	rec, err := merged(without(old, hidden), patch, by, func(m model.Record) error {
-		return check(view, m, func(f model.Field) bool { _, sent := patch[f.Name]; return f.Secret && !sent }) // a stored Secret is not held to limits that changed since
-	})
-	if err != nil {
-		return nil, err
-	}
-	for name := range hidden {
-		if v, ok := old[name]; ok {
-			rec[name] = v
+// activate of a Digest resource, so the members of either are held to the field rules. Check skips, by provenance, a field whose value comes
+// from the store: a Secret and a field the caller's mask hides (mask, nil for none) that the patch leaves out, so a stored value that breaks a
+// limit raised since is no answer to a caller who cannot read it; never by comparing a new value with the stored one. The mask is asked only
+// when Check fails without it. A field outside the caller's write is never in patch (clientWrite refused it) and keeps its stored value.
+// Law: MaskWrite.write_noninterference
+func mergeChecked(r model.Resource, old, patch model.Record, by model.Stamp, mask func() (map[string]bool, error)) (model.Record, error) {
+	var hidden map[string]bool
+	skip := func(f model.Field) bool { _, sent := patch[f.Name]; return !sent && (f.Secret || hidden[f.Name]) }
+	return merged(old, patch, by, func(m model.Record) error {
+		err := check(r, m, skip)
+		if err == nil || mask == nil {
+			return err
 		}
-	}
-	return rec, nil
-}
-
-// without is rec without the members names holds (rec itself when it holds none): a copy, never rec changed.
-func without(rec model.Record, names map[string]bool) model.Record {
-	if len(names) == 0 {
-		return rec
-	}
-	out := maps.Clone(rec)
-	for name := range names {
-		delete(out, name)
-	}
-	return out
+		h, merr := mask()
+		if merr != nil || len(h) == 0 {
+			return cmp.Or(merr, err)
+		}
+		hidden = h
+		return check(r, m, skip)
+	})
 }
 
 // merged is the record a merge patch makes of old, stamped by by: the one definition of it, for the write (mergeChecked, which tests the
