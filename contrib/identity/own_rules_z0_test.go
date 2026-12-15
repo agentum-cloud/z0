@@ -201,7 +201,7 @@ func forceVersions(t *testing.T, pool *pgxpool.Pool, res, at string) {
 	}
 }
 
-// mailOptions are the options of an app that lists the mail plugin, its Transport send, on the shipped table of mail (examples/identity/seed.json;
+// mailOptions are the options of an app that lists the mail plugin, its Transport send, on the shipped table of mail (testdata/mail.json, examples/identity/seed.json's;
 // docs/identity.md "The rows the module needs"): identity writes a mail, the plugin's handler delivers it (none with a nil send: the app has no mail
 // plugin and nothing is sent).
 func mailOptions(send mail.Transport) []z0.Option {

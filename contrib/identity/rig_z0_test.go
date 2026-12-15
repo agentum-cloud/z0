@@ -52,22 +52,27 @@ type rigSpec struct {
 	ddl       string         // statements run on the database before the module starts (the tables of schemas)
 }
 
-// The rig runs on the shipped rows: every table in force after its start is the shipped one of its resource (testdata/tables.json), or the
-// module's own seed (session, invitation, login_identity), row for row; a rig row that differs from the shipped seed fails here. The rows wanted
-// are read from the bytes of the two sources, not through the functions the rig derives its seed with, so a fault of the derivation fails too.
+// The rig runs on the shipped rows: every table in force after its start is the shipped one of its resource (testdata/tables.json), the
+// module's own seed (session, invitation, login_identity), or, the mail plugin listed, the table of mail (testdata/mail.json), row for row; a rig
+// row that differs from the shipped seed fails here. The rows wanted are read from the bytes of the three sources, not through the functions the
+// rig derives its seed with, so a fault of the derivation fails too.
 func TestTheRigRunsOnTheShippedRows(t *testing.T) {
 	t.Parallel()
-	r := buildRig(t, rigSpec{edit: func(c *identity.Config) { c.Issuer = "http://localhost" }, opts: []identity.Option{newKEK()}})
-	declared := map[string]bool{}
+	send := func(context.Context, mail.Message) error { return nil }
+	r := buildRig(t, rigSpec{edit: func(c *identity.Config) { c.Issuer = "http://localhost" }, opts: []identity.Option{newKEK()}, send: send})
+	declared := map[string]bool{"mail": true} // the mail plugin's resource
 	for _, x := range r.m.Resources() {
 		declared[z0.ResourceName(x)] = true
 	}
-	file, err := os.ReadFile("testdata/tables.json")
-	if err != nil {
-		t.Fatal(err)
+	file := func(name string) []byte {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
 	}
 	want := map[string]json.RawMessage{}
-	for _, src := range [][]byte{file, identity.IdentitySeed()} {
+	for _, src := range [][]byte{file("testdata/tables.json"), identity.IdentitySeed(), file("testdata/mail.json")} {
 		var part []struct {
 			Resource string
 			Table    json.RawMessage
@@ -81,7 +86,7 @@ func TestTheRigRunsOnTheShippedRows(t *testing.T) {
 			}
 		}
 	}
-	if len(want) < 10 { // tables.json's seven and the module's three
+	if len(want) < 11 { // tables.json's seven, the module's three and mail
 		t.Fatalf("the shipped seed has %d tables: %v", len(want), want)
 	}
 	rows := func(table []byte) (out []any) {

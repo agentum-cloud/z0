@@ -6,18 +6,22 @@ package identity
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"testing"
 
 	"github.com/agentum-cloud/z0"
 )
 
 // The shipped rows: the one source of the rows every test app of this package is built on. They are the rows testdata/tables.json holds (the
 // README's example, started by a test), the module's own seed (identitySeed: session, invitation, login_identity) and the table of mail of
-// examples/identity/seed.json. A test never writes a table of
+// testdata/mail.json (examples/identity/seed.json's). A test never writes a table of
 // the module by hand: it reads the shipped one, derived through Shipped, and a table narrower than the shipped one is put in force through the API of
 // the app (setTable) over the one rig. The functions are exported for the external tests (export_test.go's way).
 
@@ -35,16 +39,48 @@ type shippedEntry struct {
 var shipped = sync.OnceValue(func() map[string]shippedEntry { return parseSeed(readFile("testdata/tables.json")) })
 
 // seeded are the other shipped tables whose rows the tests read: the module's own seed (identitySeed: session, invitation, login_identity) and the
-// table of mail that examples/identity/seed.json ships (docs/identity.md "The rows the module needs": an app that lists the mail plugin writes it).
+// table of mail of testdata/mail.json, the one examples/identity/seed.json ships (docs/identity.md "The rows the module needs": an app that lists
+// the mail plugin writes it; contrib/mail ships no rows). The copy is held to the example's by TestTheMailTableIsTheExamples.
 var seeded = sync.OnceValue(func() map[string]shippedEntry {
 	out := parseSeed(identitySeed)
-	mail, ok := parseSeed(readFile("../../examples/identity/seed.json"))["mail"]
+	mail, ok := parseSeed(readFile("testdata/mail.json"))["mail"]
 	if !ok {
-		panic("identity: examples/identity/seed.json has no table of mail")
+		panic("identity: testdata/mail.json has no table of mail")
 	}
 	out["mail"] = mail
 	return out
 })
+
+// The table of mail of testdata/mail.json is the one examples/identity/seed.json ships, member for member. The example is outside this module: a
+// copy of the module alone (a module zip) has no example to compare with, and the test says it compared nothing.
+func TestTheMailTableIsTheExamples(t *testing.T) {
+	t.Parallel()
+	example, err := os.ReadFile("../../examples/identity/seed.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Log("examples/identity/seed.json is not here (the module outside its repository): compared nothing")
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	mail := func(b []byte) (out []any) {
+		var file []map[string]any
+		if err := json.Unmarshal(b, &file); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range file {
+			if e["resource"] == "mail" {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	got, want := mail(readFile("testdata/mail.json")), mail(example)
+	if len(want) != 1 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("the table of mail of testdata/mail.json differs from examples/identity/seed.json's:\n got %v\nwant %v", got, want)
+	}
+	t.Logf("compared the entry of mail of testdata/mail.json with examples/identity/seed.json's: equal")
+}
 
 // shippedTable is the shipped table of res: testdata/tables.json's, else the module's own seed's or the example's table of mail.
 func shippedTable(res string) (shippedEntry, bool) {
