@@ -323,7 +323,8 @@ type reader struct {
 	hides      []string
 	hidesKnown bool
 	// named is the provenance of a client's update or patch (finish): each field the caller's mask hides on the stored record, true when the
-	// body names it or the Hook changed it. Such a field changed when, and only when, it is true (MaskWrite.changed); nil: by value.
+	// body names it, a replace writes it (it is not outside) or the Hook changed it. Such a field changed when, and only when, it is true
+	// (MaskWrite.changed); nil: by value.
 	named map[string]bool
 }
 

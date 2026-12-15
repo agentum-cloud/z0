@@ -425,7 +425,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 // with the record it found and what target left of it (nil for a delete and a restore), and the field mask of the decision (end gets the
 // reader the rule asked, which keeps it). mk makes the new record through clientWrite, which refuses first a body that names a field outside
 // the caller's write and gives mk the caller's mask; the guards come after the rule and the version (D235, defence in depth).
-func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, body model.Record, mk func(old model.Record, mask func() (map[string]bool, error)) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
+func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, body model.Record, mk func(old model.Record, hidden map[string]bool) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
 	if !r.Changes(op) { // the catalogue has no such row, so no route reaches here (Resource.Changes): z0.Do and a Hook's Writer do
 		return nil, false, notChanged(r)
 	}
@@ -463,11 +463,7 @@ func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by 
 // Law: MaskWrite.put_of_get_keeps
 func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = withBody(begin(ctx, by), rec)
-	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, rec, func(old model.Record, mask func() (map[string]bool, error)) (model.Record, error) {
-		hidden, err := mask()
-		if err != nil {
-			return nil, err
-		}
+	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, rec, func(old model.Record, hidden map[string]bool) (model.Record, error) {
 		out := outsideOf(r, hidden)
 		full := maps.Clone(rec) // a copy: rec stays the client's body, which finish judges
 		for _, f := range r.Fields {
@@ -494,35 +490,23 @@ func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec
 // is tested by Check, the way a whole record is; its error is an *Invalid.
 func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patch model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = withBody(begin(ctx, by), patch)
-	return finish(ctx, tx, r, model.OpPatch, id, ifMatch, patch, func(old model.Record, mask func() (map[string]bool, error)) (model.Record, error) {
+	return finish(ctx, tx, r, model.OpPatch, id, ifMatch, patch, func(old model.Record, hidden map[string]bool) (model.Record, error) {
 		if errs := madeFaults(r, patch); errs != nil { // with any value: no stored value is read
 			return nil, newInvalid(errs)
 		}
-		return mergeChecked(r, old, patch, by, mask)
+		return mergeChecked(r, old, patch, by, hidden)
 	}, stored(ctx, tx, r, model.OpPatch, by))
 }
 
 // mergeChecked is old with patch merged in, tested by Check the way a whole record is, and stamped: the one body of a patch and of the
 // activate of a Digest resource, so the members of either are held to the field rules. Check skips, by provenance, a field whose value comes
-// from the store: a Secret and a field the caller's mask hides (mask, nil for none) that the patch leaves out, so a stored value that breaks a
-// limit raised since is no answer to a caller who cannot read it; never by comparing a new value with the stored one. The mask is asked only
-// when Check fails without it. A field outside the caller's write is never in patch (clientWrite refused it) and keeps its stored value.
+// from the store: a Secret and a field the caller's mask hides (hidden, nil for none) that the patch leaves out, so a stored value that breaks a
+// limit raised since is no answer to a caller who cannot read it; never by comparing a new value with the stored one. A field outside the
+// caller's write is never in patch (clientWrite refused it) and keeps its stored value.
 // Law: MaskWrite.write_noninterference
-func mergeChecked(r model.Resource, old, patch model.Record, by model.Stamp, mask func() (map[string]bool, error)) (model.Record, error) {
-	var hidden map[string]bool
+func mergeChecked(r model.Resource, old, patch model.Record, by model.Stamp, hidden map[string]bool) (model.Record, error) {
 	skip := func(f model.Field) bool { _, sent := patch[f.Name]; return !sent && (f.Secret || hidden[f.Name]) }
-	return merged(old, patch, by, func(m model.Record) error {
-		err := check(r, m, skip)
-		if err == nil || mask == nil {
-			return err
-		}
-		h, merr := mask()
-		if merr != nil || len(h) == 0 {
-			return cmp.Or(merr, err)
-		}
-		hidden = h
-		return check(r, m, skip)
-	})
+	return merged(old, patch, by, func(m model.Record) error { return check(r, m, skip) })
 }
 
 // merged is the record a merge patch makes of old, stamped by by: the one definition of it, for the write (mergeChecked, which tests the

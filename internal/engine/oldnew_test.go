@@ -90,7 +90,8 @@ func TestRefusalOfACreateAndARestore(t *testing.T) {
 }
 
 // The rule is asked once, with the record before (as stored) and after; nothing for a get or a list; and it is not asked
-// about an id that has no record.
+// about an id that has no record. A client's patch asks the get first, for the caller's mask (hiddenOn, review L-6 of 18.62): one ask of
+// each, the patch last.
 func TestRuleSeesOldAndNew(t *testing.T) {
 	t.Parallel()
 	a := newApp(t, true)
@@ -106,7 +107,7 @@ func TestRuleSeesOldAndNew(t *testing.T) {
 	if ok, err := a.patchDoc(ctx, a.id["da"], model.Record{"title": "new"}); !ok || err != nil {
 		t.Fatalf("patch: %v %v", ok, err)
 	}
-	if len(a.seen) != n+1 || last().Op != model.OpPatch {
+	if len(a.seen) != n+2 || a.seen[n].Op != model.OpGet || last().Op != model.OpPatch {
 		t.Fatalf("the rule was asked %d times: %+v", len(a.seen)-n, a.seen[n:])
 	}
 	if r := last(); r.Resource != "doc" || r.Actor != "alice" { // the singular name of the type, spelt by hand: it is the object of a policy

@@ -126,7 +126,7 @@ func hiddenOf(ctx context.Context, rd *reader, r model.Resource, recs ...model.R
 // nil when no mask bounds the write: a resource with no rule (the engine's own fixtures), the write of the action the route names (its Input
 // is the action's), a write made for an outer one (a Hook's Writer, a cascade, a step) and a handler's own write, which see every field. The
 // rows are asked as the get, without the token (the write's own ask checks it). The mask reads the record as Mask does.
-// ponytail: one more ask of the rows, made only when the answer can matter (clientWrite); take the mask from the write's own ask if target ever
+// ponytail: one more ask of the rows on every client update or patch (clientWrite); take the mask from the write's own ask if target ever
 // asks before the merge.
 // Law: MaskWrite.noninterference_any_order
 func hiddenOn(ctx context.Context, tx model.Tx, r model.Resource, old model.Record) (map[string]bool, error) {
@@ -186,50 +186,31 @@ func unknownOutside(r model.Resource, body model.Record, hidden map[string]bool)
 	return newInvalid(errs)
 }
 
-// clientWrite is the body of a client's update or patch (finish): mk makes the new record of old, given mask, which asks the caller's mask
-// once (hiddenOn), and only when the answer can matter: a replace, a body that names a guarded field (unknownOutside comes first), a Check
-// that fails (mergeChecked), and a body that names a field with the value it keeps (by provenance it changes, by value it does not). In every
-// other write value and provenance agree, so no rows are asked. rd keeps the provenance the rule and check A read (reader.named).
+// clientWrite is the body of a client's update or patch (finish): it asks the caller's mask (hiddenOn) on every such write, so whether the
+// rows are asked, and the error they can give, never depends on a stored value; refuses a body that names a field outside the write
+// (unknownOutside, first); then mk makes the new record of old, given the hidden fields. rd keeps the provenance the rule and check A read
+// (reader.named): a hidden field is changed when the body names it, and on a replace when it is not outside, since a PUT writes each such
+// field with the body's value, its Default or null.
 // Law: MaskWrite.write_noninterference
-func clientWrite(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, body model.Record, rd *reader, mk func(old model.Record, mask func() (map[string]bool, error)) (model.Record, error)) (model.Record, error) {
-	var hidden map[string]bool
-	asked := false
-	mask := func() (map[string]bool, error) {
-		if !asked {
-			h, err := hiddenOn(ctx, tx, r, old)
-			if err != nil {
-				return nil, err
-			}
-			hidden, asked = h, true
-		}
-		return hidden, nil
-	}
-	sent := func(keep func(model.Field) bool) bool {
-		return slices.ContainsFunc(r.Fields, func(f model.Field) bool { _, in := body[f.Name]; return in && keep(f) })
-	}
-	if op == model.OpUpdate || sent(func(f model.Field) bool { return guarded(r, f) }) {
-		h, err := mask()
-		if err != nil {
-			return nil, err
-		}
-		if err := unknownOutside(r, body, h); err != nil {
-			return nil, err
-		}
-	}
-	rec, err := mk(old, mask)
+func clientWrite(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, body model.Record, rd *reader, mk func(old model.Record, hidden map[string]bool) (model.Record, error)) (model.Record, error) {
+	hidden, err := hiddenOn(ctx, tx, r, old)
 	if err != nil {
 		return nil, err
 	}
-	if !asked && sent(func(f model.Field) bool { return model.SameValue(f, old[f.Name], rec[f.Name]) }) {
-		if _, err := mask(); err != nil {
-			return nil, err
-		}
+	if err := unknownOutside(r, body, hidden); err != nil {
+		return nil, err
+	}
+	rec, err := mk(old, hidden)
+	if err != nil {
+		return nil, err
 	}
 	rd.named = nil
 	if len(hidden) > 0 {
+		out := outsideOf(r, hidden)
 		rd.named = make(map[string]bool, len(hidden))
 		for name := range hidden {
-			_, rd.named[name] = body[name]
+			_, sent := body[name]
+			rd.named[name] = sent || op == model.OpUpdate && !out[name]
 		}
 	}
 	return rec, nil

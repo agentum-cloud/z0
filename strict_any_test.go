@@ -592,6 +592,48 @@ func TestCheckSkipsAHiddenStoredValueByProvenance(t *testing.T) {
 	})
 }
 
+// MaskWrite Go-must 6 (review H-2 of 18.62, delta 2): a replace writes each hidden field that is not outside (the body's value, its Default or
+// null), so it changes it by provenance. A lanyard whose get row shows note alone and whose edit row lists note: the PUT of what the GET showed
+// would wipe the write-only memo, so the row refuses it (403) and memo keeps its value; a PATCH of note leaves memo out and commits, memo kept;
+// a PATCH that names memo is refused, as before.
+func TestAReplaceChangesAHiddenWriteOnlyField(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		rows := `{"key":"create","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}},` +
+			`{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow","fields":["note"]}},` +
+			`{"key":"edit","when":{"field":"$request.action","in":["patch","update"]},"then":{"effect":"allow","fields":["note"]}}`
+		seed := WithSeed([]byte(`[{"name":"m-lanyard","resource":"lanyard","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + rows + `]}}]`))
+		a, ts := mk(t, []Interface{Lanyard{}}, seed)
+		c, _, b := hdo(t, "POST", ts.URL+"/lanyards", `{"imm":42,"note":"n","memo":"secret"}`)
+		if c != 201 {
+			t.Fatalf("create a lanyard: %d %s", c, b)
+		}
+		one := ts.URL + "/lanyards/" + idOf(t, b)
+		memo := func(what string) {
+			t.Helper()
+			var rec model.Record
+			if err := a.store.View(t.Context(), func(tx model.Tx) (err error) {
+				rec, _, err = tx.Get("lanyard", one[strings.LastIndex(one, "/")+1:])
+				return err
+			}); err != nil || rec["memo"] != "secret" {
+				t.Errorf("%s: the stored memo is %v (%v), want secret", what, rec["memo"], err)
+			}
+		}
+		rec, v := getMeter(t, one)
+		if c, _, b := hdo(t, "PUT", one, putOf(rec, "note", `"m"`), "If-Match", v); c != 403 {
+			t.Errorf("a PUT of what the GET showed, which leaves the hidden memo out: %d %s, want 403", c, b)
+		}
+		memo("the refused PUT")
+		if c, _, b := hdo(t, "PATCH", one, `{"memo":"x"}`, "If-Match", v, "Content-Type", "application/merge-patch+json"); c != 403 {
+			t.Errorf("a PATCH of memo: %d %s, want 403", c, b)
+		}
+		if c, _, b := hdo(t, "PATCH", one, `{"note":"m"}`, "If-Match", v, "Content-Type", "application/merge-patch+json"); c != 200 {
+			t.Errorf("a PATCH of note that leaves the hidden memo out: %d %s, want 200", c, b)
+		}
+		memo("the PATCH of note")
+	})
+}
+
 // Plaque is a Placard whose get row hides its edge: customer_id is write-only to its clients.
 type Plaque struct{ Schema }
 
