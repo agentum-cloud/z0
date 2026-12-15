@@ -159,6 +159,51 @@ func TestABatchItemAndAnMCPCallAreAskedAsADirectWrite(t *testing.T) {
 	})
 }
 
+// A kept edge whose target the actor cannot get is the same 403, the target live or deleted, so a writer of the record never learns whether a
+// target it may not see is gone; a kept target the actor could see that is gone, and a Ref the body changes to an absent target, are the 400
+// unknown_reference (G5e delta L-d1, L-d2: check A's kept branch, in core).
+func TestAKeptReferenceTheActorCannotGetIsRefusedWhateverItsState(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		customers := `[{"key":"admin","when":{"field":"$actor.id","eq":"admin"},"then":{"effect":"allow"}},{"key":"shown","when":{"field":"name","ne":"hidden"},"then":{"effect":"allow"}}]`
+		f := newScoped(t, mk, []Interface{Customer{}, Placard{}}, seedTables(table{Customer{}, customers}, table{Placard{}, "[" + allowRow + "]"})...)
+		const admin = "admin|customers:create customers:read customers:delete placards:create placards:delete"
+		create := func(path, body string) string {
+			c, _, b := f.call(admin, "POST", path, body)
+			if c != 201 {
+				t.Fatalf("POST %s %s: %d %s", path, body, c, b)
+			}
+			return idOf(t, b)
+		}
+		hiddenLive, hiddenGone, shownGone := create("/customers", `{"name":"hidden"}`), create("/customers", `{"name":"hidden"}`), create("/customers", `{"name":"shown"}`)
+		named := func(customer string) string { return create("/placards", `{"name":"p","customer_id":"`+customer+`"}`) }
+		live, ofHidden, ofShown := named(hiddenLive), named(hiddenGone), named(shownGone)
+		// two placards deleted, then their customers: a restore of either names a deleted target
+		for _, path := range []string{"/placards/" + ofHidden, "/placards/" + ofShown, "/customers/" + hiddenGone, "/customers/" + shownGone} {
+			if c, _, b := f.call(admin, "DELETE", path, "", "If-Match", `"1"`); c/100 != 2 {
+				t.Fatalf("DELETE %s: %d %s", path, c, b)
+			}
+		}
+		const u = "u|placards:patch placards:restore customers:read"
+		patch := func(body string) (int, string) {
+			c, _, b := f.call(u, "PATCH", "/placards/"+live, body, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json")
+			return c, b
+		}
+		if c, b := patch(`{"name":"n"}`); c != 403 {
+			t.Errorf("a PATCH of a record whose kept target is live and hidden: %d %s, want 403", c, b)
+		}
+		if c, _, b := f.call(u, "POST", "/placards/"+ofHidden+"/restore", "", "If-Match", `"2"`); c != 403 {
+			t.Errorf("a restore whose kept target is deleted and hidden: %d %s, want the same 403", c, b)
+		}
+		if c, _, b := f.call(u, "POST", "/placards/"+ofShown+"/restore", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, `"unknown_reference"`) {
+			t.Errorf("a restore whose kept target the actor could see is deleted: %d %s, want 400 unknown_reference", c, b)
+		}
+		if c, b := patch(`{"customer_id":"00000000-0000-4000-8000-000000000000"}`); c != 400 || !strings.Contains(b, `"unknown_reference"`) {
+			t.Errorf("a PATCH whose body names an absent target: %d %s, want 400 unknown_reference", c, b)
+		}
+	})
+}
+
 // jsonMap is the object s.
 func jsonMap(t *testing.T, s string) map[string]any {
 	t.Helper()

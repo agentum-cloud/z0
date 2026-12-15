@@ -14,6 +14,29 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
+// New refuses a database that has the function identity.session_extend but not its trigger on identity.token (G5e delta L-d3): without the
+// trigger a refresh no longer raises the session's record, and the prune would end a family that still refreshes.
+func TestNewRefusesADatabaseWithoutTheSessionExtendTrigger(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	ctx := context.Background()
+	start := func() error {
+		m, err := identity.New(ctx, r.pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "https://id.example.com"}, identity.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
+		if err == nil {
+			m.Close()
+		}
+		return err
+	}
+	r.exec(t, `DROP TRIGGER token_session_extend ON identity.token`)
+	if err := start(); err == nil || !strings.Contains(err.Error(), "20270101000004_identity_session_extend.sql") {
+		t.Fatalf("New with the function and no trigger: %v, want a refusal naming the file", err)
+	}
+	r.exec(t, `CREATE TRIGGER token_session_extend AFTER INSERT ON identity.token FOR EACH ROW EXECUTE FUNCTION identity.session_extend()`)
+	if err := start(); err != nil {
+		t.Fatalf("New with the trigger back: %v", err)
+	}
+}
+
 // The upgrade of the provider's four files over the schema of the release before it, with tokens live in it: the new columns are NULL for
 // the old rows, the old access token still verifies, the old refresh token still rotates, a new login works, and the unique index of live grants
 // is in place, and the cache of the client metadata documents exists and is empty.

@@ -80,9 +80,11 @@ func withBody(ctx context.Context, body model.Record) context.Context {
 // catches a row a migration left without a live target.
 // A Ref the client's body names and the write changes (withBody) is asked the token's get scope of its target's resource as well as its
 // rule: the client chose that target. Every other Ref (one the Hook fills, one kept from old, a default) is part of the action's own
-// operation, which the token's one scope covers: only the rule of the target is asked (one action, one scope). When the rule refuses a
-// kept target that is live, the write is a refusal (403), never a 400 that calls the live target absent; a Hook-filled one the rule
-// hides is a 400 unknown_reference, as a body's is.
+// operation, which the token's one scope covers: only the rule of the target is asked (one action, one scope). A kept target the actor
+// cannot get, hidden by the rule or gone while hidden, is a refusal (403) whatever its state, so the answer never tells a writer whether a
+// target it may not see is deleted; a kept target the rule shows and that is gone (a restore whose target was deleted) is a 400
+// unknown_reference, which the actor could learn by a GET. A Ref the write changes (named in the body or filled by the Hook) to a target
+// the actor cannot get is a 400 unknown_reference, hidden or absent alike.
 // ponytail: a patch of one field reads every Ref of the record; read only the changed ones when a hot path shows it.
 // Law: Reference.step_preserves
 func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec model.Record) error {
@@ -126,28 +128,27 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec m
 			v = view{fs, can}
 			views[key] = v
 		}
-		seen := false
+		shown := false // the target's row, live or deleted, is within the actor's view: whether it is live is no news to the actor
+		live := false
 		if v.can {
-			target, ok, err := GetLive(tx, f.Target, id)
+			target, ok, err := tx.Get(f.Target, id)
 			if err != nil {
 				return err
 			}
 			if ok {
-				if seen, err = model.Matches(tx, v.fs, target); err != nil {
+				if shown, err = model.Matches(tx, v.fs, target); err != nil {
 					return err
 				}
+				live = model.IsLive(target)
 			}
 		}
-		if !seen {
-			if kept { // the record already names a target that is live: the rows keep the actor from it, so the write is refused, never told the target is absent
-				if _, live, err := GetLive(tx, f.Target, id); err != nil {
-					return err
-				} else if live {
-					return &model.Refusal{Resource: f.Target}
-				}
-			}
-			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeUnknownReference, Detail: fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)})
+		if shown && live {
+			continue
 		}
+		if kept && !shown { // the record already names a target the actor cannot get, hidden or gone: one refusal, so the answer never tells which
+			return &model.Refusal{Resource: f.Target}
+		}
+		errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeUnknownReference, Detail: fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)})
 	}
 	if errs == nil {
 		return nil

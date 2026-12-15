@@ -146,10 +146,11 @@ batches first. A restore of the parent does not restore the children, and restor
 ## The frozen record
 
 When the target of a record's edge leaves the actor's scope, every PATCH of that record (of any field, even `{}`), every PUT and every
-action on it is 403, because a write re-checks each edge: the actor must be able to get the target. The answer is a refusal and never
-a 400 `unknown_reference` that calls a live target absent (the record already names it); an edge that names a target that is deleted or not there
-is still 400 `unknown_reference`. GET and DELETE work. To change the record, bring the target back into
-the scope, or write as an actor who has it.
+action on it is 403, because a write re-checks each edge: the actor must be able to get the target. The answer is a refusal whether
+the target is live or deleted, so a writer of the record never learns whether a target it may not see is gone. A kept edge whose target
+the actor could see and that is deleted (a restore of a record whose target was deleted since) is 400 `unknown_reference`, as is a write
+that names a new target the actor cannot get. GET and DELETE work. To change the record, bring the target back into the scope, or write
+as an actor who has it.
 
 ## Tenancy through an edge
 
