@@ -219,8 +219,8 @@ func hearAll() Option {
 }
 
 // regApp is an app with the handler hear_all over a database whose z0_outbox refuses a row written while z0_outbox_instances is empty; it
-// answers the app, its config and the pool. tune is the test seams of the app (its heartbeat).
-func regApp(t *testing.T, tune *tuning) (*App, config, *pgxpool.Pool) {
+// answers the app, its config, the pool and what the app wrote on stderr. tune is the test seams of the app (its heartbeat).
+func regApp(t *testing.T, tune *tuning) (*App, config, *pgxpool.Pool, *syncBuffer) {
 	t.Helper()
 	opts := append([]Option{WithAuth(authRes, apVerify, "https://idp.example.com"), hearAll(), withTuning(tune)}, seedTables(append(openTables(), table{outboxMessage{}, allowAll()})...)...)
 	schemas := []Interface{Bare{}}
@@ -234,12 +234,13 @@ func regApp(t *testing.T, tune *tuning) (*App, config, *pgxpool.Pool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := newApp(t.Context(), rs, os.Getenv, os.Stderr, c)
+	var stderr syncBuffer
+	a, err := newApp(t.Context(), rs, os.Getenv, &stderr, c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(a.Close)
-	return a, c, c.pool
+	return a, c, c.pool, &stderr
 }
 
 // entries is the handlers of each entry of z0_outbox_instances.
@@ -267,7 +268,7 @@ func entries(t *testing.T, pool *pgxpool.Pool) (out [][]string) {
 // after it the registry holds the one entry of the instance, with exactly the names of the app's handlers.
 func TestTheInstanceBeatsBeforeTheStartWrites(t *testing.T) {
 	t.Parallel()
-	_, c, pool := regApp(t, tuneOf(t))
+	_, c, pool, _ := regApp(t, tuneOf(t))
 	var names []string
 	for _, h := range c.outboxHandlers() {
 		names = append(names, h.Name)
@@ -282,12 +283,13 @@ func TestTheInstanceBeatsBeforeTheStartWrites(t *testing.T) {
 }
 
 // W6-OR must 4 (Instances.restart_changed_set): Close stops the heartbeat, then deletes the instance's entry, and no beat puts it back; a pending
-// row of a handler only that instance ran, 409 before, is then an orphan at once.
+// row of a handler only that instance ran, 409 before, is then an orphan at once (a beat in flight at Close is let finish, never cancelled: a
+// cancelled one could commit after the leave). A heartbeat and a leave that succeed write nothing on stderr.
 func TestCloseLeavesTheRegistry(t *testing.T) {
 	t.Parallel()
 	tune := tuneOf(t)
 	tune.instanceBeat.Set(5 * time.Millisecond)
-	a, _, pool := regApp(t, tune)
+	a, _, pool, stderr := regApp(t, tune)
 	var id string
 	if err := pool.QueryRow(t.Context(), `INSERT INTO z0_outbox (id, handler, resource, record_id, op, version, created_at, status, attempts, due_at)
 		VALUES (gen_random_uuid(), 'hear_all', 'bare', gen_random_uuid(), 'create', 1, now(), 'pending', 0, now() + interval '1 day') RETURNING message_id::text`).Scan(&id); err != nil {
@@ -309,6 +311,7 @@ func TestCloseLeavesTheRegistry(t *testing.T) {
 		t.Fatalf("discard of a pending row of hear_all while the app runs: %v, want ErrOutboxNotDead", err)
 	}
 	j := judged()
+	time.Sleep(30 * time.Millisecond) // a few heartbeats of the app
 	a.Close()
 	if got := entries(t, pool); len(got) != 0 {
 		t.Fatalf("the registry after Close: %v, want no entry", got)
@@ -319,5 +322,8 @@ func TestCloseLeavesTheRegistry(t *testing.T) {
 	}
 	if err := st.Discard(t.Context(), j); err != nil {
 		t.Errorf("discard of the pending row of hear_all after Close: %v, want it deleted", err)
+	}
+	if s := stderr.String(); strings.Contains(s, "<nil>") { // (a beat slower than its bound under load is a true line, with its error)
+		t.Errorf("a heartbeat or the leave that succeeded wrote on stderr:\n%s", s)
 	}
 }

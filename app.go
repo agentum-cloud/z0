@@ -677,28 +677,28 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 }
 
 // beatEvery writes the heartbeat of the instance of s every period, until the stop it returns, which waits for the loop to end. A failed beat
-// is a line on stderr, and the next tries again: B is at least 3 P, so a beat or two that fails keeps the instance live.
+// is a line on stderr, and the next tries again: B is at least 3 P, so a beat or two that fails keeps the instance live. The stop never cancels
+// a beat in flight: a cancelled statement may still commit on the server, after the leave, and put the entry back.
 func beatEvery(s *postgres.Store, handlers []string, period time.Duration, stderr io.Writer) (stop func()) {
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
+	quit, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
 		t := time.NewTicker(period)
 		defer t.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-quit:
 				return
 			case <-t.C:
-				bctx, end := context.WithTimeout(ctx, max(period, time.Second))
-				if err := s.Beat(bctx, handlers); err != nil && ctx.Err() == nil {
+				ctx, end := context.WithTimeout(context.Background(), max(period, time.Second))
+				if err := s.Beat(ctx, handlers); err != nil {
 					_, _ = fmt.Fprintln(stderr, "z0: the heartbeat of the instance:", err)
 				}
 				end()
 			}
 		}
 	}()
-	return func() { cancel(); <-done }
+	return func() { close(quit); <-done }
 }
 
 // leave deletes the entry of the instance of s, after its runners, its server and its heartbeat have stopped, so the rows of a handler no other

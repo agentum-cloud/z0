@@ -60,7 +60,7 @@ var OutboxInstancesTable = Table{
 // deletes no live entry. A row's handler that no instance runs is discardable B + its lease after the last beat that named it.
 const (
 	// InstanceBeat is P: how often an instance writes its heartbeat.
-	InstanceBeat = 10 * time.Second
+	InstanceBeat = 10 * time.Second //mutant:equivalent const-swap P is tuning: no law reads it, and 11 s keeps B >= 3P
 	// InstanceLive is B: how long the last heartbeat of an instance keeps it live.
 	InstanceLive = time.Minute
 	// InstanceKeep is K: how old a heartbeat is when the hourly prune deletes its entry.
