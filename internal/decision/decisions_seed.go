@@ -23,7 +23,8 @@ import (
 	"github.com/agentum-cloud/z0/internal/wirejson"
 )
 
-// seedTables are the first permission tables of core's seven resources (the decision tables and the flows); "@owners" stands for the owners' ids.
+// seedTables are the first permission tables of core's own resources (the decision tables, the flows and their runs, the approvals, the outbox:
+// the file names each); "@owners" stands for the owners' ids.
 //
 //go:embed seeds/decisions.json
 var seedTables []byte
@@ -51,8 +52,8 @@ func OwnerSet(ids []string) []string {
 // resources as the engine serves them (their outbox handlers get an event for each write of the seed). An empty set declares nothing: on a
 // store that never had a decision the app's own tables ([z0.WithSeed]) go in force, with a warning. A set is written once: a set already
 // declared writes nothing (no version, no event) and last says whether it is still the newest. A new set acts, in this order: its row, the
-// app's own tables (all when no decision ever was, else those of core's seven resources only: each of the seven is put back in force from
-// code), core's tables for the owners (those of a resource the app's tables do not rule: the developer's table wins). Any error rolls the row back with the rest, so a refused set is not burnt. resolve, when not nil,
+// app's own tables (all when no decision ever was, else those of core's own resources only, the ones seeds/decisions.json names: each is put
+// back in force from code), core's tables for the owners (those of a resource the app's tables do not rule: the developer's table wins). Any error rolls the row back with the rest, so a refused set is not burnt. resolve, when not nil,
 // turns each key of owners into the actor id core's tables name, after the app's own tables are in force; every key must resolve to an id
 // (D5). The context it is given makes the rules judge its writes by the app's own tables ([z0.WithSeed]) and never by the live ones, which
 // the departing owners can edit: a resource the app seeds no table for is closed to it (18.2e). makeRecord, when not nil, makes each record

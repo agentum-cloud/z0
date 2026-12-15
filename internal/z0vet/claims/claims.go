@@ -8,8 +8,9 @@
 //   - a call of a value of the type Verifier is made only in the functions of verifierCalls, and those are called only from the functions
 //     of admission (a verifier's answer is read by the admission alone);
 //   - a model.Token that holds Claims (what $request.token and the decision read) is built, or has its Claims set, only in the functions of
-//     tokenMakers, and a Principal's Claims are set (p.Claims = ..., p.Claims[k] = ...) only in the functions of admission and of
-//     claimSetters (the engine's own: a strip, the principal read back from its token, a run's call);
+//     tokenMakers, and a Principal's Claims are set (p.Claims = ..., p.Claims[k] = ..., a call that may add to them as maps.Copy(p.Claims,
+//     extra) does: one whose first parameter is a map, but a builtin or a function of maps that reads or removes) only in the functions of
+//     admission and of claimSetters (the engine's own: a strip, the principal read back from its token, a run's call);
 //   - every Principal given to a function of tokenMakers is a variable that the call of a function of admission assigned, in the same
 //     function, and nothing else (a field other than Claims set after it, p.Kind = ..., keeps it admitted), or a parameter of a function of
 //     engineMade (the principals the engine makes: As, a run's call, a module's Do), which no verifier answer reaches.
@@ -130,6 +131,9 @@ func (c *checker) function(fn *ast.FuncDecl, verifier, principal types.Type) {
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.CallExpr:
+			if c.writesInto(x) { // maps.Copy(p.Claims, extra) sets them as p.Claims[k] = v does (W6-GATES D-2)
+				c.setClaims(x.Args[0], where, principal)
+			}
 			if t := c.pass.TypesInfo.TypeOf(x.Fun); t != nil && types.Identical(t, verifier) {
 				if !c.mark(c.t.verifierCalls, where) {
 					c.pass.Reportf(x.Pos(), "calls a Verifier in %s: a verifier's answer is read by the admission alone (authConfig.admit drops the claims only the engine sets); call admit, or name %q in verifierCalls of internal/z0vet/claims with its reason", where, where)
@@ -156,21 +160,59 @@ func (c *checker) function(fn *ast.FuncDecl, verifier, principal types.Type) {
 				if ix, ok := ast.Unparen(l).(*ast.IndexExpr); ok { // p.Claims[k] = v sets them too
 					l = ix.X
 				}
-				s, _ := ast.Unparen(l).(*ast.SelectorExpr)
-				sel := c.pass.TypesInfo.Selections[s]
-				if s == nil || sel == nil || sel.Kind() != types.FieldVal || sel.Obj().Name() != "Claims" {
-					continue
-				}
-				switch n := named(sel.Recv()); {
-				case n != nil && types.Identical(n, principal) && !c.mark(c.t.admission, where) && !c.mark(c.t.claimSetters, where):
-					c.pass.Reportf(l.Pos(), "sets Principal.Claims in %s: a principal's claims are set by the admission (authConfig.admit) and the engine alone, or a verifier's claims pass it unchecked (18.3 M1); name %q in claimSetters of internal/z0vet/claims with its reason", where, where)
-				case c.token(sel.Recv()) && !c.mark(c.t.tokenMakers, where):
-					c.pass.Reportf(l.Pos(), "sets model.Token.Claims in %s: $request.token is built from an admitted principal in one place (auth.go into); call it, or name %q in tokenMakers of internal/z0vet/claims with its reason", where, where)
-				}
+				c.setClaims(l, where, principal)
 			}
 		}
 		return true
 	})
+}
+
+// setClaims reports l, the Claims of a Principal or a model.Token that fn (where) sets, outside the functions that may.
+func (c *checker) setClaims(l ast.Expr, where string, principal types.Type) {
+	s, _ := ast.Unparen(l).(*ast.SelectorExpr)
+	sel := c.pass.TypesInfo.Selections[s]
+	if s == nil || sel == nil || sel.Kind() != types.FieldVal || sel.Obj().Name() != "Claims" {
+		return
+	}
+	switch n := named(sel.Recv()); {
+	case n != nil && types.Identical(n, principal) && !c.mark(c.t.admission, where) && !c.mark(c.t.claimSetters, where):
+		c.pass.Reportf(l.Pos(), "sets Principal.Claims in %s: a principal's claims are set by the admission (authConfig.admit) and the engine alone, or a verifier's claims pass it unchecked (18.3 M1); name %q in claimSetters of internal/z0vet/claims with its reason", where, where)
+	case c.token(sel.Recv()) && !c.mark(c.t.tokenMakers, where):
+		c.pass.Reportf(l.Pos(), "sets model.Token.Claims in %s: $request.token is built from an admitted principal in one place (auth.go into); call it, or name %q in tokenMakers of internal/z0vet/claims with its reason", where, where)
+	}
+}
+
+// readsOrRemoves are the functions of package maps that take a map first and add nothing to it.
+var readsOrRemoves = map[string]bool{"All": true, "Clone": true, "DeleteFunc": true, "Equal": true, "EqualFunc": true, "Keys": true, "Values": true}
+
+// writesInto says call may add to the map it is given first: a function whose first parameter is a map (maps.Copy, maps.Insert, a helper of
+// the app), not a builtin (delete and clear only remove, len reads) and not a function of maps that reads or removes. A parameter of type any
+// (json.Marshal, fmt) is a reader.
+func (c *checker) writesInto(call *ast.CallExpr) bool {
+	sig, _ := c.pass.TypesInfo.TypeOf(call.Fun).(*types.Signature)
+	if len(call.Args) == 0 || sig == nil || sig.Params().Len() == 0 {
+		return false
+	}
+	if _, ok := sig.Params().At(0).Type().Underlying().(*types.Map); !ok {
+		return false
+	}
+	var id *ast.Ident
+	switch f := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		id = f
+	case *ast.SelectorExpr:
+		id = f.Sel
+	}
+	if id == nil { // a func value, an explicit instantiation: may write
+		return true
+	}
+	switch o := c.pass.TypesInfo.Uses[id].(type) {
+	case *types.Builtin:
+		return false
+	case *types.Func:
+		return o.Pkg() == nil || o.Pkg().Path() != "maps" || !readsOrRemoves[o.Name()]
+	}
+	return true
 }
 
 // token says t is model.Token of this module (or a pointer to it).

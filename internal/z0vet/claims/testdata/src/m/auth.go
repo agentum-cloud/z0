@@ -2,6 +2,8 @@ package m
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 
 	"m/internal/model"
 )
@@ -91,6 +93,22 @@ func (a authConfig) setKey(ctx context.Context, token string) context.Context {
 	(p.Claims)["token_kind"] = "run" // want `sets Principal.Claims in auth.go: authConfig.setKey`
 	return a.into(ctx, p)
 }
+
+// claims added by a call after the admission (W6-GATES D-2); a call that reads or removes them is no write
+func (a authConfig) copyAfter(ctx context.Context, token string, extra map[string]any) context.Context {
+	p, _ := a.admit(ctx, token)
+	maps.Copy(p.Claims, extra) // want `sets Principal.Claims in auth.go: authConfig.copyAfter`
+	addClaims(p.Claims)        // want `sets Principal.Claims in auth.go: authConfig.copyAfter`
+	_, _ = maps.Clone(p.Claims), len(p.Claims)
+	_, _ = json.Marshal(p.Claims)
+	maps.DeleteFunc(p.Claims, func(string, any) bool { return false })
+	delete(p.Claims, "amr")
+	t := &model.Token{Scopes: nil}
+	maps.Copy(t.Claims, extra) // want `sets model.Token.Claims in auth.go: authConfig.copyAfter`
+	return a.into(ctx, p)
+}
+
+func addClaims(m map[string]any) { m["token_kind"] = "run" }
 
 func tokenAfter(p Principal) *model.Token {
 	t := &model.Token{Scopes: nil}
