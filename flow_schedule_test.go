@@ -346,15 +346,17 @@ func TestAnEndedScheduleLeavesItsTask(t *testing.T) {
 				w := newFlowWorld(t, mk)
 				fid, a, _ := w.scheduled("ended", hourly)
 				first := w.activatedAt(a)
+				asleep := time.Now().Add(-6 * time.Hour)
+				w.setNow(asleep) // no delivery of the runner fires while the test moves the versions
 				began := time.Now().Add(-5 * time.Hour)
 				w.startedAt(fid, began) // the schedule began five hours ago, and the engine was down since
 				want := hourAfter(began)
 				if fired { // a runner fired once, two instants late: one run, of the last due instant
 					w.setNow(want.Add(time.Hour + time.Second))
 					w.fired(a)
+					w.setNow(asleep)
 					want = want.Add(2 * time.Hour)
 				}
-				w.setNow(time.Now().Add(-6 * time.Hour)) // no delivery of the runner fires while the test moves the versions
 				b := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+defOf(`{"stepId":"hold","delay":"1h"}`)+`}`)
 				w.activateVersion(b) // the schedule ends: its task
 				if err := w.deliver(a, first); err != nil {

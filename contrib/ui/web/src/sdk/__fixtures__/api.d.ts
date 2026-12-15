@@ -600,6 +600,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/flow_runs/{id}/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Settle flow run */
+        post: operations["settle_flow_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/flow_runs/{id}/terminate": {
         parameters: {
             query?: never;
@@ -769,6 +788,63 @@ export interface paths {
         put?: never;
         /** bring a deleted record back */
         post: operations["restore_flow_step"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flow_tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List flow tasks */
+        get: operations["list_flow_tasks"];
+        put?: never;
+        /** Create flow task */
+        post: operations["create_flow_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flow_tasks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Get flow task */
+        get: operations["get_flow_task"];
+        put?: never;
+        post?: never;
+        /** hide the record for good */
+        delete: operations["delete_flow_task"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/flow_tasks/{id}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** remove a deleted record for good; its files are released and its history keeps the field names, who and when */
+        post: operations["erase_flow_task"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1808,7 +1884,7 @@ export interface components {
         flow: {
             /**
              * Format: date-time
-             * @description The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow. Set by z0 or the module, never by a client.
+             * @description The instant of the latest activation; stamped by the activate action, never written by a client. No date at or before it makes a run of the flow. Set by z0 or the module, never by a client.
              */
             readonly activated_at?: string;
             /**
@@ -1833,6 +1909,11 @@ export interface components {
              * @default true
              */
             one_run_per_record?: boolean;
+            /**
+             * Format: date-time
+             * @description The start of the flow's schedule: the activation that put a version with a schedule in force while none was. Kept across a handover to a version with one, cleared by one with none; never written by a client. No due instant at or before it makes a run. Set by z0 or the module, never by a client.
+             */
+            readonly schedule_started_at?: string;
             title?: string;
             /** @description The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
@@ -1845,7 +1926,7 @@ export interface components {
         flow_create: {
             /**
              * Format: date-time
-             * @description The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow. Set by z0 or the module, never by a client.
+             * @description The instant of the latest activation; stamped by the activate action, never written by a client. No date at or before it makes a run of the flow. Set by z0 or the module, never by a client.
              */
             readonly activated_at?: string;
             /**
@@ -1870,6 +1951,11 @@ export interface components {
              * @default true
              */
             one_run_per_record?: boolean;
+            /**
+             * Format: date-time
+             * @description The start of the flow's schedule: the activation that put a version with a schedule in force while none was. Kept across a handover to a version with one, cleared by one with none; never written by a client. No due instant at or before it makes a run. Set by z0 or the module, never by a client.
+             */
+            readonly schedule_started_at?: string;
             title?: string;
             /** @description The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
@@ -1882,7 +1968,7 @@ export interface components {
         flow_patch: {
             /**
              * Format: date-time
-             * @description The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow. Set by z0 or the module, never by a client.
+             * @description The instant of the latest activation; stamped by the activate action, never written by a client. No date at or before it makes a run of the flow. Set by z0 or the module, never by a client.
              */
             readonly activated_at?: string | null;
             /**
@@ -1894,6 +1980,11 @@ export interface components {
             name?: string | null;
             /** @description One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live. */
             one_run_per_record?: boolean | null;
+            /**
+             * Format: date-time
+             * @description The start of the flow's schedule: the activation that put a version with a schedule in force while none was. Kept across a handover to a version with one, cleared by one with none; never written by a client. No due instant at or before it makes a run. Set by z0 or the module, never by a client.
+             */
+            readonly schedule_started_at?: string | null;
             title?: string | null;
             /** @description The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string | null;
@@ -1901,7 +1992,7 @@ export interface components {
         flow_replace: {
             /**
              * Format: date-time
-             * @description The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow. Set by z0 or the module, never by a client.
+             * @description The instant of the latest activation; stamped by the activate action, never written by a client. No date at or before it makes a run of the flow. Set by z0 or the module, never by a client.
              */
             readonly activated_at?: string;
             /**
@@ -1926,6 +2017,11 @@ export interface components {
              * @default true
              */
             one_run_per_record?: boolean;
+            /**
+             * Format: date-time
+             * @description The start of the flow's schedule: the activation that put a version with a schedule in force while none was. Kept across a handover to a version with one, cleared by one with none; never written by a client. No due instant at or before it makes a run. Set by z0 or the module, never by a client.
+             */
+            readonly schedule_started_at?: string;
             title?: string;
             /** @description The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string;
@@ -1984,6 +2080,8 @@ export interface components {
             planned?: boolean;
             /** @description The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
+            /** @description The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
+            settled?: unknown;
             /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string;
             /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
@@ -2066,6 +2164,8 @@ export interface components {
             planned?: boolean;
             /** @description The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
+            /** @description The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
+            settled?: unknown;
             /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string;
             /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
@@ -2129,6 +2229,8 @@ export interface components {
             planned?: boolean | null;
             /** @description The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string | null;
+            /** @description The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
+            settled?: unknown;
             /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string | null;
             /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
@@ -2196,6 +2298,8 @@ export interface components {
             planned?: boolean;
             /** @description The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
+            /** @description The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
+            settled?: unknown;
             /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string;
             /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
@@ -2360,9 +2464,35 @@ export interface components {
             readonly id: string;
             /** @description The version of the record the call acts on, read before the send and written once with the step, so a resend is the same request. */
             if_match?: string;
+            /**
+             * Format: date-time
+             * @description The database's instant of the latest send of the step: no request of it lands after this plus L, from which an unknown outcome may be settled. Set by z0 or the module, never by a client.
+             */
+            readonly last_sent_at?: string;
             node?: string;
             /** @description The answer the step keeps, the refusal code a declared expect turned into a result included. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             outcome?: unknown;
+            /**
+             * Format: int64
+             * @description How many times the call of the step was sent under its key; each send is recorded, in a write of its own, before it leaves.
+             */
+            sends?: number;
+            /**
+             * Format: date-time
+             * @description The database's instant of the first send of the step; empty for a step never sent. Its key's window is counted from it. Set by z0 or the module, never by a client.
+             */
+            readonly sent_at?: string;
+            /**
+             * Format: date-time
+             * @description The database's instant of the settle of the step. Set by z0 or the module, never by a client.
+             */
+            readonly settled_at?: string;
+            /** @description Who settled the unknown outcome of the step (the actor of the settle of its run). Set by z0 or the module, never by a client. */
+            readonly settled_by?: string;
+            /** @description The kind of the principal that settled the step. Set by z0 or the module, never by a client. */
+            readonly settled_kind?: string;
+            /** @description The accounts the principal that settled the step acted through. Set by z0 or the module, never by a client. */
+            readonly settled_via?: string;
             /**
              * @default active
              * @enum {string}
@@ -2397,9 +2527,35 @@ export interface components {
             id?: string;
             /** @description The version of the record the call acts on, read before the send and written once with the step, so a resend is the same request. */
             if_match?: string;
+            /**
+             * Format: date-time
+             * @description The database's instant of the latest send of the step: no request of it lands after this plus L, from which an unknown outcome may be settled. Set by z0 or the module, never by a client.
+             */
+            readonly last_sent_at?: string;
             node: string;
             /** @description The answer the step keeps, the refusal code a declared expect turned into a result included. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             outcome?: unknown;
+            /**
+             * Format: int64
+             * @description How many times the call of the step was sent under its key; each send is recorded, in a write of its own, before it leaves.
+             */
+            sends?: number;
+            /**
+             * Format: date-time
+             * @description The database's instant of the first send of the step; empty for a step never sent. Its key's window is counted from it. Set by z0 or the module, never by a client.
+             */
+            readonly sent_at?: string;
+            /**
+             * Format: date-time
+             * @description The database's instant of the settle of the step. Set by z0 or the module, never by a client.
+             */
+            readonly settled_at?: string;
+            /** @description Who settled the unknown outcome of the step (the actor of the settle of its run). Set by z0 or the module, never by a client. */
+            readonly settled_by?: string;
+            /** @description The kind of the principal that settled the step. Set by z0 or the module, never by a client. */
+            readonly settled_kind?: string;
+            /** @description The accounts the principal that settled the step acted through. Set by z0 or the module, never by a client. */
+            readonly settled_via?: string;
             /**
              * @default active
              * @enum {string}
@@ -2421,9 +2577,35 @@ export interface components {
             flow_run_id?: string | null;
             /** @description The version of the record the call acts on, read before the send and written once with the step, so a resend is the same request. */
             if_match?: string | null;
+            /**
+             * Format: date-time
+             * @description The database's instant of the latest send of the step: no request of it lands after this plus L, from which an unknown outcome may be settled. Set by z0 or the module, never by a client.
+             */
+            readonly last_sent_at?: string | null;
             node?: string | null;
             /** @description The answer the step keeps, the refusal code a declared expect turned into a result included. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             outcome?: unknown;
+            /**
+             * Format: int64
+             * @description How many times the call of the step was sent under its key; each send is recorded, in a write of its own, before it leaves.
+             */
+            sends?: number | null;
+            /**
+             * Format: date-time
+             * @description The database's instant of the first send of the step; empty for a step never sent. Its key's window is counted from it. Set by z0 or the module, never by a client.
+             */
+            readonly sent_at?: string | null;
+            /**
+             * Format: date-time
+             * @description The database's instant of the settle of the step. Set by z0 or the module, never by a client.
+             */
+            readonly settled_at?: string | null;
+            /** @description Who settled the unknown outcome of the step (the actor of the settle of its run). Set by z0 or the module, never by a client. */
+            readonly settled_by?: string | null;
+            /** @description The kind of the principal that settled the step. Set by z0 or the module, never by a client. */
+            readonly settled_kind?: string | null;
+            /** @description The accounts the principal that settled the step acted through. Set by z0 or the module, never by a client. */
+            readonly settled_via?: string | null;
             /** @enum {string|null} */
             status?: "active" | "completed" | "skipped" | "failed" | "compensated" | null;
             /** Format: int64 */
@@ -2447,9 +2629,35 @@ export interface components {
             readonly id?: string;
             /** @description The version of the record the call acts on, read before the send and written once with the step, so a resend is the same request. */
             if_match?: string;
+            /**
+             * Format: date-time
+             * @description The database's instant of the latest send of the step: no request of it lands after this plus L, from which an unknown outcome may be settled. Set by z0 or the module, never by a client.
+             */
+            readonly last_sent_at?: string;
             node: string;
             /** @description The answer the step keeps, the refusal code a declared expect turned into a result included. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             outcome?: unknown;
+            /**
+             * Format: int64
+             * @description How many times the call of the step was sent under its key; each send is recorded, in a write of its own, before it leaves.
+             */
+            sends?: number;
+            /**
+             * Format: date-time
+             * @description The database's instant of the first send of the step; empty for a step never sent. Its key's window is counted from it. Set by z0 or the module, never by a client.
+             */
+            readonly sent_at?: string;
+            /**
+             * Format: date-time
+             * @description The database's instant of the settle of the step. Set by z0 or the module, never by a client.
+             */
+            readonly settled_at?: string;
+            /** @description Who settled the unknown outcome of the step (the actor of the settle of its run). Set by z0 or the module, never by a client. */
+            readonly settled_by?: string;
+            /** @description The kind of the principal that settled the step. Set by z0 or the module, never by a client. */
+            readonly settled_kind?: string;
+            /** @description The accounts the principal that settled the step acted through. Set by z0 or the module, never by a client. */
+            readonly settled_via?: string;
             /**
              * @default active
              * @enum {string}
@@ -2457,6 +2665,122 @@ export interface components {
             status?: "active" | "completed" | "skipped" | "failed" | "compensated";
             /** Format: int64 */
             try: number;
+            /** Format: date-time */
+            readonly updated_at?: string;
+            readonly updated_by?: string;
+            /** Format: int64 */
+            readonly version?: number;
+        };
+        flow_task: {
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /**
+             * Format: date-time
+             * @description The first due instant of the schedule that no run fired: the next after the later of its latest run and its start.
+             */
+            due_at?: string;
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
+            flow_id?: string;
+            /** Format: uuid */
+            readonly id: string;
+            /**
+             * Format: date-time
+             * @description The start of the schedule that ended: the flow's schedule_started_at then.
+             */
+            schedule_started_at?: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly updated_by?: string;
+            /** Format: int64 */
+            readonly version: number;
+        };
+        flow_task_create: {
+            /** Format: date-time */
+            readonly created_at?: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /**
+             * Format: date-time
+             * @description The first due instant of the schedule that no run fired: the next after the later of its latest run and its start.
+             */
+            due_at: string;
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
+            flow_id: string;
+            /**
+             * Format: uuid
+             * @description optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409
+             */
+            id?: string;
+            /**
+             * Format: date-time
+             * @description The start of the schedule that ended: the flow's schedule_started_at then.
+             */
+            schedule_started_at: string;
+            /** Format: date-time */
+            readonly updated_at?: string;
+            readonly updated_by?: string;
+            /** Format: int64 */
+            readonly version?: number;
+        };
+        flow_task_patch: {
+            /**
+             * Format: date-time
+             * @description The first due instant of the schedule that no run fired: the next after the later of its latest run and its start.
+             */
+            due_at?: string | null;
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
+            flow_id?: string | null;
+            /**
+             * Format: date-time
+             * @description The start of the schedule that ended: the flow's schedule_started_at then.
+             */
+            schedule_started_at?: string | null;
+        };
+        flow_task_replace: {
+            /** Format: date-time */
+            readonly created_at?: string;
+            readonly created_by?: string;
+            readonly created_kind?: string;
+            readonly created_via?: string;
+            /** Format: date-time */
+            readonly deleted_at?: string;
+            readonly deleted_by?: string;
+            /**
+             * Format: date-time
+             * @description The first due instant of the schedule that no run fired: the next after the later of its latest run and its start.
+             */
+            due_at: string;
+            /**
+             * Format: uuid
+             * @description Immutable: set on create, never changed.
+             */
+            flow_id: string;
+            /** Format: uuid */
+            readonly id?: string;
+            /**
+             * Format: date-time
+             * @description The start of the schedule that ended: the flow's schedule_started_at then.
+             */
+            schedule_started_at: string;
             /** Format: date-time */
             readonly updated_at?: string;
             readonly updated_by?: string;
@@ -5598,6 +5922,24 @@ export interface operations {
                          * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
                          */
                         approval_request?: string;
+                        body: {
+                            /** @description The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
+                            settled?: unknown;
+                        };
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "settle";
+                        /** @constant */
+                        resource: "flow_runs";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["flow_step_create"];
                         /** @constant */
                         op: "create";
@@ -5847,6 +6189,45 @@ export interface operations {
                          * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
                          */
                         approval_request?: string;
+                        body: components["schemas"]["flow_task_create"];
+                        /** @constant */
+                        op: "create";
+                        /** @constant */
+                        resource: "flow_tasks";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "delete";
+                        /** @constant */
+                        resource: "flow_tasks";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "erase";
+                        /** @constant */
+                        resource: "flow_tasks";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["approval_request_create"];
                         /** @constant */
                         op: "create";
@@ -5995,8 +6376,8 @@ export interface operations {
                         dry_run?: boolean;
                         results: {
                             /** @enum {string} */
-                            op: "activate" | "cancel" | "compensate" | "create" | "delete" | "discard" | "erase" | "evaluate" | "patch" | "pause" | "restore" | "resume" | "retry" | "terminate" | "update";
-                            record?: components["schemas"]["customer"] | components["schemas"]["order"] | components["schemas"]["product"] | components["schemas"]["outbox_message"] | components["schemas"]["decision"] | components["schemas"]["decision_evaluation"] | components["schemas"]["decision_version"] | components["schemas"]["flow"] | components["schemas"]["flow_version"] | components["schemas"]["flow_run"] | components["schemas"]["flow_step"] | components["schemas"]["flow_wait"] | components["schemas"]["flow_scan"] | components["schemas"]["approval_request"] | components["schemas"]["approval"];
+                            op: "activate" | "cancel" | "compensate" | "create" | "delete" | "discard" | "erase" | "evaluate" | "patch" | "pause" | "restore" | "resume" | "retry" | "settle" | "terminate" | "update";
+                            record?: components["schemas"]["customer"] | components["schemas"]["order"] | components["schemas"]["product"] | components["schemas"]["outbox_message"] | components["schemas"]["decision"] | components["schemas"]["decision_evaluation"] | components["schemas"]["decision_version"] | components["schemas"]["flow"] | components["schemas"]["flow_version"] | components["schemas"]["flow_run"] | components["schemas"]["flow_step"] | components["schemas"]["flow_wait"] | components["schemas"]["flow_scan"] | components["schemas"]["flow_task"] | components["schemas"]["approval_request"] | components["schemas"]["approval"];
                             /** @description the status the same operation alone would answer with */
                             status: number;
                         }[];
@@ -9776,6 +10157,140 @@ export interface operations {
             };
         };
     };
+    settle_flow_run: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
+                    settled?: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description settle */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["flow_run"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description a Unique field already has this value */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the body is larger than 4,259,840 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Content-Type is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
     terminate_flow_run: {
         parameters: {
             query?: never;
@@ -11535,6 +12050,482 @@ export interface operations {
                 };
             };
             /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    list_flow_tasks: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description the next value of the previous page; it belongs to the sort that made it */
+                cursor?: string;
+                /** @description a - in front sorts downwards; the record id breaks ties */
+                sort?: "created_at" | "-created_at" | "updated_at" | "-updated_at";
+                /** @description also list the deleted records */
+                include_deleted?: boolean;
+                /** @description z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it */
+                expand?: "flow"[];
+                /** @description id equal to one of the values */
+                id_in?: string[];
+                /** @description created_at greater than the value */
+                created_at_gt?: string;
+                /** @description created_at greater than or equal to the value */
+                created_at_gte?: string;
+                /** @description created_at less than the value */
+                created_at_lt?: string;
+                /** @description created_at less than or equal to the value */
+                created_at_lte?: string;
+                /** @description updated_at greater than the value */
+                updated_at_gt?: string;
+                /** @description updated_at greater than or equal to the value */
+                updated_at_gte?: string;
+                /** @description updated_at less than the value */
+                updated_at_lt?: string;
+                /** @description updated_at less than or equal to the value */
+                updated_at_lte?: string;
+                /** @description due_at equal to the value */
+                due_at?: string;
+                /** @description due_at not equal to the value; a record whose due_at is empty is one */
+                due_at_ne?: string;
+                /** @description due_at greater than the value */
+                due_at_gt?: string;
+                /** @description due_at greater than or equal to the value */
+                due_at_gte?: string;
+                /** @description due_at less than the value */
+                due_at_lt?: string;
+                /** @description due_at less than or equal to the value */
+                due_at_lte?: string;
+                /** @description flow_id equal to the value */
+                flow_id?: string;
+                /** @description flow_id not equal to the value; a record whose flow_id is empty is one */
+                flow_id_ne?: string;
+                /** @description flow_id equal to one of the values */
+                flow_id_in?: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description a page of flow_tasks */
+            200: {
+                headers: {
+                    /** @description the first and the next page (RFC 8288): <href>; rel="first", <href>; rel="next" */
+                    Link?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["flow_task"][];
+                        /** @description cursor of the next page; absent on the last page */
+                        next?: string;
+                    };
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    create_flow_task: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["flow_task_create"];
+            };
+        };
+        responses: {
+            /** @description created */
+            201: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    /** @description the URL of the new record */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["flow_task"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the body is larger than 4,259,840 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Content-Type is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    get_flow_task: {
+        parameters: {
+            query?: {
+                /** @description z0 Hypermedia only: the names of to-one edges, separated by commas (at most 4); each record then embeds its target in _embedded, if the actor can get it */
+                expand?: "flow"[];
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description flow_task */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["flow_task"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    delete_flow_task: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description z0 Hypermedia only (Accept: application/vnd.z0+json): deleted, and the record as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the If-Match header cannot be used */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the hook of the resource refused the record, or the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    erase_flow_task: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description erased */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the If-Match header cannot be used */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description a flow run that is still going works on it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Idempotency-Key was used with a different request */
             422: {
                 headers: {
                     [name: string]: unknown;
