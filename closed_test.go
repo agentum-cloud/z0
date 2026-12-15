@@ -198,11 +198,11 @@ func TestTheStartNamesTheClosedResources(t *testing.T) {
 	}
 }
 
-// TestThePolicyPageQuotesTheStartTexts: the texts docs/policy.md shows are the ones the start prints (the resource is the page's
-// example), so a change of the text fails here until the page follows.
+// TestThePolicyPageQuotesTheStartTexts: the texts docs/policy-reference.md shows are the ones the start prints (the resource is the
+// page's example), so a change of the text fails here until the page follows.
 func TestThePolicyPageQuotesTheStartTexts(t *testing.T) {
 	t.Parallel()
-	page, err := os.ReadFile("docs/policy.md")
+	page, err := os.ReadFile("docs/policy-reference.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestThePolicyPageQuotesTheStartTexts(t *testing.T) {
 			text = strings.ReplaceAll(text, "bares", c.plural)
 		}
 		if !strings.Contains(string(page), text) {
-			t.Errorf("docs/policy.md lacks %q", text)
+			t.Errorf("docs/policy-reference.md lacks %q", text)
 		}
 	}
 }

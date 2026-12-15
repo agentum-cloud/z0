@@ -189,7 +189,7 @@ func TestTheGrammarsAcceptWhatTheCodeAccepts(t *testing.T) {
 	}
 	files, _ := filepath.Glob("internal/decision/apptest/testdata/*/*.json")
 	files = append(files, "internal/decision/seeds/decisions.json")
-	files = append(files, "docs/policy.md", "docs/flow.md")
+	files = append(files, "docs/policy.md", "docs/policy-reference.md", "docs/flow.md")
 	more, _ := filepath.Glob("examples/pos-mcp/inputs/*.json")
 	files = append(files, more...)
 	for _, f := range files {

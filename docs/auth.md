@@ -165,7 +165,7 @@ resource's table has made public, and nothing else. A request gets there only wh
 
 The visitor is a marker a row can see: `$request.anonymous` is true, `$actor.present` is false and there is no `Principal`. The empty actor alone
 cannot tell a visitor from an app that has no middleware, so a row reads `$request.anonymous`. The table decides which records a visitor sees, as for any
-actor ([policy.md](policy.md) "The visitor"). The gate comes **before** the table: an allow row written for everyone, not marked `"anonymous": true`
+actor ([policy-reference.md](policy-reference.md) "The visitor"). The gate comes **before** the table: an allow row written for everyone, not marked `"anonymous": true`
 (a row that only reads `$request.anonymous` is not marked), does not open a resource to a visitor.
 
 What a visitor gets, by status:
@@ -206,7 +206,7 @@ cannot judge is 503. None falls back to the visitor.
 
 ## Scopes: a hook asks, the client steps up
 
-z0 carries `Principal.Scopes` and, unless the verifier sets `Principal.CheckScopes` on a token (see [policy.md](policy.md) "Scopes"), checks nothing: a row reads them (`$request.scopes`) and a hook with `PrincipalFrom` (the identity module's tokens are unchecked by default; [identity.md](identity.md) "Scopes" shows the one-line wrapper that turns the check on, and what `WithScopes` must then list). When z0 checks, a scope admits an operation only by its exact name `<plural>:<op>` (`orders:pay`; the names are listed in [policy.md](policy.md) "Scopes"): no scope implies another, so a token that pays and reads holds both, and a create answers 201 with its record but reading it again needs `orders:read`. The check grants nothing; it only refuses. It is made once, for the request of the client: a write an action makes inside (a hook's `Writer`, a flow step, a cascade) is judged by the rows alone, under the scope of the action the client asked ([policy.md](policy.md) "Scopes"). A hook that finds the token short of a scope returns
+z0 carries `Principal.Scopes` and, unless the verifier sets `Principal.CheckScopes` on a token (see [policy-reference.md](policy-reference.md) "Scopes"), checks nothing: a row reads them (`$request.scopes`) and a hook with `PrincipalFrom` (the identity module's tokens are unchecked by default; [identity.md](identity.md) "Scopes" shows the one-line wrapper that turns the check on, and what `WithScopes` must then list). When z0 checks, a scope admits an operation only by its exact name `<plural>:<op>` (`orders:pay`; the names are listed in [policy-reference.md](policy-reference.md) "Scopes"): no scope implies another, so a token that pays and reads holds both, and a create answers 201 with its record but reading it again needs `orders:read`. The check grants nothing; it only refuses. It is made once, for the request of the client: a write an action makes inside (a hook's `Writer`, a flow step, a cascade) is judged by the rows alone, under the scope of the action the client asked ([policy-reference.md](policy-reference.md) "Scopes"). A hook that finds the token short of a scope returns
 `z0.InsufficientScope(scopes...)` as its error:
 
 ```go
@@ -227,7 +227,7 @@ record the actor can get and a create: the code `insufficient_scope`, a `scope` 
 spaces) and, with `WithAuth`, `WWW-Authenticate: Bearer error="insufficient_scope", scope="ledgers:write",
 resource_metadata="<the metadata document of the path>"` and `Cache-Control: no-store`, so that an MCP client can ask the
 authorization server for the scope and try again. Name every scope the operation needs: one challenge carries them all, with
-the built-in scopes the token lacks ([policy.md](policy.md) "Scopes"). Without
+the built-in scopes the token lacks ([policy-reference.md](policy-reference.md) "Scopes"). Without
 `WithAuth` the body only: there is no token to step up.
 
 - A write to a record the rows hide from the actor answers the 404 of an absent id, whatever the hook answered: the reason is shown

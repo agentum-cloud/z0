@@ -41,7 +41,7 @@ func wicketSpy(ctx context.Context, req Request) {
 }
 
 // inputsTable is the table of one resource that reads other records: its rows, and the named inputs they read, a JSON array of
-// {"name", "value"} (docs/policy.md "Inputs and aggregates"). The rows of rowsOf have none.
+// {"name", "value"} (docs/policy-reference.md "Inputs and aggregates"). The rows of rowsOf have none.
 type inputsTable struct {
 	of           Interface
 	inputs, rows string

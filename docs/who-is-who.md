@@ -31,7 +31,7 @@ reads and writes it, an active manager of that team deletes and restores it". It
 ```
 
 A list and a get run the count as one correlated subquery, so a doc the actor may not see is neither counted, filtered nor ordered
-([policy.md](policy.md#the-record-in-an-aggregate), "The record in an aggregate"). Admin is the literal actor `admin`, a shortcut of this demo: a hand table of the seed.
+([policy-reference.md](policy-reference.md#the-record-in-an-aggregate), "The record in an aggregate"). Admin is the literal actor `admin`, a shortcut of this demo: a hand table of the seed.
 
 ```go
 // Package schema declares the resources of the memberships application.
@@ -94,7 +94,7 @@ ann in teams A and B, bob in A, mona managing A:
 |---|---|
 | A membership resource, read by the table | The app decides who belongs where, and it changes at runtime. The default. |
 | A token claim (`PrincipalFrom`, `Claims`), read by a hook or a middleware | Your identity provider already holds a coarse role or group (`groups`, `org_id`) and you trust its token ([auth.md](auth.md)); a row reads the kind, the scopes and `amr` of the token, not a claim of your own. |
-| Token scopes | A token is limited to some actions whoever carries it: a key for a script, an agent ([policy.md](policy.md), "Scopes"). |
+| Token scopes | A token is limited to some actions whoever carries it: a key for a script, an agent ([policy-reference.md](policy-reference.md), "Scopes"). |
 
 ## The leaver
 

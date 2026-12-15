@@ -13,7 +13,7 @@ import (
 
 var listCost = flag.String("listcost", "", "a label (postgres) that has TestHypermediaListCost measure; the store is PostgreSQL")
 
-// TestHypermediaListCost measures a hypermedia list whose every row is probed for its controls (docs/policy.md, "A document offers a
+// TestHypermediaListCost measures a hypermedia list whose every row is probed for its controls (docs/policy-reference.md, "A document offers a
 // control only when the table would not deny it now"). It is a measure, not a check of the gate: it runs only with
 // `go test -run TestHypermediaListCost -args -listcost=postgres`, and logs the time of one list of 20 and of 200 rows
 // (3 to 4 controls per row, each a question to the judge).

@@ -670,11 +670,11 @@ func TestTheChainOfARunIsInTheWriters(t *testing.T) {
 	})
 }
 
-// The statement of docs/policy.md seeds the set of a row written before the resource kept writers, from created_by and updated_by: the
-// creator first, the editor next, once each, and no set for a row that has neither.
+// The statement of docs/policy-reference.md seeds the set of a row written before the resource kept writers, from created_by and
+// updated_by: the creator first, the editor next, once each, and no set for a row that has neither.
 func TestTheBackfillOfTheDocsSeedsTheWritersOfOldRows(t *testing.T) {
 	t.Parallel()
-	doc, err := os.ReadFile("docs/policy.md")
+	doc, err := os.ReadFile("docs/policy-reference.md")
 	if err != nil {
 		t.Fatal(err)
 	}

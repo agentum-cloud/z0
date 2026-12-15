@@ -31,7 +31,7 @@ edge): the table's row for `reopen` decides, an admin gets 200 and a clerk 403. 
 is a 400 `action_refused`.
 
 To the table, an action is a write whose `$request.action` is `pay`: "a manager approves" is a row on that name. To the outbox it is
-`Event.Action`. To the scope check it is the scope `orders:pay`. See [schema.md](schema.md) "Actions", [policy.md](policy.md) "The
+`Event.Action`. To the scope check it is the scope `orders:pay`. See [schema.md](schema.md) "Actions", [policy-reference.md](policy-reference.md) "The
 action and the request id" and "Scopes".
 
 ## 2. Controls that show what you may do now
@@ -39,7 +39,7 @@ action and the request id" and "Scopes".
 A client never builds a URL: it reads `_controls` and runs one. z0 asks the table, read-only, for each control it would draw, and
 leaves out the ones it denies. If the table lets a manager approve and a clerk only cancel, the manager's page of a `new` order shows `pay` and the clerk's does not; a reader who may not write sees none.
 That is the **probe**. It is an offer, not a promise: a stale version, a hook or the clock can still refuse the write, and a
-action the actor may not take is hidden as a control and still a 403 when posted. See [policy.md](policy.md) (a document offers a
+action the actor may not take is hidden as a control and still a 403 when posted. See [policy-reference.md](policy-reference.md) (a document offers a
 control only when the table would not deny it now) and [hypermedia.md](hypermedia.md).
 
 ## 3. Reading without a token
@@ -48,7 +48,7 @@ A public status page needs readers with no account. Two keys open it: the app sa
 and the table of the resource has an allow row marked `"anonymous": true` that allows a get. A request with no `Authorization` header is
 then a visitor, and that row decides which records. A visitor never writes and never sees a write
 control, and a refusal is 401 with the challenge, never 403. A resource with no such row stays closed to a visitor whatever its other rows say.
-See [auth.md](auth.md) "Anonymous reads: the visitor" and [policy.md](policy.md) "The visitor".
+See [auth.md](auth.md) "Anonymous reads: the visitor" and [policy-reference.md](policy-reference.md) "The visitor".
 
 ## 4. A write that does not collide
 

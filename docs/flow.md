@@ -90,7 +90,7 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   wait is undetermined, so it would be an incident. The other codes of a wait (`wait_record_gone`, `wait_read_refused`, `wait_deadline_invalid`)
   stay incidents, and `expect` takes no other code on a wait.
 - **`delay`**: a duration written as in Go (`72h`). **`when`**: false skips the step, not computable is an incident. **`end`**: true ends
-  the run, done. A condition may use the built-in functions of [policy](policy.md#conditions-as-data), `date` too (computed when the
+  the run, done. A condition may use the built-in functions of [policy](policy-reference.md#conditions-as-data), `date` too (computed when the
   condition is judged, so over literals, `ref`s and `now`). `fold` in a flow is the default fold, not the app's `WithSearchFold`.
 - **`expect`**: the refusals by state that a step treats as a result: `action_refused`, `unique_conflict`,
   `precondition_failed`. The step is `failed` with that code, a later `when` reads it, and the run goes on. Any other refusal is an incident.
@@ -111,8 +111,8 @@ must be able to read the record, and the run's input holds only the fields that 
 value tells nothing); a record the starter cannot read answers as one that is not there, and one the flow's own account may not read is 422
 `flow_not_allowed` (an answer of its own: the starter may read it, the flow may not).
 When a write triggers a run, the engine first reads the record as the flow's account with the chain the run will have. That run does not exist yet, so
-the read has no token kind (`$request.token` is empty, so [the direct row](policy.md#the-direct-row) fails) and carries the claim `trigger_key`: a table that admits the flow's
-reads only on `$request.token eq run` refuses it, and the trigger then makes no run (one line in the log). A step's `call` is sent as the run, whose token is `run` (`$request.token eq run`), and never passes [the direct row](policy.md#the-direct-row). Only the engine gives that token: z0 drops a `token_kind` `run` and the claims `run_id`, `key`, `node` and `trigger_key` from every token a verifier accepts, so `$request.token eq run` always means a run of the engine. A run copies the flow's `one_run_per_record` in the transaction that makes it, whatever the engine's request says. While it is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
+the read has no token kind (`$request.token` is empty, so [the direct row](policy-reference.md#the-direct-row) fails) and carries the claim `trigger_key`: a table that admits the flow's
+reads only on `$request.token eq run` refuses it, and the trigger then makes no run (one line in the log). A step's `call` is sent as the run, whose token is `run` (`$request.token eq run`), and never passes [the direct row](policy-reference.md#the-direct-row). Only the engine gives that token: z0 drops a `token_kind` `run` and the claims `run_id`, `key`, `node` and `trigger_key` from every token a verifier accepts, so `$request.token eq run` always means a run of the engine. A run copies the flow's `one_run_per_record` in the transaction that makes it, whatever the engine's request says. While it is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
 trigger makes none. A run keeps the version it started with, though another is activated.
 
 Each call is one request with the key `Idempotency-Key` = run, step, try: an answer that is lost is sent again under the same key, so the
@@ -154,10 +154,10 @@ effect is made once. A refused call is an incident, with the steps already done 
   the record; a row on `$actor.via` that stops an agent also stops a flow that agent started (`examples/refund`, scenarios 18 and 19).
   An operation removed from the app while a run waits makes the run an incident when it would send.
 - **A policy names a flow.** A table writes `{"flow": "<name>"}` in place of the flow's id on `$actor.id` and `$actor.via`; the save of the
-  version stores the id of the live flow of that name, when the saver may read it ([policy.md](policy.md), `$actor.id`). The name is
+  version stores the id of the live flow of that name, when the saver may read it ([policy-reference.md](policy-reference.md), `$actor.id`). The name is
   resolved once: renaming the flow moves nothing, and a flow deleted and made again under its name is another account the table does not
   name. A flow's name never has the shape of an id. A seed table (`WithSeed`) writes the name of a flow the same seed makes, or an id.
-- **A seed makes flows.** `z0.WithSeed` takes `{"name", "definition"}` entries beside tables ([policy.md](policy.md), "Seed flows"): the flow
+- **A seed makes flows.** `z0.WithSeed` takes `{"name", "definition"}` entries beside tables ([policy-reference.md](policy-reference.md), "Seed flows"): the flow
   is made once at the first install and is activated only when every resource it calls has a table of that start, else its version is not in force. A
   later seed that changes the definition is a new version of the same flow, not in force (found by its name, so a flow an owner renamed is made again, with a
   version that is not in force); the version in force never changes. A later seed finds its flow by name, so a flow the owners give that name
@@ -187,7 +187,7 @@ effect is made once. A refused call is an incident, with the steps already done 
   create of a run refuses a due instant before it (422 `before_activation`), and the row of an earlier activation, delivered late, ends. **A window that was missed** (the engine was down, or a
   version was activated late) holds several due instants and makes **one** run, for the last of them. The row ends when its version is no longer in force.
 - A run that is still live does not stop the next instant from making its run. **A schedule run has no starter**: `started_by` is empty and its chain
-  empty, so it is the flow's own account alone and never passes [the direct row](policy.md#the-direct-row); a row that stops an agent through `$actor.via` has nothing to stop in it.
+  empty, so it is the flow's own account alone and never passes [the direct row](policy-reference.md#the-direct-row); a row that stops an agent through `$actor.via` has nothing to stop in it.
 
 ## A threshold
 
@@ -227,7 +227,7 @@ refused on `$old` and `$new` as on `$input`.
   instant of its key. A date edited **after** its run exists changes nothing: the run keeps the instant of its key and its input. A record whose run
   is live has no second run for another date while the flow's `one_run_per_record` is set (a line in the log). A missed window makes one run for each
   record, and a second scan none.
-- **An `at` run has no starter either**: its chain is empty, the flow's account alone, never passing [the direct row](policy.md#the-direct-row), and `record_id` is the record. An agent that may write the date field makes the flow act later with no agent in `$actor.via`,
+- **An `at` run has no starter either**: its chain is empty, the flow's account alone, never passing [the direct row](policy-reference.md#the-direct-row), and `record_id` is the record. An agent that may write the date field makes the flow act later with no agent in `$actor.via`,
   so a row that stops it on the run's calls has nothing to stop: to keep an agent from triggering an `at` run, write the row on the writes of the field. A
   person may also start an `at` flow by hand on a record (`POST /flow_runs`), as for a write: the criteria are judged on it and the starter is in the chain.
 

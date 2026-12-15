@@ -12,11 +12,11 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// The examples of docs/policy.md "Conditions as data" are what the code answers: the canonical form of a condition and the body of
-// the error of a bad one are produced here and must stand in the page byte for byte.
+// The examples of docs/policy-reference.md "Conditions as data" are what the code answers: the canonical form of a condition and the
+// body of the error of a bad one are produced here and must stand in the page byte for byte.
 func TestConditionDocsExamplesAreWhatTheCodeAnswers(t *testing.T) {
 	t.Parallel()
-	page, err := os.ReadFile("docs/policy.md")
+	page, err := os.ReadFile("docs/policy-reference.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestConditionDocsExamplesAreWhatTheCodeAnswers(t *testing.T) {
 	bad, _ := json.Marshal(err)
 	for _, want := range []string{string(canon), string(bad)} {
 		if !strings.Contains(string(page), want) {
-			t.Errorf("docs/policy.md does not hold:\n%s", want)
+			t.Errorf("docs/policy-reference.md does not hold:\n%s", want)
 		}
 	}
 }
