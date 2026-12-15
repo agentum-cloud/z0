@@ -39,8 +39,16 @@ func TestAPasswordChangeEndsTheGrantsAndSoTheApplicationsTokens(t *testing.T) {
 	id, tk := r.user(t, "ann@example.com")
 	_, other := r.do2(t, "ann@example.com")
 	gid := appGrant(t, r, id)
+	// an application's token on no grant (a client_credentials token whose actor is the person): no grant delete ends it, revokeClientTokens does
+	if _, err := r.pool.Exec(context.Background(), `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id)
+		VALUES (sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), 'access', gen_random_uuid(), $1::uuid, '{notes:read}', '{x}', now(), '{}', now() + interval '1 hour', 'person', 'app1')`, id); err != nil {
+		t.Fatal(err)
+	}
 	if c, _, _ := r.do(t, "POST", "/auth/password", s(tk, "access_token"), `{"current":"correct horse battery","new":"a brand new password"}`); c != 204 {
 		t.Fatalf("the change: %d", c)
+	}
+	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+id+`' AND client_id = 'app1' AND grant_id IS NULL AND revoked_at IS NULL`); n != 0 {
+		t.Errorf("%d live application tokens on no grant after the change, want 0 (revokeClientTokens)", n)
 	}
 	if n := r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND deleted_at IS NULL`); n != 0 {
 		t.Errorf("%d live grants at the answer of the change, want 0 (RT99 a: the cut's own transaction deletes it)", n)

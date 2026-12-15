@@ -336,6 +336,17 @@ func TestAConsentAtOrBelowTheCutIsRefused(t *testing.T) {
 	}
 }
 
+// A factor reset whose request carries no principal (an app whose own middleware let it through with none) answers 401 and writes nothing.
+func TestAFactorResetWithNoPrincipalIs401(t *testing.T) {
+	t.Parallel()
+	m := newModule(t, newDB(t, nil), nil)
+	w := httptest.NewRecorder()
+	m.factorReset(w, httptest.NewRequest("POST", "/users/x/factor_reset", nil))
+	if w.Code != 401 {
+		t.Errorf("a factor reset with no principal: %d, want 401", w.Code)
+	}
+}
+
 // Go test 5 (Lean M2, grant_widen_witness, RT99 a): a factor reset (factors_reset_at, not the credential stamp) deletes the grant in its own
 // transaction; a disable refuses it while it lasts and the enable gives it back; the consent after the reset is a NEW row that gives back only its
 // own scopes. Mutation: the disabled_at branch dropped from the readers of a grant (the disable no longer reads).
