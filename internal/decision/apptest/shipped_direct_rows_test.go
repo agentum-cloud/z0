@@ -82,8 +82,8 @@ func TestShippedDirectRowsKeepPolarity(t *testing.T) {
 		}
 		rows(doc)
 	}
-	if sites != 23 { // every row that read the direct row: the 27 of before, less the two that the proposal rows of settings-approval held (G6: its seed keeps one, `approve-person-only`), plus the `approve-person-only` of the shipped decisions seed (G6 F1), less the four of the two synthetic settings tables (G6 F2); the two rows `admin-offboards` of 18.2d-3 are among them; plus `admin-activates-keys` of the identity example (G3: a person activates a key)
-		t.Errorf("the shipped direct rows are %d, want 23", sites)
+	if sites != 25 { // every row that read the direct row: the 27 of before, less the two that the proposal rows of settings-approval held (G6: its seed keeps one, `approve-person-only`), plus the `approve-person-only` of the shipped decisions seed (G6 F1), less the four of the two synthetic settings tables (G6 F2); the two rows `admin-offboards` of 18.2d-3 are among them; plus `admin-activates-keys` of the identity example (G3: a person activates a key); plus `admin-deletes-users` (G5e: a person deletes a user) and `admin-reads-and-evicts-documents` (G7 P3: the client_metadata cache) of the identity example
+		t.Errorf("the shipped direct rows are %d, want 25", sites)
 	}
 }
 
