@@ -101,15 +101,16 @@ func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
 			return e
 		}
 		if !made { // a user has the address: read it with its row taken (as lockSQL does), the first thing a writer of the user does
-			var disabled, verified *time.Time
-			if e = db.QueryRow(ctx, `SELECT disabled_at, email_verified_at FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, got).Scan(&disabled, &verified); e != nil {
+			var verified *time.Time
+			var canAct bool
+			if e = db.QueryRow(ctx, `SELECT identity.can_act(id), email_verified_at FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, got).Scan(&canAct, &verified); e != nil {
 				return e
 			}
-			if disabled != nil {
+			if !canAct {
 				return errInviteRefused
 			}
 			if verified == nil {
-				if e = m.markVerified(ctx, tx, got, false); e != nil { // the cut and its deletes, in this transaction
+				if e = m.markVerified(tx, got, false); e != nil { // the cut and its deletes, in this transaction
 					return e
 				}
 			}

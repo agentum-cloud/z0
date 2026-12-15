@@ -222,9 +222,9 @@ func TestMFAConfirmEvent(t *testing.T) {
 	if req.Old["mfa_confirmed_at"] != nil || req.New["mfa_confirmed_at"] == nil || req.Actor != "" {
 		t.Errorf("Match was given old %v new %v actor %q", req.Old, req.New, req.Actor)
 	}
-	var at *string
-	if err := r.pool.QueryRow(context.Background(), `SELECT (mfa_confirmed_at = (SELECT confirmed_at FROM identity.mfa WHERE user_id = $1))::text FROM users WHERE id = $1`, id).Scan(&at); err != nil || at == nil || *at != "true" {
-		t.Errorf("mfa_confirmed_at is not the confirmed_at of the factor: %v %v", at, err)
+	var on bool // the one copy of "a factor is on" (F11): the column, read by identity.factor_on
+	if err := r.pool.QueryRow(context.Background(), `SELECT identity.factor_on($1)`, id).Scan(&on); err != nil || !on {
+		t.Errorf("the confirmed factor is not on: %v %v", on, err)
 	}
 }
 
@@ -624,18 +624,23 @@ func TestMFAConfirmedAtReadOnly(t *testing.T) {
 	}
 }
 
-// A row of session reads mfa_confirmed_at through count(user ...): the user whose factor is confirmed is let in, the one with none is not.
+// A row of session reads mfa_confirmed_at, the one copy of "a factor is on" (F11), through count(user ...): the user whose factor is confirmed is let in
+// after the second step, the one with none is not.
+// Law: IdentityPredicates.factor_column_exact
 func TestSessionRowReadsMFAConfirmedAt(t *testing.T) {
 	t.Parallel()
 	r := newAppRig(t, nil, nil, nil, newKEK())
-	r.user(t, "with@example.com")
+	_, tk := r.user(t, "with@example.com")
+	secret, _ := r.confirmed(t, s(tk, "access_token"))
 	r.user(t, "without@example.com")
-	r.sql(t, `UPDATE users SET mfa_confirmed_at = now() WHERE email = 'with@example.com'`)
 	input := `{"name":"factor","value":{"count":{"resource":"user","where":{"all":[{"field":"id","eq":{"ref":"$actor.id"}},{"field":"mfa_confirmed_at","ne":null}]}}}}`
 	needs := `{"key":"needs-factor","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$input.factor","eq":0}]},"then":{"effect":"deny"}}`
 	setTable(t, r.srv.URL, "session", rowsTable(input, moduleWritesSession, needs, issueRow))
-	if c, out := r.login(t, "with@example.com", "correct horse battery"); c != 200 || s(out, "access_token") == "" {
-		t.Errorf("a user whose factor is confirmed: %d %v", c, out)
+	r.sql(t, `UPDATE identity.mfa SET last_step = 0`) // the code of the confirm is accepted again as the second step
+	if c, out := r.login(t, "with@example.com", "correct horse battery"); c != 401 || s(out, "challenge") == "" {
+		t.Fatalf("a user whose factor is confirmed: %d %v, want the second step", c, out)
+	} else if out := r.call(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+s(out, "challenge")+`","code":"`+r.code(t, secret, 0)+`"}`, 200, ""); s(out, "access_token") == "" {
+		t.Errorf("the second step of a user whose factor is confirmed: %v", out)
 	}
 	if c, out := r.login(t, "without@example.com", "correct horse battery"); c != 403 || s(out, "access_token") != "" {
 		t.Errorf("a user with no factor: %d %v", c, out)

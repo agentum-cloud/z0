@@ -18,15 +18,7 @@ import (
 func resetOf(t *testing.T, m *Module, uid string) {
 	t.Helper()
 	ctx := appCtx(m)
-	err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
-		if err := actUser(tx, uid, "proof", map[string]any{"credentials_changed_at": instant(tx)}); err != nil {
-			return err
-		}
-		if err := revokeTokensOf(ctx, tx.SQL(), uid); err != nil {
-			return err
-		}
-		return m.cutRows(tx, uid)
-	})
+	err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error { return m.endCredentialsOf(tx, uid, "proof", nil, false) })
 	if err != nil {
 		t.Fatal(err)
 	}

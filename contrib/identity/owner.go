@@ -45,17 +45,12 @@ func uuidShaped(s string) bool {
 	return true
 }
 
-// ownerQuery is the user a key names (the condition is appended: by its address, or by its id), read in the declaration's transaction: its
-// id, and whether it is disabled, unverified, and holds any credential (a password, a live token or session, a live key, a live link to another
-// provider's sign-in, a confirmed second factor).
+// ownerQuery is the user a key names (the condition is appended: by its address $1, or by its id), read in the declaration's transaction: its
+// id, and whether it cannot act (disabled), is unverified, and holds a credential (identity.holds_credential, $2 the browser's idle limit: a password,
+// a second factor that is on, a live session row, a live key, a live link to another provider's sign-in).
+// Law: IdentityPredicates.owner_old_stricter
 const ownerQuery = `
-SELECT u.id::text, u.disabled_at IS NOT NULL, u.email_verified_at IS NULL,
-	u.mfa_confirmed_at IS NOT NULL
-	OR EXISTS (SELECT 1 FROM login_identities l WHERE l.user_id = u.id AND l.deleted_at IS NULL AND l.created_at > ` + cutKHead + `u.id` + cutTail + `)
-	OR EXISTS (SELECT 1 FROM identity.password p WHERE p.user_id = u.id)
-	OR EXISTS (SELECT 1 FROM identity.mfa f WHERE f.user_id = u.id AND f.confirmed_at > coalesce(u.factors_reset_at, '-infinity'))
-	OR EXISTS (SELECT 1 FROM identity.token t WHERE t.actor = u.id AND t.revoked_at IS NULL AND t.expires_at > now())
-	OR EXISTS (SELECT 1 FROM api_keys k WHERE k.actor_id = u.id AND k.deleted_at IS NULL)
+SELECT u.id::text, NOT identity.can_act(u.id), u.email_verified_at IS NULL, identity.holds_credential(u.id, $2)
 FROM users u WHERE u.deleted_at IS NULL AND `
 
 // resolveOwner is the resolve of [z0.WithOwnerLookup]: the id of the user key names, in the declaration's transaction, run only for a set
@@ -76,7 +71,7 @@ func (m *Module) resolveOwner(tx z0.Tx, key string) (string, error) {
 	}
 	var id string
 	var disabled, unverified, held bool
-	err := tx.SQL().QueryRow(tx.Context(), ownerQuery+cond, key).Scan(&id, &disabled, &unverified, &held)
+	err := tx.SQL().QueryRow(tx.Context(), ownerQuery+cond, key, m.idle(tx.Context())).Scan(&id, &disabled, &unverified, &held)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows) && address:
 		id, made, err := createUser(tx, newUUID(), key, key, false)

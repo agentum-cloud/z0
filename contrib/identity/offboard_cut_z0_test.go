@@ -69,7 +69,7 @@ func TestAnEnrolmentChallengeOfBeforeTheMarkOpensNoStep(t *testing.T) {
 			issued := r.count(t, issuedSQL)
 			r.call(t, "POST", "/auth/login/mfa/enrol", "", `{"challenge":"`+ch+`"}`, 401, "invalid_code")
 			r.confirmWith(t, ch, r.code(t, secret, 0), 401, "invalid_code")
-			if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE confirmed_at IS NOT NULL`); n != 0 || r.count(t, issuedSQL) != issued {
+			if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE identity.factor_on(user_id)`); n != 0 || r.count(t, issuedSQL) != issued {
 				t.Errorf("a challenge of before the mark enrolled a factor (%d) or issued a token (%d more)", n, r.count(t, issuedSQL)-issued)
 			}
 		})

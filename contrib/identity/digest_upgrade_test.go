@@ -77,7 +77,7 @@ func TestAKeyMintedBeforeTheDigestColumnStillVerifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(t, pool, string(minter))
-	for _, f := range []string{"20261231000005_identity_mfa_fields.sql", mfaFieldsMigration, loginMigration, signupMigration, doorProofMigration, edgesMigration, sessionExtendMigration} { // New checks them too (the second factor of a user is read from three columns; a sign-up's proof keeps its pair in two; a door's proof works once)
+	for _, f := range []string{"20261231000005_identity_mfa_fields.sql", mfaFieldsMigration, loginMigration, signupMigration, doorProofMigration, edgesMigration, "20270101000004_identity_session_extend.sql", predicatesMigration} { // New checks them too (the second factor of a user is read from three columns; a sign-up's proof keeps its pair in two; a door's proof works once)
 		mfaFields, err := migrations.ReadFile("migrations/" + f)
 		if err != nil {
 			t.Fatal(err)

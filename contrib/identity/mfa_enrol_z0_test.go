@@ -164,7 +164,7 @@ func TestEnrolWrongCodesKillTheChallenge(t *testing.T) {
 		r.confirmWith(t, ch, "000000", 401, "invalid_code")
 	}
 	r.confirmWith(t, ch, r.code(t, secret, 0), 401, "invalid_code")
-	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE confirmed_at IS NOT NULL`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE identity.factor_on(user_id)`); n != 0 {
 		t.Errorf("a factor was confirmed by a dead challenge")
 	}
 	r.forced(t, enrolPW) // a new login, a new challenge
@@ -181,7 +181,7 @@ func TestEnrolConfirmAskedAgain(t *testing.T) {
 	r.setSession(t, denyAllRow)
 	before := r.count(t, issuedSQL)
 	r.confirmWith(t, ch, r.code(t, secret, 0), 403, "access_denied")
-	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE confirmed_at IS NOT NULL`); n != 0 || r.count(t, issuedSQL) != before || r.count(t, liveEnrolSQL) != 1 {
+	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE identity.factor_on(user_id)`); n != 0 || r.count(t, issuedSQL) != before || r.count(t, liveEnrolSQL) != 1 {
 		t.Errorf("a refused confirm kept something: %d confirmed, %d issued, %d live challenges", n, r.count(t, issuedSQL)-before, r.count(t, liveEnrolSQL))
 	}
 }
@@ -265,7 +265,7 @@ func TestEnrolConfirmsOnlyItsOwnFactor(t *testing.T) {
 	secret2 := r.secretOf(t, second) // the factor now held is the second challenge's
 	before := r.count(t, issuedSQL)
 	r.confirmWith(t, first, r.code(t, secret2, 0), 401, "invalid_code")
-	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE confirmed_at IS NOT NULL`); n != 0 || r.count(t, issuedSQL) != before {
+	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE identity.factor_on(user_id)`); n != 0 || r.count(t, issuedSQL) != before {
 		t.Fatalf("the first challenge confirmed the second's factor: %d confirmed, %d issued", n, r.count(t, issuedSQL)-before)
 	}
 	// a factor made by POST /mfa/totp (no challenge) is not this challenge's either
@@ -275,7 +275,7 @@ func TestEnrolConfirmsOnlyItsOwnFactor(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.confirmWith(t, second, r.code(t, apiSecret, 0), 401, "invalid_code")
-	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE confirmed_at IS NOT NULL`); n != 0 || r.count(t, issuedSQL) != before {
+	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE identity.factor_on(user_id)`); n != 0 || r.count(t, issuedSQL) != before {
 		t.Fatalf("a challenge confirmed the factor of POST /mfa/totp: %d confirmed, %d issued", n, r.count(t, issuedSQL)-before)
 	}
 	// its own factor works: a new challenge, its own secret

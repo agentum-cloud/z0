@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/agentum-cloud/z0"
 )
 
@@ -28,9 +30,6 @@ const (
 
 // noSuchSession is the one 404 of ending a session.
 var noSuchSession = &factorNo{http.StatusNotFound, "not_found", "no such session"}
-
-// freshBrowser reads whether a browser session is a login of the last $2 seconds and not cut by a mark of its user (cutS).
-var freshBrowser = `SELECT EXISTS (SELECT 1 FROM identity.token WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL AND auth_time > now() - $2::float8 * interval '1 second' AND created_at > ` + cutS("actor") + `)` // #nosec G101 -- a SQL query
 
 // app is one connected application of a person: their grant to a client, as a row of the account page.
 type app struct {
@@ -179,23 +178,22 @@ type sessionView struct {
 	Current   bool // the session of this browser
 }
 
-// sessionViews lists, in the Do of tx, the live sessions of actor: the engine's list of `session` (raw, as the page's own questions are), newest
-// first. A session is live while its record's expires_at is ahead; the record has no use time, so an idle browser session is listed until its tokens lapse.
-func sessionViews(tx z0.Tx, actor, current string) ([]sessionView, error) {
-	//z0vet:clock a page's list of sessions: a skew moves the edge of what is listed by the skew; a session's own check (ownsLiveSession) is the database's clock
-	recs, err := tx.List("session", maxSessions, z0.Eq("user_id", actor), z0.Gt("expires_at", z0.At(tx.Context()).UTC().Format(time.RFC3339Nano)))
+// sessionViews lists, in the Do of tx, the live sessions of actor, newest first: the records of `session` the page's one filter keeps
+// (identity.session_listed: not ended, not expired, and a browser session used within the idle limit in seconds, read now), raw, as the page's own
+// questions are.
+// Law: IdentityPredicates.live_family_listed
+func sessionViews(tx z0.Tx, actor, current string, idle float64) ([]sessionView, error) {
+	rows, err := tx.SQL().Query(tx.Context(), `SELECT s.id::text, s.kind, s.created_at FROM sessions s WHERE s.user_id = $1 AND identity.session_listed(s, $2)
+		ORDER BY s.created_at DESC, s.id LIMIT $3`, actor, idle, maxSessions)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]sessionView, 0, len(recs))
-	for i := len(recs) - 1; i >= 0; i-- {
-		id, _ := recs[i]["id"].(string)
-		kind, _ := recs[i]["kind"].(string)
-		at, _ := recs[i]["created_at"].(string)
-		created, _ := time.Parse(time.RFC3339Nano, at)
-		out = append(out, sessionView{ID: id, Type: kind, CreatedAt: created, Current: strings.EqualFold(id, current)})
-	}
-	return out, nil
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (sessionView, error) {
+		var v sessionView
+		err := row.Scan(&v.ID, &v.Type, &v.CreatedAt)
+		v.Current = strings.EqualFold(v.ID, current)
+		return v, err
+	})
 }
 
 // accountUser reads the browser session of the request and answers the page itself when there is none (a person signs in through an application,
@@ -242,7 +240,7 @@ func (m *Module) accountShow(w http.ResponseWriter, r *http.Request, notice stri
 		if pg.Apps, e = m.grantsOf(tx, who); e != nil {
 			return e
 		}
-		pg.Sessions, e = sessionViews(tx, bs.actor, family)
+		pg.Sessions, e = sessionViews(tx, bs.actor, family, m.idle(ctx))
 		return e
 	}); err != nil {
 		busyPage(w, err)
@@ -288,9 +286,10 @@ func (m *Module) accountRevokeApp(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ownsLiveSession reads whether the session id (its record, which is the family) is a live one of actor: the one scope of the page's own end, so
-// an id that is another person's, unknown, ended or no uuid tells nothing (404, Law: OwnLists.end_other_notFound).
-const ownsLiveSession = `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND expires_at > now())`
+// ownsLiveSession reads whether the session id (its record, which is the family) is a live one of actor, by the page's one filter
+// (identity.session_listed, $3 the idle limit): the one scope of the page's own end, so an id that is another person's, unknown, ended, timed out or no
+// uuid tells nothing (404, Law: OwnLists.end_other_notFound).
+const ownsLiveSession = `SELECT EXISTS (SELECT 1 FROM sessions s WHERE s.id = $1 AND s.user_id = $2 AND identity.session_listed(s, $3))`
 
 // accountEndSession is POST /account/end: end the session `id` of the person, the engine's delete of `session` by the handler for the person
 // (z0.AsHandlerFor, as withdrawGrant does): its rows judge it by the kind, the user, the scopes and the handler, and the record's delete ends the
@@ -312,13 +311,13 @@ func (m *Module) accountEndSession(w http.ResponseWriter, r *http.Request) {
 		}
 		id = strings.ToLower(id) // PostgreSQL reads an upper-case uuid as the same one
 		var owned, fresh bool
-		if e := tx.SQL().QueryRow(ctx, ownsLiveSession, id, bs.actor).Scan(&owned); e != nil || !owned {
+		if e := tx.SQL().QueryRow(ctx, ownsLiveSession, id, bs.actor, m.idle(ctx)).Scan(&owned); e != nil || !owned {
 			if e == nil {
 				no = noSuchSession
 			}
 			return e
 		}
-		if e := tx.SQL().QueryRow(ctx, freshBrowser, bs.digest, reauthWindow.Seconds()).Scan(&fresh); e != nil {
+		if e := tx.SQL().QueryRow(ctx, freshBrowser, bs.digest, m.idle(ctx), reauthWindow.Seconds()).Scan(&fresh); e != nil {
 			return e
 		}
 		if !fresh && !strings.EqualFold(id, family) {

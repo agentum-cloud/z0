@@ -31,7 +31,7 @@ func matchOffboard(_ context.Context, r z0.Request) []string {
 // from the event's action, so a repeated, late or reordered delivery removes only what is dead at that moment and a newer code stays.
 func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error {
 	return z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
-		_, err := dtx.SQL().Exec(ctx, `DELETE FROM identity.otp WHERE user_id = $1 AND used_at IS NULL AND created_at <= `+cutS("$1::uuid"), e.RecordID)
+		_, err := dtx.SQL().Exec(ctx, `DELETE FROM identity.otp WHERE user_id = $1 AND used_at IS NULL AND created_at <= identity.cut('S', $1::uuid)`, e.RecordID)
 		return err
 	})
 }

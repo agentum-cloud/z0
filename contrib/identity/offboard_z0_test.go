@@ -288,7 +288,7 @@ func TestTheFactorAndThePasswordSurviveDisableAndEnable(t *testing.T) {
 		}
 	}
 	o.collected(t)
-	for _, q := range []string{`SELECT count(*) FROM identity.mfa WHERE user_id = '` + o.ann + `' AND confirmed_at IS NOT NULL`, `SELECT count(*) FROM identity.password WHERE user_id = '` + o.ann + `'`,
+	for _, q := range []string{`SELECT count(*) FROM identity.mfa WHERE user_id = '` + o.ann + `' AND identity.factor_on(user_id)`, `SELECT count(*) FROM identity.password WHERE user_id = '` + o.ann + `'`,
 		`SELECT count(*) FROM users WHERE id = '` + o.ann + `' AND mfa_confirmed_at IS NOT NULL AND disabled_at IS NULL`} {
 		if n := o.r.count(t, q); n != 1 {
 			t.Errorf("%d rows, want 1: %s", n, q)

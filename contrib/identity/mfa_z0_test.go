@@ -219,7 +219,8 @@ func TestMFASecretAtRest(t *testing.T) {
 		t.Fatalf("the row holds %q", sealed)
 	}
 	bob, _ := r.user(t, "bob@example.com")
-	r.sql(t, `INSERT INTO identity.mfa (user_id, sealed, confirmed_at) VALUES ($1, $2, now())`, bob, sealed)
+	r.sql(t, `INSERT INTO identity.mfa (user_id, sealed) VALUES ($1, $2)`, bob, sealed)
+	r.sql(t, `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`, bob)
 	r.sql(t, `UPDATE identity.mfa SET last_step = 0`)
 	if r.judge(t, bob, r.code(t, secret, 0), "") {
 		t.Error("a row moved to another user verifies a code")

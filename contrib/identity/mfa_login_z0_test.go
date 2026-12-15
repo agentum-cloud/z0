@@ -133,7 +133,7 @@ func TestMFAEveryAPILoginPathAsksTheSecondStep(t *testing.T) {
 	// a reset revokes everything, keeps the factor and still asks it; an older challenge is dead
 	older := r.password(t)
 	var factor string
-	row := `SELECT sealed || confirmed_at::text || (SELECT count(*) FROM identity.recovery)::text FROM identity.mfa`
+	row := `SELECT sealed || (SELECT u.mfa_confirmed_at::text FROM users u WHERE u.id = user_id) || (SELECT count(*) FROM identity.recovery)::text FROM identity.mfa`
 	if err := r.pool.QueryRow(context.Background(), row).Scan(&factor); err != nil {
 		t.Fatal(err)
 	}
@@ -158,17 +158,15 @@ func TestMFAEveryAPILoginPathAsksTheSecondStep(t *testing.T) {
 	}
 	r.password(t)
 
-	// the code of a mail that verifies the address (last: such a verify drops the password)
+	// the code of a mail that verifies the address (last: such a verify ends every credential of before, the factor included: whoever set it may be a
+	// stranger who signed up with the address first, IdentityPredicates.proof_keeps_factor): it logs the owner in with no second step
 	r.sql(t, `UPDATE users SET email_verified_at = NULL`)
-	before = r.pairs(t)
 	c, out = r.byMail(t, "verify", "")
-	ch = asked(t, c, out)
-	if n := r.pairs(t); n != before {
-		t.Fatalf("verify: %d token rows, were %d", n, before)
+	if c != 200 || r.amr(t, s(out, "access_token")) != "email" {
+		t.Errorf("a verify of an address with a factor of before: %d %v", c, out)
 	}
-	out = r.second(t, ch, "recovery_code", r.codes[1], 200)
-	if got := r.amr(t, s(out, "access_token")); got != "email otp" {
-		t.Errorf("amr after a verify %q", got)
+	if n := r.count(t, `SELECT count(*) FROM identity.mfa`) + r.count(t, `SELECT count(*) FROM identity.recovery`) + r.count(t, `SELECT count(*) FROM users WHERE mfa_confirmed_at IS NOT NULL`); n != 0 {
+		t.Errorf("%d rows of the factor of before are left after the verify", n)
 	}
 }
 

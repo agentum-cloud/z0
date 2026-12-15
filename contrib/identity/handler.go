@@ -245,7 +245,7 @@ func (m *Module) checkLogin(r *http.Request, email, password string) (userID str
 		}
 		return "", loginBusy, 0
 	}
-	if !real || !match || acct.DisabledAt != nil || (!m.acct.allowUnverified.Get(ctx) && acct.EmailVerifiedAt == nil) {
+	if !real || !match || !acct.canAct || (!m.acct.allowUnverified.Get(ctx) && acct.EmailVerifiedAt == nil) {
 		return "", loginRefused, 0
 	}
 	if rehash {

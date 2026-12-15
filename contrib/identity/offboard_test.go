@@ -133,7 +133,7 @@ func TestAnIssueRacingAMarkIsRefusedOrDead(t *testing.T) {
 						t.Fatal(err)
 					}
 				})
-				if n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND revoked_at IS NULL AND created_at > "+cutS("$1::uuid"), uid); n != 0 {
+				if n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND revoked_at IS NULL AND created_at > identity.cut('S', $1::uuid)", uid); n != 0 {
 					t.Errorf("%d tokens live above the mark (the issue: %v)", n, err)
 				}
 			})

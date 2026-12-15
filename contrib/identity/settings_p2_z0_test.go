@@ -77,7 +77,7 @@ func TestMFAConfirmTTLIsASetting(t *testing.T) {
 		_, tk := r.user(t, email)
 		tok := s(tk, "access_token")
 		secret := r.enroll(t, tok)
-		r.sql(t, `UPDATE identity.mfa SET created_at = now() - interval '2 minutes' WHERE confirmed_at IS NULL`)
+		r.sql(t, `UPDATE identity.mfa SET created_at = now() - interval '2 minutes' WHERE NOT identity.factor_on(user_id)`)
 		r.sql(t, `DELETE FROM identity.attempt`)
 		c, _, _ := r.do(t, "POST", "/auth/mfa/totp/confirm", tok, `{"code":"`+r.code(t, secret, 0)+`"}`)
 		return c

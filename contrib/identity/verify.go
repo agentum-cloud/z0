@@ -18,12 +18,12 @@ import (
 )
 
 // judgeable is a challenge o that a guess may be judged against ($1 its id, $2 the address, $3 the purpose): it exists, is not used, not
-// expired, has judged fewer guesses than the parameter attempts (identity.otp.attempts), is of this address and of EXACTLY this purpose, and, for a change, is of a session that still
-// lives (the family has a row that is neither revoked nor expired).
+// expired, has judged fewer guesses than the parameter attempts (identity.otp.attempts), is of this address and of EXACTLY this purpose, made above the
+// cut S of its user, and, for a change, is of a session that still lives (the family has a live row, identity.session_live).
 func judgeable(attempts string) string {
 	return `o.id_digest = $1 AND o.email = $2 AND o.purpose = $3 AND o.used_at IS NULL AND o.expires_at > now() AND o.attempts < ` + attempts + `
-  AND o.created_at > ` + cutS(`coalesce(o.user_id, (SELECT t.actor FROM identity.token t WHERE t.family = o.family LIMIT 1))`) + `
-  AND (o.purpose <> 'change' OR EXISTS (SELECT 1 FROM identity.token t WHERE t.family = o.family AND t.revoked_at IS NULL AND t.expires_at > now()))`
+  AND o.created_at > identity.cut('S', ` + ownerExpr + `)
+  AND (o.purpose <> 'change' OR EXISTS (SELECT 1 FROM identity.token t WHERE t.family = o.family AND identity.session_live(t, NULL)))`
 }
 
 // lockSQL takes the row of the user of a judgeable challenge, before anything else (see deleteOpenCodes). A guess that cannot be judged
@@ -211,12 +211,13 @@ const purposeChange = "change"
 func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string, signup bool, hash string, typed *string, k kept) (out outcome, old string, err error) {
 	tx := dtx.SQL()
 	var emailKey string
-	var v, d *time.Time
-	err = tx.QueryRow(ctx, `SELECT email, email_key, email_verified_at, disabled_at FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &emailKey, &v, &d)
+	var v *time.Time
+	var canAct bool
+	err = tx.QueryRow(ctx, `SELECT email, email_key, email_verified_at, identity.can_act(id) FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &emailKey, &v, &canAct)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return refusedCode, "", nil
 	}
-	if err != nil || d != nil {
+	if err != nil || !canAct {
 		return refusedCode, "", err
 	}
 	switch purpose {
@@ -229,7 +230,7 @@ func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string
 				return refusedCode, "", cmp.Or(e, errDoorClosed)
 			}
 		}
-		if err = m.markVerified(ctx, dtx, userID, signup); err == nil && signup && k.pair.sub != "" {
+		if err = m.markVerified(dtx, userID, signup); err == nil && signup && k.pair.sub != "" {
 			if err = refuseAtCut(dtx, userID); err == nil {
 				_, err = dtx.Create("login_identity", map[string]any{"issuer": k.pair.iss, "subject": k.pair.sub, "user_id": userID})
 			}
@@ -238,17 +239,16 @@ func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string
 		if emailKey != key {
 			return refusedCode, "", nil
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
-			ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`, userID, hash); err != nil {
+		if _, err = tx.Exec(ctx, setPassword, userID, hash); err != nil {
 			return refusedCode, "", err
 		}
 		// ONE patch of the user: the instant of the credential change, which stops every older key and grant at the commit, and the address
-		// verified when it was not
+		// verified when it was not; the second factor stays (only the proof of an address, markVerified, clears it)
 		set := map[string]any{}
 		if v == nil {
 			set["email_verified_at"] = instant(dtx)
 		}
-		err = m.endCredentialsOf(dtx, userID, "proof", set)
+		err = m.endCredentialsOf(dtx, userID, "proof", set, false)
 	case purposeChange:
 		address := key // a row of this module always has the address as typed
 		if typed != nil {

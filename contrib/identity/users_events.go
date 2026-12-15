@@ -6,7 +6,6 @@ package identity
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -19,11 +18,11 @@ import (
 // with no app (AddUser, ResetSecondFactor, `init --owner`) leaves none.
 
 // markFactor makes the action confirm_factor (on) or remove_factor of a user, in the module's Do for the person userID: the write of the user that
-// goes with the row of identity.mfa confirmed or deleted in the same transaction (the Hook of the user stamps or clears mfa_confirmed_at). A
-// removal writes nothing when the field is already empty.
+// goes with the row of identity.mfa confirmed or deleted in the same transaction (the Hook of the user stamps or clears mfa_confirmed_at, the one copy
+// of "a factor is on"). A removal writes nothing when no factor is on (identity.factor_on).
 func (m *Module) markFactor(ctx context.Context, dtx z0.Tx, userID string, on bool) error {
-	var have *time.Time
-	err := dtx.SQL().QueryRow(ctx, `SELECT mfa_confirmed_at FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&have)
+	var have bool
+	err := dtx.SQL().QueryRow(ctx, `SELECT identity.factor_on(id) FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&have)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -33,7 +32,7 @@ func (m *Module) markFactor(ctx context.Context, dtx z0.Tx, userID string, on bo
 	if on {
 		return actUser(dtx, userID, "confirm_factor", nil)
 	}
-	if have == nil {
+	if !have {
 		return nil
 	}
 	return actUser(dtx, userID, "remove_factor", nil)

@@ -49,9 +49,10 @@ const doorProofMigration = "20270101000002_identity_door_proof.sql"
 // functions identity.grant_ended, identity.issued_max and identity.key_minter_check on the new names: New refuses a database without them.
 const edgesMigration = "20270101000003_identity_edges.sql"
 
-// sessionExtendMigration is the file whose trigger raises a session record's expires_at with each token a refresh inserts into its family, so that the prune
-// ends only the records whose family is over: New refuses a database without the trigger token_session_extend of identity.token that calls it.
-const sessionExtendMigration = "20270101000004_identity_session_extend.sql"
+// predicatesMigration is the file of the module's predicates (identity.cut, can_act, session_live, login_fresh, factor_on, holds_credential,
+// session_listed, end_credentials) and of the trigger token_session_settle, which keeps a session record with its family (it raises the record's end
+// with each token a refresh inserts, and ends the record when its family has no unrevoked row): New refuses a database without them.
+const predicatesMigration = "20270103000000_identity_predicates.sql"
 
 // keyMinterMigration is the file whose trigger function holds a key's scopes and audience within its minter's token at the mint, and at an
 // activate asks only that the activator's token is live: core makes and activates the key, the Hook no longer checks it. New refuses a
@@ -166,8 +167,9 @@ const probeSQL = `SELECT
 		  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'actor_id' AND data_type = 'uuid')
 		  AND EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.key_minter_check') AND prosrc LIKE '%actor_id%')
 		  AND EXISTS (SELECT 1 FROM pg_proc WHERE oid = to_regproc('identity.issued_max') AND prosrc LIKE '%actor_id%')
-		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('identity.token') AND tgname = 'token_session_extend' AND NOT tgisinternal
-		    AND tgenabled <> 'D' AND tgfoid = to_regproc('identity.session_extend'))`
+		  AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass('identity.token') AND tgname = 'token_session_settle' AND NOT tgisinternal
+		    AND tgenabled <> 'D' AND tgfoid = to_regproc('identity.session_settle'))
+		  AND to_regprocedure('identity.holds_credential(uuid, float8)') IS NOT NULL AND to_regprocedure('identity.session_listed(public.sessions, float8)') IS NOT NULL`
 
 // New checks that the tables exist in the database of pool (the table users and the schema identity: see [Migrations]) and
 // starts the module. pool must be the primary: the throttle counts its own commits.
@@ -221,7 +223,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		return nil, errors.New("identity: the table identity.proof_used or the column signup_client of identity.otp do not exist: apply " + doorProofMigration + " of identity.Migrations() (a proof of a sign-up or an accept works once, and a verify asks its client's mode again)")
 	}
 	if !edges {
-		return nil, errors.New("identity: the columns public.sessions.user_id and public.api_keys.actor_id (uuid, edges to users) or the functions identity.key_minter_check and identity.issued_max on them or the trigger token_session_extend of identity.token (the function identity.session_extend) do not exist: apply " + edgesMigration + " and " + sessionExtendMigration + " of identity.Migrations() (a session, a key, a grant and a client name their user by an edge; a user's delete ends what is theirs; a refresh keeps the session's record alive)")
+		return nil, errors.New("identity: the columns public.sessions.user_id and public.api_keys.actor_id (uuid, edges to users), the functions identity.key_minter_check and identity.issued_max on them, the predicates of the module or the trigger token_session_settle of identity.token (the function identity.session_settle) do not exist: apply " + edgesMigration + " and " + predicatesMigration + " of identity.Migrations() (a session, a key, a grant and a client name their user by an edge; a user's delete ends what is theirs; a session record follows its family)")
 	}
 	if cfg.SignupOpen && cfg.Issuer != "" {
 		return nil, errors.New("identity: Config.SignupOpen is the global switch of a module without the provider: with Config.Issuer the mode of each client (the field signup of oauth_clients, which a static client's seed record gives) decides who may sign up")

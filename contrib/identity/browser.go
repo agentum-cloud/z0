@@ -32,8 +32,24 @@ type bsession struct {
 	digest   []byte
 }
 
-// browser reads the session of the request's cookie: live (not revoked, within both lifetimes), of a user who is neither disabled nor
-// deleted. The last use is written at most once a minute. ok is false for no cookie or one that is not live.
+// browserSQL reads a browser session by its digest ($1): live (identity.session_live, $2 the idle limit in seconds), and whether its last use is a
+// minute old.
+const browserSQL = `SELECT t.actor::text, t.auth_time, t.amr, t.principal_kind, t.used_at IS NULL OR t.used_at < now() - interval '1 minute'
+	FROM identity.token t WHERE t.digest = $1 AND t.kind = 'browser' AND identity.session_live(t, $2)`
+
+// touchSQL writes the use of a browser session ($1 its digest) only while it is live under the idle limit ($2) read in the use's own transaction:
+// a session that timed out between the read and the write, or whose limit was lowered, is not revived. The trigger identity.session_settle writes the
+// record's last use in the same transaction.
+// Law: IdentityPredicates.touch_unchecked_revives
+const touchSQL = `UPDATE identity.token t SET used_at = now() WHERE t.digest = $1 AND t.kind = 'browser' AND identity.session_live(t, $2)`
+
+// endBrowserSQL is the ONE end of a browser session by its digest ($1): a logout, and a login that replaces the session of the request.
+const endBrowserSQL = `UPDATE identity.token SET revoked_at = now() WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL`
+
+// browser reads the session of the request's cookie: live (identity.session_live: not revoked, within its absolute end and the idle limit the setting
+// says now, of a user who can act, above the user's cut S). The last use is written at most once a minute, by a write that holds only while the session is
+// live (touchSQL): a use that finds it dead at its write is no use, and the session is not live. ok is false for no cookie or one that is not live.
+// Law: IdentityPredicates.browser_sites_agree
 func (m *Module) browser(r *http.Request) (bs bsession, ok bool, err error) {
 	ck, e := r.Cookie(cookieSession)
 	if e != nil || !shaped(ck.Value, prefixBrowser) {
@@ -43,12 +59,7 @@ func (m *Module) browser(r *http.Request) (bs bsession, ok bool, err error) {
 	bs.digest = digestOf(ck.Value)
 	var kind string
 	var stale bool
-	err = m.pool.QueryRow(ctx, `SELECT t.actor::text, t.auth_time, t.amr, t.principal_kind, t.used_at IS NULL OR t.used_at < now() - interval '1 minute'
-		FROM identity.token t JOIN users u ON u.id = t.actor
-		WHERE t.digest = $1 AND t.kind = 'browser' AND t.revoked_at IS NULL AND t.expires_at > now()
-		  AND coalesce(t.used_at, t.created_at) > now() - $2::float8 * interval '1 second' AND u.disabled_at IS NULL AND u.deleted_at IS NULL
-			  AND t.created_at > `+cutS("t.actor"),
-		bs.digest, m.prov.browserIdle.Get(ctx).Seconds()).Scan(&bs.actor, &bs.authTime, &bs.amr, &kind, &stale)
+	err = m.pool.QueryRow(ctx, browserSQL, bs.digest, m.idle(ctx)).Scan(&bs.actor, &bs.authTime, &bs.amr, &kind, &stale)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bs, false, nil
 	}
@@ -60,15 +71,25 @@ func (m *Module) browser(r *http.Request) (bs bsession, ok bool, err error) {
 		return bs, false, nil
 	}
 	if stale {
+		var used bool
 		if e := m.serializable(ctx, false, func(tx pgx.Tx) error {
-			_, e := tx.Exec(ctx, `UPDATE identity.token SET used_at = now() WHERE digest = $1`, bs.digest)
+			tag, e := tx.Exec(ctx, touchSQL, bs.digest, m.idle(ctx))
+			used = tag.RowsAffected() == 1
 			return e
 		}); e != nil {
 			slog.Warn("identity: the last use of a browser session was not written", "error", e)
+		} else if !used {
+			return bsession{}, false, nil
 		}
 	}
 	return bs, true, nil
 }
+
+// idle is the idle limit of a browser session in seconds, the setting identity.browser.idle_ttl as it is now: every check reads it, both ways (a lowered
+// limit ends an unused session at once, a raised one applies to the sessions the hourly prune has not yet removed).
+// Law: IdentityPredicates.idle_witness
+// Law: IdentityPredicates.idle_raise_revives
+func (m *Module) idle(ctx context.Context) float64 { return m.prov.browserIdle.Get(ctx).Seconds() }
 
 // newBrowser makes the id of the session of a login. write inserts its row in tx and ends the old session of the request, if any, in the
 // same transaction (a new id at every login: a session id planted before the login is no use after it); set gives the browser the cookie,
@@ -86,12 +107,13 @@ func (m *Module) newBrowser(r *http.Request) (write func(dtx z0.Tx, actor string
 			return e
 		}
 		if old != nil && shaped(old.Value, prefixBrowser) {
-			if _, e := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL`, digestOf(old.Value)); e != nil {
+			if _, e := tx.Exec(ctx, endBrowserSQL, digestOf(old.Value)); e != nil {
 				return e
 			}
 		}
 		if e := wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, used_at, principal_kind, created_at)
-			SELECT $1, gen_random_uuid(), 'browser', $2, $3, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', now(), 'person', $6 WHERE `+canActSQL("$3"),
+			SELECT $1, gen_random_uuid(), 'browser', $2, $3, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', now(), 'person', $6
+			WHERE identity.can_act($3::uuid) AND $6::timestamptz > identity.cut('S', $3::uuid)`,
 			d, fam, actor, amr, abs.Seconds(), z0.At(ctx))); e != nil { // created_at is the instant of the request, the one clock of the marks
 			return e
 		}
@@ -131,17 +153,22 @@ func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr
 	return nil
 }
 
-// browserLive reads the session again inside tx and says whether it is still live (a logout or a reset that committed before is seen). The
-// user, the login time, the methods and the kind it returns are the row's of this transaction, never what the request read before it.
-func browserLive(ctx context.Context, tx pgx.Tx, digest []byte) (bs bsession, live bool, err error) {
+// browserLive reads the session again inside tx and says whether it is still live (identity.session_live, idle the limit in seconds: a logout, a
+// reset or a timeout that came before is seen). The user, the login time, the methods and the kind it returns are the row's of this transaction, never
+// what the request read before it.
+// Law: IdentityPredicates.browserLive_drops_idle
+func browserLive(ctx context.Context, tx pgx.Tx, digest []byte, idle float64) (bs bsession, live bool, err error) {
 	var kind string
-	err = tx.QueryRow(ctx, `SELECT t.actor::text, t.auth_time, t.amr, t.principal_kind FROM identity.token t JOIN users u ON u.id = t.actor
-		WHERE t.digest = $1 AND t.kind = 'browser' AND t.revoked_at IS NULL AND t.expires_at > now() AND u.disabled_at IS NULL AND u.deleted_at IS NULL
-		AND t.created_at > `+cutS("t.actor"),
-		digest).Scan(&bs.actor, &bs.authTime, &bs.amr, &kind)
+	var stale bool
+	err = tx.QueryRow(ctx, browserSQL, digest, idle).Scan(&bs.actor, &bs.authTime, &bs.amr, &kind, &stale)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bs, false, nil
 	}
 	bs.digest, bs.kind = digest, z0.ParseKind(kind)
 	return bs, err == nil && bs.kind != z0.KindUnknown, err
 }
+
+// freshBrowser reads whether the browser session of a digest ($1) is a live one (identity.session_live, $2 the idle limit) whose login is at most $3
+// seconds old (identity.login_fresh): the age a sensitive act asks (reauthWindow) and the consent's max_age.
+// Law: IdentityPredicates.freshBrowser_reads_less
+const freshBrowser = `SELECT EXISTS (SELECT 1 FROM identity.token t WHERE t.digest = $1 AND t.kind = 'browser' AND identity.login_fresh(t, $2, $3))` // #nosec G101 -- a SQL query

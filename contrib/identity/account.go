@@ -72,13 +72,14 @@ type tokenRow struct {
 	fresh  bool
 }
 
-// tokenOf is the one read, in tx, of the access token tokenID of the user actor, for the routes of a caller. found is false
-// for a token that is revoked, expired, not the actor's or of a user who is disabled or deleted.
+// tokenOf is the one read, in tx, of the access token tokenID of the user actor, for the routes of a caller: a live row (identity.session_live), and
+// whether its login is fresh (identity.login_fresh, at most reauthWindow old). found is false for a token that is revoked, expired, not the actor's, of
+// a user who is disabled or deleted, or at or below the user's cut S.
+// Law: IdentityPredicates.reauth_boundary
 func tokenOf(ctx context.Context, tx pgx.Tx, tokenID, actor string) (t tokenRow, found bool, err error) {
-	err = tx.QueryRow(ctx, `SELECT t.family::text, coalesce(t.auth_time > now() - $2::float8 * interval '1 second', false)
-		FROM identity.token t JOIN users u ON u.id = t.actor
-		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor::text = $3 AND t.revoked_at IS NULL AND t.expires_at > now()
-		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL AND t.created_at > `+cutS("t.actor"), tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh)
+	err = tx.QueryRow(ctx, `SELECT t.family::text, identity.login_fresh(t, NULL, $2) FROM identity.token t
+		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor::text = $3 AND identity.session_live(t, NULL)`,
+		tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return tokenRow{}, false, nil
 	}
@@ -163,6 +164,10 @@ func (m *Module) reauth(w http.ResponseWriter, r *http.Request, kind string, p z
 	return c, true
 }
 
+// setPassword is the ONE write of a user's password ($1 the user, $2 the hash): a change and a reset.
+const setPassword = `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
+	ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`
+
 // passwordBody is the body of POST /users/{id}/change_password: the route's document and the handler's read are this one declaration. The
 // floor of the Body is the least the setting identity.password.min_length can be (the running minimum is [Module.passwordOK]'s) and the
 // ceiling is in characters, below the 1024 bytes [maxPassword] that [Module.reauth] and the hash keep.
@@ -217,11 +222,10 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 		if e = actUser(dtx, c.id, "change_password", map[string]any{"credentials_changed_at": stamp}); e != nil {
 			return nil, e
 		}
-		if _, e := tx.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
-			ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`, c.id, hash); e != nil {
+		if _, e := tx.Exec(ctx, setPassword, c.id, hash); e != nil {
 			return nil, e
 		}
-		if _, e := revokeOthers(ctx, tx, c.id, t.family); e != nil {
+		if _, e := revokeOthers(ctx, tx, c.id, t.family, m.idle(ctx)); e != nil {
 			return nil, e
 		}
 		if e = revokeClientTokens(ctx, tx, c.id); e != nil { // the applications' tokens end at the commit, whatever the deletes after it do

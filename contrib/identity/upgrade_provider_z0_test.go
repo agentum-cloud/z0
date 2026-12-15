@@ -15,9 +15,9 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// New refuses a database that has the function identity.session_extend but not its trigger on identity.token (G5e delta L-d3): without the
-// trigger a refresh no longer raises the session's record, and the prune would end a family that still refreshes.
-func TestNewRefusesADatabaseWithoutTheSessionExtendTrigger(t *testing.T) {
+// New refuses a database that has the function identity.session_settle but not its trigger on identity.token (G5e delta L-d3): without the
+// trigger a refresh no longer raises the session's record, and a revoke leaves an ended family's record listed.
+func TestNewRefusesADatabaseWithoutTheSessionSettleTrigger(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	ctx := context.Background()
@@ -28,11 +28,12 @@ func TestNewRefusesADatabaseWithoutTheSessionExtendTrigger(t *testing.T) {
 		}
 		return err
 	}
-	r.exec(t, `DROP TRIGGER token_session_extend ON identity.token`)
-	if err := start(); err == nil || !strings.Contains(err.Error(), "20270101000004_identity_session_extend.sql") {
+	r.exec(t, `DROP TRIGGER token_session_settle ON identity.token`)
+	if err := start(); err == nil || !strings.Contains(err.Error(), "20270103000000_identity_predicates.sql") {
 		t.Fatalf("New with the function and no trigger: %v, want a refusal naming the file", err)
 	}
-	r.exec(t, `CREATE TRIGGER token_session_extend AFTER INSERT ON identity.token FOR EACH ROW EXECUTE FUNCTION identity.session_extend()`)
+	r.exec(t, `CREATE TRIGGER token_session_settle AFTER INSERT OR UPDATE OF revoked_at, expires_at, used_at ON identity.token FOR EACH ROW
+		WHEN (NEW.client_id IS NULL AND NEW.kind IN ('access', 'refresh', 'browser')) EXECUTE FUNCTION identity.session_settle()`)
 	if err := start(); err != nil {
 		t.Fatalf("New with the trigger back: %v", err)
 	}

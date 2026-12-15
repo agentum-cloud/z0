@@ -59,20 +59,19 @@ func shaped(token, prefix string) bool {
 func invalidToken() error { return fmt.Errorf("identity: %w", z0.ErrInvalidToken) }
 
 // The statements of the Verifier: one SELECT each, by the digest, in the autocommit of the pool (no transaction: an open write
-// transaction of anyone is not waited for). A token is valid iff its row is not revoked, not expired and its user is neither disabled nor deleted;
-// a key also iff it was made after the last change of its owner's credentials (users.credentials_changed_at).
+// transaction of anyone is not waited for). An access token is valid iff its row is live (identity.session_live: not revoked, not expired, its user can
+// act, made above the user's cut S); a key iff it is active and unexpired, its user can act (identity.can_act) and it was made above the user's cut K.
 const (
 	selAccess = `SELECT t.id, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), t.expires_at, t.family::text
-		FROM identity.token t JOIN users u ON u.id = t.actor
-		WHERE t.digest = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
-		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL AND t.created_at > ` + cutSHead + "t.actor" + cutTail
+		FROM identity.token t WHERE t.digest = $1 AND t.kind = 'access' AND identity.session_live(t, NULL)`
 	// the digest of a key is the lowercase hex of the SHA-256 of the whole key, as core's Digest field stores it; a pending key has none. A key is
-	// refused while its user is disabled (u.disabled_at) and made before the last credential change or factor reset (cutK): a disable ends no key
+	// refused while its user is disabled (identity.can_act, beside the cut: a disable is not in cut K, and ends no key) and when made at or below the
+	// last credential change or factor reset (cut K)
+	// Law: IdentityPredicates.key_needs_canAct
 	selKey = `SELECT k.id, k.actor_id::text, k.scopes, k.audience, coalesce(k.kind, ''), k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute', k.expires_at
-		FROM api_keys k JOIN users u ON u.id = k.actor_id
+		FROM api_keys k
 		WHERE k.digest = $1 AND k.status = 'active' AND k.deleted_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
-		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL
-		  AND k.created_at > ` + cutKHead + "k.actor_id" + cutTail
+		  AND identity.can_act(k.actor_id) AND k.created_at > identity.cut('K', k.actor_id)`
 )
 
 // SKIP LOCKED: a transaction that holds the row (a rename, a revoke) is not waited for: the next use writes. It leaves the version

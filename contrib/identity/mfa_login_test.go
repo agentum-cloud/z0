@@ -35,7 +35,10 @@ func factorOf(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, confirmed
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec(t, pool, `INSERT INTO identity.mfa (user_id, sealed, confirmed_at) VALUES ($1, $2, CASE WHEN $3 THEN now() END)`, uid, sealed, confirmed)
+	exec(t, pool, `INSERT INTO identity.mfa (user_id, sealed) VALUES ($1, $2)`, uid, sealed)
+	if confirmed { // the one copy of "a factor is on" (F11)
+		exec(t, pool, `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`, uid)
+	}
 	for _, c := range recovery {
 		d := sha256.Sum256([]byte(c))
 		exec(t, pool, `INSERT INTO identity.recovery (user_id, digest) VALUES ($1, $2)`, uid, d[:])
@@ -315,7 +318,7 @@ func TestMFAConfirmAgainstLogins(t *testing.T) {
 		})
 	}
 	if err := m.serializable(context.Background(), false, func(tx pgx.Tx) error {
-		_, e := tx.Exec(context.Background(), `UPDATE identity.mfa SET confirmed_at = now()`)
+		_, e := tx.Exec(context.Background(), `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`, uid)
 		return e
 	}); err != nil {
 		t.Fatal(err)

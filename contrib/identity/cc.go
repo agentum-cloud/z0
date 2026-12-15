@@ -40,7 +40,7 @@ func (m *Module) clientGrant(w http.ResponseWriter, r *http.Request, c client, f
 		kind := z0.ParseKind(cur.ceiling)
 		var live bool
 		if ok && cur.method != authNone && cur.actor != "" && (kind == z0.KindAgent || kind == z0.KindService) {
-			if e = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id::text = $1 AND disabled_at IS NULL AND deleted_at IS NULL)`, cur.actor).Scan(&live); e != nil {
+			if e = tx.QueryRow(ctx, `SELECT identity.can_act($1::uuid)`, cur.actor).Scan(&live); e != nil {
 				return e
 			}
 		}

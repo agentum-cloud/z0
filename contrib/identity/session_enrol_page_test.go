@@ -95,7 +95,7 @@ func TestPageForcedEnrol(t *testing.T) {
 	if err := p.QueryRow(t.Context(), `SELECT amr FROM identity.token WHERE digest = $1 AND kind = 'browser'`, digestOf(a.cookies[cookieSession])).Scan(&amr); err != nil || strings.Join(amr, " ") != "pwd otp mfa" {
 		t.Fatalf("the session's amr: %v %v", amr, err)
 	}
-	if n := countWhere(t, p, "identity.mfa", `user_id = $1 AND confirmed_at IS NOT NULL`, uid); n != 1 {
+	if n := countWhere(t, p, "identity.mfa", `user_id = $1 AND identity.factor_on(user_id)`, uid); n != 1 {
 		t.Errorf("%d confirmed factors", n)
 	}
 	if n := countWhere(t, p, "identity.token", `kind = 'enrol' AND used_at IS NULL`); n != 0 {
@@ -310,7 +310,7 @@ func TestPageEnrolCSRF(t *testing.T) {
 	if n := countWhere(t, p, "identity.token", `kind = 'enrol' AND attempts = 0 AND used_at IS NULL`); n != 1 {
 		t.Errorf("the challenge was touched: %d untouched rows", n)
 	}
-	if n := countWhere(t, p, "identity.mfa", `confirmed_at IS NOT NULL`); n != 0 {
+	if n := countWhere(t, p, "identity.mfa", `identity.factor_on(user_id)`); n != 0 {
 		t.Errorf("%d factors confirmed", n)
 	}
 }

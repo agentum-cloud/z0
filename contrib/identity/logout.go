@@ -186,7 +186,7 @@ func (m *Module) signOut(w http.ResponseWriter, r *http.Request, l logoutReq) {
 	if ck, err := r.Cookie(cookieSession); err == nil {
 		if shaped(ck.Value, prefixBrowser) {
 			if err := m.serializable(r.Context(), false, func(tx pgx.Tx) error {
-				_, e := tx.Exec(r.Context(), `UPDATE identity.token SET revoked_at = now() WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL`, digestOf(ck.Value))
+				_, e := tx.Exec(r.Context(), endBrowserSQL, digestOf(ck.Value))
 				return e
 			}); err != nil {
 				busyPage(w, err)

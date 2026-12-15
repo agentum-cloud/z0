@@ -86,32 +86,12 @@ var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: 
 	{Resource: "user", Op: "enrol_factor"}, {Resource: "user", Op: "regenerate_recovery"}, {Resource: "user", Op: "start_link"}, {Resource: "user", Op: "link"},
 	{Resource: "user", Op: "factor_reset"}}, userConfirms...)
 
-// cutS is the SQL scalar of the instant at or before which a login row (a token, a browser session, a pending step, an open code) of the user whose
-// uuid is the expression id is dead: the later of the two marks. A row is live only when its instant is strictly above it. No mark is -infinity.
-func cutS(id string) string { return cutSHead + id + cutTail }
-
-// cutSHead, cutKHead and cutTail are the text of cutS and cutK, constants so a statement built of them stays a constant (z0vet's txonly
-// reads a pool's SELECT only when its text is known).
-const (
-	cutSHead = `coalesce((SELECT greatest(cu.sessions_valid_after, cu.factors_reset_at) FROM users cu WHERE cu.id = `
-	cutKHead = `coalesce((SELECT greatest(cu.credentials_changed_at, cu.factors_reset_at) FROM users cu WHERE cu.id = `
-	cutTail  = `), '-infinity')`
-)
-
-// cutK is cutS for a key and a grant: the later of the last credential change and the last factor reset. A disable or end_sessions is not in it:
-// a key and a grant are refused while the user is disabled (every use reads disabled_at) and work again after an enable.
-func cutK(id string) string { return cutKHead + id + cutTail }
-
-// cutF is cutS for a second factor: its last reset only.
-func cutF(id string) string {
-	return `coalesce((SELECT cu.factors_reset_at FROM users cu WHERE cu.id = ` + id + `), '-infinity')`
-}
-
-// confirmedLive is the condition on identity.mfa that its factor is confirmed after the last reset: a factor at or before factors_reset_at reads as none.
-var confirmedLive = `confirmed_at IS NOT NULL AND confirmed_at > ` + cutF("user_id")
-
-// recoveryLive is the condition on identity.recovery that the confirmed factor of the user $1 is live: the codes of a factor a reset ended are dead with it.
-var recoveryLive = `EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND ` + confirmedLive + `)`
+// The predicates of the module are SQL functions of migrations/20270103000000_identity_predicates.sql, one each, which every statement calls (Law:
+// IdentityPredicates.cut_spellings): identity.cut(k, user) is the instant at or below which a row of kind k of the user is dead ('S' a login row: a token,
+// a browser session, a pending step, an open code; 'K' a key, a grant or a link: a disable is not in it, a key and a grant are refused while the user
+// is disabled and work again after an enable; 'F' a second factor), identity.can_act(user), identity.session_live(token, idle),
+// identity.login_fresh(token, idle, w), identity.factor_on(user), identity.holds_credential(user, idle), identity.session_listed(session, idle) and
+// identity.end_credentials(user, proof).
 
 // marksOf are the marks each action of an administrator writes at its commit: the Hook sets each to the instant of the request (the trigger
 // identity.mark_floor raises it above every row issued before it), whatever the body says.
@@ -148,10 +128,11 @@ func (m *Module) credentialsStamp(ctx context.Context, db queryer, userID string
 	return stamp(at), err
 }
 
-// endCredentialsOf is the ONE end of a user's credentials, in the Do of a password reset and of the proof of an address that had a password: it stamps
-// the user (credentials_changed_at, with set), makes the action of the user ONCE (a record is written once in a Do), revokes every token of the user,
-// deletes the open codes and deletes the user's keys, grants and links ([Module.cutRows]), all in that one transaction.
-func (m *Module) endCredentialsOf(dtx z0.Tx, userID, action string, set map[string]any) error {
+// endCredentialsOf is the ONE end of a user's credentials, in the Do of a password reset and of the proof of an address: it stamps the user
+// (credentials_changed_at, with set), makes the action of the user ONCE (a record is written once in a Do), revokes every token of the user and deletes
+// the open codes (identity.end_credentials; for the proof of an address, proof, also the password, the second factor and its codes), and deletes the
+// user's keys, grants and links ([Module.cutRows]), all in that one transaction.
+func (m *Module) endCredentialsOf(dtx z0.Tx, userID, action string, set map[string]any, proof bool) error {
 	stamp, err := m.credentialsStamp(dtx.Context(), dtx.SQL(), userID)
 	if err != nil {
 		return err
@@ -163,10 +144,7 @@ func (m *Module) endCredentialsOf(dtx z0.Tx, userID, action string, set map[stri
 	if err = actUser(dtx, userID, action, set); err != nil {
 		return err
 	}
-	if err = revokeTokensOf(dtx.Context(), dtx.SQL(), userID); err != nil {
-		return err
-	}
-	if err = deleteOpenCodes(dtx.Context(), dtx.SQL(), userID); err != nil {
+	if _, err = dtx.SQL().Exec(dtx.Context(), `SELECT identity.end_credentials($1::uuid, $2)`, userID, proof); err != nil {
 		return err
 	}
 	return m.cutRows(dtx, userID)
@@ -211,18 +189,16 @@ func refuseAtCut(dtx z0.Tx, userID string) error {
 	return nil
 }
 
-// canActSQL is the ONE condition of every statement that issues a credential (a pair of tokens, a browser session, a code, a second step, an
-// enrolment; the key's trigger identity.key_minter_check holds the same two tests): the user is neither disabled nor gone, read in the transaction
-// that inserts, so a disable that commits between the read and the commit of the issue makes a cycle of SERIALIZABLE and one of the two aborts. actor is
-// the parameter of the user ("$3"). A statement that inserted no row was refused: [errCannotAct].
-func canActSQL(actor string) string {
-	return `EXISTS (SELECT 1 FROM users WHERE id = ` + actor + `::uuid AND disabled_at IS NULL AND deleted_at IS NULL)`
-}
+// Every statement that issues a login row (a pair of tokens, a browser session, a code, a second step, an enrolment) inserts only WHERE
+// identity.can_act(user) AND created_at > identity.cut('S', user), read in the transaction that inserts: a disable or a mark that commits between the read
+// and the commit of the issue makes a cycle of SERIALIZABLE and one of the two aborts, and a row stamped at or below the mark (a replica whose clock lags)
+// is not made. A statement that inserted no row was refused: [errCannotAct].
+// Law: IdentityPredicates.login_at_cut_breaks
 
-// errCannotAct is an issue of a credential for a user who is disabled or gone.
-var errCannotAct = errors.New("identity: the user is disabled or gone: nothing was issued")
+// errCannotAct is an issue of a credential for a user who is disabled, gone or cut at the instant of the issue.
+var errCannotAct = errors.New("identity: the user is disabled or gone, or the issue is at or below the user's mark: nothing was issued")
 
-// wrote turns the answer of an issuing INSERT ... WHERE canActSQL into an error when it wrote no row.
+// wrote turns the answer of an issuing INSERT ... WHERE identity.can_act(...) into an error when it wrote no row.
 func wrote(tag pgconn.CommandTag, err error) error {
 	if err == nil && tag.RowsAffected() == 0 {
 		return errCannotAct
@@ -311,6 +287,7 @@ type Account struct {
 	EmailKey        string
 	EmailVerifiedAt *time.Time
 	DisabledAt      *time.Time
+	canAct          bool // identity.can_act, as the login reads it
 }
 
 // EmailKey returns the match key of an address, or [ErrInvalidEmail]. The rule is the narrowest that is safe: an address of
@@ -416,10 +393,10 @@ func createUser(tx z0.Tx, id, email, key string, verified bool) (gotID string, m
 func (m *Module) account(ctx context.Context, key string) (a Account, hash string, ok bool, err error) {
 	err = m.serializable(ctx, true, func(tx pgx.Tx) error {
 		a, hash, ok = Account{}, "", false
-		e := tx.QueryRow(ctx, `SELECT u.id, u.email, u.email_key, u.email_verified_at, u.disabled_at, coalesce(p.hash, '')
+		e := tx.QueryRow(ctx, `SELECT u.id, u.email, u.email_key, u.email_verified_at, u.disabled_at, identity.can_act(u.id), coalesce(p.hash, '')
 			FROM users u LEFT JOIN identity.password p ON p.user_id = u.id
 			WHERE u.email_key = $1 AND u.deleted_at IS NULL`, key).
-			Scan(&a.ID, &a.Email, &a.EmailKey, &a.EmailVerifiedAt, &a.DisabledAt, &hash)
+			Scan(&a.ID, &a.Email, &a.EmailKey, &a.EmailVerifiedAt, &a.DisabledAt, &a.canAct, &hash)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}
@@ -436,25 +413,23 @@ func conflict(err error) bool {
 }
 
 // markVerified, in the module's Do for the person userID (the action proof), sets email_verified_at of a user whose address is not verified yet (the
-// caller read it so). A password that was set before the address was verified may be a stranger's (an account pre-hijack: signing up with
-// another person's address), so it is deleted and every token of the user revoked in the same transaction, and the user is patched ONCE with the
-// address verified and the instant of the credential change (credentials_changed_at), and the keys, grants and links of the user are deleted in the same
-// transaction ([Module.endCredentialsOf]): the owner who proved the address sets a password of their own. The one exception is
-// signup: the proof made through the challenge the sign-up answered comes from the one who holds that challenge, who set the password, so only
-// the address is verified. The open challenges of the user go too, as for a reset.
-func (m *Module) markVerified(ctx context.Context, dtx z0.Tx, userID string, signup bool) error {
+// caller read it so). Whatever credentials the user holds may be a stranger's (an account pre-hijack: signing up with another person's address), so,
+// whatever they are, the password, the second factor (pending or on) and its recovery codes are deleted, mfa_confirmed_at cleared, every token of the user
+// revoked and the open challenges deleted in the same transaction, the user is patched ONCE with the address verified and the instant of the credential
+// change (credentials_changed_at), and the keys, grants and links of the user are deleted ([Module.endCredentialsOf]): the owner who proved the address
+// sets a password of their own and logs in with no second step. The one exception is signup: the proof made through the challenge the sign-up answered
+// comes from the one who holds that challenge, who set the password, so only the address is verified.
+// Law: IdentityPredicates.proofNew_clears_holds
+func (m *Module) markVerified(dtx z0.Tx, userID string, signup bool) error {
 	at := instant(dtx)
 	if signup {
 		return actUser(dtx, userID, "proof", map[string]any{"email_verified_at": at})
 	}
-	if _, err := dtx.SQL().Exec(ctx, `DELETE FROM identity.password WHERE user_id = $1`, userID); err != nil {
-		return err
-	}
-	return m.endCredentialsOf(dtx, userID, "proof", map[string]any{"email_verified_at": at})
+	return m.endCredentialsOf(dtx, userID, "proof", map[string]any{"email_verified_at": at}, true)
 }
 
-// deleteOpenCodes deletes the open challenges of a user, in tx: a reset, a change of password or of address, and the proof of an address
-// that was not verified, each end what a code of before could still do. A transaction that calls it locks the user's row (FOR NO KEY
+// deleteOpenCodes deletes the open challenges of a user, in tx: a change of password or of address end what a code of before could still do (a
+// reset and the proof of an address do it in identity.end_credentials). A transaction that calls it locks the user's row (FOR NO KEY
 // UPDATE) before anything else, so two of one user go one after the other: without it a proof holds its own code while the other
 // writer, who holds what the proof writes next, deletes that code: a deadlock, found only after deadlock_timeout, which spends half
 // the retry budget (409 contention under load).

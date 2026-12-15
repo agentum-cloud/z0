@@ -88,7 +88,7 @@ SELECT email FROM users WHERE id = $1::uuid`
 // through a client carries the client of the sign-up's challenge (signup_client, never the pair: a resend links nobody), so that its verify asks the
 // client's mode again as the sign-up's own code does; a reset is of an account that exists and carries none.
 const otpSQL = `
-WITH u AS (SELECT id, email FROM users WHERE email_key = $3 AND deleted_at IS NULL AND disabled_at IS NULL
+WITH u AS (SELECT id, email FROM users WHERE email_key = $3 AND deleted_at IS NULL AND identity.can_act(id)
            AND ($4::text = 'reset' OR email_verified_at IS NULL))
 INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, signup_client, expires_at, created_at)
 SELECT $1, $2, (SELECT id FROM u), $3, $4::text,

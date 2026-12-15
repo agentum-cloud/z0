@@ -64,9 +64,9 @@ func TestTheFloorOfAMarkIsAboveTheFactorAndTheCodeOfAClockThatLeads(t *testing.T
 		uid := signed(t, m, "ann@example.com", goodPassword, true)
 		recovery := strings.Repeat("R", recoveryChars)
 		factorOf(t, m, pool, uid, true, recovery)
-		exec(t, pool, `UPDATE identity.mfa SET confirmed_at = now() + interval '1 second' WHERE user_id = $1`, uid)
+		exec(t, pool, `UPDATE users SET mfa_confirmed_at = now() + interval '1 second' WHERE id = $1`, uid)
 		live := func() (factor, codes int) {
-			return countWhere(t, pool, "identity.mfa", "user_id = $1 AND "+confirmedLive, uid), countWhere(t, pool, "identity.recovery", "user_id = $1 AND used_at IS NULL AND "+recoveryLive, uid)
+			return countWhere(t, pool, "users", "id = $1 AND identity.factor_on(id)", uid), countWhere(t, pool, "identity.recovery", "user_id = $1 AND used_at IS NULL AND identity.factor_on(user_id)", uid)
 		}
 		if f, c := live(); f != 1 || c != 1 {
 			t.Fatalf("before the reset %d factors and %d recovery codes live: the test would prove nothing", f, c)

@@ -36,7 +36,8 @@ func factor(t *testing.T, m *Module, email string) (id string, secret []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec(t, m.pool, `INSERT INTO identity.mfa (user_id, sealed, confirmed_at) VALUES ($1, $2, now())`, a.ID, sealed)
+	exec(t, m.pool, `INSERT INTO identity.mfa (user_id, sealed) VALUES ($1, $2)`, a.ID, sealed)
+	exec(t, m.pool, `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`, a.ID)
 	return a.ID, secret
 }
 

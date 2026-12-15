@@ -75,11 +75,11 @@ func (m *Module) startLink(w http.ResponseWriter, r *http.Request) {
 // spendLink spends the nonce of a link ($1 its id digest, $2 the family of the caller's login, $3 the caller): one UPDATE of a challenge of purpose
 // link that is of this family and this user, unused, unexpired and made after the user's last mark. No row is a refusal.
 const spendLink = `UPDATE identity.otp SET used_at = now() WHERE id_digest = $1 AND purpose = 'link' AND family = $2::uuid AND user_id = $3::uuid
-	AND used_at IS NULL AND expires_at > now() AND created_at > ` + cutSHead + "$3::uuid" + cutTail
+	AND used_at IS NULL AND expires_at > now() AND created_at > identity.cut('S', $3::uuid)`
 
 // linkDead is the one read of a link's instant against the user's cut ($1 the instant, $2 the user): true when a link made at $1 would be at or
-// below cutK, so that it could never act (selLinked refuses it): such a link is refused, not made.
-const linkDead = `SELECT $1::timestamptz <= ` + cutKHead + "$2::uuid" + cutTail
+// below the cut K, so that it could never act (selLinked refuses it): such a link is refused, not made.
+const linkDead = `SELECT $1::timestamptz <= identity.cut('K', $2::uuid)`
 
 // linkVerifiers is a copy of the verifiers [Module.Linked] kept: one for each provider whose sign-in may be linked.
 func (m *Module) linkVerifiers() []z0.Verifier {

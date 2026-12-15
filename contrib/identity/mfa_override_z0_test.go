@@ -44,7 +44,7 @@ func recoveryCodes(out map[string]any) (codes []string) {
 func (r *tokRig) factorState(t *testing.T) string {
 	t.Helper()
 	var st string
-	if err := r.pool.QueryRow(context.Background(), `SELECT coalesce((SELECT sealed || created_at::text || coalesce(confirmed_at::text, '') || failures::text FROM identity.mfa), '')
+	if err := r.pool.QueryRow(context.Background(), `SELECT coalesce((SELECT sealed || created_at::text || coalesce((SELECT u.mfa_confirmed_at::text FROM users u WHERE u.id = user_id), '') || failures::text FROM identity.mfa), '')
 		|| '|' || coalesce((SELECT string_agg(encode(digest, 'hex') || coalesce(used_at::text, ''), ',' ORDER BY digest) FROM identity.recovery), '')`).Scan(&st); err != nil {
 		t.Fatal(err)
 	}

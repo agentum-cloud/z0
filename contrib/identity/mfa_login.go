@@ -22,9 +22,11 @@ import (
 // browser session.
 const (
 	prefixPending = "z0mf_"
-	liveRow       = ` used_at IS NULL AND revoked_at IS NULL AND expires_at > now() AND attempts < $2` // $2: identity.mfa.pending_attempts
-	livePending   = ` kind = 'mfa' AND` + liveRow                                                      // the second step of a login
-	liveEnrol     = ` kind = 'enrol' AND` + liveRow                                                    // the forced enrolment (mfa_enrol.go): never read as the one above
+	// liveRow is a pending row of identity.token (alias t) that is unused, has judged fewer than $2 tries (identity.mfa.pending_attempts) and is live
+	// (identity.session_live: not revoked or expired, of a user who can act, above the user's cut S).
+	liveRow     = ` t.used_at IS NULL AND t.attempts < $2 AND identity.session_live(t, NULL)`
+	livePending = ` t.kind = 'mfa' AND` + liveRow   // the second step of a login
+	liveEnrol   = ` t.kind = 'enrol' AND` + liveRow // the forced enrolment (mfa_enrol.go): never read as the one above
 )
 
 // pendingLogin is what an issuing path returns instead of tokens or a session: the first factor passed and the second is asked.
@@ -42,7 +44,7 @@ func (m *Module) pendingStep(ctx context.Context, tx pgx.Tx, userID string, amr 
 	tok, d := newToken(prefixPending)
 	tag, err := tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
 		SELECT $1, gen_random_uuid(), 'mfa', $2, $3::uuid, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6
-		WHERE EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $3::uuid AND `+confirmedLive+`) AND `+canActSQL("$3"), d, newUUID(), userID, amr, ttl.Seconds(), z0.At(ctx))
+		WHERE identity.factor_on($3::uuid) AND identity.can_act($3::uuid) AND $6::timestamptz > identity.cut('S', $3::uuid)`, d, newUUID(), userID, amr, ttl.Seconds(), z0.At(ctx))
 	if err != nil || tag.RowsAffected() == 0 {
 		return "", err
 	}
@@ -71,7 +73,7 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 	}
 	d, tries := digestOf(challenge), m.acct.pendingAttempts.Get(ctx)
 	// whose account the attempt counts against; the transaction below reads the row again
-	err = m.pool.QueryRow(ctx, `SELECT actor::text FROM identity.token WHERE digest = $1 AND`+livePending, d, tries).Scan(&userID) // #nosec G202 -- constants only
+	err = m.pool.QueryRow(ctx, `SELECT t.actor::text FROM identity.token t WHERE t.digest = $1 AND`+livePending, d, tries).Scan(&userID) // #nosec G202 -- constants only
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", loginRefused, 0, nil
 	}
@@ -97,8 +99,7 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 		tx := dtx.SQL()
 		done, j = false, judged{}
 		var amr []string
-		e := tx.QueryRow(ctx, `SELECT amr FROM identity.token t WHERE digest = $1 AND`+livePending+`
-			AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL) AND t.created_at > `+cutS("t.actor"), d, tries).Scan(&amr) // #nosec G202 -- constants only
+		e := tx.QueryRow(ctx, `SELECT t.amr FROM identity.token t WHERE t.digest = $1 AND`+livePending, d, tries).Scan(&amr) // #nosec G202 -- constants only
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}
@@ -113,10 +114,10 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 			return e
 		}
 		if !j.ok {
-			_, e = tx.Exec(ctx, `UPDATE identity.token SET attempts = attempts + 1 WHERE digest = $1 AND`+livePending, d, tries) // #nosec G202 -- constants only
+			_, e = tx.Exec(ctx, `UPDATE identity.token t SET attempts = attempts + 1 WHERE t.digest = $1 AND`+livePending, d, tries) // #nosec G202 -- constants only
 			return e
 		}
-		tag, e := tx.Exec(ctx, `UPDATE identity.token SET used_at = now() WHERE digest = $1 AND`+livePending, d, tries) // #nosec G202 -- constants only
+		tag, e := tx.Exec(ctx, `UPDATE identity.token t SET used_at = now() WHERE t.digest = $1 AND`+livePending, d, tries) // #nosec G202 -- constants only
 		if e != nil {
 			return e
 		}

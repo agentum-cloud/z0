@@ -240,8 +240,8 @@ func TestPruneEndsLapsedSessionRecords(t *testing.T) {
 	_, second := r.do2(t, "ann@example.com")
 	_, refreshing := r.user(t, "bob@example.com")
 	lapsed, kept, refreshed := r.family(t, s(first, "access_token")), r.family(t, second), r.family(t, s(refreshing, "access_token"))
-	r.exec(t, `UPDATE identity.token SET revoked_at = now() WHERE family = $1`, lapsed)              // a logout: the mirror lowers the record to now
-	r.exec(t, `UPDATE sessions SET expires_at = now() - interval '1 hour' WHERE id = $1`, refreshed) // the first window of the login has passed, its refresh token is live
+	r.exec(t, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE family = $1`, lapsed) // its tokens lapsed with no write: the prune ends it (a revoke ends its record at once)
+	r.exec(t, `UPDATE sessions SET expires_at = now() - interval '1 hour' WHERE id = $1`, refreshed)          // the first window of the login has passed, its refresh token is live
 	next := r.rotate(t, s(refreshing, "refresh_token"))
 	if next == nil {
 		t.Fatal("the refresh of a live family was refused")

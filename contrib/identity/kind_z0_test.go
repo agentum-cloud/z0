@@ -140,6 +140,7 @@ func previousRelease(t *testing.T, pool *pgxpool.Pool) {
 func revertTokenPrincipal(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	for _, q := range []string{
+		`DROP TRIGGER token_session_settle ON identity.token`, // a later file's, which reads client_id
 		`DROP INDEX identity.token_expires`,
 		`ALTER TABLE identity.token DROP COLUMN principal_kind, DROP COLUMN via, DROP COLUMN client_id, DROP COLUMN grant_id`,
 		`ALTER TABLE identity.token DROP CONSTRAINT token_kind_check, ADD CONSTRAINT token_kind_check CHECK (kind IN ('access', 'refresh'))`,
@@ -161,7 +162,7 @@ func TestNewNeedsTheNewestMigration(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	// the second factor's files alone missing, or its validate, or the acr column: refused too
-	for _, q := range []string{`ALTER TABLE identity.auth_request DROP COLUMN acr_mfa`, `DROP TABLE identity.recovery`, `ALTER TABLE identity.mfa DROP COLUMN failures`, `ALTER TABLE identity.token DROP CONSTRAINT token_kind_check, ADD CONSTRAINT token_kind_check CHECK (kind <> '') NOT VALID`, `ALTER TABLE users DROP COLUMN mfa_confirmed_at`, `ALTER TABLE identity.mfa DROP COLUMN challenge`} {
+	for _, q := range []string{`ALTER TABLE identity.auth_request DROP COLUMN acr_mfa`, `DROP TABLE identity.recovery`, `ALTER TABLE identity.mfa DROP COLUMN failures`, `ALTER TABLE identity.token DROP CONSTRAINT token_kind_check, ADD CONSTRAINT token_kind_check CHECK (kind <> '') NOT VALID`, `DROP TRIGGER users_mfa_fields ON users; ALTER TABLE users DROP COLUMN mfa_confirmed_at`, `ALTER TABLE identity.mfa DROP COLUMN challenge`} {
 		pool := identity.NewDB(t, nil)
 		if _, err := pool.Exec(context.Background(), q); err != nil {
 			t.Fatal(err)

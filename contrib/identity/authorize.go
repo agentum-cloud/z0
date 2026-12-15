@@ -279,7 +279,7 @@ func (m *Module) peekRequest(ctx context.Context, id string) (a areq, found bool
 // change or factor reset (cutK), or that its user is disabled: such a grant is dead for every reader. Every cut deletes the user's grants in its own
 // transaction and a consent at or below the cut is refused, so the first branch is the readers' backstop; a disable deletes nothing, so a disable refuses
 // every grant while it lasts and an enable gives it back.
-var grantStale = `(oauth_grants.updated_at <= ` + cutK("oauth_grants.actor_id") + ` OR EXISTS (SELECT 1 FROM users su WHERE su.id = oauth_grants.actor_id AND su.disabled_at IS NOT NULL))`
+const grantStale = `(oauth_grants.updated_at <= identity.cut('K', oauth_grants.actor_id) OR NOT identity.can_act(oauth_grants.actor_id))`
 
 // covers says the live grant of the user for the client and the resource of the request (a grant is for one resource: a scope consented
 // for another never counts) holds every scope of the request.
@@ -405,9 +405,11 @@ func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a are
 		if challenge, e = m.pendingStep(r.Context(), tx, bs.actor, bs.amr, ttl); e != nil || challenge != "" || !enrol {
 			return e
 		}
-		// Enrolling a factor is a credential change, as a new password is: it needs a login of the last reauthWindow, not an old session's say-so.
-		// The database clock, as issueCode judges max_age.
-		if e = tx.QueryRow(r.Context(), `SELECT $1::timestamptz <= now() - $2::float8 * interval '1 second'`, bs.authTime, reauthWindow.Seconds()).Scan(&stale); e != nil || stale {
+		// Enrolling a factor is a credential change, as a new password is: it needs a live session whose login is of the last reauthWindow
+		// (identity.login_fresh, read in this transaction), not an old session's say-so.
+		var fresh bool
+		if e = tx.QueryRow(r.Context(), freshBrowser, bs.digest, m.idle(r.Context()), reauthWindow.Seconds()).Scan(&fresh); e != nil || !fresh {
+			stale = e == nil
 			return e
 		}
 		enrolment, e = m.enrolStep(r.Context(), tx, bs.actor, bs.amr, errSessionRefused, ttl) // askCode said a factor lifts the refusal
@@ -489,7 +491,8 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 		if e != nil {
 			return e
 		}
-		fresh, live, e := browserLive(ctx, tx, bs.digest)
+		idle := m.idle(ctx)
+		fresh, live, e := browserLive(ctx, tx, bs.digest, idle)
 		if e != nil {
 			return e
 		}
@@ -506,12 +509,12 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 		if a.unfit(bs) { // rolls the consumption back: the user signs in again
 			return errReauth
 		}
-		if a.maxAge != nil { // the login must be young enough NOW, by the database clock: a user may have sat on the consent page past max_age
-			var stale bool
-			if e = tx.QueryRow(ctx, `SELECT $1::timestamptz < now() - $2::bigint * interval '1 second'`, bs.authTime, *a.maxAge).Scan(&stale); e != nil {
+		if a.maxAge != nil { // the login must be young enough NOW (identity.login_fresh, the database clock): a user may have sat on the consent page past max_age
+			var young bool
+			if e = tx.QueryRow(ctx, freshBrowser, bs.digest, idle, float64(*a.maxAge)).Scan(&young); e != nil {
 				return e
 			}
-			if stale {
+			if !young {
 				return errReauth
 			}
 		}
@@ -532,11 +535,11 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 		if e = m.askSession(ctx, tx, browserAsk(c, bs, kind)); e != nil {
 			return e
 		}
-		// canActSQL is a belt: browserLive above already refuses a disabled user in this transaction, so no test reaches the fragment alone
+		// can_act and the cut are a belt: browserLive above already refuses a disabled or cut user in this transaction, so no test reaches them alone
 		e = wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id,
 				redirect_uri, code_challenge, nonce, created_at)
 			SELECT $1, gen_random_uuid(), 'code', $2, $3, $4, $5, $6, $7, now() + $8::float8 * interval '1 second', $9, $10, $11::uuid, $12, NULLIF($13, ''), NULLIF($14, ''), $15
-			WHERE `+canActSQL("$3"),
+			WHERE identity.can_act($3::uuid) AND $15::timestamptz > identity.cut('S', $3::uuid)`,
 			digest, fam, bs.actor, scopes, aud, bs.authTime, bs.amr, m.prov.code.Get(ctx).Seconds(), string(kind), c.id, gr.id, a.redirect, a.challenge, a.nonce, z0.At(ctx)))
 		if errors.Is(e, errCannotAct) {
 			return errRequestGone // the user is disabled or gone: the consumption rolls back, nothing is issued

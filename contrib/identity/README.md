@@ -35,7 +35,7 @@ identity.otp        (id_digest bytea PRIMARY KEY, code_digest bytea, user_id uui
                                                                                                    -- partial index (user_id) WHERE used_at IS NULL
 public.client_metadata (the resource ClientMetadata: id, url, name, redirect_uris jsonb, scopes, fetched_at, expires_at, stale_until, requester, ...)   -- the cache of the client metadata documents
 identity.registration (client_id text PRIMARY KEY, requester text)   -- the address that registered a client (the limit per address)
-identity.mfa        (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE CASCADE, sealed text, last_step bigint, confirmed_at, created_at, failures, failed_at, locked_until, pending_until)   -- the TOTP secret, sealed
+identity.mfa        (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE CASCADE, sealed text, last_step bigint, created_at, failures, failed_at, locked_until, pending_until)   -- the TOTP secret, sealed; it is on when users.mfa_confirmed_at is (identity.factor_on)
 identity.recovery   (user_id uuid, digest bytea, used_at, PRIMARY KEY (user_id, digest))   -- the recovery codes, as SHA-256
 ```
 
