@@ -173,7 +173,7 @@ func searchDocs(r model.Resource) []map[string]any {
 func refOptions(r model.Resource, p model.Param) map[string]any {
 	f, ok := r.Field(p.Field)
 	t := r.Peers[f.Target]
-	if !ok || f.Type != model.Ref || t.Plural == "" || p.Op != model.Eq && p.Op != model.In {
+	if !ok || f.Type != model.Ref || t.Plural == "" || p.Op != model.Eq && p.Op != model.Ne && p.Op != model.In {
 		return nil
 	}
 	o := map[string]any{"href": "/" + t.Plural, "value": "id"}

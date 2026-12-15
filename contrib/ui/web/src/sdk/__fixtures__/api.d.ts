@@ -3480,12 +3480,22 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description operation equal to the value */
                 operation?: string;
+                /** @description operation not equal to the value; a record whose operation is empty is one */
+                operation_ne?: string;
                 /** @description resource equal to the value */
                 resource?: string;
+                /** @description resource not equal to the value; a record whose resource is empty is one */
+                resource_ne?: string;
                 /** @description record_id equal to the value */
                 record_id?: string;
+                /** @description record_id not equal to the value; a record whose record_id is empty is one */
+                record_id_ne?: string;
+                /** @description true: record_id is empty; false: it holds a value */
+                record_id_null?: boolean;
                 /** @description status equal to the value */
                 status?: "open" | "used" | "cancelled";
+                /** @description status not equal to the value; a record whose status is empty is one */
+                status_ne?: "open" | "used" | "cancelled";
                 /** @description status equal to one of the values */
                 status_in?: ("open" | "used" | "cancelled")[];
             };
@@ -4408,6 +4418,8 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description approval_request_id equal to the value */
                 approval_request_id?: string;
+                /** @description approval_request_id not equal to the value; a record whose approval_request_id is empty is one */
+                approval_request_id_ne?: string;
                 /** @description approval_request_id equal to one of the values */
                 approval_request_id_in?: string[];
             };
@@ -6107,6 +6119,8 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description name equal to the value */
                 name?: string;
+                /** @description name not equal to the value; a record whose name is empty is one */
+                name_ne?: string;
             };
             header?: never;
             path?: never;
@@ -6918,6 +6932,8 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description decision_id equal to the value */
                 decision_id?: string;
+                /** @description decision_id not equal to the value; a record whose decision_id is empty is one */
+                decision_id_ne?: string;
                 /** @description decision_id equal to one of the values */
                 decision_id_in?: string[];
             };
@@ -7389,10 +7405,20 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description name equal to the value */
                 name?: string;
+                /** @description name not equal to the value; a record whose name is empty is one */
+                name_ne?: string;
                 /** @description resource equal to the value */
                 resource?: string;
+                /** @description resource not equal to the value; a record whose resource is empty is one */
+                resource_ne?: string;
+                /** @description true: resource is empty; false: it holds a value */
+                resource_null?: boolean;
                 /** @description active_version_id equal to the value */
                 active_version_id?: string;
+                /** @description active_version_id not equal to the value; a record whose active_version_id is empty is one */
+                active_version_id_ne?: string;
+                /** @description true: active_version_id is empty; false: it holds a value */
+                active_version_id_null?: boolean;
                 /** @description active_version_id equal to one of the values */
                 active_version_id_in?: string[];
             };
@@ -8465,12 +8491,22 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description record_id equal to the value */
                 record_id?: string;
+                /** @description record_id not equal to the value; a record whose record_id is empty is one */
+                record_id_ne?: string;
+                /** @description true: record_id is empty; false: it holds a value */
+                record_id_null?: boolean;
                 /** @description status equal to the value */
                 status?: "running" | "paused" | "incident" | "compensating" | "done" | "compensated" | "terminated";
+                /** @description status not equal to the value; a record whose status is empty is one */
+                status_ne?: "running" | "paused" | "incident" | "compensating" | "done" | "compensated" | "terminated";
                 /** @description status equal to one of the values */
                 status_in?: ("running" | "paused" | "incident" | "compensating" | "done" | "compensated" | "terminated")[];
                 /** @description due_at equal to the value */
                 due_at?: string;
+                /** @description due_at not equal to the value; a record whose due_at is empty is one */
+                due_at_ne?: string;
+                /** @description true: due_at is empty; false: it holds a value */
+                due_at_null?: boolean;
                 /** @description due_at greater than the value */
                 due_at_gt?: string;
                 /** @description due_at greater than or equal to the value */
@@ -8481,10 +8517,18 @@ export interface operations {
                 due_at_lte?: string;
                 /** @description flow_id equal to the value */
                 flow_id?: string;
+                /** @description flow_id not equal to the value; a record whose flow_id is empty is one */
+                flow_id_ne?: string;
+                /** @description true: flow_id is empty; false: it holds a value */
+                flow_id_null?: boolean;
                 /** @description flow_id equal to one of the values */
                 flow_id_in?: string[];
                 /** @description flow_version_id equal to the value */
                 flow_version_id?: string;
+                /** @description flow_version_id not equal to the value; a record whose flow_version_id is empty is one */
+                flow_version_id_ne?: string;
+                /** @description true: flow_version_id is empty; false: it holds a value */
+                flow_version_id_null?: boolean;
                 /** @description flow_version_id equal to one of the values */
                 flow_version_id_in?: string[];
             };
@@ -9873,6 +9917,8 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description flow_version_id equal to the value */
                 flow_version_id?: string;
+                /** @description flow_version_id not equal to the value; a record whose flow_version_id is empty is one */
+                flow_version_id_ne?: string;
                 /** @description flow_version_id equal to one of the values */
                 flow_version_id_in?: string[];
             };
@@ -10707,10 +10753,14 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description status equal to the value */
                 status?: "active" | "completed" | "skipped" | "failed" | "compensated";
+                /** @description status not equal to the value; a record whose status is empty is one */
+                status_ne?: "active" | "completed" | "skipped" | "failed" | "compensated";
                 /** @description status equal to one of the values */
                 status_in?: ("active" | "completed" | "skipped" | "failed" | "compensated")[];
                 /** @description flow_run_id equal to the value */
                 flow_run_id?: string;
+                /** @description flow_run_id not equal to the value; a record whose flow_run_id is empty is one */
+                flow_run_id_ne?: string;
                 /** @description flow_run_id equal to one of the values */
                 flow_run_id_in?: string[];
             };
@@ -11545,8 +11595,14 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description trigger_type equal to the value */
                 trigger_type?: string;
+                /** @description trigger_type not equal to the value; a record whose trigger_type is empty is one */
+                trigger_type_ne?: string;
+                /** @description true: trigger_type is empty; false: it holds a value */
+                trigger_type_null?: boolean;
                 /** @description flow_id equal to the value */
                 flow_id?: string;
+                /** @description flow_id not equal to the value; a record whose flow_id is empty is one */
+                flow_id_ne?: string;
                 /** @description flow_id equal to one of the values */
                 flow_id_in?: string[];
             };
@@ -12018,12 +12074,18 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description target_id equal to the value */
                 target_id?: string;
+                /** @description target_id not equal to the value; a record whose target_id is empty is one */
+                target_id_ne?: string;
                 /** @description status equal to the value */
                 status?: "waiting" | "matched" | "timeout" | "cancelled" | "gone";
+                /** @description status not equal to the value; a record whose status is empty is one */
+                status_ne?: "waiting" | "matched" | "timeout" | "cancelled" | "gone";
                 /** @description status equal to one of the values */
                 status_in?: ("waiting" | "matched" | "timeout" | "cancelled" | "gone")[];
                 /** @description flow_run_id equal to the value */
                 flow_run_id?: string;
+                /** @description flow_run_id not equal to the value; a record whose flow_run_id is empty is one */
+                flow_run_id_ne?: string;
                 /** @description flow_run_id equal to one of the values */
                 flow_run_id_in?: string[];
             };
@@ -12840,10 +12902,20 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description name equal to the value */
                 name?: string;
+                /** @description name not equal to the value; a record whose name is empty is one */
+                name_ne?: string;
                 /** @description trigger_type equal to the value */
                 trigger_type?: string;
+                /** @description trigger_type not equal to the value; a record whose trigger_type is empty is one */
+                trigger_type_ne?: string;
+                /** @description true: trigger_type is empty; false: it holds a value */
+                trigger_type_null?: boolean;
                 /** @description active_version_id equal to the value */
                 active_version_id?: string;
+                /** @description active_version_id not equal to the value; a record whose active_version_id is empty is one */
+                active_version_id_ne?: string;
+                /** @description true: active_version_id is empty; false: it holds a value */
+                active_version_id_null?: boolean;
                 /** @description active_version_id equal to one of the values */
                 active_version_id_in?: string[];
             };
@@ -13824,12 +13896,22 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description number equal to the value */
                 number?: string;
+                /** @description number not equal to the value; a record whose number is empty is one */
+                number_ne?: string;
                 /** @description status equal to the value */
                 status?: "new" | "paid" | "shipped";
+                /** @description status not equal to the value; a record whose status is empty is one */
+                status_ne?: "new" | "paid" | "shipped";
+                /** @description true: status is empty; false: it holds a value */
+                status_null?: boolean;
                 /** @description status equal to one of the values */
                 status_in?: ("new" | "paid" | "shipped")[];
                 /** @description total equal to the value */
                 total?: number;
+                /** @description total not equal to the value; a record whose total is empty is one */
+                total_ne?: number;
+                /** @description true: total is empty; false: it holds a value */
+                total_null?: boolean;
                 /** @description total greater than the value */
                 total_gt?: number;
                 /** @description total greater than or equal to the value */
@@ -13840,8 +13922,16 @@ export interface operations {
                 total_lte?: number;
                 /** @description paid equal to the value */
                 paid?: boolean;
+                /** @description paid not equal to the value; a record whose paid is empty is one */
+                paid_ne?: boolean;
+                /** @description true: paid is empty; false: it holds a value */
+                paid_null?: boolean;
                 /** @description placed_at equal to the value */
                 placed_at?: string;
+                /** @description placed_at not equal to the value; a record whose placed_at is empty is one */
+                placed_at_ne?: string;
+                /** @description true: placed_at is empty; false: it holds a value */
+                placed_at_null?: boolean;
                 /** @description placed_at greater than the value */
                 placed_at_gt?: string;
                 /** @description placed_at greater than or equal to the value */
@@ -13852,6 +13942,8 @@ export interface operations {
                 placed_at_lte?: string;
                 /** @description customer_id equal to the value */
                 customer_id?: string;
+                /** @description customer_id not equal to the value; a record whose customer_id is empty is one */
+                customer_id_ne?: string;
                 /** @description customer_id equal to one of the values */
                 customer_id_in?: string[];
             };
@@ -14684,18 +14776,30 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description handler equal to the value */
                 handler?: string;
+                /** @description handler not equal to the value; a record whose handler is empty is one */
+                handler_ne?: string;
                 /** @description resource equal to the value */
                 resource?: string;
+                /** @description resource not equal to the value; a record whose resource is empty is one */
+                resource_ne?: string;
                 /** @description record_id equal to the value */
                 record_id?: string;
+                /** @description record_id not equal to the value; a record whose record_id is empty is one */
+                record_id_ne?: string;
                 /** @description op equal to the value */
                 op?: string;
+                /** @description op not equal to the value; a record whose op is empty is one */
+                op_ne?: string;
                 /** @description status equal to the value */
                 status?: "pending" | "claimed" | "delivered" | "dead";
+                /** @description status not equal to the value; a record whose status is empty is one */
+                status_ne?: "pending" | "claimed" | "delivered" | "dead";
                 /** @description status equal to one of the values */
                 status_in?: ("pending" | "claimed" | "delivered" | "dead")[];
                 /** @description event_id equal to the value */
                 event_id?: string;
+                /** @description event_id not equal to the value; a record whose event_id is empty is one */
+                event_id_ne?: string;
             };
             header?: never;
             path?: never;
@@ -14932,8 +15036,14 @@ export interface operations {
                 updated_at_lte?: string;
                 /** @description sku equal to the value */
                 sku?: string;
+                /** @description sku not equal to the value; a record whose sku is empty is one */
+                sku_ne?: string;
                 /** @description in_stock equal to the value */
                 in_stock?: boolean;
+                /** @description in_stock not equal to the value; a record whose in_stock is empty is one */
+                in_stock_ne?: boolean;
+                /** @description true: in_stock is empty; false: it holds a value */
+                in_stock_null?: boolean;
             };
             header?: never;
             path?: never;

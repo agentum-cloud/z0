@@ -423,7 +423,12 @@ func listParams(r model.Resource) []obj {
 			s["enum"] = p.Enum
 		}
 		q := obj{"name": p.Name, "in": "query", "description": p.Field + " " + model.Cmps[p.Op].Words + " the value", "schema": s}
-		if p.Op == model.Prefix {
+		switch p.Op {
+		case model.Ne:
+			q["description"] = p.Field + " not equal to the value; a record whose " + p.Field + " is empty is one"
+		case model.IsNull:
+			q["description"] = "true: " + p.Field + " is empty; false: it holds a value"
+		case model.Prefix:
 			q["description"] = p.Field + " starts with the text, case and accents aside as the service's fold says; at most " + strconv.Itoa(model.MaxPrefixBytes) + " bytes, and text that folds to nothing is no filter"
 			s["maxLength"] = model.MaxPrefixBytes
 		}

@@ -1127,6 +1127,26 @@
             }
           },
           {
+            "description": "status not equal to the value; a record whose status is empty is one",
+            "in": "query",
+            "name": "status_ne",
+            "schema": {
+              "enum": [
+                "open",
+                "closed"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: status is empty; false: it holds a value",
+            "in": "query",
+            "name": "status_null",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "status equal to one of the values",
             "explode": false,
             "in": "query",

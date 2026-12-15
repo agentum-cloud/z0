@@ -204,10 +204,10 @@ func cmpOr(a, b string) string {
 // identifier; 40 bytes leave room under PostgreSQL's 63 for the suffixes z0 adds.
 var ident = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
-// futureOps are the suffixes of filter operators z0 may add (in, not equal,
-// is null, prefix, contains). A filtered field may not end in one, so adding the
-// operator later cannot turn a field that exists into a clash.
-var futureOps = []string{"_in", "_ne", "_null", "_prefix", "_contains"}
+// opSuffixes are the suffixes of the filter operators a filtered field may take (in, not equal, is null, prefix) and of the one z0 may
+// add (contains). A filtered field may not end in one, so an operator a field gains later (an _in with an Enum, a _null when it turns
+// Optional, a _prefix with Search, a _contains) cannot turn a field that exists into a clash.
+var opSuffixes = []string{"_in", "_ne", "_null", "_prefix", "_contains"}
 
 // reservedQuery are the query names z0 may give to a list (a text search, a choice of fields) and does not implement yet. A filtered
 // field may not take one, as it may not take the name of a parameter a list has.
@@ -291,9 +291,9 @@ func (r Resource) check() (ps []*Problem) {
 				if f.indexedLong() {
 					ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is a String with Filter, Sort or Unique, so it needs MaxLen(%d) or less: an index entry holds 2,704 bytes and a character takes up to 4", r.Name, f.Name, MaxIndexed))
 				}
-				for _, suffix := range futureOps {
+				for _, suffix := range opSuffixes {
 					if f.Filter && strings.HasSuffix(f.Name, suffix) {
-						ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be filtered: names ending in %s are kept for filter operators z0 may add", r.Name, f.Name, suffix))
+						ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q cannot be filtered: names ending in %s are kept for filter operators", r.Name, f.Name, suffix))
 						break
 					}
 				}

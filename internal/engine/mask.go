@@ -254,10 +254,13 @@ func neverShown(r model.Resource, shown map[string]model.Cond) map[string]bool {
 	return out
 }
 
-// maskQuery makes the client's filters of q and its sort read a masked field as empty (draft §6): a filter on a field of shown holds
-// only where the field is shown (every Cmp of a client's filter is NULL on an empty field, so it is the filter of the masked value),
-// and the sort value is NULL where it is hidden (Query.SortMask). The store returns the records masked (Query.Mask), so the cursor is
-// made of the masked record.
+// maskQuery makes the client's filters of q and its sort read a masked field as empty (draft §6): a filter on a field of shown is the
+// filter of the masked value, its value where the field is shown and its value on an empty field where it is hidden. A filter that is not
+// TRUE on an empty field (an eq, a range, an in, a prefix, _null=false) holds only where the field is shown; one that is (_null=true, _ne)
+// holds wherever it is hidden, the shown test made two-valued as the store's projection makes it ((shown) IS TRUE). Either way no hidden
+// value decides it. The sort value is NULL where it is hidden (Query.SortMask). The store returns the records masked (Query.Mask), so the
+// cursor is made of the masked record.
+// Law: Mask.mask_noninterference
 func maskQuery(r model.Resource, q *model.Query, shown map[string]model.Cond) {
 	if len(shown) == 0 {
 		return
@@ -266,7 +269,14 @@ func maskQuery(r model.Resource, q *model.Query, shown map[string]model.Cond) {
 	fs := make([]model.Where, len(q.Filters))
 	for i, f := range q.Filters {
 		fs[i] = f
-		if w, ok := q.Mask[f.Field]; ok {
+		w, ok := q.Mask[f.Field]
+		if !ok {
+			continue
+		}
+		if empty, err := model.Eval(nil, f, model.Record{}); err == nil && empty == model.TriTrue { // a client's filter reads no store
+			is := model.Where{Cmp: model.Unless, Sub: []model.Where{{Cmp: model.All, Sub: w}, {Cmp: model.Any}}} // (shown) IS TRUE
+			fs[i] = model.Where{Cmp: model.Any, Sub: []model.Where{{Cmp: model.Not, Sub: []model.Where{is}}, f}}
+		} else {
 			fs[i] = model.Where{Cmp: model.All, Sub: append(slices.Clip(w), f)}
 		}
 	}

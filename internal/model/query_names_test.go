@@ -25,12 +25,12 @@ func TestTheReservedQueryNamesAndSuffixesAreLiteral(t *testing.T) {
 	for _, p := range FilterParams(r) {
 		params = append(params, p.Name)
 	}
-	const want = "id_in created_at_gt created_at_gte created_at_lt created_at_lte updated_at_gt updated_at_gte updated_at_lt updated_at_lte n n_gt n_gte n_lt n_lte"
+	const want = "id_in created_at_gt created_at_gte created_at_lt created_at_lte updated_at_gt updated_at_gte updated_at_lt updated_at_lte n n_ne n_gt n_gte n_lt n_lte"
 	if got := strings.Join(params, " "); got != want {
 		t.Errorf("the filter names of a resource with one filtered Int:\n%s\nwant\n%s", got, want)
 	}
-	if want := []string{"_in", "_ne", "_null", "_prefix", "_contains"}; !slices.Equal(futureOps, want) {
-		t.Errorf("the suffixes z0 keeps: %v, want %v", futureOps, want)
+	if want := []string{"_in", "_ne", "_null", "_prefix", "_contains"}; !slices.Equal(opSuffixes, want) {
+		t.Errorf("the suffixes z0 keeps: %v, want %v", opSuffixes, want)
 	}
 	if want := []string{"q", "fields"}; !slices.Equal(reservedQuery, want) {
 		t.Errorf("the query names z0 keeps: %v, want %v", reservedQuery, want)

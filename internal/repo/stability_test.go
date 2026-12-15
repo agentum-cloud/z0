@@ -190,7 +190,7 @@ func surfaces(t *testing.T) map[string]string {
 						add("action", v)
 					case typeName(n.Type) == "Cmp" && v != "eq":
 						add("suffix", "_"+v)
-					case id.Name == "futureOps": // reserved, not yet in use
+					case id.Name == "opSuffixes": // the suffixes a filtered field may not end in
 						for _, e := range n.Values[i].(*ast.CompositeLit).Elts {
 							add("suffix", str(e))
 						}

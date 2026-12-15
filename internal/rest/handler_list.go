@@ -106,7 +106,7 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, string, err
 				}
 				val = x
 			}
-			q.Filters = append(q.Filters, model.Where{Field: p.Field, Type: p.Type, Cmp: p.Op, Value: val})
+			q.Filters = append(q.Filters, p.Where(val))
 		}
 	}
 	return q, cursor, nil // engine.List is the one decoder of the cursor: it alone knows the filters of the rule

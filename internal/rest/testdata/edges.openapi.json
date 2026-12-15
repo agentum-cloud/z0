@@ -2599,6 +2599,19 @@
             }
           },
           {
+            "description": "customer_id not equal to the value; a record whose customer_id is empty is one",
+            "in": "query",
+            "name": "customer_id_ne",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/customers",
+              "value": "id"
+            }
+          },
+          {
             "description": "customer_id equal to one of the values",
             "explode": false,
             "in": "query",

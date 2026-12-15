@@ -18,7 +18,7 @@ import (
 // A Where of Cmp Any, All, Not or Unless is a node of a scope's tree, not a comparison: Sub holds its conditions (Any: at least one
 // holds, none is false; All: every one holds, none is true; Unless: two, the allow side and the deny side, and a record is kept when
 // the first holds and the second is definitely false, a NULL on the deny side denying). A Store reads them from the table of Cmps for a comparison
-// and from this doc for a node; a client's filter is never a node. The tree is bounded (see MaxScopeDepth, MaxScopeNodes).
+// and from this doc for a node; a client's filter is a node only for _ne, an Any that names its Field (Param.Where). The tree is bounded (see MaxScopeDepth, MaxScopeNodes).
 type Where struct {
 	Field    string
 	Type     Type

@@ -1135,6 +1135,14 @@
             }
           },
           {
+            "description": "number not equal to the value; a record whose number is empty is one",
+            "in": "query",
+            "name": "number_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "total equal to the value",
             "in": "query",
             "name": "total",
@@ -1143,6 +1151,25 @@
               "maximum": 9007199254740991,
               "minimum": -9007199254740991,
               "type": "integer"
+            }
+          },
+          {
+            "description": "total not equal to the value; a record whose total is empty is one",
+            "in": "query",
+            "name": "total_ne",
+            "schema": {
+              "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "true: total is empty; false: it holds a value",
+            "in": "query",
+            "name": "total_null",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -1198,12 +1225,45 @@
             }
           },
           {
+            "description": "paid not equal to the value; a record whose paid is empty is one",
+            "in": "query",
+            "name": "paid_ne",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "true: paid is empty; false: it holds a value",
+            "in": "query",
+            "name": "paid_null",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "placed_at equal to the value",
             "in": "query",
             "name": "placed_at",
             "schema": {
               "format": "date-time",
               "type": "string"
+            }
+          },
+          {
+            "description": "placed_at not equal to the value; a record whose placed_at is empty is one",
+            "in": "query",
+            "name": "placed_at_ne",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: placed_at is empty; false: it holds a value",
+            "in": "query",
+            "name": "placed_at_null",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -1251,6 +1311,25 @@
               "format": "email",
               "maxLength": 254,
               "type": "string"
+            }
+          },
+          {
+            "description": "contact not equal to the value; a record whose contact is empty is one",
+            "in": "query",
+            "name": "contact_ne",
+            "schema": {
+              "description": "kept in lower case",
+              "format": "email",
+              "maxLength": 254,
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: contact is empty; false: it holds a value",
+            "in": "query",
+            "name": "contact_null",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

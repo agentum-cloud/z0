@@ -254,6 +254,15 @@
             "type": "string"
           },
           {
+            "name": "status_ne",
+            "options": [
+              "open",
+              "paid",
+              "void"
+            ],
+            "type": "string"
+          },
+          {
             "list": true,
             "maxItems": 200,
             "minItems": 1,
@@ -268,6 +277,14 @@
           {
             "name": "owner_id",
             "type": "ref"
+          },
+          {
+            "name": "owner_id_ne",
+            "type": "ref"
+          },
+          {
+            "name": "owner_id_null",
+            "type": "bool"
           },
           {
             "list": true,

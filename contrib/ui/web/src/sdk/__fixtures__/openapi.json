@@ -6643,9 +6643,25 @@
             }
           },
           {
+            "description": "operation not equal to the value; a record whose operation is empty is one",
+            "in": "query",
+            "name": "operation_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "resource equal to the value",
             "in": "query",
             "name": "resource",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "resource not equal to the value; a record whose resource is empty is one",
+            "in": "query",
+            "name": "resource_ne",
             "schema": {
               "type": "string"
             }
@@ -6659,9 +6675,38 @@
             }
           },
           {
+            "description": "record_id not equal to the value; a record whose record_id is empty is one",
+            "in": "query",
+            "name": "record_id_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: record_id is empty; false: it holds a value",
+            "in": "query",
+            "name": "record_id_null",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "status equal to the value",
             "in": "query",
             "name": "status",
+            "schema": {
+              "enum": [
+                "open",
+                "used",
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "status not equal to the value; a record whose status is empty is one",
+            "in": "query",
+            "name": "status_ne",
             "schema": {
               "enum": [
                 "open",
@@ -8149,6 +8194,19 @@
             "description": "approval_request_id equal to the value",
             "in": "query",
             "name": "approval_request_id",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/approval_requests",
+              "value": "id"
+            }
+          },
+          {
+            "description": "approval_request_id not equal to the value; a record whose approval_request_id is empty is one",
+            "in": "query",
+            "name": "approval_request_id_ne",
             "schema": {
               "format": "uuid",
               "type": "string"
@@ -11782,6 +11840,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "name not equal to the value; a record whose name is empty is one",
+            "in": "query",
+            "name": "name_ne",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -13081,6 +13147,19 @@
             }
           },
           {
+            "description": "decision_id not equal to the value; a record whose decision_id is empty is one",
+            "in": "query",
+            "name": "decision_id_ne",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/decisions",
+              "value": "id"
+            }
+          },
+          {
             "description": "decision_id equal to one of the values",
             "explode": false,
             "in": "query",
@@ -13905,11 +13984,35 @@
             }
           },
           {
+            "description": "name not equal to the value; a record whose name is empty is one",
+            "in": "query",
+            "name": "name_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "resource equal to the value",
             "in": "query",
             "name": "resource",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "resource not equal to the value; a record whose resource is empty is one",
+            "in": "query",
+            "name": "resource_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: resource is empty; false: it holds a value",
+            "in": "query",
+            "name": "resource_null",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -13923,6 +14026,27 @@
             "x-z0-options": {
               "href": "/decision_versions",
               "value": "id"
+            }
+          },
+          {
+            "description": "active_version_id not equal to the value; a record whose active_version_id is empty is one",
+            "in": "query",
+            "name": "active_version_id_ne",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/decision_versions",
+              "value": "id"
+            }
+          },
+          {
+            "description": "true: active_version_id is empty; false: it holds a value",
+            "in": "query",
+            "name": "active_version_id_null",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -15663,9 +15787,42 @@
             }
           },
           {
+            "description": "record_id not equal to the value; a record whose record_id is empty is one",
+            "in": "query",
+            "name": "record_id_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: record_id is empty; false: it holds a value",
+            "in": "query",
+            "name": "record_id_null",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "status equal to the value",
             "in": "query",
             "name": "status",
+            "schema": {
+              "enum": [
+                "running",
+                "paused",
+                "incident",
+                "compensating",
+                "done",
+                "compensated",
+                "terminated"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "status not equal to the value; a record whose status is empty is one",
+            "in": "query",
+            "name": "status_ne",
             "schema": {
               "enum": [
                 "running",
@@ -15710,6 +15867,23 @@
             "schema": {
               "format": "date-time",
               "type": "string"
+            }
+          },
+          {
+            "description": "due_at not equal to the value; a record whose due_at is empty is one",
+            "in": "query",
+            "name": "due_at_ne",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: due_at is empty; false: it holds a value",
+            "in": "query",
+            "name": "due_at_null",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -15762,6 +15936,27 @@
             }
           },
           {
+            "description": "flow_id not equal to the value; a record whose flow_id is empty is one",
+            "in": "query",
+            "name": "flow_id_ne",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/flows",
+              "value": "id"
+            }
+          },
+          {
+            "description": "true: flow_id is empty; false: it holds a value",
+            "in": "query",
+            "name": "flow_id_null",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "flow_id equal to one of the values",
             "explode": false,
             "in": "query",
@@ -15792,6 +15987,27 @@
             "x-z0-options": {
               "href": "/flow_versions",
               "value": "id"
+            }
+          },
+          {
+            "description": "flow_version_id not equal to the value; a record whose flow_version_id is empty is one",
+            "in": "query",
+            "name": "flow_version_id_ne",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/flow_versions",
+              "value": "id"
+            }
+          },
+          {
+            "description": "true: flow_version_id is empty; false: it holds a value",
+            "in": "query",
+            "name": "flow_version_id_null",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -18194,6 +18410,19 @@
             }
           },
           {
+            "description": "flow_version_id not equal to the value; a record whose flow_version_id is empty is one",
+            "in": "query",
+            "name": "flow_version_id_ne",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/flow_versions",
+              "value": "id"
+            }
+          },
+          {
             "description": "flow_version_id equal to one of the values",
             "explode": false,
             "in": "query",
@@ -19554,6 +19783,21 @@
             }
           },
           {
+            "description": "status not equal to the value; a record whose status is empty is one",
+            "in": "query",
+            "name": "status_ne",
+            "schema": {
+              "enum": [
+                "active",
+                "completed",
+                "skipped",
+                "failed",
+                "compensated"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "description": "status equal to one of the values",
             "explode": false,
             "in": "query",
@@ -19579,6 +19823,19 @@
             "description": "flow_run_id equal to the value",
             "in": "query",
             "name": "flow_run_id",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/flow_runs",
+              "value": "id"
+            }
+          },
+          {
+            "description": "flow_run_id not equal to the value; a record whose flow_run_id is empty is one",
+            "in": "query",
+            "name": "flow_run_id_ne",
             "schema": {
               "format": "uuid",
               "type": "string"
@@ -20942,9 +21199,38 @@
             }
           },
           {
+            "description": "trigger_type not equal to the value; a record whose trigger_type is empty is one",
+            "in": "query",
+            "name": "trigger_type_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: trigger_type is empty; false: it holds a value",
+            "in": "query",
+            "name": "trigger_type_null",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "flow_id equal to the value",
             "in": "query",
             "name": "flow_id",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/flows",
+              "value": "id"
+            }
+          },
+          {
+            "description": "flow_id not equal to the value; a record whose flow_id is empty is one",
+            "in": "query",
+            "name": "flow_id_ne",
             "schema": {
               "format": "uuid",
               "type": "string"
@@ -21803,9 +22089,32 @@
             }
           },
           {
+            "description": "target_id not equal to the value; a record whose target_id is empty is one",
+            "in": "query",
+            "name": "target_id_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "status equal to the value",
             "in": "query",
             "name": "status",
+            "schema": {
+              "enum": [
+                "waiting",
+                "matched",
+                "timeout",
+                "cancelled",
+                "gone"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "status not equal to the value; a record whose status is empty is one",
+            "in": "query",
+            "name": "status_ne",
             "schema": {
               "enum": [
                 "waiting",
@@ -21843,6 +22152,19 @@
             "description": "flow_run_id equal to the value",
             "in": "query",
             "name": "flow_run_id",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/flow_runs",
+              "value": "id"
+            }
+          },
+          {
+            "description": "flow_run_id not equal to the value; a record whose flow_run_id is empty is one",
+            "in": "query",
+            "name": "flow_run_id_ne",
             "schema": {
               "format": "uuid",
               "type": "string"
@@ -23186,11 +23508,35 @@
             }
           },
           {
+            "description": "name not equal to the value; a record whose name is empty is one",
+            "in": "query",
+            "name": "name_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "trigger_type equal to the value",
             "in": "query",
             "name": "trigger_type",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "trigger_type not equal to the value; a record whose trigger_type is empty is one",
+            "in": "query",
+            "name": "trigger_type_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: trigger_type is empty; false: it holds a value",
+            "in": "query",
+            "name": "trigger_type_null",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -23204,6 +23550,27 @@
             "x-z0-options": {
               "href": "/flow_versions",
               "value": "id"
+            }
+          },
+          {
+            "description": "active_version_id not equal to the value; a record whose active_version_id is empty is one",
+            "in": "query",
+            "name": "active_version_id_ne",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/flow_versions",
+              "value": "id"
+            }
+          },
+          {
+            "description": "true: active_version_id is empty; false: it holds a value",
+            "in": "query",
+            "name": "active_version_id_null",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -24853,6 +25220,14 @@
             }
           },
           {
+            "description": "number not equal to the value; a record whose number is empty is one",
+            "in": "query",
+            "name": "number_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "status equal to the value",
             "in": "query",
             "name": "status",
@@ -24863,6 +25238,27 @@
                 "shipped"
               ],
               "type": "string"
+            }
+          },
+          {
+            "description": "status not equal to the value; a record whose status is empty is one",
+            "in": "query",
+            "name": "status_ne",
+            "schema": {
+              "enum": [
+                "new",
+                "paid",
+                "shipped"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: status is empty; false: it holds a value",
+            "in": "query",
+            "name": "status_null",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -24894,6 +25290,25 @@
               "maximum": 9007199254740991,
               "minimum": -9007199254740991,
               "type": "integer"
+            }
+          },
+          {
+            "description": "total not equal to the value; a record whose total is empty is one",
+            "in": "query",
+            "name": "total_ne",
+            "schema": {
+              "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "true: total is empty; false: it holds a value",
+            "in": "query",
+            "name": "total_null",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -24949,12 +25364,45 @@
             }
           },
           {
+            "description": "paid not equal to the value; a record whose paid is empty is one",
+            "in": "query",
+            "name": "paid_ne",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "true: paid is empty; false: it holds a value",
+            "in": "query",
+            "name": "paid_null",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "placed_at equal to the value",
             "in": "query",
             "name": "placed_at",
             "schema": {
               "format": "date-time",
               "type": "string"
+            }
+          },
+          {
+            "description": "placed_at not equal to the value; a record whose placed_at is empty is one",
+            "in": "query",
+            "name": "placed_at_ne",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: placed_at is empty; false: it holds a value",
+            "in": "query",
+            "name": "placed_at_null",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -24997,6 +25445,19 @@
             "description": "customer_id equal to the value",
             "in": "query",
             "name": "customer_id",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "x-z0-options": {
+              "href": "/customers",
+              "value": "id"
+            }
+          },
+          {
+            "description": "customer_id not equal to the value; a record whose customer_id is empty is one",
+            "in": "query",
+            "name": "customer_id_ne",
             "schema": {
               "format": "uuid",
               "type": "string"
@@ -26341,9 +26802,25 @@
             }
           },
           {
+            "description": "handler not equal to the value; a record whose handler is empty is one",
+            "in": "query",
+            "name": "handler_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "resource equal to the value",
             "in": "query",
             "name": "resource",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "resource not equal to the value; a record whose resource is empty is one",
+            "in": "query",
+            "name": "resource_ne",
             "schema": {
               "type": "string"
             }
@@ -26357,6 +26834,14 @@
             }
           },
           {
+            "description": "record_id not equal to the value; a record whose record_id is empty is one",
+            "in": "query",
+            "name": "record_id_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "op equal to the value",
             "in": "query",
             "name": "op",
@@ -26365,9 +26850,31 @@
             }
           },
           {
+            "description": "op not equal to the value; a record whose op is empty is one",
+            "in": "query",
+            "name": "op_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "status equal to the value",
             "in": "query",
             "name": "status",
+            "schema": {
+              "enum": [
+                "pending",
+                "claimed",
+                "delivered",
+                "dead"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "status not equal to the value; a record whose status is empty is one",
+            "in": "query",
+            "name": "status_ne",
             "schema": {
               "enum": [
                 "pending",
@@ -26403,6 +26910,14 @@
             "description": "event_id equal to the value",
             "in": "query",
             "name": "event_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "event_id not equal to the value; a record whose event_id is empty is one",
+            "in": "query",
+            "name": "event_id_ne",
             "schema": {
               "type": "string"
             }
@@ -26845,9 +27360,33 @@
             }
           },
           {
+            "description": "sku not equal to the value; a record whose sku is empty is one",
+            "in": "query",
+            "name": "sku_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "in_stock equal to the value",
             "in": "query",
             "name": "in_stock",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "in_stock not equal to the value; a record whose in_stock is empty is one",
+            "in": "query",
+            "name": "in_stock_ne",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "true: in_stock is empty; false: it holds a value",
+            "in": "query",
+            "name": "in_stock_null",
             "schema": {
               "type": "boolean"
             }
