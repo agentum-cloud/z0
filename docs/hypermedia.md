@@ -209,11 +209,11 @@ that changes a record names its version in `if_match` the same way. `Idempotency
 
 `search` has `fields`, one for each query parameter: a filter with the type and `options`
 of its field, `sort` (its `options` are the sort keys and the same with `-` in front), `limit` (`minimum` 1, `maximum`
-200, `default` 50), `include_deleted` (`default` false) and, for a resource that has an edge, `expand` (`options` are its edges,
+200, `default` 50), `include_deleted` (`default` false) and, for a resource with an edge, `expand` (`options` are its edges,
 `list` true, `minItems` 1, `maxItems` 4: a comma list, §3.4). A filter is there for each field the resource declares
-filterable, with `name_ne` (not equal, an empty field included), `name_null` of `type` `bool` for an Optional field (true: empty), and ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int`, `time`, `date` or `decimal`, and for `created_at` and `updated_at`. A Ref or an Enum filter also has `name_in` (and every resource `id_in`), a field with `list` true, `minItems` 1 and `maxItems` 200: its value is a comma list. `Search()` adds `name_prefix`: the field starts with the text, case and accents aside
-(at most 256 bytes); it is absent for an actor whose rows hide the field. The `options` of a Ref filter (`customer_id`, `customer_id_ne`, `customer_id_in`) are
-`{"href", "value", "search"}`: the target's list, the member to send, and the `_prefix` parameter of its `title` field (none: page the list). They are absent where the person cannot list the target; `search`, where the title shows on no record. The client builds the query string from the values it holds as `application/x-www-form-urlencoded`, leaves out a field with none, and sends no name twice. The `cursor` is only inside `next`, not a field.
+filterable, with `name_ne`, `name_null` (a `bool`, Optional fields only) and ranges (`_gt`, `_gte`, `_lt`, `_lte`) for an `int`, `time`, `date` or `decimal`, and for `created_at` and `updated_at`. A Ref or an Enum filter also has `name_in` (and every resource `id_in`), a field with `list` true, `minItems` 1 and `maxItems` 200: its value is a comma list. `Search()` adds `name_prefix`: the field starts with the text, case and accents aside
+(at most 256 bytes), absent for an actor whose rows hide the field. The `options` of a Ref filter (`customer_id`, `customer_id_in`) are
+`{"href", "value", "search"}`: the target's list, the member to send, and the `_prefix` parameter of its `title` field (none: page the list). They are absent where the person cannot list the target; `search`, where the title shows on no record. The client builds the query string from its values as `application/x-www-form-urlencoded`, leaves out a field with none, and sends no name twice. The `cursor` is only in `next`.
 
 ### 6.2 Batch
 
