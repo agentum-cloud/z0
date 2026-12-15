@@ -316,7 +316,7 @@ func TestAnErrorAtCommitThatIsNoLostConnectionIsFinal(t *testing.T) {
 	t.Parallel()
 	rs := Resources()
 	direct := newDB(t, rs)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	if _, err := direct.Exec(ctx, "CREATE TABLE tc_p (id int PRIMARY KEY); CREATE TABLE tc_c (p int REFERENCES tc_p DEFERRABLE INITIALLY DEFERRED)"); err != nil {
 		t.Fatal(err)

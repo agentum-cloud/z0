@@ -16,6 +16,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 func TestRunnersAndLeaseOfAHandlerAreChecked(t *testing.T) {
@@ -93,7 +94,7 @@ func TestTheLeaseOfAHandlerIsItsOwn(t *testing.T) {
 	var calls atomic.Int32
 	h := th("short", func(context.Context, http.Handler, Event) error {
 		if calls.Add(1) == 1 { // the first call outlives the lease: it ends when the message is delivered again
-			for end := time.Now().Add(10 * time.Second); calls.Load() < 2 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			for end := time.Now().Add(pgtest.Patience); calls.Load() < 2 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 			}
 		}
 		return nil
@@ -103,7 +104,7 @@ func TestTheLeaseOfAHandlerIsItsOwn(t *testing.T) {
 	if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
 		t.Fatalf("create: %d %s", c, b)
 	}
-	for end := time.Now().Add(10 * time.Second); calls.Load() < 2 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); calls.Load() < 2 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 	}
 	if calls.Load() < 2 {
 		t.Errorf("a call of 2.5 s under a lease of 1 s was made %d time, want delivered again", calls.Load())
@@ -128,7 +129,7 @@ func TestRetryAtNeverBuriesAndTheSiblingIsCalledOnce(t *testing.T) {
 	if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
 		t.Fatalf("create: %d %s", c, b)
 	}
-	for end := time.Now().Add(15 * time.Second); waits.Load() < 13 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); waits.Load() < 13 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 	}
 	time.Sleep(100 * time.Millisecond)
 	if waits.Load() != 13 || sibling.Load() != 1 || attempts.Load() != 1 {
@@ -222,7 +223,7 @@ func TestCloseWaitsForEveryRunnerOfAHandler(t *testing.T) {
 	for range 3 {
 		select {
 		case <-in:
-		case <-time.After(10 * time.Second):
+		case <-time.After(pgtest.Patience):
 			t.Fatal("fewer than three calls in flight")
 		}
 	}
@@ -238,7 +239,7 @@ func TestCloseWaitsForEveryRunnerOfAHandler(t *testing.T) {
 	}
 	select {
 	case <-closed:
-	case <-time.After(5 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("Close did not return after the last call")
 	}
 }

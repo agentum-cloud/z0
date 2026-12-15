@@ -17,6 +17,7 @@ import (
 
 	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // Deal is a resource whose rule allows everything and records who asked: the kind, the agent behind and the actor of each write.
@@ -292,7 +293,7 @@ func inAHandler(t *testing.T, calls []apiCall) []int {
 	select {
 	case codes := <-done:
 		return codes
-	case <-time.After(5 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the handler did not finish")
 	}
 	return nil
@@ -572,7 +573,7 @@ func TestTheInvoiceMailerRowAdmitsOnlyItsHandler(t *testing.T) {
 		select {
 		case c := <-codes:
 			got[c[0]] = c[1]
-		case <-time.After(5 * time.Second):
+		case <-time.After(pgtest.Patience):
 			t.Fatalf("the handlers did not finish: %v", got)
 		}
 	}

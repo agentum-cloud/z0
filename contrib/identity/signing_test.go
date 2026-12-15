@@ -22,6 +22,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // The first key of every database of the tests is the one key of the run, for each algorithm: an RSA key of 3072 bits takes about a second
@@ -361,7 +362,7 @@ func TestARetiredKeyLeavesTheJWKSOnlyAfterItsWindow(t *testing.T) {
 	} else if _, _, err := set.Verify(tok, "RS256"); err != nil {
 		t.Errorf("what the retired key signed no longer verifies in its window: %v", err)
 	}
-	for end := time.Now().Add(5 * time.Second); in() && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); in() && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 	}
 	if in() {
 		t.Error("the retired key is still listed after its window")

@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // wrapped is a Tx that wraps another one, as the engine's own wrappers do (it overrides nothing).
@@ -110,7 +111,7 @@ func TestAWrappedTxGetsForShareAndClaimsAFile(t *testing.T) {
 		if err != nil {
 			t.Errorf("the write after the lock ended: %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Error("the write never finished after the lock ended")
 	}
 }

@@ -573,7 +573,7 @@ func TestAnAgentSavesAThemeAndPointsAtItUnderTheSameGuardsAndTheKindIsRecorded(t
 		}
 		// the outbox row: the actor, and the kind and the agent as the handler's Match tags them
 		var ev z0.Event
-		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 			if got, ok := e.heard.find("ui_theme", "create"); ok {
 				ev = got
 				break
@@ -806,7 +806,7 @@ func TestAnAgentDeletesAThemeButNotTheOneInForce(t *testing.T) {
 			}
 		}
 		var ev z0.Event
-		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 			if got, ok := e.heard.find("ui_theme", "delete"); ok {
 				ev = got
 				break

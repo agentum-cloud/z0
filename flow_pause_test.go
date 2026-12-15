@@ -16,6 +16,7 @@ import (
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // quickOutbox makes the runner of the outbox look for rows every 20 milliseconds, so that a row that is due is delivered at once.
@@ -217,7 +218,7 @@ func TestPauseVsSend(t *testing.T) {
 			run := w.start(fid, vid, "bob", "", "k1")
 			select {
 			case <-in:
-			case <-time.After(10 * time.Second):
+			case <-time.After(pgtest.Patience):
 				t.Fatal("the call did not reach its transaction")
 			}
 			done := make(chan int, 1)
@@ -351,27 +352,29 @@ func TestResumePastDeadline(t *testing.T) {
 }
 
 // TestResumeKeepsWaiting: a pause keeps the stored end of a wait: after resume the wait goes on with the deadline
-// it had, and the run's own row looks again at min(deadline, now + P), so with a P longer than the wait the incident comes at the deadline.
+// it had, and the run's own row looks again at min(deadline, now + P), so with a P longer than the wait the incident comes at the deadline, not P
+// after the resume.
 func TestResumeKeepsWaiting(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		tuneOf(t).flowWaitPollTest.Set(5 * time.Second)
+		const p = time.Minute
+		tuneOf(t).flowWaitPollTest.Set(p)
 		t.Cleanup(func() { tuneOf(t).flowWaitPollTest.Set(0) })
 		w := newFlowWorld(t, mk)
-		t0 := time.Now()
-		_, run := waiting(t, w, "2s")
+		_, run := waiting(t, w, "5s") // long enough that the resume below comes before the deadline on a loaded machine
 		d0 := w.waits(run)[0]["deadline"]
 		w.mustMove(run, "pause")
 		time.Sleep(500 * time.Millisecond)
 		w.mustMove(run, "resume")
+		resumed := time.Now()
 		if ws := w.waits(run); len(ws) != 1 || ws[0]["deadline"] != d0 || ws[0]["status"] != fl.WaitWaiting || w.run(run)["status"] != fl.RunRunning {
 			t.Fatalf("after resume: the waits %v (deadline was %v), the run %v", ws, d0, w.run(run)["status"])
 		}
 		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimeout {
 			t.Fatalf("%s, the wait %v", got, w.waits(run))
 		}
-		if d := time.Since(t0); d > 4*time.Second {
-			t.Errorf("the wait ended %v after it was made: its deadline was 2s, the poll is 5s", d)
+		if d := time.Since(resumed); d >= p/2 {
+			t.Errorf("the wait ended %v after the resume: its deadline was 5s after it was made, the poll is %v", d, p)
 		}
 	})
 }

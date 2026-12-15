@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // writeBack patches the record of e through api, with the event's id as the Idempotency-Key, and returns the status.
@@ -57,7 +59,7 @@ func TestAHandlerNamingNoResourceIsRefused(t *testing.T) {
 			t.Errorf("%v: New: %v", names, err)
 		}
 		var o, e syncBuffer
-		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second) // a Run that accepts the setup serves until then
+		ctx, stop := context.WithTimeout(context.Background(), pgtest.Patience) // a Run that accepts the setup serves until then
 		code := run(ctx, nil, pgEnv(t, []Interface{Order{}}), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opt)...)
 		stop()
 		if code != 2 || !strings.Contains(e.String(), "WithHandler") {
@@ -103,7 +105,7 @@ func TestAHandlerWritesBackOnceThroughTheAPIAsItsOwnWrite(t *testing.T) {
 	}
 	var rec struct{ ID string }
 	_ = json.Unmarshal([]byte(b), &rec)
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		mu.Lock()
 		n := len(events)
 		mu.Unlock()
@@ -164,7 +166,7 @@ func TestAPolicyThatRefusesTheAuthorityOfTheAPIRefusesItsWriteBack(t *testing.T)
 		if got[0] != 403 || got[1] != 200 {
 			t.Errorf("write-back as bot: %d, as clerk: %d, want 403 and 200", got[0], got[1])
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("no event")
 	}
 }

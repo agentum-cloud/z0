@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/pgtest"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
@@ -122,7 +123,7 @@ func (o *offboard) freezeCollect(t *testing.T) (thaw func()) {
 // eventually waits for ok, for at most half a minute.
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		if ok() {
 			return
 		}

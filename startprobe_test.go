@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // The resources of the start probe tests: the table of each answers a request with no user in its own way (rowsOf, s32_r2_helpers_test.go).
@@ -88,7 +89,7 @@ func serveOf(t *testing.T, getenv func(string) string, schemas []Interface, opts
 	var o, e syncBuffer
 	done := make(chan int, 1)
 	go func() { done <- run(ctx, nil, getenv, nil, &o, &e, schemas, append(allowAllSeed(schemas), opts...)...) }()
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if strings.Contains(o.String(), "serving on") {
 			cancel()
 			return <-done, o.String(), strings.TrimPrefix(quiet(e.String()), serveNote)

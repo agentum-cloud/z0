@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 type doomOne struct{ model.FileStore }
@@ -53,7 +54,7 @@ func TestCloseDoesNotWaitForeverForASweepStuckInDelete(t *testing.T) {
 	go func() { a.Close(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("Close did not return while the sweep was stuck in Delete")
 	}
 }

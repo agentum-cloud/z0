@@ -17,6 +17,7 @@ import (
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // flowResources are the six resources the flow engine keeps its records in, by name.
@@ -154,7 +155,7 @@ func engineApp(t *testing.T, mk appMaker, names []string, setup func(base string
 	go func() { wg.Wait(); close(ok) }()
 	select {
 	case <-ok:
-	case <-time.After(20 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the handlers did not run")
 	}
 	if f := handlers[fl.HandlerName]; slices.Contains(names, fl.HandlerName) {

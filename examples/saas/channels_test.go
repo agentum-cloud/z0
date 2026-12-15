@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // mcp calls a tool of /mcp as a key whose audience is <resource>/mcp (the answer of the tool: its status and the text of the document).
@@ -84,7 +85,7 @@ func (f *fx) r14() {
 
 // waitMail waits for the handler to have mailed an invite.
 func (m *mailbox) waitMail(member string) string {
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if to := m.invited(member); to != "" {
 			return to
 		}
@@ -117,7 +118,7 @@ func (f *fx) r16() {
 	before := view()
 	n := f.n + 1
 	f.churn() // A invites, among others, late<n>
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end) && !f.mail.mailedTo(fmt.Sprintf("late%d@example.com", n)); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end) && !f.mail.mailedTo(fmt.Sprintf("late%d@example.com", n)); time.Sleep(50 * time.Millisecond) {
 	}
 	f.ok("r16", f.mail.mailedTo(fmt.Sprintf("late%d@example.com", n)), "the handler never mailed A's new invite")
 	time.Sleep(3 * time.Second) //testhygiene:ok an absence has no condition to wait for: a handler that writes into B has had its turn (each polls on its own)
@@ -237,7 +238,7 @@ func (f *fx) flow(check, name, definition, fid string) {
 // settle waits for n runs of a flow to have left running, and returns them.
 func (f *fx) settle(check, fid string, n int) []map[string]any {
 	var rs []map[string]any
-	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		_, out := f.do("owner", "GET", "/flow_runs?flow_id="+fid+"&limit=100", "")
 		rs = items(out)
 		done := len(rs) >= n

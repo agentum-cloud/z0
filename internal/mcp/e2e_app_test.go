@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 var (
@@ -79,7 +81,7 @@ func startApp(t *testing.T, basePath, dbURL string) string {
 			t.Fatalf("no port in %q", l)
 		}
 		return "http://127.0.0.1:" + l[i+1:]
-	case <-time.After(20 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the application did not start")
 		return ""
 	}

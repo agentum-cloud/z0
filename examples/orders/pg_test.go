@@ -8,8 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"testing"
-	"time"
 
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -30,7 +30,7 @@ func database(t *testing.T) *pgxpool.Pool {
 	if dsn == "" {
 		dsn = "postgres://z0:z0@127.0.0.1:5464/postgres"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
 	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // docs/stability.md: SIGINT and SIGTERM make Run drain and exit 0. The test starts its own binary as the app (Run reads the process
@@ -49,7 +50,7 @@ func TestASignalDrainsAndExitsZero(t *testing.T) {
 		}()
 		select {
 		case <-up:
-		case <-time.After(30 * time.Second):
+		case <-time.After(pgtest.Patience):
 			_ = cmd.Process.Kill()
 			t.Fatalf("%v: the app did not start", sig)
 		}
@@ -61,7 +62,7 @@ func TestASignalDrainsAndExitsZero(t *testing.T) {
 			if err != nil {
 				t.Errorf("%v: the app ended with %v, want exit 0", sig, err)
 			}
-		case <-time.After(30 * time.Second):
+		case <-time.After(pgtest.Patience):
 			_ = cmd.Process.Kill()
 			t.Errorf("%v: the app did not end", sig)
 		}

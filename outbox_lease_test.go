@@ -17,6 +17,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 type syncLog struct {
@@ -41,7 +42,7 @@ func TestTheLeaseWarningNamesTheHandler(t *testing.T) {
 	c := config{tune: tuneOf(t)}
 	c.handlers = []Handler{{Name: "slow_charge", Func: func(ctx context.Context, _ http.Handler, _ Event) error {
 		if calls.Add(1) == 1 {
-			for end := time.Now().Add(20 * time.Second); calls.Load() < 2 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			for end := time.Now().Add(pgtest.Patience); calls.Load() < 2 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 			} // outlives the lease: until the other runner takes the message (the bound only ends a broken run)
 			return ctx.Err()
 		}
@@ -58,7 +59,7 @@ func TestTheLeaseWarningNamesTheHandler(t *testing.T) {
 	stopB := startOutbox(s, nil, c, nil)
 	defer stopB()
 	// The wait outlasts the handler's own bound, so a slow second runner under load still gives the warning before the wait ends.
-	for end := time.Now().Add(30 * time.Second); !strings.Contains(lg.String(), "lease ended") && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); !strings.Contains(lg.String(), "lease ended") && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 	}
 	var warn string // the line of the warning itself: the "delivery failed" line of the other runner names the handler too
 	for _, l := range strings.Split(lg.String(), "\n") {

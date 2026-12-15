@@ -18,6 +18,7 @@ import (
 
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // The invitation: the seed flow identity_invite mails the token of a pending invitation and waits; POST /auth/invitations/accept makes the
@@ -178,11 +179,10 @@ func TestInviteTokenLivesOnlyInTheMailCode(t *testing.T) {
 	if err := r.pool.QueryRow(context.Background(), `SELECT token_hash FROM invitations WHERE id = $1`, id).Scan(&hash); err != nil || len(hash) != 64 {
 		t.Fatalf("hash %q %v", hash, err)
 	}
-	for range 200 { // the mail handler wipes the code once it is delivered
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) { // the mail handler wipes the code once it is delivered
 		if r.count(t, `SELECT count(*) FROM mails WHERE code IS NOT NULL`) == 0 {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
 	rows, err := r.pool.Query(context.Background(), `SELECT schemaname, tablename FROM pg_tables WHERE schemaname IN ('public', 'identity')`)
 	if err != nil {
@@ -528,11 +528,10 @@ func TestInviteFlowExpiresAnUnansweredInvitation(t *testing.T) {
 	t.Parallel()
 	r := newInviteRig(t, true)
 	id, token := r.invite(t, "wait@example.com")
-	for range 200 {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if r.count(t, `SELECT count(*) FROM flow_waits WHERE status = 'waiting'`) == 1 {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
 	var same bool // the wait ends when the invitation does: its deadline is expires_at, so the flow and the accept agree
 	if err := r.pool.QueryRow(context.Background(), `SELECT w.deadline = i.expires_at FROM flow_waits w JOIN invitations i ON i.id = $1 WHERE w.status = 'waiting'`, id).Scan(&same); err != nil || !same {

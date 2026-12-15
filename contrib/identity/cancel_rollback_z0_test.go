@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // A request cancelled while the transaction that issues its login is open ends it without a token and leaves no connection of the pool inside
@@ -52,7 +53,7 @@ func TestACancelledRequestLeavesNoOpenTransactionAndNoToken(t *testing.T) {
 	}()
 	select {
 	case <-inside:
-	case <-time.After(20 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the login never reached its transaction")
 	}
 	cancel() // the client goes away while the transaction is open
@@ -64,7 +65,7 @@ func TestACancelledRequestLeavesNoOpenTransactionAndNoToken(t *testing.T) {
 		_ = r.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'`).Scan(&n)
 		return n
 	}
-	for deadline := time.Now().Add(10 * time.Second); open() != 0 && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(pgtest.Patience); open() != 0 && time.Now().Before(deadline); {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if n := open(); n != 0 {

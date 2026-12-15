@@ -14,6 +14,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // A committed write starts the runs of the versions in force whose trigger it matches, once for each event and version; a person starts a
@@ -95,7 +96,7 @@ func (w *flowWorld) runsOf(flowID string, wait time.Duration) []map[string]any {
 func (w *flowWorld) waitRuns(flowID string, n int) []map[string]any {
 	w.t.Helper()
 	var got []map[string]any
-	for range 100 {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); {
 		if got = w.runsOf(flowID, 50*time.Millisecond); len(got) >= n {
 			return got
 		}
@@ -230,11 +231,7 @@ func TestOneLiveRunPerRecord(t *testing.T) {
 		if n := lines("a run of the flow is live"); n != 2 { // one for each flow
 			t.Errorf("%d log lines, want 2 (one for each flow)", n)
 		}
-		for range 100 { // both done
-			if runs := w.runsOf(a, 100*time.Millisecond); len(runs) == 1 && runs[0]["status"] == fl.RunDone {
-				break
-			}
-		}
+		eventually(t, "the run of a is done", func() bool { runs := w.runsOf(a, 0); return len(runs) == 1 && runs[0]["status"] == fl.RunDone })
 		w.edit("PATCH", rec, `{"amount":10}`)
 		w.waitRuns(a, 2)
 	})

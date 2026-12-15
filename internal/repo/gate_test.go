@@ -14,7 +14,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // stubPasses is what the stubs print for a `go test -v -run ^(A|B)$`: a top-level PASS line for each name of the run, as go prints for a
@@ -517,7 +518,7 @@ func TestRunNeedsEachNameToPass(t *testing.T) {
 		{"not a directory", []string{"/no/such", "TestA"}, nil, "bin/check --run: /no/such is not a directory"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "sh", append([]string{"bin/check", "--run"}, c.args...)...)
 			cmd.Dir = dir
@@ -559,7 +560,7 @@ func TestPkgRefusesADirectoryOutsideTheTree(t *testing.T) {
 		}
 	}
 	for _, arg := range []string{outside, "..", "/"} {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 		cmd := exec.CommandContext(ctx, "sh", "bin/check", "--pkg", arg)
 		cmd.Dir = dir
 		cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs}

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -70,11 +71,11 @@ func TestTheSettingsResourceIsPolledAndChecked(t *testing.T) {
 	if c, b = send(t, "PATCH", ts.URL+"/ovrs/"+made.ID, `{"value":"7","status":"active"}`, "", "If-Match", `"1.z0"`); c != 200 {
 		t.Fatalf("activate: %d %s", c, b)
 	}
-	for end := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); ; time.Sleep(20 * time.Millisecond) {
 		if _, b := send(t, "POST", ts.URL+"/tuneds", `{}`, ""); strings.Contains(b, `"tag":"7"`) {
 			break
 		} else if time.Now().After(end) {
-			t.Fatalf("the override was not read in 3 s: %s", b)
+			t.Fatalf("the override was not read in %v: %s", pgtest.Patience, b)
 		}
 	}
 }
@@ -118,11 +119,11 @@ func TestThePollReadsEveryPageOfTheRows(t *testing.T) {
 			t.Fatalf("row %d: %d %s", i, c, b)
 		}
 	}
-	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); ; time.Sleep(20 * time.Millisecond) {
 		if _, ok := a.snap.value(fmt.Sprintf("t.bulk.k%03d", n-1), true); ok {
 			break
 		} else if time.Now().After(end) {
-			t.Fatalf("the last of %d rows was not read in 5 s", n)
+			t.Fatalf("the last of %d rows was not read in %v", n, pgtest.Patience)
 		}
 	}
 	for i := range decls {
@@ -267,7 +268,7 @@ func TestAFailedPollKeepsTheValuesInForce(t *testing.T) {
 		t.Fatalf("after failed reads the value is %d, want the 9 in force", got)
 	}
 	close(f.ok)
-	for end := time.Now().Add(3 * time.Second); sMax.Get(ctx) != 11; time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); sMax.Get(ctx) != 11; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the poll did not recover")
 		}

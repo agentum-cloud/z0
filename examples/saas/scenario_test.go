@@ -26,6 +26,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/audit"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 const resource = "http://localhost:8080"
@@ -64,7 +65,7 @@ func (m *mailbox) send(_ context.Context, msg mail.Message) error {
 // code waits for the newest mail of purpose to an address (the sender runs after the commit, in a goroutine).
 func (m *mailbox) code(t *testing.T, to, purpose string) string {
 	t.Helper()
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		m.mu.Lock()
 		for i := len(m.msgs) - 1; i >= 0; i-- {
 			if m.msgs[i].To == to && m.msgs[i].Purpose == purpose {

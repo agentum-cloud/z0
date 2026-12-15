@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -357,7 +358,7 @@ func TestAllowedInAHandler(t *testing.T) {
 		if err != nil {
 			t.Errorf("the handler's question: %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the handler did not run")
 	}
 }
@@ -630,7 +631,7 @@ func TestAllowedFromAHookTakesNoSecondConnection(t *testing.T) {
 	var bad atomic.Int32
 	for range 16 { // 4 times the pool
 		wg.Go(func() {
-			ctx, cancel := context.WithTimeout(model.WithActor(t.Context(), model.Actor{ID: "u", Kind: KindPerson}), 10*time.Second)
+			ctx, cancel := context.WithTimeout(model.WithActor(t.Context(), model.Actor{ID: "u", Kind: KindPerson}), pgtest.Patience) // a deadlock on the pool would wait for ever
 			defer cancel()
 			req := httptest.NewRequestWithContext(ctx, "POST", "/portals", strings.NewReader(`{"title":"read"}`))
 			req.Host, req.Header = "localhost", http.Header{"Content-Type": {"application/json"}}

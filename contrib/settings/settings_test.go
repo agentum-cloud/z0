@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/settings"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 var probe = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprint(w, maxPage.Get(r.Context())) })
@@ -111,7 +112,7 @@ func TestSetGetResetAndRefusals(t *testing.T) {
 
 func waitFor(t *testing.T, want int, get func() int) {
 	t.Helper()
-	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if get() == want {
 			return
 		}

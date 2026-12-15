@@ -8,13 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/examples/relations"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // all are the resources of the example.
@@ -51,7 +51,7 @@ func postgres(t *testing.T) z0.Option {
 	if dsn == "" {
 		dsn = "postgres://z0:z0@127.0.0.1:5464/postgres"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {

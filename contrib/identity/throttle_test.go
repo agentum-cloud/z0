@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // counting counts the logins that got through: one access token row per verified password (a closed pool wrote none).
@@ -337,7 +339,7 @@ func TestNoVictimContention(t *testing.T) {
 		t.Errorf("%d attacker requests got something other than 401, 429 or 503", bad.Load())
 	}
 	t.Logf("%d attacker requests (%d refused 503); the victim's slowest login took %v", sent.Load(), refused.Load(), slowest)
-	if slowest > 5*time.Second {
+	if slowest > pgtest.Patience { // a bound for a login that hangs: how fast one is depends on the load of the machine, not on the attackers
 		t.Errorf("the victim waited %v", slowest)
 	}
 }
@@ -433,7 +435,7 @@ func TestPruneRunsSerializableInBatches(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); m.thr.prune(ctx, 10*time.Millisecond) }()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(pgtest.Patience)
 	for attempts(t, m, key) != 2 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}

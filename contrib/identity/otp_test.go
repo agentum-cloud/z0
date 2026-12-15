@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // box is a Transport that keeps what it is given.
@@ -29,7 +31,7 @@ func (b *box) next(t *testing.T) Message {
 	select {
 	case m := <-b.ch:
 		return m
-	case <-time.After(3 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("no message was sent")
 		return Message{}
 	}

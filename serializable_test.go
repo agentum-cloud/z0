@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -230,7 +231,7 @@ func TestTheLatestErrorDecidesTheAttempt(t *testing.T) {
 func TestSerializableLostCommitIsOutcomeUnknownOfZ0(t *testing.T) {
 	t.Parallel()
 	pool := serializablePool(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	runs := 0
 	err := Serializable(ctx, pool, func(tx pgx.Tx) error {

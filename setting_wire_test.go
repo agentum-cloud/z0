@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // A Tuned is a resource whose hook reads a setting: the tag of a create is what Get answers in the context of the request.
@@ -133,7 +135,7 @@ func TestTheStdioSurfaceReadsTheSnapshotOfTheApp(t *testing.T) {
 		done <- run(t.Context(), []string{"mcp"}, pgEnv(t, []Interface{Tuned{}}), pr, &o, &e, []Interface{Tuned{}}, append(allowAllSeed([]Interface{Tuned{}}), plugSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"}))...)
 	}()
 	go func() { _, _ = io.WriteString(pw, in) }()
-	for deadline := time.Now().Add(10 * time.Second); strings.Count(o.String(), "\n") < 2 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); strings.Count(o.String(), "\n") < 2 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 	}
 	_ = pw.Close()
 	if code := <-done; code != 0 || !strings.Contains(o.String(), `tag\":\"7\"`) {

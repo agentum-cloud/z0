@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // storedRig is a tokRig whose app reads its settings from a stored table: set changes one at run time, as an administrator does.
@@ -41,7 +42,7 @@ func settle() {
 // until polls f for the second the app takes to reread the stored settings, and then some.
 func until(t *testing.T, what string, f func() bool) {
 	t.Helper()
-	for end := time.Now().Add(4 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		if f() {
 			return
 		}

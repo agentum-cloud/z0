@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // SET2 S03: the rows of the resource session decide who gets a login, asked on every path that issues one, in the transaction that issues.
@@ -243,7 +244,7 @@ func TestSessionAskedInsideTheIssuingTx(t *testing.T) {
 		}
 	case c := <-done:
 		t.Fatalf("the login ended (%d) without a question", c)
-	case <-time.After(20 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("no question was put")
 	}
 	r.setSession(t, denyAllRow) // commits while the transaction of the login is open
@@ -311,7 +312,7 @@ func TestSessionAskedAgainOnEachRetry(t *testing.T) {
 	case <-retry:
 	case c := <-done:
 		t.Fatalf("the login ended (%d) before its first question", c)
-	case <-time.After(20 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("no first question")
 	}
 	r.setSession(t, denyAllRow)

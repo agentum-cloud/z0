@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // docRig is a provider with Client ID Metadata Documents on and a TLS server that serves one document at /client.json (what a test sets) and a
@@ -514,7 +515,7 @@ func getWithin(t *testing.T, m *Module, path, addr string) *httptest.ResponseRec
 	select {
 	case w := <-done:
 		return w
-	case <-time.After(10 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the request waits for a fetch slot instead of being refused or served from the cache")
 		return nil
 	}
@@ -751,10 +752,7 @@ func TestHoldingEverySlotANewDocumentMayUseDoesNotStopTheRefreshOfACachedDocumen
 			getFrom(r.m, authz(cfx{id: u}, chal), fmt.Sprintf("[2001:db8:0:%x::1]", i))
 		}()
 	}
-	for range 100 {
-		if int(waiting.Load()) >= open {
-			break
-		}
+	for end := time.Now().Add(pgtest.Patience); int(waiting.Load()) < open && time.Now().Before(end); {
 		time.Sleep(50 * time.Millisecond)
 	}
 	time.Sleep(500 * time.Millisecond) // the ones past the open slots have had their chance

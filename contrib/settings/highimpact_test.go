@@ -17,6 +17,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/settings"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // rate is live; fixed is read at the start only.
@@ -133,16 +134,16 @@ func (h hi) get(path string) string {
 	return string(b)
 }
 
-// waitProbe waits for the probe to answer want, within 3 s (the poll is a second).
+// waitProbe waits for the probe to answer want, within pgtest.Patience (the poll is a second).
 func (h hi) waitProbe(want string) {
 	h.t.Helper()
 	got := ""
-	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if got = h.probe(); got == want {
 			return
 		}
 	}
-	h.t.Fatalf("the settings say %q, want %q within 3 s", got, want)
+	h.t.Fatalf("the settings say %q, want %q within %v", got, want, pgtest.Patience)
 }
 
 // reloaded returns once the app has read the stored settings as they are now: it writes the marker and waits for the probe to answer it. The
@@ -153,9 +154,9 @@ func (h hi) reloaded() {
 	n := markerSeq.Add(1)
 	id := str(h.must(201, "ann", "POST", "/settings", fmt.Sprintf(`{"key":"shop.api.marker","value":"%d"}`, n)), "id")
 	want := fmt.Sprint(n)
-	for end := time.Now().Add(3 * time.Second); h.get("/probe?marker") != want; time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); h.get("/probe?marker") != want; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
-			h.t.Fatalf("the marker %s was not read within 3 s", want)
+			h.t.Fatalf("the marker %s was not read within %v", want, pgtest.Patience)
 		}
 	}
 	h.must(204, "ann", "DELETE", "/settings/"+id, ``)

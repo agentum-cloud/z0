@@ -14,13 +14,14 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // stdioSession runs `z0 mcp` on in and returns what it wrote, until it has answered the three lines of the session.
 func stdioSession(t *testing.T, in string, opts ...Option) (out, errs string, code int) {
 	t.Helper()
 	var o, e syncBuffer
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	pr, pw := io.Pipe()
 	done := make(chan int, 1)
@@ -28,7 +29,7 @@ func stdioSession(t *testing.T, in string, opts ...Option) (out, errs string, co
 		done <- run(ctx, []string{"mcp"}, pgEnv(t, []Interface{Order{}}), pr, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 	}()
 	go func() { _, _ = io.WriteString(pw, in) }()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); {
 		select {
 		case code = <-done:
 			return o.String(), e.String(), code
@@ -76,7 +77,7 @@ func TestACheckRefusesAWrongOptionEverywhere(t *testing.T) {
 		}
 		for _, cmd := range [][]string{{"ddl"}, {"mcp"}, {"serve"}, {"migrate", "check"}} {
 			var o, e syncBuffer
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 			code := run(ctx, cmd, pgEnv(t, []Interface{Memo{}}), strings.NewReader(""), &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), c.opt)...)
 			cancel()
 			if code != 2 || !strings.Contains(e.String(), c.want) {
@@ -93,7 +94,7 @@ func TestACheckRunsBeforeTheStoreIsOpened(t *testing.T) {
 	env := envOf("DATABASE_URL", "postgres://nobody@127.0.0.1:1/none", "Z0_DEV_DATABASE_URL", "postgres://nobody@127.0.0.1:1/none")
 	for _, cmd := range [][]string{{"mcp"}, {"serve"}, {"migrate", "check"}} {
 		var o, e syncBuffer
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 		code := run(ctx, cmd, env, strings.NewReader(""), &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), WithMiddleware(nil))...)
 		cancel()
 		if code != 2 || !strings.Contains(e.String(), want) {
@@ -128,14 +129,14 @@ func TestStdioPurgesTheKeys(t *testing.T) {
 	t.Parallel()
 	n := countPurges(t)
 	var o, e syncBuffer
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	pr, pw := io.Pipe()
 	done := make(chan int, 1)
 	go func() {
 		done <- run(ctx, []string{"mcp"}, pgEnv(t, []Interface{Order{}}), pr, &o, &e, []Interface{Order{}}, append([]Option{withTuning(tuneOf(t))}, allowAllSeed([]Interface{Order{}})...)...)
 	}()
-	for end := time.Now().Add(10 * time.Second); n.Load() == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); n.Load() == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 	}
 	if n.Load() == 0 {
 		t.Error("the keys were not purged during a z0 mcp session")
@@ -155,7 +156,7 @@ func TestCloseStopsThePurge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for end := time.Now().Add(10 * time.Second); n.Load() == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); n.Load() == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 	}
 	a.Close()
 	stoppedCounting(t, n, "New")
@@ -177,7 +178,7 @@ func TestCloseWaitsForThePurge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for end := time.Now().Add(10 * time.Second); !inflight.Load() && time.Now().Before(end); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); !inflight.Load() && time.Now().Before(end); time.Sleep(time.Millisecond) {
 	}
 	a.Close()
 	if !finished.Load() {

@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // W5-OD (Replay.override_do_is_inner): the Do an override makes as the request's own actor and Via is the row's own operation, so its writes
@@ -154,7 +156,7 @@ func TestAnOverridesDoIsTheRowsOwnOperation(t *testing.T) {
 					if err != nil {
 						t.Errorf("%s: the Do failed: %v", c.name, err)
 					}
-				case <-time.After(30 * time.Second):
+				case <-time.After(pgtest.Patience):
 					t.Fatalf("%s: the Do did not run", c.name)
 				}
 			}

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/pgtest"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -171,7 +172,7 @@ func TestHashRunsOutsideTransactions(t *testing.T) {
 			done <- c
 		}()
 		// the request is at the wait for a slot: observed, not slept for (under load it may still be in an earlier statement)
-		for end := time.Now().Add(5 * time.Second); m.hash.waiting.Load() != 1; time.Sleep(5 * time.Millisecond) {
+		for end := time.Now().Add(pgtest.Patience); m.hash.waiting.Load() != 1; time.Sleep(5 * time.Millisecond) {
 			if time.Now().After(end) {
 				t.Fatalf("%s: the request never reached the hash wait", name)
 			}

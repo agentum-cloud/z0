@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // quick makes every runner of the app poll fast: it sets the runner hook of the app's tuning (the test's, when withTuning came first, as every
@@ -58,7 +59,7 @@ func (s *sink) handle(ctx context.Context, _ http.Handler, e Event) error {
 func (s *sink) waitN(t *testing.T, n int) []Event {
 	t.Helper()
 	var es []Event
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		s.mu.Lock()
 		es = append([]Event(nil), s.events...)
 		s.mu.Unlock()
@@ -75,7 +76,7 @@ func (s *sink) waitN(t *testing.T, n int) []Event {
 func (s *sink) ops(t *testing.T, want ...string) []Event {
 	t.Helper()
 	var got []string
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		s.mu.Lock()
 		got = got[:0]
 		for _, e := range s.events {
@@ -207,7 +208,7 @@ func TestTwoAppsOnOneDatabaseDeliverEachEventOnce(t *testing.T) {
 			t.Fatalf("%d %s", c, b)
 		}
 	}
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		mu.Lock()
 		n := len(seen)
 		mu.Unlock()
@@ -272,7 +273,7 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 		if id != first {
 			t.Errorf("redelivered as %s, first delivery %s", id, first)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the message was not delivered again after its lease")
 	}
 }
@@ -340,7 +341,7 @@ func (o *order) wait(t *testing.T, n int) []string {
 		defer o.mu.Unlock()
 		return append([]string(nil), o.calls...)
 	}
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline) && len(snapshot()) < n; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline) && len(snapshot()) < n; time.Sleep(10 * time.Millisecond) {
 	}
 	return snapshot()
 }
@@ -426,7 +427,7 @@ func TestAFailingMessageDoesNotStopTheNextOnes(t *testing.T) {
 	if c, b := send(t, "POST", ts.URL+"/notes", `{"body":"x"}`, ""); c != 201 {
 		t.Fatalf("note: %d %s", c, b)
 	}
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if _, ok := seen.Load("note"); ok {
 			return
 		}
@@ -544,7 +545,7 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 			t.Errorf("%s: New: %v", name, err)
 		}
 		var o, e syncBuffer
-		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, stop := context.WithTimeout(context.Background(), pgtest.Patience)
 		code := run(ctx, nil, pgEnv(t, []Interface{Order{}}), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 		stop()
 		if code != 2 || !strings.Contains(e.String(), "WithHandler") {
@@ -585,7 +586,7 @@ func TestAFunclessHandlerIsOnlyAnAuthority(t *testing.T) {
 		a.Close()
 	}
 	var o, e syncBuffer
-	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, stop := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer stop()
 	if code := run(ctx, nil, pgEnv(t, []Interface{Order{}}), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(th("h14", nil, "order")))...); code != 2 || !strings.Contains(e.String(), "WithHandler") {
 		t.Errorf("a Func-less Handler that declares Resources: Run exits %d: %q", code, e.String())

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -354,7 +355,7 @@ func TestCreateIfAbsentTwoTransactionsOneKey(t *testing.T) {
 			return err
 		})
 	})
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(pgtest.Patience)
 	for { // the second insert waits for the first one's lock
 		var waiting int
 		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'WITH ins AS%'`).Scan(&waiting); err != nil {

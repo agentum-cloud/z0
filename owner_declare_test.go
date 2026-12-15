@@ -18,6 +18,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -191,7 +192,7 @@ func TestASeedEmitsItsOutboxEvent(t *testing.T) {
 	}})
 	mustStart(t, u, "ann", opt)
 	creates := 0
-	for deadline := time.After(20 * time.Second); creates < 8; {
+	for deadline := time.After(pgtest.Patience); creates < 8; {
 		select {
 		case e := <-got:
 			if e.Op == OpCreate {
@@ -214,7 +215,7 @@ func seenBy() (Option, func(t *testing.T, n int) []string) {
 	return opt, func(t *testing.T, n int) []string {
 		t.Helper()
 		var out []string
-		for deadline := time.After(20 * time.Second); len(out) < n; {
+		for deadline := time.After(pgtest.Patience); len(out) < n; {
 			select {
 			case e := <-got:
 				out = append(out, e.Resource+"/"+string(e.Op)+"/"+e.Action)

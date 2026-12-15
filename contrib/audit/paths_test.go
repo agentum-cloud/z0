@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 var ann = z0.Principal{Actor: "ann", Kind: z0.KindPerson}
@@ -113,7 +114,7 @@ func TestADoAHookAndADeliveryLeaveTheRowsTheDesignSays(t *testing.T) {
 	g.create("/notes", `{"title":"deliver"}`)
 	select {
 	case <-done:
-	case <-time.After(20 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the handler did not write")
 	}
 	n, o = pick(t, g.trail("note"), "deliver"), pick(t, g.trail("order"), "from-delivery")

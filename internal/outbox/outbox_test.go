@@ -14,6 +14,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // terminates: Run delivers what is written while it runs, and returns once its context is done.
@@ -36,12 +37,12 @@ func TestRunDeliversAndStops(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for end := time.Now().Add(5 * time.Second); got.Load() < 3 && time.Now().Before(end); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); got.Load() < 3 && time.Now().Before(end); time.Sleep(time.Millisecond) {
 	}
 	stop()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("Run did not return")
 	}
 	if got.Load() != 3 {

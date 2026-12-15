@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/examples/refund"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // TestMain lets the test binary print the DDL of the app (the example's resources and the ones the scenarios add): the database of a test is made
@@ -71,7 +72,7 @@ func create() (drop func(), err error) {
 	if dsn == "" {
 		dsn = "postgres://z0:z0@127.0.0.1:5464/postgres"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -252,16 +253,14 @@ func (w *world) items(tok, path string) []map[string]any {
 	return out
 }
 
-// eventually waits up to twenty seconds for f.
+// eventually waits for f, up to pgtest.Patience.
 func (w *world) eventually(what string, f func() bool) {
 	w.t.Helper()
-	for range 800 {
-		if f() {
-			return
+	for end := time.Now().Add(pgtest.Patience); !f(); time.Sleep(25 * time.Millisecond) {
+		if time.Now().After(end) {
+			w.t.Fatalf("never: %s", what)
 		}
-		time.Sleep(25 * time.Millisecond)
 	}
-	w.t.Fatalf("never: %s", what)
 }
 
 // flow makes a flow of the definition as admin and answers its id and the id of its version (a draft).

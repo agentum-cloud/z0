@@ -14,6 +14,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -108,7 +109,7 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 		if m.ID == "" || m.ID == first {
 			t.Errorf("the second runner got %q, the first holds %q", m.ID, first)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Error("the second claim waited for the first runner's uncommitted claim")
 	}
 	close(release)

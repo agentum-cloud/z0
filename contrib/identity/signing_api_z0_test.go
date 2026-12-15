@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // keyRows is the rows of a test that rule the signing keys: reads are allowed, and each of create, rotate, retire as its flag says.
@@ -188,8 +189,8 @@ func TestARefusedCreateDrawsNoKey(t *testing.T) {
 	go func() { wg.Wait(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(15 * time.Second):
-		t.Fatal("60 refused creates did not finish in 15 s")
+	case <-time.After(pgtest.Patience):
+		t.Fatalf("60 refused creates did not finish in %v", pgtest.Patience)
 	}
 	for i, c := range codes {
 		if c != 403 {

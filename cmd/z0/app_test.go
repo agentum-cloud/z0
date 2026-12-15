@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // startBinary starts exe in dir on a free loopback port with the variables env gives (DATABASE_URL among them), and waits until /healthz answers.
@@ -34,7 +36,7 @@ func startBinary(t *testing.T, dir, exe string, env ...string) (string, func() s
 		return stderr.String()
 	}
 	t.Cleanup(func() { _ = app.Process.Kill() })
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); ; time.Sleep(50 * time.Millisecond) {
 		if resp, err := http.Get("http://" + addr + "/healthz"); err == nil {
 			_ = resp.Body.Close()
 			break

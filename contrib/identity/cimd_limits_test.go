@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // ASVS V4.2.5, CIMD 6.1 and 6.2: a stranger who caches documents of his own while his host is fast, and then makes it slow, does not hold the reserved
@@ -56,10 +58,7 @@ func TestStrangersCannotHoldTheReservedSlotsWithTheirOwnCachedDocuments_Spec_CIM
 			getFrom(r.m, authz(cfx{id: urls[i]}, chal), fmt.Sprintf("[2001:db8:3:%x::1]", i))
 		}()
 	}
-	for range 100 {
-		if int(waiting.Load()) >= open {
-			break
-		}
+	for end := time.Now().Add(pgtest.Patience); int(waiting.Load()) < open && time.Now().Before(end); {
 		time.Sleep(50 * time.Millisecond)
 	}
 	time.Sleep(500 * time.Millisecond) // the ones past the open slots have had their chance

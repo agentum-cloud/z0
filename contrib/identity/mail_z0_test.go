@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // The mail goes through the mail plugin (the record, the handler, the Transport): the ctx of a public route carries the settings, so the lookup
@@ -37,7 +38,7 @@ func TestMailGoesThroughThePlugin(t *testing.T) {
 		if m.To != "known@example.com" || m.Purpose != "reset" || len(m.Code) != 8 || m.ExpiresIn <= 9*time.Minute+50*time.Second || m.ExpiresIn > 10*time.Minute || m.ID == "" {
 			t.Fatalf("the Transport got %+v", m)
 		}
-	case <-time.After(15 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("no mail reached the Transport")
 	}
 	select {
@@ -83,7 +84,7 @@ func TestMailExpiresInCountsFromTheCodesIssue(t *testing.T) {
 		if m.ExpiresIn <= 9*time.Minute+50*time.Second || m.ExpiresIn > 9*time.Minute+57*time.Second {
 			t.Fatalf("the code was issued 3 s before the row, its time left is %v", m.ExpiresIn)
 		}
-	case <-time.After(15 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("no mail reached the Transport")
 	}
 }
@@ -120,7 +121,7 @@ func TestMailSlotsBound(t *testing.T) {
 	ask()
 	select {
 	case <-got:
-	case <-time.After(15 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("no mail after a slot was freed")
 	}
 }
@@ -160,7 +161,7 @@ func TestARefusedMailIsAnError(t *testing.T) {
 	if c, body, _ := r.do(t, "POST", "/auth/otp", "", `{"email":"refused@example.com","purpose":"reset"}`); c != 202 {
 		t.Fatalf("otp: %d %v", c, body)
 	}
-	for end := time.Now().Add(10 * time.Second); !strings.Contains(out.String(), "level=ERROR") && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); !strings.Contains(out.String(), "level=ERROR") && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 	}
 	if l := out.String(); !strings.Contains(l, "level=ERROR") || !strings.Contains(l, "$request.handler = identity") {
 		t.Fatalf("the log: %s", l)

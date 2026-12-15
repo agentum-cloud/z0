@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/examples/outbox"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // Three writes of a task, three events, each handled once; the first is answered by a write back, which the handler skips.
@@ -44,7 +45,7 @@ func TestTheExampleOfTheDoc(t *testing.T) {
 	var rec struct{ ID string }
 	_ = json.Unmarshal([]byte(do("POST", "/tasks", `{"title":"write"}`, "")), &rec)
 	var status string
-	for deadline := time.Now().Add(10 * time.Second); status != "seen" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); status != "seen" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		var got struct{ Status string }
 		_ = json.Unmarshal([]byte(do("GET", "/tasks/"+rec.ID, "", "")), &got)
 		status = got.Status
@@ -52,7 +53,7 @@ func TestTheExampleOfTheDoc(t *testing.T) {
 	lines := []string{"status after the create: " + status}
 	do("PATCH", "/tasks/"+rec.ID, `{"title":"rewrite"}`, `"2"`)
 	do("DELETE", "/tasks/"+rec.ID, "", `"3"`)
-	for deadline := time.Now().Add(10 * time.Second); len(fx.Done()) < 3 && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(pgtest.Patience); len(fx.Done()) < 3 && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 	}
 	done := fx.Done()

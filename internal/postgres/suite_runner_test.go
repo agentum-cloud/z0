@@ -15,7 +15,9 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/rest"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // RunRunner runs the tests of the outbox on top of the Store that mk returns: what the API writes (write_has_message,
@@ -349,6 +351,7 @@ func runnerRace(t *testing.T, s model.Store) {
 		wg    sync.WaitGroup
 	)
 	c := &clock{t: t0}
+	ctx := postgres.WithBudget(t.Context(), pgtest.Patience) // the deadlocks of 8 runners cost a second each on a loaded machine: a Done must not run out of its budget
 	for i := range 8 {
 		r := runnerOf(s, fmt.Sprintf("r%d", i), c, func(_ context.Context, m model.Message) error {
 			mu.Lock()
@@ -359,7 +362,7 @@ func runnerRace(t *testing.T, s model.Store) {
 		})
 		wg.Go(func() {
 			for {
-				worked, err := r.Step(t.Context())
+				worked, err := r.Step(ctx)
 				if errors.Is(err, model.ErrContention) && !worked { // a Done that ran out of tries has delivered and left the message claimed: a failure
 					continue
 				}

@@ -20,6 +20,7 @@ import (
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // Refund is the resource the runs of these tests act on: it is made, and it is paid by a move.
@@ -189,11 +190,10 @@ func (w *flowWorld) steps(run string) map[string]map[string]any {
 // ends waits for the run to leave running, and answers its status.
 func (w *flowWorld) ends(run string) string {
 	w.t.Helper()
-	for range 600 {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(25 * time.Millisecond) {
 		if s, _ := w.run(run)["status"].(string); s != fl.RunRunning {
 			return s
 		}
-		time.Sleep(25 * time.Millisecond)
 	}
 	w.t.Fatalf("the run did not end: %v %v", w.run(run), w.steps(run))
 	return ""
@@ -415,20 +415,12 @@ func TestDelaySurvivesRestart(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
-		fid, vid := w.flow("refund", defOf(delayed, mkStep))
+		const delay = 5 * time.Second // the second runner below must come before it ends, on a loaded machine too
+		fid, vid := w.flow("refund", defOf(`{"stepId":"wait","delay":"5s"}`, mkStep))
 		w.rows(fid)
 		t0 := time.Now()
 		run := w.start(fid, vid, "bob", "", "k1")
-		var rows map[string]map[string]any
-		for range 200 {
-			if rows = w.steps(run); rows["wait"] != nil {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		if rows["wait"] == nil {
-			t.Fatalf("no row of the delay: %v", w.run(run))
-		}
+		eventually(t, "the row of the delay", func() bool { return w.steps(run)["wait"] != nil })
 		second := &flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}
 		if err := second.drive(); err == nil {
 			t.Error("the second runner did not wait")
@@ -436,7 +428,7 @@ func TestDelaySurvivesRestart(t *testing.T) {
 		if n := len(w.steps(run)); n != 1 || len(w.refunds()) != 0 {
 			t.Fatalf("the second runner made rows or refunds: %v %v", w.steps(run), w.refunds())
 		}
-		if got := w.ends(run); got != fl.RunDone || time.Since(t0) < time.Second || len(w.refunds()) != 1 {
+		if got := w.ends(run); got != fl.RunDone || time.Since(t0) < delay || len(w.refunds()) != 1 {
 			t.Fatalf("%s after %v: %v", got, time.Since(t0), w.refunds())
 		}
 	})

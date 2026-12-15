@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // Purchase is the schema of the lifecycle: new, paid, shipped, cancelled, and a reopen from anywhere.
@@ -340,7 +342,7 @@ func TestAnActionOfAHookSetFieldIsRefusedAtStart(t *testing.T) {
 // waitEvents waits for n events of a handler.
 func waitEvents(t *testing.T, s *sink, n int) []Event {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		s.mu.Lock()
 		got := append([]Event(nil), s.events...)
 		s.mu.Unlock()

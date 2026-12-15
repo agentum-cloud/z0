@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // G7 P2a: the Prune of a plugin is called by the hourly loop of the app (the one that purges the Idempotency-Keys), on every tick, with the context of
@@ -29,10 +31,10 @@ func TestAPluginsPruneRunsOnEveryTickAndItsErrorStopsNothing(t *testing.T) {
 	if _, err := pgNew(t, []Interface{Lobby{}, Mailing{}}, one, two); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(pgtest.Patience)
 	for failing.Load() < 3 || healthy.Load() < 3 {
 		if time.Now().After(deadline) {
-			t.Fatalf("after 5 s the jobs ran %d and %d times: a failing job must neither stop the loop nor the next job", failing.Load(), healthy.Load())
+			t.Fatalf("after %v the jobs ran %d and %d times: a failing job must neither stop the loop nor the next job", pgtest.Patience, failing.Load(), healthy.Load())
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

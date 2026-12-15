@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 func headersWithoutTheClock(h http.Header) string {
@@ -185,7 +187,7 @@ func TestAHookScopeRefusalAfterARealSerializationFailureIsRetried(t *testing.T) 
 	wg.Go(func() { c1, b1 = batch("t1") })
 	select {
 	case <-r18Ready:
-	case <-time.After(10 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("t1 never reached its hook")
 	}
 	c2, b2 := batch("t2")

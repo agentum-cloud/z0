@@ -8,7 +8,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // Z0_SETTINGS pins a value for the life of the process: read as pinned (Get, Committed, the document), refused as a write (CheckSetting;
@@ -94,7 +95,7 @@ func TestABadPinRefusesTheStart(t *testing.T) {
 		}
 	}
 	var o, e syncBuffer
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	code := run(ctx, []string{"serve"}, pgEnv(t, schemas, "Z0_SETTINGS", `{"t.api.max_page": 0}`), strings.NewReader(""), &o, &e, schemas, append(allowAllSeed(schemas), plugSettings(sMax))...)
 	if code != 2 || !strings.Contains(e.String(), "at least 1") {

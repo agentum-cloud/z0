@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // Four resources for Request.Handler. Cashbook and Conduit are closed to everyone but the engine's own bookkeeping (their rule allows a
@@ -128,7 +129,7 @@ func internalApp(t *testing.T, f func(ctx context.Context, api http.Handler)) *A
 	}
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the handler did not run")
 	}
 	return a

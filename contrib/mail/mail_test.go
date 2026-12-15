@@ -144,7 +144,7 @@ func (g *rig) row(id string) (state, code string) {
 // ends waits for the row to leave queued: the state it ends in.
 func (g *rig) ends(id string) string {
 	g.t.Helper()
-	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if s, _ := g.row(id); s != "queued" {
 			return s
 		}

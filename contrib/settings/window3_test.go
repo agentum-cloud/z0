@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // An MCP client reads a setting and patches it with the version it read: the overrides are an ordinary resource.
@@ -64,7 +65,7 @@ func TestTheChangeEventNamesTheChange(t *testing.T) {
 		var e z0.Event
 		select {
 		case e = <-g.events:
-		case <-time.After(5 * time.Second):
+		case <-time.After(pgtest.Patience):
 			t.Fatalf("no event: %v", got)
 		}
 		b, _ := json.Marshal(e)

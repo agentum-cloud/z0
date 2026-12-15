@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // listening starts listen with h and returns the address and what listen returns; a request has read to arrive.
@@ -55,7 +56,7 @@ func TestShutdownWithStream(t *testing.T) {
 		if c != 0 || time.Since(start) > 2*time.Second {
 			t.Errorf("exit %d after %v with a stream open, want 0 within 2 s", c, time.Since(start))
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the server did not end with a stream open")
 	}
 }
@@ -88,7 +89,7 @@ func TestASlowBodyIsCut(t *testing.T) {
 		if err == nil || time.Since(start) > 3*time.Second {
 			t.Errorf("the body ended with %v after %v, want an error by 3 s", err, time.Since(start))
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("a body dripped a byte per 0.3 s was not cut")
 	}
 }
@@ -171,7 +172,7 @@ func TestPurgeKeysTick(t *testing.T) {
 		_ = s.View(ctx, func(tx model.Tx) (err error) { _, found, err = tx.LoadKey("", key, now.Add(-48*time.Hour)); return })
 		return
 	}
-	for deadline := time.Now().Add(5 * time.Second); has("old"); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); has("old"); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the day-old key was not purged")
 		}

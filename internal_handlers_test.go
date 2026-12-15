@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // A Bond is written only by the handler named "owner": its rows (bondRows) name the handler as well as the mark. A Keeper keeps the
@@ -79,7 +80,7 @@ func handlersApp(t *testing.T, names []string, f func(name string, ctx context.C
 	go func() { wg.Wait(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the handlers did not run")
 	}
 	return a, ts
@@ -309,7 +310,7 @@ func TestAClientActorCannotBeTheOwnerOfTheEnginesKeys(t *testing.T) {
 	close(release)
 	select {
 	case <-engineDone:
-	case <-time.After(5 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the engine did not run")
 	}
 	if poisoned.code != 201 || kx.code != 201 || kz.code != 201 {
@@ -389,7 +390,7 @@ func TestTheOutboxRowOfAnInternalWriteNamesTheHandler(t *testing.T) {
 	go func() { wg.Wait(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the audit handler did not see both writes")
 	}
 	mu.Lock()

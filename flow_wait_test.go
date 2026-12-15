@@ -4,8 +4,10 @@
 package z0
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +19,7 @@ import (
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // The tests of the wait step (docs/flow.md, "Waiting"). The record waited for is a refund: `paidUntil` is TRUE once it is paid
@@ -88,16 +91,14 @@ func (w *flowWorld) waits(run string) []map[string]any {
 	return out
 }
 
-// eventually waits up to ten seconds for f.
+// eventually waits for f, up to pgtest.Patience.
 func eventually(t *testing.T, what string, f func() bool) {
 	t.Helper()
-	for range 400 {
-		if f() {
-			return
+	for end := time.Now().Add(pgtest.Patience); !f(); time.Sleep(25 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("never: %s", what)
 		}
-		time.Sleep(25 * time.Millisecond)
 	}
-	t.Fatalf("never: %s", what)
 }
 
 // waitUntil waits for the wall clock to reach at, for an instant of the database that the app's own clock must have passed.
@@ -247,10 +248,17 @@ func TestLevelNotEdge(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		var closed atomic.Bool
+		var past atomic.Int32 // the requests to the waits that came before the gate closed and have not ended
 		open := make(chan struct{})
 		tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
-			if closed.Load() && strings.HasPrefix(r.URL.Path, "/flow_waits") {
-				<-open
+			if strings.HasPrefix(r.URL.Path, "/flow_waits") {
+				past.Add(1) // counted before the gate is looked at, so the test that closed it and then reads 0 has seen every one past it end
+				if closed.Load() {
+					past.Add(-1)
+					<-open
+				} else {
+					defer past.Add(-1)
+				}
 			}
 			next.ServeHTTP(wr, r)
 		})
@@ -259,7 +267,7 @@ func TestLevelNotEdge(t *testing.T) {
 		_, run := w.waitOn(waitDef(noteOK, "1h"), rec)
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		closed.Store(true)
-		time.Sleep(300 * time.Millisecond) // a delivery that was past the gate ends
+		eventually(t, "the requests past the gate end", func() bool { return past.Load() == 0 })
 		w.patch(rec, `{"note":"ok"}`)
 		w.patch(rec, `{"note":"x"}`)
 		close(open)
@@ -925,35 +933,57 @@ func TestEveryWriteLeavesWakeRow(t *testing.T) {
 	})
 }
 
-// TestWakeSettleKeepsPollDeadline: a wake that settles nothing near the deadline writes nothing, and the run's own row, which never moved, still ends
-// the wait at the deadline.
+// TestWakeSettleKeepsPollDeadline: a wake that settles nothing before the deadline writes nothing, and the run's own row, which never moved, still
+// ends the wait at the deadline, not P after the wake. The wake must be judged before the deadline: a machine too loaded for that in one timeout is
+// given a longer one, so a late wake is never read as a fault.
 func TestWakeSettleKeepsPollDeadline(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		tuneOf(t).flowWaitPollTest.Set(5 * time.Second) // so the next look of the run's row is the deadline
+		const p = time.Minute // P: a wake that moved the run's own row would end the wait a minute after it
+		tuneOf(t).flowWaitPollTest.Set(p)
 		old := tuneOf(t).tuneOutbox.Load()
 		tune(t, func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond })
 		t.Cleanup(func() { tuneOf(t).flowWaitPollTest.Set(0); tuneOf(t).tuneOutbox.Store(old) })
-		var mu sync.Mutex
-		got := map[string]int{}
-		countLookups(t, &mu, got, nil)
-		w := newFlowWorld(t, mk)
-		rec := w.refund(`{"amount":100,"note":"x"}`)
-		_, run := w.waitOn(waitDef(noteOK, "2s"), rec)
-		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
-		t0 := time.Now()
-		waitUntil(t, w.deadlineOfWait(run).Add(-500*time.Millisecond))
-		w.patch(rec, `{"note":"y"}`) // a wake, near the deadline, that settles nothing
-		eventually(t, "the wake is delivered", func() bool { mu.Lock(); defer mu.Unlock(); return got[rec] >= 1 })
-		time.Sleep(150 * time.Millisecond) // its settle has been asked and refused
-		if ws := w.waits(run); len(ws) != 1 || ws[0]["status"] != fl.WaitWaiting || ws[0]["version"] != float64(1) {
-			t.Fatalf("the wake wrote to the wait: %v", ws)
+		var judged atomic.Int32 // the status of the wake's settle (its woken_by is not null); 0 until it is answered
+		tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
+			wake := false
+			if r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, "/flow_waits/") {
+				b, _ := io.ReadAll(r.Body)
+				r.Body = io.NopCloser(bytes.NewReader(b))
+				wake = !strings.Contains(string(b), `"woken_by":null`)
+			}
+			next.ServeHTTP(wr, r)
+			if rec, ok := wr.(*httptest.ResponseRecorder); ok && wake {
+				judged.Store(int32(rec.Code))
+			}
+		})
+		for _, timeout := range []time.Duration{2 * time.Second, 8 * time.Second, 20 * time.Second} {
+			judged.Store(0)
+			w := newFlowWorld(t, mk)
+			rec := w.refund(`{"amount":100,"note":"x"}`)
+			_, run := w.waitOn(waitDef(noteOK, timeout.String()), rec)
+			eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+			waitUntil(t, w.deadlineOfWait(run).Add(-timeout/2))
+			woke := time.Now()
+			w.patch(rec, `{"note":"y"}`) // a wake, before the deadline, that settles nothing
+			eventually(t, "the wake is judged, or the wait ended before it", func() bool { return judged.Load() != 0 || w.waitStatus(run) != fl.WaitWaiting })
+			if code := judged.Load(); code != http.StatusUnprocessableEntity { // the wake came after the deadline: it may end the wait in timeout, nothing else
+				if s := w.waitStatus(run); code == http.StatusOK && s != fl.WaitTimeout {
+					t.Fatalf("a wake of a record that does not meet until ended the wait %s", s)
+				}
+				continue
+			}
+			if ws := w.waits(run); len(ws) != 1 || ws[0]["status"] != fl.WaitWaiting || ws[0]["version"] != float64(1) {
+				t.Fatalf("the wake wrote to the wait: %v", ws)
+			}
+			if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimeout {
+				t.Fatalf("%s: %v", got, w.waits(run))
+			}
+			if d := time.Since(woke); d >= p/2 {
+				t.Errorf("the wait ended %v after the wake, its deadline was %v after it: the wake moved the run's row by P", d, timeout/2)
+			}
+			return
 		}
-		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimeout {
-			t.Fatalf("%s: %v", got, w.waits(run))
-		}
-		if d := time.Since(t0); d > 4*time.Second {
-			t.Errorf("the wait ended %v after the wake, the deadline was 2s from its registration", d)
-		}
+		t.Fatal("no wake was judged before the deadline of its wait, even of 20 s")
 	})
 }

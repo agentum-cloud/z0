@@ -109,7 +109,7 @@ func start(t *testing.T, getenv func(string) string, schemas []Interface, opts .
 	}
 	go func() { a.done <- run(ctx, nil, g, nil, &o, &e, schemas, append(allowAllSeed(schemas), opts...)...) }()
 	t.Cleanup(func() { cancel() })
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if s := o.String(); strings.Contains(s, "serving on") {
 			a.base = "http://127.0.0.1:" + s[strings.LastIndex(s, ":")+1:]
 			a.base = strings.TrimSpace(a.base)
@@ -131,7 +131,7 @@ func (a *app) stop(t *testing.T) int {
 	select {
 	case code := <-a.done:
 		return code
-	case <-time.After(30 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("serve did not end")
 		return -1
 	}
@@ -495,7 +495,7 @@ func TestAShutdownAnswersTheRequestInFlight(t *testing.T) {
 	}
 	_, _ = io.WriteString(conn, body[:5])
 	a.cancel()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); ; time.Sleep(10 * time.Millisecond) {
 		c, err := net.Dial("tcp", strings.TrimPrefix(a.base, "http://"))
 		if err != nil {
 			break
@@ -523,7 +523,7 @@ func TestAShutdownAnswersTheRequestInFlight(t *testing.T) {
 		if code != 0 {
 			t.Errorf("exit %d", code)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the program did not end")
 	}
 }

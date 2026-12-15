@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // A chain of 7 inputs that each read the one before twice is 7 aggregates of the bound. Asked again at every use and for every
@@ -51,7 +52,7 @@ func TestAChainOfInputsIsAskedOnce(t *testing.T) {
 		if got != model.TriTrue {
 			t.Errorf("the chain says %v", got)
 		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("the chain is still being asked after 20 s: each use is asked again")
+	case <-time.After(pgtest.Patience):
+		t.Fatalf("the chain is still being asked after %v: each use is asked again", pgtest.Patience)
 	}
 }

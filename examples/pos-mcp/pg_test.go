@@ -24,6 +24,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // owner is the actor that init --owner makes the manager of the policy tables: the MCP client acts as it.
@@ -61,7 +62,7 @@ func create(t *testing.T) string {
 	if dsn == "" {
 		dsn = "postgres://z0:z0@127.0.0.1:5464/postgres"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -336,7 +337,7 @@ func TestCheckoutWithTaxAndLoyalty(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("the batch: %d %v", code, m)
 	}
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(pgtest.Patience)
 	var status string
 	for time.Now().Before(deadline) {
 		_ = p.db.QueryRow(context.Background(), `SELECT status FROM flow_runs`).Scan(&status)

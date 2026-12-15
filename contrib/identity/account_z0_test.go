@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/pgtest"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
@@ -26,7 +27,7 @@ func (i inbox) next(t *testing.T) mail.Message {
 	select {
 	case m := <-i:
 		return m
-	case <-time.After(15 * time.Second): // the mail comes by the outbox and a flow run: a loaded gate takes more than 3 s
+	case <-time.After(pgtest.Patience): // the mail comes by the outbox and a flow run: a loaded gate takes more than 3 s
 		t.Fatal("no message was sent")
 		return mail.Message{}
 	}
@@ -209,7 +210,7 @@ func TestVerifyLockTellsNothing(t *testing.T) {
 			if c != 401 {
 				t.Errorf("%s: %d", what, c)
 			}
-		case <-time.After(10 * time.Second):
+		case <-time.After(pgtest.Patience):
 			t.Errorf("%s: waits for the user's row", what)
 		}
 	}

@@ -22,6 +22,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 const (
@@ -562,7 +563,7 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func mcpWithToken(ts *httptest.Server, token string) (*mcp.ClientSession, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	return mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(ctx,
 		&mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", HTTPClient: &http.Client{Transport: bearerTransport{token}}}, nil)
@@ -643,7 +644,7 @@ func TestAuthMCPIsStatelessSoNoSessionOutlivesAToken(t *testing.T) {
 func authStdio(t *testing.T, in string, env []string, opts ...Option) (out, errs string, code int) {
 	t.Helper()
 	var o, e syncBuffer
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	ctx2, stop := context.WithCancel(ctx)
 	defer stop()
@@ -655,7 +656,7 @@ func authStdio(t *testing.T, in string, env []string, opts ...Option) (out, errs
 		done <- run(ctx2, []string{"mcp"}, pgEnv(t, []Interface{Memo{}}, env...), pr, &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), opts...)...)
 	}()
 	go func() { _, _ = io.WriteString(pw, in) }()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); {
 		select {
 		case code = <-done:
 			return o.String(), e.String(), code

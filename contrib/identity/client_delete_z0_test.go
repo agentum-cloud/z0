@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // A client's delete is the engine's: the edge oauth_client of the grant is a cascade, so the delete ends EVERY live grant of the client as an inner write
@@ -364,7 +365,7 @@ func TestAConsentRacingTheDeleteOfItsClientLeavesNoLiveGrant(t *testing.T) {
 	go func() { done <- m.writeGrant(appCtx(m), bs, cl, []string{"notes:read"}, []string{apiRes}) }()
 	select {
 	case <-p.reached:
-	case <-time.After(20 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the consent never asked")
 	}
 	if err := deleteClientAsModule(t, m, c.id); err != nil { // commits while the consent holds its snapshot
@@ -373,7 +374,7 @@ func TestAConsentRacingTheDeleteOfItsClientLeavesNoLiveGrant(t *testing.T) {
 	close(p.release)
 	select {
 	case err = <-done:
-	case <-time.After(30 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the consent never ended")
 	}
 	if !errors.Is(err, errNotAllowed) {

@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -59,7 +58,7 @@ func postgres(t *testing.T) *pgxpool.Pool {
 		sqls = append(sqls, string(b))
 	}
 	u := pgtest.FromDDL(t, sqls...) // a copy of a template built once for these statements
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	if os.Getenv("SAAS_AUTOEXPLAIN") != "" { // the app's own statements and plans, in the server log: every session of this database loads auto_explain (the pool's tracer sees none)
 		admin, err := pgx.Connect(ctx, pgtest.DSN())

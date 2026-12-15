@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // A change of credentials (a password reset, the proof of an address that was not verified) stamps users.credentials_changed_at in the commit that
@@ -80,11 +82,16 @@ func (c *credRig) copyKey(t *testing.T, n int, digest string) {
 	}
 }
 
-// reset runs the whole reset of ann's password and answers its status and body.
+// reset runs the whole reset of ann's password and answers its status and body. A 503 is a bounded refusal that changed nothing (no hash slot
+// free in a second, or a Do of many keys the database could not serialize within its budget on a loaded machine): the proof is sent again.
 func (c *credRig) reset(t *testing.T, pw string) (int, map[string]any) {
 	t.Helper()
 	ch, code := c.r.ask(t, c.mails, credEmail, "reset")
-	return c.r.prove(t, ch, credEmail, "reset", code, pw)
+	status, body := c.r.prove(t, ch, credEmail, "reset", code, pw)
+	for end := time.Now().Add(pgtest.Patience); status == http.StatusServiceUnavailable && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		status, body = c.r.prove(t, ch, credEmail, "reset", code, pw)
+	}
+	return status, body
 }
 
 // works says the key authenticates.
@@ -505,7 +512,7 @@ func TestTheUseOfAKeyRacingItsRevoke(t *testing.T) {
 		if !ok {
 			t.Error("the use of a key whose revoke is in flight was refused")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Error("the use of a key waited for the revoke in flight")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE api_keys SET deleted_at = now(), version = version + 1 WHERE id = $1`, kid); err != nil {

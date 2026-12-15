@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // TestTheAppSweepsOldFilesAndCloseStopsIt: an app with a File field runs the sweep every purgeEvery and deletes a file nobody claimed
@@ -28,7 +29,7 @@ func TestTheAppSweepsOldFilesAndCloseStopsIt(t *testing.T) {
 	if err := rows.StoreFile(t.Context(), id, 1, "x"); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(pgtest.Patience)
 	for {
 		var meta map[string]model.FileMeta
 		if err := a.store.Do(t.Context(), func(tx model.Tx) (err error) { meta, err = tx.(model.FileTx).FileMeta([]string{id}); return err }); err != nil {
@@ -46,7 +47,7 @@ func TestTheAppSweepsOldFilesAndCloseStopsIt(t *testing.T) {
 	go func() { a.Close(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("Close did not return: the sweep is still running")
 	}
 	select {

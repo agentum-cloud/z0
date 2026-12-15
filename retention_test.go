@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -393,7 +394,7 @@ func TestTheLoopRunsTheRetentionPass(t *testing.T) {
 	_, ts, pool := retWorld(t, []Interface{Order{}}, map[string]string{"z0.data.erase_after@order": day1})
 	id := erased(t, ts.URL, "orders", `{"number":"a"}`)
 	ageDeleted(t, pool, "orders", id, 9)
-	for end := time.Now().Add(20 * time.Second); rowCount(t, pool, "orders", id) != 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); rowCount(t, pool, "orders", id) != 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 	}
 	if rowCount(t, pool, "orders", id) != 0 {
 		t.Error("the due record was not erased by the loop of the app")

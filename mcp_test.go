@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -204,7 +205,7 @@ func mcpCommandRunOf(t *testing.T, rs []Interface, in string, want int, getenv f
 	done := make(chan int, 1)
 	go func() { done <- run(ctx, []string{"mcp"}, getenv, pr, &o, &e, rs, allowAllSeed(rs)...) }()
 	go func() { _, _ = io.WriteString(pw, in) }() // run may end without reading
-	for deadline := time.Now().Add(10 * time.Second); want > 0 && strings.Count(o.String(), "\n") < want && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(pgtest.Patience); want > 0 && strings.Count(o.String(), "\n") < want && time.Now().Before(deadline); {
 		select {
 		case code = <-done:
 			return o.String(), e.String(), code

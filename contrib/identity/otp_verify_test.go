@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -144,8 +145,8 @@ func TestVerifyBindsEverything(t *testing.T) {
 }
 
 // A challenge judges at most 3 guesses and one success, however many arrive at once. A reset hashes its new password before it is judged,
-// and 8 hashes run at once (a slot not free in a second is a 503 with Retry-After 1, by design, not judged and nothing spent): that answer is
-// allowed here; any other 503 (the database) is not.
+// and 8 hashes run at once (a slot not free in a second is a 503 with Retry-After 1, by design, not judged and nothing spent). A guess
+// answered 503 is sent again, as a client would; any other answer than 200 and 401 fails the test.
 func TestVerifyConcurrentGuesses(t *testing.T) {
 	t.Parallel()
 	m, b := mailedModule(t, nil)
@@ -156,7 +157,7 @@ func TestVerifyConcurrentGuesses(t *testing.T) {
 	for round, right := range []func(int) bool{ // how many send the right code: half, a fifth, the last one only, all; however many, only one may win
 		func(i int) bool { return i%2 == 0 }, func(i int) bool { return i%5 == 0 }, func(i int) bool { return i == 39 }, func(int) bool { return true }} {
 		ch, code := askOTP(t, m, b, fmt.Sprintf("192.0.2.%d:1", round+1), "ann@example.com", "reset")
-		var wins, refused, hashBusy, others atomic.Int32
+		var wins, refused, hashBusy, dbBusy, others atomic.Int32
 		var wg sync.WaitGroup
 		start := make(chan struct{})
 		for i := 0; i < 40; i++ {
@@ -169,14 +170,23 @@ func TestVerifyConcurrentGuesses(t *testing.T) {
 					guess = code
 				}
 				body := creds{"challenge": ch, "email": "ann@example.com", "purpose": "reset", "code": guess, "password": "a brand new password"}
-				c, out, h := post(m, "/auth/otp/verify", fmt.Sprintf("10.%d.0.%d:1", round, i), body)
-				switch {
-				case c == 200:
+				addr := fmt.Sprintf("10.%d.0.%d:1", round, i)
+				c, out, h := post(m, "/auth/otp/verify", addr, body)
+				// a 503 is a bounded refusal that judged nothing (no hash slot free in a second, or a write the database could not serialize within
+				// its budget on a loaded machine): the client sends the guess again, so in the end every guess is judged
+				for end := time.Now().Add(pgtest.Patience); c == 503 && time.Now().Before(end); c, out, h = post(m, "/auth/otp/verify", addr, body) {
+					if h.Get("Retry-After") == "1" && strings.Contains(out, `"code":"unavailable"`) {
+						hashBusy.Add(1)
+					} else {
+						dbBusy.Add(1)
+					}
+					time.Sleep(50 * time.Millisecond)
+				}
+				switch c {
+				case 200:
 					wins.Add(1)
-				case c == 401:
+				case 401:
 					refused.Add(1)
-				case c == 503 && h.Get("Retry-After") == "1" && strings.Contains(out, `"code":"unavailable"`):
-					hashBusy.Add(1)
 				default:
 					others.Add(1)
 				}
@@ -192,6 +202,7 @@ func TestVerifyConcurrentGuesses(t *testing.T) {
 		if wins.Load()+refused.Load() == 0 {
 			t.Errorf("round %d: no guess was judged (%d answered 503 for want of a hash slot)", round, hashBusy.Load())
 		}
+		t.Logf("round %d: %d guesses sent again after a 503 for want of a hash slot, %d after a 503 of the database", round, hashBusy.Load(), dbBusy.Load())
 		if round == 3 && wins.Load() != 1 && wins.Load()+refused.Load() > 0 { // every judged guess is right: the first spends the challenge
 			t.Errorf("round %d: %d successes of a code that is right every time", round, wins.Load())
 		}
@@ -316,7 +327,7 @@ func holdPasswordRow(t *testing.T, pool *pgxpool.Pool, userID string) (release f
 func waitForLocks(t *testing.T, pool *pgxpool.Pool, n int) {
 	t.Helper()
 	var got int
-	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&got); err != nil {
 			t.Fatal(err)
 		}

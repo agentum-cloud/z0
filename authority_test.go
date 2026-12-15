@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -176,7 +177,7 @@ func TestADeliveryWritesUnderItsEventsRequestID(t *testing.T) {
 	var id string
 	select {
 	case id = <-got:
-	case <-time.After(10 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the handler did not write")
 	}
 	for _, f := range []string{"bare-1", "bare-2"} {

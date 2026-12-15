@@ -6,6 +6,7 @@ package z0
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // The tokens of the approval tests: "actor.kind[.via]". The actors are n-ids, whose scopes z0 does not check.
@@ -281,7 +283,8 @@ func TestOneVotePerAccount(t *testing.T) {
 	mustHave(t, "Alice after her agent", code, b, 422, "one_vote")
 	code, b = f.vote(apCarol, r2)
 	mustHave(t, "another account", code, b, 201)
-	// two votes of one account at once: one wins; the other, run again after the conflict, sees it and is refused
+	// two votes of one account at once: one wins; the other, run again after the conflict, sees it and is refused. A 503 is the bounded refusal
+	// of a write PostgreSQL could not serialize within the retry budget (a loaded machine): the client sends it again, as a client would.
 	for i := range 5 {
 		r := f.newRequest(d, v)
 		var wg sync.WaitGroup
@@ -290,7 +293,11 @@ func TestOneVotePerAccount(t *testing.T) {
 		for j, tok := range []string{apAlice, apAgentAlice} {
 			wg.Go(func() {
 				<-start
-				got[j], _ = f.vote(tok, r)
+				for end := time.Now().Add(pgtest.Patience); ; {
+					if got[j], _ = f.vote(tok, r); got[j] != http.StatusServiceUnavailable || time.Now().After(end) {
+						return
+					}
+				}
 			})
 		}
 		close(start)

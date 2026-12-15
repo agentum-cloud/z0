@@ -19,6 +19,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // The compensation of a run (docs/flow.md, "Compensate"): the calls that undo what the run did, last first, under their own keys.
@@ -503,21 +504,11 @@ func TestCompensateWithMoreThanAPageOfRows(t *testing.T) {
 			steps = append(steps, reserve("s"+strconv.Itoa(1000+i), 1))
 		}
 		run := w.incidentAfter(steps...)
-		long := func(what string, f func() bool) {
-			t.Helper()
-			for range 2400 {
-				if f() {
-					return
-				}
-				time.Sleep(25 * time.Millisecond)
-			}
-			t.Fatalf("never: %s", what)
-		}
 		for _, n := range []int{2, 3} { // the first undo is refused under try 2, and under try 3
 			if code := w.move(run, "compensate"); code != 200 {
 				t.Fatalf("compensate: %d", code)
 			}
-			long("the refused undo is an incident", func() bool {
+			eventually(t, "the refused undo is an incident", func() bool {
 				r := w.run(run)
 				return r["try"] == float64(n) && r["status"] == fl.RunIncident && r["planned"] == true
 			})
@@ -526,7 +517,7 @@ func TestCompensateWithMoreThanAPageOfRows(t *testing.T) {
 		if code := w.move(run, "compensate"); code != 200 {
 			t.Fatalf("compensate: %d", code)
 		}
-		long("the run is compensated", func() bool { return w.run(run)["status"] == fl.RunCompensated })
+		eventually(t, "the run is compensated", func() bool { return w.run(run)["status"] == fl.RunCompensated })
 		if n := w.stepCount(run); n != 201 {
 			t.Errorf("the run has %d rows, want 201", n)
 		}
@@ -548,16 +539,14 @@ func TestPlanSeesTheRowsPastTheFirstPage(t *testing.T) {
 		var keys []string
 		allow := refuseSends(t, &keys)
 		w := newFlowWorld(t, mk)
-		run := w.incidentAfter(reserve("a", 1)) // refused: try 1
-		long := func(what string, f func() bool) {
+		run := w.incidentAfter(reserve("a", 1))    // refused: try 1
+		long := func(what string, f func() bool) { // eventually, looking every 5 ms: 200 retries wait on it
 			t.Helper()
-			for range 2400 {
-				if f() {
-					return
+			for end := time.Now().Add(pgtest.Patience); !f(); time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("never: %s", what)
 				}
-				time.Sleep(5 * time.Millisecond)
 			}
-			t.Fatalf("never: %s", what)
 		}
 		retry := func(try int) {
 			t.Helper()
@@ -633,7 +622,7 @@ func TestOnlyAnUndoneStepBecomesCompensated(t *testing.T) {
 		w.move(run, "compensate")
 		select {
 		case <-held: // the plan is [a] and the undo of a is sent: its row is active
-		case <-time.After(10 * time.Second):
+		case <-time.After(pgtest.Patience):
 			t.Fatal("the undo was not sent")
 		}
 		engine := w.app.carry(t.Context())
@@ -768,7 +757,7 @@ func TestLateForwardAfterPlanRefused(t *testing.T) {
 		w.move(run, "compensate")
 		select {
 		case <-held:
-		case <-time.After(10 * time.Second):
+		case <-time.After(pgtest.Patience):
 			t.Fatal("the undo was not sent")
 		}
 		for _, c := range []struct{ key, node string }{{fl.KeyForward, "zzz"}, {fl.KeyUndo, "zzz"}} { // the plan is made: no forward call, no undo of a step it has not
@@ -842,7 +831,7 @@ func TestForShareOrdersPlan(t *testing.T) {
 		run := w.start(fid, vid, "bob", "", "k1")
 		select {
 		case <-in:
-		case <-time.After(10 * time.Second):
+		case <-time.After(pgtest.Patience):
 			t.Fatal("the call did not reach its transaction")
 		}
 		done := make(chan int, 1)

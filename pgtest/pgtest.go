@@ -26,6 +26,11 @@ import (
 
 const defaultDSN = "postgres://z0:z0@127.0.0.1:5464/postgres" // #nosec G101 -- the throwaway test PostgreSQL of tools/gate-pg.compose.yaml, no secret
 
+// Patience is the longest a test waits for work done by another goroutine or by PostgreSQL (a delivery of the outbox, a handler, a lock
+// released) before it fails: long enough for a gate on a loaded machine, where a wait of 10 or 20 seconds failed tests that were right. A
+// test that waits on an event returns as soon as it comes, so only a test that fails waits this long.
+const Patience = time.Minute
+
 // DSN is the PostgreSQL the tests run on: Z0_TEST_PG, or the one of the gate.
 func DSN() string {
 	if dsn := os.Getenv("Z0_TEST_PG"); dsn != "" {

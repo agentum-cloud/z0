@@ -53,10 +53,10 @@ func (m *mailbox) add(line string) {
 	m.mu.Unlock()
 }
 
-// take waits up to ten seconds for a mail to this address for this purpose that no step has read yet, and returns its code.
+// take waits up to pgtest.Patience for a mail to this address for this purpose that no step has read yet, and returns its code.
 func (m *mailbox) take(t *testing.T, to, purpose string) string {
 	t.Helper()
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		m.mu.Lock()
 		for _, x := range m.list {
 			if !x.taken && x.to == to && x.purpose == purpose {
@@ -143,7 +143,7 @@ func startApp(t *testing.T, extra ...string) (base string, mail *mailbox, logs *
 			}
 		}
 	}()
-	for end := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); ; time.Sleep(100 * time.Millisecond) {
 		if res, err := http.Get(base + "/healthz"); err == nil {
 			_ = res.Body.Close()
 			break
@@ -444,10 +444,10 @@ func (in *inbox) get(t *testing.T, path string, v any) {
 	}
 }
 
-// take waits up to ten seconds for a mail to the address that no step has read yet, checks its subject, and returns its text.
+// take waits up to pgtest.Patience for a mail to the address that no step has read yet, checks its subject, and returns its text.
 func (in *inbox) take(t *testing.T, subject string) string {
 	t.Helper()
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 		var list struct {
 			Messages []struct{ ID, Subject string }
 		}

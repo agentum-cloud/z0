@@ -16,6 +16,7 @@ import (
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // G1 (Replay.first_run_scope_is_outer): the token is checked once, for the scope of the action the client asked, and that scope covers every
@@ -177,7 +178,7 @@ func TestAnOutboxHandlerIsCheckedUnderItsOwnName(t *testing.T) {
 			if code != 201 || w.count("lodger_notes") != 1 {
 				t.Errorf("the handler's write: %d, %d lines", code, w.count("lodger_notes"))
 			}
-		case <-time.After(10 * time.Second):
+		case <-time.After(pgtest.Patience):
 			t.Fatal("the handler did not run")
 		}
 		if code, b := w.scoped("lodger_notes:create", "POST", "/lodger_notes", `{"memo":"c"}`); code != 403 {
