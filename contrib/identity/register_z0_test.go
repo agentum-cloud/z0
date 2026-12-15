@@ -33,7 +33,7 @@ type regRig struct {
 // clientRows are the rows of oauth_client for each mode.
 var clientRows = map[any]string{
 	"open":   rowsTable("", allowAllRow),
-	"person": rowsTable("", `{"key":"person","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`, moduleDeletesClients),
+	"person": rowsTable("", `{"key":"person","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`, moduleDeletesClients, identityReadsClients),
 }
 
 func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
@@ -58,7 +58,7 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 	r.mode.sync = func() {
 		tb, ok := clientRows[r.mode.Load()]
 		if !ok {
-			tb = rowsTable("", moduleDeletesClients)
+			tb = rowsTable("", moduleDeletesClients, identityReadsClients) // the module's get of a client is a Need of the start (W5-I)
 		}
 		setTable(t, r.srv.URL, "oauth_client", tb)
 	}
