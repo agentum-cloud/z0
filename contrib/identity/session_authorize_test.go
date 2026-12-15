@@ -23,8 +23,7 @@ func reuseApp(t *testing.T, rows func(second cfx) string) (m *Module, pool *pgxp
 	m, pool, _ = pm(t)
 	m.allowed = z0.Allowed // the real question, put through an assembled app
 	first, second = newClient(t, pool, nil), newClient(t, pool, nil)
-	table := `[{"name":"session","resource":"session","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + internalWritesSession + `,` +
-		rows(second) + `,{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]}}]`
+	table := sessionSeedOf(rows(second))
 	verify := noTokens
 	app, err := z0.New(m.Resources(), append(m.optionsWithStart(), z0.WithSeed([]byte(table)), z0.WithSeed([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
 	if err != nil {

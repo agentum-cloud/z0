@@ -77,7 +77,7 @@ func grantsHeard() z0.Option { return heard("grants", "oauth_grant") }
 // grantRows is the seed of a provider's app on the shipped tables whose consent rows of oauth_grant are the given ones, in place of the shipped
 // consent (a person's): ownConsent.
 func grantRows(first ...string) string {
-	return ShippedAll(map[string][]func([]Row) []Row{"oauth_grant": ownConsent(first...)})
+	return ShippedSeed(nil, nil, map[string][]func([]Row) []Row{"oauth_grant": ownConsent(first...)})
 }
 
 // ownConsent is the edit of the shipped table of oauth_grant whose consent rows are the test's own, in place of the shipped one.

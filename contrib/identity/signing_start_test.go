@@ -116,13 +116,58 @@ func TestTheStartMakesTheFirstKeyThroughTheEngine(t *testing.T) {
 	}
 }
 
+// The database's clock gives the first key its not_before, never the host's: with the host's clock ahead of PostgreSQL's (the instant of a request
+// is the host's), the first key of each algorithm is active when the start ends and the module signs. ES256 first: its key is drawn at once, so
+// nothing between the instant of the Do and the insert hides the lead.
+func TestTheFirstKeySignsAtOnceWithTheHostClockAhead(t *testing.T) {
+	t.Parallel()
+	for name, lead := range map[string]string{"50 ms": "50 milliseconds", "5 s": "5 seconds"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pool := hostAhead(t, newDB(t, nil), lead)
+			m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"},
+				WithKeyEncryptionKey(kek(t)), WithSigningAlgorithms("ES256", "RS256"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(m.Close)
+			t.Cleanup(func() { closeServed(m) })
+			servedWith(m, z0.WithSeed([]byte(grantSeed)))
+			if n := keysWhere(t, pool, "status = 'active'"); n != 2 || keysWhere(t, pool, "true") != 2 {
+				t.Fatalf("%d active keys of 2 after the start with the host %s ahead: a first key waits on the host's clock", n, lead)
+			}
+			if _, err := m.Sign(context.Background(), []byte(`{}`), "at+jwt"); err != nil {
+				t.Errorf("the module cannot sign after its start: %v", err)
+			}
+		})
+	}
+}
+
+// hostAhead is a pool on the database of pool whose clock lags PostgreSQL's by lead, as a database does whose host is behind the app's: its
+// search_path reads now() and clock_timestamp() of the schema lag (pg_catalog's less lead) before pg_catalog's, and the trigger of the keys calls
+// them by name.
+func hostAhead(t *testing.T, pool *pgxpool.Pool, lead string) *pgxpool.Pool {
+	t.Helper()
+	exec(t, pool, `CREATE SCHEMA lag;
+		CREATE FUNCTION lag.now() RETURNS timestamptz LANGUAGE sql STABLE AS $$ SELECT pg_catalog.now() - interval '`+lead+`' $$;
+		CREATE FUNCTION lag.clock_timestamp() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$ SELECT pg_catalog.clock_timestamp() - interval '`+lead+`' $$`)
+	cfg := pool.Config()
+	cfg.ConnConfig.RuntimeParams["search_path"] = `"$user", public, lag, pg_catalog`
+	lagged, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lagged.Close)
+	return lagged
+}
+
 // A restart under rows that deny the module (an active key exists, as after a first start): the start is refused, naming each row, and writes
 // nothing: the rows are checked on every start, first.
 func TestARestartUnderDenyAllRowsFailsNamingThem(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com") // the rig: an active key exists
-	app, err := startApp(m, z0.WithSeed([]byte(ShippedAll(moduleSigns("")))), keyHeard())
+	app, err := startApp(m, z0.WithSeed([]byte(ShippedSeed(nil, nil, moduleSigns("")))), keyHeard())
 	if app != nil {
 		app.Close()
 	}

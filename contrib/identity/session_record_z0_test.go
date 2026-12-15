@@ -80,7 +80,7 @@ func TestEachIssueMakesOneSessionRecord(t *testing.T) {
 		t.Errorf("bob sees %v", got)
 	}
 	// a refusing row makes no record and no token
-	setTable(t, r.srv.URL, "session", rowsTable("", moduleWritesSession, `{"key":"no-person","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"deny"}}`, seedIssue))
+	setTable(t, r.srv.URL, "session", rowsTable("", moduleWritesSession, `{"key":"no-person","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"deny"}}`, issueRow))
 	before := r.count(t, `SELECT count(*) FROM sessions`)
 	tokens := r.count(t, `SELECT count(*) FROM identity.token`)
 	if c, out, _ := r.do(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"correct horse battery"}`); c == 200 {
@@ -90,9 +90,6 @@ func TestEachIssueMakesOneSessionRecord(t *testing.T) {
 		t.Errorf("a refused login made a record or a token: %d records", n)
 	}
 }
-
-// seedIssue is the row that lets a create of a session through, as the shipped table does.
-const seedIssue = `{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}`
 
 func slicesHas(l []string, s string) bool {
 	for _, x := range l {
@@ -259,7 +256,7 @@ func TestTheSessionDeleteAnswersInTheLawsOrder(t *testing.T) {
 		t.Errorf("a refused delete ended the family")
 	}
 	// under a deny row the answer is 403, stale or fresh, before any 401
-	setTable(t, r.srv.URL, "session", rowsTable("", moduleWritesSession, `{"key":"no-delete","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"deny"}}`, seedIssue,
+	setTable(t, r.srv.URL, "session", rowsTable("", moduleWritesSession, `{"key":"no-delete","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"deny"}}`, issueRow,
 		`{"key":"read-own","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"user_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`))
 	if c, out, _ := r.do(t, "DELETE", "/sessions/"+other, a1, ""); c != 403 {
 		t.Errorf("own other session, stale, under a deny row: %d %v", c, out)
@@ -271,7 +268,7 @@ func TestTheSessionDeleteAnswersInTheLawsOrder(t *testing.T) {
 		t.Errorf("own other session, fresh, under a deny row: %d %v", c, out)
 	}
 	// a fresh login with an agent behind it (a Via) is no fresh login of the person: the 401 step-up, and the family stays; without the Via it ends
-	setTable(t, r.srv.URL, "session", rowsTable("", moduleWritesSession, seedIssue, `{"key":"own","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"user_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`))
+	setTable(t, r.srv.URL, "session", rowsTable("", moduleWritesSession, issueRow, `{"key":"own","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"user_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`))
 	r.edit.Store(func(p z0.Principal) z0.Principal { p.Via = "an-agent"; return p })
 	if c, out, _ := r.do(t, "DELETE", "/sessions/"+other, a1, ""); c != 401 || s(out, "code") != "insufficient_user_authentication" {
 		t.Errorf("own other session, fresh login with a Via: %d %v, want the 401 step-up", c, out)

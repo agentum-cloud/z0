@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"testing"
 
@@ -52,16 +53,21 @@ type rigSpec struct {
 }
 
 // The rig runs on the shipped rows: every table in force after its start is the shipped one of its resource (testdata/tables.json), or the
-// module's own seed (session, invitation, login_identity), row for row; a rig row that differs from the shipped seed fails here.
+// module's own seed (session, invitation, login_identity), row for row; a rig row that differs from the shipped seed fails here. The rows wanted
+// are read from the bytes of the two sources, not through the functions the rig derives its seed with, so a fault of the derivation fails too.
 func TestTheRigRunsOnTheShippedRows(t *testing.T) {
 	t.Parallel()
 	r := buildRig(t, rigSpec{edit: func(c *identity.Config) { c.Issuer = "http://localhost" }, opts: []identity.Option{newKEK()}})
-	want := map[string]json.RawMessage{}
-	var seeds []struct {
-		Resource string
-		Table    json.RawMessage
+	declared := map[string]bool{}
+	for _, x := range r.m.Resources() {
+		declared[z0.ResourceName(x)] = true
 	}
-	for _, src := range [][]byte{identity.IdentitySeed(), []byte(identity.ShippedSeedJSON(r.m))} {
+	file, err := os.ReadFile("testdata/tables.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]json.RawMessage{}
+	for _, src := range [][]byte{file, identity.IdentitySeed()} {
 		var part []struct {
 			Resource string
 			Table    json.RawMessage
@@ -69,11 +75,10 @@ func TestTheRigRunsOnTheShippedRows(t *testing.T) {
 		if err := json.Unmarshal(src, &part); err != nil {
 			t.Fatal(err)
 		}
-		seeds = append(seeds, part...)
-	}
-	for _, e := range seeds {
-		if e.Table != nil {
-			want[e.Resource] = e.Table
+		for _, e := range part {
+			if e.Table != nil && declared[e.Resource] {
+				want[e.Resource] = e.Table
+			}
 		}
 	}
 	if len(want) < 10 { // tables.json's seven and the module's three
@@ -177,7 +182,7 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 		}
 		return p, err
 	}
-	all := append([]z0.Option{m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer()), identity.ShippedSeed(m, noteTable)}, app...)
+	all := append([]z0.Option{m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer()), z0.WithSeed([]byte(identity.ShippedSeed(m, nil, nil, noteTable)))}, app...)
 	all = append(all, mailOptions(sp.send)...)
 	resources := m.Resources()
 	if sp.resources != nil {
@@ -189,6 +194,11 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 	}
 	t.Cleanup(a.Close)
 	r.app = a
+	if cfg.Issuer != "" { // the start makes the first key of each algorithm active; one left next waits on a clock that is not the database's
+		if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status <> 'active'`); n != 0 || r.count(t, `SELECT count(*) FROM signing_keys`) == 0 {
+			t.Fatalf("the start of the rig left %d signing keys not active: the first key's not_before is not the database's clock", n)
+		}
+	}
 	r.srv = httptest.NewServer(a)
 	t.Cleanup(r.srv.Close)
 	return r

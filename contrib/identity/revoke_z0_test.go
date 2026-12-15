@@ -24,7 +24,7 @@ import (
 // api_key and oauth_grant; the old credential stops at once. The people: ann leaves, bob is the admin the rows name.
 const (
 	rsAddr    = "https://a.rs.example/api"
-	ownGrants = `{"key":"own-grants","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	ownGrants = `{"key":"own-grants-and-delete","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 )
 
 // adminRow lets the user id do the actions (a list of JSON strings) on every record of the resource.

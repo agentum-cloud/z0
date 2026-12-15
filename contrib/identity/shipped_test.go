@@ -16,7 +16,8 @@ import (
 )
 
 // The shipped rows: the one source of the rows every test app of this package is built on. They are the rows testdata/tables.json holds (the
-// README's example, started by a test) and the module's own seed (identitySeed: session, invitation, login_identity). A test never writes a table of
+// README's example, started by a test), the module's own seed (identitySeed: session, invitation, login_identity) and the table of mail of
+// examples/identity/seed.json. A test never writes a table of
 // the module by hand: it reads the shipped one, derived through Shipped, and a table narrower than the shipped one is put in force through the API of
 // the app (setTable) over the one rig. The functions are exported for the external tests (export_test.go's way).
 
@@ -31,11 +32,39 @@ type shippedEntry struct {
 }
 
 // shipped reads testdata/tables.json once: the tests run in the directory of the package.
-var shipped = sync.OnceValue(func() map[string]shippedEntry {
-	b, err := os.ReadFile("testdata/tables.json")
+var shipped = sync.OnceValue(func() map[string]shippedEntry { return parseSeed(readFile("testdata/tables.json")) })
+
+// seeded are the other shipped tables whose rows the tests read: the module's own seed (identitySeed: session, invitation, login_identity) and the
+// table of mail that examples/identity/seed.json ships (docs/identity.md "The rows the module needs": an app that lists the mail plugin writes it).
+var seeded = sync.OnceValue(func() map[string]shippedEntry {
+	out := parseSeed(identitySeed)
+	mail, ok := parseSeed(readFile("../../examples/identity/seed.json"))["mail"]
+	if !ok {
+		panic("identity: examples/identity/seed.json has no table of mail")
+	}
+	out["mail"] = mail
+	return out
+})
+
+// shippedTable is the shipped table of res: testdata/tables.json's, else the module's own seed's or the example's table of mail.
+func shippedTable(res string) (shippedEntry, bool) {
+	if e, ok := shipped()[res]; ok {
+		return e, true
+	}
+	e, ok := seeded()[res]
+	return e, ok
+}
+
+func readFile(name string) []byte {
+	b, err := os.ReadFile(name)
 	if err != nil {
 		panic(err)
 	}
+	return b
+}
+
+// parseSeed is the tables of a seed (a JSON array of entries) by resource; an entry with no table (a flow) is skipped.
+func parseSeed(b []byte) map[string]shippedEntry {
 	var file []struct {
 		Name, Resource string
 		Table          map[string]json.RawMessage
@@ -45,6 +74,9 @@ var shipped = sync.OnceValue(func() map[string]shippedEntry {
 	}
 	out := map[string]shippedEntry{}
 	for _, e := range file {
+		if e.Table == nil {
+			continue
+		}
 		var rows []json.RawMessage
 		if err := json.Unmarshal(e.Table["rows"], &rows); err != nil {
 			panic(err)
@@ -69,7 +101,7 @@ var shipped = sync.OnceValue(func() map[string]shippedEntry {
 		out[e.Resource] = entry
 	}
 	return out
-})
+}
 
 // ShippedResources are the resources testdata/tables.json has a table for.
 func ShippedResources() []string {
@@ -84,7 +116,7 @@ func ShippedResources() []string {
 // Shipped is the shipped table of res (the JSON of its permission table), its rows changed by the edits in order. A resource with no shipped table
 // is a fault of the test.
 func Shipped(res string, edit ...func([]Row) []Row) string {
-	e, ok := shipped()[res]
+	e, ok := shippedTable(res)
 	if !ok {
 		panic("identity: no shipped table of " + res)
 	}
@@ -111,7 +143,8 @@ func ShippedEntry(res string, edit ...func([]Row) []Row) string {
 
 // ShippedRow is the shipped row of res with this key (its JSON text), for a test that puts it in a table of its own.
 func ShippedRow(res, key string) string {
-	for _, r := range shipped()[res].rows {
+	e, _ := shippedTable(res)
+	for _, r := range e.rows {
 		if r.Key == key {
 			return r.JSON
 		}
@@ -122,7 +155,8 @@ func ShippedRow(res, key string) string {
 // ShippedInputs are the inputs of the shipped table of res, the JSON texts of the members of its array joined by commas (rowsTable's inputs).
 func ShippedInputs(res string) string {
 	var buf bytes.Buffer
-	if err := json.Compact(&buf, shipped()[res].header["inputs"]); err != nil {
+	e, _ := shippedTable(res)
+	if err := json.Compact(&buf, e.header["inputs"]); err != nil {
 		panic(err)
 	}
 	return strings.TrimSuffix(strings.TrimPrefix(buf.String(), "["), "]")
@@ -199,45 +233,34 @@ func own(texts []string) []Row {
 	return out
 }
 
-// ShippedAll is the seed of every shipped table (a provider's app declares each resource testdata/tables.json has a table for), the tables in
-// edit changed (the key is the resource).
-func ShippedAll(edit map[string][]func([]Row) []Row) string {
-	var entries []string
-	for _, res := range ShippedResources() {
-		entries = append(entries, ShippedEntry(res, edit[res]...))
-	}
-	return "[" + strings.Join(entries, ",") + "]"
-}
-
-// ShippedSeedJSON is the seed of an app of m: the shipped table of each resource m declares that testdata/tables.json has one for, and the entries
-// of the test's own resources (extra: the table of a resource of the test, a note). The tables the rig starts on are exactly this; a test of the
-// start of an app with a table that lacks a row edits the shipped one (ShippedSeedEdited).
-func ShippedSeedJSON(m *Module, extra ...string) string { return ShippedSeedEdited(m, nil, extra...) }
-
-// ShippedSeedEdited is ShippedSeedJSON with the rows of the tables in edit changed (the key is the resource): the start of an app that is given a
-// table without a row the module needs.
-func ShippedSeedEdited(m *Module, edit map[string][]func([]Row) []Row, extra ...string) string {
-	return ShippedSeedOmitting(m, nil, edit, extra...)
-}
-
-// ShippedSeedOmitting is ShippedSeedEdited with no table of the resources omit: the app that ships none of them.
-func ShippedSeedOmitting(m *Module, omit []string, edit map[string][]func([]Row) []Row, extra ...string) string {
-	have := map[string]bool{}
-	for _, r := range m.Resources() {
-		have[z0.ResourceName(r)] = true
+// ShippedSeed is the seed of an app of m: the shipped table of each resource m declares that testdata/tables.json has one for, but those in omit
+// (an app that ships none of them), their rows changed by the edits in edit (the key is the resource: the start of an app given a table that lacks
+// a row the module needs), then the entries extra of the test's own resources (a note). A nil m is a provider's app, which declares every resource
+// testdata/tables.json has a table for. The tables the rig starts on are ShippedSeed(m, nil, nil, noteTable).
+func ShippedSeed(m *Module, omit []string, edit map[string][]func([]Row) []Row, extra ...string) string {
+	declared := map[string]bool{}
+	if m != nil {
+		for _, r := range m.Resources() {
+			declared[z0.ResourceName(r)] = true
+		}
 	}
 	var entries []string
 	for _, res := range ShippedResources() {
-		if have[res] && !slices.Contains(omit, res) {
+		if (m == nil || declared[res]) && !slices.Contains(omit, res) {
 			entries = append(entries, ShippedEntry(res, edit[res]...))
 		}
 	}
 	return "[" + strings.Join(append(entries, extra...), ",") + "]"
 }
 
-// ShippedSeed is ShippedSeedJSON as the option of an app.
-func ShippedSeed(m *Module, extra ...string) z0.Option {
-	return z0.WithSeed([]byte(ShippedSeedJSON(m, extra...)))
+// ModuleSigns is the shipped row module-signs (the module's own writes of the signing keys) admitting the module to actions only, the quoted names
+// joined by commas: the test of a table that admits it to fewer actions than the shipped row.
+func ModuleSigns(actions string) string {
+	row, all := ShippedRow("signing_key", "module-signs"), "["+moduleKeysActions+"]"
+	if !strings.Contains(row, all) {
+		panic("identity: the shipped row module-signs does not admit " + all)
+	}
+	return strings.Replace(row, all, "["+actions+"]", 1)
 }
 
 // IdentitySeed is the module's own seed (the plugin's: session, invitation, login_identity).

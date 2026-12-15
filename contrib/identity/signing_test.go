@@ -32,7 +32,8 @@ func init() {
 		jose.ES256: sync.OnceValues(func() (*jose.Private, error) { return jose.Generate(jose.ES256) })}
 	var mu sync.Mutex
 	drawn := map[string]bool{} // database and algorithm
-	draw := func(db, alg string) (*jose.Private, error) {
+	draw := func(pool *pgxpool.Pool, alg string) (*jose.Private, error) {
+		db := pool.Config().ConnConfig.Database
 		mu.Lock()
 		again := drawn[db+" "+alg]
 		drawn[db+" "+alg] = true

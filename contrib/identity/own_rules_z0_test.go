@@ -93,15 +93,6 @@ const personReadsUsers = `{"key":"persons-read-users","when":{"all":[{"field":"$
 // noteTable is the table of Note, the test's own resource: the one table of the rig that is not the module's.
 var noteTable = tableOf("note", "", noteRows...)
 
-// moduleSigns is the row the app writes for the module's own writes of the signing keys, for the tests of a table that admits it to fewer actions
-// than the shipped row (module-signs): actions are the quoted names the row admits it to.
-func moduleSigns(actions string) string {
-	return `{"key":"module-signs","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}`
-}
-
-// moduleKeys is moduleSigns for all four.
-const moduleKeys = `"create","rotate","retire","rewrap"`
-
 // ownerID owns the decision tables of these tests and ownerToken is its bearer, which the rigs' verifiers take first (withOwner): the
 // rows a test changes while it runs are put in force through the API by their owner, as an app's are.
 const ownerID, ownerToken = "00000000-0000-4000-8000-00000000000a", "the-owner-of-the-tables"
@@ -210,20 +201,15 @@ func forceVersions(t *testing.T, pool *pgxpool.Pool, res, at string) {
 	}
 }
 
-// mailTable is the table of mail the app of a rig that lists the mail plugin writes: the module creates a mail, the plugin's handler ends it
-// (docs/identity.md "The rows the module needs").
-const mailTable = `{"name":"mail","resource":"mail","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
-	`{"key":"identity-creates-mail","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},` +
-	`{"key":"mail-ends-mail","when":{"all":[{"field":"$request.handler","eq":"mail"},{"field":"$request.action","in":["patch","update"]}]},"then":{"effect":"allow"}}]}}`
-
-// mailOptions are the options of an app that lists the mail plugin, its Transport send: identity writes a mail, the plugin's handler delivers it
-// (none with a nil send: the app has no mail plugin and nothing is sent).
+// mailOptions are the options of an app that lists the mail plugin, its Transport send, on the shipped table of mail (examples/identity/seed.json;
+// docs/identity.md "The rows the module needs"): identity writes a mail, the plugin's handler delivers it (none with a nil send: the app has no mail
+// plugin and nothing is sent).
 func mailOptions(send mail.Transport) []z0.Option {
 	if send == nil {
 		return nil
 	}
 	_, plug := mail.New(send)
-	return []z0.Option{plug, z0.WithSeed([]byte("[" + mailTable + "]"))}
+	return []z0.Option{plug, z0.WithSeed([]byte("[" + identity.ShippedEntry("mail") + "]"))}
 }
 
 // mintTable is the entry of api_key a test puts in force over the shipped one when it wants an app with no row for the activate of a key (a

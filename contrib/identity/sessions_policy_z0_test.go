@@ -57,9 +57,9 @@ func TestEndingABrowserSessionByTheAPIIsAskedOfThePolicy(t *testing.T) {
 	read := `{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}` // a record the caller cannot get is a 404, not the rows' no
 	sessionSays := func(yes bool) {
 		if yes {
-			r.setSession(t, seedIssue, read, endPerson)
+			r.setSession(t, issueRow, read, endPerson)
 		} else {
-			r.setSession(t, seedIssue, read)
+			r.setSession(t, issueRow, read)
 		}
 	}
 	sessionSays(false)

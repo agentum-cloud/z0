@@ -15,8 +15,13 @@ import (
 // internalWritesSession is the first row of every table of session these tests put in force: the module's own record of a login (its Need), before
 // any deny row, and the module's own delete of a record (Prune, the other Need; it asks no person: kind unknown and no actor). The question of an issue
 // has no handler, so the deny rows still refuse it.
-const internalWritesSession = `{"key":"identity-writes-session","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},` +
-	`{"key":"module-ends-sessions","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false}]},"then":{"effect":"allow"}}`
+var internalWritesSession = ShippedRow("session", "identity-writes-session") + "," + ShippedRow("session", "module-ends-sessions")
+
+// sessionSeedOf is the seed of a table of session these tests put in force: the module's seed table whose rows are internalWritesSession, rows,
+// then the seed's issue (every other create is let through).
+func sessionSeedOf(rows ...string) string {
+	return "[" + ShippedEntry("session", Rows(append(append([]string{internalWritesSession}, rows...), ShippedRow("session", "issue"))...)) + "]"
+}
 
 // SET2 S03, the pages of the provider: a row of session that denies a person refuses the login page and the second-step page (a session
 // of the browser is the issue there), writes no browser session and leaves the pending row of the second step unspent.
@@ -31,8 +36,7 @@ func TestSessionDenyRowRefusesThePage(t *testing.T) {
 	deny := func(id string) string {
 		return `{"key":"no-` + id + `","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
 	}
-	table := `[{"name":"session","resource":"session","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + internalWritesSession + `,` +
-		deny(x) + `,` + deny(z) + `,{"key":"issue","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]}}]`
+	table := sessionSeedOf(deny(x), deny(z))
 	verify := noTokens
 	app, err := z0.New(m.Resources(), append(m.optionsWithStart(), z0.WithSeed([]byte(table)), z0.WithSeed([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
 	if err != nil {

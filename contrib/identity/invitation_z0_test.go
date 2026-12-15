@@ -24,8 +24,7 @@ import (
 // verified user. Law: z0-laws Z0laws/Invite.lean (invite_once, invite_final, invite_answer_independent, token_ni).
 
 // inviteFlowRows are the rows the module seeds for the flow (the app's table keeps them when it adds its own).
-const inviteFlowRows = `{"key":"flow-sends-and-expires","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invite"}},{"field":"$request.action","in":["send","expire"]}]},"then":{"effect":"allow"}},` +
-	`{"key":"flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invite"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow","fields":["state","expires_at"]}}`
+var inviteFlowRows = identity.ShippedRow("invitation", "flow-sends-and-expires") + "," + identity.ShippedRow("invitation", "flow-reads")
 
 // inviteAdminRow is the app's: a person invites, reads and cancels (never sends: that is the flow's).
 const inviteAdminRow = `{"key":"people-manage","when":{"all":[{"field":"$request.action","in":["create","get","list","revoke","patch","update","delete","restore"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
@@ -55,15 +54,13 @@ func newInviteRig(t *testing.T, withMail bool, extra ...string) *invRig {
 	return r
 }
 
-const (
-	moduleWritesMail = `{"key":"identity-creates-mail","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
-	mailEnds         = `{"key":"mail-ends-mail","when":{"all":[{"field":"$request.handler","eq":"mail"},{"field":"$request.action","in":["patch","update"]}]},"then":{"effect":"allow"}}`
-)
+// mailEnds is the shipped row of mail that lets the plugin's handler end a mail.
+var mailEnds = identity.ShippedRow("mail", "mail-ends-mail")
 
-// inviteMailTable is the table of mail of an app that sends invitations: the module's and the flow's creates, a person's reads, the plugin's end.
-var inviteMailTable = tableOf("mail", "", moduleWritesMail,
-	`{"key":"flow-creates-mail","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invite"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`,
-	`{"key":"people-read-mail","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`, mailEnds)
+// inviteMailTable is the table of mail of an app that sends invitations: the shipped one (the module's and the flow's creates, the plugin's end)
+// and a person's reads.
+var inviteMailTable = identity.ShippedEntry("mail", identity.After(
+	`{"key":"people-read-mail","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`))
 
 // invite makes an invitation as the admin and returns its id and the token the mail carried.
 func (r *invRig) invite(t *testing.T, email string) (id, token string) {

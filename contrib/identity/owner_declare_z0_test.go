@@ -44,7 +44,7 @@ func (d *deployRig) options() []z0.Option {
 	if d.noUser {
 		omit = []string{"user"}
 	}
-	seed := z0.WithSeed([]byte(identity.ShippedSeedOmitting(d.m, omit, map[string][]func([]identity.Row) []identity.Row{"user": d.userEdit}, noteTable)))
+	seed := z0.WithSeed([]byte(identity.ShippedSeed(d.m, omit, map[string][]func([]identity.Row) []identity.Row{"user": d.userEdit}, noteTable)))
 	return append(append([]z0.Option{seed}, d.extra...), mailOptions(d.mails.send)...) // every instance of the deploy lists the mail plugin
 }
 
@@ -464,7 +464,7 @@ func TestInitOwnerIsTheDeclaration(t *testing.T) {
 			t.Fatal(err)
 		}
 		os.Args = []string{"app", "init", "--owner", "Ann@Example.com"}
-		z0.Run(append(m.Resources(), Note{}), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), identity.ShippedSeed(m, noteTable))
+		z0.Run(append(m.Resources(), Note{}), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(identity.ShippedSeed(m, nil, nil, noteTable))))
 	}
 	d := newDeploy(t, "")
 	child := exec.Command(os.Args[0], "-test.run=^TestInitOwnerIsTheDeclaration$")

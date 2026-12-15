@@ -85,7 +85,7 @@ func TestARefusedAddNextKeyOrRotateIsAnErrorAndIsLogged(t *testing.T) {
 				}
 			}
 			deny := `{"key":"no-` + c.deny + `","when":{"all":[{"field":"$request.action","eq":"` + c.deny + `"},{"field":"status","ne":null}]},"then":{"effect":"deny"}}`
-			setTable(t, r.srv.URL, "signing_key", rowsTable("", deny, moduleSigns(moduleKeys)))
+			setTable(t, r.srv.URL, "signing_key", rowsTable("", deny, identity.ShippedRow("signing_key", "module-signs")))
 			out := &keyLog{}
 			old := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(out, nil)))
@@ -159,7 +159,7 @@ func TestAVersionWithoutARowOfTheModulesWriteIsRefusedAtItsActivation(t *testing
 				}
 			}
 			// a version that drops an action the module needs is refused at its activation (its Need): the rows in force stay, so the call works
-			putTable(t, r.srv.URL, "signing_key", rowsTable("", moduleSigns(c.keep)), 422)
+			putTable(t, r.srv.URL, "signing_key", rowsTable("", identity.ModuleSigns(c.keep)), 422)
 			var err error
 			if c.rotate {
 				_, err = r.m.Rotate(ctx, "RS256")

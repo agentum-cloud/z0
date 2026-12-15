@@ -25,6 +25,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - A scope name is a scope-token (Fixed; story G3 P3a, 18.45 L1, [docs/schema.md](docs/schema.md)): a name in a schema's `Scopes()` must be printable ASCII with no space, quote or backslash, at most 255 bytes (RFC 6749 §3.3), because a `WWW-Authenticate` challenge carries it unescaped; a control, a non-ASCII character, `"` or `\` is a setup error (exit 2), as a space was.
 
 - identity's consent and second-factor records are true (Fixed; story G3 P3b, 18.9 L1 to L3, 18.35 L4, `contrib/identity`): a `prompt=none` request whose client has lost every scope it asked is `error=invalid_scope` at its address, never a page; a consent stores only the scopes the client may still have; a code is redeemed for those alone; the security event "refused" of `confirm_factor` and `remove_factor` is written only when a wrong code's count was committed, never for a transaction that failed.
+- identity's first signing key signs at once whatever the app host's clock (Fixed; story 18.18, `contrib/identity`): a key that waits nothing (the first key of an algorithm, or a JWKS max-age of 0) takes its `not_before` from the database's clock at the insert, never the host's; a host clock ahead of PostgreSQL's left the first key `next`, and the module signed nothing with that algorithm until a rotation.
 
 ### Breaking
 

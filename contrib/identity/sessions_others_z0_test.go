@@ -220,7 +220,7 @@ func TestADenyRowOnSessionDeleteStopsNoBrake(t *testing.T) {
 	id, first := r.user(t, "ann@example.com")
 	a1 := s(first, "access_token")
 	_, second := r.do2(t, "ann@example.com")
-	r.setSession(t, seedIssue, `{"key":"no-end","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["delete","get","list"]}]},"then":{"effect":"deny"}}`)
+	r.setSession(t, issueRow, `{"key":"no-end","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["delete","get","list"]}]},"then":{"effect":"deny"}}`)
 	if c, out, _ := r.do(t, "POST", endOthers(id), a1, ""); c != 200 || out["ended"] != float64(1) {
 		t.Fatalf("the rows of session deny every delete: %d %v", c, out)
 	}

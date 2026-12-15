@@ -13,7 +13,9 @@ import (
 )
 
 // ddlFixtures are the schema files the tests of the contribs and of the decision tables build their databases from: each holds core's tables as
-// `ddl` prints them (D177: they were edited by hand, a column at a time, when core's tables changed). testdata/schema_before_digest.sql of identity
+// `ddl` prints them (D177: they were edited by hand, a column at a time, when core's tables changed; the five of D177 are among them:
+// contrib/{settings,identity,storage-s3}/testdata/schema.sql by the glob, internal/decision/apptest/testdata/{lists,records}.sql by name; the root's
+// testdata/*.sql are held by join_test.go and run_test.go). testdata/schema_before_digest.sql of identity
 // and menu_schema.sql of ui are not among them: the first is an older release on purpose, the second is schema.sql and rows.
 func ddlFixtures(t *testing.T) []string {
 	t.Helper()

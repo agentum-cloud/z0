@@ -23,6 +23,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
@@ -187,9 +188,11 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	case rec["status"] != "next" || rec["retire_at"] != nil:
 		return errors.New("a key is created next, with no retire_at")
 	}
-	// The database sets not_before (the trigger of 20261216000000): the later of its now() plus the max-age the JWKS last announced and
-	// the horizon, in this transaction. What is proposed here, now plus the stored max-age read in this transaction, counts only while
-	// no sight is recorded yet.
+	// The database sets not_before (the trigger of 20261216000000): the later of its clock at the insert plus the max-age the JWKS last
+	// announced and the horizon. What is proposed here counts only while no sight is recorded yet, and then only when it is later than that
+	// clock: a key that waits nothing proposes the epoch, so its not_before is the database's clock, never this host's (a host clock ahead of
+	// the database's would hold the first key past the rotate of the start, which the database judges on its own clock); a wait is proposed
+	// from the request's instant, which a lead of the host only lengthens.
 	age, err := m.keys.maxAge.Committed(ctx)
 	if err != nil {
 		return err
@@ -216,7 +219,11 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 		return err
 	}
 	rec["kid"], rec["public_jwk"], rec["private_enc"] = row.kid, jwk, row.sealed
-	rec["not_before"] = stamp(req.At.Add(age))
+	notBefore := time.Unix(0, 0)
+	if age > 0 {
+		notBefore = req.At.Add(age)
+	}
+	rec["not_before"] = stamp(notBefore)
 	return nil
 }
 
@@ -346,20 +353,20 @@ func (m *Module) algs() []string { return m.opt.algs }
 // insertKey writes a new key row in tx. The private key is sealed before the transaction (it can run many times).
 type keyRow struct{ kid, alg, jwk, sealed, status string }
 
-// drawKey, when a test stores a function in it, draws the private keys of the database db in place of jose.Generate (the tests draw one key
-// per run for every database's first, and count the draws through it). Atomic: the requests of a module another test started go on drawing.
-var drawKey atomic.Pointer[func(db, alg string) (*jose.Private, error)]
+// drawKey, when a test stores a function in it, draws the private keys of the module over pool in place of jose.Generate (the tests draw one
+// key per run for every database's first, and count the draws through it). Atomic: the requests of a module another test started go on drawing.
+var drawKey atomic.Pointer[func(pool *pgxpool.Pool, alg string) (*jose.Private, error)]
 
-// generateKey draws a new private key for the database db.
-func generateKey(db, alg string) (*jose.Private, error) {
+// generateKey draws a new private key for the module over pool.
+func generateKey(pool *pgxpool.Pool, alg string) (*jose.Private, error) {
 	if f := drawKey.Load(); f != nil {
-		return (*f)(db, alg)
+		return (*f)(pool, alg)
 	}
 	return jose.Generate(alg)
 }
 
 func (m *Module) newRow(alg, status string) (keyRow, error) {
-	p, err := generateKey(m.pool.Config().ConnConfig.Database, alg)
+	p, err := generateKey(m.pool, alg)
 	if err != nil {
 		return keyRow{}, err
 	}

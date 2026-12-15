@@ -19,7 +19,7 @@ const clientNames = `{"key":"client-names","when":{"field":"$request.action","eq
 const (
 	halJSON = "application/vnd.z0+json"
 	// ownGrantsNoEdge is ownGrants whose get and list leave the edge out of the fields.
-	ownGrantsNoEdge = `{"key":"own-grants","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow","fields":["actor_id","client_id","scopes","audience","consent_kind"]}}`
+	ownGrantsNoEdge = `{"key":"own-grants-no-edge","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow","fields":["actor_id","client_id","scopes","audience","consent_kind"]}}`
 )
 
 // edge sets the edge of the grant gid to the client row of clientID, as the consent write does.

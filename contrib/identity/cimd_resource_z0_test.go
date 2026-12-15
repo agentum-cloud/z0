@@ -25,7 +25,7 @@ const (
 // consents of the first step.
 func evictRig(t *testing.T, rows ...string) (*docRig, string, string) {
 	t.Helper()
-	seed := ShippedAll(map[string][]func([]Row) []Row{"oauth_grant": ownConsent(personCreates, personPatches), "client_metadata": {Rows(rows...)}})
+	seed := ShippedSeed(nil, nil, map[string][]func([]Row) []Row{"oauth_grant": ownConsent(personCreates, personPatches), "client_metadata": {Rows(rows...)}})
 	r, _ := newDocRig(t, true,
 		func(string) z0.Option { return z0.WithSeed([]byte(seed)) },
 		func(string) z0.Option { return grantsHeard() })
