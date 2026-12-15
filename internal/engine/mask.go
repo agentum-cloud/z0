@@ -120,15 +120,25 @@ func hiddenOf(ctx context.Context, rd *reader, r model.Resource, recs ...model.R
 	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(names, table)))), nil
 }
 
-// outside is the declared fields the caller's mask hides on old, the stored record of its update or patch: what its get of old leaves out,
-// which is the mask of the write's own decision (the judge gives a write the mask of the get rows), and every field when no get row shows old.
-// They are outside the caller's write (D235, review M-2 of 18.62): a patch that names one is refused as a member that is no field, a replace
-// keeps each as stored, so no guard compares a value the caller cannot read and nothing it sends there is written. The rows are asked as the
-// get, without the token (the write's own ask checks it). The write of the action the route names (its Input is the action's), a write made
-// for an outer one (a Hook's Writer, a cascade, a step) and a handler's own write see every field.
-// ponytail: one more ask of the rows for each client update and patch; take the mask from the write's own ask if target ever asks before the merge.
-func outside(ctx context.Context, tx model.Tx, r model.Resource, old model.Record) (map[string]bool, error) {
-	if r.Policy == nil || named(ctx, r, old) != "" || outerFrom(ctx) != nil || model.InternalFrom(ctx) != "" {
+// guarded says a write of f is judged against its stored value: a Strict field (StrictIn or an Enum an action sets), an Immutable, a
+// HookSet or a Generated one. A Secret is never shown, and a plain field is written whatever is stored.
+func guarded(f model.Field) bool { return f.Strict || f.Immutable || f.HookSet || f.Generated }
+
+// outside is the guarded fields the caller's mask hides on old, the stored record of its update or patch: what its get of old leaves out,
+// which is the mask of the write's own decision (the judge gives a write the mask of the get rows), and every guarded field when no get row
+// shows old. They are outside the caller's write (D235, review M-2 of 18.62): a patch that names one is refused as a member that is no field,
+// a replace keeps each as stored, so no guard compares a value the caller cannot read. A hidden field no guard compares (a write-only one) is
+// the caller's to write. The rows are asked as the get, without the token (the write's own ask checks it), and only when the answer can
+// matter: a replace of a resource with a guarded field, a patch that names one. The write of the action the route names (its Input is the
+// action's), a write made for an outer one (a Hook's Writer, a cascade, a step) and a handler's own write see every field. Its law, the
+// masked write, is in z0-laws Mask.lean.
+// ponytail: one more ask of the rows for such a write; take the mask from the write's own ask if target ever asks before the merge.
+func outside(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, body model.Record) (map[string]bool, error) {
+	asks := slices.ContainsFunc(r.Fields, func(f model.Field) bool {
+		_, sent := body[f.Name]
+		return guarded(f) && (sent || op == model.OpUpdate)
+	})
+	if !asks || r.Policy == nil || named(ctx, r, old) != "" || outerFrom(ctx) != nil || model.InternalFrom(ctx) != "" {
 		return nil, nil
 	}
 	rd := &reader{tx: tx, peers: r.Peers}
@@ -149,8 +159,8 @@ func outside(ctx context.Context, tx model.Tx, r model.Resource, old model.Recor
 		}
 	}
 	out := map[string]bool{}
-	for _, f := range r.Fields { // the stamps a mask may hide too (created_by, updated_by) are no body's to write
-		if !shows || fail[f.Name] {
+	for _, f := range r.Fields {
+		if guarded(f) && (!shows || fail[f.Name]) {
 			out[f.Name] = true
 		}
 	}

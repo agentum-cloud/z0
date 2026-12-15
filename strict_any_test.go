@@ -254,13 +254,13 @@ func TestAStrictFieldNoActionSetsHoldsInAWritersPatchAndMovesByABatchAction(t *t
 	})
 }
 
-// Badge holds a Strict Bool no action sets (vip, promote's Input), an Immutable Int and a HookSet String its Hook fills on the create.
-// Lanyard, Medal and Pennant are the same record under other tables: the get row of a badge's and a lanyard's table hides the three, a
-// medal's and a pennant's shows them.
+// Badge holds a Strict Bool no action sets (vip, promote's Input), a required Immutable Int, a HookSet String its Hook fills on the create
+// and a plain String memo. Lanyard, Medal and Pennant are the same record under other tables: the get row of a badge's and a lanyard's
+// table hides all but note (memo is write-only there), a medal's and a pennant's shows them.
 type Badge struct{ Schema }
 
 func (Badge) Fields() []Field {
-	return []Field{Bool("vip").Default(false).Strict(), Int("imm").Optional().Immutable(), String("note").MaxLen(60).Optional(), String("hs").MaxLen(20).Optional().HookSet()}
+	return []Field{Bool("vip").Default(false).Strict(), Int("imm").Immutable(), String("note").MaxLen(60).Optional(), String("hs").MaxLen(20).Optional().HookSet(), String("memo").MaxLen(20).Optional()}
 }
 
 func (Badge) Actions() []Action { return []Action{Act("promote").Input("vip")} }
@@ -327,11 +327,12 @@ func promoted(t *testing.T, url, plural string) string {
 // D235 (review H-1 and M-1 of 18.62): the guards that compare a write with the stored value (a Strict field no action sets, an Immutable
 // field, a HookSet field) answer after the rule and the version, on a field the caller's mask shows. A caller the rule refuses the patch (a
 // medal) gets the rule's 403 whatever the guess and whatever its If-Match; a caller the rule lets patch (a pennant) gets the 412 of a stale
-// If-Match whatever the guess, then the guard's 400 for a changed value and a 200 for the stored one.
+// If-Match whatever the guess, then the guard's 400 for a changed value and a 200 for the stored one; a pennant's PUT that leaves out the
+// required Immutable imm it was shown is 400 required, as before 18.62.
 func TestAGuardAnswersAfterTheRuleAndTheVersion(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		seed := WithSeed([]byte("[" + guardTable("medal", "", `["create","promote"]`) + "," + guardTable("pennant", "", `["create","promote","patch"]`) + "]"))
+		seed := WithSeed([]byte("[" + guardTable("medal", "", `["create","promote"]`) + "," + guardTable("pennant", "", `["create","promote","patch","update"]`) + "]"))
 		_, ts := mk(t, []Interface{Medal{}, Pennant{}}, seed)
 		for _, plural := range []string{"medals", "pennants"} {
 			one := promoted(t, ts.URL, plural)
@@ -364,13 +365,19 @@ func TestAGuardAnswersAfterTheRuleAndTheVersion(t *testing.T) {
 				}
 			}
 		}
+		one := promoted(t, ts.URL, "pennants")
+		_, v := getMeter(t, one)
+		if c, _, b := hdo(t, "PUT", one, `{"vip":true,"hs":"abc"}`, "If-Match", v); c != 400 || !strings.Contains(b, `"/imm"`) || !strings.Contains(b, model.CodeRequired) {
+			t.Errorf("a PUT that leaves out the required Immutable imm a pennant's get shows: %d %s, want 400 %s", c, b, model.CodeRequired)
+		}
 	})
 }
 
-// Review M-2 of 18.62: a field the caller's mask hides is outside its write. A patch that names one (by PATCH, a /batch patch or Tx.Patch)
-// gets the answer of a member that is no field of the resource, whatever the guess and whatever the If-Match, whether the rows let the caller
-// patch (a lanyard) or not (a badge); a PUT keeps the stored value of each, so a GET then a PUT of what it showed succeeds, and so does a PUT
-// with any guess of them, and no hidden value changes.
+// Review M-2 of 18.62: a guarded field the caller's mask hides is outside its write. A patch that names one (by PATCH, a /batch patch or
+// Tx.Patch) gets the answer of a member that is no field of the resource, whatever the guess and whatever the If-Match, whether the rows let
+// the caller patch (a lanyard) or not (a badge); a PUT keeps the stored value of each, the required imm too, so a GET then a PUT of what it
+// showed succeeds, and so does a PUT with any guess of them, and no hidden guarded value changes. The hidden memo, which no guard compares,
+// is written by a PATCH and a PUT as before.
 func TestAFieldTheMaskHidesIsOutsideTheWrite(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -437,6 +444,15 @@ func TestAFieldTheMaskHidesIsOutsideTheWrite(t *testing.T) {
 				}
 			}
 			unchanged("a PUT with guesses", res, one)
+			_, v = getMeter(t, one)
+			if c, _, b := hdo(t, "PATCH", one, `{"memo":"patched"}`, "If-Match", v, "Content-Type", "application/merge-patch+json"); c != 200 || stored(res, one)["memo"] != "patched" {
+				t.Errorf("a PATCH of the write-only memo: %d %s, stored %v", c, b, stored(res, one))
+			}
+			_, v = getMeter(t, one)
+			if c, _, b := hdo(t, "PUT", one, `{"memo":"put"}`, "If-Match", v); c != 200 || stored(res, one)["memo"] != "put" {
+				t.Errorf("a PUT of the write-only memo: %d %s, stored %v", c, b, stored(res, one))
+			}
+			unchanged("the writes of memo", res, one)
 		}
 	})
 }

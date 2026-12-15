@@ -207,7 +207,8 @@ func madeFaults(r model.Resource, body model.Record) (errs []FieldError) {
 // back, nor is a HookSet field, which the client cannot write; OpUpdate keeps the stored value. A Secret sent as null is removed
 // (refused when required); a HookSet field sent with another value than the stored one is refused by checkGenerated. No Default goes
 // into a HookSet field the body leaves out or sends as null: checkGenerated judges the client's body, as in PrepareCreate, and an omitted
-// one keeps the stored value, never its Default.
+// one keeps the stored value, never its Default. An Immutable field the body leaves out is not required here: OpUpdate keeps it when the
+// caller's mask hides it (outside), and requires it otherwise.
 func PrepareReplace(r model.Resource, rec model.Record) error {
 	empty := map[string]bool{} // the HookSet members the body leaves out (false) or sends as null (true)
 	for _, f := range r.Fields {
@@ -217,7 +218,7 @@ func PrepareReplace(r model.Resource, rec model.Record) error {
 	}
 	err := prepare(r, rec, false, func(f model.Field) bool {
 		_, sent := rec[f.Name] // prepare calls skip after it has put the Defaults into rec, so sent is always true for a field that has a Default
-		return (f.Secret || f.HookSet) && !sent || f.ServerSet()
+		return (f.Secret || f.HookSet || f.Immutable) && !sent || f.ServerSet()
 	})
 	for name, sent := range empty {
 		if sent {
@@ -229,8 +230,8 @@ func PrepareReplace(r model.Resource, rec model.Record) error {
 	return err
 }
 
-// keepSecrets is rec with each Secret or HookSet field it leaves out, and each Generated field and each field hidden names (the caller's
-// mask hides it: outside), set as old has it.
+// keepSecrets is rec with each Secret or HookSet field it leaves out, and each Generated field and each guarded field hidden names (the
+// caller's mask hides it: outside), set as old has it.
 func keepSecrets(r model.Resource, old, rec model.Record, hidden map[string]bool) model.Record {
 	for _, f := range r.Fields {
 		kept := f.Generated || hidden[f.Name]

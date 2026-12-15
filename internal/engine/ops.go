@@ -419,8 +419,8 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 // then the guards that compare a value with the stored one (checkGenerated of the client's body, nil for none, and checkMoves), then end,
 // what each does with the record it found and what target left of it (nil for a delete and a restore), and the field mask of the
 // decision (end gets the reader the rule asked, which keeps it). The guards come after the rule and the version (D235): a caller the rule
-// refuses, or whose version is stale, gets that answer whatever the stored value of a field its mask hides. mk gets the fields the caller's
-// mask hides on old (outside), which are outside its write: it never writes them, and no guard compares a value of them the body holds.
+// refuses, or whose version is stale, gets that answer whatever the stored value of a field its mask hides. mk gets the guarded fields the
+// caller's mask hides on old (outside), which are outside its write: it never writes them, and no guard compares a value of them the body holds.
 func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, body model.Record, mk func(old model.Record, hidden map[string]bool) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
 	if !r.Changes(op) { // the catalogue has no such row, so no route reaches here (Resource.Changes): z0.Do and a Hook's Writer do
 		return nil, false, notChanged(r)
@@ -430,7 +430,7 @@ func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 	if mk != nil {
 		made = func(old model.Record) (model.Record, error) {
 			var err error
-			if hidden, err = outside(ctx, tx, r, old); err != nil {
+			if hidden, err = outside(ctx, tx, r, op, old, body); err != nil {
 				return nil, err
 			}
 			return mk(old, hidden)
@@ -463,11 +463,17 @@ func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by 
 }
 
 // OpUpdate makes rec (the new user fields) the record id; ok is false when
-// there is no live record the actor can see. A field the caller's mask hides keeps its stored value, whatever rec holds (outside).
+// there is no live record the actor can see. A guarded field the caller's mask hides keeps its stored value, whatever rec holds (outside).
 func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = withBody(begin(ctx, by), rec)
 	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, rec, func(old model.Record, hidden map[string]bool) (model.Record, error) {
-		if errs := madeFaults(r, rec); errs != nil { // with any value: no stored value is read
+		errs := madeFaults(r, rec) // with any value: no stored value is read
+		for _, f := range r.Fields {
+			if f.Immutable && !f.Optional && rec[f.Name] == nil && !hidden[f.Name] { // PrepareReplace leaves it here: a hidden one is kept as stored
+				errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeRequired, Detail: fmt.Sprintf("field %q is required", f.Name)})
+			}
+		}
+		if errs != nil {
 			return nil, newInvalid(errs)
 		}
 		return keepSecrets(r, old, model.StampUpdate(old, maps.Clone(rec), by), hidden), nil // a copy: rec stays the client's body, which finish judges
