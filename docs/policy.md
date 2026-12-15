@@ -215,7 +215,8 @@ names the handler and the actions, never the handler alone:
 
 The start refuses to run while a `Need` of a registered handler has no row, and an activation that would leave one without a row is
 refused. A plugin's route that overrides an action of its `Handler.Only` ([plugins.md](plugins.md)) writes through `z0.Do`, so the rows
-judge it.
+judge it; it runs on its route and on MCP, not in `/batch`, and an `Approval-Request` binds its first write
+([policy-reference.md](policy-reference.md), "Approvals").
 
 ## What a save refuses and warns
 

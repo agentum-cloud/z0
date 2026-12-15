@@ -23,8 +23,8 @@ var pathPending = map[string]string{}
 // /batch, under a random table and as a random caller, commits on all three or on none; REST and /batch refuse with the same status and code;
 // and the records the three leave are alike. MCP is compared for an agent's and a service's token (MCP judges a person's as an agent's) where
 // the caller can open the document that would offer the control (a document it may not read offers none). The action goes through /batch as
-// its own operation (`"op": "submit"`) and is compared on every trial. An override is not drawn: develop refuses it on MCP and /batch by
-// design (docs/plugins.md), which W6-OV changes, and its tests draw it. Seeded; a failure prints the seed and the trial.
+// its own operation (`"op": "submit"`) and is compared on every trial. An override is not drawn: a module's runs on its route and on MCP,
+// never in /batch (docs/plugins.md), and override_paths_test.go draws it on each path. Seeded; a failure prints the seed and the trial.
 func TestOneWriteAnswersAlikeOnEveryPath(t *testing.T) {
 	t.Parallel()
 	const seed, trials = 20261216, 300
