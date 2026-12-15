@@ -101,7 +101,7 @@ func TestTheScopeNamesComeFromTheSchema(t *testing.T) {
 		"flows:list", "flows:create", "flows:read", "flows:update", "flows:patch", "flows:delete", "flows:restore", "flows:erase", "flows:activate",
 		"flow_versions:list", "flow_versions:create", "flow_versions:read", "flow_versions:delete", "flow_versions:erase",
 		"flow_runs:list", "flow_runs:create", "flow_runs:read", "flow_runs:update", "flow_runs:patch", "flow_runs:delete", "flow_runs:restore", "flow_runs:erase",
-		"flow_runs:retry", "flow_runs:pause", "flow_runs:resume", "flow_runs:compensate", "flow_runs:terminate",
+		"flow_runs:retry", "flow_runs:pause", "flow_runs:resume", "flow_runs:compensate", "flow_runs:terminate", "flow_runs:settle",
 		"flow_steps:list", "flow_steps:create", "flow_steps:read", "flow_steps:update", "flow_steps:patch", "flow_steps:delete", "flow_steps:restore", "flow_steps:erase",
 		"flow_waits:list", "flow_waits:create", "flow_waits:read", "flow_waits:update", "flow_waits:patch", "flow_waits:delete", "flow_waits:restore", "flow_waits:erase",
 		"flow_scans:list", "flow_scans:create", "flow_scans:read", "flow_scans:update", "flow_scans:patch", "flow_scans:delete", "flow_scans:restore", "flow_scans:erase",
