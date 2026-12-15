@@ -345,10 +345,10 @@ func TestTerminateWindows(t *testing.T) {
 	}
 }
 
-// runCtx is the context of a call of the run: its flow's account, the claims of its token.
+// runCtx is the context of a call of the run: its flow's account, the claims of its token, the guard of its run.
 func runCtx(w *flowWorld, flow, run, key, node string) context.Context {
-	return WithAuthority(w.app.carry(w.t.Context()), asRun(Principal{Actor: flow, Via: "bob", Kind: KindService,
-		Claims: map[string]any{"token_kind": "run", "run_id": run, "key": key, "node": node}}))
+	_, auth := runCall(map[string]any{"id": run, "flow_id": flow, "started_by": "bob"}, key, node)
+	return WithAuthority(w.app.carry(w.t.Context()), auth)
 }
 
 // TestRunTokenMissingRunRefused: the token of a run that is not there takes no effect: the write is refused (422 hook_refused, the fault run_not_running) and nothing is made.

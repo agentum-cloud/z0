@@ -4,28 +4,53 @@
 package flow
 
 import (
+	"context"
+	"errors"
 	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
-// TokenGuard is the check of a run's token, made by the write of the operation the token calls, in that write's own transaction (docs/flow.md,
+// ErrRunNotRunning is the refusal of a write of a run's call whose run may not make it now: the run is gone, or its status does not take that
+// call (docs/flow.md, "The run's token"). The API answers 422 hook_refused with the fault run_not_running, and the answer is never kept under the
+// Idempotency-Key.
+var ErrRunNotRunning = errors.New("z0: the run of this token is not running")
+
+type txGuardKey struct{}
+
+// TxGuard is a check a request's write runs inside its own transaction, after the answer kept under its Idempotency-Key is looked for (a replay is
+// never checked) and before the write: an error refuses the write and rolls the transaction back, so nothing is kept.
+type TxGuard = func(tx model.Tx) error
+
+// WithTxGuard is ctx with the guard of the writes of the request. Only the flow driver sets it, on the context of a run's call it sends through
+// the api of its handler.
+func WithTxGuard(ctx context.Context, g TxGuard) context.Context {
+	return context.WithValue(ctx, txGuardKey{}, g)
+}
+
+// TxGuardFrom is the guard of the writes of ctx, nil when it has none.
+func TxGuardFrom(ctx context.Context) TxGuard {
+	g, _ := ctx.Value(txGuardKey{}).(TxGuard)
+	return g
+}
+
+// TokenGuard is the check of a run's call, made by the write of the operation it calls, in that write's own transaction (docs/flow.md,
 // "The run's token"). It reads the row of the run FOR SHARE, so a stop that commits meanwhile waits for the write, or makes the database abort one
 // of the two and the retry sees the stop; the call takes effect only while its run is in a status that takes that kind of key. The refusal is
-// model.ErrRunNotRunning, which the write turns into an answer that is never kept under its Idempotency-Key. A run that is not there refuses too.
+// ErrRunNotRunning, which the write turns into an answer that is never kept under its Idempotency-Key. A run that is not there refuses too.
 // Law: FlowTry.inv_answer
-func TokenGuard(run, key, node string) model.TxGuard {
+func TokenGuard(run, key, node string) TxGuard {
 	return func(tx model.Tx) error {
 		r, found, err := tx.GetForShare(ResRun, run)
 		switch {
 		case err != nil:
 			return err
 		case !found || !model.IsLive(r):
-			return model.ErrRunNotRunning
+			return ErrRunNotRunning
 		}
 		if !takes(r, key, node) {
-			return model.ErrRunNotRunning
+			return ErrRunNotRunning
 		}
 		return nil
 	}

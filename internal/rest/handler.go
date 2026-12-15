@@ -25,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0/internal/approval"
+	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 
 	"github.com/agentum-cloud/z0/internal/engine"
@@ -471,8 +472,8 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 				return h.replayCheck(ctx, tx, &res, wantsHyper(req)) // a refusal is err, and the key stays
 			}
 		}
-		if guard := model.TxGuardFrom(req.Context()); guard != nil { // after the replay, never before: a kept answer needs no run; a refusal is never kept
-			if err := guard(tx); errors.Is(err, model.ErrRunNotRunning) {
+		if guard := fl.TxGuardFrom(req.Context()); guard != nil { // after the replay, never before: a kept answer needs no run; a refusal is never kept
+			if err := guard(tx); errors.Is(err, fl.ErrRunNotRunning) {
 				return &engine.HookRefusal{Msg: err.Error(), Errs: []model.FieldError{{Code: "run_not_running", Detail: "the run of this token does not run: a send that meets it takes no effect"}}}
 			} else if err != nil {
 				return err

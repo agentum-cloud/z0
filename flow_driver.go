@@ -363,25 +363,24 @@ func runPrincipal(flowID, runID, chain string) Principal {
 	return Principal{Actor: flowID, Via: chain, Kind: KindService, Claims: map[string]any{"token_kind": "run", "run_id": runID}}
 }
 
-// forCall is p, the account of a run, as it makes one call: the claims say which kind of key the call is under and for which step, so the write
-// that takes effect asks its run in its own transaction (fl.TokenGuard).
-func forCall(p Principal, key, node string) Principal {
+// runCall is the account of run as it makes one call under a key of kind key for the step node (principalOf, whose claims also say the kind of
+// key and the step), and the authority of that call: the account, and the guard that makes the write that takes effect ask its run in its own
+// transaction (fl.TokenGuard), put on the context the api of the handler applies. [As] keeps no token_kind, and the run's is real (the engine's
+// own), so the authority is built without the strip.
+func runCall(run map[string]any, key, node string) (Principal, Authority) {
+	p := principalOf(run)
 	claims := maps.Clone(p.Claims)
 	claims["key"], claims["node"] = key, node
 	p.Claims = claims
-	return p
-}
-
-// asRun is the authority of a run's call: [As] keeps no token_kind, and the run's is the one claim that is real (the engine's own, it makes
-// the write ask its run, fl.TokenGuard), so it is built without the strip.
-func asRun(p Principal) Authority {
-	return Authority{func(ctx context.Context) (context.Context, bool) {
-		return asPrincipal(model.Unmarked(ctx), p)
+	guard := fl.TokenGuard(flowStr(run, "id"), key, node)
+	return p, Authority{func(ctx context.Context) (context.Context, bool) {
+		ctx, ok := asPrincipal(model.Unmarked(ctx), p)
+		if !ok {
+			return nil, false
+		}
+		return fl.WithTxGuard(ctx, guard), true
 	}}
 }
-
-// claimStr is a claim that is text, "" for any other.
-func claimStr(claims map[string]any, k string) string { s, _ := claims[k].(string); return s }
 
 type flowRunner struct {
 	e   *flowEngine
@@ -753,8 +752,8 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 		*v = bound
 	}
 	kind, node := keyOf(s)
-	pr := forCall(principalOf(run), kind, node)
-	as := WithAuthority(context.WithoutCancel(r.ctx), asRun(pr))
+	pr, auth := runCall(run, kind, node)
+	as := WithAuthority(context.WithoutCancel(r.ctx), auth)
 	id, _ := s.Parameters["id"].(string)
 	record := "/" + res.Plural + "/" + url.PathEscape(id)
 	ifMatch, try := flowStr(row, "if_match"), tryOf(run)
