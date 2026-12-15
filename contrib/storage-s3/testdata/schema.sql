@@ -357,6 +357,13 @@ CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHER
 
 CREATE UNIQUE INDEX "z0_outbox_message_id_key" ON "z0_outbox" ("message_id");
 
+CREATE TABLE "z0_outbox_instances" (
+  "id" uuid NOT NULL,
+  "handlers" text[] NOT NULL,
+  "beat_at" timestamptz NOT NULL,
+  PRIMARY KEY ("id")
+);
+
 CREATE TABLE "z0_owner" (
   "id" uuid NOT NULL,
   "owners" text NOT NULL,

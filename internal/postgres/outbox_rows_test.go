@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/testdb"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -80,6 +81,7 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	}
 
 	s := newStoreOver(t, db)
+	testdb.Runs(t, s, "h")
 	const pending, expired, running, delivered, dead = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002",
 		"00000000-0000-4000-8000-000000000003", "00000000-0000-4000-8000-000000000004", "00000000-0000-4000-8000-000000000005"
 	at := func(h, m int) time.Time { return time.Date(2026, 11, 28, h, m, 0, 0, time.UTC) }

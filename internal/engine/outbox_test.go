@@ -27,6 +27,7 @@ func TestOutboxOfAPolicy(t *testing.T) {
 		}}
 	rs := model.Link([]model.Resource{note})
 	s := testdb.NewStore(t, rs...)
+	testdb.Runs(t, s, "h", "g") // the claims below are fenced by a live instance that runs both
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	write := func(rs []model.Resource, actor string) (model.Record, error) {
 		ctx := model.WithActor(t.Context(), model.Actor{ID: actor})
@@ -99,6 +100,7 @@ func TestARefusedWriteLeavesNoMessageEvenWhenTheCallerCommits(t *testing.T) {
 		}}
 	rs := model.Link([]model.Resource{note})
 	s := testdb.NewStore(t, rs...)
+	testdb.Runs(t, s, "h", "g") // the claims below are fenced by a live instance that runs both
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	rs, err := model.EnableOutbox(rs, []model.OutboxHandler{{Name: "h"}})
 	if err != nil {

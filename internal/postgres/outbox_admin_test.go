@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/testdb"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -25,6 +26,7 @@ type admin struct {
 	t  *testing.T
 	db *pgxpool.Pool
 	st *postgres.Store
+	rs []model.Resource
 }
 
 // outboxResource is core's outbox_message as the store sees it: a ReadOnly resource over the view outbox_messages (the fields of the root's
@@ -39,24 +41,37 @@ func outboxResource() model.Resource {
 	}}
 }
 
-// newAdmin is a store that runs the handlers "h" and "g", started now (the database's clock, as openStore reads it), with outbox_message among its resources.
+// newAdmin is a store whose instance is live and runs the handlers "h" and "g" (its heartbeat, as the start of an app writes it), with
+// outbox_message among its resources. No instance runs "x".
 func newAdmin(t *testing.T) admin {
 	t.Helper()
 	rs := model.Link(append(Resources(), outboxResource()))
 	db := newDB(t, rs)
-	a := admin{t, db, newStoreOver(t, db, rs...).(*postgres.Store)}
-	a.st.Handlers = []string{"h", "g"}
-	a.restart()
+	a := admin{t, db, newStoreOver(t, db, rs...).(*postgres.Store), rs}
+	testdb.Runs(t, a.st, "h", "g")
 	return a
 }
 
-// restart sets the start of the instance to the database's now(): the rows written before are older than it, those written after are newer.
-func (a admin) restart() {
+// instance is another instance (another process) over the same database, live and running handlers: none when handlers is empty.
+func (a admin) instance(handlers ...string) *postgres.Store {
 	a.t.Helper()
-	if err := a.db.QueryRow(a.t.Context(), `SELECT now()`).Scan(&a.st.Started); err != nil {
-		a.t.Fatal(err)
+	s := newStoreOver(a.t, a.db, a.rs...).(*postgres.Store)
+	if len(handlers) > 0 {
+		testdb.Runs(a.t, s, handlers...)
+	}
+	return s
+}
+
+// age sets the last heartbeat of the instance of s to d before the database's now(): past model.InstanceLive, the instance is not live.
+func (a admin) age(s *postgres.Store, d time.Duration) {
+	a.t.Helper()
+	if tag, err := a.db.Exec(a.t.Context(), `UPDATE z0_outbox_instances SET beat_at = now() - make_interval(secs => $2) WHERE id = $1::uuid`, s.InstanceForTest(), d.Seconds()); err != nil || tag.RowsAffected() != 1 {
+		a.t.Fatalf("age the instance: %v, %d rows", err, tag.RowsAffected())
 	}
 }
+
+// longDead is well past the bound B of liveness (Instances Go-must 9: the tests put their instants far from it).
+const longDead = model.InstanceLive + time.Hour
 
 // rows writes one event for the handlers (one row each, the same event id), sets each row to status, and answers the event id and the
 // message_id of each row.
@@ -165,15 +180,15 @@ func (a admin) expire(id string) {
 	}
 }
 
-// Discard: a dead row goes; a pending row of a handler this instance does not run, written before the start, goes, and so does a claimed one whose
-// lease ran out; a row of a live handler that is not dead (an expired claim included), a claimed row of another handler with a live lease and a
-// row of another handler written after the start (an expired claim included) stay (ErrOutboxNotDead), with claimed_by, attempts and claimed_until as
-// they were (the snapshot is the whole row).
+// Discard: a dead row goes; a pending row of a handler no live instance runs goes, and so does a claimed one whose lease ran out, whenever they
+// were written (G7's start guard is gone: Instances.start_guard_never_orphan); a row of a live handler that is not dead (an expired claim
+// included) and a claimed row of another handler with a live lease stay (ErrOutboxNotDead), with claimed_by, attempts and claimed_until as they
+// were (the snapshot is the whole row).
 func TestDiscardDeletesADeadRowOrAnOrphanOnly(t *testing.T) {
 	t.Parallel()
 	a := newAdmin(t)
 	_, dead := a.rows("dead", "h")
-	_, orphan := a.rows("pending", "x") // "x" is run by no instance
+	_, orphan := a.rows("pending", "x") // "x" is run by no instance; written after every heartbeat of this one
 	_, claimedOrphan := a.rows("claimed", "x")
 	_, expired := a.rows("claimed", "x") // its holder is gone: the lease ran out a day ago, and no runner of "x" takes it back (G7 M3)
 	a.expire(expired[0])
@@ -185,18 +200,13 @@ func TestDiscardDeletesADeadRowOrAnOrphanOnly(t *testing.T) {
 	_, liveExpired := a.rows("claimed", "h") // a handler this instance runs: its own runner takes the expired claim back, a discard does not (M3)
 	a.expire(liveExpired[0])
 	live = append(live, liveExpired...)
-	a.restart()
-	_, newer := a.rows("pending", "x") // written after the start: a newer version's handler
-	_, newerExpired := a.rows("claimed", "x")
-	a.expire(newerExpired[0]) // an expired orphan written after the start is no orphan of this instance either
-	newer = append(newer, newerExpired...)
 	before := a.total()
 	for _, id := range []string{dead[0], orphan[0], expired[0]} {
 		if err := a.st.Discard(t.Context(), a.judged(id)); err != nil || a.statusOf(id) != "gone" {
 			t.Errorf("discard of a dead row, an orphan or an orphan whose lease ran out: %v, now %s", err, a.statusOf(id))
 		}
 	}
-	for _, id := range append(append(live, claimedOrphan[0]), newer...) {
+	for _, id := range append(live, claimedOrphan[0]) {
 		was := a.snap(id)
 		if err := a.st.Discard(t.Context(), a.judged(id)); !errors.Is(err, postgres.ErrOutboxNotDead) || a.snap(id) != was {
 			t.Errorf("discard of %s: %v, want ErrOutboxNotDead and the row kept", was, err)
@@ -204,14 +214,6 @@ func TestDiscardDeletesADeadRowOrAnOrphanOnly(t *testing.T) {
 	}
 	if a.total() != before-3 {
 		t.Errorf("%d rows, want %d: a discard wrote an outbox row", a.total(), before-3)
-	}
-	// an instance that runs no handler has no orphan: in SQL every handler differs from each member of an empty list (G7 L5)
-	_, none := a.rows("pending", "x")
-	a.restart()
-	a.st.Handlers = nil
-	was := a.snap(none[0])
-	if err := a.st.Discard(t.Context(), a.judged(none[0])); !errors.Is(err, postgres.ErrOutboxNotDead) || a.snap(none[0]) != was {
-		t.Errorf("discard of a pending row by a Store with no handler: %v, want ErrOutboxNotDead and the row kept", err)
 	}
 	if err := a.st.Discard(t.Context(), a.judged(live[0])); err == nil {
 		t.Errorf("a second try on a live row passed")
@@ -226,12 +228,10 @@ func TestDiscardDeletesADeadRowOrAnOrphanOnly(t *testing.T) {
 func TestARequeueNeverTakesAnExpiredOrphan(t *testing.T) {
 	t.Parallel()
 	a := newAdmin(t)
-	_, orphan := a.rows("claimed", "x") // written before the start, a handler no instance runs
+	_, orphan := a.rows("claimed", "x") // a handler no instance runs
 	a.expire(orphan[0])
-	a.restart()
-	_, newer := a.rows("claimed", "x")
-	a.expire(newer[0])
-	for _, id := range append(orphan, newer...) {
+	_, pending := a.rows("pending", "x")
+	for _, id := range append(orphan, pending...) {
 		was := a.snap(id)
 		if err := a.st.Requeue(t.Context(), a.judged(id)); !errors.Is(err, postgres.ErrOutboxNotDead) || a.snap(id) != was {
 			t.Errorf("requeue of %s: %v, want ErrOutboxNotDead and the row kept", was, err)
@@ -239,34 +239,36 @@ func TestARequeueNeverTakesAnExpiredOrphan(t *testing.T) {
 	}
 }
 
-// G7 M3 (Runner.orphan_discard_two_orders; run with -count=20 and -race): a Discard of an expired orphan racing a runner that claims it. Whichever
-// statement comes first, the row is gone and the claim took nothing of it (the discard is nil), or the claim holds it under a lease that is live
-// and the discard is a 409 (stale: the claim counted an attempt; or not dead): a discard never deletes a row a claim holds.
+// G7 M3 and W6-OR (Runner.orphan_discard_two_orders, Instances.taken_once; run with -count=20 and -race): a Discard of an expired claim of "x"
+// racing a runner of a live instance that runs "x" and claims it, while that instance leaves (so the discard may find no live instance). Whatever
+// the order, the row is gone and the claim took nothing of it (the discard is nil), or the claim holds it under a lease that is live and the
+// discard is a 409 (stale: the claim counted an attempt; or not dead), or neither touched it (the discard saw the instance live, the claim came
+// after the leave): a discard never deletes a row a claim holds.
 func TestADiscardRacingAClaimOfAnExpiredOrphan(t *testing.T) {
 	t.Parallel()
 	a := newAdmin(t)
 	const n = 8
 	events, ids := make([]string, n), make([]string, n)
 	js := make([]postgres.OutboxJudged, n)
+	runners := make([]*postgres.Store, n) // one instance for each row: its leave races its own claim
 	for i := range ids {
 		e, id := a.rows("claimed", "x")
 		a.expire(id[0])
-		events[i], ids[i], js[i] = e, id[0], a.judged(id[0])
+		events[i], ids[i], js[i], runners[i] = e, id[0], a.judged(id[0]), a.instance("x")
 	}
-	a.restart() // the rows were written before this instance started
 	var wg sync.WaitGroup
 	derrs := make([]error, n)
 	var mu sync.Mutex
 	took := map[string]bool{} // the events a claim took
 	for i := range ids {
-		wg.Add(2)
+		wg.Add(3)
 		go func() {
 			defer wg.Done()
 			derrs[i] = a.st.Discard(t.Context(), js[i])
 		}()
 		go func() {
 			defer wg.Done()
-			err := a.st.ReadCommitted(t.Context(), func(tx model.OutboxTx) error {
+			err := runners[i].ReadCommitted(t.Context(), func(tx model.OutboxTx) error {
 				m, ok, err := tx.Claim("r-claim", "x", time.Now(), time.Minute)
 				if ok {
 					mu.Lock()
@@ -276,6 +278,12 @@ func TestADiscardRacingAClaimOfAnExpiredOrphan(t *testing.T) {
 				return err
 			})
 			if err != nil {
+				t.Error(err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if err := runners[i].Leave(t.Context()); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -289,8 +297,9 @@ func TestADiscardRacingAClaimOfAnExpiredOrphan(t *testing.T) {
 		switch gone := a.statusOf(ids[i]) == "gone"; {
 		case gone && derrs[i] == nil && !took[events[i]]:
 		case held && took[events[i]] && (errors.Is(derrs[i], postgres.ErrOutboxStale) || errors.Is(derrs[i], postgres.ErrOutboxNotDead)):
+		case !gone && !held && !took[events[i]] && errors.Is(derrs[i], postgres.ErrOutboxNotDead):
 		default:
-			t.Errorf("row %d: gone %v, held by the claim %v, claimed %v, discard %v: want gone with no claim and a nil discard, or held by the claim and a 409", i, gone, held, took[events[i]], derrs[i])
+			t.Errorf("row %d: gone %v, held by the claim %v, claimed %v, discard %v: want gone with no claim and a nil discard, held by the claim and a 409, or neither", i, gone, held, took[events[i]], derrs[i])
 		}
 	}
 }
@@ -310,7 +319,6 @@ func TestTheOrphanGuardIsTheDatabaseClockAndStrict(t *testing.T) {
 	if _, err := a.db.Exec(t.Context(), `UPDATE z0_outbox SET claimed_until = clock_timestamp() + interval '1 minute' WHERE message_id = $1::uuid`, ids[1]); err != nil {
 		t.Fatal(err)
 	}
-	a.restart() // both rows are older than this instance
 	if err := a.st.Discard(t.Context(), a.judged(ids[1])); !errors.Is(err, postgres.ErrOutboxNotDead) || a.statusOf(ids[1]) != "claimed" {
 		t.Errorf("discard of an orphan whose lease ends in a minute: %v, now %s, want ErrOutboxNotDead and the claim kept", err, a.statusOf(ids[1]))
 	}
@@ -450,7 +458,7 @@ func TestARetriedRowIsClaimedFromZeroAndAPurgeKeepsTheDead(t *testing.T) {
 	}
 }
 
-// The clocks: enqueued_at is the database's, never the Go clock that created_at (Event.At) carries; the start is read with the database's now().
+// The clocks: enqueued_at is the database's, never the Go clock that created_at (Event.At) carries.
 func TestEnqueuedAtIsTheDatabaseClock(t *testing.T) {
 	t.Parallel()
 	a := newAdmin(t)
@@ -466,9 +474,6 @@ func TestEnqueuedAtIsTheDatabaseClock(t *testing.T) {
 	if !created.Equal(base) || enqueued.Before(before) || enqueued.After(after) {
 		t.Errorf("created_at %v enqueued_at %v, database clock %v to %v: want created_at the event's and enqueued_at the database's", created, enqueued, before, after)
 	}
-	if a.st.Started.IsZero() || a.st.Started.Before(before.Add(-time.Minute)) {
-		t.Errorf("Started %v is no database instant near %v", a.st.Started, before)
-	}
 }
 
 // The statements of an operator, and the claim, the end and the purge of a runner, run at READ COMMITTED: a trigger notes the isolation level of
@@ -480,9 +485,12 @@ func TestTheOutboxStatementsRunAtReadCommitted(t *testing.T) {
 	_, dead := a.rows("dead", "h")
 	_, dead2 := a.rows("dead", "h")
 	a.rows("pending", "h")
+	old := a.instance("h") // an entry the prune deletes
+	a.age(old, model.InstanceKeep+time.Hour)
 	if _, err := a.db.Exec(t.Context(), `CREATE TABLE iso_log (op text, iso text);
-		CREATE FUNCTION iso_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO iso_log VALUES (TG_OP, current_setting('transaction_isolation')); RETURN NULL; END $$;
-		CREATE TRIGGER iso_note AFTER INSERT OR UPDATE OR DELETE ON z0_outbox FOR EACH ROW EXECUTE FUNCTION iso_note()`); err != nil {
+		CREATE FUNCTION iso_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO iso_log VALUES (TG_TABLE_NAME || ' ' || TG_OP, current_setting('transaction_isolation')); RETURN NULL; END $$;
+		CREATE TRIGGER iso_note AFTER INSERT OR UPDATE OR DELETE ON z0_outbox FOR EACH ROW EXECUTE FUNCTION iso_note();
+		CREATE TRIGGER iso_note AFTER INSERT OR UPDATE OR DELETE ON z0_outbox_instances FOR EACH ROW EXECUTE FUNCTION iso_note()`); err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
@@ -496,9 +504,19 @@ func TestTheOutboxStatementsRunAtReadCommitted(t *testing.T) {
 		if _, _, err := tx.Claim("r1", "h", time.Now().Add(time.Hour), time.Minute); err != nil {
 			return err
 		}
+		if _, err := tx.PruneInstances(); err != nil {
+			return err
+		}
 		_, err := tx.Done(model.NewID(), "h", "r1")
 		return err
 	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.Beat(ctx, []string{"h", "g"}); err != nil { // the upsert of the heartbeat
+		t.Fatal(err)
+	}
+	fresh := a.instance("h") // its first heartbeat, an insert
+	if err := fresh.Leave(ctx); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := a.db.Query(ctx, `SELECT op, iso FROM iso_log`)
@@ -513,12 +531,12 @@ func TestTheOutboxStatementsRunAtReadCommitted(t *testing.T) {
 			t.Fatal(err)
 		}
 		if iso != "read committed" {
-			t.Errorf("a %s of z0_outbox ran at %s, want read committed", op, iso)
+			t.Errorf("a %s ran at %s, want read committed", op, iso)
 		}
 		n++
 	}
-	if n < 3 { // the requeue, the discard and the claim
-		t.Errorf("%d changes noted, want at least 3", n)
+	if n < 7 { // the requeue, the discard and the claim; the prune, the beat (an update), the first beat (an insert) and the leave
+		t.Errorf("%d changes noted, want at least 7", n)
 	}
 }
 
@@ -566,8 +584,18 @@ func TestNoSerializableTransactionReadsTheOutbox(t *testing.T) {
 	if err := a.st.Discard(ctx, a.judged(dead2[0])); err != nil {
 		t.Fatal(err)
 	}
+	// the registry of the instances (z0_outbox_instances, which the pattern of locks matches): a heartbeat, a prune, a leave
+	if err := a.st.Beat(ctx, []string{"h"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.ReadCommitted(ctx, func(tx model.OutboxTx) error { _, err := tx.PruneInstances(); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.instance("h").Leave(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if n := locks(); n != 0 {
-		t.Fatalf("%d predicate locks on z0_outbox after the runner's and the operator's statements: one of them ran SERIALIZABLE", n)
+		t.Fatalf("%d predicate locks on z0_outbox or z0_outbox_instances after the runner's, the operator's and the registry's statements: one of them ran SERIALIZABLE", n)
 	}
 	for name, read := range map[string]func(tx model.Tx) error{
 		"a get": func(tx model.Tx) error { _, _, err := tx.Get("outbox_message", dead[0]); return err },
@@ -610,6 +638,15 @@ func TestNoSerializableTransactionReadsTheOutbox(t *testing.T) {
 	}
 	if locks() == 0 {
 		t.Errorf("a SERIALIZABLE read of z0_outbox left no predicate lock: the test cannot see one")
+	}
+	var registry int // the control for the registry: a SERIALIZABLE read of it leaves a lock the pattern sees
+	if err := a.st.RunForTest(ctx, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM z0_outbox_instances`).Scan(&registry); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE l.mode = 'SIReadLock' AND c.relname = 'z0_outbox_instances' AND l.pid = pg_backend_pid()`).Scan(&registry)
+	}); err != nil || registry == 0 {
+		t.Errorf("a SERIALIZABLE read of z0_outbox_instances left %d predicate locks (%v): the test cannot see one", registry, err)
 	}
 }
 

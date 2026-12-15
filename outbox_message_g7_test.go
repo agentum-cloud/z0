@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
 // OutboxPeek is an app resource whose Hook reads outbox_message in the transaction of its own write.
@@ -71,6 +73,16 @@ func TestOutboxMessageIsNotReadInAWrite(t *testing.T) {
 	}
 	if n := f.siLocks(); n != 0 {
 		t.Errorf("%d predicate locks after the REST get", n)
+	}
+	// W6-OR: the registry z0_outbox_instances (the pattern of siLocks matches it): the instance's heartbeat, and a discard, which reads it
+	if err := f.a.store.(*postgres.Store).Beat(t.Context(), entries(t, f.db)[0]); err != nil {
+		t.Fatal(err)
+	}
+	if code, b := f.do(apAlice, "POST", "/outbox_messages/"+f.row("ghost", "pending")+"/discard", ""); code != 204 {
+		t.Errorf("the discard of an orphan: %d %s, want 204", code, b)
+	}
+	if n := f.siLocks(); n != 0 {
+		t.Errorf("%d predicate locks after a heartbeat and a discard", n)
 	}
 }
 
@@ -169,28 +181,25 @@ func (f *obFix) snap(id string) string {
 	return s
 }
 
-// G7 M3 at the API: the claimed row of a handler that no instance runs, written before the start, whose lease ran out, is discarded (204) and is
-// then 404; it is not retried (409 not_dead). One whose lease is live is 409, as is an expired one written after the start; a refusal leaves the
-// whole row as it was.
+// G7 M3 and W6-OR at the API: the claimed row of a handler that no live instance runs, whose lease ran out, is discarded (204) and is then 404,
+// though it was written after the app started (the start guard is gone: Instances.start_guard_never_orphan); it is not retried (409 not_dead).
+// One whose lease is live is 409, and so is an expired one of a handler another live instance runs; a refusal leaves the whole row as it was.
 func TestAnOrphanWhoseLeaseRanOutIsDiscarded(t *testing.T) {
 	t.Parallel()
 	f := obApp(t, apVerify, allowAll())
-	// the rows are written after the start of the app: those that are to be orphans are made older than it, and all are claimed by a runner that is gone
-	claimed := func(handler, lease string, older bool) string {
+	f.runs("mail") // another instance, live, runs mail
+	// the rows are written after the start of the app, all claimed by a runner that is gone
+	claimed := func(handler, lease string) string {
 		id := f.row(handler, "claimed")
-		age := ""
-		if older {
-			age = ", enqueued_at = enqueued_at - interval '1 hour'"
-		}
-		if _, err := f.db.Exec(t.Context(), `UPDATE z0_outbox SET claimed_by = 'gone', claimed_until = now() `+lease+age+` WHERE message_id = $1::uuid`, id); err != nil {
+		if _, err := f.db.Exec(t.Context(), `UPDATE z0_outbox SET claimed_by = 'gone', claimed_until = now() `+lease+` WHERE message_id = $1::uuid`, id); err != nil {
 			t.Fatal(err)
 		}
 		return id
 	}
 	const past, future = "- interval '1 day'", "+ interval '1 hour'"
 	// (an expired claim of a handler this app runs is the store's test: the app's own runner takes such a row back at once)
-	held, expired, newer := claimed("ghost", future, true), claimed("ghost", past, true), claimed("ghost", past, false)
-	for _, c := range []struct{ id, move string }{{held, "discard"}, {newer, "discard"}, {expired, "retry"}} {
+	held, expired, ran := claimed("ghost", future), claimed("ghost", past), claimed("mail", past)
+	for _, c := range []struct{ id, move string }{{held, "discard"}, {ran, "discard"}, {expired, "retry"}} {
 		was := f.snap(c.id)
 		code, b := f.do(apAlice, "POST", "/outbox_messages/"+c.id+"/"+c.move, "")
 		mustHave(t, c.move+" of "+was, code, b, 409, `"code":"not_dead"`)

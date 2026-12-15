@@ -320,6 +320,13 @@ CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHER
 
 CREATE UNIQUE INDEX "z0_outbox_message_id_key" ON "z0_outbox" ("message_id");
 
+CREATE TABLE "z0_outbox_instances" (
+  "id" uuid NOT NULL,
+  "handlers" text[] NOT NULL,
+  "beat_at" timestamptz NOT NULL,
+  PRIMARY KEY ("id")
+);
+
 ALTER TABLE "decisions" ADD
 CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 

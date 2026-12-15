@@ -79,6 +79,11 @@ func (r *Runner) Run(ctx context.Context) {
 					break
 				}
 			}
+			// the entries of the instances that stopped beating long ago (a crash: a graceful stop deletes its own); one statement
+			// Law: Instances.purge_keeps_live
+			if err := r.Store.ReadCommitted(ctx, func(tx model.OutboxTx) error { _, err := tx.PruneInstances(); return err }); err != nil && ctx.Err() == nil {
+				slog.Error("outbox: the prune of the instances failed", "err", err)
+			}
 		}
 		worked, err := r.Step(ctx)
 		if err != nil && ctx.Err() == nil {

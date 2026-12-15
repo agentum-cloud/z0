@@ -25,8 +25,11 @@ func (s *Store) ClaimForTest(ctx context.Context, tx pgx.Tx, runner, handler str
 	return (&pgTx{ctx: ctx, s: s, q: tx, write: true}).Claim(runner, handler, now, lease)
 }
 
-// ClaimSQLForTest is the statement of Claim, with its parameters $1 runner, $2 lease end, $3 now, $4 handler.
+// ClaimSQLForTest is the statement of Claim, with its parameters $1 runner, $2 lease end, $3 now, $4 handler, $5 the instance.
 func ClaimSQLForTest() string { return claimSQL }
+
+// InstanceForTest is the id of the instance of s in z0_outbox_instances.
+func (s *Store) InstanceForTest() string { return s.instance }
 
 // ViewForTest runs fn inside the read-only transaction of View.
 func (s *Store) ViewForTest(ctx context.Context, fn func(tx pgx.Tx) error) error {

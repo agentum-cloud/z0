@@ -32,7 +32,7 @@ func NoPooler(t testing.TB, addr string, err error) {
 // connections). A table the app under test does not declare does no harm.
 func NewDB(t testing.TB, rs ...model.Resource) *pgxpool.Pool {
 	t.Helper()
-	ddl, err := migrate.DDL(rs, model.OutboxTable, model.OwnerTable, model.FilesTable, model.FileChunksTable)
+	ddl, err := migrate.DDL(rs, model.OutboxTable, model.OutboxInstancesTable, model.OwnerTable, model.FilesTable, model.FileChunksTable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,9 +55,20 @@ func NewStore(t testing.TB, rs ...model.Resource) model.Store {
 	pool := NewDB(t, rs...)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) // the budget of the start (app.go), for New alone
 	defer cancel()
-	s, err := postgres.New(ctx, pool, rs, model.OutboxTable)
+	s, err := postgres.New(ctx, pool, rs, model.OutboxTable, model.OutboxInstancesTable)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// Runs writes a heartbeat of the instance of s (a Store of this package's database) that names handlers, as the start of an app does: its
+// runners claim the rows of those handlers only after it (the claim's fence), for model.InstanceLive.
+func Runs(t testing.TB, s model.Store, handlers ...string) {
+	t.Helper()
+	if err := s.(interface {
+		Beat(context.Context, []string) error
+	}).Beat(context.Background(), handlers); err != nil {
+		t.Fatal(err)
+	}
 }

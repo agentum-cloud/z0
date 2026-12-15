@@ -5,10 +5,12 @@ package postgres_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // rowsOf returns the row of m for handler: the same event, one row per handler.
@@ -19,6 +21,7 @@ func rowsOf(m model.Message, handler string) model.Message {
 
 func claimFor(t *testing.T, s model.Store, runner, handler string, now time.Time) (m model.Message, ok bool) {
 	t.Helper()
+	testdb.Runs(t, s, append(slices.Clone(suiteHandlers), handler)...) // the claim is fenced by the instance of s, which runs handler too
 	if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
 		m, ok, err = tx.Claim(runner, handler, now, lease)
 		return err

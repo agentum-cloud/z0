@@ -49,13 +49,15 @@ const judged = `message_id = $1::uuid AND status = $2 AND attempts = $3 AND last
 // Law: Outbox.requeue_only_dead
 var requeueSQL = `UPDATE "` + model.OutboxTable.Name + `" SET status = 'pending', attempts = 0, claimed_by = NULL, claimed_until = NULL WHERE ` + judged + ` AND status = 'dead'`
 
-// discardSQL deletes a row that is dead, or an orphan: a row of a handler this instance does not run (Store.Handlers, which has at least one: a
-// Store with none discards no orphan), that is not held (not claimed, or claimed with a lease that ran out: its holder is gone and no runner of a
-// removed handler takes it back), and was enqueued before this instance started (Store.Started, the database's instant). The handlers and the
-// start are the instance's own, never a request's.
+// discardSQL deletes a row that is dead, or an orphan: a row of a handler that no live instance of the deployment runs (no entry of the registry
+// names it with a heartbeat within B, on PostgreSQL's clock), that is not held (not claimed, or claimed with a lease that ran out: its holder is
+// gone and no runner of a removed handler takes it back). The judgement is the registry's, whichever instance serves the discard, never a
+// request's: the NOT EXISTS reads the registry at the statement's snapshot, and the lease guard is rechecked on the row it locks.
 // Law: Outbox.discard_only_dead_or_orphan
-var discardSQL = `DELETE FROM "` + model.OutboxTable.Name + `" WHERE ` + judged +
-	` AND (status = 'dead' OR (cardinality($7::text[]) > 0 AND handler <> ALL($7::text[]) AND (status <> 'claimed' OR claimed_until < now()) AND enqueued_at < $8::timestamptz))`
+// Law: Instances.live_instance_keeps_row
+var discardSQL = `DELETE FROM ` + outboxName + ` WHERE ` + judged +
+	` AND (status = 'dead' OR (NOT EXISTS (SELECT 1 FROM ` + instancesName + ` i WHERE ` + outboxName + `.handler = ANY(i.handlers) AND i.beat_at >= ` + liveSince +
+	`) AND (status <> 'claimed' OR claimed_until < now())))`
 
 // Requeue is OutboxSteps of one requeue of the dead row j.
 func (s *Store) Requeue(ctx context.Context, j OutboxJudged) error {
@@ -86,7 +88,7 @@ func (s *Store) OutboxSteps(ctx context.Context, steps []OutboxStep, dry bool) (
 			args := []any{j.MessageID, j.Status, j.Attempts, j.LastError, j.Due, j.Revision}
 			stmt := requeueSQL
 			if st.Discard {
-				stmt, args = discardSQL, append(args, append([]string{}, s.Handlers...), s.Started)
+				stmt = discardSQL
 			}
 			tag, err := tx.Exec(ctx, stmt, args...)
 			if err != nil {

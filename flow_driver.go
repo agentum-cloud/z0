@@ -63,6 +63,8 @@ type tuning struct {
 	purgeEvery tunable
 	// settingsPoll is how often a live setting is reread from the resource: a second.
 	settingsPoll tunable
+	// instanceBeat is P, how often the instance writes its heartbeat: model.InstanceBeat.
+	instanceBeat tunable
 	// flowTap wraps the api the driver writes through; nil is no wrapper.
 	flowTap atomic.Pointer[func(http.Handler) http.Handler]
 	// flowStopped says the handler of the runs drives nothing: the test writes the rows of a run itself.
@@ -87,6 +89,7 @@ func (t *tuning) keyWindow() time.Duration { return t.of().flowKeyWindow.get(23 
 func (t *tuning) grace() time.Duration     { return t.of().handlerGrace.get(30 * time.Second) }
 func (t *tuning) purge() time.Duration     { return t.of().purgeEvery.get(time.Hour) }
 func (t *tuning) settings() time.Duration  { return t.of().settingsPoll.get(time.Second) }
+func (t *tuning) beat() time.Duration      { return t.of().instanceBeat.get(model.InstanceBeat) }
 
 // tapped is api as the driver writes through it, wrapped by the test's tap when there is one.
 func (e *flowEngine) tapped(api http.Handler) http.Handler {

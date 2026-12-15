@@ -45,7 +45,7 @@ func RunRunner(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.St
 		"MatchRerun":            matchRerun,
 		"MatchTagsAreCopies":    matchTagsAreCopies, "DryRun": dryRun,
 	} {
-		t.Run(name, func(t *testing.T) { fn(t, mk(t, Resources())) })
+		t.Run(name, func(t *testing.T) { fn(t, running(t, mk)) })
 	}
 }
 

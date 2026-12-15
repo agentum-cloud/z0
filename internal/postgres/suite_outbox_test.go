@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 var t0 = time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -22,6 +23,17 @@ const lease = time.Minute
 
 // hd is the handler of the messages the cases write unless a case names another.
 const hd = "h"
+
+// suiteHandlers are the handlers the instance of a suite's Store runs (a heartbeat, testdb.Runs): the claims of a runner are fenced by them.
+var suiteHandlers = []string{hd, "a", "b"}
+
+// running is mk's Store, its instance live and running suiteHandlers.
+func running(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) model.Store {
+	t.Helper()
+	s := mk(t, Resources())
+	testdb.Runs(t, s, suiteHandlers...)
+	return s
+}
 
 // RunOutbox runs the tests of the outbox contract over the Store that mk returns; the Store must keep model.OutboxTable.
 // The tests carry the names of the laws of the outbox they check.
@@ -51,7 +63,7 @@ func RunOutbox(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.St
 		"PurgePerRow":                 purgePerRow,
 		"EndOfAClaimIsOfItsRow":       endOfAClaimIsOfItsRow,
 	} {
-		t.Run(name, func(t *testing.T) { fn(t, mk(t, Resources())) })
+		t.Run(name, func(t *testing.T) { fn(t, running(t, mk)) })
 	}
 }
 

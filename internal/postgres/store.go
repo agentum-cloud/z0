@@ -3,8 +3,9 @@
 
 // Package postgres is the PostgreSQL Store of z0. Its tables are the ones
 // migrate.DDL writes. Every write transaction runs at SERIALIZABLE and is run again
-// when PostgreSQL asks for it. The one exception is the outbox: the claim, the end and the purge of z0_outbox rows, and Requeue and Discard,
-// run at READ COMMITTED (Store.ReadCommitted, RunOptions.ReadCommitted), and no SERIALIZABLE transaction reads that table.
+// when PostgreSQL asks for it. The one exception is the outbox: the claim, the end and the purge of z0_outbox rows, Requeue and Discard, and
+// the heartbeat, the leave and the prune of the registry z0_outbox_instances run at READ COMMITTED (Store.ReadCommitted,
+// RunOptions.ReadCommitted), and no SERIALIZABLE transaction reads either table.
 package postgres
 
 import (
@@ -43,12 +44,9 @@ type Store struct {
 	// PathDepth is K, the most steps a path walks, asked with the context of the request (a setting of the app); nil is model.DefaultPathDepth.
 	PathDepth func(context.Context) int
 
-	// Started is the database's now() at the moment this instance started, and Handlers the names of the handlers this instance runs: what
-	// Discard calls an orphan by (a row of another handler, not held by a live lease, enqueued before Started). Both are the instance's own, set once by the start
-	// before any request, and never come from a request. A Store with no Handlers discards no orphan (Discard asks for at least one: in SQL
-	// every handler differs from every member of an empty list).
-	Started  time.Time
-	Handlers []string
+	// instance is this Store's id in the registry of the instances (model.OutboxInstancesTable): fresh for each Store, so each process (each
+	// App) is its own instance. Beat and Leave write its entry; the claim is fenced by it.
+	instance string
 }
 
 // depth is K for the reads of ctx.
@@ -83,7 +81,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 	if err := model.ValidateAll(rs); err != nil {
 		return nil, err
 	}
-	s := &Store{pool: pool, tables: map[string]*table{}, unique: map[string][]string{}}
+	s := &Store{pool: pool, tables: map[string]*table{}, unique: map[string][]string{}, instance: model.NewID()}
 	if err := s.needTable(ctx, keysTable, "Idempotency-Keys"); err != nil {
 		return nil, err
 	}
@@ -231,7 +229,7 @@ func WithSerialRead(ctx context.Context) context.Context {
 func SerialRead(ctx context.Context) bool { v, _ := ctx.Value(serialReadKey{}).(bool); return v }
 
 // ReadCommitted runs fn in one READ COMMITTED transaction and hands it the outbox part of a Tx: the claim, the end and the purge of a runner,
-// and the two statements of an operator on one row (Requeue, Discard). It is Run with RunOptions.ReadCommitted, so the 40P01 retry and the
+// the prune of the registry, and the two statements of an operator on one row (Requeue, Discard). It is Run with RunOptions.ReadCommitted, so the 40P01 retry and the
 // outcome-unknown rule are the ones of Do; PostgreSQL gives no 40001 at this level. No other table is read by it: a SERIALIZABLE transaction
 // never reads z0_outbox, so the runners never abort a write of the app.
 func (s *Store) ReadCommitted(ctx context.Context, fn func(tx model.OutboxTx) error) error {

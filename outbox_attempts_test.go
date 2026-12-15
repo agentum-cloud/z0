@@ -88,6 +88,7 @@ func TestAttemptsOfAHandlerAreItsOwn(t *testing.T) {
 	idle := th("idle", nopHandler) // two runners, none of them called: every runner of a handler gets the handler's number
 	idle.Attempts, idle.Runners = 5, 2
 	s := testdb.NewStore(t)
+	testdb.Runs(t, s, "pay", "one", "mail", "idle") // the start's heartbeat: the claims are fenced by it
 	stop := startOutbox(s, nil, config{handlers: []Handler{hp, h1, hm, idle}, tune: tuneOf(t)}, nil)
 	defer stop()
 	id := enqueue(t, s, "pay", "one", "mail")
@@ -130,6 +131,7 @@ func TestRetryAtIsNotCountedAgainstAttempts(t *testing.T) {
 	})
 	h.Attempts = 2
 	s := testdb.NewStore(t)
+	testdb.Runs(t, s, h.Name)
 	defer startOutbox(s, nil, config{handlers: []Handler{h}, tune: tuneOf(t)}, nil)()
 	id := enqueue(t, s, "waiter")
 	// the day-long clock also purges a delivered row at once, so "delivered" is a row that is delivered or already forgotten
@@ -155,6 +157,7 @@ func TestAFailureAfterAWaitCountsOnce(t *testing.T) {
 	})
 	h.Attempts = 2
 	s := testdb.NewStore(t)
+	testdb.Runs(t, s, h.Name)
 	defer startOutbox(s, nil, config{handlers: []Handler{h}, tune: tuneOf(t)}, nil)()
 	id := enqueue(t, s, "mixed")
 	until(t, "dead", func() bool { return row(t, s, id, "mixed").Status == model.MsgDead })

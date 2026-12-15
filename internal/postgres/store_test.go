@@ -32,7 +32,7 @@ func newStoreOver(t *testing.T, db *pgxpool.Pool, rs ...model.Resource) model.St
 	if len(rs) == 0 {
 		rs = Resources()
 	}
-	s, err := postgres.New(context.Background(), db, rs, model.OutboxTable)
+	s, err := postgres.New(context.Background(), db, rs, model.OutboxTable, model.OutboxInstancesTable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +69,7 @@ func TestStoreFileSweep(t *testing.T) {
 func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 	t.Parallel()
 	s := newStore(t, Resources())
+	testdb.Runs(t, s, "h")
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		for i := range 2 {

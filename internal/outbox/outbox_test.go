@@ -21,6 +21,7 @@ import (
 func TestRunDeliversAndStops(t *testing.T) {
 	t.Parallel()
 	s := testdb.NewStore(t)
+	testdb.Runs(t, s, "h") // the instance of s is live and runs h: its runners claim
 	var got atomic.Int32
 	r := outbox.New(s, "h", func(context.Context, model.Message) error { got.Add(1); return nil })
 	r.Poll = time.Millisecond
@@ -56,6 +57,7 @@ func TestRunDeliversAndStops(t *testing.T) {
 func TestTheHandlersDeadlineIsNoLaterThanItsLease(t *testing.T) {
 	t.Parallel()
 	s := testdb.NewStore(t)
+	testdb.Runs(t, s, "h") // the instance of s is live and runs h: its runners claim
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		return tx.EnqueueAll([]model.Message{{ID: model.NewID(), Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}})
 	}); err != nil {
@@ -102,6 +104,7 @@ func (c *contended) ReadCommitted(context.Context, func(model.OutboxTx) error) e
 func TestARunnerDoesNotRetryAContendedStore(t *testing.T) {
 	t.Parallel()
 	c := &contended{Store: testdb.NewStore(t)}
+	testdb.Runs(t, c.Store, "h")
 	r := outbox.New(c, "h", func(context.Context, model.Message) error { return nil })
 	if worked, err := r.Step(t.Context()); worked || !errors.Is(err, model.ErrContention) {
 		t.Fatalf("Step = %v, %v; want false and ErrContention", worked, err)
@@ -115,6 +118,7 @@ func TestARunnerDoesNotRetryAContendedStore(t *testing.T) {
 func TestAPanicIsStoredAsItsTypeNotItsValue(t *testing.T) {
 	t.Parallel()
 	s := testdb.NewStore(t)
+	testdb.Runs(t, s, "h") // the instance of s is live and runs h: its runners claim
 	id := model.NewID()
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		return tx.EnqueueAll([]model.Message{model.Message{ID: id, Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}})
@@ -140,6 +144,7 @@ func TestARunnerPurgesOnlyWhenAsked(t *testing.T) {
 	t.Parallel()
 	for _, purge := range []bool{false, true} {
 		s := testdb.NewStore(t)
+		testdb.Runs(t, s, "h") // the instance of s is live and runs h: its runners claim
 		id := model.NewID()
 		if err := s.Do(t.Context(), func(tx model.Tx) error {
 			return tx.EnqueueAll([]model.Message{model.Message{ID: id, Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()}})

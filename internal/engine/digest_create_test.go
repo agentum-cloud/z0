@@ -65,6 +65,7 @@ func newCreateFixture(t *testing.T, status bool, denyActivate bool, hook model.H
 		t.Fatal(err)
 	}
 	f.r, f.store = rs[0], testdb.NewStore(t, rs...)
+	testdb.Runs(t, f.store, "h")
 	return f
 }
 

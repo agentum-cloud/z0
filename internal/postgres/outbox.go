@@ -4,8 +4,10 @@
 package postgres
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -13,8 +15,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The statements of the outbox are built from model.OutboxTable and name every column they use (see keys.go). Every time is
-// a parameter, never now(), so a test controls the clock; enqueued_at is the one the database sets (its default, clock_timestamp()), and message_id is
+// The statements of the outbox are built from model.OutboxTable and name every column they use (see keys.go). Every time of a row is
+// a parameter, never now(), so a test controls the clock (the liveness of an instance is the exception: its heartbeat and the claim's fence are
+// PostgreSQL's now() alone); enqueued_at is the one the database sets (its default, clock_timestamp()), and message_id is
 // its default gen_random_uuid(): the key of a row for an operator's retry or discard (outbox_admin.go). The insert names neither (model.OutboxTable.Defaults).
 var (
 	outboxName = `"` + model.OutboxTable.Name + `"`
@@ -115,23 +118,34 @@ func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 	return err
 }
 
+// instancesName is the registry of the instances (model.OutboxInstancesTable).
+var instancesName = `"` + model.OutboxInstancesTable.Name + `"`
+
+// liveSince is the oldest heartbeat that keeps an instance live: B before PostgreSQL's now(), never a Go time.
+var liveSince = fmt.Sprintf(`now() - interval '%d seconds'`, int(model.InstanceLive/time.Second))
+
 // claimSQL takes the first row of one handler to deliver. Its WHERE and ORDER BY are the column list of the index of the rows
-// still to deliver (model.OutboxTable): when they differ the database sorts every due row of the handler for each claim.
+// still to deliver (model.OutboxTable): when they differ the database sorts every due row of the handler for each claim. The fence ($5, the
+// Store's instance) takes a row only while that instance is live and runs the handler: an instance whose heartbeat stopped claims nothing, so
+// no lease outlives its last beat by more than B + L. It is the one statement that writes a claimed_until in the future (Instances must 10).
 var claimSQL = `UPDATE ` + outboxName + ` SET status = 'claimed', claimed_by = $1, claimed_until = $2, attempts = attempts + 1
 	WHERE (id, handler) = (SELECT id, handler FROM ` + outboxName + `
 		WHERE handler = $4 AND ((status = 'pending' AND due_at <= $3) OR (status = 'claimed' AND claimed_until <= $3))
+			AND EXISTS (SELECT 1 FROM ` + instancesName + ` WHERE id = $5::uuid AND $4 = ANY(handlers) AND beat_at >= ` + liveSince + `)
 			ORDER BY due_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
 	RETURNING ` + outboxSel
 
 // Claim takes one row of handler in one indexed statement (the index of the rows still to deliver, ordered by due time): FOR
 // UPDATE SKIP LOCKED makes two runners that claim at once take two different rows. It never reads the rest of the table, so
-// under SERIALIZABLE it takes no lock that the writes of the app would conflict with.
+// under SERIALIZABLE it takes no lock that the writes of the app would conflict with. It is fenced by the Store's instance (claimSQL).
 // Law: Outbox.claim_exclusive
 func (tx *pgTx) Claim(runner, handler string, now time.Time, lease time.Duration) (model.Message, bool, error) {
 	if !tx.write {
 		return model.Message{}, false, model.ErrReadOnly
 	}
-	m, err := scanMessage(tx.q.QueryRow(tx.ctx, claimSQL, runner, now.Add(lease), now, handler))
+	// the fence: the Store's own instance, live and running handler
+	// Law: Instances.dead_claim_released
+	m, err := scanMessage(tx.q.QueryRow(tx.ctx, claimSQL, runner, now.Add(lease), now, handler, tx.s.instance))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return model.Message{}, false, nil
 	}
@@ -195,4 +209,37 @@ func (tx *pgTx) PurgeOutbox(before time.Time) (int, error) {
 	tag, err := tx.q.Exec(tx.ctx, `DELETE FROM `+outboxName+` WHERE (id, handler) IN (SELECT id, handler FROM `+outboxName+
 		` WHERE status = 'delivered' AND created_at < $1 LIMIT $2)`, before, model.PurgeBatch)
 	return int(tag.RowsAffected()), err
+}
+
+// PruneInstances deletes the registry entries whose heartbeat is older than K (model.InstanceKeep >= B), by PostgreSQL's clock: one
+// statement, which changes no liveness, since an entry that old is live for no instant from now on.
+// Law: Instances.purge_keeps_live
+func (tx *pgTx) PruneInstances() (int, error) {
+	if !tx.write {
+		return 0, model.ErrReadOnly
+	}
+	tag, err := tx.q.Exec(tx.ctx, `DELETE FROM `+instancesName+` WHERE beat_at < now() - interval '`+strconv.Itoa(int(model.InstanceKeep/time.Second))+` seconds'`)
+	return int(tag.RowsAffected()), err
+}
+
+// Beat writes the heartbeat of this Store's instance: its id, the names of the handlers it runs, and PostgreSQL's now(), never a Go time. One
+// statement at READ COMMITTED (the registry is the outbox's: no SERIALIZABLE transaction reads it). The start of an app beats once before its
+// first write and its first runner, then every model.InstanceBeat.
+// Law: Instances.live_instance_keeps_row
+func (s *Store) Beat(ctx context.Context, handlers []string) error {
+	return s.runWith(ctx, RunOptions{ReadCommitted: true}, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO `+instancesName+` (id, handlers, beat_at) VALUES ($1::uuid, $2::text[], now())
+			ON CONFLICT (id) DO UPDATE SET handlers = EXCLUDED.handlers, beat_at = now()`, s.instance, append([]string{}, handlers...))
+		return err
+	})
+}
+
+// Leave deletes the entry of this Store's instance, so its handlers are no longer live through it at once: a graceful stop, after its runners,
+// its server and its heartbeat have stopped (a beat after it would put the entry back). One statement at READ COMMITTED.
+// Law: Instances.restart_changed_set
+func (s *Store) Leave(ctx context.Context) error {
+	return s.runWith(ctx, RunOptions{ReadCommitted: true}, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM `+instancesName+` WHERE id = $1::uuid`, s.instance)
+		return err
+	})
 }

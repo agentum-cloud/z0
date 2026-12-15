@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/testdb"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -18,6 +19,7 @@ import (
 func TestAClaimDoesNotScanTheOutboxTable(t *testing.T) {
 	t.Parallel()
 	s := newStore(t, Resources()).(*postgres.Store)
+	testdb.Runs(t, s, "h")
 	stop := errors.New("rolled back")
 	var scans int64
 	err := s.RunForTest(t.Context(), func(tx pgx.Tx) error {
@@ -72,7 +74,7 @@ func claimPlan(t *testing.T, seed string) (plan string) {
 			return err
 		}
 		now := time.Now()
-		rows, err := tx.Query(t.Context(), `EXPLAIN `+postgres.ClaimSQLForTest(), "r1", now.Add(time.Minute), now, "h")
+		rows, err := tx.Query(t.Context(), `EXPLAIN `+postgres.ClaimSQLForTest(), "r1", now.Add(time.Minute), now, "h", s.InstanceForTest())
 		if err != nil {
 			return err
 		}

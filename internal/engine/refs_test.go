@@ -204,6 +204,7 @@ func TestACascadeDeletesEachReferrerJudgedAsOuterAndLeavesTheRest(t *testing.T) 
 		t.Fatal(err)
 	}
 	deletes := map[string]int{}
+	testdb.Runs(t, s, "h")
 	for { // every message of the handler: one for each write, the cascade's deletes included
 		var m model.Message
 		var ok bool

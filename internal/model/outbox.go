@@ -25,7 +25,7 @@ const (
 // the PostgreSQL Store take it as an extra table. A row is one (message, handler): id is the event's, shared by the handlers, and message_id
 // (gen_random_uuid, unique) names this row alone: the resource outbox_message, its actions and the statements of an operator name it so, never by id,
 // which would reach the rows of the event's other handlers. enqueued_at is the database's clock at the insert (clock_timestamp), never the Go clock
-// that created_at carries (Event.At): it says whether a row was written before an instance started (OutboxDiscard).
+// that created_at carries (Event.At): when the database saw the row, for an operator; no statement of z0 reads it.
 var OutboxTable = Table{
 	Name: "z0_outbox",
 	Columns: []Column{
@@ -43,6 +43,29 @@ var OutboxTable = Table{
 		Where: "(status = ANY (ARRAY['pending'::text, 'claimed'::text]))"}, // the rows still to deliver: the table's tail
 		{Name: "z0_outbox_message_id_key", Columns: []string{"message_id"}, Unique: true}},
 }
+
+// OutboxInstancesTable is the registry of the instances that run handlers, beside OutboxTable (only in an app with a handler): one row per
+// process, its fresh id, the names of the handlers it runs and its last heartbeat, on PostgreSQL's clock. A handler is live while some row that
+// names it beat within InstanceLive; a row of the outbox is an orphan when no live instance runs its handler (Store.Discard), and a runner
+// claims only while its own instance is live and runs the handler (the claim's fence). Like z0_outbox, it is written and read only by single
+// statements at READ COMMITTED: no SERIALIZABLE transaction reads it.
+var OutboxInstancesTable = Table{
+	Name:       "z0_outbox_instances",
+	Columns:    []Column{{"id", "uuid", false}, {"handlers", "text[]", false}, {"beat_at", "timestamptz", false}},
+	PrimaryKey: []string{"id"},
+}
+
+// The constants of the registry, the same for every instance of a deployment: P, B and K of the laws of Instances. B >= 3P, so a beat or two that
+// comes late does not make a live instance look dead (a deploy that changes them keeps the new B at least 3 times the old P); K >= B, so the prune
+// deletes no live entry. A row's handler that no instance runs is discardable B + its lease after the last beat that named it.
+const (
+	// InstanceBeat is P: how often an instance writes its heartbeat.
+	InstanceBeat = 10 * time.Second
+	// InstanceLive is B: how long the last heartbeat of an instance keeps it live.
+	InstanceLive = time.Minute
+	// InstanceKeep is K: how old a heartbeat is when the hourly prune deletes its entry.
+	InstanceKeep = time.Hour
+)
 
 // OutboxViewName is the view the resource outbox_message reads: the rows of OutboxTable as records (id is message_id, the event's id is event_id).
 const OutboxViewName = "outbox_messages"
@@ -166,14 +189,16 @@ func CheckTags(tags []string) error {
 	return nil
 }
 
-// OutboxTx is the part of a Tx that keeps the outbox. Every time is a parameter, never the database's clock, so a test
-// controls it; the one exception is enqueued_at, which says when the database saw the row. A row is named by (id, handler) everywhere
+// OutboxTx is the part of a Tx that keeps the outbox. Every time of a row is a parameter, never the database's clock, so a test
+// controls it; the exceptions are enqueued_at, which says when the database saw the row, and the liveness of an instance, whose heartbeat
+// and its age are PostgreSQL's alone (OutboxInstancesTable). A row is named by (id, handler) everywhere
 // the runner reads it, and by message_id for an operator's retry or discard.
 type OutboxTx interface {
 	// EnqueueAll writes the rows ms (the ID and Handler of each set by the caller) as pending with no attempt, due at their At, in
 	// this transaction, with one statement.
 	EnqueueAll(ms []Message) error
-	// Claim takes the one row of handler that is pending and due, or claimed with a lease that ended, earliest due first.
+	// Claim takes the one row of handler that is pending and due, or claimed with a lease that ended, earliest due first, and only while
+	// the Store's own instance is live and runs handler (its heartbeat named it within InstanceLive): it takes nothing otherwise.
 	// It sets claimed, the runner, the lease end now+lease and one more attempt. It counts attempts and never limits them:
 	// the caller buries the message that has made too many. Two runners never get the same row from two overlapping
 	// transactions, and a row of another handler never.
@@ -195,4 +220,7 @@ type OutboxTx interface {
 	// PurgeOutbox forgets delivered rows written before the given time, at most PurgeBatch of them, and says how many: a caller that got
 	// PurgeBatch asks again, in a transaction of its own.
 	PurgeOutbox(before time.Time) (int, error)
+	// PruneInstances deletes the entries of OutboxInstancesTable whose heartbeat is older than InstanceKeep, by the database's clock, and says
+	// how many: an instance that stopped without leaving (a crash).
+	PruneInstances() (int, error)
 }

@@ -5,13 +5,17 @@ package z0
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
@@ -46,7 +50,7 @@ func obApp(t *testing.T, v Verifier, rows string, more ...table) *obFix {
 }
 
 // row writes a row of z0_outbox for handler in status and answers its message_id. A handler this app does not run ("ghost", "mail") has no
-// runner that claims it, and a row written now is newer than the start of the app, so it is no orphan.
+// runner that claims it, and its row is an orphan unless another live instance runs it (runs).
 func (f *obFix) row(handler, status string) string {
 	f.t.Helper()
 	var id string
@@ -57,6 +61,15 @@ func (f *obFix) row(handler, status string) string {
 		f.t.Fatal(err)
 	}
 	return id
+}
+
+// runs writes the entry of another instance of the deployment, live now and running handlers (its heartbeat): no runner of this app takes
+// their rows, and the rows are no orphans.
+func (f *obFix) runs(handlers ...string) {
+	f.t.Helper()
+	if _, err := f.db.Exec(f.t.Context(), `INSERT INTO z0_outbox_instances (id, handlers, beat_at) VALUES (gen_random_uuid(), $1::text[], now())`, handlers); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 // stateOf is the status and attempts of a row, and false when it is gone.
@@ -127,11 +140,12 @@ func TestRetryPutsADeadRowBack(t *testing.T) {
 	}
 }
 
-// Discard deletes a dead row; a row of a handler this app runs that is not dead is 409 and stays; so is a pending row of another handler that
-// was written after the app started (no orphan).
+// Discard deletes a dead row; a row of a handler this app runs that is not dead is 409 and stays; so is a pending row of a handler that another
+// live instance runs (no orphan).
 func TestDiscardDeletesADeadRowOnly(t *testing.T) {
 	t.Parallel()
 	f := obApp(t, apVerify, allowAll())
+	f.runs("ghost")
 	dead, pending, delivered := f.row("ghost", "dead"), f.row("ghost", "pending"), f.row("z0_flow", "delivered")
 	before := f.count("true")
 	if code, b := f.do(apAlice, "POST", "/outbox_messages/"+dead+"/discard", ""); code != 204 {
@@ -198,19 +212,112 @@ func TestTheOutboxActionsAreInTheOpenAPIDocument(t *testing.T) {
 	mustHave(t, "the document", code, b, 200, `"retry_outbox_message"`, `"discard_outbox_message"`, `/outbox_messages/{id}/retry`, `/outbox_messages/{id}/discard`, "not_dead")
 }
 
-// The instance's start is read from the database's clock, once, and the handlers are the app's own.
-func TestTheStartIsTheDatabaseClock(t *testing.T) {
-	t.Parallel()
-	f := obApp(t, apVerify, allowAll())
-	st := f.a.store.(*postgres.Store)
-	var now time.Time
-	if err := f.db.QueryRow(t.Context(), `SELECT now()`).Scan(&now); err != nil {
+// hearAll is a handler of every write that does nothing: the start's writes leave rows for it.
+func hearAll() Option {
+	_, opt := plugHandler(Handler{Name: "hear_all", Func: func(context.Context, http.Handler, Event) error { return nil }})
+	return opt
+}
+
+// regApp is an app with the handler hear_all over a database whose z0_outbox refuses a row written while z0_outbox_instances is empty; it
+// answers the app, its config and the pool. tune is the test seams of the app (its heartbeat).
+func regApp(t *testing.T, tune *tuning) (*App, config, *pgxpool.Pool) {
+	t.Helper()
+	opts := append([]Option{WithAuth(authRes, apVerify, "https://idp.example.com"), hearAll(), withTuning(tune)}, seedTables(append(openTables(), table{outboxMessage{}, allowAll()})...)...)
+	schemas := []Interface{Bare{}}
+	c := newConfig(append([]Option{pgStore(t, schemas, opts...)}, opts...))
+	if _, err := c.pool.Exec(t.Context(), `CREATE FUNCTION no_instance() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+		IF NOT EXISTS (SELECT 1 FROM z0_outbox_instances) THEN RAISE EXCEPTION 'an outbox row before the first heartbeat'; END IF; RETURN NEW; END $$;
+		CREATE TRIGGER no_instance BEFORE INSERT ON z0_outbox FOR EACH ROW EXECUTE FUNCTION no_instance()`); err != nil {
 		t.Fatal(err)
 	}
-	if st.Started.IsZero() || st.Started.After(now) || now.Sub(st.Started) > time.Minute {
-		t.Errorf("Started %v, the database's now() %v: want the instant of the start, before now", st.Started, now)
+	rs, err := c.resources(schemas)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(st.Handlers) == 0 {
-		t.Errorf("Handlers is empty: the flow engine is a handler of every app")
+	a, err := newApp(t.Context(), rs, os.Getenv, os.Stderr, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return a, c, c.pool
+}
+
+// entries is the handlers of each entry of z0_outbox_instances.
+func entries(t *testing.T, pool *pgxpool.Pool) (out [][]string) {
+	t.Helper()
+	rows, err := pool.Query(t.Context(), `SELECT handlers FROM z0_outbox_instances`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var hs []string
+		if err := rows.Scan(&hs); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, hs)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// W6-OR must 3 (Instances.live_instance_keeps_row with the first heartbeat): the start beats once before its first write that can enqueue, so
+// every row the start writes finds the instance's entry (the trigger of regApp refuses one that does not, and the start writes rows of hear_all);
+// after it the registry holds the one entry of the instance, with exactly the names of the app's handlers.
+func TestTheInstanceBeatsBeforeTheStartWrites(t *testing.T) {
+	t.Parallel()
+	_, c, pool := regApp(t, tuneOf(t))
+	var names []string
+	for _, h := range c.outboxHandlers() {
+		names = append(names, h.Name)
+	}
+	if got := entries(t, pool); len(got) != 1 || !slices.Equal(got[0], names) {
+		t.Errorf("the registry after the start: %v, want one entry %v", got, names)
+	}
+	var n int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM z0_outbox WHERE handler = 'hear_all'`).Scan(&n); err != nil || n == 0 {
+		t.Errorf("the start wrote %d rows of hear_all (%v): the trigger saw no write", n, err)
+	}
+}
+
+// W6-OR must 4 (Instances.restart_changed_set): Close stops the heartbeat, then deletes the instance's entry, and no beat puts it back; a pending
+// row of a handler only that instance ran, 409 before, is then an orphan at once.
+func TestCloseLeavesTheRegistry(t *testing.T) {
+	t.Parallel()
+	tune := tuneOf(t)
+	tune.instanceBeat.Set(5 * time.Millisecond)
+	a, _, pool := regApp(t, tune)
+	var id string
+	if err := pool.QueryRow(t.Context(), `INSERT INTO z0_outbox (id, handler, resource, record_id, op, version, created_at, status, attempts, due_at)
+		VALUES (gen_random_uuid(), 'hear_all', 'bare', gen_random_uuid(), 'create', 1, now(), 'pending', 0, now() + interval '1 day') RETURNING message_id::text`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	st, err := postgres.New(t.Context(), pool, nil, model.OutboxTable, model.OutboxInstancesTable) // another process's store, which serves the discard
+	if err != nil {
+		t.Fatal(err)
+	}
+	judged := func() postgres.OutboxJudged {
+		j, due := postgres.OutboxJudged{MessageID: id}, time.Time{}
+		if err := pool.QueryRow(t.Context(), `SELECT status, attempts, last_error, due_at FROM z0_outbox WHERE message_id = $1::uuid`, id).Scan(&j.Status, &j.Attempts, &j.LastError, &due); err != nil {
+			t.Fatal(err)
+		}
+		j.Due = model.TimeText(due)
+		return j
+	}
+	if err := st.Discard(t.Context(), judged()); !errors.Is(err, postgres.ErrOutboxNotDead) {
+		t.Fatalf("discard of a pending row of hear_all while the app runs: %v, want ErrOutboxNotDead", err)
+	}
+	j := judged()
+	a.Close()
+	if got := entries(t, pool); len(got) != 0 {
+		t.Fatalf("the registry after Close: %v, want no entry", got)
+	}
+	time.Sleep(50 * time.Millisecond) // ten periods of the heartbeat
+	if got := entries(t, pool); len(got) != 0 {
+		t.Fatalf("a heartbeat after Close put back %v", got)
+	}
+	if err := st.Discard(t.Context(), j); err != nil {
+		t.Errorf("discard of the pending row of hear_all after Close: %v, want it deleted", err)
 	}
 }

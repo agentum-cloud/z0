@@ -125,7 +125,7 @@ func TestAHandlerGetsOneEventPerWriteAndNoActor(t *testing.T) {
 func TestTheOutboxAndOwnerTablesAreInEveryDDL(t *testing.T) {
 	t.Parallel()
 	code, out, _ := do(t, envOf(), []Interface{Order{}}, "ddl")
-	for _, want := range []string{`CREATE TABLE "z0_outbox"`, "z0_outbox_due_idx", `CREATE TABLE "z0_owner"`} {
+	for _, want := range []string{`CREATE TABLE "z0_outbox"`, "z0_outbox_due_idx", `CREATE TABLE "z0_outbox_instances"`, `CREATE TABLE "z0_owner"`} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("ddl without a handler of the app: %d, no %q", code, want)
 		}
@@ -172,6 +172,18 @@ func TestServeOnADatabaseWithoutTheOutboxTableRefusesWhenAHandlerIsRegistered(t 
 	exec(t, u, "DROP TABLE z0_outbox CASCADE") // (the view outbox_messages goes with it) // the seeded DDL has it: core's own handler of the flow runs needs it where tables are wired
 	code := run(context.Background(), nil, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), h)...)
 	if code != 1 || !strings.Contains(e.String(), `table "z0_outbox" is missing`) || !strings.Contains(e.String(), "ddl") {
+		t.Fatalf("%d %s", code, e.String())
+	}
+}
+
+// W6-OR must 1: the registry of the instances is core's beside the outbox, and the start check refuses a database without it.
+func TestServeOnADatabaseWithoutTheRegistryOfTheInstancesRefuses(t *testing.T) {
+	t.Parallel()
+	u := applied(t)
+	var o, e syncBuffer
+	exec(t, u, "DROP TABLE z0_outbox_instances")
+	code := run(context.Background(), nil, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
+	if code != 1 || !strings.Contains(e.String(), `table "z0_outbox_instances" is missing`) {
 		t.Fatalf("%d %s", code, e.String())
 	}
 }

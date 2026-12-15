@@ -168,6 +168,7 @@ func TestRetryAtThatIsNotInTheFutureWaitsAPoll(t *testing.T) {
 	defer tuneOf(t).tuneOutbox.Store(old)
 	var calls atomic.Int32
 	s := testdb.NewStore(t)
+	testdb.Runs(t, s, "zero")
 	stop := startOutbox(s, nil, config{handlers: []Handler{{Name: "zero", Func: func(context.Context, http.Handler, Event) error {
 		calls.Add(1)
 		return RetryAt(time.Time{})
@@ -209,6 +210,7 @@ func TestCloseWaitsForEveryRunnerOfAHandler(t *testing.T) {
 	h := th("many", func(context.Context, http.Handler, Event) error { in <- struct{}{}; <-release; return nil })
 	h.Runners = 3
 	s := testdb.NewStore(t)
+	testdb.Runs(t, s, "many")
 	stop := startOutbox(s, nil, config{handlers: []Handler{h}, tune: tuneOf(t)}, nil)
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		for range 3 {

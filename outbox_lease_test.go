@@ -35,6 +35,7 @@ func TestTheLeaseWarningNamesTheHandler(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&lg, nil)))
 	defer slog.SetDefault(oldLog)
 	s := testdb.NewStore(t)
+	testdb.Runs(t, s, "slow_charge") // one heartbeat for the two apps of one store
 	var calls atomic.Int32
 	old := tuneOf(t).tuneOutbox.Load()
 	tune(t, func(r *outbox.Runner) { r.Lease, r.Poll = 200*time.Millisecond, 20*time.Millisecond })

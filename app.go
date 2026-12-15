@@ -358,7 +358,9 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // Close stops what New started, the purge of old Idempotency-Keys and the delivery of a [WithPlugin] handler, and closes the
 // connection pool New opened; a pool given by [WithPool] stays open. It waits for the purge to stop, for the file sweep and for the
 // handler in flight (the sweep and the handler up to 30 seconds each: after it a handler's message stays claimed until its lease ends,
-// and a sweep whose [Storage] ignores its context is left behind), and may be called twice.
+// and a sweep whose [Storage] ignores its context is left behind), and may be called twice. Last it stops the heartbeat of the instance and
+// deletes its entry in the registry of the outbox (docs/outbox.md, "Instances"), so call it after the server that serves the App has stopped: a
+// write after it leaves a row that no live instance may run.
 func (a *App) Close() {
 	a.closed.Do(func() {
 		a.stopPurge()
@@ -650,20 +652,64 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		closePool()
 		return nil, nil, err
 	}
-	if err := pool.QueryRow(cctx, "SELECT now()").Scan(&s.Started); err != nil { // the database's clock, as enqueued_at is: Discard compares the two
-		closePool()
-		return nil, nil, fmt.Errorf("the database clock cannot be read: %w", err)
-	}
-	for _, h := range c.outboxHandlers() {
-		s.Handlers = append(s.Handlers, h.Name)
+	closeAll := closePool
+	if hs := c.outboxHandlers(); len(hs) > 0 {
+		names := make([]string, len(hs))
+		for i, h := range hs {
+			names[i] = h.Name
+		}
+		// the first heartbeat, before any write that can enqueue (a seed, a module's start, a request) and before the first runner
+		// Law: Instances.live_instance_keeps_row
+		if err := s.Beat(cctx, names); err != nil {
+			closePool()
+			return nil, nil, fmt.Errorf("the instance cannot be registered in %s: %w", model.OutboxInstancesTable.Name, err)
+		}
+		stopBeat := beatEvery(s, names, c.tune.beat(), stderr)
+		closeAll = func() { stopBeat(); leave(s, stderr); closePool() }
 	}
 	s.ListTimeout = listTimeout.Get // the context of a request carries the settings of the app
 	s.PathDepth = pathDepth.Get
 	if err := s.BackfillFolds(ctx); err != nil { // before the first request: a prefix search never misses a row that was there before its column
-		closePool()
+		closeAll()
 		return nil, nil, fmt.Errorf("the folded text of the Search fields cannot be filled: %w", err)
 	}
-	return s, closePool, nil
+	return s, closeAll, nil
+}
+
+// beatEvery writes the heartbeat of the instance of s every period, until the stop it returns, which waits for the loop to end. A failed beat
+// is a line on stderr, and the next tries again: B is at least 3 P, so a beat or two that fails keeps the instance live.
+func beatEvery(s *postgres.Store, handlers []string, period time.Duration, stderr io.Writer) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(period)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				bctx, end := context.WithTimeout(ctx, max(period, time.Second))
+				if err := s.Beat(bctx, handlers); err != nil && ctx.Err() == nil {
+					_, _ = fmt.Fprintln(stderr, "z0: the heartbeat of the instance:", err)
+				}
+				end()
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
+}
+
+// leave deletes the entry of the instance of s, after its runners, its server and its heartbeat have stopped, so the rows of a handler no other
+// instance runs are orphans at once. One that fails is a line on stderr: the entry is then live until its last beat ages by B, as after a crash.
+// Law: Instances.restart_changed_set
+func leave(s *postgres.Store, stderr io.Writer) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.Leave(ctx); err != nil {
+		_, _ = fmt.Fprintln(stderr, "z0: the instance could not leave", model.OutboxInstancesTable.Name+":", err)
+	}
 }
 
 // checkSchema reads the database and compares it to the declarations. What would make a request fail is an error, unless warn says to go on; the rest is a line on stderr.
