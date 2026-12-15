@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -20,18 +19,10 @@ import (
 // The module adds the next key and rotates as ITSELF through the engine: the Hook of the key, the rows of signing_key for $request.handler =
 // identity (the create, the rotate and the retire the rotate queues) and the outbox rows of each write.
 
-// heardKeys is a handler of signing_key that selects every write: an outbox row is made for each.
-func heardKeys() z0.Option {
-	return withHandler(z0.Handler{Name: "keys", Resources: []string{"signing_key"},
-		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
-		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }})
-
-}
-
 // moduleKeysRig is keysRig with a short publication wait (the next key may sign at once) and a handler that hears the keys.
 func moduleKeysRig(t *testing.T) *tokRig {
 	t.Helper()
-	return newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, []z0.Option{heardKeys()},
+	return newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, []z0.Option{identity.Heard("keys", "signing_key")},
 		newKEK(), identity.WithJWKSMaxAge(0), identity.WithRetiredKeyWindow(time.Hour))
 }
 

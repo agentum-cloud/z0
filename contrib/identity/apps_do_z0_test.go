@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 // DELETE /oauth_grants/{id} is one z0.Do as the person: the engine's delete of the grant (the Hook, the rows of oauth_grant, the outbox row of the
@@ -21,12 +22,6 @@ type grantEvents struct {
 	reqs []z0.Request
 }
 
-// withHandler is the Option of z0.WithPlugin of a plugin that is h alone, for a test that has no use for the Handler it returns.
-func withHandler(h z0.Handler) z0.Option {
-	_, o := z0.WithPlugin(z0.Plugin{Name: h.Name, Handler: h})
-	return o
-}
-
 // withSettingsResource is the Option of a plugin that names the resource that holds the settings' overrides.
 func withSettingsResource(name string) z0.Option {
 	_, o := z0.WithPlugin(z0.Plugin{Name: "rows", SettingsResource: name})
@@ -34,7 +29,7 @@ func withSettingsResource(name string) z0.Option {
 }
 
 func (g *grantEvents) option() z0.Option {
-	return withHandler(z0.Handler{Name: "grants", Resources: []string{"oauth_grant"},
+	return identity.WithHandler(z0.Handler{Name: "grants", Resources: []string{"oauth_grant"},
 		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(_ context.Context, r z0.Request) []string {
 			g.mu.Lock()

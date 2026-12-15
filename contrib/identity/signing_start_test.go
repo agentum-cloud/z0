@@ -6,7 +6,6 @@ package identity
 import (
 	"context"
 	"errors"
-	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"strings"
@@ -49,17 +48,11 @@ func firstKeys(t *testing.T, m *Module) {
 
 // startApp is m in an app over its pool that is not stored: the start of the app, as a replica makes it.
 func startApp(m *Module, opts ...z0.Option) (*z0.App, error) {
-	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-	return z0.New(m.Resources(), append([]z0.Option{m.Plugin()}, append(opts, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)...)
+	return z0.New(m.Resources(), append([]z0.Option{m.Plugin()}, append(opts, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, noTokens, "https://idp.example"))...)...)
 }
 
-// keyHeard is a handler of signing_key that selects every write: an outbox row is made for each.
-func keyHeard() z0.Option {
-	return withHandler(z0.Handler{Name: "keys", Resources: []string{"signing_key"},
-		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
-		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }})
-
-}
+// keyHeard is heard of signing_key.
+func keyHeard() z0.Option { return heard("keys", "signing_key") }
 
 // rowsInForce puts the rows of the app (grantSeed: the module's rows of the grants and of the keys) in force over pool and makes no key: the
 // state of a database whose first start was another app's, before replicas start together.
@@ -69,7 +62,7 @@ func rowsInForce(t *testing.T, pool *pgxpool.Pool, k []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
+	verify := noTokens
 	app, err := z0.New(m.Resources(), append(m.options(), z0.WithSeed([]byte(sessionSeed)), z0.WithSeed([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...) // no start: no first key
 	if err != nil {
 		t.Fatal(err)
@@ -342,7 +335,7 @@ func TestTheStartRotatesTheNextKeyAReplicaLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(left.Close)
-	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
+	verify := noTokens
 	noStart, err := z0.New(left.Resources(), append(left.options(), z0.WithPool(pool), z0.WithAuth(left.cfg.Resource, verify, "https://idp.example"))...) // no start: the replica stopped
 	if err != nil {
 		t.Fatal(err)

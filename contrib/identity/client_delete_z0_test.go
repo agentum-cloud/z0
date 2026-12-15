@@ -59,14 +59,6 @@ func deleteClientAsPerson(t *testing.T, m *Module, uid, clientID string) error {
 	})
 }
 
-// clientsHeard is a handler of oauth_client that selects every write: an outbox row is made for each.
-func clientsHeard() z0.Option {
-	return withHandler(z0.Handler{Name: "clients", Resources: []string{"oauth_client"},
-		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
-		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }})
-
-}
-
 // deleteRig is a provider with ann and bob, each with a consent to one client (and tokens of it), and an app whose rows of oauth_grant are rows (ahead of
 // the persons' consents, the persons' own deletes and the module's) and that hears every write of a grant.
 func deleteRig(t *testing.T, rows ...string) (m *Module, pool *pgxpool.Pool, c cfx, ann string) {
@@ -399,7 +391,7 @@ func TestAConsentRacingTheDeleteOfItsClientLeavesNoLiveGrant(t *testing.T) {
 func TestARegistrationAnEvictionAndPruneLeaveOutboxRows(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
-	registrationOpen(m, clientsHeard())
+	registrationOpen(m, heard("clients", "oauth_client"))
 	m.reg.dcrMax.Default = 2
 	rows := func(op string) int {
 		return countRows(t, pool, `SELECT count(*) FROM z0_outbox WHERE resource = 'oauth_client' AND op = $1 AND handler = 'clients'`, op)

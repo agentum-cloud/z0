@@ -23,6 +23,11 @@ import (
 
 var servedApps sync.Map // *Module to its servedApp
 
+// noTokens is the verifier of an app whose requests carry no token of its own: the one double of it.
+func noTokens(context.Context, string) (z0.Principal, error) {
+	return z0.Principal{}, z0.ErrInvalidToken
+}
+
 // poolModules is the module a helper made over a pool, so that operatorReady can find the app whose first start puts the rows in force.
 var poolModules sync.Map // *pgxpool.Pool to *Module
 
@@ -73,7 +78,7 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 	if len(opts) == 0 { // the shipped tables of the module's resources
 		opts = []z0.Option{shippedFor(m, nil)}
 	}
-	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
+	verify := noTokens
 	var app *z0.App
 	var err error
 	for range 5 { // goroutines that race to make the app of one database lose the first start's writes (the seed, the key) with 40001 until the winner commits

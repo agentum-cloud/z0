@@ -22,6 +22,9 @@ import (
 // The helpers of the internal tests, for the external ones.
 var NewDB = newDB
 
+// WithHandler and Heard are the doubles of a handler, for the external tests: one set.
+var WithHandler, Heard = withHandler, heard
+
 // CaptureLogs is logs: what the module logs for the length of the test (serial).
 var CaptureLogs = logs
 
@@ -316,10 +319,10 @@ var AdminURL = adminURL
 // CountKeyDraws counts the private keys drawn until the test ends (a test that calls it is not parallel).
 func CountKeyDraws(t interface{ Cleanup(func()) }) *atomic.Int64 {
 	n, was := new(atomic.Int64), drawKey.Load()
-	count := func(alg string) (*jose.Private, error) {
+	count := func(db, alg string) (*jose.Private, error) {
 		n.Add(1)
 		if was != nil {
-			return (*was)(alg)
+			return (*was)(db, alg)
 		}
 		return jose.Generate(alg)
 	}

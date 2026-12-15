@@ -88,7 +88,7 @@ type deleteWorld struct {
 
 func newDeleteWorld(t *testing.T) *deleteWorld {
 	t.Helper()
-	heard := withHandler(z0.Handler{Name: "heard", Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
+	heard := identity.WithHandler(z0.Handler{Name: "heard", Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
 	l := newLeavingOwn(t, nil, []z0.Option{heard})
 	w := &deleteWorld{l: l}
 	d, lv := linkWorld(l.r)
@@ -234,7 +234,7 @@ func cmpOr(a, b string) string {
 // window has passed: each refresh raises the record to the end of the new refresh token (G5e review H1), so the family is not revoked under its user.
 func TestPruneEndsLapsedSessionRecords(t *testing.T) {
 	t.Parallel()
-	heard := withHandler(z0.Handler{Name: "heard", Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
+	heard := identity.WithHandler(z0.Handler{Name: "heard", Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
 	r := newAppRig(t, nil, nil, []z0.Option{heard})
 	_, first := r.user(t, "ann@example.com")
 	_, second := r.do2(t, "ann@example.com")

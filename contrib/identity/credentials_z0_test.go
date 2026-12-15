@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -363,11 +362,7 @@ func TestTheLogoutOfEverythingLeavesNoOldKeyAuthenticating(t *testing.T) {
 // patch of the user, the module's own confirmed fact (no actor; the record is the user).
 func TestTheKeysTheModuleEndsLeaveOutboxRows(t *testing.T) {
 	t.Parallel()
-	h := withHandler(z0.Handler{Name: "keys", Resources: []string{"api_key", "user"},
-		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
-		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }})
-
-	c := newCreds(t, 0, []z0.Option{h})
+	c := newCreds(t, 0, []z0.Option{identity.Heard("keys", "api_key", "user")})
 	deletes := func() int {
 		return c.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'api_key' AND op = 'delete' AND (actor IS NULL OR actor = '') AND handler = 'keys'`)
 	}

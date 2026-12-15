@@ -30,7 +30,7 @@ type userEvents struct {
 }
 
 func (u *userEvents) option() z0.Option {
-	return withHandler(z0.Handler{Name: "people", Resources: []string{"user"},
+	return identity.WithHandler(z0.Handler{Name: "people", Resources: []string{"user"},
 		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(_ context.Context, r z0.Request) []string {
 			u.mu.Lock()
@@ -57,7 +57,7 @@ func (u *userEvents) last(t *testing.T, op z0.Op) z0.Request {
 
 // panicking is a handler that fails in Match on every user write.
 func panicking() z0.Option {
-	return withHandler(z0.Handler{Name: "boom", Resources: []string{"user"},
+	return identity.WithHandler(z0.Handler{Name: "boom", Resources: []string{"user"},
 		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(_ context.Context, r z0.Request) []string { return []string{r.Old["nothing"].(string)} }})
 
@@ -443,7 +443,7 @@ func TestSignupMatchReadsAField(t *testing.T) {
 	ev := &userEvents{}
 	log := &stmtLog{}
 	var withEmail, without atomic.Int32 // the calls whose New holds a non-empty email, and those that do not
-	r := eventRig(t, ev, log, withHandler(z0.Handler{Name: "mailer", Resources: []string{"user"},
+	r := eventRig(t, ev, log, identity.WithHandler(z0.Handler{Name: "mailer", Resources: []string{"user"},
 		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(ctx context.Context, req z0.Request) []string {
 			if e, _ := req.New["email"].(string); e != "" {
@@ -483,7 +483,7 @@ func TestSignupMatchReadsNullField(t *testing.T) {
 	ev := &userEvents{}
 	log := &stmtLog{}
 	var null, set atomic.Int32 // the calls that saw every NULL field as nil, and those that saw a value
-	r := eventRig(t, ev, log, withHandler(z0.Handler{Name: "nulls", Resources: []string{"user"},
+	r := eventRig(t, ev, log, identity.WithHandler(z0.Handler{Name: "nulls", Resources: []string{"user"},
 		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(ctx context.Context, req z0.Request) []string {
 			if req.New["email_verified_at"] == nil && req.New["disabled_at"] == nil && req.New["mfa_confirmed_at"] == nil {
@@ -554,7 +554,7 @@ func TestSignupPadHasTheShapeOfTheRealRow(t *testing.T) {
 
 // reading is a handler of user whose Match reads n times from the transaction of the write and selects the write.
 func reading(n int) z0.Option {
-	return withHandler(z0.Handler{Name: "reader", Resources: []string{"user"},
+	return identity.WithHandler(z0.Handler{Name: "reader", Resources: []string{"user"},
 		Func: func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(ctx context.Context, _ z0.Request) []string {
 			for range n {

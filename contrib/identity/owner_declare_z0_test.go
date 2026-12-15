@@ -175,7 +175,7 @@ var notes = rowsTable("", noteRows...)
 //
 //testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestADeployNamesTheOwnerAndStarts(t *testing.T) {
-	seen := withHandler(z0.Handler{Name: "seen", Resources: []string{"user", "decision_version"}, Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
+	seen := identity.WithHandler(z0.Handler{Name: "seen", Resources: []string{"user", "decision_version"}, Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
 	d := newDeploy(t, annMail, seen)
 	ann := liveID(t, d.pool, annMail)
 	if n := ownerText(t, d.pool, `SELECT count(*)::text FROM users u WHERE u.id::text = $1 AND u.email_verified_at IS NULL

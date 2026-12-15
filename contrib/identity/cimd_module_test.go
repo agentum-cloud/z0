@@ -63,13 +63,16 @@ func withHandler(h z0.Handler) z0.Option {
 	return o
 }
 
-// grantsHeard is a handler of oauth_grant that selects every write: an outbox row is made for each.
-func grantsHeard() z0.Option {
-	return withHandler(z0.Handler{Name: "grants", Resources: []string{"oauth_grant"},
+// heard is the handler name of the resources that selects every write (the tag heard): an outbox row is made for each. The one double of a
+// handler that hears writes.
+func heard(name string, resources ...string) z0.Option {
+	return withHandler(z0.Handler{Name: name, Resources: resources,
 		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }})
-
 }
+
+// grantsHeard is heard of oauth_grant.
+func grantsHeard() z0.Option { return heard("grants", "oauth_grant") }
 
 // grantRows is the seed of a provider's app on the shipped tables whose consent rows of oauth_grant are the given ones, in place of the shipped
 // consent (a person's): ownConsent.

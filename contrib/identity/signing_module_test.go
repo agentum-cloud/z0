@@ -4,7 +4,6 @@
 package identity
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -30,7 +29,7 @@ func TestTheStartNamesTheSigningKeyRowsTheAppLacks(t *testing.T) {
 			t.Parallel()
 			pool := newDB(t, nil)
 			m := provider(t, pool, "https://id.example.com")
-			verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
+			verify := noTokens
 			app, err := z0.New(m.Resources(), append([]z0.Option{m.Plugin()}, z0.WithSeed([]byte(ShippedAll(moduleSigns(c.actions)))), z0.WithPool(pool),
 				z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
 			if app != nil {

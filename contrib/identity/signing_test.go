@@ -24,6 +24,27 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
 )
 
+// The first key of every database of the tests is the one key of the run, for each algorithm: an RSA key of 3072 bits takes about a second
+// to draw, and every provider of these tests starts with one. A database's later keys are drawn fresh, so no two keys of one database share a
+// kid (two databases share the first: nothing reads a key across databases).
+func init() {
+	first := map[string]func() (*jose.Private, error){jose.RS256: sync.OnceValues(func() (*jose.Private, error) { return jose.Generate(jose.RS256) }),
+		jose.ES256: sync.OnceValues(func() (*jose.Private, error) { return jose.Generate(jose.ES256) })}
+	var mu sync.Mutex
+	drawn := map[string]bool{} // database and algorithm
+	draw := func(db, alg string) (*jose.Private, error) {
+		mu.Lock()
+		again := drawn[db+" "+alg]
+		drawn[db+" "+alg] = true
+		mu.Unlock()
+		if f, ok := first[alg]; ok && !again {
+			return f()
+		}
+		return jose.Generate(alg)
+	}
+	drawKey.Store(&draw)
+}
+
 func kek(t *testing.T) []byte {
 	t.Helper()
 	k := make([]byte, 32)
