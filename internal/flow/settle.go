@@ -28,7 +28,9 @@ func settleRun(ctx context.Context, req model.Request, rec map[string]any, landi
 	if versionlife.Str(req.Old, "status") != RunIncident {
 		return model.FieldError{Field: "/status", Code: "not_incident", Detail: "a step is settled while its run is an incident"}
 	}
-	bad := func(detail string) error { return model.FieldError{Field: "/" + SettledKey, Code: "bad_claim", Detail: detail} }
+	bad := func(detail string) error {
+		return model.FieldError{Field: "/" + SettledKey, Code: "bad_claim", Detail: detail}
+	}
 	c, _ := rec[SettledKey].(map[string]any)
 	node, _ := c["node"].(string)
 	landed, isBool := c["landed"].(bool)

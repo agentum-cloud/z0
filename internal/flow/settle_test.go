@@ -21,7 +21,10 @@ type txReader struct {
 	now  time.Time
 }
 
-func (r *txReader) Get(_, id string) (map[string]any, bool, error) { m, ok := r.recs[id]; return m, ok, nil }
+func (r *txReader) Get(_, id string) (map[string]any, bool, error) {
+	m, ok := r.recs[id]
+	return m, ok, nil
+}
 func (r *txReader) List(string, int, ...model.Cond) ([]map[string]any, error) {
 	return r.rows, nil
 }

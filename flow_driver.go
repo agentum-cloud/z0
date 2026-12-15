@@ -84,15 +84,15 @@ func (t *tuning) of() *tuning {
 func (t *tuning) poll() time.Duration      { return t.of().flowPoll.get(10 * time.Second) }
 func (t *tuning) waitPoll() time.Duration  { return t.of().flowWaitPollTest.get(0) }
 func (t *tuning) keyWindow() time.Duration { return t.of().flowKeyWindow.get(23 * time.Hour) }
+func (t *tuning) grace() time.Duration     { return t.of().handlerGrace.get(30 * time.Second) }
+func (t *tuning) purge() time.Duration     { return t.of().purgeEvery.get(time.Hour) }
+func (t *tuning) settings() time.Duration  { return t.of().settingsPoll.get(time.Second) }
+func (t *tuning) beat() time.Duration      { return t.of().instanceBeat.get(model.InstanceBeat) }
 
 // sending is the clock of a call's send that the Hook of a step reads: W and the deadline of one send.
 func (t *tuning) sending() fl.Sending {
 	return fl.Sending{Window: t.keyWindow(), Deadline: t.of().flowSendDeadline.get(30 * time.Second)}
 }
-func (t *tuning) grace() time.Duration     { return t.of().handlerGrace.get(30 * time.Second) }
-func (t *tuning) purge() time.Duration     { return t.of().purgeEvery.get(time.Hour) }
-func (t *tuning) settings() time.Duration  { return t.of().settingsPoll.get(time.Second) }
-func (t *tuning) beat() time.Duration      { return t.of().instanceBeat.get(model.InstanceBeat) }
 
 // tapped is api as the driver writes through it, wrapped by the test's tap when there is one.
 func (e *flowEngine) tapped(api http.Handler) http.Handler {

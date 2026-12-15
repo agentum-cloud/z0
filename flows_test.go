@@ -57,7 +57,7 @@ func TestFlowResourcesClosed(t *testing.T) {
 	}{
 		"flows":         {[]string{"activate"}, `{"name":"a"}`},
 		"flow_versions": {nil, `{"flow_id":"` + id + `","definition":{}}`},
-		"flow_runs":     {[]string{"retry", "pause", "resume", "compensate", "terminate", "settle"},`{"flow_id":"` + id + `","flow_version_id":"` + id + `"}`},
+		"flow_runs":     {[]string{"retry", "pause", "resume", "compensate", "terminate", "settle"}, `{"flow_id":"` + id + `","flow_version_id":"` + id + `"}`},
 		"flow_steps":    {nil, `{"flow_run_id":"` + id + `","node":"n","try":1}`},
 		"flow_waits":    {nil, `{"flow_run_id":"` + id + `","node":"w","try":1,"resource":"wicket","target_id":"` + id + `","until":{},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration"}`},
 		"flow_scans":    {nil, `{"flow_version_id":"` + id + `"}`},
