@@ -40,7 +40,7 @@ var shipped = sync.OnceValue(func() map[string]shippedEntry { return parseSeed(r
 
 // seeded are the other shipped tables whose rows the tests read: the module's own seed (identitySeed: session, invitation, login_identity) and the
 // table of mail of testdata/mail.json, the one examples/identity/seed.json ships (docs/identity.md "The rows the module needs": an app that lists
-// the mail plugin writes it; contrib/mail ships no rows). The copy is held to the example's by TestTheMailTableIsTheExamples.
+// the mail plugin writes it; contrib/mail ships no rows). The copy is held to the example's by TestTheTestdataCopiesAreTheExamples.
 var seeded = sync.OnceValue(func() map[string]shippedEntry {
 	out := parseSeed(identitySeed)
 	mail, ok := parseSeed(readFile("testdata/mail.json"))["mail"]
@@ -51,35 +51,43 @@ var seeded = sync.OnceValue(func() map[string]shippedEntry {
 	return out
 })
 
-// The table of mail of testdata/mail.json is the one examples/identity/seed.json ships, member for member. The example is outside this module: a
-// copy of the module alone (a module zip) has no example to compare with, and the test says it compared nothing.
-func TestTheMailTableIsTheExamples(t *testing.T) {
+// The copies of the example's tables in testdata are the example's, member for member: the table of mail of testdata/mail.json is
+// examples/identity/seed.json's, the table of oauth_client of testdata/example_oauth_client.json (the rows a registrant meets, which differ from
+// testdata/tables.json's on purpose) is examples/identity/testdata/seed.json's. The example is outside this module: a copy of the module alone (a
+// module zip) has no example to compare with, and the test says it compared nothing.
+func TestTheTestdataCopiesAreTheExamples(t *testing.T) {
 	t.Parallel()
-	example, err := os.ReadFile("../../examples/identity/seed.json")
-	if errors.Is(err, fs.ErrNotExist) {
-		t.Log("examples/identity/seed.json is not here (the module outside its repository): compared nothing")
-		return
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	mail := func(b []byte) (out []any) {
-		var file []map[string]any
-		if err := json.Unmarshal(b, &file); err != nil {
+	for _, c := range []struct{ copy, example, resource string }{
+		{"testdata/mail.json", "examples/identity/seed.json", "mail"},
+		{"testdata/example_oauth_client.json", "examples/identity/testdata/seed.json", "oauth_client"},
+	} {
+		example, err := os.ReadFile("../../" + c.example)
+		if errors.Is(err, fs.ErrNotExist) {
+			t.Logf("%s is not here (the module outside its repository): compared nothing with %s", c.example, c.copy)
+			continue
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
-		for _, e := range file {
-			if e["resource"] == "mail" {
-				out = append(out, e)
+		entries := func(b []byte) (out []any) {
+			var file []map[string]any
+			if err := json.Unmarshal(b, &file); err != nil {
+				t.Fatal(err)
 			}
+			for _, e := range file {
+				if e["resource"] == c.resource {
+					out = append(out, e)
+				}
+			}
+			return out
 		}
-		return out
+		got, want := entries(readFile(c.copy)), entries(example)
+		if len(want) != 1 || !reflect.DeepEqual(got, want) {
+			t.Errorf("the table of %s of %s differs from %s's:\n got %v\nwant %v", c.resource, c.copy, c.example, got, want)
+			continue
+		}
+		t.Logf("compared the entry of %s of %s with %s's: equal", c.resource, c.copy, c.example)
 	}
-	got, want := mail(readFile("testdata/mail.json")), mail(example)
-	if len(want) != 1 || !reflect.DeepEqual(got, want) {
-		t.Fatalf("the table of mail of testdata/mail.json differs from examples/identity/seed.json's:\n got %v\nwant %v", got, want)
-	}
-	t.Logf("compared the entry of mail of testdata/mail.json with examples/identity/seed.json's: equal")
 }
 
 // shippedTable is the shipped table of res: testdata/tables.json's, else the module's own seed's or the example's table of mail.

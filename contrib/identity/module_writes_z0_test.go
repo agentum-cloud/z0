@@ -57,10 +57,11 @@ func TestARowThatDeniesTheModulesCreateFailsAndWritesNothing(t *testing.T) {
 	}
 }
 
-// shippedClientTable is the seed entry of oauth_client of the example (examples/identity/testdata/seed.json): the rows a registrant meets.
+// shippedClientTable is the seed entry of oauth_client of the example (examples/identity/testdata/seed.json), read from its copy
+// testdata/example_oauth_client.json (held to it by TestTheTestdataCopiesAreTheExamples): the rows a registrant meets.
 func shippedClientTable(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile("../../examples/identity/testdata/seed.json")
+	b, err := os.ReadFile("testdata/example_oauth_client.json")
 	if err != nil {
 		t.Fatal(err)
 	}
