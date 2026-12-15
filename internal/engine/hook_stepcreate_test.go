@@ -51,3 +51,35 @@ func TestAHooksCreateStepIsMadeAsAStepOfItsWrite(t *testing.T) {
 		t.Errorf("the hook's clock %v is not the transaction's", now)
 	}
 }
+
+// nowlessTx is a transaction that tells no clock.
+type nowlessTx struct{ model.Tx }
+
+// The clock of a Hook's Reader is valid only inside the hook call, and only over a transaction that tells one: a context the hook kept, and a
+// transaction with no clock, answer an error, never a time and never a panic.
+func TestAHooksClockIsItsTransactionsWhileItRuns(t *testing.T) {
+	t.Parallel()
+	var kept context.Context
+	var inside error
+	thing := model.Resource{Name: "thing", Plural: "things", Fields: []model.Field{{Name: "n", Type: model.String, Optional: true}}}
+	thing.Hook = func(ctx context.Context, _ model.Request, _ map[string]any) error {
+		kept = ctx
+		_, inside = model.NowFrom(ctx)
+		return nil
+	}
+	rs := model.Link([]model.Resource{thing})
+	err := testdb.NewStore(t, rs...).Do(t.Context(), func(tx model.Tx) error {
+		_, err := engine.OpCreate(t.Context(), nowlessTx{tx}, rs[0], model.Record{}, model.Stamp{})
+		return err
+	})
+	if err != nil || inside == nil {
+		t.Errorf("a transaction with no clock: the write %v, the hook's clock %v", err, inside)
+	}
+	err = testdb.NewStore(t, rs...).Do(t.Context(), func(tx model.Tx) error {
+		_, err := engine.OpCreate(t.Context(), tx, rs[0], model.Record{}, model.Stamp{})
+		return err
+	})
+	if _, after := model.NowFrom(kept); err != nil || inside != nil || after == nil {
+		t.Errorf("the write %v, the clock inside %v, after the hook %v", err, inside, after)
+	}
+}

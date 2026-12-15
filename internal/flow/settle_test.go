@@ -288,7 +288,7 @@ func TestLandingIsTwiceTheDeadline(t *testing.T) {
 	}
 }
 
-// TestTheHooksOfTheFlowResources: Hooks gives each of the six flow resources its hook (the step's takes the settle of a run as a step of the move)
+// TestTheHooksOfTheFlowResources: Hooks gives each of the seven flow resources its hook (the step's takes the settle of a run as a step of the move)
 // and leaves every other resource as it is.
 func TestTheHooksOfTheFlowResources(t *testing.T) {
 	t.Parallel()
