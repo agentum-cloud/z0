@@ -118,11 +118,13 @@ func TestAStrictFieldIsRefusedAtStartWithoutItsParts(t *testing.T) {
 		f  Field
 		ms []Action
 	}{
-		"needs a Default":                {Enum("s").Values("a", "b").Strict(), to},
-		"no action changes it":           {Enum("s").Values("a", "b").Default("a").Strict(), nil},
-		"cannot be Optional":             {Enum("s").Values("a", "b").Default("a").Optional().Strict(), to},
-		"cannot be Optional, Immutable":  {Enum("s").Values("a", "b").Default("a").Immutable().Strict(), to},
-		"a Strict field must be an Enum": {String("s").Default("a").Strict(), nil},
+		"needs a Default":               {Enum("s").Values("a", "b").Strict(), to},
+		"no action changes it":          {Enum("s").Values("a", "b").Default("a").Strict(), nil},
+		"cannot be Optional":            {Enum("s").Values("a", "b").Default("a").Optional().Strict(), to},
+		"cannot be Immutable":           {Enum("s").Values("a", "b").Default("a").Immutable().Strict(), to},
+		"is no Enum field":              {String("s").Default("a").Strict(), to},
+		"needs a Default or Optional()": {Int("s").Strict(), []Action{Act("set").Input("s")}},
+		"no action sets it or holds it": {Int("s").Default(0).Strict(), []Action{Act("other")}},
 	} {
 		strictWrong, strictWrongMoves = []Field{tc.f}, tc.ms
 		_, err := pgNew(t, []Interface{StrictWrong{}}, allowAllSeed([]Interface{StrictWrong{}})...)

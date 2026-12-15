@@ -112,11 +112,11 @@ func (a *strictApp) put(id string, body model.Record) error {
 func TestAStrictFieldIsDeclaredWithADefaultAndAMove(t *testing.T) {
 	t.Parallel()
 	for name, mutate := range map[string]func(*model.Resource){
-		"no default":  func(r *model.Resource) { r.Fields[0].Default = nil },
-		"no move":     func(r *model.Resource) { r.Moves = nil },
-		"optional":    func(r *model.Resource) { r.Fields[0].Optional = true },
-		"immutable":   func(r *model.Resource) { r.Fields[0].Immutable = true },
-		"not an enum": func(r *model.Resource) { r.Fields[1].Strict = true },
+		"no default":                  func(r *model.Resource) { r.Fields[0].Default = nil },
+		"no move":                     func(r *model.Resource) { r.Moves = nil },
+		"optional":                    func(r *model.Resource) { r.Fields[0].Optional = true },
+		"immutable":                   func(r *model.Resource) { r.Fields[0].Immutable = true },
+		"no action sets or inputs it": func(r *model.Resource) { r.Fields[1].Strict = true },
 	} {
 		r := newStrict(t, mutate).r
 		if r.Validate() == nil {

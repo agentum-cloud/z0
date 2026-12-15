@@ -350,11 +350,15 @@ func (b *FieldBuilder) Min(n int64) *FieldBuilder { b.f.Min = &n; return b }
 // Max sets the largest value an Int field may hold; a larger one answers 400.
 func (b *FieldBuilder) Max(n int64) *FieldBuilder { b.f.Max = &n; return b }
 
-// Strict, on an Enum with a Default and an action, says the field changes only by the edges its actions declare: a record starts at the
-// Default (a create with another value answers 400 invalid_record, code action_refused), a replace or a patch that ends with a
-// value no action leads to is refused the same way, and a value that is no longer among Values may go back to the Default and
-// nowhere else. A replace that leaves the field out sets the Default, and is a step like any other. A delete and a restore keep
-// the value. It is an error of the schema on a field that is not an Enum, has no Default or no action, or is Optional or Immutable.
+// Strict says the field changes only by its actions, on any field. A record starts at the Default, or empty for an Optional field with
+// none (a create with another value, the Hook's included, answers 400 invalid_record, code action_refused). On an Enum that an action
+// [Action.Sets], a replace or a patch that ends with a value no action leads to is refused the same way, and a value that is no longer
+// among Values may go back to the Default and nowhere else. Any other Strict field changes only by the route (or [Tx.Action]) of an
+// action whose [Action.Input] holds it: a replace, a patch (one that makes another action's edge included), a Hook or a /batch item that
+// changes it is refused, and one that repeats it is fine. A replace that leaves the field out sets the Default, and is a step like any
+// other. A delete and a restore keep the value. It is an error of the schema on a field that is Immutable, Generated, HookSet, Secret,
+// a Digest or a hint, has neither a Default nor Optional, or that no action sets or holds in its Input; and on an Enum an action sets
+// that has no Default or is Optional.
 func (b *FieldBuilder) Strict() *FieldBuilder { b.f.Strict = true; return b }
 
 // Values lists the values of an [Enum]; on any other field it is an error of the schema.

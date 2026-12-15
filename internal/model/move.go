@@ -102,32 +102,44 @@ func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 	return "", err
 }
 
-// StrictFault says where, and why, a write of old to rec (old nil for a create) breaks a Strict field: it must start at the Default,
-// and then change only by a legal step: the value kept, an edge of a declared move, or, from a value that is no longer in Values, the
-// Default. closed names the fields (nil: none) whose stale step to the Default is refused too: those whose Default is the To of an
-// action the writer does not own. field is "" when the write is fine.
+// StrictFault says where, and why, a write of old to rec (old nil for a create) breaks a Strict field. A create holds every Strict field
+// at its start, the Default or none for an Optional field with none, compared by SameValue over the field's type. A later write changes a
+// field an action sets only by a legal step: the value kept, an edge of a declared move, or, from a value that is no longer in Values,
+// the Default. closed names the fields (nil: none) whose stale step to the Default is refused too: those whose Default is the To of an
+// action the writer does not own. Any other Strict field (StrictIn) is checkImmutable's after a create. field is "" when the write is fine.
+// Law: Actions.strict_any_born
 func (r Resource) StrictFault(old, rec map[string]any, closed []string) (field, why string) {
 	for _, f := range r.Fields {
-		if !f.Strict {
-			continue
-		}
-		n, _ := rec[f.Name].(string)
-		d, _ := DefaultValue(f).(string)
-		if old == nil {
-			if n != d {
-				return f.Name, fmt.Sprintf("a new record starts at %q, the Default, and goes on by the actions", d)
-			}
-			continue
-		}
-		o, _ := old[f.Name].(string)
 		switch {
-		case n == o, n == d && !slices.Contains(f.Enum, o) && !slices.Contains(closed, f.Name):
-		case slices.ContainsFunc(r.Moves, func(m Move) bool { return m.Field == f.Name && m.Makes(o, n) }):
+		case !f.Strict:
+		case old == nil:
+			if d := DefaultValue(f); !SameValue(f, rec[f.Name], d) {
+				if d == nil {
+					return f.Name, "a new record leaves it empty: only an action whose Input holds it sets it"
+				}
+				return f.Name, fmt.Sprintf("a new record starts at %q, the Default, and goes on by the actions", fmt.Sprint(d))
+			}
+		case r.StrictIn(f):
 		default:
-			return f.Name, fmt.Sprintf("%q cannot become %q: no action of %s leads there", o, n, f.Name)
+			n, _ := rec[f.Name].(string) // an action's field is an Enum
+			o, _ := old[f.Name].(string)
+			d, _ := DefaultValue(f).(string)
+			switch {
+			case SameValue(f, old[f.Name], rec[f.Name]), n == d && !slices.Contains(f.Enum, o) && !slices.Contains(closed, f.Name):
+			case slices.ContainsFunc(r.Moves, func(m Move) bool { return m.Field == f.Name && m.Makes(o, n) }):
+			default:
+				return f.Name, fmt.Sprintf("%q cannot become %q: no action of %s leads there", o, n, f.Name)
+			}
 		}
 	}
 	return "", ""
+}
+
+// StrictIn says f is Strict and no action Sets it: it changes only by the action a route names whose Input holds it (checkImmutable walks
+// it with the Immutable fields), never by a derived one's, and StrictFault's edges and stale step are not its.
+// Law: Actions.strict_in_step
+func (r Resource) StrictIn(f Field) bool {
+	return f.Strict && !slices.ContainsFunc(r.Moves, func(m Move) bool { return m.Field == f.Name })
 }
 
 // Edits are the fields a write of old to rec changes besides the move m it is (Move{} for none): the one changed set the engine (an
@@ -199,11 +211,18 @@ var fileWords = []string{"upload", "download", "open"}
 // checkMoves is the faults of the moves of r: a name that is
 // reserved or repeated, a field that is no Enum, a value outside the Enum, a self-loop, two moves with one (field, from, to), two MoveAny of one field, and an Input that is
 // no field, Given (Generated, HookSet, a Digest or a hint), or another move's field. A move with no Field (no Enum) has none of the Enum checks; an Immutable Input is legal: the
-// move the route names is the one write that changes it.
+// move the route names is the one write that changes it. A Strict field an action sets needs a Default and is not Optional; any other
+// needs an action whose Input holds it.
 func (r Resource) checkMoves() (ps []*Problem) {
 	for _, f := range r.Fields {
-		if f.Strict && !slices.ContainsFunc(r.Moves, func(m Move) bool { return m.Field == f.Name }) {
-			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is Strict but no action changes it: nothing could ever leave the Default", r.Name, f.Name))
+		switch in := slices.ContainsFunc(r.Moves, func(m Move) bool { return slices.Contains(m.Input, f.Name) }); {
+		case !f.Strict:
+		case !r.StrictIn(f) && f.Default == nil:
+			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is Strict and an action sets it: it needs a Default, the state a record starts in", r.Name, f.Name))
+		case !r.StrictIn(f) && f.Optional:
+			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is Strict and an action sets it: it cannot be Optional, it always has a state", r.Name, f.Name))
+		case r.StrictIn(f) && !in:
+			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is Strict but no action changes it: no action sets it or holds it in its Input, so nothing could ever leave where it starts", r.Name, f.Name))
 		}
 	}
 	seen := map[string]bool{}

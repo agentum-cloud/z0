@@ -85,8 +85,9 @@ type Field struct {
 	// NotEdge, on a String whose name ends in _id, says it is no reference: a key of another system, a foreign record's id, a name that
 	// z0 does not check. It needs a Comment that says which; the gate of the repository fails a String named x_id that has neither an edge nor this.
 	NotEdge bool
-	// Strict, on an Enum with a Default and a move, says the value changes only by a declared edge or, for a value that is no longer
-	// one of Enum, back to the Default; a record starts at the Default.
+	// Strict says the field changes only by its actions, and a record starts at the Default (empty for an Optional field with none). A
+	// field an action Sets (an Enum) changes by a declared edge or, from a value that is no longer one of Enum, back to the Default; any
+	// other (Resource.StrictIn) only by the action a route names whose Input holds it.
 	Strict bool
 	// MaxSize and Accept are for a File field: the most bytes of an upload, and the exact media types it takes.
 	MaxSize int64
@@ -397,16 +398,17 @@ func (f Field) validateRules() error {
 	return nil
 }
 
-// strictFault is the fault of a Strict field that is not an Enum with a Default, or is Optional, Immutable or Generated.
+// strictFault is the fault of a Strict field that is Immutable, Given (Generated, HookSet, a Digest or a hint) or Secret, or has no value
+// to start at (neither a Default nor Optional). What an action does with it is the resource's to check (Resource.checkMoves).
 func (f Field) strictFault() error {
 	switch {
 	case !f.Strict:
-	case len(f.Enum) == 0:
-		return fmt.Errorf("a Strict field must be an Enum")
-	case f.Default == nil:
-		return fmt.Errorf("a Strict Enum needs a Default: the state a record starts in")
-	case f.Optional || f.Immutable || f.Generated:
-		return fmt.Errorf("a Strict Enum cannot be Optional, Immutable or Generated: it always has a value and it changes by its actions")
+	case f.Immutable || f.Given():
+		return fmt.Errorf("a Strict field cannot be Immutable, Generated, HookSet, a Digest or a hint: it starts at its Default and changes only by its actions")
+	case f.Secret: // as an Immutable one: the refusal of a changed value would say whether a guess is right
+		return fmt.Errorf("a Strict field cannot be Secret: the refusal of a changed value would say whether a guess is right")
+	case f.Default == nil && !f.Optional:
+		return fmt.Errorf("a Strict field needs a Default or Optional(): the value a record starts with")
 	}
 	return nil
 }

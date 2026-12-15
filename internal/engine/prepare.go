@@ -148,13 +148,19 @@ func PrepareBody(r model.Resource, kind model.BodyKind, rec model.Record) error 
 	return PrepareReplace(r, rec)
 }
 
-// checkImmutable is the fault of a write that gives an Immutable field of r other than open another value than old has (none is the same
-// as none). open is the Input of the action the route names (namedInput), never a derived one's. It runs on the record the engine ends
-// with, after the hook, so a body, a merge and a hook are all held to it.
+// checkImmutable is the fault of a write that gives an Immutable field of r, or a Strict field no action sets (StrictIn), other than open
+// another value than old has (SameValue over the field's type; none is the same as none). open is the Input of the action the route
+// names (namedInput), never a derived one's. It runs on the record the engine ends with, after the hook, so a body, a merge, a hook and
+// a Hook's own write are all held to it.
+// Law: Actions.strict_any_by_action
 func checkImmutable(r model.Resource, old, rec model.Record, open []string) error {
 	var errs []FieldError
 	for _, f := range r.Fields {
-		if f.Immutable && !slices.Contains(open, f.Name) && !model.SameValue(f, old[f.Name], rec[f.Name]) {
+		switch strict := r.StrictIn(f); {
+		case !f.Immutable && !strict, slices.Contains(open, f.Name), model.SameValue(f, old[f.Name], rec[f.Name]):
+		case strict:
+			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeMoveRefused, Detail: fmt.Sprintf("field %q is Strict: only an action whose Input holds it changes it, by its route", f.Name)})
+		default:
 			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeImmutable, Detail: fmt.Sprintf("field %q cannot be changed after the record is created", f.Name)})
 		}
 	}

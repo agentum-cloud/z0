@@ -64,6 +64,10 @@ func (b *EdgeBuilder) Unique() *EdgeBuilder { b.f.Unique = true; return b }
 // Immutable fixes the edge at the create: a PUT or a PATCH that moves it is refused with 400 immutable.
 func (b *EdgeBuilder) Immutable() *EdgeBuilder { b.f.Immutable = true; return b }
 
+// Strict makes the edge change only by the route of an action whose Input holds it, as [FieldBuilder.Strict]. An edge has no Default,
+// so a Strict edge is Optional and a record starts with none. Experimental.
+func (b *EdgeBuilder) Strict() *EdgeBuilder { b.f.Strict = true; return b }
+
 // Part says the record is a part of the record the edge names, as a line is of an order: every write of it (create, update, patch,
 // delete, restore) bumps the version and updated_at of that record in the same transaction, so an If-Match of the whole is stale
 // once a part changed. The bump is a write of the target in the transaction of the part: no hook, no rule, no outbox message, and

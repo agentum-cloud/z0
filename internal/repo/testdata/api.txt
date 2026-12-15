@@ -127,6 +127,8 @@ func (b *EdgeBuilder) Part() *EdgeBuilder
 
 func (b *EdgeBuilder) Ref(name string) *EdgeBuilder
 
+func (b *EdgeBuilder) Strict() *EdgeBuilder
+
 func (b *EdgeBuilder) Unique() *EdgeBuilder
 
 type Effect string
