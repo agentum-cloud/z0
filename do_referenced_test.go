@@ -160,7 +160,9 @@ func TestADeleteIsCheckedAfterTheWritesItsHookAsksFor(t *testing.T) {
 		got := ""
 		if _, ok := errors.AsType[*engine.Referenced](err); ok {
 			got = "referenced"
-		} else if h, ok := errors.AsType[*engine.HookRefusal](err); ok && h.Msg == "the hook wrote an invalid named_node" { // check A's Invalid (unknown_reference) of a queued write, as settle answers it: the body is otherwise valid
+		} else if h, ok := errors.AsType[*engine.HookRefusal](err); ok && h.Msg == "the hook wrote an invalid named_node" {
+			// check A's Invalid (unknown_reference) of a queued write, as settle answers it. Matched by its text: HookRefusal carries no cause or
+			// code (settle drops the Invalid's faults, and an Invalid at prep gives the same Msg), so the body is kept otherwise valid here.
 			got = "check A"
 		} else if ok && h.Msg == "the hook wrote a record this write already wrote" {
 			got = "once"

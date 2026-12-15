@@ -381,8 +381,8 @@ func TestTheKeysTheModuleEndsLeaveOutboxRows(t *testing.T) {
 	if n := deletes(); n != 3 { // the revoked one and the two the reset ended
 		t.Errorf("%d outbox rows after the reset, want 3", n)
 	}
-	if n := c.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'user' AND op = 'patch' AND (actor IS NULL OR actor = '') AND record_id = '`+c.id+`' AND handler = 'keys'`); n != 1 {
-		t.Errorf("%d outbox rows of the patch of the user the reset made, want 1", n)
+	if n := c.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'user' AND op = 'patch' AND (actor IS NULL OR actor = '') AND internal_by = 'identity' AND record_id = '`+c.id+`' AND handler = 'keys'`); n != 1 {
+		t.Errorf("%d outbox rows of the patch of the user the reset made (no actor, internal_by identity), want 1", n)
 	}
 	fresh := s(c.r.mint(t, s(body, "access_token"), `{"name":"after","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key")
 	if _, err := c.r.pool.Exec(context.Background(), `UPDATE api_keys SET expires_at = now() - interval '1 day' WHERE digest = $1`, hex.EncodeToString(digestOfToken(fresh))); err != nil {
