@@ -176,3 +176,34 @@ func TestADeleteIsCheckedAfterTheWritesItsHookAsksFor(t *testing.T) {
 		}
 	}
 }
+
+// Law: Reference.delete_chain_preserves (Go-must 5, through REST)
+// The client's DELETE of A (A names B names C) whose Hook deletes B and leaves C is refused by check B, 409 referenced, and writes nothing.
+//
+//testhygiene:serial writes named, package state other tests share
+func TestARestDeleteIsCheckedAfterTheWritesItsHookAsksFor(t *testing.T) {
+	_, ts := postgresApp(t, []Interface{NamedNode{}}, append(allowTables(NamedNode{}), asAnn)...)
+	ids := make([]string, 3) // ids[1] names ids[0], ids[2] names ids[1]
+	for i := range ids {
+		body := `{}`
+		if i > 0 {
+			body = `{"parent_id":"` + ids[i-1] + `"}`
+		}
+		c, _, b := hdo(t, "POST", ts.URL+"/named_nodes", body)
+		if c != 201 {
+			t.Fatalf("create: %d %s", c, b)
+		}
+		ids[i] = idOf(t, b)
+	}
+	named.Store(&namedPlan{del: map[string]string{ids[0]: ids[1]}})
+	c, _, b := hdo(t, "DELETE", ts.URL+"/named_nodes/"+ids[0], "", "If-Match", `"1"`)
+	named.Store(nil)
+	if code, _ := problemOf(b); c != 409 || code != "referenced" {
+		t.Errorf("a delete whose Hook leaves a namer: %d %s, want 409 referenced", c, b)
+	}
+	for _, id := range ids {
+		if c, h, b := hdo(t, "GET", ts.URL+"/named_nodes/"+id, ""); c != 200 || h.Get("ETag") != `"1"` {
+			t.Errorf("node %s after the refusal: %d %s %s, want 200 and its first version", id, c, h.Get("ETag"), b)
+		}
+	}
+}
