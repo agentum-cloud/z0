@@ -13,7 +13,7 @@ import (
 // TestOnlyHandlerAPISetsTheInternalMark: Request.Handler is not empty only for a request made through the api of a handler or by a module as
 // itself (there is no Request.Internal: the mark is the name), so an Actor's Handler (the mark) is set to anything but the literal "" or what the context carries already (InternalFrom) in two
 // functions of the module only: AsHandler of module.go (whose handle only the app's WithHandler returns; handlerAPI defaults to it, 18.4a)
-// and allowed of internal/engine, which copies the mark of z0's own question (allowedAs: MayCreate, D209; z0.Allowed clears a caller's).
+// and judge of internal/engine (allowed and AllowedOn), which copies the mark of z0's own question (allowedAs: MayCreate, D209; z0.Allowed clears a caller's).
 func TestOnlyHandlerAPISetsTheInternalMark(t *testing.T) {
 	t.Parallel()
 	// keeps says the value of a Handler is no new mark: "" clears it, InternalFrom(ctx) carries the one ctx has.
@@ -71,7 +71,7 @@ func TestOnlyHandlerAPISetsTheInternalMark(t *testing.T) {
 	}
 	slices.Sort(sites)
 	// EraseDue (twice) judges each member of a retention erase as the handler that owns its resource, a name the pass took from its own marks
-	if want := []string{"../../internal/engine/allowed.go:allowed", "../../internal/engine/erase_set.go:EraseDue", "../../internal/engine/erase_set.go:judgeMembers", "../../module.go:AsHandler"}; !slices.Equal(sites, want) {
+	if want := []string{"../../internal/engine/allowed.go:judge", "../../internal/engine/erase_set.go:EraseDue", "../../internal/engine/erase_set.go:judgeMembers", "../../module.go:AsHandler"}; !slices.Equal(sites, want) {
 		t.Errorf("a mark is set in %v, want %v", sites, want)
 	}
 }
