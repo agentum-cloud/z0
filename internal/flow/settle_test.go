@@ -280,6 +280,65 @@ func TestStepHookUnknownIsTheClocks(t *testing.T) {
 	}
 }
 
+// TestLandingIsTwiceTheDeadline: L is the deadline of a send and as long again for a request that left to be accepted (docs/flow.md).
+func TestLandingIsTwiceTheDeadline(t *testing.T) {
+	t.Parallel()
+	if got := (Sending{Window: time.Hour, Deadline: 30 * time.Second}).Landing(); got != time.Minute {
+		t.Errorf("L is %v, want a minute", got)
+	}
+}
+
+// TestTheHooksOfTheFlowResources: Hooks gives each of the six flow resources its hook (the step's takes the settle of a run as a step of the move)
+// and leaves every other resource as it is.
+func TestTheHooksOfTheFlowResources(t *testing.T) {
+	t.Parallel()
+	var rs []model.Resource
+	for _, n := range []string{ResFlow, ResVersion, ResRun, ResStep, ResWait, ResScan, "other"} {
+		rs = append(rs, model.Resource{Name: n})
+	}
+	out := Hooks(rs, func(context.Context, model.Request) error { return nil }, nil, nil, func() Sending { return Sending{} })
+	if len(out) != len(rs) || out[len(out)-1].Hook != nil {
+		t.Fatalf("%d resources, the other's hook set: %v", len(out), out[len(out)-1].Hook != nil)
+	}
+	for _, r := range out[:len(out)-1] {
+		if r.Hook == nil {
+			t.Errorf("%s has no hook", r.Name)
+		}
+	}
+	step := out[3].Hook
+	ctx := model.WithStep(model.WithHooked(context.Background(), &model.Hooked{Reader: &txReader{now: t0}}), true)
+	req := model.MarkStep(ctx, model.Request{Op: model.OpPatch, Outer: &model.Request{Action: MoveSettle, Old: map[string]any{"id": "r"}}, Old: map[string]any{"flow_run_id": "r", "status": StepCompleted}})
+	if err := step(ctx, req, map[string]any{"flow_run_id": "r", "status": StepCompleted}); codeOf(err) != "not_unknown" {
+		t.Errorf("a settle's write of a step that is not unknown: %v, want not_unknown", err)
+	}
+}
+
+// TestEndedAtCreate: a row made already over is the end of a wait or an each (one member, its code), or a call refused before it was sent
+// (its status and one of the refusals that were never sent: not_landed is a settle's, never a create's).
+func TestEndedAtCreate(t *testing.T) {
+	t.Parallel()
+	failed := func(no map[string]any) map[string]any {
+		return map[string]any{"status": StepFailed, "outcome": map[string]any{"no": no}}
+	}
+	for _, c := range []struct {
+		name string
+		rec  map[string]any
+		want bool
+	}{
+		{"a wait timed out", failed(map[string]any{"code": IncidentWaitTimeout}), true},
+		{"a wait with more", failed(map[string]any{"code": IncidentWaitTimeout, "status": 1}), false},
+		{"an each too long", failed(map[string]any{"code": IncidentEachTooMany}), true},
+		{"a call refused", failed(map[string]any{"code": CallNotAllowed, "status": 403}), true},
+		{"a call with no status", failed(map[string]any{"code": CallNotAllowed}), false},
+		{"not landed", failed(map[string]any{"code": NotLanded, "status": 422}), false},
+		{"unknown", failed(map[string]any{"code": OutcomeUnknown, "status": 422}), false},
+	} {
+		if got := endedAtCreate(c.rec); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // TestScheduleStart (Schedule.handover_runs_missed_once): an activation keeps the start of the flow's schedule across a handover to a version that
 // carries one, starts it at its own instant over a version with none, and ends it with a version that carries none.
 func TestScheduleStart(t *testing.T) {
