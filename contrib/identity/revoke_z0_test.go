@@ -90,12 +90,12 @@ func (l *leaving) rows(t *testing.T, adminKeys, adminGrants string) {
 }
 
 // grant writes a grant of user to the client and a live access and refresh token on it (the rows the provider writes), as the flow of the
-// consent page leaves them.
+// consent page leaves them: the grant names the client's row by its edge oauth_client, as authorize.go sets it for a client that has one.
 func (l *leaving) grant(t *testing.T, user string) (gid, access, refresh string) {
 	t.Helper()
 	ctx := context.Background()
-	if err := l.r.pool.QueryRow(ctx, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
-		VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, 'notes:read notes:list offline_access', $3, 'person') RETURNING id::text`, user, l.client, resource+" "+rsAddr).Scan(&gid); err != nil {
+	if err := l.r.pool.QueryRow(ctx, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind, oauth_client_id)
+		VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, 'notes:read notes:list offline_access', $3, 'person', (SELECT id FROM oauth_clients WHERE client_id = $2)) RETURNING id::text`, user, l.client, resource+" "+rsAddr).Scan(&gid); err != nil {
 		t.Fatal(err)
 	}
 	b := make([]byte, 32)
