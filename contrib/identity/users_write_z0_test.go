@@ -44,7 +44,7 @@ func TestADenyRowMakesSignupFailLoudly(t *testing.T) {
 	t.Parallel()
 	const denySignups = `{"key":"no-signups","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"email","in":["taken@example.com","fresh@example.com"]}]},"then":{"effect":"deny"}}`
 	r := newAppRig(t, nil, nil, nil)
-	narrow(t, r.srv.URL, identity.ShippedEntry("user", identity.Keep("own-record", "identity-writes-user", "identity-reads-users"), identity.Before(denySignups)))
+	narrow(t, r.srv.URL, identity.ShippedEntry("user", identity.Keep("own-record", "identity-writes-user", "identity-reads-users", "identity-resets-factors"), identity.Before(denySignups)))
 	r.sql(t, `INSERT INTO users (id, version, created_at, updated_at, email, email_key) VALUES (gen_random_uuid(), 1, now(), now(), 'taken@example.com', 'taken@example.com')`)
 	users := r.count(t, `SELECT count(*) FROM users`)
 	var codes [2]int

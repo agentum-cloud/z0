@@ -33,8 +33,8 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 // actor, the agent, the kind, the instant and the id of ctx; the instant and the id of req when it sets them), the move and the new record
 // are req's (of a patch, the stored record with req's New laid over it), the old record is the stored one (its writers included) and req's
 // Old and Writers only when none is stored, and admits, the
-// test of every write, decides. nil is yes. A refusal carries the scopes a step-up asks for and
-// nothing else (no rule text, no row); an error of the database is returned as it is, for the transaction to run again. It never executes anything.
+// test of every write, decides. nil is yes. A refusal carries the scopes a step-up asks for, the code and the login a step-up asks for (StepUp,
+// AcrValues, MaxAge) and nothing else (no rule text, no row); an error of the database is returned as it is, for the transaction to run again. It never executes anything.
 // A resource with no rule, one that is not there and a rule that cannot answer all refuse. given takes req.Old as the stored record of
 // this one question, never read through rd (AllowedOn); a question a rule asks inside it goes through allowed and reads.
 // Law: Policy.deny_by_default
@@ -84,8 +84,12 @@ func judge(ctx context.Context, rd *reader, peers map[string]model.Resource, req
 	}
 	in, err := admits(ctx, rd, r, asked, old, next)
 	if ref, isRef := errors.AsType[*model.Refusal](err); isRef {
-		// no rule text and no row; only whether no row decided (ErrUndetermined) is told
-		return &model.Refusal{Resource: r.Name, Scopes: ref.Scopes, Undecided: ref.Undecided || ref.Why != nil && ref.Why.Undecided}
+		// no rule text and no row; whether no row decided (ErrUndetermined), the code and the step-up a stronger login would lift are told
+		out := &model.Refusal{Resource: r.Name, Scopes: ref.Scopes, Undecided: ref.Undecided || ref.Why != nil && ref.Why.Undecided}
+		if w := ref.Why; w != nil {
+			out.Why = &model.Why{Code: w.Code, StepUp: w.StepUp, AcrValues: w.AcrValues, MaxAge: w.MaxAge, Undecided: w.Undecided}
+		}
+		return out
 	}
 	if err == nil && !in {
 		err = &model.Refusal{Resource: r.Name}

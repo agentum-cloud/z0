@@ -258,8 +258,9 @@ func unchecked(ctx context.Context) context.Context {
 // Law: Replay.first_run_within_rows
 func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
 	// a handler-only write (r.Only), before any row: its op and its action, named or derived, are both asked, so neither key hides the other
+	asker := onlyAsker(ctx)
 	for _, k := range [...]string{string(req.Op), req.Action} {
-		if h, ok := r.Only[k]; ok && h != owner(ctx, r, req.Old, req.Handler) {
+		if h, ok := r.Only[k]; ok && h != owner(ctx, r, req.Old, req.Handler) && h != asker {
 			return nil, &model.Refusal{Resource: r.Name}
 		}
 	}
@@ -286,6 +287,25 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 	}
 	rd.mask, rd.writes, rd.hides, rd.hidesKnown = d.Mask, d.Writes, d.Hides, d.HidesKnown
 	return fs, nil
+}
+
+type onlyAskerKey struct{}
+
+// AsOnlyOwner is ctx, the context of a question (z0.Allowed), marked as asked by the handler h inside its own Do for the principal that Do acts
+// for: the key check of Only passes h's entries, and the rows judge the question unmarked ($request.handler empty), with that principal's claims,
+// as if the action were not claimed. Only z0.Allowed sets it.
+// Law: Actions.only_owner_asks
+func AsOnlyOwner(ctx context.Context, h string) context.Context {
+	return context.WithValue(ctx, onlyAskerKey{}, h)
+}
+
+// onlyAsker is the handler AsOnlyOwner marked ctx with, "" when none did or when ctx is no question.
+func onlyAsker(ctx context.Context) string {
+	h, _ := ctx.Value(onlyAskerKey{}).(string)
+	if !model.IsQuestion(ctx) {
+		return ""
+	}
+	return h
 }
 
 // confirmsFact says req is the write of an action its handler declared as confirming a fact (r.Confirms), made by that handler's own mark with

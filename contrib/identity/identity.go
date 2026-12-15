@@ -315,6 +315,7 @@ func (m *Module) needs() []z0.Need {
 	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}, {Resource: "session", Op: z0.OpCreate}, // a revoked key, the keys a password reset ends after its commit, the hourly prune of the keys that expired; the create of a user (its proof, change and factor are Confirms: no row); the record of each login
 		{Resource: "session", Op: z0.OpDelete},                                                       // the hourly prune of the records whose family lapsed
 		{Resource: "user", Op: z0.OpGet},                                                             // check A of every write of the module that names a user (a session, a link, a consent, a machine client) reads the target as the module: the edge's target is read as itself
+		{Resource: "user", Op: "factor_reset"},                                                       // the override of an administrator's factor reset, after the rows judged the administrator (z0.Allowed)
 		{Resource: "login_identity", Op: z0.OpCreate}, {Resource: "login_identity", Op: z0.OpDelete}} // the link the action link makes; the links a credential change ends after its commit
 	if !m.provider() {
 		return own // the grants and the rest are the provider's
@@ -337,7 +338,8 @@ func (m *Module) needs() []z0.Need {
 // identity (the handle m keeps for its writes as itself), the routes (and the settings of the token lifetimes, and the lookup of the owners
 // the deploy declares: an address is its user, made unverified with no password when there is none), the first table of session and, for a provider,
 // the start. The person's own writes of a user are routes, overrides of the actions of the user (POST /users/{id}/change_password, change_email,
-// enrol_factor, confirm_factor, remove_factor, regenerate_recovery and end_other_sessions); the administrator's are core's POST /users/{id}/{action}. The paths of a person's sessions (GET /sessions, GET and DELETE
+// enrol_factor, confirm_factor, remove_factor, regenerate_recovery and end_other_sessions); the administrator's are core's POST /users/{id}/{action}, but
+// factor_reset, an override too. The paths of a person's sessions (GET /sessions, GET and DELETE
 // /sessions/{id}) are not listed here: they are the resource session's. The module's own routes, public or behind the token, are declared in
 // [Module.routes]: each its operationId, its OpenAPI entry and its way of authenticating.
 func (m *Module) Plugin() z0.Option { return m.plug }
@@ -353,7 +355,7 @@ func (m *Module) plugin() z0.Plugin {
 	p := z0.Plugin{
 		Name:    moduleName,
 		Schemas: m.Resources(), // the plugin declares its resources: the maker of a seed record is the plugin that declares the resource (an app that lists a type of them, or embeds it, replaces it)
-		// Func collects the garbage of an administrator's disable, end_sessions or factor_reset after its commit (useractions.go); Match gives it those three.
+		// Func deletes the open codes an administrator's disable, end_sessions or factor_reset ended, after its commit (useractions.go); Match gives it those three.
 		Handler:      z0.Handler{Needs: m.needs(), Only: only, Confirms: slices.Concat(userConfirms, inviteOnly), Func: m.collect, Resources: []string{"user"}, Match: matchOffboard},
 		OwnerKey:     ownerKey,
 		OwnerResolve: m.resolveOwner,

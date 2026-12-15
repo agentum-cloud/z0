@@ -50,15 +50,36 @@ var ErrUndetermined = model.ErrUndetermined
 // as a real request), the database's error (the transaction may be run again by the Store) and the error of a Hook's context that has
 // returned; only nil is a yes, and the caller treats every other error as "not allowed", ErrForbidden being the only one that says the rules refused ([ErrUndetermined] says, besides, that no row decided: a deny row's refusal does not match it). The rule meets p in a context made for the question: marked, so that no request, handler api or
 // mcp command runs from it as p, and with no Reader and no Writer of a hook; req's Handler and the handler mark of ctx (a question asked inside a
-// [Do] of [AsHandler]) are dropped, so the question is never a handler's own. A refusal holds no rule text and no row. Inside a [Hook] it reads through the transaction of the
+// [Do] of [AsHandler]) are dropped, so the question is never a handler's own. A refusal holds no rule text and no row: only the code, the
+// scopes a token lacks and the login a step-up asks for ([WriteInsufficientScope] answers the last two). Inside a [Hook] it reads through the transaction of the
 // write (a rule's Exists sees the rows the write sees) and writes nothing; anywhere else it reads in a snapshot of its own.
+//
+// An entry of [Handler.Only] is refused to every question, as to every request that is not its owner's, with one exception: the owner judging
+// its caller. Asked with the context of the owner's own Do ([Tx.Context] of a [Do] of [AsHandlerFor]) for the principal that Do acts for (the same
+// Actor and Via; pass the request's own, [PrincipalFrom], whose login claims the question keeps), the question passes the claim and the rows
+// judge it as that principal's, unmarked, as if the action were not claimed: the override of an action asks so before it writes. Outside that
+// Do (a Hook, a question, any other context) or for any other principal it stays refused.
 //
 //	if err := z0.Allowed(ctx, z0.Request{Resource: "order", Op: z0.OpCreate, New: rec}, who); err != nil {
 //		return err // who may not create it
 //	}
 func Allowed(ctx context.Context, req Request, p Principal) error {
 	req.Handler = "" // a caller's question is never marked: only z0's own (allowedAs) carries the mark of the write it asks for
+	if h := ownerAsking(ctx, p); h != "" {
+		ctx = engine.AsOnlyOwner(ctx, h)
+	}
 	return allowedAs(ctx, req, p)
+}
+
+// ownerAsking is the handler of the Do whose own context ctx is when that Do acts for p ([AsHandlerFor]: its actor has p's Actor and Via): the
+// owner of an Only entry judging its caller. "" for any other context (no Do, a Hook, a question, a Do of [AsHandler] or [As]) and any other p.
+// Law: Actions.only_owner_asks
+func ownerAsking(ctx context.Context, p Principal) string {
+	a := model.ActorFrom(ctx)
+	if _, inDo := ctx.Value(doKey{}).(*doState); !inDo || model.InHook(ctx) || model.IsQuestion(ctx) || a.Handler == "" || a.ID == "" || a.ID != p.Actor || a.Via != p.Via {
+		return ""
+	}
+	return a.Handler
 }
 
 // allowedAs is Allowed with req's handler mark kept: the create question of a version life (versionlife.MayCreate), whose req is the
@@ -136,14 +157,22 @@ func withoutLogin(p Principal) Principal {
 }
 
 // WriteInsufficientScope answers r when err, an error of [Allowed], refuses for scopes the token lacks: the 403 insufficient_scope the
-// API gives, with the scope member and, under WithAuth, the WWW-Authenticate challenge; r is the request being served. It writes nothing
-// and says false for any other error. For a route a module serves itself (Experimental).
+// API gives, with the scope member and, under WithAuth, the WWW-Authenticate challenge; and when it refuses for a login the rows would
+// allow if it were stronger (newer, or of other methods): the 401 of RFC 9470 [WriteStepUp] writes, with the acr_values and max_age the
+// rows ask for, as the API answers. r is the request being served. It writes nothing and says false for any other error. For a route a
+// module serves itself (Experimental).
 func WriteInsufficientScope(w http.ResponseWriter, r *http.Request, err error) bool {
 	ref, ok := errors.AsType[*model.Refusal](err)
-	if !ok || len(ref.Scopes) == 0 {
+	switch {
+	case !ok:
+		return false
+	case len(ref.Scopes) > 0:
+		rest.InsufficientScope(w, r, ref.Scopes)
+	case ref.Why != nil && ref.Why.StepUp:
+		rest.StepUp(w, r, ref.Why.AcrValues, ref.Why.MaxAge)
+	default:
 		return false
 	}
-	rest.InsufficientScope(w, r, ref.Scopes)
 	return true
 }
 

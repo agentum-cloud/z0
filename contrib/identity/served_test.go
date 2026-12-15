@@ -107,9 +107,9 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 var (
 	// moduleRow is the module's own delete of a grant: the start of a provider's app refuses to run without it.
 	moduleRow = ShippedRow("oauth_grant", "module-ends-grants")
-	// moduleWritesUser is the module's create of a user (a sign-up, CreateUser, AddUser) and its get of one (check A of the module's write of a
-	// session, a link, a consent or a machine client reads the user it names as the module).
-	moduleWritesUser = ShippedRow("user", "identity-writes-user") + "," + ShippedRow("user", "identity-reads-users")
+	// moduleWritesUser is the module's create of a user (a sign-up, CreateUser, AddUser), its get of one (check A of the module's write of a
+	// session, a link, a consent or a machine client reads the user it names as the module) and its factor reset (the administrator's override).
+	moduleWritesUser = ShippedRow("user", "identity-writes-user") + "," + ShippedRow("user", "identity-reads-users") + "," + ShippedRow("user", "identity-resets-factors")
 	// personWritesGrant is the consent: the handler's create and widen of a person's own grant, for a person alone.
 	personWritesGrant = ShippedRow("oauth_grant", "identity-writes-grant")
 )

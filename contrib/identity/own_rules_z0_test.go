@@ -61,9 +61,11 @@ func tableOf(res, inputs string, rows ...string) string {
 
 // The shipped rows of the module's own writes (docs/identity.md "The rows the module needs"), by what they are called in these tests.
 var (
-	// moduleWritesUser is the module's create of a user (a sign-up, CreateUser, AddUser). The actions proof, change and factor are the module's own
-	// confirmed facts (z0.Handler.Confirms): they need no row. The start refuses to run without this row.
-	moduleWritesUser = identity.ShippedRow("user", "identity-writes-user")
+	// moduleWritesUser is the module's create of a user (a sign-up, CreateUser, AddUser) and its factor reset (moduleResetsFactors). The actions proof,
+	// change and factor are the module's own confirmed facts (z0.Handler.Confirms): they need no row. The start refuses to run without these rows.
+	moduleWritesUser = identity.ShippedRow("user", "identity-writes-user") + "," + moduleResetsFactors
+	// moduleResetsFactors is the module's factor_reset, the administrator's override, which the rows judged first as the administrator (z0.Allowed).
+	moduleResetsFactors = identity.ShippedRow("user", "identity-resets-factors")
 	// moduleEndsOthers admits the module's overrides on the caller's own record ($request.handler = identity): end_other_sessions, change_password,
 	// change_email, enrol_factor, regenerate_recovery and the link actions. An app without it gets 403 at the route.
 	moduleEndsOthers = identity.ShippedRow("user", "identity-own-user")
@@ -74,6 +76,10 @@ var (
 	moduleEndsKeys = identity.ShippedRow("api_key", "module-ends-keys")
 	// moduleEndsGrants is the operator's or the host's revocation of a grant, no end user acting: the module's own delete.
 	moduleEndsGrants = identity.ShippedRow("oauth_grant", "module-ends-grants")
+	// moduleEndsCutGrants is the module's delete of a grant its user's cut has ended (a factor reset an administrator makes, acting for them): it
+	// reads the input user_cut of the shipped table (grantInputs).
+	moduleEndsCutGrants = identity.ShippedRow("oauth_grant", "module-ends-cut-grants")
+	grantInputs         = identity.ShippedInputs("oauth_grant")
 	// moduleDeletesClients is the module's own delete of a registered client (a registration that makes room, Prune), moduleCreatesClients the
 	// module's create of a static client's seed record, identityReadsClients the get the consent's create of a grant makes of its client, and
 	// operatorWritesClients the create and patch of an administrator (the person adminActor in the fixtures).

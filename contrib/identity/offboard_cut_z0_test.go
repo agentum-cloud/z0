@@ -34,7 +34,7 @@ func TestAnOpenResetCodeOfBeforeTheMarkIsRefused(t *testing.T) {
 			ch, code := ask()
 			thaw := o.freeze(t)
 			for _, a := range actions {
-				if c := o.act(t, o.bobTok, o.ann, a); c != 200 {
+				if c := o.act(t, o.bobTok, o.ann, a); c != acted(a) {
 					t.Fatalf("%s: %d", a, c)
 				}
 			}

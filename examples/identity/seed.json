@@ -84,6 +84,14 @@
             {"field": "$request.handler", "eq": "identity"},
             {"field": "$request.action", "eq": "get"}
           ]}
+        },
+        {
+          "key": "identity-resets-factors",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "eq": "factor_reset"}
+          ]}
         }
       ]
     }

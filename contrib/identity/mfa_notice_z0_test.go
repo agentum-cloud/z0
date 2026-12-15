@@ -107,7 +107,7 @@ func TestAFactorResetCleanupCommitsWhenItsNoticeFails(t *testing.T) {
 	o := newOffboard(t)
 	o.r.confirmed(t, o.annTok) // the notice of the confirm is a row of the transaction: the row is still there
 	o.r.noMailRow(t)
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 200 {
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
 		t.Fatalf("factor_reset: %d", c)
 	}
 	eventually(t, "the factor and the recovery codes of ann are left", func() bool {

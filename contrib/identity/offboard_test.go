@@ -268,38 +268,43 @@ func TestAReConsentAfterAResetMakesANewGrant(t *testing.T) {
 
 // Offboard R-2 (cut_inv under SERIALIZABLE) and cut_other_user_witness: a consent that read the user's cut in its transaction, and writes its grant
 // after a cut that deleted the user's grants committed, cannot commit (40001: the cut read the grants of the user, the consent read the user the
-// cut wrote); another user's grant outlives the cut.
+// cut wrote); another user's grant outlives the cut. The cut is a password reset's and an administrator's factor reset's.
 func TestAConsentRacingTheCutAbortsOneOfTheTwo(t *testing.T) {
 	t.Parallel()
-	m, pool, _ := pm(t)
-	ctx := context.Background()
-	uid := signed(t, m, "ann@example.com", goodPassword, true)
-	bob := signed(t, m, "bob@example.com", goodPassword, true)
-	c := newClient(t, pool, nil)
-	cl, aud := client{id: c.id, ceiling: "person", scopes: []string{"notes:read"}}, []string{apiRes}
-	if err := m.writeGrant(appCtx(m), bsession{actor: bob, kind: z0.KindPerson}, cl, []string{"notes:read"}, aud); err != nil {
-		t.Fatal(err)
-	}
-	consent, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = consent.Rollback(ctx) }()
-	var dead bool
-	if err := consent.QueryRow(ctx, linkDead, time.Now(), uid).Scan(&dead); err != nil || dead { // the consent's read of the cut (refuseAtCut)
-		t.Fatalf("the read of the cut: %v %v", dead, err)
-	}
-	resetOf(t, m, uid)
-	_, err = consent.Exec(ctx, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
-		VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, 'notes:read', $3, 'person')`, uid, c.id, apiRes)
-	if err == nil {
-		err = consent.Commit(ctx)
-	}
-	if pg, ok := errors.AsType[*pgconn.PgError](err); !ok || pg.Code != "40001" {
-		t.Errorf("a consent that read the user before the cut and wrote after it: %v, want a serialization failure", err)
-	}
-	if got := grants(t, pool, bob); len(got) != 1 {
-		t.Errorf("another user's grants after the cut: %q, want the one", got)
+	for name, cut := range map[string]func(*testing.T, *Module, string){"a reset": resetOf, "a factor reset": factorResetOf} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m, pool, _ := pm(t)
+			ctx := context.Background()
+			uid := signed(t, m, "ann@example.com", goodPassword, true)
+			bob := signed(t, m, "bob@example.com", goodPassword, true)
+			c := newClient(t, pool, nil)
+			cl, aud := client{id: c.id, ceiling: "person", scopes: []string{"notes:read"}}, []string{apiRes}
+			if err := m.writeGrant(appCtx(m), bsession{actor: bob, kind: z0.KindPerson}, cl, []string{"notes:read"}, aud); err != nil {
+				t.Fatal(err)
+			}
+			consent, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = consent.Rollback(ctx) }()
+			var dead bool
+			if err := consent.QueryRow(ctx, linkDead, time.Now(), uid).Scan(&dead); err != nil || dead { // the consent's read of the cut (refuseAtCut)
+				t.Fatalf("the read of the cut: %v %v", dead, err)
+			}
+			cut(t, m, uid)
+			_, err = consent.Exec(ctx, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
+				VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, 'notes:read', $3, 'person')`, uid, c.id, apiRes)
+			if err == nil {
+				err = consent.Commit(ctx)
+			}
+			if pg, ok := errors.AsType[*pgconn.PgError](err); !ok || pg.Code != "40001" {
+				t.Errorf("a consent that read the user before the cut and wrote after it: %v, want a serialization failure", err)
+			}
+			if got := grants(t, pool, bob); len(got) != 1 {
+				t.Errorf("another user's grants after the cut: %q, want the one", got)
+			}
+		})
 	}
 }
 
@@ -331,9 +336,9 @@ func TestAConsentAtOrBelowTheCutIsRefused(t *testing.T) {
 	}
 }
 
-// Go test 5 (Lean M2, grant_widen_witness, RT99 a): a factor reset (factors_reset_at, not the credential stamp) makes a grant stale as well and its
-// collection deletes it; a disable refuses it while it lasts and the enable gives it back; the consent after the reset is a NEW row that gives back
-// only its own scopes. Mutation: cutK dropped from grantStale (the reset no longer reads) or the disabled_at branch dropped (the disable no longer reads).
+// Go test 5 (Lean M2, grant_widen_witness, RT99 a): a factor reset (factors_reset_at, not the credential stamp) deletes the grant in its own
+// transaction; a disable refuses it while it lasts and the enable gives it back; the consent after the reset is a NEW row that gives back only its
+// own scopes. Mutation: the disabled_at branch dropped from the readers of a grant (the disable no longer reads).
 func TestAConsentAfterAFactorResetGivesBackOnlyTheConsent(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
@@ -360,21 +365,14 @@ func TestAConsentAfterAFactorResetGivesBackOnlyTheConsent(t *testing.T) {
 	if !covered("notes:read") {
 		t.Fatal("the enable did not give the grant back")
 	}
-	stamp, err := m.credentialsStamp(ctx, pool, uid) // what the floor of the mark writes: above the last write of every grant
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(t, pool, `UPDATE users SET factors_reset_at = $2::timestamptz WHERE id = $1`, uid, stamp)
+	factorResetOf(t, m, uid)
 	if covered("notes:read") {
 		t.Fatal("a grant older than the factor reset covers a scope")
 	}
-	if err = m.collectCut(appCtx(m), uid); err != nil { // the collection after the action's commit
-		t.Fatal(err)
-	}
 	if got := grants(t, pool, uid); len(got) != 0 {
-		t.Fatalf("the grants after the collection of the factor reset: %q, want none", got)
+		t.Fatalf("the grants at the commit of the factor reset: %q, want none", got)
 	}
-	if err = m.writeGrant(appCtx(m), bs, cl, []string{"notes:write"}, aud); err != nil {
+	if err := m.writeGrant(appCtx(m), bs, cl, []string{"notes:write"}, aud); err != nil {
 		t.Fatalf("the consent after the reset: %v", err)
 	}
 	if !covered("notes:write") {

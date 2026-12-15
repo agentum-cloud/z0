@@ -49,6 +49,13 @@ func (m *Module) routes() []z0.Route {
 		Body:    emailBody,
 		Answer:  z0.Body{z0.String("challenge"), z0.Int("expires_in")},
 		Handler: http.HandlerFunc(m.changeEmail),
+	}, {
+		Method:  http.MethodPost,
+		Path:    "/users/{id}/factor_reset",
+		ID:      "factor_reset_user",
+		Summary: "An administrator removes the user's second factor and recovery codes: the user's keys, consents and links of before are deleted with them",
+		Status:  http.StatusNoContent,
+		Handler: http.HandlerFunc(m.factorReset),
 	}}, m.factorRoutes(), m.linkRoutes(), m.signInRoutes(), m.tokenRoutes())
 	if m.provider() {
 		rs = slices.Concat(rs, m.pageRoutes(), m.protocolRoutes())

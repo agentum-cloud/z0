@@ -32,6 +32,15 @@ func resetOf(t *testing.T, m *Module, uid string) {
 	}
 }
 
+// factorResetOf does what an administrator's factor reset does to the user uid, after the rows judged the administrator, in the module's own Do:
+// the mark, the factor and its codes, the keys, grants and links deleted (resetFactor, in that transaction).
+func factorResetOf(t *testing.T, m *Module, uid string) {
+	t.Helper()
+	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) error { _, err := m.resetFactor(tx, uid); return err }); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // CreateUser with a context that is no app's cannot leave the event of its create, so it makes no user and says why. (The owner the deploy
 // declares is made in the declaration's transaction, through the engine, and has its event: TestADeployNamesTheOwnerAndStarts.)
 func TestCreateUserOutsideAnAppMakesNoUser(t *testing.T) {

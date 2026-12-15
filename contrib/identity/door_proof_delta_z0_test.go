@@ -214,7 +214,7 @@ func TestProofSignupWithRowsThatAllowOnlyThePersonsOwnCreate(t *testing.T) {
 	t.Parallel()
 	r := newProviderInviteRig(t)
 	d, lv := linkWorld(r.tokRig)
-	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleCreatesVerified, ownCreatesUser, moduleEndsOthers, moduleReadsUsers))
+	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleCreatesVerified, ownCreatesUser, moduleEndsOthers, moduleReadsUsers, moduleResetsFactors))
 	const email = "own@example.com"
 	c, out := r.signupProof(t, email, d.token(idpIssuer, "s-own", ""), "")
 	if c != 202 {

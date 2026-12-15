@@ -422,7 +422,7 @@ func TestALinkDiesAtACredentialChange(t *testing.T) {
 	})
 }
 
-// A factor reset ends the links of before (credReset), a disable refuses them and an enable before any reset revives them (the link is a grant of the
+// A factor reset deletes the links of before in its own transaction (credReset), a disable refuses them and an enable before any reset revives them (the link is a grant of the
 // account: cutK holds the later of the credential change and the factor reset, not a disable), and a mark of the sessions (end_sessions) refuses a
 // sign-in issued before it, though the link lives.
 func TestALinkAtAFactorResetAndTheMarksOfTheAccount(t *testing.T) {
@@ -454,10 +454,12 @@ func TestALinkAtAFactorResetAndTheMarksOfTheAccount(t *testing.T) {
 	if !actsAs(t, lv, d.token(idpIssuer, "s1", ""), o.ann) {
 		t.Error("a sign-in issued after the mark does not act: end_sessions is not a credential change")
 	}
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 200 {
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
 		t.Fatalf("factor_reset: %d", c)
 	}
-	eventually(t, "the link is collected", func() bool { return o.r.liveLinks(t, o.ann) == 0 })
+	if n := o.r.liveLinks(t, o.ann); n != 0 { // the reset's own transaction deleted it (RT99 a)
+		t.Errorf("%d live links at the 204 of the factor reset, want none", n)
+	}
 	o.r.sql(t, `UPDATE login_identities SET deleted_at = NULL WHERE user_id = $1`, o.ann)
 	if actsAs(t, lv, d.token(idpIssuer, "s1", ""), o.ann) {
 		t.Error("a link older than the factor reset acts")

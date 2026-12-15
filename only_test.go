@@ -203,7 +203,9 @@ func TestAnAppHookInsideTheHandlersDoKeepsTheMarkForAnOnlyCreate(t *testing.T) {
 	}
 }
 
-// An Only action is no control a person is offered, and z0.Allowed answers no for it.
+// An Only action is no control a person is offered, and z0.Allowed answers no for it, but to its owner asking inside its own Do for the
+// principal that Do acts for (Actions.only_owner_asks): then the rows judge it. In that Do for another principal, in a Do of AsHandler or As,
+// and outside a Do it stays refused.
 func TestAnOnlyActionIsNoControlAndAllowedSaysNo(t *testing.T) {
 	t.Parallel()
 	w, h := onlyWorld(t, choreOnly)
@@ -212,9 +214,29 @@ func TestAnOnlyActionIsNoControlAndAllowedSaysNo(t *testing.T) {
 	if code, _, b := hdo(t, "GET", w.base+"/chores/"+id, "", "Accept", "application/vnd.z0+json"); code != 200 || !strings.Contains(b, `"_controls"`) || strings.Contains(b, `"rebase"`) || strings.Contains(b, `"close"`) {
 		t.Errorf("ann's GET: %d %s, want 200 with no rebase or close control", code, b)
 	}
-	err := Allowed(w.app.Context(t.Context()), Request{Resource: "chore", Op: OpPatch, Action: "rebase", Old: rec, New: rec}, ann)
-	if !errors.Is(err, ErrForbidden) {
+	ctx := w.app.Context(t.Context())
+	rebase := Request{Resource: "chore", Op: OpPatch, Action: "rebase", Old: rec, New: rec}
+	if err := Allowed(ctx, rebase, ann); !errors.Is(err, ErrForbidden) {
 		t.Errorf("Allowed of ann's rebase: %v, want ErrForbidden", err)
+	}
+	other := Principal{Actor: "00000000-0000-4000-8000-0000000000b0", Kind: KindPerson}
+	for name, c := range map[string]struct {
+		auth Authority
+		who  Principal
+		ok   bool
+	}{
+		"the owner's Do for ann, ann":   {AsHandlerFor(h, ann), ann, true},
+		"the owner's Do for ann, other": {AsHandlerFor(h, ann), other, false},
+		"the owner's own Do, ann":       {AsHandler(h), ann, false},
+		"ann's own Do, ann":             {As(ann), ann, false},
+	} {
+		var err error
+		if derr := Do(ctx, c.auth, func(tx Tx) error { err = Allowed(tx.Context(), rebase, c.who); return nil }); derr != nil {
+			t.Fatalf("%s: the Do: %v", name, derr)
+		}
+		if c.ok && err != nil || !c.ok && !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s: Allowed of the rebase: %v, want allowed %v", name, err, c.ok)
+		}
 	}
 }
 

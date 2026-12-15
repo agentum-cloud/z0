@@ -26,7 +26,14 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   scopes. A `Do` whose writes the request body names (the resource, the id or the fields) widens the action's scope to whatever the rows allow
   that actor: keeping the writes to the row's own operation is the module's duty, core never checks it. A Hook's `z0.Allowed(ctx, ...,
   PrincipalFrom(ctx))` inside such a `Do` stays checked against the token's scopes and so fails closed (403 `insufficient_scope`); a Hook that
-  asks a question of its own principal inside an override's `Do` must not rely on the cover. **REST and MCP reach the override alike.** The
+  asks a question of its own principal inside an override's `Do` must not rely on the cover. **An owner judges its caller by asking `z0.Allowed` inside its own `Do`.** A
+  module's row for `$request.handler` admits its write for whoever it acts for, so an override that acts for its caller (an administrator's act on
+  another's record) first asks the action itself: `z0.Allowed(dtx.Context(), req, PrincipalFrom(r.Context()))` inside the `Do` of
+  `z0.AsHandlerFor(h, that principal)`. That one question passes the claim of `Only` and the rows judge it unmarked, as the caller's own request,
+  with the login's claims (`$request.auth_age`, `$request.amr`, the token); its refusal is answered by `z0.WriteInsufficientScope` (the 403
+  `insufficient_scope`, or the 401 step-up of a login too old) or by the module. Anywhere else (another context, a Hook, another principal) an
+  action of `Only` stays refused to every question (z0-laws `Actions.only_owner_asks`; identity's `factor_reset` is the example).
+  **REST and MCP reach the override alike.** The
   document of the record offers the action's control to a token that holds the action's scope (and to one z0 does not check), never to a
   visitor, and never by the question of the rows (the `Only` claim refuses a client's own question): MCP's `run` runs the route in process, with
   the caller's `RemoteAddr` and `X-Forwarded-For` (stdio: `127.0.0.1`), so it gets what REST gets, the module's limits by address included. A

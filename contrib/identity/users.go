@@ -17,7 +17,7 @@ import (
 )
 
 // User is the resource of the people who log in: the table public.users. Its create and its actions proof, change, confirm_factor and remove_factor
-// (and the person's own, [userOnly]) are made by the identity module alone (z0.Handler.Only): the engine refuses them to every other request
+// (and the person's own and the administrator's factor_reset, [userOnly]) are made by the identity module alone (z0.Handler.Only): the engine refuses them to every other request
 // whatever the rows say, so the API cannot make a user, verify an address, change it or confirm a factor. The password hash is not a column of it: it lives in identity.password.
 //
 // To add fields, embed it in a type of your own named User (the table is users): the type holds z0.Schema and identity.User,
@@ -49,10 +49,11 @@ func (User) Fields() []z0.Field {
 
 // Actions are the module's writes of a user: proof (a code proved: the address verified, and the instant of a credential change), change (the
 // address swapped for the one a code proved), confirm_factor and remove_factor (a second factor confirmed or removed, the two Confirms); the
-// person's own change_password, change_email, enrol_factor, regenerate_recovery, start_link and link, with end_other_sessions (overrides, judged by the rows); and the four an administrator does through core's
-// route POST /users/{id}/{action}: end_sessions, factor_reset, disable and enable. These four are no Only of the module: the rows of the application
-// judge the administrator (the age and the methods of the login, the kind, the scopes), an app with no row for one has it closed, and the Hook writes
-// the marks at the commit ([marksOf]). The module's handler only collects the garbage after it ([Module.collect]).
+// person's own change_password, change_email, enrol_factor, regenerate_recovery, start_link and link, with end_other_sessions (overrides, judged by the rows); and the four an administrator does:
+// end_sessions, disable and enable through core's route POST /users/{id}/{action}, no Only of the module, and factor_reset, the module's override
+// ([Module.factorReset]), which deletes the factor, the codes, the keys, the grants and the links in its own transaction. The rows of the application
+// judge the administrator of each (the age and the methods of the login, the kind, the scopes), an app with no row for one has it closed, and the Hook writes
+// the marks at the commit ([marksOf]). The module's handler only deletes the open codes after it ([Module.collect]).
 func (User) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("proof").Input("email_verified_at", "credentials_changed_at"),
@@ -62,7 +63,7 @@ func (User) Actions() []z0.Action {
 		z0.Act("enrol_factor").Comment("A person asked for a new authenticator: the module's route POST /users/{id}/enrol_factor (an override, Only), judged by the rows. The secret is answered once and is in no record."),
 		z0.Act("regenerate_recovery").Comment("A person asked for new recovery codes, the old ones void: the module's route POST /users/{id}/regenerate_recovery (an override, Only), judged by the rows. The codes are answered once and are in no record."),
 		z0.Act("end_sessions").Input("sessions_valid_after").Comment("An administrator ended every login of the user: tokens, sessions and open codes, not the keys and not the consents."),
-		z0.Act("factor_reset").Input("factors_reset_at").Comment("An administrator removed the second factor and its recovery codes, a credential change: the keys and consents of before end too."),
+		z0.Act("factor_reset").Input("factors_reset_at").Comment("An administrator removed the second factor and its recovery codes, a credential change: the keys, consents and links of before are deleted in the same transaction. The module's route POST /users/{id}/factor_reset (an override, Only), judged by the rows as the administrator."),
 		z0.Act("disable").Input("disabled_at", "sessions_valid_after").Comment("An administrator disabled the user: every login ends for good, and the keys and consents are refused while the user is disabled."),
 		z0.Act("enable").Input("disabled_at").Comment("An administrator enabled the user: the keys and consents work again, nothing that ended for good comes back."),
 		z0.Act("end_other_sessions").Comment("A person ended every login of their own but the one they asked from: the module's route POST /users/{id}/end_other_sessions (an override, Only), judged by the rows."),
@@ -78,10 +79,12 @@ func (User) Actions() []z0.Action {
 var userConfirms = []z0.Need{{Resource: "user", Op: "proof"}, {Resource: "user", Op: "change"}, {Resource: "user", Op: "confirm_factor"}, {Resource: "user", Op: "remove_factor"}}
 
 // userOnly are the writes of a user the module alone makes (z0.Handler.Only): the create, the actions of [userConfirms] and the overrides
-// end_other_sessions, change_password, change_email, enrol_factor, regenerate_recovery, start_link and link. These are no confirmed fact: they are a person's acts,
-// so the rows of the application judge them ($request.handler = identity).
+// end_other_sessions, change_password, change_email, enrol_factor, regenerate_recovery, start_link and link, and the administrator's factor_reset. These are no confirmed
+// fact: they are a person's acts, so the rows of the application judge them ($request.handler = identity; factor_reset's administrator first by
+// the rows of the action itself, which the override asks with z0.Allowed).
 var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: "user", Op: "end_other_sessions"}, {Resource: "user", Op: "change_password"}, {Resource: "user", Op: "change_email"},
-	{Resource: "user", Op: "enrol_factor"}, {Resource: "user", Op: "regenerate_recovery"}, {Resource: "user", Op: "start_link"}, {Resource: "user", Op: "link"}}, userConfirms...)
+	{Resource: "user", Op: "enrol_factor"}, {Resource: "user", Op: "regenerate_recovery"}, {Resource: "user", Op: "start_link"}, {Resource: "user", Op: "link"},
+	{Resource: "user", Op: "factor_reset"}}, userConfirms...)
 
 // cutS is the SQL scalar of the instant at or before which a login row (a token, a browser session, a pending step, an open code) of the user whose
 // uuid is the expression id is dead: the later of the two marks. A row is live only when its instant is strictly above it. No mark is -infinity.

@@ -49,12 +49,12 @@ func newLeaving(t *testing.T) *leaving {
 // newLeavingOn is the leaving world on the shipped rows, with the app's own options.
 func newLeavingOn(t *testing.T, opts []z0.Option) *leaving { return newLeavingMail(t, nil, opts) }
 
-// newLeavingOwn is newLeavingMail with the table of oauth_grant narrowed to the person's own grants and the module's delete (the premise of
+// newLeavingOwn is newLeavingMail with the table of oauth_grant narrowed to the person's own grants and the module's deletes (the premise of
 // leaving: the admin's rows come with l.rows).
 func newLeavingOwn(t *testing.T, send mail.Transport, opts []z0.Option) *leaving {
 	t.Helper()
 	l := newLeavingMail(t, send, opts)
-	narrow(t, l.r.srv.URL, tableOf("oauth_grant", "", ownGrants, moduleEndsGrants))
+	narrow(t, l.r.srv.URL, tableOf("oauth_grant", grantInputs, ownGrants, moduleEndsGrants, moduleEndsCutGrants))
 	return l
 }
 
@@ -62,7 +62,7 @@ func newLeavingOwn(t *testing.T, send mail.Transport, opts []z0.Option) *leaving
 func newLeavingMail(t *testing.T, send mail.Transport, opts []z0.Option) *leaving {
 	t.Helper()
 	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, send, opts, newKEK(),
-		identity.WithScopes("notes:read", "notes:list", "notes:write", "notes:create", "users:read", "users:disable", "api_keys:read", "api_keys:list", "api_keys:update", "api_keys:patch", "api_keys:delete"))
+		identity.WithScopes("notes:read", "notes:list", "notes:write", "notes:create", "users:read", "users:disable", "users:factor_reset", "api_keys:read", "api_keys:list", "api_keys:update", "api_keys:patch", "api_keys:delete"))
 	l := &leaving{r: r}
 	var tk map[string]any
 	l.ann, tk = r.user(t, "ann@example.com")

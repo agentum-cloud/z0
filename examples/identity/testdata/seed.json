@@ -222,6 +222,15 @@
       "default": {
         "effect": "deny"
       },
+      "inputs": [
+        {"name": "user_cut", "value": {"count": {"resource": "user", "where": {"all": [
+          {"field": "id", "eq": {"ref": "$record.actor_id"}},
+          {"any": [
+            {"all": [{"field": "credentials_changed_at", "ne": null}, {"field": "credentials_changed_at", "gte": {"ref": "$record.updated_at"}}]},
+            {"all": [{"field": "factors_reset_at", "ne": null}, {"field": "factors_reset_at", "gte": {"ref": "$record.updated_at"}}]}
+          ]}
+        ]}}}}
+      ],
       "rows": [
         {
           "key": "person-consents",
@@ -421,6 +430,15 @@
               }
             ]
           }
+        },
+        {
+          "key": "module-ends-cut-grants",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "eq": "delete"},
+            {"field": "$input.user_cut", "eq": 1}
+          ]}
         }
       ]
     }
@@ -521,6 +539,14 @@
           "when": {"all": [
             {"field": "$request.handler", "eq": "identity"},
             {"field": "$request.action", "eq": "get"}
+          ]}
+        },
+        {
+          "key": "identity-resets-factors",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "eq": "factor_reset"}
           ]}
         },
         {

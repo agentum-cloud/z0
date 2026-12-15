@@ -22,10 +22,10 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// The four actions of an administrator on a user (z0-laws Offboard.lean, docs/identity.md "When someone leaves"): end_sessions, factor_reset, disable
-// and enable, made by core's route POST /users/{id}/{action} as the administrator, judged by the rows of the table of user, effective at the commit
-// by the marks sessions_valid_after and factors_reset_at; the module's handler only collects the garbage after it. The people: ann leaves, bob is
-// the administrator the rows name.
+// The four actions of an administrator on a user (z0-laws Offboard.lean, docs/identity.md "When someone leaves"): end_sessions, disable and enable,
+// made by core's route POST /users/{id}/{action} as the administrator, and factor_reset, the module's override at the same path (204), judged by the
+// rows of the table of user as the administrator, effective at the commit by the marks sessions_valid_after and factors_reset_at; the module's handler
+// only deletes the open codes after it. The people: ann leaves, bob is the administrator the rows name.
 
 const annPassword = "correct horse battery"
 
@@ -59,6 +59,14 @@ func newOffboard(t *testing.T, extra ...string) *offboard {
 func (o *offboard) rows(t *testing.T, rows ...string) {
 	t.Helper()
 	setTable(t, o.r.srv.URL, "user", rowsTable("", append([]string{ownUserRow, moduleWritesUser, moduleReadsUsers, moduleEndsOthers, adminReads(o.bob)}, rows...)...))
+}
+
+// acted is the status of an action that was made: factor_reset, the module's override, answers 204; core's route 200.
+func acted(action string) int {
+	if action == "factor_reset" {
+		return http.StatusNoContent
+	}
+	return http.StatusOK
 }
 
 // act is POST /users/{id}/{action} of core with token (the ETag read first), and answers the status.
@@ -208,7 +216,7 @@ func TestAtTheCommitEveryFamilyOfItsCutIsRefused(t *testing.T) {
 				secret, codes = o.r.confirmed(t, o.annTok)
 			}
 			o.freeze(t)
-			if code := o.act(t, o.bobTok, o.ann, c.action); code != 200 {
+			if code := o.act(t, o.bobTok, o.ann, c.action); code != acted(c.action) {
 				t.Fatalf("%s: %d", c.action, code)
 			}
 			for name, tok := range h.bearers {
@@ -295,8 +303,10 @@ func TestTheFactorAndThePasswordSurviveDisableAndEnable(t *testing.T) {
 	}
 }
 
-// L-d: a factor reset is a credential change: the factor and the recovery codes are gone, nothing of before authenticates, the person is told, a
-// grant of before lives again only after a consent after the reset. The control is DELETE /mfa, the person's own removal, which keeps the keys.
+// L-d and RT99 (a): a factor reset is a credential change: under the shipped rows of the module (the oauth_grant row module-ends-cut-grants: the
+// administrator is no owner of the grant) its one transaction deletes the factor, the recovery codes, the keys and the grants, so at its 204 none is
+// left, with the module's collection unable to run (freezeCollect); nothing of before authenticates, the person is told. The control is DELETE /mfa,
+// the person's own removal, which keeps the keys. Mutation: cutRows dropped from resetFactor.
 func TestFactorResetIsACredentialChange(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
@@ -304,9 +314,18 @@ func TestFactorResetIsACredentialChange(t *testing.T) {
 	if _, codes := o.r.confirmed(t, o.annTok); len(codes) != 10 {
 		t.Fatal("no recovery codes")
 	}
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 200 {
+	thaw := o.freezeCollect(t)
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
 		t.Fatalf("factor_reset: %d", c)
 	}
+	for _, q := range []string{`SELECT count(*) FROM identity.mfa WHERE user_id = '` + o.ann + `'`, `SELECT count(*) FROM identity.recovery WHERE user_id = '` + o.ann + `'`,
+		`SELECT count(*) FROM users WHERE id = '` + o.ann + `' AND mfa_confirmed_at IS NOT NULL`, `SELECT count(*) FROM api_keys WHERE actor_id = '` + o.ann + `' AND deleted_at IS NULL`,
+		`SELECT count(*) FROM oauth_grants WHERE actor_id = '` + o.ann + `' AND deleted_at IS NULL`} {
+		if n := o.r.count(t, q); n != 0 {
+			t.Errorf("%d rows at the 204 of the reset, want none: %s", n, q)
+		}
+	}
+	thaw()
 	for name, tok := range h.bearers {
 		if o.works(t, tok) {
 			t.Errorf("%s still reads the notes", name)
@@ -315,15 +334,6 @@ func TestFactorResetIsACredentialChange(t *testing.T) {
 	if m := o.mailed(t, identity.PurposeFactorReset); m.To != "ann@example.com" {
 		t.Errorf("the notice went to %q", m.To)
 	}
-	eventually(t, "the factor of ann is left", func() bool {
-		for _, q := range []string{`SELECT count(*) FROM identity.mfa WHERE user_id = '` + o.ann + `'`, `SELECT count(*) FROM identity.recovery WHERE user_id = '` + o.ann + `'`,
-			`SELECT count(*) FROM users WHERE id = '` + o.ann + `' AND mfa_confirmed_at IS NOT NULL`, `SELECT count(*) FROM api_keys WHERE actor_id = '` + o.ann + `' AND deleted_at IS NULL`} {
-			if o.r.count(t, q) != 0 {
-				return false
-			}
-		}
-		return true
-	})
 	// the control: bob removes his own factor with a recovery code, and his key stays
 	_, bobCodes := o.r.confirmed(t, o.bobTok)
 	bobKey := s(o.r.mint(t, o.bobTok, `{"name":"k","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key")
@@ -340,7 +350,7 @@ func TestAFactorAfterTheResetWorksAndTheCollectionKeepsIt(t *testing.T) {
 	o := newOffboard(t)
 	secret, codes := o.r.confirmed(t, o.annTok)
 	thaw := o.freeze(t)
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 200 {
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
 		t.Fatalf("factor_reset: %d", c)
 	}
 	c, tk := o.r.login(t, "ann@example.com", annPassword) // the factor reads as none: the login is by the password alone
@@ -556,7 +566,7 @@ func TestTheEventsCarryTheAdministrator(t *testing.T) {
 	o := newOffboard(t)
 	o.r.confirmed(t, o.annTok)
 	o.freeze(t)
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 200 {
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
 		t.Fatalf("factor_reset: %d", c)
 	}
 	if n := o.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'user' AND record_id = '`+o.ann+`' AND action = 'factor_reset' AND actor = '`+o.bob+`'`); n == 0 {
@@ -568,14 +578,16 @@ func TestTheEventsCarryTheAdministrator(t *testing.T) {
 }
 
 // Go test 1b (Lean L2, red-first): an enrolment begun before a factor reset and confirmed after it is no factor: the row of before is under factors_reset_at,
-// whatever the code. The collection cannot run (freeze), so the cut alone refuses it. Mutation: `created_at > cutF` dropped from the confirm (mfa.go).
+// whatever the code. The reset deletes the row in its own transaction, so the mark is raised here alone (by SQL, floored by the trigger users_marks above
+// the row) and the row stays: the cut alone refuses it. Mutation: `created_at > cutF` dropped from the confirm (mfa.go).
 func TestAnEnrolmentBegunBeforeTheResetIsNotAFactor(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
 	o.freeze(t)
 	secret := o.r.enroll(t, o.annTok)
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 200 {
-		t.Fatalf("factor_reset: %d", c)
+	o.r.sql(t, `UPDATE users SET factors_reset_at = now() WHERE id = $1`, o.ann)
+	if n := o.r.count(t, `SELECT count(*) FROM identity.mfa WHERE user_id = '`+o.ann+`'`); n != 1 {
+		t.Fatalf("%d enrolments after the mark, want the one of before: the test would prove nothing", n)
 	}
 	c, tk := o.r.login(t, "ann@example.com", annPassword)
 	if c != 200 {
@@ -667,10 +679,82 @@ func TestAFactorResetClearsTheFactorMarkAtTheCommit(t *testing.T) {
 	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND mfa_confirmed_at IS NOT NULL`); n != 1 {
 		t.Fatal("the factor mark is not set before: the test would prove nothing")
 	}
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 200 {
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
 		t.Fatalf("factor_reset: %d", c)
 	}
 	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND mfa_confirmed_at IS NULL AND factors_reset_at IS NOT NULL`); n != 1 {
 		t.Error("at the commit of factor_reset mfa_confirmed_at is still set")
+	}
+}
+
+// unreset says nothing of ann's factor reset was written: no mark, the factor and its ten codes, and her key and grant (when she holds them) live.
+func (o *offboard) unreset(t *testing.T, keys, grants int) {
+	t.Helper()
+	for q, want := range map[string]int{
+		`SELECT count(*) FROM users WHERE id = '` + o.ann + `' AND factors_reset_at IS NULL AND mfa_confirmed_at IS NOT NULL`: 1,
+		`SELECT count(*) FROM identity.recovery WHERE user_id = '` + o.ann + `'`:                                              10,
+		`SELECT count(*) FROM api_keys WHERE actor_id = '` + o.ann + `' AND deleted_at IS NULL`:                               keys,
+		`SELECT count(*) FROM oauth_grants WHERE actor_id = '` + o.ann + `' AND deleted_at IS NULL`:                           grants,
+	} {
+		if n := o.r.count(t, q); n != want {
+			t.Errorf("%d rows after a refused factor reset, want %d: %s", n, want, q)
+		}
+	}
+}
+
+// B' (18.7): the override judges the administrator by the rows of the action, asked with z0.Allowed in the module's own Do (Actions.only_owner_asks):
+// a login older than the row allows (auth_age lte 300) answers the 401 step-up of RFC 9470 that asks for a fresh login (max_age 0, the re-ask of the
+// judge), as core's route did, and writes nothing; a fresh login resets (204). Mutation: the step-up dropped from the refusal of z0.Allowed (a 403).
+func TestAStaleAdministratorsFactorResetIsAStepUp(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	o.rows(t, `{"key":"admin-resets","when":{"all":[{"field":"$request.action","eq":"factor_reset"},{"field":"$request.kind","eq":"person"},{"field":"$request.auth_age","lte":300},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`)
+	o.r.confirmed(t, o.annTok)
+	o.r.sql(t, `UPDATE identity.token SET auth_time = now() - interval '1 hour' WHERE actor = $1 AND kind = 'access'`, o.bob)
+	c, out, h := o.r.do(t, "POST", "/users/"+o.ann+"/factor_reset", o.bobTok, `{}`)
+	if c != 401 || out["max_age"] != float64(0) || !strings.Contains(h.Get("WWW-Authenticate"), `max_age="0"`) {
+		t.Errorf("a stale administrator's factor reset: %d %v %q, want the 401 step-up with max_age 0", c, out, h.Get("WWW-Authenticate"))
+	}
+	o.unreset(t, 0, 0)
+	_, tk := o.r.login(t, "bob@example.com", annPassword)
+	if c := o.act(t, s(tk, "access_token"), o.ann, "factor_reset"); c != 204 {
+		t.Errorf("a fresh administrator's factor reset: %d, want 204", c)
+	}
+}
+
+// B' (18.7), the hole of shipping the handler's row alone: identity-resets-factors admits the module's write of factor_reset for whoever it acts for,
+// so the override first asks the rows of the action as the caller. An agent key of bob that holds users:read and users:factor_reset (core's override
+// lets it through to the handler), with no row naming an agent, is refused and writes nothing. Mutation: the Allowed of the action dropped from factorReset.
+func TestAScopeHolderWithoutTheAdminRowCannotResetAFactor(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	o.r.confirmed(t, o.annTok)
+	key := s(o.r.mint(t, o.bobTok, `{"name":"k","kind":"agent","scopes":["users:read","users:factor_reset"],"audience":["`+resource+`"]}`, 201), "key")
+	if c, out := o.actBody(t, key, o.ann, "factor_reset", `{}`); c != 403 {
+		t.Errorf("an agent with the scope and no row: %d %v, want 403", c, out)
+	}
+	o.unreset(t, 0, 0)
+}
+
+// Offboard.cut_all_or_nothing for the factor reset: a row of the app that refuses the module's delete of ann's grant fails the reset WHOLE: 403, no
+// mark, the factor, its codes, the key and the grant as before, the key still authenticates, and the refusal is logged at error level (a setup fault).
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestARefusedDeleteFailsTheWholeFactorReset(t *testing.T) {
+	out := logInto(t)
+	o := newOffboard(t)
+	h := o.hold(t)
+	o.r.confirmed(t, o.annTok)
+	deny := `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"actor_id","eq":"` + o.ann + `"}]},"then":{"effect":"deny"}}`
+	setTable(t, o.r.srv.URL, "oauth_grant", rowsTable(grantInputs, deny, ownGrants, moduleEndsGrants, moduleEndsCutGrants))
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 403 {
+		t.Errorf("a factor reset whose grant delete is refused: %d, want 403\n%s", c, out.String())
+	}
+	o.unreset(t, 1, 1)
+	if !o.works(t, h.bearers["key"]) {
+		t.Error("the key does not authenticate after a refused factor reset")
+	}
+	if got := out.String(); !strings.Contains(got, "oauth_grant") || !strings.Contains(got, "level=ERROR") {
+		t.Errorf("the refused delete is not logged at error level with the resource:\n%s", got)
 	}
 }
