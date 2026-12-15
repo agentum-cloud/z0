@@ -321,7 +321,7 @@ const (
 	qtyAtLeast = `{"field":"qty","gte":100}`
 )
 
-// TestNearIsNoOracle is the rule of near (docs/policy.md): near is a function of what the 403 says without it (code, decision, row,
+// TestNearIsNoOracle is the rule of near (docs/policy-reference.md): near is a function of what the 403 says without it (code, decision, row,
 // step-up) and of the told facts. Each case is a table, a caller (ann) and a write, with two stored records that differ only in a value ann
 // cannot see (a masked field or a Secret); the whole 403 must be byte-identical for both, near included. H1 to H5 are the reviewer's cases
 // of 18.41.

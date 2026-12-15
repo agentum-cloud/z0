@@ -185,7 +185,7 @@ In a query string a value is its JSON form as text, as above.
 
 ## 6. Controls
 
-`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (for a query string), `high_impact` (`true` on a control that pays, deletes or sends outside), `writable` (`patch`, [policy.md](policy.md)) and `sets` (on an action: the field it changes). The names:
+`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (for a query string), `high_impact` (`true` on a control that pays, deletes or sends outside), `writable` (`patch`, [policy-reference.md](policy-reference.md#the-fields-a-read-shows)) and `sets` (on an action: the field it changes). The names:
 
 | Name | Method | On | Does | Body | Answer |
 |---|---|---|---|---|---|

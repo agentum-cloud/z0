@@ -1112,7 +1112,7 @@
           },
           "table": {
             "$ref": "#/components/schemas/z0_decision_table",
-            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md.",
+            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md.",
             "x-z0-kind": "json"
           },
           "updated_at": {
@@ -1192,7 +1192,7 @@
           },
           "table": {
             "$ref": "#/components/schemas/z0_decision_table",
-            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md.",
+            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md.",
             "x-z0-kind": "json"
           },
           "updated_at": {
@@ -1243,7 +1243,7 @@
             ]
           },
           "table": {
-            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
             "x-z0-kind": "json"
           },
           "warnings": {
@@ -1300,7 +1300,7 @@
           },
           "table": {
             "$ref": "#/components/schemas/z0_decision_table",
-            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md.",
+            "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md.",
             "x-z0-kind": "json"
           },
           "updated_at": {

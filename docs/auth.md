@@ -161,7 +161,7 @@ resource's table has made public, and nothing else. A request gets there only wh
 2. The resource's key: an allow row of its table with `"anonymous": true`, whose condition says which records a visitor reads
    (a resource with no table is closed to a visitor, as to everyone, and so is one with no marked allow row).
 
-`New` and `Run` (exit 2) refuse `WithAnonymous` without `WithAuth`, and a schema that declares `Public()` ([policy.md](policy.md)).
+`New` and `Run` (exit 2) refuse `WithAnonymous` without `WithAuth`, and a schema that declares `Public()` ([policy-reference.md](policy-reference.md#the-table)).
 
 The visitor is a marker a row can see: `$request.anonymous` is true, `$actor.present` is false and there is no `Principal`. The empty actor alone
 cannot tell a visitor from an app that has no middleware, so a row reads `$request.anonymous`. The table decides which records a visitor sees, as for any
@@ -236,7 +236,7 @@ the built-in scopes the token lacks ([policy-reference.md](policy-reference.md) 
   the rows let it get the record, whether or not it holds the read scope.
 - `/batch`: an item refused for scopes rolls everything back, and the answer is that item's 403 with its problem and its header.
   An idempotent replay asks the get table: a replay refused for scopes is the same 403. An answer that shows no record is
-  replayed without asking the table ([policy.md](policy.md)): the plain-JSON 204 of a delete still asks the token's scope for
+  replayed without asking the table ([policy-reference.md](policy-reference.md#what-a-policy-does-not-do)): the plain-JSON 204 of a delete still asks the token's scope for
   the delete (403 `insufficient_scope`), a delete inside a batch asks nothing.
 - `/mcp`: the tool call answers HTTP 403 with the challenge of `/mcp`, and a JSON-RPC error that holds the problem (`code`,
   `scope`) ([mcp.md](mcp.md)).

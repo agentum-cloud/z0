@@ -101,7 +101,7 @@ func TestOneAuthorityIsOneRequestOnBothTransports(t *testing.T) {
 	}
 }
 
-// AuthOpen admits a person by the kind alone; AuthConfirm wants a person who acts for themselves (the confirm row of docs/policy.md).
+// AuthOpen admits a person by the kind alone; AuthConfirm wants a person who acts for themselves (the confirm row of docs/policy-reference.md).
 type (
 	AuthOpen    struct{ Schema }
 	AuthConfirm struct{ Schema }

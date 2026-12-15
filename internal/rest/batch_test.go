@@ -342,7 +342,7 @@ func TestBatchOperationsNeedIfMatch(t *testing.T) {
 	}
 }
 
-// Item 0 of a batch is stamped exactly At, and item i At plus i microseconds (docs/policy.md).
+// Item 0 of a batch is stamped exactly At, and item i At plus i microseconds.
 func TestBatchStampsItemIAtPlusIMicroseconds(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 123456000, time.UTC)

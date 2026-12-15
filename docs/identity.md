@@ -134,7 +134,7 @@ that ended refuses nothing: the next code is judged).
   `request`, `csrf`, `challenge` and `code` to `POST /mfa` at the host root. A `WithPageHandler` renders it too: `Page.Name` is `mfa` and `Page.Challenge` is posted back.
 - **What the login says** (`amr`, RFC 8176): a password `["pwd"]`, a code of a mail `["email"]`, with the second factor `["pwd","otp","mfa"]` or `["email","otp"]`. A recovery
   code counts as `otp`. A refresh copies it; a key and a `client_credentials` token have none. A row of the policy reads it, with the age of the login, to ask a
-  fresh second factor for an action (`$request.amr`, `$request.auth_age`: [policy.md](policy.md)); the module itself requires no factor of anybody: to require one, write a row on the table of `session`, the login ([policy-reference.md](policy-reference.md), Step-up).
+  fresh second factor for an action (`$request.amr`, `$request.auth_age`: [policy-reference.md](policy-reference.md#what-a-table-sees-of-the-request)); the module itself requires no factor of anybody: to require one, write a row on the table of `session`, the login ([policy-reference.md](policy-reference.md), Step-up).
 - **Not done by a confirm.** Sessions and refresh families made before the factor was confirmed stay, with the `amr` they had. A confirm, a new set of recovery codes and a
   removal end no other session: the person ends them at `GET /sessions`, `DELETE /sessions/{id}` and `POST /users/{id}/end_other_sessions` (all the others at once). A reset or a change of password keeps the factor
   and its recovery codes; a reset still revokes every token and then answers `mfa_required`.

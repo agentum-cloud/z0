@@ -141,7 +141,7 @@ An order that also keeps its writers (`Writers() bool`, [schema.md](schema.md#wr
 A record that a live record names cannot be deleted: 409 `referenced` (restrict). There is no cascade yet (`OnDelete` is planned).
 Delete the children, then the parent; a parent with more than 100 dependants cannot go in one atomic call, so delete the children in
 batches first. A restore of the parent does not restore the children, and restoring a child whose parent is deleted is 400
-`unknown_reference`. The count of a delete sees records the actor cannot (an accepted disclosure, [policy.md](policy.md)).
+`unknown_reference`. The count of a delete sees records the actor cannot (an accepted disclosure, [policy-reference.md](policy-reference.md#what-a-policy-does-not-do)).
 
 ## The frozen record
 

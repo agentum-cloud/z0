@@ -56,7 +56,7 @@ func (decisionVersion) Immutable() bool { return true }
 // Fields lists the version.
 func (decisionVersion) Fields() []Field {
 	return []Field{
-		JSON("table").grammar(dec.TableGrammar).Comment("The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md."),
+		JSON("table").grammar(dec.TableGrammar).Comment("The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md."),
 		String("reason").MaxLen(500).Optional().Comment("Why this change."),
 		JSON("warnings").Optional().HookSet().Comment("What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client."),
 	}
@@ -121,7 +121,7 @@ func plugLoginMethods(names ...string) Option {
 // A table may name a seed flow by {"flow": name}. A table that does not check stops the start. It may be given more than once, by the app and by each module that keeps a resource of its own (identity
 // seeds its `session`): the entries are taken in the order given. A resource or a name given twice is refused (exit 2) with both
 // entries named. A seed is a first table only: a table in force is never replaced by a later seed. A later start whose seed has changed saves
-// the new table or flow definition as a draft of the same decision or flow, once, for the owners to activate or delete (docs/policy.md).
+// the new table or flow definition as a draft of the same decision or flow, once, for the owners to activate or delete (docs/policy-reference.md, "The first policy").
 func WithSeed(data []byte) Option {
 	return func(c *config) {
 		if len(data) > 0 {

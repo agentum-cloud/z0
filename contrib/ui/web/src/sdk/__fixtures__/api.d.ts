@@ -1723,7 +1723,7 @@ export interface components {
             readonly id: string;
             /** @description Why this change. */
             reason?: string;
-            /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md. */
+            /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md. */
             table?: components["schemas"]["z0_decision_table"];
             /** Format: date-time */
             readonly updated_at: string;
@@ -1754,7 +1754,7 @@ export interface components {
             id?: string;
             /** @description Why this change. */
             reason?: string;
-            /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md. */
+            /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md. */
             table: components["schemas"]["z0_decision_table"];
             /** Format: date-time */
             readonly updated_at?: string;
@@ -1772,7 +1772,7 @@ export interface components {
             decision_id?: string | null;
             /** @description Why this change. */
             reason?: string | null;
-            /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
+            /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             table?: unknown;
             /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
@@ -1795,7 +1795,7 @@ export interface components {
             readonly id?: string;
             /** @description Why this change. */
             reason?: string;
-            /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy.md. */
+            /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md. */
             table: components["schemas"]["z0_decision_table"];
             /** Format: date-time */
             readonly updated_at?: string;

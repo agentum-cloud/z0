@@ -4,11 +4,9 @@ A policy answers one question for every request: which records may this actor se
 no rule written in Go. A resource has a **permission table**: rows kept as data and judged by one engine in core. A team, a role or a
 grant is a resource of your own that the rows read.
 
-The actor is the id you give `z0.WithActor(ctx, id)` in a middleware of yours (`""` when you gave none). z0 does not authenticate
-anyone: with `WithAuth` ([auth.md](auth.md)) the actor is the token's, and a request with no token may be a visitor.
+The actor is the id a middleware of yours gives `z0.WithActor(ctx, id)`, or the token's with `WithAuth` ([auth.md](auth.md)).
 
-This page teaches the model. Every list (row fields, operators, functions, the sources a row reads, fault codes, warnings, bounds) is in
-[policy-reference.md](policy-reference.md).
+This page teaches the model. Every list and rule is in [policy-reference.md](policy-reference.md).
 
 ## A permission table
 
@@ -38,8 +36,8 @@ the `activate` action of its `decision`. A version is never edited; a rollback a
 
 ## Closed by default
 
-A resource with no table in force is closed: it refuses every request, over every road, whoever asks, and every start names it on
-stderr. No switch opens it: an app opts in resource by resource, and a forgotten one is closed, not open.
+A resource with no table in force refuses every request, over every road, and every start names it on stderr. No switch opens it: a
+forgotten resource is closed, not open.
 
 ## The first policy
 
@@ -51,16 +49,16 @@ decision, flow and approval resources and nothing else; every other table is the
 Scopes and rows are two layers. A scope says which operation a token may ask for: one exact name per operation, derived from the
 schema (`orders:read`, `orders:pay`; `z0.Scopes` lists them). A row says who may act on which records. The scope check runs after the
 table, only when it allowed; a token without the scope gets `403 insufficient_scope`. A scope never grants what the table denies, and no
-scope implies another. z0 checks the scopes of a token that holds a name the catalogue knows, or whose verifier sets
-`Principal.CheckScopes`.
+scope implies another.
 
 ## Reads: the rows filter, the fields mask
 
 A get and a list are judged by the same rows: what a list shows, a get answers. A visitor (no `Authorization` header, with
 `z0.WithAnonymous`) reads only through an allow row marked `"anonymous": true`.
 
-An allow row may list `fields`: what a get of a record it allows shows. A record shows the union of the `fields` of its true allow rows
-(a row with none shows every field); a hidden field is absent, never `null`:
+An allow row may list `fields`, an output the table declares beside `effect` (`{"name": "fields", "type": "list"}`): what a get of a
+record it allows shows. A record shows the union of the `fields` of its true allow rows (a row with none shows every field); a hidden
+field is absent, never `null`:
 
 ```json
 {"key": "clerk-reads", "when": {"field": "$request.action", "in": ["get", "list"]}, "then": {"effect": "allow", "fields": ["name", "city"]}}
@@ -79,24 +77,26 @@ cannot put a record out of their own reach:
 {"key": "locked-stays", "when": {"all": [{"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$old.locked", "eq": true}]}, "then": {"effect": "deny"}}
 ```
 
-- **Field lists.** An allow row of an update, a patch or an action may list `fields`: the write may change those and no others.
+- **Field lists.** An allow row of an update, a patch or an action may list `fields`: the write may change no other field. The field an
+  action sets and its `Input` are not counted, nor a hook-set field.
 - **Actions.** `$request.action` is the action's name (`z0.Act`) for its route and for a PATCH that makes its edge, so a row on `pay`
   cannot be skipped by a PATCH.
 - **Strict.** A `Strict()` field changes only by an action ([schema.md](schema.md), "Actions").
-- **A hidden field is outside the write.** A guarded field (one whose stored value a check of a write reads: Strict, Immutable, HookSet,
-  an Enum an action moves, and the rest the reference lists) that the caller's mask hides is not theirs to write. A body that names it
-  is the 400 `unknown_field`; a PUT that leaves it out keeps it. So a GET then a PUT of what it showed succeeds, and no answer tells a
-  value the caller cannot read. Any other hidden field is write-only.
-- **PUT and PATCH.** A PUT writes every write-only field (one it leaves out takes its Default). So a caller whose update row lists
-  fields, and whose mask hides a write-only field the list leaves out, can never PUT the record, only PATCH it.
+- **A hidden field.** A guarded field (one whose stored value a check of a write reads: Strict, Immutable, HookSet, a moved Enum...)
+  that the caller's mask hides is outside their write: a body that names it is the 400 `unknown_field`, and a PUT that leaves it out
+  keeps it. So a GET then a PUT of what it showed is not refused for it, and no answer
+  tells a value the caller cannot read. A Secret, and a digest or its hint that z0 makes, are kept too when a write leaves them out.
+  Any other hidden field is one the caller may write.
+- **PUT and PATCH.** A PUT writes every hidden field the caller may write (one it leaves out takes its Default). So a caller whose
+  update row lists fields, and whose mask hides such a field the list leaves out, can never PUT the record, only PATCH it. A kept field
+  (guarded, a Secret, a digest) does not block a PUT.
 
 A write to a record the actor cannot get is 404, whatever the row says: nobody learns that an invisible record exists.
 
 ## Hooks
 
 A resource's `Hook()` ([schema.md](schema.md#hooks)) runs before the table, so the table judges the record the Hook left: a Hook that
-fills the owner from the actor is judged as filled. A check no row can say stays a Hook (its error is the 422 `hook_refused`). A Hook
-that writes other records through `z0.WriterFrom(ctx)` makes each a write of its own, judged by its resource's table for the same
+fills the owner from the actor is judged as filled. A Hook that writes other records through `z0.WriterFrom(ctx)` makes each a write of its own, judged by its resource's table for the same
 actor: a person who may submit an invoice and may not write the ledger gets the 403 of the ledger line, and nothing is written.
 
 ## An example
@@ -170,7 +170,7 @@ delete and a restore of a grant, so no allow row can end one but by `revoke`:
 ```
 
 A grantee grants on (`grantee-grants-on`) only from a live grant whose chain holds no revoked grant; only who made a grant revokes it.
-An actor with two grants of one doc, one under a revoked grant, is refused: the count is over all of them. As `examples/policy` runs it:
+As `examples/policy` runs it:
 
 ```text
 ann grants her doc to bob: 201
@@ -182,8 +182,8 @@ carol reads it: 404
 ann deletes the grant: 403
 ```
 
-Carol's `GET /docs/<ann's doc>` after the revoke is 404, the answer for an id that does not exist. An input reads records as the store holds them, not through their
-table, and one record whose `where` cannot be computed makes the whole input unknown, so a row that reads it refuses.
+An input reads records as the store holds them, not through their table. One record whose `where` cannot be computed makes the
+whole input unknown: an allow row that reads it does not match, a deny row fires.
 
 ## Approvals
 
@@ -201,7 +201,7 @@ write commits. The four-eyes rows on `activate` of a `decision`:
   {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.votes", "lt": 1}]}]}}
 ```
 
-The `eq null` atom makes an uncited run a 403 `needs-approval`, not a 422 `undetermined`. The citation widens nothing.
+The `eq null` atom makes an uncited run a 403 `needs-approval`, not a 403 `undetermined`. The citation widens nothing.
 
 ## Modules and overrides
 
@@ -214,11 +214,10 @@ names the handler and the actions, never the handler alone:
 
 The start refuses to run while a `Need` of a registered handler has no row, and an activation that would leave one without a row is
 refused. A plugin's route that overrides an action of its `Handler.Only` ([plugins.md](plugins.md)) writes through `z0.Do`, so the rows
-judge it. A fact the module checked itself (a code it sent) is written by an action of `Handler.Confirms`, before any row.
+judge it.
 
 ## What a save refuses and warns
 
-A version is checked when it is saved, against the app. A fault refuses it (422, each fault at its JSON pointer with a code). A table
-that is valid but likely wrong is kept with warnings in `decision_version.warnings`: a deny row that compares an optional field with a
-value warns `null_unguarded`, since an empty field makes it NULL and a NULL deny row refuses. `POST /decisions/{id}/evaluate` computes a
-version and writes nothing: try a table before you activate it.
+A save checks a version against the app: a fault refuses it (422, each at its JSON pointer), and a likely mistake is kept with a
+warning in `decision_version.warnings` (`null_unguarded`: a deny row on an optional field, which an empty value makes refuse).
+`POST /decisions/{id}/evaluate` computes a version and writes nothing: try a table before you activate it.

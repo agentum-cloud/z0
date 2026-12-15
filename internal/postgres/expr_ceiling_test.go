@@ -12,7 +12,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The documented ceiling (docs/policy.md, "expressions"): a number past MaxDecimalText characters cannot be computed by the Go check, which
+// The documented ceiling (docs/policy-reference.md, "Conditions as data"): a number past MaxDecimalText characters cannot be computed by the Go check, which
 // get and a write use, while PostgreSQL computes on, so a list judges by the value. At the ceiling the two agree.
 func TestTheCeilingOfANumberInGoAndInPostgreSQL(t *testing.T) {
 	t.Parallel()

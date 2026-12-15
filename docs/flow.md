@@ -280,7 +280,7 @@ No table opens an action until an app adds the rows, and the seed opens none. Ea
 row of the table of `flow_runs` that names the action in `$request.action`; for a token, the scope is `flow_runs:<action>`, and it covers the cancel of the run's open waits that `compensate` and `terminate` make inside (no `flow_waits` scope is asked of the token; the rows of `flow_waits` still judge each write). **An action needs a `patch`
 row as well**, and `flow_runs:update` for a token, whenever its Hook writes more than the status: `pause` and `resume` write `paused_at`, `retry` and
 `compensate` the run's `try` (`compensate` also the mark that it compensates), and any action that leaves `paused` clears `paused_at`. A write that is an
-action and edits another field asks the table twice, as the action and as a patch ([policy.md](policy.md)); name both. The
+action and edits another field asks the table twice, as the action and as a patch ([policy-reference.md](policy-reference.md#the-action-and-the-request-id)); name both. The
 `patch` row opens no field: with it a person still cannot change `status`, `try`, `plan`, `planned`, `undoing` or `paused_at` directly (only the
 engine writes them), and a body sent with an action is ignored. The table is asked first, so a caller no row admits learns nothing of the run's
 state: the same 403 (or the 404 of a run it may not read) whatever the state.

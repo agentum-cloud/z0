@@ -381,7 +381,7 @@ func TestRecordsARunIsNeverDirect(t *testing.T) {
 	}
 }
 
-// The documented direct row (docs/policy.md): only a token kind that a person's login makes (session, access, key, oauth), with an empty chain, is direct. A run's call,
+// The documented direct row (docs/policy-reference.md): only a token kind that a person's login makes (session, access, key, oauth), with an empty chain, is direct. A run's call,
 // the trigger's pre-read of the record (a principal with claims but no token_kind), a request with no token at all, a kind outside TokenKinds and
 // the engine-side kind delegation are never direct, whatever the chain; a deny row on not-direct fires on each, an allow row on direct never matches.
 func TestTheDocumentedDirectRow(t *testing.T) {

@@ -315,7 +315,7 @@ func (r *flowRunner) trigger(ev Event, vid, via string) error {
 	as := WithAuthority(context.WithoutCancel(r.ctx), As(Principal{Actor: fid, Via: model.Chain(via, ev.Actor), Kind: KindService,
 		Claims: map[string]any{"trigger_key": key}}))
 	// A delete trigger's record is a deleted one: the get a client makes of it is the z0 Hypermedia one (the table asked as for a live record, then
-	// with IncludeDeleted; policy.md), whose document is the record and its _links, _controls and _fields, which the input does not take.
+	// with IncludeDeleted; policy-reference.md), whose document is the record and its _links, _controls and _fields, which the input does not take.
 	var hdr []string
 	if ev.Op == OpDelete {
 		hdr = []string{"Accept", "application/vnd.z0+json"}

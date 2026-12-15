@@ -7,14 +7,7 @@ reads, the fault codes, the warnings of a save, the bounds and what a policy doe
 ## The table
 
 An app gives its first tables as a JSON list of `{"name", "resource", "table"}` to `z0.WithSeed(data)` (the examples keep it in
-`policy/seed.json`); a table that does not check against the app stops the start. The literal `"@owners"` (core's own placeholder for the owners' ids) is refused in a table, at a save and in a `WithSeed` alike: name the ids. `WithSeed` may be given more than once (the app's own tables and those of a module that keeps a resource of its own, as `contrib/identity` does for `session`): the entries are taken in the order given, and a resource or a name given twice stops the start (exit 2), naming both entries. A seed is the first table of a resource only; a later change is a new version. A seed may also hold first records, `{"name", "resource", "record"}`, of a resource a plugin declares in its `Schemas` (identity's static clients): made once at the first install, in the declaration's transaction, as that plugin's handler, judged by the seed's own tables, never by the live ones; a record that names a Secret or Digest field, or a resource no plugin declares, stops the start (exit 2). A record is first data: one added by a later release is never made, and each later start logs every record of the seed as first-install data, so it is made through the API. This one lets anyone signed in read the published posts,
-and an author read and change their own:
-
-```json
-[{"name": "posts", "resource": "post", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
-  {"key": "published", "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "$request.action", "in": ["get", "list"]}, {"field": "status", "eq": "published"}]}, "then": {"effect": "allow"}},
-  {"key": "own", "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "author", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}}]}}]
-```
+`policy/seed.json`); a table that does not check against the app stops the start. The literal `"@owners"` (core's own placeholder for the owners' ids) is refused in a table, at a save and in a `WithSeed` alike: name the ids. `WithSeed` may be given more than once (the app's own tables and those of a module that keeps a resource of its own, as `contrib/identity` does for `session`): the entries are taken in the order given, and a resource or a name given twice stops the start (exit 2), naming both entries. A seed is the first table of a resource only; a later change is a new version. A seed may also hold first records, `{"name", "resource", "record"}`, of a resource a plugin declares in its `Schemas` (identity's static clients): made once at the first install, in the declaration's transaction, as that plugin's handler, judged by the seed's own tables, never by the live ones; a record that names a Secret or Digest field, or a resource no plugin declares, stops the start (exit 2). A record is first data: one added by a later release is never made, and each later start logs every record of the seed as first-install data, so it is made through the API. The example table is the posts table of [policy.md](policy.md#a-permission-table).
 
 - `hit` is `PRIORITY`, `outputs` the `effect` (`deny`, `allow`) and optionally `fields`, `default` `{"effect": "deny"}`. `inputs` is an ordered
   list of named values a row reads as `$input.name`: an expression, an aggregate of another resource or a list ([Conditions as
@@ -26,9 +19,8 @@ and an author read and change their own:
 - An atom names its source in the field: `$request.f` or `$actor.f` ([what a table sees of the request](#what-a-table-sees-of-the-request)),
   `$input.name`, `$old.f` and `$new.f` (the record before and after a write), or a field of the resource. The operators are `eq`, `ne`, `in`,
   `not_in`, `lt`, `lte`, `gt`, `gte`, `has` and `lacks`.
-- A row is judged in three values, as SQL does. An allow row needs its condition TRUE; a deny row fires unless its condition is FALSE;
-  a deny row wins over every allow row, and a request no row allows is denied (`default`). Write a condition that must hold as a deny row: a condition on an allow row is passed by any other row that allows.
-- A condition on a field of the record is a filter: a list shows the records an allow row takes and a get of another is 404, as an absent id.
+- How a row is judged (three values, deny wins, a condition on the record is a filter) is in [policy.md](policy.md#a-permission-table);
+  a request no row allows takes the `default`.
 - A table is checked when it is saved, against the app: names, closed domains, the comparison each kind takes and the
   bounds ([What a policy does not do](#what-a-policy-does-not-do)). Every fault is in the error with its JSON pointer and a code.
 
@@ -85,8 +77,8 @@ z0 ships no policy templates. The owners are declared by the deploy: `Z0_OWNER` 
 start declares the set once; the first step of a start is that declaration, committed before anything else of the start runs, so a start
 refused after it (a handler's Needs, a `Plugin.Start` error) keeps it, and a redeploy of the same set writes nothing. A set is the ids trimmed,
 sorted and without duplicates; a set that was declared before writes nothing and, when it is not the last one declared (an old release
-running beside a new one), the start says so on stderr. A set never declared before is a hand-over: the seven core tables (the two
-decision resources and the six of the flows) are put in force again from code for the new owners (the table of the app's `z0.WithSeed`
+running beside a new one), the start says so on stderr. A set never declared before is a hand-over: core's tables (the two
+decision resources, the six of the flows, the two approval resources and, in an app with a handler, `outbox_message`) are put in force again from code for the new owners (the table of the app's `z0.WithSeed`
 where it gives one, core's otherwise), so what the old owners wrote of them through the API ends with their set (the versions the old owners made stay as versions; none is in force unless it is the one the new tables activate), and every other table, from the app's `WithSeed` or written through the
 API, stays as it is. The check of a handler's Needs proves that a row exists, not that it admits every record, so the owner lookup's create of a NEW address is judged by the app's own `WithSeed` table of `user`, never by the live one that the old owners can edit; an app that ships none, or one that denies the create, hands over only to an existing user (who is not asked of the table), and that user repairs the live table. A hand-over names a new owner when the old one cannot get in; a departing owner who still has access and acts against the new one is handled by the organisation, since co-owners in the app are peers. `Z0_OWNER` on an app that wires no decision tables is refused at start (exit 2). Nothing else writes the owners: the
 force commands (`policy force-activate`, `settings force`) are gone. OWNER is the actor id as given unless a module turns it into one
@@ -95,7 +87,7 @@ the two decision resources, the six of the flows ([flow.md](flow.md): the owners
 `init --owner` has run nobody manages them and every resource is closed).
 `scopes` are the words no operation names that a `$request.scopes` atom may test. Plain example tables are the `policy/seed.json` files of `examples/` and the files of `internal/decision/apptest/testdata/examples`; copy one and change the resources and the ids.
 
-**Seed flows.** A seed document carries flows beside tables: an entry `{"name", "definition"}` (the definition is a flow's, [flow.md](flow.md)). At the first install the start makes the flow once, with its name alone, before any table, saves each definition as a version after the tables, and activates it (the `activate` action of the flow, with the new version as `active_version_id`) only when every resource it calls (a step, its `compensate`, an `each` and its body) has a table of that start (the app's and the modules' seeds, and core's seven for the owners); a flow that calls a resource nobody seeded keeps a version that is not in force, for the owners to activate once the table is there. A table of the same start may name a seed flow `{"flow": "<name>"}` and stores its id, and a flow named twice by the seed stops the start (exit 2). A flow is found by its name, which is its key, and is never made a second time: a later start whose seed has changed (an entry of an app's or a module's document, never core's own tables) saves the new table or definition as a new version of the same decision or flow, not in force, once. The version in force is never touched. The start compares each entry with every live version of the decision or flow, so an entry some version already holds is not saved again (the newest 500 versions are compared: a seed version past them, or one an owner deleted, is offered once more at the next start). A flow an owner renamed is no longer the seed's, so the next start makes a flow of the seed's name again, with a version that is not in force, and leaves the renamed one as it is. An entry a later start cannot save (it names a table the owners renamed or deleted) is logged and skipped: what the owners do with their data never stops a start.
+**Seed flows.** A seed document carries flows beside tables: an entry `{"name", "definition"}` (the definition is a flow's, [flow.md](flow.md)). At the first install the start makes the flow once, with its name alone, before any table, saves each definition as a version after the tables, and activates it (the `activate` action of the flow, with the new version as `active_version_id`) only when every resource it calls (a step, its `compensate`, an `each` and its body) has a table of that start (the app's and the modules' seeds, and core's tables for the owners); a flow that calls a resource nobody seeded keeps a version that is not in force, for the owners to activate once the table is there. A table of the same start may name a seed flow `{"flow": "<name>"}` and stores its id, and a flow named twice by the seed stops the start (exit 2). A flow is found by its name, which is its key, and is never made a second time: a later start whose seed has changed (an entry of an app's or a module's document, never core's own tables) saves the new table or definition as a new version of the same decision or flow, not in force, once. The version in force is never touched. The start compares each entry with every live version of the decision or flow, so an entry some version already holds is not saved again (the newest 500 versions are compared: a seed version past them, or one an owner deleted, is offered once more at the next start). A flow an owner renamed is no longer the seed's, so the next start makes a flow of the seed's name again, with a version that is not in force, and leaves the renamed one as it is. An entry a later start cannot save (it names a table the owners renamed or deleted) is logged and skipped: what the owners do with their data never stops a start.
 
 | Resource | What it is |
 |---|---|
@@ -181,9 +173,9 @@ field, an Enum an action moves (a PATCH that makes an edge is that action), an I
 `Input` of an action `Only` gives a module; z0 derives the set from what each check declares, never from a list. A write (PATCH, PUT, a
 `/batch` patch or update, MCP, `Tx.Patch`, `Tx.Update`) whose body names one is the 400 `unknown_field` of a member that is no field,
 whatever the value, before every other check; a replace that leaves it out keeps its stored value, a required one too and one off its
-Default, so a GET then a PUT of what it showed succeeds. Only the action's route, `Tx.Action` or its `/batch` operation moves a hidden
-Strict or moved field. Any other field the mask hides is write-only: the caller writes it as it writes a shown one (a PUT that leaves it out
-gives it its Default, or none). The mask is the one the answer of the write shows: the get's on the stored record, every field when no get
+Default, so a GET then a PUT of what it showed is not refused for it. Only the action's route, `Tx.Action` or its `/batch` operation moves a hidden
+Strict or moved field. Any other field the mask hides is one the caller may write, as it writes a shown one (a PUT that leaves it out
+gives it its Default, or none), but for a Secret and a field z0 makes (a digest, its hint), which a write that leaves it out keeps. The mask is the one the answer of the write shows: the get's on the stored record, every field when no get
 row shows it. An action the request names writes its `Input` as the action's row allows, shown or not; a Hook's Writer, a step and a
 handler's own write see every field.
 
@@ -202,9 +194,10 @@ hash of the content, so `If-Match` tells nothing hidden.
 
 A row that lists `fields` for a patch or an action is asked the fields the write changes and no others: a hook-set field (no body
 writes one), and, for an action, its own field and its `Input` (the action is judged as the action) are not counted. A field the write
-changes that the row does not list refuses it. So a caller whose update row lists fields, and whose mask hides a write-only field the list
-leaves out, can never PUT the record, only PATCH it: a PUT writes every write-only field (one it leaves out takes its Default), so it
-counts that field as changed whatever the value, while a PATCH that leaves it out keeps it. That is the intended answer.
+changes that the row does not list refuses it. So a caller whose update row lists fields, and whose mask hides a field the caller may write
+that the list leaves out, can never PUT the record, only PATCH it: a PUT writes every such field (one it leaves out takes its Default), so it
+counts that field as changed whatever the value, while a PATCH that leaves it out keeps it. That is the intended answer. A hidden guarded
+field, a Secret and a field z0 makes are kept by a PUT that leaves them out, so they never block it.
 
 The `patch` control of a hypermedia document also says which fields the person may change: `writable` ([hypermedia.md](hypermedia.md#6-controls)),
 the fields a patch body may name (not a generated, immutable, hook-set, digest or strict field, nor a hint), in the order of the schema,
@@ -298,7 +291,7 @@ A visitor reads only through an allow row marked `"anonymous": true` (a boolean 
 no condition or one that reads `$request.anonymous`, admits a signed-in caller and never a visitor, so the opt-in is visible in the data; the two decision resources have no marked row. A deny row
 still fires for a visitor. A table that does not admit the visitor answers 401 with the challenge, never 403. A visitor's write has no route (401); a module may ask one through `z0.Allowed` with the zero
 `Principal` (identity's dynamic registration does), and only a marked row admits it. z0 ships no such row for a write. A row for the published posts of the
-table above:
+posts table ([policy.md](policy.md#a-permission-table)):
 
 ```json
 {"key": "visitor-published", "anonymous": true, "when": {"all": [{"field": "$request.anonymous", "eq": true}, {"field": "$request.action", "in": ["get", "list"]}, {"field": "status", "eq": "published"}]}, "then": {"effect": "allow"}}
@@ -437,7 +430,7 @@ The four-eyes row is data (the example table `internal/decision/apptest/testdata
   {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.votes", "lt": 1}]}]}}
 ```
 
-The `eq null` atom makes an uncited run a 403 `needs-approval` and not a 422 `undetermined`. The same shape protects a payment (`refund_order` on an order) or a setting (`PATCH /settings/{id}` of a key that needs it): change the `$request.action` and the resource. Four-eyes and "the AI proposes, a person confirms" are two policies, two rows of data: for a refund an agent asked for, replace the `by_author` atom of the input by `{"field": "created_kind", "eq": "person"}`, and the person who owns the agent may confirm it (the agent's own vote is refused by `approve-person-only`). That row also lets a person confirm a request that same person made; that is intended, since four-eyes is the other row, and a deny row limited to the runs of an agent (`$request.kind ne person`) is where "a person confirms" is the policy:
+The `eq null` atom makes an uncited run a 403 `needs-approval` and not a 403 `undetermined`. The same shape protects a payment (`refund_order` on an order) or a setting (`PATCH /settings/{id}` of a key that needs it): change the `$request.action` and the resource. Four-eyes and "the AI proposes, a person confirms" are two policies, two rows of data: for a refund an agent asked for, replace the `by_author` atom of the input by `{"field": "created_kind", "eq": "person"}`, and the person who owns the agent may confirm it (the agent's own vote is refused by `approve-person-only`). That row also lets a person confirm a request that same person made; that is intended, since four-eyes is the other row, and a deny row limited to the runs of an agent (`$request.kind ne person`) is where "a person confirms" is the policy:
 
 ```json
 {"name": "votes", "value": {"count": {"resource": "approval", "where": {"all": [
@@ -556,7 +549,7 @@ deny on every table: a deny on every table locks out keys and agents (they never
 to enrol one, where a row on `session` makes the login ask for the enrolment ([identity.md](identity.md), "A forced enrolment"; the pages
 show `mfa_enroll`). A row on `amr` without `auth_age` lets an agent through for the whole life of its token. A row on `otp` rather than on
 `mfa` also accepts a mail login with a recovery code (`["email","otp"]`: mailbox plus a recovery code, no authenticator). A person who lost
-the factor is let back by an admin's reset (the action `factor_reset` of `user`; the command `z0identity mfa reset` is gone); a table that shuts out everyone but the owners is replaced through the API by an owner, and one that shuts the owners out too is replaced by declaring a set of owners that was never declared before ("The first policy"), which puts core's eight tables back in force.
+the factor is let back by an admin's reset (the action `factor_reset` of `user`; the command `z0identity mfa reset` is gone); a table that shuts out everyone but the owners is replaced through the API by an owner, and one that shuts the owners out too is replaced by declaring a set of owners that was never declared before ("The first policy"), which puts core's tables back in force.
 - `$actor.id`: the id of the actor, NULL with no actor (then folded). It takes `eq`, `ne`, `in` and `not_in` (a list of 1 to 200 ids); against constants it is judged once.
   A flow is named by `{"flow": "<name>"}` where an id may stand (the value of `eq` and `ne`, a member of `in` and `not_in`); the save replaces it with the id of the live flow of that name, so the table holds the id and the judge never sees a name (a rename moves nothing; a flow deleted and made again of the same name inherits nothing). A name no flow has, or a flow the saver may not `get`, is `unknown_flow` (one answer for both); the object anywhere else is `flow_ref_misplaced`. A `WithSeed` table names a seed flow by its name, as an API save does.
 - `$actor.via`: the ids an actor acts through, a set (`has` and `lacks`, and the set operators of ["Sets"](#sets); `{"flow": "<name>"}` stands as a value of `has` and `lacks`, as above). A person acting for themselves has the empty set, a person acting through an agent has the agent's id; with no actor it is NULL.

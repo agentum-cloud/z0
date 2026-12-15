@@ -89,7 +89,7 @@ func TestClientCredentialsIssuesOneAccessToken_Spec_RFC6749_4_4(t *testing.T) {
 			!slices.Equal(p.Audience, []string{m.cfg.Resource}) {
 			t.Errorf("principal %+v %v", p, err)
 		}
-		// $request.amr of a machine token is the known empty set, not NULL (docs/policy.md)
+		// $request.amr of a machine token is the known empty set, not NULL (docs/policy-reference.md)
 		if amr, ok := p.Claims["amr"].([]string); !ok || amr == nil || len(amr) != 0 {
 			t.Errorf("amr %#v", p.Claims["amr"])
 		}

@@ -20,7 +20,7 @@ import (
 const aud = "https://policy.test"
 
 // allScopes is every scope name of the schemas of this package's apps and of core's decision resources: z0 checks the scopes of a token that
-// holds one name of the catalogue (docs/policy.md), so "holds every scope" is the whole catalogue, not a few names.
+// holds one name of the catalogue (docs/policy-reference.md, "Scopes"), so "holds every scope" is the whole catalogue, not a few names.
 var allScopes = catalogueScopes(
 	[]z0.Interface{Refund{}, RefundApproval{}, IndexedApproval{}},
 	[]z0.Interface{Note{}, Seat{}},
