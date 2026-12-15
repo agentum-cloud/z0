@@ -6,7 +6,7 @@ waits until a record meets a condition (`wait`). A flow has no rights of its own
 same version, same outputs of the steps before.
 
 Flows are part of core (Experimental, [stability.md](stability.md)). A flow starts from a write, from a schedule, from a date a record holds, or by a
-person; a run can be paused, resumed, retried, terminated and compensated.
+person; a run can be paused, resumed, retried, terminated and compensated, and a step whose outcome is unknown settled.
 
 **The flow engine needs PostgreSQL**, as every app of z0 does: it relies on SERIALIZABLE writes, a row lock inside them and the outbox.
 
@@ -14,17 +14,17 @@ person; a run can be paused, resumed, retried, terminated and compensated.
 
 | Resource | What it is |
 |---|---|
-| `flows` | a name (unique), a title, `active_version_id` (the version in force; written by the action `activate` alone), `activated_at` (the instant of the last activation) and `trigger_type` (the trigger type of the version in force, `<resource>.<op>` or `at:<resource>` for a date trigger, copied at the activation; both are written by the engine), and `one_run_per_record` (default true) |
+| `flows` | a name (unique), a title, `active_version_id` (the version in force; written by the action `activate` alone), `activated_at` (the instant of the last activation), `schedule_started_at` (the start of the flow's schedule, "Schedules") and `trigger_type` (the trigger type of the version in force, `<resource>.<op>` or `at:<resource>` for a date trigger, copied at the activation; all three are written by the engine), and `one_run_per_record` (default true) |
 | `flow_versions` | the definition as JSON and its `flow_id`; immutable, with no status: a version is created, read and deleted, never changed |
-| `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node`, `why`; `paused_at` while paused; `node` and `why` are the step an incident stopped at and its code, written by the engine |
-| `flow_steps` | one try of one step of a run, with its `outcome`; written by the engine, read by people |
+| `flow_runs` | one run of a version: `input`, `started_by`, `trigger_key` (unique), `record_id`, `status`, `node`, `why`; `paused_at` while paused; `node` and `why` are the step an incident stopped at and its code, written by the engine; `settled`, the claim of the last `settle` |
+| `flow_steps` | one try of one step of a run, with its `outcome`; `sends`, `sent_at` and `last_sent_at` (the sends of its call, by the database's clock), and who settled an unknown outcome and when (`settled_by`, `settled_kind`, `settled_via`, `settled_at`); written by the engine, read by people |
 | `flow_waits` | the wait of a run for a record, with its absolute `deadline` and its `status`; written by the engine, read by people |
 | `flow_scans` | the scan state of an `at` version, one row for each version (`flow_version_id`, unique): `scanned_until`, the cursor, and `scan_reach`, the end of the latest scan that began; written by the engine, read by people; deleted with its version |
 
 Like every resource they are **closed** until a permission table opens them. The first tables of an app that has owners
 ([policy.md](policy.md), "The first policy") open them: an owner reads and authors flows and versions, activates flows, starts a run by hand and reads
-runs, steps, waits and scans; nobody writes a step, a wait or a scan, and **no row opens an action of a run**: who may `pause`, `resume`, `retry`, `terminate` or
-`compensate` a run is a row an app adds to the table of `flow_runs` ("Who may move a run" below). The same tables let
+runs, steps, waits and scans; nobody writes a step, a wait or a scan, and **no row opens an action of a run**: who may `pause`, `resume`, `retry`, `terminate`,
+`compensate` or `settle` a run is a row an app adds to the table of `flow_runs` ("Who may move a run" below). The same tables let
 the engine's own requests through (`$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
 before these tables existed has the six closed until it writes them. A table of `flow_scans` an app writes itself needs the row of the seed that lets the engine
 `get`, `list`, `create` and `patch` it (`engine`: `$request.handler` `z0_flow`): without it the engine cannot write the scan state of a date trigger, and no date makes a
@@ -181,10 +181,12 @@ effect is made once. A refused call is an incident, with the steps already done 
   an instant. **The run is the record of the instant**: a schedule keeps no cursor. The run keeps its instant (`flow_runs.due_at`, set by the engine), and
   the create of a run of the flow refuses, in its own transaction, an instant that a run of the flow already has or is before (422 `due_passed`), so a create that
   reads after another delivery committed a later instant makes no run; two creates that overlap may both commit, and then both runs are made, in the
-  serial order of their instants, as two deliveries in a row make them. A version never fires an instant before its own activation, whatever an earlier version left in the cursor of a
-  date trigger (dates before a schedule, a schedule before dates, a version with neither between two), and a version put back in force by a rollback never
-  fires what fell due while it was out of force: every activation stamps the flow (`activated_at`, the instant of the activate; no client writes it), the
-  create of a run refuses a due instant before it (422 `before_activation`), and the row of an earlier activation, delivered late, ends. **A window that was missed** (the engine was down, or a
+  serial order of their instants, as two deliveries in a row make them. **A schedule is the flow's, not a version's**: while the versions in force one
+  after another carry a schedule, every due instant from its start runs once (a missed window once, under the version in force when it fires), so a
+  window missed before a handover runs after it. When no version in force carries a schedule, the schedule ends; a later activation starts a new
+  schedule from its own instant and never fires what fell due before it. The start is `flows.schedule_started_at` (the instant of the activation that
+  put a version with a schedule in force while none was; kept by a handover to a version with one, cleared by one with none; no client writes it):
+  the create of a run refuses a due instant at or before it (422 `before_start`), and the row of an earlier activation, delivered late, ends. **A window that was missed** (the engine was down, or a
   version was activated late) holds several due instants and makes **one** run, for the last of them. The row ends when its version is no longer in force.
 - A run that is still live does not stop the next instant from making its run. **A schedule run has no starter**: `started_by` is empty and its chain
   empty, so it is the flow's own account alone and never passes [the direct row](policy-reference.md#the-direct-row); a row that stops an agent through `$actor.via` has nothing to stop in it.
@@ -237,7 +239,7 @@ refused on `$old` and `$new` as on `$input`.
   its key is `run:step:2`, so the first try, which had no effect, is never confused with the second. A step that was refused (a stored answer) or
   that surely did not land may be retried; **a step of `outcome_unknown`** (its send had no answer past the window its key is remembered in)
   **is not**: a new try has a new key and no read finds the first effect, so `retry` is refused (a fault `outcome_unknown`) and the run stays an
-  `incident` for a person to look at the target and `terminate`. The record the step acts on is read again
+  `incident` for a person to look at the target and `settle` the step (below), or `terminate`. The record the step acts on is read again
   before the new try, so the version it sends is today's. A wait that timed out waits again: a new wait row, a fresh deadline. The run's `try` is
   the count of retries plus one, and every row the engine makes for the run carries it.
 - **`terminate`** (from `running`, `paused`, `incident`) ends the run, `terminated`, and undoes nothing. A wait of the run that is still waiting becomes
@@ -251,6 +253,11 @@ refused on `$old` and `$new` as on `$input`.
   refusal is never kept under the `Idempotency-Key`, and a key that already has an answer is replayed before the check, so the step the refusal
   left unknown is sent again, under the same key, if the run is run again. A run that is not there refuses too. The row of a step, and a wait,
   are made only for a run that is running; the row of an undo, only for a run that compensates with its plan, for a step in it.
+- **The sends of a step.** Each send of a call is recorded on its row before the request leaves, in a write of its own, by the database's clock:
+  `sends` counts them, `sent_at` is the first and `last_sent_at` the latest. The request's deadline is absolute, `last_sent_at` plus 30 seconds,
+  and L is twice that: no request of the step lands after `last_sent_at` + L. The step is sent again under its key only while now + L is before
+  `sent_at` + the window its key is remembered in (23 hours); past it the same write makes the step `failed` with `outcome_unknown`, and nothing is
+  sent. A row that was never sent (made, then the run paused) is never unknown: it is sent at resume as a first send, whatever the clock.
 - **A run that the driver cannot go on with** (it panics, or the api refuses a row of the run for a reason no waiting mends) is an incident, written in
   a transaction of its own; the other runs go on.
 - **An incident says why.** The run keeps the step it stopped at (`node`) and the code (`why`, at most 40 characters, the engine alone writes both): the
@@ -269,14 +276,39 @@ refused on `$old` and `$new` as on `$input`.
   cleared by `resume` and by any action that leaves `paused`).
 - **A pause keeps the stored end of a wait**, of either kind: a long pause can settle `timeout` at resume, and `retry` then waits again with
   a new deadline. Nothing freezes.
-- **A step in flight.** A call whose row was made just before the pause commits stays `active` and is not sent while the run is paused. A
-  pause longer than the window its key is remembered in (23 hours) makes it `outcome_unknown` at resume, and then only `terminate` applies
-  (`compensate` and `retry` are refused for an unknown outcome). A step answer that was already on its way when the run was paused is still
-  recorded; the next step is never started.
+- **A step in flight.** A call whose row was made just before the pause commits stays `active` and is not sent while the run is paused. A row
+  that was never sent is sent at resume as a first send, however long the pause; one that was sent is sent again under its key only inside its
+  window, and past it is `outcome_unknown`, which a person may `settle`, then `retry` (after "not landed") or `compensate` (after "landed"), or
+  `terminate`. A step answer that was already on its way when the run was paused is still recorded; the next step is never started.
+
+## Settle
+
+A step of `outcome_unknown` may have made its effect: z0 cannot tell, and a new try would pay twice. A person looks at the target and says
+what became of it, with the action `settle` of the run (from `incident`; `POST /flow_runs/{id}/settle` with `If-Match`):
+
+```json
+{"settled": {"node": "pay", "landed": true, "outputs": {"payout_id": "po_123"}}}
+```
+
+- `node` is the step's node (an item of an `each` is `<each>:<i>:<step>`, an undo `undo:<step>`); `landed` is true or false; a step that
+  landed carries **every output it declares and no other** (`outputs`), one that did not carries none.
+- It is taken **once**, for the latest row of the node whose outcome is unknown, and only for a row that was sent; a second settle, a row that
+  was answered or never sent, and a settle before `last_sent_at` + L (a request may still land; the fault says the instant) are 422 (`not_unknown`,
+  `never_sent`, `in_flight`). Two settles at once: one wins, the other is 422.
+- **Landed**: the step is `completed` with those outputs, as its answer; `retry` goes on from the next step without sending it again, and
+  `compensate` undoes it, its undo reading the outputs the claim gave. **Not landed**: the step is `failed` with the code `not_landed`, a definite
+  no that no `expect` walks past; `retry` sends the step as the next try, under its own key (`run:step:<try+1>`), and `compensate` has nothing of
+  it to undo. Either way the run stays an `incident` until the next move.
+- The row records who settled (`settled_by`, `settled_kind`, `settled_via`) and when (`settled_at`, the database's clock). The run keeps the claim
+  (`settled`).
+- **z0 trusts the claim.** Look at the target after the instant z0 shows (`last_sent_at` + L), never before: a wrong "not landed" pays twice, a
+  wrong "landed" plans a refund of nothing, and wrong outputs make the undo act on the wrong thing.
+- Who may settle is a row of `flow_runs` (`$request.action` `settle`, scope `flow_runs:settle`), as for every move: the seed opens none, and z0
+  asks no kind of principal. An app that wants a person to say it writes `{"field": "$request.kind", "eq": "person"}` in the row.
 
 ## Who may move a run
 
-No table opens an action until an app adds the rows, and the seed opens none. Each of `pause`, `resume`, `retry`, `terminate` and `compensate` is a
+No table opens an action until an app adds the rows, and the seed opens none. Each of `pause`, `resume`, `retry`, `terminate`, `compensate` and `settle` is a
 row of the table of `flow_runs` that names the action in `$request.action`; for a token, the scope is `flow_runs:<action>`, and it covers the cancel of the run's open waits that `compensate` and `terminate` make inside (no `flow_waits` scope is asked of the token; the rows of `flow_waits` still judge each write). **An action needs a `patch`
 row as well**, and `flow_runs:update` for a token, whenever its Hook writes more than the status: `pause` and `resume` write `paused_at`, `retry` and
 `compensate` the run's `try` (`compensate` also the mark that it compensates), and any action that leaves `paused` clears `paused_at`. A write that is an
@@ -310,7 +342,7 @@ operation the undo calls that names the flow's id, since the undo is a call of t
   replayed, or the send lands (a forward key is taken while the run compensates and has no plan), or the api refuses it (then it is never undone).
   The plan is refused (a fault `step_unknown`) while such a step is left. A step whose outcome stayed unknown past the window its key is remembered
   in (`outcome_unknown`) may have an effect that nothing can find: it is never left out of a plan, so the plan is refused (a fault `outcome_unknown`)
-  and the run stays an `incident`; `terminate` ends it, and a person looks at the target.
+  and the run stays an `incident`; a person looks at the target and settles the step ("Settle"), then `compensate` again, or `terminate` ends it.
 - **Nothing to undo.** `compensate` of a run in which no step that declares `compensate` was sent or applied (no row `active`, `completed`,
   `compensated`, or `failed` with `outcome_unknown`) is 422 `nothing_to_undo`: the run stays as it was, a wait stays `waiting`, and `retry` and
   `terminate` still apply. A step in flight that is then refused leaves an empty plan: the run is an `incident` with `why` `nothing_to_undo`,

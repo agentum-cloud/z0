@@ -15,7 +15,8 @@ import (
 // The schedule of a flow (docs/flow.md, "Schedules"): the activation of a version whose trigger has `schedule` leaves one row of the outbox for the
 // handler z0_flow, tagged flowScheduleTag. Its delivery is `fire`: it makes the run of the latest due instant that has come, then answers RetryAt the
 // next due instant, so the row is delivered again then and its attempts never grow. The row ends, answering nothing more, when its version is no longer
-// in force. The run is the record of the instant: it keeps it (flow_runs.due_at), and no cursor is read or written. So a new version, a second row and a
+// in force; the row of the version in force goes on from the start of the flow's schedule (flows.schedule_started_at), which a handover to a version
+// that carries a schedule keeps, so a window the old row missed is run by the new one. The run is the record of the instant: it keeps it (flow_runs.due_at), and no cursor is read or written. So a new version, a second row and a
 // second runner never make a run of an instant again (the key schedule:<flow>:<instant> is unique), and the Hook of the create, in its own transaction,
 // refuses an instant at or before the latest one that has its run (due_passed), so a delivery that computed its instant before another committed a later
 // one makes none. Nothing is written after the create.
@@ -66,7 +67,13 @@ func (r *flowRunner) fire(ev Event, vid string) error {
 		return nil
 	}
 	fid := flowStr(ver, "flow_id")
-	cursor := ev.At // no instant before the activation is due; one that has its run is refused by the create (due_passed), so no read of the runs is needed here
+	// the schedule is the flow's: no instant at or before its start is due, whichever version took force since (a window missed before a handover runs
+	// after it); one that has its run is refused by the create (due_passed), so no read of the runs is needed here
+	cursor, err := time.Parse(time.RFC3339Nano, flowStr(flow, fl.ScheduleStartKey))
+	if err != nil {
+		slog.Info("flow: a schedule ended, no version in force carries one", "flow", fid)
+		return nil
+	}
 	now := r.e.now()
 	if due, found := sched.Latest(cursor, now); found { // the last due instant of the window: a missed window runs once
 		body := map[string]any{"flow_id": fid, "flow_version_id": ev.RecordID, "trigger_key": fl.KeySchedule + fid + ":" + due.UTC().Format(time.RFC3339Nano)}

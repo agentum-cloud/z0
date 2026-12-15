@@ -172,7 +172,7 @@ func (w *flowWorld) driverRuns(fid, vid string, n int) (runs []map[string]any) {
 // TestAScheduledFlowRunsTheVersionInForce: the activation that changes the pointer leaves the row of the new version's schedule, which the runner
 // delivers and which makes the run of the last due instant of the new version; the row of the version it replaced ends and makes none, and so does
 // the older row of a version put in force again; the create of the run of a due instant refuses a version not in force and an instant before the
-// activation. The versions differ in their schedule (v1 every hour, v2 every two).
+// start of the flow's schedule. The versions differ in their schedule (v1 every hour, v2 every two).
 func TestAScheduledFlowRunsTheVersionInForce(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -210,8 +210,8 @@ func TestAScheduledFlowRunsTheVersionInForce(t *testing.T) {
 		if code, b := create(v1, later); code != 422 || !strings.Contains(b, "not_active") {
 			t.Errorf("the due instant of a version not in force: %d %s, want 422 not_active", code, b)
 		}
-		if code, b := create(v2, hourAfter(act2).Add(-2*time.Hour)); code != 422 || !strings.Contains(b, "before_activation") {
-			t.Errorf("a due instant before the activation: %d %s, want 422 before_activation", code, b)
+		if code, b := create(v2, hourAfter(act2).Add(-2*time.Hour)); code != 422 || !strings.Contains(b, "before_start") { // the start of the schedule is act1's, kept by the handover
+			t.Errorf("a due instant before the start of the schedule: %d %s, want 422 before_start", code, b)
 		}
 		if got := w.keys(fid); len(got) != 1 {
 			t.Fatalf("runs %v after the late row and the refused creates, want the one of v2", got)

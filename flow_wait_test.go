@@ -309,7 +309,8 @@ func TestStepRowAfterMatch(t *testing.T) {
 		quickPoll(t)
 		tuneOf(t).flowPoll.Set(50 * time.Millisecond)
 		tuneOf(t).flowKeyWindow.Set(1500 * time.Millisecond)
-		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0) })
+		tuneOf(t).flowSendDeadline.Set(100 * time.Millisecond) // L = 200 ms: a send again is inside the window
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0); tuneOf(t).flowSendDeadline.Set(0) })
 		var mu sync.Mutex
 		var keys []string
 		lost := false

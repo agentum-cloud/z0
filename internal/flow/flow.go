@@ -58,9 +58,15 @@ func ScheduleDue(key string) (time.Time, bool) {
 }
 
 // ActivatedKey is the field of a flow that holds the instant of its latest activation: every activation stamps it (the instant of the move, the At of the
-// outbox row it leaves), and no client writes it. A due instant before it never makes a run of the version in force: a version put in force again
-// does not fire what fell due while another was, nor does the row of its earlier activation.
+// outbox row it leaves), and no client writes it. A date (`at`) at or before it never makes a run of the version in force, and the row of an earlier
+// activation, delivered late, ends. A schedule is bound by ScheduleStartKey instead.
 const ActivatedKey = "activated_at"
+
+// ScheduleStartKey is the field of a flow that holds the start of its schedule: the instant of the activation that put a version carrying a `schedule`
+// in force while none was. A handover to another version that carries one keeps it, an activation of a version that carries none clears it (the
+// schedule ends), and only the engine writes it. A schedule is the flow's, not a version's: a due instant after the start runs once, under the
+// version in force when it fires, so a window missed before a handover runs after it; one at or before the start never runs (before_start).
+const ScheduleStartKey = "schedule_started_at"
 
 // KeyDue is the due instant a schedule key or an `at` key names.
 func KeyDue(key string) (time.Time, bool) {
@@ -87,13 +93,41 @@ const (
 )
 
 // The moves of a run an operator makes that the driver goes on from: it drives the run again after them. Pause is no such move (a paused run is
-// left as it is); it is named for the time it writes.
+// left as it is); it is named for the time it writes. Settle says what became of a step whose outcome is unknown, and leaves the run an incident.
 const (
 	MoveRetry      = "retry"
 	MoveCompensate = "compensate"
 	MoveResume     = "resume"
 	MovePause      = "pause"
+	MoveSettle     = "settle"
 )
+
+// SettledKey is the field of a run that is the Input of settle: the claim of a person who looked at the target, {"node", "landed", "outputs"}.
+// The step row of the node keeps what it says and who said it; the run keeps the last claim.
+const SettledKey = "settled"
+
+// The fields of a step row that a send and a settle write: the count of sends the engine asks for, the first and the last instant of a send of
+// the try (the database's clock, committed before the request leaves), and who settled an unknown outcome, and when.
+const (
+	SendsKey       = "sends"
+	SentAtKey      = "sent_at"
+	LastSentAtKey  = "last_sent_at"
+	SettledByKey   = "settled_by"
+	SettledKindKey = "settled_kind"
+	SettledViaKey  = "settled_via"
+	SettledAtKey   = "settled_at"
+)
+
+// Sending is the clock of the send of a call, read on the database's clock alone. A step is sent again under its key only while now + Landing <
+// sent_at + Window, and an unknown outcome is settled only from last_sent_at + Landing on: no request of the step lands after it.
+// Law: FlowTry.resend_near_window_end_pays_twice
+type Sending struct {
+	Window   time.Duration // how long after its first send the app it calls remembers the step's key, less a margin: 23 of the 24 hours
+	Deadline time.Duration // how long one send may take, from the committed instant of that send: 30 seconds
+}
+
+// Landing is L: the deadline of a send, and as long again for a request that left to be accepted.
+func (s Sending) Landing() time.Duration { return 2 * s.Deadline }
 
 // Drives says a move of a run is one the driver goes on from.
 func Drives(move string) bool {

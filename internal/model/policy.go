@@ -1034,6 +1034,15 @@ func ReaderFrom(ctx context.Context) Reader {
 	return noReader{}
 }
 
+// NowFrom is the database's clock as the transaction of the hook ctx is the context of reads it: now(), the instant that transaction began. It
+// is the one clock of the flow engine's sends (FlowSettle): an instance's clock never decides a window or a landing. An error outside a hook.
+func NowFrom(ctx context.Context) (time.Time, error) {
+	if c, ok := ReaderFrom(ctx).(interface{ Now() (time.Time, error) }); ok {
+		return c.Now()
+	}
+	return time.Time{}, ErrNoReader
+}
+
 // Writer is what a Hook writes through: the writes it asks for are queued and run after the write of the hook is stored, in the
 // transaction of the write, as the actor of the write.
 type Writer interface {

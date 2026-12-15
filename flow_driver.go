@@ -28,10 +28,6 @@ import (
 // The driver of the flow runs (docs/flow.md, "A run"): the handler z0_flow reads a run, does its next step as the account of its flow,
 // and writes what it did into the rows, one write at a time through its api. It keeps nothing in memory between deliveries: the rows say
 // where the run is, so a runner that dies or two that meet do no step twice (a send is made again under the same Idempotency-Key).
-const (
-	// flowSendWindow is how long one send of a call may take.
-	flowSendWindow = 30 * time.Second
-)
 
 // tunable is a duration a test may change while the runners of its app go on: atomic, and the default its reader gives when it is zero
 // (Set(0) restores it).
@@ -53,9 +49,11 @@ type tuning struct {
 	flowPoll tunable
 	// flowWaitPollTest, when above zero, is P of a wait (the setting's lowest is ten seconds).
 	flowWaitPollTest tunable
-	// flowKeyWindow is how long the receiving app remembers an Idempotency-Key (24 hours) less a margin, 23 hours: a step is sent again only
-	// inside it, counted from the instant the step was made.
+	// flowKeyWindow is W, how long the receiving app remembers an Idempotency-Key (24 hours) less a margin, 23 hours: a step is sent again only
+	// while now + L < its first send + W, on the database's clock (fl.Sending).
 	flowKeyWindow tunable
+	// flowSendDeadline is how long one send of a call may take, from the committed instant of that send: 30 seconds. L is twice it.
+	flowSendDeadline tunable
 	// handlerGrace is how long a stopping App waits for the handler in flight, and for the file sweep: 30 seconds. After it the message stays
 	// claimed, and its lease ends.
 	handlerGrace tunable
@@ -86,6 +84,11 @@ func (t *tuning) of() *tuning {
 func (t *tuning) poll() time.Duration      { return t.of().flowPoll.get(10 * time.Second) }
 func (t *tuning) waitPoll() time.Duration  { return t.of().flowWaitPollTest.get(0) }
 func (t *tuning) keyWindow() time.Duration { return t.of().flowKeyWindow.get(23 * time.Hour) }
+
+// sending is the clock of a call's send that the Hook of a step reads: W and the deadline of one send.
+func (t *tuning) sending() fl.Sending {
+	return fl.Sending{Window: t.keyWindow(), Deadline: t.of().flowSendDeadline.get(30 * time.Second)}
+}
 func (t *tuning) grace() time.Duration     { return t.of().handlerGrace.get(30 * time.Second) }
 func (t *tuning) purge() time.Duration     { return t.of().purgeEvery.get(time.Hour) }
 func (t *tuning) settings() time.Duration  { return t.of().settingsPoll.get(time.Second) }
@@ -786,14 +789,37 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 		return r.makeRow(stepBody(r.id, s, try, ifMatch))
 	}
 	try = tryOf(row)
-	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
-	if wall().After(made.Add(r.e.tune.keyWindow())) { // the receiving app no longer remembers the key: the answer is unknown, a person decides
-		if _, err := r.answer(row, "failed", map[string]any{"no": map[string]any{"code": fl.OutcomeUnknown}}, time.Time{}); err != nil {
-			return false, err
-		}
-		return true, nil
+	row, again, err := r.sent(row)
+	if row == nil {
+		return again, err
 	}
 	return r.send(as, op, res, s, row, id, ifMatch, try)
+}
+
+// sent records the send the driver is about to make, in a write it commits before the request leaves (fl.Sending): the Hook of the step stamps it by
+// the database's clock, or, past the window of the key, answers the step outcome_unknown in that same write. It answers the row as recorded, or nil
+// when nothing is sent now (again says the rows changed).
+// Law: FlowSettle.unsent_has_no_effect
+func (r *flowRunner) sent(row map[string]any) (map[string]any, bool, error) {
+	cur, tag, ok := r.get("/flow_steps/" + flowStr(row, "id"))
+	switch {
+	case !ok:
+		return nil, false, r.later()
+	case cur["outcome"] != nil:
+		return nil, true, nil // another runner answered it
+	}
+	n, _ := cur[fl.SendsKey].(json.Number)
+	sends, _ := n.Int64()
+	code, m, _ := r.do(r.ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{fl.SendsKey: sends + 1}, "If-Match", tag)
+	if code == http.StatusOK {
+		r.wrote = m
+		if m["outcome"] != nil { // past the window: unknown, a person settles it
+			return nil, true, nil
+		}
+		return m, false, nil
+	}
+	again, err := r.bookkeeping(code)
+	return nil, again, err
 }
 
 // refused makes the row of a step whose call was refused before it was sent: failed, with the status and the code, in one write.
@@ -804,10 +830,12 @@ func (r *flowRunner) refused(s fl.Step, try, status int, code string) (bool, err
 	return r.makeRow(b)
 }
 
-// send makes the effect: the request of the call under the key run:step:try, the same one however often it is sent. What the step keeps of the
+// send makes the effect: the request of the call under the key run:step:try, the same one however often it is sent. Its deadline is absolute,
+// from the committed instant of the send (row's last_sent_at), so no request of the step outlasts last_sent_at + L. What the step keeps of the
 // answer is its outputs and nothing else.
 func (r *flowRunner) send(as context.Context, op model.Operation, res model.Resource, s fl.Step, row map[string]any, id, ifMatch string, try int) (bool, error) {
-	ctx, cancel := context.WithTimeout(as, flowSendWindow)
+	last, _ := time.Parse(time.RFC3339Nano, flowStr(row, fl.LastSentAtKey))
+	ctx, cancel := context.WithDeadline(as, last.Add(r.e.tune.sending().Deadline)) // a row with no instant has the zero one: a deadline already past
 	defer cancel()
 	path := "/" + res.Plural + strings.ReplaceAll(op.Path, "{id}", url.PathEscape(id))
 	var hdr []string

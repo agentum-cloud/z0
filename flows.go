@@ -21,7 +21,8 @@ func (flow) Fields() []Field {
 		String("name").MinLen(1).MaxLen(63).Unique().Filter(),
 		String("title").MaxLen(120).Optional(),
 		String("description").MaxLen(2000).Optional(),
-		Time(fl.ActivatedKey).Optional().HookSet().Comment("The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow."),
+		Time(fl.ActivatedKey).Optional().HookSet().Comment("The instant of the latest activation; stamped by the activate action, never written by a client. No date at or before it makes a run of the flow."),
+		Time(fl.ScheduleStartKey).Optional().HookSet().Comment("The start of the flow's schedule: the activation that put a version with a schedule in force while none was. Kept across a handover to a version with one, cleared by one with none; never written by a client. No due instant at or before it makes a run."),
 		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client."),
 		Bool(fl.OneRunKey).Optional().Default(true).Comment("One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live."),
 	}
@@ -76,6 +77,7 @@ func (flowRun) Fields() []Field {
 		JSON("plan").Optional().HookSet().Comment("The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned."),
 		Bool("undoing").Default(false).HookSet().Comment("True once the compensate action was made: a run that began to compensate never goes forward again; written by the action."),
 		Time(fl.DueKey).Optional().Filter().Comment("The due instant of a schedule run (the one its trigger_key names); empty for any other run. Written by the Hook of the create."),
+		JSON(fl.SettledKey).Optional().Immutable().Comment(`The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when.`),
 	}
 }
 
@@ -84,7 +86,8 @@ func (flowRun) Edges() []Edge {
 	return []Edge{To("flow", flow{}).Immutable().Optional(), To("flow_version", flowVersion{}).Immutable().Optional()} // a manual start gives one of them, the Hook both
 }
 
-// Actions are the ones a person makes of a run; done, compensated and the actions of the engine itself are its own writes.
+// Actions are the ones a person makes of a run; done, compensated and the actions of the engine itself are its own writes. Settle changes no
+// status: it writes the step its claim names, and the run stays an incident.
 func (flowRun) Actions() []Action {
 	return []Action{
 		Act("retry").Sets("status", fl.RunRunning).From(fl.RunIncident),
@@ -92,6 +95,7 @@ func (flowRun) Actions() []Action {
 		Act("resume").Sets("status", fl.RunRunning).From(fl.RunPaused),
 		Act("compensate").Sets("status", fl.RunCompensating).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
 		Act("terminate").Sets("status", fl.RunTerminated).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
+		Act(fl.MoveSettle).Input(fl.SettledKey),
 	}
 }
 
@@ -115,6 +119,13 @@ func (flowStep) Fields() []Field {
 		Enum("status").Values(fl.StepActive, fl.StepCompleted, fl.StepSkipped, fl.StepFailed, fl.StepCompensated).Default(fl.StepActive).Filter(),
 		JSON("outcome").Optional().Comment("The answer the step keeps, the refusal code a declared expect turned into a result included."),
 		String("if_match").MaxLen(255).Optional().Comment("The version of the record the call acts on, read before the send and written once with the step, so a resend is the same request."),
+		Int(fl.SendsKey).Min(0).Optional().Comment("How many times the call of the step was sent under its key; each send is recorded, in a write of its own, before it leaves."),
+		Time(fl.SentAtKey).Optional().HookSet().Comment("The database's instant of the first send of the step; empty for a step never sent. Its key's window is counted from it."),
+		Time(fl.LastSentAtKey).Optional().HookSet().Comment("The database's instant of the latest send of the step: no request of it lands after this plus L, from which an unknown outcome may be settled."),
+		String(fl.SettledByKey).MaxLen(255).Optional().HookSet().Comment("Who settled the unknown outcome of the step (the actor of the settle of its run)."),
+		String(fl.SettledKindKey).MaxLen(40).Optional().HookSet().Comment("The kind of the principal that settled the step."),
+		String(fl.SettledViaKey).Optional().HookSet().Comment("The accounts the principal that settled the step acted through."),
+		Time(fl.SettledAtKey).Optional().HookSet().Comment("The database's instant of the settle of the step."),
 	}
 }
 

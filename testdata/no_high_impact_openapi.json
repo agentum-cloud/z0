@@ -1335,7 +1335,7 @@
         "additionalProperties": false,
         "properties": {
           "activated_at": {
-            "description": "The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow. Set by z0 or the module, never by a client.",
+            "description": "The instant of the latest activation; stamped by the activate action, never written by a client. No date at or before it makes a run of the flow. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
             "type": "string"
@@ -1389,6 +1389,12 @@
             "default": true,
             "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
             "type": "boolean"
+          },
+          "schedule_started_at": {
+            "description": "The start of the flow's schedule: the activation that put a version with a schedule in force while none was. Kept across a handover to a version with one, cleared by one with none; never written by a client. No due instant at or before it makes a run. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
           },
           "title": {
             "maxLength": 120,
@@ -1429,7 +1435,7 @@
         "additionalProperties": false,
         "properties": {
           "activated_at": {
-            "description": "The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow. Set by z0 or the module, never by a client.",
+            "description": "The instant of the latest activation; stamped by the activate action, never written by a client. No date at or before it makes a run of the flow. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
             "type": "string"
@@ -1483,6 +1489,12 @@
             "default": true,
             "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
             "type": "boolean"
+          },
+          "schedule_started_at": {
+            "description": "The start of the flow's schedule: the activation that put a version with a schedule in force while none was. Kept across a handover to a version with one, cleared by one with none; never written by a client. No due instant at or before it makes a run. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
           },
           "title": {
             "maxLength": 120,
@@ -1520,7 +1532,7 @@
         "additionalProperties": false,
         "properties": {
           "activated_at": {
-            "description": "The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow. Set by z0 or the module, never by a client.",
+            "description": "The instant of the latest activation; stamped by the activate action, never written by a client. No date at or before it makes a run of the flow. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
             "type": [
@@ -1558,6 +1570,15 @@
               "null"
             ]
           },
+          "schedule_started_at": {
+            "description": "The start of the flow's schedule: the activation that put a version with a schedule in force while none was. Kept across a handover to a version with one, cleared by one with none; never written by a client. No due instant at or before it makes a run. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "title": {
             "maxLength": 120,
             "type": [
@@ -1581,7 +1602,7 @@
         "additionalProperties": false,
         "properties": {
           "activated_at": {
-            "description": "The instant of the latest activation; stamped by the activate action, never written by a client. No due instant before it makes a run of the flow. Set by z0 or the module, never by a client.",
+            "description": "The instant of the latest activation; stamped by the activate action, never written by a client. No date at or before it makes a run of the flow. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
             "type": "string"
@@ -1635,6 +1656,12 @@
             "default": true,
             "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
             "type": "boolean"
+          },
+          "schedule_started_at": {
+            "description": "The start of the flow's schedule: the activation that put a version with a schedule in force while none was. Kept across a handover to a version with one, cleared by one with none; never written by a client. No due instant at or before it makes a run. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
           },
           "title": {
             "maxLength": 120,
@@ -1751,6 +1778,10 @@
             "description": "The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed.",
             "maxLength": 36,
             "type": "string"
+          },
+          "settled": {
+            "description": "The claim of the last settle: {\"node\", \"landed\", \"outputs\"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
+            "x-z0-kind": "json"
           },
           "started_by": {
             "description": "Who started the run; written by the engine. Immutable: set on create, never changed.",
@@ -1909,6 +1940,10 @@
             "maxLength": 36,
             "type": "string"
           },
+          "settled": {
+            "description": "The claim of the last settle: {\"node\", \"landed\", \"outputs\"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
+            "x-z0-kind": "json"
+          },
           "started_by": {
             "description": "Who started the run; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 255,
@@ -2049,6 +2084,10 @@
               "string",
               "null"
             ]
+          },
+          "settled": {
+            "description": "The claim of the last settle: {\"node\", \"landed\", \"outputs\"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
+            "x-z0-kind": "json"
           },
           "started_by": {
             "description": "Who started the run; written by the engine. Immutable: set on create, never changed.",
@@ -2199,6 +2238,10 @@
             "description": "The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed.",
             "maxLength": 36,
             "type": "string"
+          },
+          "settled": {
+            "description": "The claim of the last settle: {\"node\", \"landed\", \"outputs\"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
+            "x-z0-kind": "json"
           },
           "started_by": {
             "description": "Who started the run; written by the engine. Immutable: set on create, never changed.",
@@ -2557,6 +2600,12 @@
             "maxLength": 255,
             "type": "string"
           },
+          "last_sent_at": {
+            "description": "The database's instant of the latest send of the step: no request of it lands after this plus L, from which an unknown outcome may be settled. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
           "node": {
             "maxLength": 100,
             "type": "string"
@@ -2564,6 +2613,43 @@
           "outcome": {
             "description": "The answer the step keeps, the refusal code a declared expect turned into a result included. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
             "x-z0-kind": "json"
+          },
+          "sends": {
+            "description": "How many times the call of the step was sent under its key; each send is recorded, in a write of its own, before it leaves.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sent_at": {
+            "description": "The database's instant of the first send of the step; empty for a step never sent. Its key's window is counted from it. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "settled_at": {
+            "description": "The database's instant of the settle of the step. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "settled_by": {
+            "description": "Who settled the unknown outcome of the step (the actor of the settle of its run). Set by z0 or the module, never by a client.",
+            "maxLength": 255,
+            "readOnly": true,
+            "type": "string"
+          },
+          "settled_kind": {
+            "description": "The kind of the principal that settled the step. Set by z0 or the module, never by a client.",
+            "maxLength": 40,
+            "readOnly": true,
+            "type": "string"
+          },
+          "settled_via": {
+            "description": "The accounts the principal that settled the step acted through. Set by z0 or the module, never by a client.",
+            "maxLength": 4000,
+            "readOnly": true,
+            "type": "string"
           },
           "status": {
             "default": "active",
@@ -2652,6 +2738,12 @@
             "maxLength": 255,
             "type": "string"
           },
+          "last_sent_at": {
+            "description": "The database's instant of the latest send of the step: no request of it lands after this plus L, from which an unknown outcome may be settled. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
           "node": {
             "maxLength": 100,
             "type": "string"
@@ -2659,6 +2751,43 @@
           "outcome": {
             "description": "The answer the step keeps, the refusal code a declared expect turned into a result included. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
             "x-z0-kind": "json"
+          },
+          "sends": {
+            "description": "How many times the call of the step was sent under its key; each send is recorded, in a write of its own, before it leaves.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sent_at": {
+            "description": "The database's instant of the first send of the step; empty for a step never sent. Its key's window is counted from it. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "settled_at": {
+            "description": "The database's instant of the settle of the step. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "settled_by": {
+            "description": "Who settled the unknown outcome of the step (the actor of the settle of its run). Set by z0 or the module, never by a client.",
+            "maxLength": 255,
+            "readOnly": true,
+            "type": "string"
+          },
+          "settled_kind": {
+            "description": "The kind of the principal that settled the step. Set by z0 or the module, never by a client.",
+            "maxLength": 40,
+            "readOnly": true,
+            "type": "string"
+          },
+          "settled_via": {
+            "description": "The accounts the principal that settled the step acted through. Set by z0 or the module, never by a client.",
+            "maxLength": 4000,
+            "readOnly": true,
+            "type": "string"
           },
           "status": {
             "default": "active",
@@ -2720,6 +2849,15 @@
               "null"
             ]
           },
+          "last_sent_at": {
+            "description": "The database's instant of the latest send of the step: no request of it lands after this plus L, from which an unknown outcome may be settled. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "node": {
             "maxLength": 100,
             "type": [
@@ -2730,6 +2868,61 @@
           "outcome": {
             "description": "The answer the step keeps, the refusal code a declared expect turned into a result included. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
             "x-z0-kind": "json"
+          },
+          "sends": {
+            "description": "How many times the call of the step was sent under its key; each send is recorded, in a write of its own, before it leaves.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sent_at": {
+            "description": "The database's instant of the first send of the step; empty for a step never sent. Its key's window is counted from it. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "settled_at": {
+            "description": "The database's instant of the settle of the step. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "settled_by": {
+            "description": "Who settled the unknown outcome of the step (the actor of the settle of its run). Set by z0 or the module, never by a client.",
+            "maxLength": 255,
+            "readOnly": true,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "settled_kind": {
+            "description": "The kind of the principal that settled the step. Set by z0 or the module, never by a client.",
+            "maxLength": 40,
+            "readOnly": true,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "settled_via": {
+            "description": "The accounts the principal that settled the step acted through. Set by z0 or the module, never by a client.",
+            "maxLength": 4000,
+            "readOnly": true,
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
             "enum": [
@@ -2801,6 +2994,12 @@
             "maxLength": 255,
             "type": "string"
           },
+          "last_sent_at": {
+            "description": "The database's instant of the latest send of the step: no request of it lands after this plus L, from which an unknown outcome may be settled. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
           "node": {
             "maxLength": 100,
             "type": "string"
@@ -2808,6 +3007,43 @@
           "outcome": {
             "description": "The answer the step keeps, the refusal code a declared expect turned into a result included. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
             "x-z0-kind": "json"
+          },
+          "sends": {
+            "description": "How many times the call of the step was sent under its key; each send is recorded, in a write of its own, before it leaves.",
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sent_at": {
+            "description": "The database's instant of the first send of the step; empty for a step never sent. Its key's window is counted from it. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "settled_at": {
+            "description": "The database's instant of the settle of the step. Set by z0 or the module, never by a client.",
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "settled_by": {
+            "description": "Who settled the unknown outcome of the step (the actor of the settle of its run). Set by z0 or the module, never by a client.",
+            "maxLength": 255,
+            "readOnly": true,
+            "type": "string"
+          },
+          "settled_kind": {
+            "description": "The kind of the principal that settled the step. Set by z0 or the module, never by a client.",
+            "maxLength": 40,
+            "readOnly": true,
+            "type": "string"
+          },
+          "settled_via": {
+            "description": "The accounts the principal that settled the step acted through. Set by z0 or the module, never by a client.",
+            "maxLength": 4000,
+            "readOnly": true,
+            "type": "string"
           },
           "status": {
             "default": "active",
@@ -8867,6 +9103,49 @@
                               "type": "string"
                             },
                             "body": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "settled": {
+                                  "description": "The claim of the last settle: {\"node\", \"landed\", \"outputs\"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
+                                  "x-z0-kind": "json"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "settle"
+                            },
+                            "resource": {
+                              "const": "flow_runs"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match",
+                            "body"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "body": {
                               "$ref": "#/components/schemas/flow_step_create"
                             },
                             "op": {
@@ -9795,6 +10074,7 @@
                               "restore",
                               "resume",
                               "retry",
+                              "settle",
                               "ship",
                               "terminate",
                               "update"
@@ -14742,6 +15022,220 @@
           }
         },
         "summary": "Retry flow run"
+      }
+    },
+    "/flow_runs/{id}/settle": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "settle_flow_run",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "settled": {
+                    "description": "The claim of the last settle: {\"node\", \"landed\", \"outputs\"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
+                    "x-z0-kind": "json"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/flow_run"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "settle",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "flow": {
+                "operationId": "get_flow",
+                "parameters": {
+                  "id": "$response.body#/flow_id"
+                }
+              },
+              "flow_steps": {
+                "operationId": "list_flow_steps",
+                "parameters": {
+                  "flow_run_id": "$response.body#/id"
+                }
+              },
+              "flow_version": {
+                "operationId": "get_flow_version",
+                "parameters": {
+                  "id": "$response.body#/flow_version_id"
+                }
+              },
+              "flow_waits": {
+                "operationId": "list_flow_waits",
+                "parameters": {
+                  "flow_run_id": "$response.body#/id"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the body is not valid, or the record cannot take the action from where it is (action_refused)"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a Unique field already has this value"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the body is larger than 4,259,840 bytes"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Content-Type is not JSON"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the hook of the resource refused the record, or the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "Settle flow run"
       }
     },
     "/flow_runs/{id}/terminate": {

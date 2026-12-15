@@ -203,6 +203,7 @@ CREATE TABLE "flows" (
   "title" text NULL,
   "description" text NULL,
   "activated_at" timestamptz NULL,
+  "schedule_started_at" timestamptz NULL,
   "trigger_type" text NULL,
   "one_run_per_record" boolean NULL,
   "active_version_id" uuid NULL,
@@ -270,6 +271,7 @@ CREATE TABLE "flow_runs" (
   "plan" jsonb NULL,
   "undoing" boolean NOT NULL,
   "due_at" timestamptz NULL,
+  "settled" jsonb NULL,
   "flow_id" uuid NULL,
   "flow_version_id" uuid NULL,
   PRIMARY KEY ("id")
@@ -313,6 +315,13 @@ CREATE TABLE "flow_steps" (
   "status" text NOT NULL,
   "outcome" jsonb NULL,
   "if_match" text NULL,
+  "sends" bigint NULL,
+  "sent_at" timestamptz NULL,
+  "last_sent_at" timestamptz NULL,
+  "settled_by" text NULL,
+  "settled_kind" text NULL,
+  "settled_via" text NULL,
+  "settled_at" timestamptz NULL,
   "flow_run_id" uuid NOT NULL,
   PRIMARY KEY ("id")
 );

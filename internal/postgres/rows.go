@@ -11,6 +11,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5"
@@ -53,6 +54,13 @@ func (tx *pgTx) readable(t *table) error {
 
 func (tx *pgTx) Get(resource, id string) (model.Record, bool, error) {
 	return tx.getBy(resource, id, "")
+}
+
+// Now is the database's now() in the transaction: the instant it began (model.NowFrom).
+func (tx *pgTx) Now() (time.Time, error) {
+	var t time.Time
+	err := tx.q.QueryRow(tx.ctx, "SELECT now()").Scan(&t)
+	return t.UTC(), err
 }
 
 // GetForShare is Get that holds a share lock on the row until the transaction ends: a write of it waits, so what the caller read is what it acts on.

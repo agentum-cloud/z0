@@ -146,8 +146,9 @@ func TestPatchActivatedAtIsGenerated(t *testing.T) {
 	})
 }
 
-// TestADueBeforeTheActivationIsRefused: the create of the run of a due instant before the activation of the version in force is 422 before_activation,
-// for a schedule and for a date, whichever row brings it; the first due instant after it is made.
+// TestADueBeforeTheActivationIsRefused: the create of the run of a date before the activation of the version in force is 422 before_activation, and of
+// a schedule's instant before the start of the flow's schedule (here the activation) 422 before_start, whichever row brings it; the first due
+// instant after it is made.
 func TestADueBeforeTheActivationIsRefused(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -161,7 +162,7 @@ func TestADueBeforeTheActivationIsRefused(t *testing.T) {
 		body := func(due time.Time) string {
 			return `{"flow_id":"` + sid + `","flow_version_id":"` + sv + `","trigger_key":"` + scheduleKey(sid, due) + `"}`
 		}
-		if code, b := create(body(act.Add(-time.Hour))); code != 422 || !strings.Contains(b, "before_activation") {
+		if code, b := create(body(act.Add(-time.Hour))); code != 422 || !strings.Contains(b, "before_start") {
 			t.Errorf("a schedule's instant an hour before the activation: %d %s", code, b)
 		}
 		if code, b := create(body(hourAfter(began))); code != 201 {

@@ -263,6 +263,70 @@ func TestActivateBetweenDuesOneRunEach(t *testing.T) {
 	})
 }
 
+// startOf is the start of the flow's schedule (flows.schedule_started_at), nil when it has none.
+func (w *flowWorld) startOf(fid string) any {
+	_, f := w.call("GET", "/flows/"+fid, "")
+	return f[fl.ScheduleStartKey]
+}
+
+// startedAt sets the start of the flow's schedule to at, as if it had begun then and no runner had fired since (the engine alone writes it).
+func (w *flowWorld) startedAt(fid string, at time.Time) {
+	w.t.Helper()
+	if _, err := w.pool.Exec(w.t.Context(), `UPDATE flows SET schedule_started_at = $2 WHERE id = $1`, fid, at); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// TestAScheduleIsTheFlows (Schedule handover_runs_missed_once; Go-must 8): the schedule is the flow's. A to B to A, all with a schedule and the engine
+// down since three hours before: the handovers keep the start, and the next fire runs the missed window once, under the version in force. A to B
+// with none to A: B ends the schedule (no start), and A starts a new one at its activation, which fires nothing that fell due before it. No client
+// writes the start.
+func TestAScheduleIsTheFlows(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		for _, c := range []struct {
+			name, b string
+			runs    int
+		}{{"all with a schedule", strings.Replace(hourly, `"1h"}]`, `"2h"}]`, 1), 1}, {"B with none", defOf(`{"stepId":"hold","delay":"1h"}`), 0}} {
+			t.Run(c.name, func(t *testing.T) {
+				w := newFlowWorld(t, mk)
+				fid, a, _ := w.scheduled("handover", hourly)
+				w.setNow(time.Now().Add(-4 * time.Hour)) // no delivery of the runner fires while the test moves the versions
+				if got := w.startOf(fid); got != flowStr(w.callFlow(fid), fl.ActivatedKey) {
+					t.Fatalf("the start %v is not the first activation", got)
+				}
+				began := time.Now().Add(-3 * time.Hour)
+				w.startedAt(fid, began)
+				b := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+c.b+`}`)
+				w.activateVersion(b)
+				if kept := w.startOf(fid) != nil; kept != (c.runs == 1) {
+					t.Fatalf("after B the start is %v", w.startOf(fid))
+				}
+				w.activateVersion(a)
+				if got := w.startOf(fid); c.runs == 0 && got != flowStr(w.callFlow(fid), fl.ActivatedKey) {
+					t.Fatalf("A over none: the start %v is not its activation", got)
+				}
+				now := time.Now()
+				w.setNow(now)
+				w.fired(a)
+				runs := w.runsOf(fid, 0)
+				if len(runs) != c.runs || c.runs == 1 && (runs[0]["trigger_key"] != scheduleKey(fid, hourAfter(now).Add(-time.Hour)) || runs[0]["flow_version_id"] != a) {
+					t.Fatalf("runs %v, want %d of the last instant before %s under A", w.keys(fid), c.runs, now)
+				}
+				if code, m := w.call("PATCH", "/flows/"+fid, `{"schedule_started_at":"2020-01-01T00:00:00Z"}`, "If-Match", w.etag("/flows/"+fid), "Content-Type", "application/merge-patch+json"); code != 400 {
+					t.Errorf("a client wrote the start: %d %v", code, m)
+				}
+			})
+		}
+	})
+}
+
+// callFlow is the flow as its api answers it.
+func (w *flowWorld) callFlow(fid string) map[string]any {
+	_, f := w.call("GET", "/flows/"+fid, "")
+	return f
+}
+
 // TestRetiredVersionEndsSchedule: the row of a version that is no longer in force makes no run and is done; the run's create refuses it too.
 func TestRetiredVersionEndsSchedule(t *testing.T) {
 	t.Parallel()

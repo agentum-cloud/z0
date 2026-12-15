@@ -557,8 +557,9 @@ func TestAHooksWriteInAStepIsJudgedAsTheFlow(t *testing.T) {
 	})
 }
 
-// TestTheKeyWindowEndsInOutcomeUnknown: a send whose answer never comes is sent again under the same key only inside the window the receiving app
-// remembers the key (flowKeyWindow, shortened here); past it the step is failed `outcome_unknown` and the run is an incident: a person decides.
+// TestTheKeyWindowEndsInOutcomeUnknown: a send whose answer never comes is sent again under the same key only while now + L < its first send + the
+// window the receiving app remembers the key (flowKeyWindow, shortened here; L twice the deadline of a send), by the database's clock; past it the step
+// is failed `outcome_unknown` and the run is an incident: a person decides. Every send is stamped on the row.
 func TestTheKeyWindowEndsInOutcomeUnknown(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -566,7 +567,8 @@ func TestTheKeyWindowEndsInOutcomeUnknown(t *testing.T) {
 		var keys []string
 		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
 		tuneOf(t).flowKeyWindow.Set(2500 * time.Millisecond)
-		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0) })
+		tuneOf(t).flowSendDeadline.Set(100 * time.Millisecond) // L = 200 ms
+		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0); tuneOf(t).flowSendDeadline.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method != "POST" || r.URL.Path != "/refunds" {
 				next.ServeHTTP(w, r)
@@ -585,7 +587,7 @@ func TestTheKeyWindowEndsInOutcomeUnknown(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
-		if time.Since(t0) < 2500*time.Millisecond {
+		if time.Since(t0) < 2300*time.Millisecond { // W - L
 			t.Errorf("the run ended inside the key window: %v", time.Since(t0))
 		}
 		st := w.steps(run)["mk"]
@@ -593,10 +595,12 @@ func TestTheKeyWindowEndsInOutcomeUnknown(t *testing.T) {
 		if st["status"] != fl.StepFailed || !strings.Contains(string(b), `"code":"outcome_unknown"`) {
 			t.Fatalf("the step: %v", st)
 		}
+		first, err1 := time.Parse(time.RFC3339Nano, flowStr(st, fl.SentAtKey))
+		last, err2 := time.Parse(time.RFC3339Nano, flowStr(st, fl.LastSentAtKey))
 		mu.Lock()
 		defer mu.Unlock()
-		if len(keys) < 2 {
-			t.Errorf("the send was not repeated inside the window: %v", keys)
+		if len(keys) < 2 || st[fl.SendsKey] != float64(len(keys)) || err1 != nil || err2 != nil || !last.After(first) || last.Add(200*time.Millisecond).After(first.Add(2500*time.Millisecond)) {
+			t.Errorf("the send was not repeated inside the window: %v; the row %v", keys, st)
 		}
 		for _, k := range keys {
 			if k != run+":mk:1" {

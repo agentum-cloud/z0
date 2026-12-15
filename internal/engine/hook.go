@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -114,6 +115,17 @@ func (h *hookReader) Get(resource, id string) (map[string]any, bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.rd.Get(resource, id)
+}
+
+// Now is the database's clock in the transaction of the write (model.NowFrom).
+func (h *hookReader) Now() (time.Time, error) {
+	c, ok := h.rd.tx.(interface{ Now() (time.Time, error) })
+	if h.done.Load() || !ok {
+		return time.Time{}, errReaderClosed
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return c.Now()
 }
 
 func (h *hookReader) List(resource string, limit int, conds ...model.Cond) ([]map[string]any, error) {

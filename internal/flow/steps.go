@@ -259,20 +259,32 @@ func (o Ops) Find(id string) (model.Operation, model.Resource, bool) {
 	return op.Operation, op.resource, ok
 }
 
-// stepHook lets the engine write a step: a new one starts active with no answer, and an answer is written once, for the step of the run and
-// the node it was made for; a delay is over when the database's clock says so, whichever clock the engine reads.
+// stepHook lets the engine write a step: a new one starts active with no answer and never sent, and an answer is written once, for the step of the
+// run and the node it was made for; a send is recorded before the request leaves (sent); a delay is over when the database's clock says so,
+// whichever clock the engine reads. The one write of a step that is not the engine's is the settle of a run (settledStep).
 // Law: FlowSteps.decided_in_order
-func stepHook(mayCreate hook) hook {
+func stepHook(mayCreate hook, send func() Sending) hook {
 	refuse := engineOnly(mayCreate)
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
+		if model.IsStep(req) {
+			return settledStep(ctx, req, rec)
+		}
 		if !isEngine(req) {
 			return refuse(ctx, req, rec)
+		}
+		if o, _ := rec["outcome"].(map[string]any); req.Old == nil || req.Old["outcome"] == nil {
+			if no, _ := o["no"].(map[string]any); no["code"] == OutcomeUnknown { // only the clock of the database says so, in sent
+				return model.FieldError{Field: "/outcome", Code: "server_field", Detail: "an outcome is unknown when the database's clock says the key's window is over"}
+			}
 		}
 		switch req.Op {
 		case model.OpCreate:
 			skipped := rec["status"] == StepSkipped && versionlife.SameJSON(rec["outcome"], map[string]any{"skipped": map[string]any{}}) // one write: no crash between the row and its answer
 			if !skipped && !endedAtCreate(rec) && (rec["status"] != StepActive || rec["outcome"] != nil) {
 				return model.FieldError{Field: "/status", Code: "bad_step", Detail: "a step starts active with no answer, skipped, the end of a wait, or a call refused before it was sent"}
+			}
+			if intOf(rec[SendsKey]) != 0 {
+				return model.FieldError{Field: "/" + SendsKey, Code: "server_field", Detail: "a step is made never sent: each send is recorded on its own, before it leaves"}
 			}
 			// the row of a step is made when it may send: a run that does not run makes none (a stop that commits between the settle of a wait and the
 			// row, or a pause, leaves the step unmade); the row of an undo is made for a step of the plan of a run that compensates
@@ -296,6 +308,9 @@ func stepHook(mayCreate hook) hook {
 			}
 			if o := req.Old["if_match"]; o != nil && !versionlife.SameJSON(o, rec["if_match"]) {
 				return model.FieldError{Field: "/if_match", Code: "answered", Detail: "the version a step sends is written once"}
+			}
+			if intOf(rec[SendsKey]) != intOf(req.Old[SendsKey]) {
+				return sent(ctx, req, rec, send())
 			}
 			if rec["status"] == StepCompleted {
 				return delayOver(ctx, req)
@@ -326,7 +341,7 @@ func endedAtCreate(rec map[string]any) bool {
 		if len(o) != 1 {
 			return false
 		}
-		return len(no) == 1 && (slices.Contains(WaitIncidents, code) || slices.Contains(EachIncidents, code)) || len(no) == 2 && no["status"] != nil && slices.Contains(CallRefusals, code)
+		return len(no) == 1 && (slices.Contains(WaitIncidents, code) || slices.Contains(EachIncidents, code)) || len(no) == 2 && no["status"] != nil && code != NotLanded && slices.Contains(CallRefusals, code)
 	}
 	return false
 }

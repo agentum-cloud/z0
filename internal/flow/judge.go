@@ -40,8 +40,12 @@ const (
 	CallOperationGone = "operation_gone" // the app no longer has the operation
 )
 
-// CallRefusals are the codes above.
-var CallRefusals = []string{CallNotAllowed, CallReadRefused, CallOperationGone}
+// NotLanded is the code of a step whose unknown outcome a person settled as not landed: a definite no, with no effect. `retry` sends it again
+// under the next try's key, and no compensation undoes it.
+const NotLanded = "not_landed"
+
+// CallRefusals are the codes of a call that made no effect, which no `expect` walks past: the three above and NotLanded.
+var CallRefusals = []string{CallNotAllowed, CallReadRefused, CallOperationGone, NotLanded}
 
 // MaxChain is the most ids a run's Via holds: the people and agents behind its starter and the flows between them. A run that would hold more is
 // an incident when it is driven, so a cycle of flows ends at the bound instead of running for ever.
