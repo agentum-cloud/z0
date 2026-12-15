@@ -457,6 +457,11 @@ func outboxReadOnly(t *testing.T, s model.Store) {
 	if !errors.Is(err, model.ErrReadOnly) {
 		t.Errorf("Claim in a View = %v, want ErrReadOnly", err)
 	}
+	var n int
+	err = s.View(t.Context(), func(tx model.Tx) (err error) { n, err = tx.PruneInstances(); return err })
+	if n != 0 || !errors.Is(err, model.ErrReadOnly) {
+		t.Errorf("PruneInstances in a View = %d, %v, want 0 and ErrReadOnly", n, err)
+	}
 }
 
 // claimRace: eight runners claim 200 messages at once under a lease that does not end; each message is held by one
