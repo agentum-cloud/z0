@@ -124,8 +124,8 @@ order's If-Match would pass after a line went from 900 to 1. `z0.To("order", Ord
 - it is a write of the order and nothing more: no hook and no table of the order is run (the table of the line decided), and no outbox message
   of the order is enqueued (the line's message says what was written; a consumer that wants the order reads it);
 - a write that is refused, or rolled back with its batch, bumps nothing;
-- there is no cascade: the order is not deleted with its lines (the key stays `ON DELETE NO ACTION`, and a delete of an order that live
-  lines name is 409 `referenced`). An opt-in cascade is for later;
+- `Part()` is no cascade: the order is not deleted with its lines (the key stays `ON DELETE NO ACTION`, and a delete of an order that live
+  lines name is 409 `referenced`), unless the edge also says `Cascade()` (see "Deleting");
 - the chain is followed: an order, its lines and the options of a line are a chain of `Part()` edges, and a write of an option bumps the line and the order, each once for the write (a record that two edges name, or that a cycle of resources comes back to, is bumped once, and the record written is not bumped by its own write). The Lean law `part_bumps_parent` is proved for one level, so the promise for a chain is that same bump at each level, held by tests, not by the proof.
 
 The order is a hot row: every writer of one of its lines updates it, and under SERIALIZABLE two concurrent writers of lines of one order
@@ -138,9 +138,12 @@ An order that also keeps its writers (`Writers() bool`, [schema.md](schema.md#wr
 
 ## Deleting
 
-A record that a live record names cannot be deleted: 409 `referenced` (restrict). There is no cascade yet (`OnDelete` is planned).
-Delete the children, then the parent; a parent with more than 100 dependants cannot go in one atomic call, so delete the children in
-batches first. A restore of the parent does not restore the children, and restoring a child whose parent is deleted is 400
+A record that a live record names cannot be deleted: 409 `referenced` (restrict, the default): delete the children, then the parent; a parent with more than 100 dependants cannot go in one atomic call, so
+delete the children in batches first. An
+edge declared `z0.To(...).Cascade()` deletes the children with the parent instead, each by its own delete, in the parent's transaction
+([schema.md](schema.md), "Edges"). The children of an edge have no cap on their number, so one request's cascade is bounded by its depth (more
+than 4 levels is 409 `referenced`) and by its time: the request's 30-second deadline cancels the statement, and a cascade that runs past it
+fails whole and deletes nothing. A restore of the parent does not restore the children, and restoring a child whose parent is deleted is 400
 `unknown_reference`. The count of a delete sees records the actor cannot (an accepted disclosure, [policy-reference.md](policy-reference.md#what-a-policy-does-not-do)).
 
 ## The frozen record

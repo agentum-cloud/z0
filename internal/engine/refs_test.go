@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -298,7 +299,7 @@ func TestARefusingChildOrARestrictReferrerFailsTheWholeDelete(t *testing.T) {
 
 // Law Reference.cascade_is_chain, SetWrite (18.7: the children of an edge are a set, with no cap of writes): a team with 1,000 badges loses them
 // all with it, and one with 1,001, past the maxInner of a Hook's writes, too; no badge is left live.
-func TestACascadeOfMoreThanMaxInnerIsReferencedAndTheBoundPasses(t *testing.T) {
+func TestACascadeOfMoreThanMaxInnerGoesWhole(t *testing.T) {
 	t.Parallel()
 	rs, s := cascadeApp(t)
 	teamWith := func(n int) (team string) {
@@ -378,6 +379,51 @@ func TestACascadePastMaxDepthIsReferenced(t *testing.T) {
 			t.Errorf("a delete of a root with %d generations below it: %v", c.levels, err)
 		}
 	}
+}
+
+// Law Reference.cascade_is_chain (C2 after 18.7): the children of an edge have no cap on their number, so one request's cascade is bounded by its
+// depth (TestACascadePastMaxDepthIsReferenced) and by its time: the request's context, whose deadline (30 s, cli.go requestTimeout) cancels the
+// statement on the server. A cascade whose context ends while it runs fails at its next statement and writes nothing: the team and every badge
+// stay live.
+func TestACascadeEndsWithItsRequestsContextAndWritesNothing(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var judged atomic.Int32
+	rs := model.Link([]model.Resource{
+		{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}},
+		{Name: "badge", Plural: "badges", // the request's context ends while its badges are judged: a deadline that passes in the cascade
+			Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+				if req.Op == model.OpDelete {
+					if judged.Add(1) == 10 {
+						cancel()
+					}
+				}
+				return model.Allow(), nil
+			},
+			Fields: []model.Field{{Name: "team_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true}}},
+	})
+	s := testdb.NewStore(t, rs...)
+	var team string
+	var all [][2]string
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		team = created(t, tx, rs, "team", model.Record{})
+		all = [][2]string{{"team", team}}
+		for range 1000 {
+			rec := model.NewRecord(model.Record{"team_id": team}, model.Stamp{})
+			if err := tx.Insert("badge", rec); err != nil {
+				return err
+			}
+			all = append(all, [2]string{"badge", rec["id"].(string)})
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteIn(t, ctx, s, rs, "team", team); err == nil || judged.Load() < 10 {
+		t.Fatalf("a cascade of 1,000 badges whose context ended after %d judgements: %v, want an error", judged.Load(), err)
+	}
+	liveAll(t, s, true, all...)
 }
 
 // deleteIn runs the delete of the record id of resource in its own transaction.
@@ -525,7 +571,7 @@ func TestACascadeLeavesNoLiveKidWhenTheRequestAlreadyWroteIt(t *testing.T) {
 
 // Law Reference.cascade_is_chain, SetWrite (18.7): the children of a cascade count against no bound of writes, a request's either (a /batch's
 // operations, [engine.WithBudget]): two teams of 600 badges each go in one budget as they go one by one.
-func TestTheBoundOfACascadeIsTheRequestsNotEachWrites(t *testing.T) {
+func TestTwoCascadesInOneBudgetCountAgainstNoCap(t *testing.T) {
 	t.Parallel()
 	rs, s := cascadeApp(t)
 	var teams [2]string

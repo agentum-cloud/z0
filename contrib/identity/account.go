@@ -175,8 +175,8 @@ var passwordBody = z0.Body{
 // own login): the current password or a fresh login, a new password of 8 to 1024 bytes. One transaction reads the token again, makes the action
 // (the rows of the app judge it) with the instant of the credential change (credentials_changed_at, as a reset: Accounts.credReset), sets the hash and
 // revokes the user's other sessions (the caller's family stays). The keys, the consents and the links to other providers' sign-ins made before the
-// instant stop authenticating at the commit, and are deleted after it ([Module.endLeftKeys]): a password changed because another held it must not
-// leave that one's key or sign-in. The same transaction revokes every live token of an application of the person ([revokeClientTokens]), so they
+// instant are deleted in the same transaction ([Module.cutRows]; a refused delete fails the change whole): a password changed because another held
+// it must not leave that one's key or sign-in. The same transaction revokes every live token of an application of the person ([revokeClientTokens]), so they
 // end at the commit and the person consents again; the deleted grants only tidy (the trigger grant_ended). The address is told through the mail plugin: the notice is a row of `mail` in the same transaction. 204. The password is in no record, event, outbox row or error.
 func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownBearer(w, r)

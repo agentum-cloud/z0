@@ -284,6 +284,26 @@ func TestAMintAtOrBelowTheCutIsRefused(t *testing.T) {
 	}
 }
 
+// Offboard (a pending key's activate is not modelled: this Go test): the activate of a pending key stamped at or below its user's cut (a cut an
+// hour ahead, as a replica whose clock lags it) is refused by the same trigger, in the activate's transaction: no value is shown and the key stays
+// pending, with no digest.
+func TestAnActivateAtOrBelowTheCutIsRefused(t *testing.T) {
+	t.Parallel()
+	r := pendingRig(t)
+	annID, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	pending := s(r.mint(t, acc, keyBody("agent"), 201), "id")
+	setTable(t, r.srv.URL, "api_key", rowsTable("", allowAllRow))
+	r.sql(t, `UPDATE users SET credentials_changed_at = now() + interval '1 hour' WHERE id = $1`, annID)
+	_, _, h := r.do(t, "GET", "/api_keys/"+pending, acc, "")
+	if c, out, _ := r.do(t, "POST", "/api_keys/"+pending+"/activate", acc, "{}", "If-Match", h.Get("ETag")); c < 400 || s(out, "digest") != "" {
+		t.Errorf("an activate at or below the cut: %d %v, want a refusal and no value", c, out)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+pending+`' AND status = 'pending' AND digest IS NULL AND deleted_at IS NULL`); n != 1 {
+		t.Error("the key is not pending with no digest after a refused activate")
+	}
+}
+
 // A key made at the very instant of the stamp is refused by the verifier, and Prune ends it.
 func TestAKeyMadeAtTheStampIsRefusedAndPruned(t *testing.T) {
 	t.Parallel()

@@ -13,7 +13,7 @@ import (
 
 // Law Reference.cascade_is_chain, SetWrite (18.7: the children of a cascade count against no bound of writes, a request's either): two customers
 // of 600 lines each go in one batch, every line with them.
-func TestABatchBoundsTheCascadesOfAllItsOperationsTogether(t *testing.T) {
+func TestABatchOfTwoCascadesOf600GoesWhole(t *testing.T) {
 	t.Parallel()
 	cust := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String}}}
 	line := model.Resource{Name: "line", Plural: "lines", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer", Filter: true, Cascade: true}}}
