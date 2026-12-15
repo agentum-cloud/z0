@@ -210,14 +210,14 @@ func TestResendCarriesNoPair(t *testing.T) {
 	}
 }
 
-// Law: Accounts.link_needs_both. With no row for the module's get of a user (identity-reads-users) the link a door makes can never be written: the verify of
-// a sign-up with a proof answers 403, verifies nothing, links nothing and leaves the code unspent; an accept with a proof answers 403 and leaves the invitation
-// pending. With the row back, the same code verifies and links.
-func TestDoorsWithoutTheUsersRowRefuseTheLink(t *testing.T) {
+// Law: Accounts.link_needs_both. The link a door makes needs the module's get of the user (identity-reads-users), a Need of the start (G5e): a version
+// of the table of user without that row is refused at its activation (422) and the table in force stays, so the doors keep linking: a sign-up with a
+// proof verifies and links, and nothing is ever half-written.
+func TestATableWithoutTheUsersRowIsRefusedAndTheDoorsKeepLinking(t *testing.T) {
 	t.Parallel()
 	r := newProviderInviteRig(t)
 	d, lv := linkWorld(r.tokRig)
-	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleEndsOthers))
+	putTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleEndsOthers), 422)
 	const email = "new@example.com"
 	c, out := r.signupProof(t, email, d.token(idpIssuer, "s-new", ""), "")
 	if c != 202 {
@@ -225,25 +225,8 @@ func TestDoorsWithoutTheUsersRowRefuseTheLink(t *testing.T) {
 	}
 	code := r.mails.next(t).Code
 	id := r.userID(t, email)
-	if c, ans := r.prove(t, s(out, "challenge"), email, "verify", code, ""); c != 403 || s(ans, "code") != "forbidden" {
-		t.Errorf("the verify without the row: %d %v, want 403 forbidden", c, ans)
-	}
-	if n := r.count(t, `SELECT count(*) FROM users WHERE id = '`+id+`' AND email_verified_at IS NULL`); n != 1 || r.liveLinks(t, id) != 0 {
-		t.Errorf("the refused verify verified the address (%d unverified) or linked (%d)", n, r.liveLinks(t, id))
-	}
-	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE email = '`+email+`' AND (used_at IS NOT NULL OR attempts <> 0)`); n != 0 {
-		t.Error("the refused verify spent or counted the code")
-	}
-	inv, tok := r.invite(t, "inv@example.com")
-	if c, out := r.acceptVia(t, tok, rigClientID, d.token(idpIssuer, "s-inv", "")); c != 403 || s(out, "code") != "forbidden" {
-		t.Errorf("an accept with a proof: %d %v, want 403 forbidden", c, out)
-	}
-	if st, h := r.state(t, inv); st != "pending" || !h || r.userCount(t, "inv@example.com") != 0 {
-		t.Errorf("the refused accept wrote: %s %v", st, h)
-	}
-	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleEndsOthers, moduleReadsUsers))
 	if c, ans := r.prove(t, s(out, "challenge"), email, "verify", code, ""); c != 200 {
-		t.Fatalf("the verify once the row is back: %d %v, want 200", c, ans)
+		t.Fatalf("the verify under the table in force: %d %v, want 200", c, ans)
 	}
 	if r.liveLinks(t, id) != 1 || !actsAs(t, lv, d.token(idpIssuer, "s-new", ""), id) {
 		t.Error("the pair is not linked after the verify")

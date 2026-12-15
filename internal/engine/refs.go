@@ -64,7 +64,8 @@ const flowRun = "flow_run"
 // catches a row a migration left without a live target.
 // A target the write names (a create, or a Ref it changes) is asked the token's get scope of its resource as well as its rule. A target
 // the record already named (old, the same value) is no choice of the client: the action's own scope covers that read, and only the
-// rule of the target is asked.
+// rule of the target is asked; when the rule refuses a kept target that is live, the write is a refusal (403), never a 400 that calls the
+// live target absent.
 // ponytail: a patch of one field reads every Ref of the record; read only the changed ones when a hot path shows it.
 // Law: Reference.step_preserves
 func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec model.Record) error {
@@ -117,6 +118,13 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec m
 			}
 		}
 		if !seen {
+			if key.kept { // the record already names a target that is live: the rows keep the actor from it, so the write is refused, never told the target is absent
+				if _, live, err := GetLive(tx, f.Target, id); err != nil {
+					return err
+				} else if live {
+					return &model.Refusal{Resource: f.Target}
+				}
+			}
 			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeUnknownReference, Detail: fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)})
 		}
 	}

@@ -163,7 +163,8 @@ What some rows must say, because the code asks them:
   tested first, then the old one: a visible record that a patch would move out of reach answers 403, one whose old
   state is outside it answers 404.
 - **every id a write names** (check A): a `Ref` must name a record the actor can *get*, under the table of the target's own
-  resource. One they cannot get, a closed resource or an absent one all answer 400 `unknown_reference`, as if absent.
+  resource. One they cannot get, a closed resource or an absent one all answer 400 `unknown_reference`, as if absent, when the write
+  names it; an edge the record already named, that is live and that the rows hide from the actor, is 403.
 - `POST /batch` and the MCP `run` tool call the same code as the resource paths: a delete a table refuses is refused in a batch item
   (403, and the batch is rolled back) and through MCP as it is on `DELETE`.
 
@@ -689,7 +690,7 @@ A policy kept as data leaves no rule of who may do what in Go. What remains is m
   accepted. A `Unique()` value is global. For a value that is unique within a company, declare a unique tuple that includes the company
   (`Indexes()` with the edge to it): it works today, and the per-company index costs little (30 MB against 21 MB at 1,000,000 rows, at the same speed).
   A record whose edge names a target that has left the actor's reach can still be read and deleted, but a PATCH of any field and a PUT
-  answer 400 `unknown_reference` ([relations.md](relations.md#the-frozen-record)).
+  answer 403 ([relations.md](relations.md#the-frozen-record)).
 - **A table cannot tell a deleted record from a live one.** No row field says `include_deleted`, and `deleted_at` is not in the
   vocabulary of a resource: the rows that judge a live record judge a deleted one, by its other fields. So a list with
   `include_deleted` and a get agree on every record (what a list shows, a get answers 200, and what it leaves out, a get refuses

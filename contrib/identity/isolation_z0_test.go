@@ -18,7 +18,7 @@ func TestAnOAuthClientTokenIsRefusedOnEveryAccountRoute(t *testing.T) {
 	login := s(tk, "access_token")
 	clientTok := "z0at_" + strings.Repeat("Q", 43)
 	r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id)
-		SELECT sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'access', gen_random_uuid(), actor, scopes, audience, now(), amr, now() + interval '1 hour', 'person', 'client-1', 'client-1', gen_random_uuid()
+		SELECT sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'access', gen_random_uuid(), actor, scopes, audience, now(), amr, now() + interval '1 hour', 'person', 'client-1', 'client-1', NULL
 		FROM identity.token WHERE kind = 'access' AND client_id IS NULL LIMIT 1`, clientTok)
 	if p, err := r.m.Verify(context.Background(), clientTok); err != nil || p.Claims["client_id"] != "client-1" {
 		t.Fatalf("the client token does not verify: %+v %v", p, err)

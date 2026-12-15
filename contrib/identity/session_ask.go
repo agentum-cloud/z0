@@ -44,7 +44,7 @@ func (Session) Fields() []z0.Field {
 		z0.String("client").MaxLen(255).Optional().Comment("Asked only: the OAuth client the login is made for; empty for a login of the user's own. A client's tokens make no record."),
 		z0.String("amr").MaxLen(100).Generated().Comment("The methods of the login, separated by spaces (RFC 8176), as the newest token of the family says."),
 		z0.Time("last_used_at").Generated().Comment("When the session was made."),
-		z0.Time("expires_at").Generated().Comment("When the family's tokens end: the longest of them at the login, lowered to the instant the last live token is revoked."),
+		z0.Time("expires_at").Generated().Comment("When the family's tokens end: the longest of them at the login, raised by each refresh to the end of its new token, lowered to the instant the last live token is revoked."),
 	}
 }
 
@@ -70,7 +70,10 @@ func (Session) Hook() z0.Hook {
 		case req.Op == z0.OpCreate && req.Handler != moduleName:
 			return errors.New("a session is made by a login of the module, not here")
 		case req.Op == z0.OpDelete && req.Handler != moduleName && !endsFresh(ctx, req):
-			uid, _ := req.Old["user_id"].(string)
+			uid, ok := req.Old["user_id"].(string)
+			if !ok || uid == "" {
+				return z0.StepUp(int(reauthWindow.Seconds())) // a record that names no user is no record of a deleted one: fail closed
+			}
 			_, live, err := z0.ReaderFrom(ctx).Get("user", uid) // raw and live: the user's own delete is stored when its cascade runs
 			if err != nil {
 				return err

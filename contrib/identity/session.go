@@ -666,8 +666,8 @@ var linksToPrune = `created_at <= ` + cutK("login_identities.user_id")
 // every reader already, as a key is; the deletes after the commit of the change that failed or were cut short left it).
 var grantsToPrune = `revoked_at IS NULL AND updated_at <= ` + cutK("oauth_grants.actor_id")
 
-// sessionsToPrune picks the live session records Prune deletes: one whose family has lapsed (expires_at is the longest of its tokens, lowered to the
-// instant the last live one was revoked). A record is never deleted otherwise, and the cascade of a user's delete ends at most the writes one Do
+// sessionsToPrune picks the live session records Prune deletes: one whose family has lapsed (expires_at is the longest of its tokens, raised by each refresh
+// (the trigger identity.session_extend) and lowered to the instant the last live one was revoked). A record is never deleted otherwise, and the cascade of a user's delete ends at most the writes one Do
 // holds (writesPerDo): without this a user with more logins than that could never be deleted.
 const sessionsToPrune = `expires_at <= now()`
 

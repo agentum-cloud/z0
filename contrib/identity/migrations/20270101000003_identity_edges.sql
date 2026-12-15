@@ -3,7 +3,7 @@
 -- ends their sessions, keys, grants and links, each judged by the rows (docs/identity.md "Deleting a user"). Each column is renamed, converted and
 -- given its foreign key and the edge's index only when the old column is there, so a database that has the new shape is left as it is. A row that names
 -- no user (or no client) is deleted: such a row never verified or acted, since every verifier joins the user. A machine client whose actor is no user
--- stays as a deleted row with no actor. oauth_clients.owner (who registered the client; created_by says it) is dropped. The foreign key of
+-- stays as a deleted row with no actor, and its secret and grants are deleted; a live session, key or grant of a user who is deleted already is deleted too. oauth_clients.owner (who registered the client; created_by says it) is dropped. The foreign key of
 -- identity.token.grant_id acts only at a hard erase of a grant (a grant is soft-deleted, and its tokens are revoked by identity.grant_ended).
 -- Apply after the migrations that create the tables sessions, api_keys and, for a provider, oauth_clients, oauth_client_secrets and oauth_grants.
 
@@ -11,6 +11,7 @@
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'sessions' AND column_name = 'user') THEN
+    UPDATE public.sessions s SET deleted_at = now() WHERE s.deleted_at IS NULL AND EXISTS (SELECT 1 FROM public.users u WHERE u.id::text = lower(s."user") AND u.deleted_at IS NOT NULL); -- the trigger revokes the family
     DELETE FROM public.sessions s WHERE s."user" !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id::text = lower(s."user"));
     ALTER TABLE public.sessions RENAME COLUMN "user" TO user_id;
     ALTER TABLE public.sessions ALTER COLUMN user_id TYPE uuid USING user_id::uuid;
@@ -23,6 +24,7 @@ END $$;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'api_keys' AND column_name = 'actor') THEN
+    UPDATE public.api_keys k SET deleted_at = now() WHERE k.deleted_at IS NULL AND EXISTS (SELECT 1 FROM public.users u WHERE u.id::text = lower(k.actor) AND u.deleted_at IS NOT NULL);
     DELETE FROM public.api_keys k WHERE k.actor !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id::text = lower(k.actor));
     ALTER TABLE public.api_keys RENAME COLUMN actor TO actor_id;
     ALTER TABLE public.api_keys ALTER COLUMN actor_id TYPE uuid USING actor_id::uuid;
@@ -36,6 +38,7 @@ END $$;
 DO $$
 BEGIN
   IF to_regclass('public.oauth_grants') IS NOT NULL AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_grants' AND column_name = 'actor') THEN
+    UPDATE public.oauth_grants g SET deleted_at = now() WHERE g.deleted_at IS NULL AND EXISTS (SELECT 1 FROM public.users u WHERE u.id::text = lower(g.actor) AND u.deleted_at IS NOT NULL); -- the trigger revokes its tokens
     DELETE FROM identity.token t WHERE t.grant_id IN (SELECT g.id FROM public.oauth_grants g
       WHERE g.actor !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id::text = lower(g.actor)));
     DELETE FROM public.oauth_grants g WHERE g.actor !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id::text = lower(g.actor));
@@ -46,6 +49,15 @@ BEGIN
     ALTER INDEX IF EXISTS public.oauth_grants_actor_client_id_audience_key RENAME TO oauth_grants_actor_id_client_id_audience_key;
   END IF;
   IF to_regclass('public.oauth_clients') IS NOT NULL AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_clients' AND column_name = 'actor') THEN
+    -- the secret and the grants of a machine client that is deleted here go with it (a grant's trigger revokes its tokens)
+    IF to_regclass('public.oauth_client_secrets') IS NOT NULL AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'oauth_client_secrets' AND column_name = 'client') THEN
+      UPDATE public.oauth_client_secrets sec SET deleted_at = coalesce(sec.deleted_at, now()) WHERE sec.deleted_at IS NULL AND sec."client" IN (SELECT c.id::text FROM public.oauth_clients c
+        WHERE c.actor IS NOT NULL AND (c.actor !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id::text = lower(c.actor))));
+    END IF;
+    IF to_regclass('public.oauth_grants') IS NOT NULL THEN
+      UPDATE public.oauth_grants g SET deleted_at = now() WHERE g.deleted_at IS NULL AND g.client_id IN (SELECT c.client_id FROM public.oauth_clients c
+        WHERE c.actor IS NOT NULL AND (c.actor !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id::text = lower(c.actor))));
+    END IF;
     UPDATE public.oauth_clients c SET actor = NULL, deleted_at = coalesce(c.deleted_at, now())
       WHERE c.actor IS NOT NULL AND (c.actor !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' OR NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id::text = lower(c.actor)));
     UPDATE public.oauth_clients SET actor = NULL WHERE actor = '';

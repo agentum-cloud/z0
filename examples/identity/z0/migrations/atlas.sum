@@ -96,3 +96,4 @@ h1:WCB/icoVgr9w/8Y4TSOeo6HrV9/az4yTQDxUb+xu7Qg=
 20270109000001_outbox_message.sql h1:Ss5nS8OfEix8q+4jsuX5lO3CY7n7dhIYO7m0AqcK818=
 20270109000002_identity_client_metadata_resource.sql h1:drAsplZfjttfqEfSNBh84/ys1go0at5hXIlmMDYuEjM=
 20270110000000_identity_edges.sql h1:S2p/N2O2ux+5/M50ZdWFcKXCm6vlnuPd81acZmPuU9s=
+20270110000001_identity_session_extend.sql h1:8hBfCH+uaBW67tCXSs8RrM1VrpnVHVYyZAfz1EVcBpk=

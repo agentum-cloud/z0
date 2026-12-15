@@ -229,24 +229,37 @@ func cmpOr(a, b string) string {
 	return b
 }
 
-// Prune ends the session records whose family has lapsed, so a user's delete never meets more of them than one Do holds: a lapsed record is deleted
-// (with its outbox row), a live one stays.
+// Prune ends the session records whose family has lapsed, so a user's delete never meets more of them than one Do holds: a lapsed record (its last live
+// token revoked: a logout) is deleted (with its outbox row), a live one stays, and so does the record of a family that refreshes still, whose first
+// window has passed: each refresh raises the record to the end of the new refresh token (G5e review H1), so the family is not revoked under its user.
 func TestPruneEndsLapsedSessionRecords(t *testing.T) {
 	t.Parallel()
 	heard := withHandler(z0.Handler{Name: "heard", Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
 	r := newAppRig(t, nil, nil, append(ownSeed(noteTable), heard))
 	_, first := r.user(t, "ann@example.com")
 	_, second := r.do2(t, "ann@example.com")
-	lapsed, kept := r.family(t, s(first, "access_token")), r.family(t, second)
-	r.exec(t, `UPDATE sessions SET expires_at = now() - interval '1 hour' WHERE id = $1`, lapsed)
+	_, refreshing := r.user(t, "bob@example.com")
+	lapsed, kept, refreshed := r.family(t, s(first, "access_token")), r.family(t, second), r.family(t, s(refreshing, "access_token"))
+	r.exec(t, `UPDATE identity.token SET revoked_at = now() WHERE family = $1`, lapsed)              // a logout: the mirror lowers the record to now
+	r.exec(t, `UPDATE sessions SET expires_at = now() - interval '1 hour' WHERE id = $1`, refreshed) // the first window of the login has passed, its refresh token is live
+	next := r.rotate(t, s(refreshing, "refresh_token"))
+	if next == nil {
+		t.Fatal("the refresh of a live family was refused")
+	}
+	if n := r.count(t, `SELECT count(*) FROM sessions WHERE id = '`+refreshed+`' AND expires_at > now() + interval '1 day'`); n != 1 {
+		t.Errorf("the refresh did not raise the record to the end of the family (%d)", n)
+	}
 	if _, err := r.m.Prune(r.app.Context(context.Background())); err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
 	if n := r.count(t, `SELECT count(*) FROM sessions WHERE id = '`+lapsed+`' AND deleted_at IS NOT NULL`); n != 1 {
 		t.Errorf("the lapsed record is not deleted (%d)", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM sessions WHERE id = '`+kept+`' AND deleted_at IS NULL`); n != 1 {
-		t.Errorf("the live record was deleted (%d live)", n)
+	if n := r.count(t, `SELECT count(*) FROM sessions WHERE id IN ('`+kept+`', '`+refreshed+`') AND deleted_at IS NULL`); n != 2 {
+		t.Errorf("a live record was deleted (%d of 2 live)", n)
+	}
+	if r.rotate(t, s(next, "refresh_token")) == nil {
+		t.Error("the refreshed family was revoked by Prune: the next refresh was refused")
 	}
 	if n := r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'session' AND op = 'delete' AND record_id = '`+lapsed+`'`); n != 1 {
 		t.Errorf("%d outbox rows of the lapsed record's delete, want 1", n)

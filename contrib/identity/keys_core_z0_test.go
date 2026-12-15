@@ -277,6 +277,39 @@ func TestAPersonsKeyIsActivatedByItsOwnActorOnly(t *testing.T) {
 	}
 }
 
+// An activator the rows let activate an agent's key, whose rows do not let them get the agent's user, is refused (403, the key stays pending): the answer
+// follows the rows, never a 400 unknown_reference that calls the live account absent. With the row that reads the user the same activate is 200.
+func TestAnActivatorWhoMayNotGetTheKeysUserIsRefusedNotToldItIsAbsent(t *testing.T) {
+	t.Parallel()
+	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, anyPersonReadsKeys, moduleEndsKeys), noteTable))
+	botID, bot := r.user(t, "bot@example.com")
+	bobID, bob := r.user(t, "bob@example.com")
+	r.edit.Store(func(p z0.Principal) z0.Principal {
+		if p.Actor == botID {
+			p.Kind = z0.KindAgent
+		}
+		return p
+	})
+	botKey := s(r.mint(t, s(bot, "access_token"), keyBody("agent"), 201), "id")
+	setTable(t, r.srv.URL, "api_key", rowsTable("", ownKeyReads, ownKeyWrites, personMints, agentMints, anyPersonReadsKeys, activatesKeys(bobID), moduleEndsKeys))
+	activate := func() (int, map[string]any) {
+		t.Helper()
+		_, _, h := r.do(t, "GET", "/api_keys/"+botKey, s(bob, "access_token"), "")
+		c, got, _ := r.do(t, "POST", "/api_keys/"+botKey+"/activate", s(bob, "access_token"), "{}", "If-Match", h.Get("ETag"))
+		return c, got
+	}
+	if c, got := activate(); c != 403 || s(got, "digest") != "" || s(got, "code") == "unknown_reference" {
+		t.Errorf("the activate of a key whose user the activator may not get: %d %v, want 403 and no key", c, got)
+	}
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+botKey+`' AND status = 'pending' AND digest IS NULL`); n != 1 {
+		t.Error("a refused activate changed the key")
+	}
+	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, personReadsUsers, moduleWritesUser, moduleEndsOthers, moduleReadsUsers)) // the control
+	if c, got := activate(); c != 200 || !strings.HasPrefix(s(got, "digest"), "z0k_") {
+		t.Errorf("the activate with the row that reads the user: %d %v, want the key once", c, got)
+	}
+}
+
 // Only a login's own request makes or activates a key: a z0.Do of any handler (the module's own, for a person or for no one, or another module's)
 // is refused, though the rows (here: every action allowed) let it: for a person it is the Hook's 403 (z0.ErrForbidden), for a handler with no
 // caller core's own refusal of a key with no one to show it to; nothing is stored. The same body by the person over HTTP is made.
