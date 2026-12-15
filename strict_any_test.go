@@ -254,8 +254,9 @@ func TestAStrictFieldNoActionSetsHoldsInAWritersPatchAndMovesByABatchAction(t *t
 	})
 }
 
-// Badge holds, where the get row of its table hides them, a Strict Bool no action sets (vip, promote's Input), an Immutable Int and a
-// HookSet String its Hook fills on the create. Lanyard is the same record under another table.
+// Badge holds a Strict Bool no action sets (vip, promote's Input), an Immutable Int and a HookSet String its Hook fills on the create.
+// Lanyard, Medal and Pennant are the same record under other tables: the get row of a badge's and a lanyard's table hides the three, a
+// medal's and a pennant's shows them.
 type Badge struct{ Schema }
 
 func (Badge) Fields() []Field {
@@ -279,47 +280,73 @@ func (Lanyard) Fields() []Field   { return Badge{}.Fields() }
 func (Lanyard) Actions() []Action { return Badge{}.Actions() }
 func (Lanyard) Hook() Hook        { return Badge{}.Hook() }
 
+type Medal struct{ Schema }
+
+func (Medal) Fields() []Field   { return Badge{}.Fields() }
+func (Medal) Actions() []Action { return Badge{}.Actions() }
+func (Medal) Hook() Hook        { return Badge{}.Hook() }
+
+type Pennant struct{ Schema }
+
+func (Pennant) Fields() []Field   { return Badge{}.Fields() }
+func (Pennant) Actions() []Action { return Badge{}.Actions() }
+func (Pennant) Hook() Hook        { return Badge{}.Hook() }
+
 // hiddenTable is the table of res whose get and list row shows note alone, and whose other row allows the actions writes (a JSON list).
-func hiddenTable(res, writes string) string {
+func hiddenTable(res, writes string) string { return guardTable(res, `,"fields":["note"]`, writes) }
+
+// guardTable is the table of res whose get and list row gives then (`,"fields":[...]`, or "" for every field), and whose other row allows
+// the actions writes (a JSON list).
+func guardTable(res, then, writes string) string {
 	return `{"name":"m-` + res + `","resource":"` + res + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` +
-		`{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow","fields":["note"]}},` +
+		`{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"` + then + `}},` +
 		`{"key":"write","when":{"field":"$request.action","in":` + writes + `},"then":{"effect":"allow"}}]}}`
 }
 
+// guards are the three guarded fields of a Badge: a wrong guess of its stored value, the right one and the code of the guard.
+var guards = []struct{ field, wrong, right, code string }{
+	{"vip", `false`, `true`, model.CodeMoveRefused},
+	{"imm", `41`, `42`, model.CodeImmutable},
+	{"hs", `"abd"`, `"abc"`, model.CodeGenerated},
+}
+
+// promoted is a record of plural made with imm 42 (its Hook sets hs "abc") and promoted to vip, and its URL.
+func promoted(t *testing.T, url, plural string) string {
+	t.Helper()
+	c, _, b := hdo(t, "POST", url+"/"+plural, `{"imm":42}`)
+	if c != 201 {
+		t.Fatalf("create a %s: %d %s", plural, c, b)
+	}
+	one := url + "/" + plural + "/" + idOf(t, b)
+	if c, _, b := hdo(t, "POST", one+"/promote", `{"vip":true}`, "If-Match", `"1"`); c != 200 {
+		t.Fatalf("promote a %s: %d %s", plural, c, b)
+	}
+	return one
+}
+
 // D235 (review H-1 and M-1 of 18.62): the guards that compare a write with the stored value (a Strict field no action sets, an Immutable
-// field, a HookSet field) answer after the rule and the version. A caller whose table hides the field and refuses the patch (a badge) gets
-// the rule's 403 whatever the guess and whatever its If-Match; a caller the rule lets patch (a lanyard) gets the 412 of a stale If-Match
-// whatever the guess, then the guard's 400 for a changed value and a 200 for the stored one.
-func TestAGuardOfAHiddenFieldAnswersAfterTheRuleAndTheVersion(t *testing.T) {
+// field, a HookSet field) answer after the rule and the version, on a field the caller's mask shows. A caller the rule refuses the patch (a
+// medal) gets the rule's 403 whatever the guess and whatever its If-Match; a caller the rule lets patch (a pennant) gets the 412 of a stale
+// If-Match whatever the guess, then the guard's 400 for a changed value and a 200 for the stored one.
+func TestAGuardAnswersAfterTheRuleAndTheVersion(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		seed := WithSeed([]byte("[" + hiddenTable("badge", `["create","promote"]`) + "," + hiddenTable("lanyard", `["create","promote","patch"]`) + "]"))
-		_, ts := mk(t, []Interface{Badge{}, Lanyard{}}, seed)
-		for _, plural := range []string{"badges", "lanyards"} {
-			c, _, b := hdo(t, "POST", ts.URL+"/"+plural, `{"imm":42}`)
-			if c != 201 {
-				t.Fatalf("create a %s: %d %s", plural, c, b)
-			}
-			one := ts.URL + "/" + plural + "/" + idOf(t, b)
-			if c, _, b := hdo(t, "POST", one+"/promote", `{"vip":true}`, "If-Match", `"1"`); c != 200 {
-				t.Fatalf("promote a %s: %d %s", plural, c, b)
-			}
+		seed := WithSeed([]byte("[" + guardTable("medal", "", `["create","promote"]`) + "," + guardTable("pennant", "", `["create","promote","patch"]`) + "]"))
+		_, ts := mk(t, []Interface{Medal{}, Pennant{}}, seed)
+		for _, plural := range []string{"medals", "pennants"} {
+			one := promoted(t, ts.URL, plural)
 			rec, v := getMeter(t, one)
-			if rec["vip"] != nil || rec["imm"] != nil || rec["hs"] != nil {
-				t.Fatalf("the get of a %s shows a hidden field: %v", plural, rec)
+			if rec["vip"] != true || fmt.Sprint(rec["imm"]) != "42" || rec["hs"] != "abc" {
+				t.Fatalf("the get of a %s hides a field: %v", plural, rec)
 			}
-			for _, g := range []struct{ field, wrong, right, code string }{
-				{"vip", `false`, `true`, model.CodeMoveRefused},
-				{"imm", `41`, `42`, model.CodeImmutable},
-				{"hs", `"abd"`, `"abc"`, model.CodeGenerated},
-			} {
+			for _, g := range guards {
 				for _, guess := range []string{g.wrong, g.right} {
 					body := `{"` + g.field + `":` + guess + `}`
 					for _, ifMatch := range []string{`"99"`, v} {
 						c, _, b := hdo(t, "PATCH", one, body, "If-Match", ifMatch, "Content-Type", "application/merge-patch+json")
 						want, code := 403, ""
 						switch {
-						case plural == "badges":
+						case plural == "medals":
 						case ifMatch != v:
 							want = 412
 						case guess == g.wrong:
@@ -336,6 +363,80 @@ func TestAGuardOfAHiddenFieldAnswersAfterTheRuleAndTheVersion(t *testing.T) {
 					}
 				}
 			}
+		}
+	})
+}
+
+// Review M-2 of 18.62: a field the caller's mask hides is outside its write. A patch that names one (by PATCH, a /batch patch or Tx.Patch)
+// gets the answer of a member that is no field of the resource, whatever the guess and whatever the If-Match, whether the rows let the caller
+// patch (a lanyard) or not (a badge); a PUT keeps the stored value of each, so a GET then a PUT of what it showed succeeds, and so does a PUT
+// with any guess of them, and no hidden value changes.
+func TestAFieldTheMaskHidesIsOutsideTheWrite(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		seed := WithSeed([]byte("[" + hiddenTable("badge", `["create","promote"]`) + "," + hiddenTable("lanyard", `["create","promote","patch","update"]`) + "]"))
+		a, ts := mk(t, []Interface{Badge{}, Lanyard{}}, seed)
+		stored := func(resource, url string) model.Record {
+			t.Helper()
+			var rec model.Record
+			if err := a.store.View(t.Context(), func(tx model.Tx) (err error) {
+				rec, _, err = tx.Get(resource, url[strings.LastIndex(url, "/")+1:])
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return rec
+		}
+		unchanged := func(what, resource, url string) {
+			t.Helper()
+			if rec := stored(resource, url); rec["vip"] != true || fmt.Sprint(rec["imm"]) != "42" || rec["hs"] != "abc" {
+				t.Errorf("%s: the hidden fields changed: %v", what, rec)
+			}
+		}
+		for _, res := range []string{"badge", "lanyard"} {
+			one := promoted(t, ts.URL, res+"s")
+			id := one[strings.LastIndex(one, "/")+1:]
+			rec, v := getMeter(t, one)
+			if rec["vip"] != nil || rec["imm"] != nil || rec["hs"] != nil {
+				t.Fatalf("the get of a %s shows a hidden field: %v", res, rec)
+			}
+			for _, g := range guards {
+				for _, guess := range []string{g.wrong, g.right} {
+					for _, ifMatch := range []string{`"99"`, v} {
+						c, _, b := hdo(t, "PATCH", one, `{"`+g.field+`":`+guess+`}`, "If-Match", ifMatch, "Content-Type", "application/merge-patch+json")
+						uc, _, ub := hdo(t, "PATCH", one, `{"nofield":`+guess+`}`, "If-Match", ifMatch, "Content-Type", "application/merge-patch+json")
+						if c != 400 || c != uc || b != strings.ReplaceAll(ub, "nofield", g.field) {
+							t.Errorf("a %s: PATCH %s=%s with If-Match %s: %d %s, want the answer of a member that is no field: %d %s", res, g.field, guess, ifMatch, c, b, uc, ub)
+						}
+					}
+					batch := `{"operations":[{"resource":"` + res + `s","op":"patch","id":"` + id + `","if_match":` + strings.Trim(v, `"`) + `,"body":{"` + g.field + `":` + guess + `}}]}`
+					if c, _, b := hdo(t, "POST", ts.URL+"/batch", batch); c != 400 || !strings.Contains(b, model.CodeUnknownField) {
+						t.Errorf("a %s: a batch patch of %s=%s: %d %s, want 400 %s", res, g.field, guess, c, b, model.CodeUnknownField)
+					}
+					err := Do(a.Context(t.Context()), As(ann), func(tx Tx) error {
+						_, err := tx.Patch(res, id, map[string]any{g.field: json.RawMessage(guess)})
+						return err
+					})
+					if err == nil || !strings.Contains(err.Error(), "unknown field") {
+						t.Errorf("a %s: Tx.Patch of %s=%s: %v, want an unknown field", res, g.field, guess, err)
+					}
+				}
+			}
+			unchanged("the patches of a "+res, res, one)
+			if res == "badge" {
+				continue
+			}
+			if c, _, b := hdo(t, "PUT", one, putOf(rec, "", ""), "If-Match", v); c != 200 { // the GET showed no field: vip goes in at its Default, imm and hs are left out
+				t.Errorf("a GET then a PUT of what it showed: %d %s", c, b)
+			}
+			unchanged("a PUT of what the GET showed", res, one)
+			for _, g := range guards {
+				_, v = getMeter(t, one)
+				if c, _, b := hdo(t, "PUT", one, `{"note":"seen","`+g.field+`":`+g.wrong+`}`, "If-Match", v); c != 200 {
+					t.Errorf("a PUT that guesses %s=%s: %d %s, want 200 (a hidden member is not read)", g.field, g.wrong, c, b)
+				}
+			}
+			unchanged("a PUT with guesses", res, one)
 		}
 	})
 }

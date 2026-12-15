@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 )
 
 import "github.com/agentum-cloud/z0/internal/model"
@@ -418,13 +419,25 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 // then the guards that compare a value with the stored one (checkGenerated of the client's body, nil for none, and checkMoves), then end,
 // what each does with the record it found and what target left of it (nil for a delete and a restore), and the field mask of the
 // decision (end gets the reader the rule asked, which keeps it). The guards come after the rule and the version (D235): a caller the rule
-// refuses, or whose version is stale, gets that answer whatever the stored value of a field its mask hides.
-func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, body model.Record, mk func(model.Record) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
+// refuses, or whose version is stale, gets that answer whatever the stored value of a field its mask hides. mk gets the fields the caller's
+// mask hides on old (outside), which are outside its write: it never writes them, and no guard compares a value of them the body holds.
+func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, body model.Record, mk func(old model.Record, hidden map[string]bool) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
 	if !r.Changes(op) { // the catalogue has no such row, so no route reaches here (Resource.Changes): z0.Do and a Hook's Writer do
 		return nil, false, notChanged(r)
 	}
+	var hidden map[string]bool
+	var made func(model.Record) (model.Record, error)
+	if mk != nil {
+		made = func(old model.Record) (model.Record, error) {
+			var err error
+			if hidden, err = outside(ctx, tx, r, old); err != nil {
+				return nil, err
+			}
+			return mk(old, hidden)
+		}
+	}
 	rd := &reader{tx: tx, peers: r.Peers}
-	old, rec, ok, err := target(ctx, tx, r, op, id, mk, rd)
+	old, rec, ok, err := target(ctx, tx, r, op, id, made, rd)
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -432,7 +445,7 @@ func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		return nil, false, err
 	}
 	if rec != nil {
-		if err := checkGenerated(r, old, body); err != nil {
+		if err := checkGenerated(r, old, without(body, hidden)); err != nil {
 			return nil, false, err
 		}
 		if err := checkMoves(ctx, r, old, rec); err != nil {
@@ -450,14 +463,14 @@ func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by 
 }
 
 // OpUpdate makes rec (the new user fields) the record id; ok is false when
-// there is no live record the actor can see.
+// there is no live record the actor can see. A field the caller's mask hides keeps its stored value, whatever rec holds (outside).
 func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = withBody(begin(ctx, by), rec)
-	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, rec, func(old model.Record) (model.Record, error) {
+	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, rec, func(old model.Record, hidden map[string]bool) (model.Record, error) {
 		if errs := madeFaults(r, rec); errs != nil { // with any value: no stored value is read
 			return nil, newInvalid(errs)
 		}
-		return keepSecrets(r, old, model.StampUpdate(old, maps.Clone(rec), by)), nil // a copy: rec stays the client's body, which finish judges
+		return keepSecrets(r, old, model.StampUpdate(old, maps.Clone(rec), by), hidden), nil // a copy: rec stays the client's body, which finish judges
 	}, stored(ctx, tx, r, model.OpUpdate, by))
 }
 
@@ -465,20 +478,46 @@ func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec
 // is tested by Check, the way a whole record is; its error is an *Invalid.
 func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patch model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = withBody(begin(ctx, by), patch)
-	return finish(ctx, tx, r, model.OpPatch, id, ifMatch, patch, func(old model.Record) (model.Record, error) {
+	return finish(ctx, tx, r, model.OpPatch, id, ifMatch, patch, func(old model.Record, hidden map[string]bool) (model.Record, error) {
 		if errs := madeFaults(r, patch); errs != nil { // with any value: no stored value is read
 			return nil, newInvalid(errs)
 		}
-		return mergeChecked(r, old, patch, by)
+		return mergeChecked(r, old, patch, by, hidden)
 	}, stored(ctx, tx, r, model.OpPatch, by))
 }
 
 // mergeChecked is old with patch merged in, tested by Check the way a whole record is, and stamped: the one body of a patch and of the
-// activate of a Digest resource, so the members of either are held to the field rules.
-func mergeChecked(r model.Resource, old, patch model.Record, by model.Stamp) (model.Record, error) {
-	return merged(old, patch, by, func(m model.Record) error {
-		return check(r, m, func(f model.Field) bool { _, sent := patch[f.Name]; return f.Secret && !sent }) // a stored Secret is not held to limits that changed since
+// activate of a Digest resource, so the members of either are held to the field rules. A field hidden names (outside) is not a field of r for
+// the patch: a patch that names it is refused as a member that is no field, with any value, and the record keeps its stored value.
+func mergeChecked(r model.Resource, old, patch model.Record, by model.Stamp, hidden map[string]bool) (model.Record, error) {
+	view := r
+	if len(hidden) > 0 {
+		view.Fields = slices.DeleteFunc(slices.Clone(r.Fields), func(f model.Field) bool { return hidden[f.Name] })
+	}
+	rec, err := merged(without(old, hidden), patch, by, func(m model.Record) error {
+		return check(view, m, func(f model.Field) bool { _, sent := patch[f.Name]; return f.Secret && !sent }) // a stored Secret is not held to limits that changed since
 	})
+	if err != nil {
+		return nil, err
+	}
+	for name := range hidden {
+		if v, ok := old[name]; ok {
+			rec[name] = v
+		}
+	}
+	return rec, nil
+}
+
+// without is rec without the members names holds (rec itself when it holds none): a copy, never rec changed.
+func without(rec model.Record, names map[string]bool) model.Record {
+	if len(names) == 0 {
+		return rec
+	}
+	out := maps.Clone(rec)
+	for name := range names {
+		delete(out, name)
+	}
+	return out
 }
 
 // merged is the record a merge patch makes of old, stamped by by: the one definition of it, for the write (mergeChecked, which tests the

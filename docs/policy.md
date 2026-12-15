@@ -178,6 +178,12 @@ hidden edge expands nothing), the answer of a write shows what a get of the reco
 get's rows at the replay, not by those of the first answer. The controls of a hypermedia document are probed on the masked record, so a
 row whose condition reads a hidden field offers as if the field were empty.
 
+A field the mask hides on a record is outside the writes of that caller, so no answer of a write tells a value it cannot read: a patch
+(PATCH, a `/batch` patch, MCP, `Tx.Patch`) that names it is the 400 `unknown_field` of a member that is no field, whatever the value, and a
+replace (PUT, `Tx.Update`) keeps its stored value whatever the body holds, so a GET then a PUT of what it showed succeeds. The mask is the
+one the answer of the write shows: the get's on the stored record, every field when no get row shows it. An action the request names
+writes its `Input` as the action's row allows, shown or not; a Hook's Writer, a step and a handler's own write see every field.
+
 A row that lists `fields` for a patch or an action is asked the fields the write changes and no others: a hook-set field (no body
 writes one), and, for an action, its own field and its `Input` (the action is judged as the action) are not counted. A field the write
 changes that the row does not list refuses it, as before.

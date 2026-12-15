@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 
@@ -117,6 +118,43 @@ func hiddenOf(ctx context.Context, rd *reader, r model.Resource, recs ...model.R
 		}
 	}
 	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(names, table)))), nil
+}
+
+// outside is the declared fields the caller's mask hides on old, the stored record of its update or patch: what its get of old leaves out,
+// which is the mask of the write's own decision (the judge gives a write the mask of the get rows), and every field when no get row shows old.
+// They are outside the caller's write (D235, review M-2 of 18.62): a patch that names one is refused as a member that is no field, a replace
+// keeps each as stored, so no guard compares a value the caller cannot read and nothing it sends there is written. The rows are asked as the
+// get, without the token (the write's own ask checks it). The write of the action the route names (its Input is the action's), a write made
+// for an outer one (a Hook's Writer, a cascade, a step) and a handler's own write see every field.
+// ponytail: one more ask of the rows for each client update and patch; take the mask from the write's own ask if target ever asks before the merge.
+func outside(ctx context.Context, tx model.Tx, r model.Resource, old model.Record) (map[string]bool, error) {
+	if r.Policy == nil || named(ctx, r, old) != "" || outerFrom(ctx) != nil || model.InternalFrom(ctx) != "" {
+		return nil, nil
+	}
+	rd := &reader{tx: tx, peers: r.Peers}
+	fs, err := ruleScope(ctx, rd, r, request(ctx, r, model.OpGet))
+	shows := err == nil
+	if _, refused := errors.AsType[*model.Refusal](err); err != nil && !refused {
+		return nil, err
+	}
+	if shows {
+		if shows, err = model.Matches(tx, fs, old); err != nil {
+			return nil, err
+		}
+	}
+	var fail map[string]bool
+	if shows {
+		if fail, err = failing(tx, r, rd.mask, old); err != nil {
+			return nil, err
+		}
+	}
+	out := map[string]bool{}
+	for _, f := range r.Fields { // the stamps a mask may hide too (created_by, updated_by) are no body's to write
+		if !shows || fail[f.Name] {
+			out[f.Name] = true
+		}
+	}
+	return out, nil
 }
 
 // maskOf is shown as the filters of each field (Query.Mask), nil for none: what a store weighs a page with.

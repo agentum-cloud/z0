@@ -289,7 +289,7 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 	if declared {
 		patch[m.Field] = m.To
 	}
-	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record) (model.Record, error) {
+	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record, _ map[string]bool) (model.Record, error) { // a core move: no field is outside it
 		if err := checkGenerated(r, nil, body); err != nil { // the body is the client's: it may not name the digest, the hint or a field z0 or a module sets, with any value (no Input is one), so the answer reads no stored value before the rule
 			return nil, err
 		}
@@ -299,7 +299,7 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 			}
 			patch[k] = v
 		}
-		return mergeChecked(r, old, patch, by) // validated as a patch is: an input with an invalid value is refused
+		return mergeChecked(r, old, patch, by, nil) // validated as a patch is: an input with an invalid value is refused
 	}, func(old, rec model.Record, rd *reader) (model.Record, bool, error) {
 		// the state checks come after the rule and the scope (target), so a caller who may not get the record learns nothing of its state: its 404 is the same
 		if old[d.Name] != nil { // a second activate: refused, and it makes nothing
@@ -342,7 +342,7 @@ func OpRegenerate(ctx context.Context, tx model.Tx, r model.Resource, id string,
 	}
 	h.Reset()
 	ctx = withCore(ctx, r, id, model.RegenerateMove)
-	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record) (model.Record, error) {
+	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record, _ map[string]bool) (model.Record, error) { // a core move: no field is outside it
 		if err := checkGenerated(r, nil, body); err != nil { // with any value, as the activate's: the regenerate takes no member
 			return nil, err
 		}
@@ -350,7 +350,7 @@ func OpRegenerate(ctx context.Context, tx model.Tx, r model.Resource, id string,
 			k := slices.Sorted(maps.Keys(body))[0]
 			return nil, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the action %q", k, model.RegenerateMove)}})
 		}
-		return mergeChecked(r, old, model.Record{}, by)
+		return mergeChecked(r, old, model.Record{}, by, nil)
 	}, func(old, rec model.Record, rd *reader) (model.Record, bool, error) {
 		if old[d.Name] == nil { // after the rule and the scope, as the activate's state checks are
 			return nil, false, newInvalid([]FieldError{{Field: "/" + d.Name, Code: model.CodeMoveRefused, Detail: "the record is pending: its value is made by the activate"}})

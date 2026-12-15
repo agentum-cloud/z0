@@ -229,14 +229,16 @@ func PrepareReplace(r model.Resource, rec model.Record) error {
 	return err
 }
 
-// keepSecrets is rec with each Secret or HookSet field it leaves out, and each Generated field, set as old has it.
-func keepSecrets(r model.Resource, old, rec model.Record) model.Record {
+// keepSecrets is rec with each Secret or HookSet field it leaves out, and each Generated field and each field hidden names (the caller's
+// mask hides it: outside), set as old has it.
+func keepSecrets(r model.Resource, old, rec model.Record, hidden map[string]bool) model.Record {
 	for _, f := range r.Fields {
-		if _, sent := rec[f.Name]; (f.Secret || f.HookSet || f.ServerSet()) && !sent || f.Generated {
+		kept := f.Generated || hidden[f.Name]
+		if _, sent := rec[f.Name]; (f.Secret || f.HookSet || f.ServerSet()) && !sent || kept {
 			if v, ok := old[f.Name]; ok {
 				rec[f.Name] = v
-			} else if f.Generated {
-				delete(rec, f.Name) // none stored: a null the client repeated goes
+			} else if kept {
+				delete(rec, f.Name) // none stored: what the body held goes
 			}
 		}
 	}
