@@ -49,7 +49,7 @@ decision, flow and approval resources and nothing else; every other table is the
 Scopes and rows are two layers. A scope says which operation a token may ask for: one exact name per operation, derived from the
 schema (`orders:read`, `orders:pay`; `z0.Scopes` lists them). A row says who may act on which records. The scope check runs after the
 table, only when it allowed, and only for a token that holds a name of the catalogue or whose verifier sets `Principal.CheckScopes`
-(a key always is): such a token without the scope gets `403 insufficient_scope`. A token of an outside IdP that holds none of those names
+(a key of contrib/identity always is): such a token without the scope gets `403 insufficient_scope`. A token of an outside IdP that holds none of those names
 is judged by the rows alone. A scope never grants what the table denies, and no scope implies another.
 
 ## Reads: the rows filter, the fields mask
