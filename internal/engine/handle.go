@@ -67,6 +67,15 @@ func (h *Handle) refuse(msg string, args ...any) error {
 	return h.fault
 }
 
+// Cite marks the writes of a Do's Handle with the citation c, which internal/approval checked, until the returned func takes it off: the one
+// write of an override's Do that its citation binds (z0.Do). A Do's only: its Handle is one goroutine's.
+// Law: OverridePaths.binds_row_write_only
+func (h *Handle) Cite(c model.Citation) (off func()) {
+	prev := h.ctx
+	h.ctx = model.Verified(h.ctx, c)
+	return func() { h.ctx = prev }
+}
+
 // Reader reads the live records of any resource, raw, in the transaction (what a Hook's ReaderFrom gives). A Do's only: a Hook's Writer has no such method.
 func (h *Handle) Reader() model.Reader { return &reader{tx: h.tx, peers: h.peers} }
 

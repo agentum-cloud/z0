@@ -6,21 +6,28 @@ package postgres
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5"
 )
 
-// OutboxJudged is what the policy judged of one outbox row (one message of one handler): its key message_id and the values of every
-// column the resource outbox_message shows that can change. Requeue and Discard carry all of them in their WHERE, so the row the statement
-// changes is the row the question judged: a value that changed since is ErrOutboxStale, and a value that is equal is what the policy saw.
+// OutboxJudged is what the policy judged of one outbox row (one message of one handler): its key message_id, the values of every
+// column the resource outbox_message shows that can change, and the row's revision (model.OutboxRevision, which every UPDATE raises). Requeue
+// and Discard carry all of them in their WHERE, so the row the statement changes is the row the question judged: a row changed since (its
+// revision moved) is ErrOutboxStale, and a row at the judged revision is what the policy saw.
 type OutboxJudged struct {
 	MessageID string
 	Status    string
 	Attempts  int64
 	LastError *string
 	Due       string // the Record's text of a time (model.TimeText)
+	Revision  int64
+}
+
+// OutboxStep is one statement of an operator on one row: a requeue, or a discard.
+type OutboxStep struct {
+	Judged  OutboxJudged
+	Discard bool
 }
 
 var (
@@ -33,53 +40,82 @@ var (
 	ErrOutboxStale = errors.New("postgres: the outbox row changed after it was judged")
 )
 
-// judged is the WHERE every statement of this file begins with: the row by its own key and the judged values.
-const judged = `message_id = $1::uuid AND status = $2 AND attempts = $3 AND last_error IS NOT DISTINCT FROM $4 AND due_at = $5::timestamptz`
+// judged is the WHERE every statement of this file begins with: the row by its own key, the judged values and the judged revision.
+const judged = `message_id = $1::uuid AND status = $2 AND attempts = $3 AND last_error IS NOT DISTINCT FROM $4 AND due_at = $5::timestamptz AND revision = $6`
 
-// Requeue puts the dead row j back to pending with no attempt, so a runner claims it again. One statement at READ COMMITTED, by message_id and
-// the judged values; it inserts no row, so no handler hears of it. The due time stays: a dead row was claimed, so it is due. A late Done of a
-// holder that outlived the lease still delivers (Done matches the status, not the holder), and a row that is not dead, a claimed one above all,
-// is never changed: the lease law of the runner is untouched.
+// requeueSQL puts a dead row back to pending with no attempt, so a runner claims it again. It inserts no row, so no handler hears of it. The due
+// time stays: a dead row was claimed, so it is due. A late Done of a holder that outlived the lease still delivers (Done matches the status, not
+// the holder), and a row that is not dead, a claimed one above all, is never changed: the lease law of the runner is untouched.
 // Law: Outbox.requeue_only_dead
-func (s *Store) Requeue(ctx context.Context, j OutboxJudged) error {
-	return s.outboxAdmin(ctx, j, `UPDATE "`+model.OutboxTable.Name+`" SET status = 'pending', attempts = 0, claimed_by = NULL, claimed_until = NULL WHERE `+judged+` AND status = 'dead'`)
-}
+var requeueSQL = `UPDATE "` + model.OutboxTable.Name + `" SET status = 'pending', attempts = 0, claimed_by = NULL, claimed_until = NULL WHERE ` + judged + ` AND status = 'dead'`
 
-// Discard deletes the row j when it is dead, or when it is an orphan: a row of a handler this instance does not run (Store.Handlers, which has
-// at least one: a Store with none discards no orphan), that is not held (not claimed, or claimed with a lease that ran out: its holder is
-// gone and no runner of a removed handler takes it back), and was enqueued before this instance started (Store.Started, the database's
-// instant). One statement at READ COMMITTED, by message_id and the judged values; the handlers and the start are the instance's own, never a
-// request's. A row of a live handler that is not dead is ErrOutboxNotDead.
+// discardSQL deletes a row that is dead, or an orphan: a row of a handler this instance does not run (Store.Handlers, which has at least one: a
+// Store with none discards no orphan), that is not held (not claimed, or claimed with a lease that ran out: its holder is gone and no runner of a
+// removed handler takes it back), and was enqueued before this instance started (Store.Started, the database's instant). The handlers and the
+// start are the instance's own, never a request's.
 // Law: Outbox.discard_only_dead_or_orphan
-func (s *Store) Discard(ctx context.Context, j OutboxJudged) error {
-	return s.outboxAdmin(ctx, j, `DELETE FROM "`+model.OutboxTable.Name+`" WHERE `+judged+
-		` AND (status = 'dead' OR (cardinality($6::text[]) > 0 AND handler <> ALL($6::text[]) AND (status <> 'claimed' OR claimed_until < now()) AND enqueued_at < $7::timestamptz))`,
-		append([]string{}, s.Handlers...), s.Started)
+var discardSQL = `DELETE FROM "` + model.OutboxTable.Name + `" WHERE ` + judged +
+	` AND (status = 'dead' OR (cardinality($7::text[]) > 0 AND handler <> ALL($7::text[]) AND (status <> 'claimed' OR claimed_until < now()) AND enqueued_at < $8::timestamptz))`
+
+// Requeue is OutboxSteps of one requeue of the dead row j.
+func (s *Store) Requeue(ctx context.Context, j OutboxJudged) error {
+	_, err := s.OutboxSteps(ctx, []OutboxStep{{Judged: j}}, false)
+	return err
 }
 
-// outboxAdmin runs the one statement stmt of an operator on the row j at READ COMMITTED. When it changes no row, one read of the row tells why
-// (the error only: the statement already ran), in the same transaction.
-func (s *Store) outboxAdmin(ctx context.Context, j OutboxJudged, stmt string, extra ...any) error {
-	return s.runWith(ctx, RunOptions{ReadCommitted: true}, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, stmt, append([]any{j.MessageID, j.Status, j.Attempts, j.LastError, j.Due}, extra...)...)
-		if err != nil || tag.RowsAffected() == 1 {
-			return err
+// Discard is OutboxSteps of one discard of the row j, dead or an orphan. A row of a live handler that is not dead is ErrOutboxNotDead.
+func (s *Store) Discard(ctx context.Context, j OutboxJudged) error {
+	_, err := s.OutboxSteps(ctx, []OutboxStep{{Judged: j, Discard: true}}, false)
+	return err
+}
+
+// errDryRun rolls the transaction of a dry run of OutboxSteps back.
+var errDryRun = errors.New("postgres: a dry run of the outbox steps")
+
+// OutboxSteps runs the statements of an operator on rows, in order, in ONE transaction at READ COMMITTED: each one by its row's message_id, the
+// judged values and the judged revision, so it reads and locks its own row only (no other row and no other table is read). The first that
+// changes no row rolls the whole transaction back, and failed is its index; one read of that row, in the same transaction, tells why (the
+// error only: the statement already ran): ErrOutboxGone, ErrOutboxNotDead for a row at its judged revision, ErrOutboxStale for one that changed
+// (a row named twice is changed by the first statement: the second meets it changed). dry rolls the transaction back when every statement passed.
+// Law: OverridePaths.req_batch_all_or_none
+func (s *Store) OutboxSteps(ctx context.Context, steps []OutboxStep, dry bool) (failed int, err error) {
+	err = s.runWith(ctx, RunOptions{ReadCommitted: true}, func(tx pgx.Tx) error {
+		failed = -1
+		for i, st := range steps {
+			j := st.Judged
+			args := []any{j.MessageID, j.Status, j.Attempts, j.LastError, j.Due, j.Revision}
+			stmt := requeueSQL
+			if st.Discard {
+				stmt, args = discardSQL, append(args, append([]string{}, s.Handlers...), s.Started)
+			}
+			tag, err := tx.Exec(ctx, stmt, args...)
+			if err != nil {
+				failed = i
+				return err
+			}
+			if tag.RowsAffected() == 1 {
+				continue
+			}
+			failed = i
+			var rev int64
+			err = tx.QueryRow(ctx, `SELECT revision FROM "`+model.OutboxTable.Name+`" WHERE message_id = $1::uuid`, j.MessageID).Scan(&rev)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				return ErrOutboxGone
+			case err != nil:
+				return err
+			case rev == j.Revision:
+				return ErrOutboxNotDead
+			}
+			return ErrOutboxStale
 		}
-		var (
-			status   string
-			attempts int64
-			lerr     *string
-			due      time.Time
-		)
-		err = tx.QueryRow(ctx, `SELECT status, attempts, last_error, due_at FROM "`+model.OutboxTable.Name+`" WHERE message_id = $1::uuid`, j.MessageID).Scan(&status, &attempts, &lerr, &due)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			return ErrOutboxGone
-		case err != nil:
-			return err
-		case status == j.Status && attempts == j.Attempts && (lerr == nil) == (j.LastError == nil) && (lerr == nil || *lerr == *j.LastError) && model.TimeText(due) == j.Due:
-			return ErrOutboxNotDead
+		if dry {
+			return errDryRun
 		}
-		return ErrOutboxStale
+		return nil
 	})
+	if errors.Is(err, errDryRun) {
+		return -1, nil
+	}
+	return failed, err
 }

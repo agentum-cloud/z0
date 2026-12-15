@@ -80,7 +80,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	}
 	controls := map[string]any{}
 	for _, op := range h.ops {
-		if op.On != model.OnRecord || !op.Writes && op.Read == nil && !fileOffered(op, rec) || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Move != nil && op.Move.Field != "" && !op.Move.Offered(rec) || denied.Has(h.r.Name, id, model.Op(op.Name)) {
+		if op.On != model.OnRecord || !op.Writes && op.Read == nil && !fileOffered(op, rec) || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Move != nil && op.Move.Field != "" && !op.Move.Offered(rec) || !h.shows(req, op, denied, id) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}
@@ -265,7 +265,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 	denied := emb.Denied
 	controls := map[string]any{}
 	for _, op := range h.ops {
-		if op.On != model.OnCollection || denied.Has(h.r.Name, "", model.Op(op.Name)) {
+		if op.On != model.OnCollection || !h.shows(req, op, denied, "") {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + op.Path}
@@ -341,11 +341,21 @@ func offerKind(rec model.Record) int {
 	return forDeleted
 }
 
+// shows says the document of the record id ("" the collection) offers the control of op: a row a module serves by its scope alone (offered),
+// any other by the probe (denied).
+func (h resourceHandler) shows(req *http.Request, op operation, denied engine.Denied, id string) bool {
+	if op.override != nil {
+		return offered(req, h.r, op)
+	}
+	return !denied.Has(h.r.Name, id, model.Op(op.Name))
+}
+
 // controlOps reads the table of operations: the write operations of r that a live record, a deleted one and the collection
-// offer. The probe asks the rule about exactly these, so a new row of the table is probed with no other change.
+// offer. The probe asks the rule about exactly these, so a new row of the table is probed with no other change. A row a module serves is not
+// probed: its control is offered on its scope (offered).
 func controlOps(ops []operation) (out [3][]model.Op) {
 	for _, op := range ops {
-		if !op.Writes {
+		if !op.Writes || op.override != nil {
 			continue
 		}
 		a := model.Op(op.Name)

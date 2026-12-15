@@ -17,6 +17,13 @@ func AllowedIn(ctx context.Context, tx model.Tx, peers map[string]model.Resource
 	return allowed(ctx, &reader{tx: tx, peers: peers}, peers, req)
 }
 
+// AllowedOn is AllowedIn with req.Old taken as the stored record, never read again through tx: the record was read, and judged, in another
+// snapshot (an outbox row, which no SERIALIZABLE transaction reads: the binding of a cited outbox move asks its action's question so).
+// Law: OverridePaths.outbox_right_revision
+func AllowedOn(ctx context.Context, tx model.Tx, peers map[string]model.Resource, req model.Request) error {
+	return allowed(ctx, &reader{tx: tx, peers: peers, given: true}, peers, req)
+}
+
 // allowed asks the rule of req.Resource the one question a real request of that actor would meet: the request is made by request (the
 // actor, the agent, the kind, the instant and the id of ctx; the instant and the id of req when it sets them), the move and the new record
 // are req's (of a patch, the stored record with req's New laid over it), the old record is the stored one (its writers included) and req's
@@ -46,7 +53,9 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 	// record given is judged, with the writers given.
 	id, _ := old["id"].(string)
 	found := false
-	if id != "" && !r.Unstored {
+	if rd.given && id != "" {
+		old, found, rd.given = req.Old, true, false // the asked record only: a question a rule asks inside reads as AllowedIn does
+	} else if id != "" && !r.Unstored {
 		rec, ok, err := rd.tx.Get(r.Name, model.CanonicalID(id))
 		if err != nil {
 			rd.fail(err)

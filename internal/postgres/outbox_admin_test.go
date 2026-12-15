@@ -85,7 +85,7 @@ func (a admin) rows(status string, handlers ...string) (event string, ids []stri
 func (a admin) judged(id string) postgres.OutboxJudged {
 	a.t.Helper()
 	j, due := postgres.OutboxJudged{MessageID: id}, time.Time{}
-	if err := a.db.QueryRow(a.t.Context(), `SELECT status, attempts, last_error, due_at FROM z0_outbox WHERE message_id = $1::uuid`, id).Scan(&j.Status, &j.Attempts, &j.LastError, &due); err != nil {
+	if err := a.db.QueryRow(a.t.Context(), `SELECT status, attempts, last_error, due_at, revision FROM z0_outbox WHERE message_id = $1::uuid`, id).Scan(&j.Status, &j.Attempts, &j.LastError, &due, &j.Revision); err != nil {
 		a.t.Fatal(err)
 	}
 	j.Due = model.TimeText(due)
@@ -608,5 +608,73 @@ func TestNoSerializableTransactionReadsTheOutbox(t *testing.T) {
 	}
 	if locks() == 0 {
 		t.Errorf("a SERIALIZABLE read of z0_outbox left no predicate lock: the test cannot see one")
+	}
+}
+
+// W6-OV (OverridePaths, Go-must 7, DL-1): every UPDATE of an outbox row raises its revision by one, whatever statement makes it (a claim, a lease
+// extended by hand, a Wait, a Bury, a requeue, a Done), and none sets it: an UPDATE that writes the column itself still gets the revision before it
+// plus one. The view's version is the revision, so the version of a row never repeats (a requeue resets attempts, which the old version was made of).
+func TestEveryUpdateOfAnOutboxRowRaisesItsRevision(t *testing.T) {
+	t.Parallel()
+	a := newAdmin(t)
+	event, ids := a.rows("pending", "h")
+	id := ids[0]
+	rev := func() (r, v int64) {
+		t.Helper()
+		if err := a.db.QueryRow(t.Context(), `SELECT o.revision, m.version FROM z0_outbox o JOIN outbox_messages m ON m.id = o.message_id WHERE o.message_id = $1::uuid`, id).Scan(&r, &v); err != nil {
+			t.Fatal(err)
+		}
+		return r, v
+	}
+	outbox := func(fn func(tx model.OutboxTx) error) {
+		t.Helper()
+		if err := a.st.ReadCommitted(t.Context(), fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later := time.Now().Add(time.Hour)
+	steps := []struct {
+		name string
+		do   func()
+	}{
+		{"a claim", func() {
+			outbox(func(tx model.OutboxTx) error { _, _, err := tx.Claim("r1", "h", later, time.Minute); return err })
+		}},
+		{"a lease extended", func() {
+			if _, err := a.db.Exec(t.Context(), `UPDATE z0_outbox SET claimed_until = claimed_until + interval '1 minute' WHERE message_id = $1::uuid`, id); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a Wait", func() {
+			outbox(func(tx model.OutboxTx) error { _, err := tx.Wait(event, "h", "r1", base); return err })
+		}},
+		{"a second claim", func() {
+			outbox(func(tx model.OutboxTx) error { _, _, err := tx.Claim("r1", "h", later, time.Minute); return err })
+		}},
+		{"a Bury", func() {
+			outbox(func(tx model.OutboxTx) error { _, err := tx.Bury(event, "h", "r1", "boom"); return err })
+		}},
+		{"a requeue", func() {
+			if err := a.st.Requeue(t.Context(), a.judged(id)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a Done", func() { outbox(func(tx model.OutboxTx) error { _, err := tx.Done(event, "h", "r1"); return err }) }},
+		{"an UPDATE that sets the revision", func() {
+			if _, err := a.db.Exec(t.Context(), `UPDATE z0_outbox SET revision = 1 WHERE message_id = $1::uuid`, id); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	prev, v := rev()
+	if prev != 2 || v != prev { // rows wrote it at 1, then set its status
+		t.Fatalf("the row is at revision %d (version %d), want 2 and the same version", prev, v)
+	}
+	for _, s := range steps {
+		s.do()
+		if r, v := rev(); r != prev+1 || v != r {
+			t.Errorf("after %s the revision is %d (version %d), want %d", s.name, r, v, prev+1)
+		}
+		prev, _ = rev()
 	}
 }

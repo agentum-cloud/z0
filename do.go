@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	appr "github.com/agentum-cloud/z0/internal/approval"
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
@@ -71,6 +72,16 @@ type doKey struct{}
 type doState struct {
 	mu    sync.Mutex
 	fault error
+	bind  *model.Pending // the citation the first write of this run binds, nil once a write was made (or for none)
+}
+
+// first is the citation the write being made binds, nil for none: the first write of the run takes it, and no write after it has one.
+func (s *doState) first() *model.Pending {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.bind
+	s.bind = nil
+	return p
 }
 
 func (s *doState) fail(err error) {
@@ -129,17 +140,41 @@ func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOpt
 		return errors.New("z0.Do: the Authority cannot act here (a Principal that is not valid: an actor or via that is not text, or no actor with a kind or scopes; or a Module handle this app did not issue)")
 	}
 	actx = model.WithRequestID(model.WithAt(actx), model.NewID()) // one instant and one request id for every run
-	return st.DoRaw(actx, o, func(raw pgx.Tx, mtx model.Tx) error { return inTx(actx, a.peers, raw, mtx, fn) })
+	// the citation of an override (model.Pending) is taken by its first Do: one as the request's own actor and Via binds it to its first write,
+	// one as another principal is refused with nothing run; every later Do cites nothing
+	var bind *model.Pending
+	if p := model.PendingFrom(ctx); p.Take() {
+		if id, via, ok := model.Covered(actx); !ok || model.ActorFrom(actx).ID != id || model.ActorFrom(actx).Via != via {
+			return errCiteRefused
+		}
+		bind = p
+	}
+	run := func(raw pgx.Tx, mtx model.Tx) error { return inTx(actx, a.peers, raw, mtx, bind, fn) }
+	if open := model.OpenTxFrom(ctx); open != nil { // the Do of an override item of a /batch: on the batch's own transaction
+		return open.Use(func(mtx model.Tx) error {
+			r, ok := mtx.(interface{ Raw() pgx.Tx })
+			if !ok || r.Raw() == nil {
+				return errors.New("z0.Do: the transaction of the batch has no pgx transaction")
+			}
+			return run(r.Raw(), mtx)
+		})
+	}
+	return st.DoRaw(actx, o, run)
 }
 
-// inTx runs fn as a Do's function on a transaction that is open already (a Do's, or the declaration's of the start): actx is the context
-// of the authority, with the instant and the request id.
-func inTx(actx context.Context, peers map[string]model.Resource, raw pgx.Tx, mtx model.Tx, fn func(tx Tx) error) error {
-	state := &doState{}
+// errCiteRefused is the refusal of a write of an override's Do that its citation does not allow: the first Do is as another principal than the
+// request's, or its first write is not the row's own, or the request does not hold this run. It matches ErrForbidden (a module's handler answers
+// it as a refusal) and model.ErrApprovalRefused (core answers 409 approval_refused).
+var errCiteRefused = fmt.Errorf("%w: %w", model.ErrApprovalRefused, model.ErrForbidden)
+
+// inTx runs fn as a Do's function on a transaction that is open already (a Do's, a /batch's, or the declaration's of the start): actx is the
+// context of the authority, with the instant and the request id; bind is the citation its first write binds, nil for none.
+func inTx(actx context.Context, peers map[string]model.Resource, raw pgx.Tx, mtx model.Tx, bind *model.Pending, fn func(tx Tx) error) error {
+	state := &doState{bind: bind}
 	c := context.WithValue(actx, doKey{}, state)
 	d := engine.NewHandle(c, mtx, peers, model.StampOf(c))
 	c = model.WithAsker(c, d.Allowed) // z0.Allowed(tx.Context(), ...) reads this transaction
-	err := fn(Tx{state: state, ctx: c, d: d, raw: raw})
+	err := fn(Tx{state: state, ctx: c, d: d, raw: raw, mtx: mtx, peers: peers})
 	if f := state.failed(); f != nil {
 		return f
 	}
@@ -155,6 +190,59 @@ type Tx struct {
 	ctx   context.Context
 	d     *engine.Handle
 	raw   pgx.Tx
+	mtx   model.Tx
+	peers map[string]model.Resource
+}
+
+// cited makes the write of op (a write operation, or the name of a move) on the record id of resource with body: when it is the first write of
+// an override's Do that cites an approval_request (doState.first), it must be the row's own (its move, on its record, of its resource), else the
+// Do is refused with nothing written; the request is checked against it (approval.Check: open, this principal's, this operation, record,
+// version and body as the engine prepares it), the write runs with the citation verified (so the rows count its votes), and the request is
+// marked used in the same transaction. Every other write runs as it is, citing nothing.
+// Law: OverridePaths.override_used_once
+func (t Tx) cited(resource, id, op string, body map[string]any, write func() (map[string]any, error)) (map[string]any, error) {
+	p := t.state.first()
+	if p == nil {
+		return write()
+	}
+	r, ok := t.peers[resource]
+	id = model.CanonicalID(id)
+	if !ok || resource != p.Resource || id != p.Record || p.Op.Move == nil || op != p.Op.Move.Name {
+		return nil, t.fail(errCiteRefused)
+	}
+	in := model.CloneRecord(body)
+	if in == nil {
+		in = model.Record{}
+	}
+	if p.Op.Body != model.BodyNone { // the body as the row's run prepares it, which the request holds
+		if err := engine.PrepareBody(r, p.Op.Body, in); err != nil {
+			return write() // the engine answers the invalid body
+		}
+	}
+	by := model.StampOf(t.ctx)
+	req, err := appr.Check(t.ctx, t.mtx, p.Op, r, id, in, by, p.ID, nil)
+	if err != nil {
+		if errors.Is(err, model.ErrApprovalRefused) {
+			err = errCiteRefused
+		}
+		return nil, t.fail(err)
+	}
+	off := t.d.Cite(model.CitationFor(t.ctx, p.ID, resource, id))
+	out, err := write()
+	off()
+	if err != nil {
+		return nil, err
+	}
+	if err := appr.Use(t.ctx, t.mtx, r.Peers[appr.ResRequest], req, by, ""); err != nil {
+		return nil, t.fail(err)
+	}
+	return out, nil
+}
+
+// fail fails the Do with err and answers it.
+func (t Tx) fail(err error) error {
+	t.state.fail(err)
+	return err
 }
 
 // Context is the context of the Do: the one given to it with the authority, the one instant [At] gives, the request id and the app. Give it
@@ -204,8 +292,10 @@ func (t Tx) answer(resource, op string, rec model.Record, err error) (map[string
 // create shows it, and never kept. Any other principal gets the pending record with no value, and no principal is refused. A Do that runs again
 // draws a new value each run: keep the answer of the last run only, as fn keeps every result.
 func (t Tx) Create(resource string, rec map[string]any) (map[string]any, error) {
-	out, err := t.d.Create(resource, rec)
-	return t.answer(resource, "create", out, err)
+	return t.cited(resource, "", "create", rec, func() (map[string]any, error) {
+		out, err := t.d.Create(resource, rec)
+		return t.answer(resource, "create", out, err)
+	})
 }
 
 // CreateIfAbsent makes the record rec of resource as [Tx.Create] does, unless a live record already holds its unique key: then it makes
@@ -226,39 +316,58 @@ func (t Tx) CreateIfAbsent(resource string, rec map[string]any) (id string, made
 // name that is none of the resource's keys is refused at the first call, with the keys it has, and key "" is CreateIfAbsent. The other keys are
 // not looked at by the call: a record whose other key is taken ends the Do with the database's unique violation, as a [Tx.Create] does.
 func (t Tx) CreateIfAbsentOn(resource, key string, rec map[string]any) (id string, made bool, err error) {
-	id, made, err = t.d.CreateIfAbsent(resource, key, rec)
-	_, err = t.answer(resource, "create", nil, err)
+	_, err = t.cited(resource, "", "create", rec, func() (map[string]any, error) {
+		var err error
+		id, made, err = t.d.CreateIfAbsent(resource, key, rec)
+		return t.answer(resource, "create", nil, err)
+	})
 	return id, made, err
 }
 
 // Update replaces the user fields of the record id with rec, as a client's PUT does. An absent record is [ErrNotFound].
 func (t Tx) Update(resource, id string, rec map[string]any) (map[string]any, error) {
-	out, err := t.d.Update(resource, id, rec)
-	return t.answer(resource, "update", out, err)
+	return t.cited(resource, id, "update", rec, func() (map[string]any, error) {
+		out, err := t.d.Update(resource, id, rec)
+		return t.answer(resource, "update", out, err)
+	})
 }
 
 // Patch merges patch into the record id, as a client's PATCH does.
 func (t Tx) Patch(resource, id string, patch map[string]any) (map[string]any, error) {
-	out, err := t.d.Patch(resource, id, patch)
-	return t.answer(resource, "patch", out, err)
+	return t.cited(resource, id, "patch", patch, func() (map[string]any, error) {
+		out, err := t.d.Patch(resource, id, patch)
+		return t.answer(resource, "patch", out, err)
+	})
 }
 
 // Delete hides the record id, as a client's DELETE does.
 func (t Tx) Delete(resource, id string) (map[string]any, error) {
-	out, err := t.d.Delete(resource, id)
-	return t.answer(resource, "delete", out, err)
+	return t.cited(resource, id, "delete", nil, func() (map[string]any, error) {
+		out, err := t.d.Delete(resource, id)
+		return t.answer(resource, "delete", out, err)
+	})
 }
 
 // Restore brings the deleted record id back, as a client's restore does.
 func (t Tx) Restore(resource, id string) (map[string]any, error) {
-	out, err := t.d.Restore(resource, id)
-	return t.answer(resource, "restore", out, err)
+	return t.cited(resource, id, "restore", nil, func() (map[string]any, error) {
+		out, err := t.d.Restore(resource, id)
+		return t.answer(resource, "restore", out, err)
+	})
 }
 
 // Action makes the declared action of resource on the record id, with body for its inputs, as a client's POST of the action does (the Hook, the
 // rule and the Strict check see that action by name). On a resource with a Digest field the action named activate is core's activate, declared or
 // not: by a person with no Via it answers the value under the digest field's name, as [Tx.Create] does; by any other principal it is refused.
+//
+// In the handler of an override that cites an approval_request (the header Approval-Request of its route, the approval_request of an MCP run,
+// the member of a /batch item), the first write of its first Do is the one the request allows: it must be this Action of the row's own move on
+// the row's record, made as the request's own actor and Via, with the body the request holds. That write binds the request, which is used in
+// the same transaction (a Do refused leaves it open); every other write, and every later Do, cites nothing. Any other first write, and a first Do
+// as another principal, is refused with nothing written: the error matches [ErrForbidden].
 func (t Tx) Action(resource, id, action string, body map[string]any) (map[string]any, error) {
-	out, err := t.d.Move(resource, id, action, body)
-	return t.answer(resource, "action "+action, out, err)
+	return t.cited(resource, id, action, body, func() (map[string]any, error) {
+		out, err := t.d.Move(resource, id, action, body)
+		return t.answer(resource, "action "+action, out, err)
+	})
 }

@@ -4,12 +4,15 @@
 package rest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +38,10 @@ import (
 // operation fails the whole batch is rolled back and the answer is one problem,
 // whose status is that of the failed operation and whose errors member says which.
 //
+// An operation a module serves (WithOverride) runs as its route runs it, alone: its own scope, its own mark, its own citation, its handler's Do
+// on the batch's transaction; its body and if_match are its handler's. Core's outbox moves (WithOutside) run outside that transaction, so a
+// batch holds them only (a bulk requeue is a batch of retries), or none.
+//
 // ponytail: atomic only; there is no mode in which the good operations stand and
 // the others fail. At most 100 operations.
 
@@ -46,6 +53,7 @@ type batchOp struct {
 	ifMatch int64
 	body    model.Record
 	cites   string // the id of the approval_request the operation cites, "" for none
+	path    string // the path of the row's route, for the handler of an override item
 }
 
 // itemError is the error of the operation at index of a batch.
@@ -77,6 +85,7 @@ func batchNames(ops []operation) []string {
 type batchHandler struct {
 	resourceHandler
 	byPlural map[string]resourceHandler
+	outside  Outside // WithOutside: the runner of a batch of the overrides that write outside a SERIALIZABLE transaction
 }
 
 func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
@@ -106,8 +115,30 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	dry, _ := raw["dry_run"].(bool) // parseBatch has checked the type
-	if dry && strings.TrimSpace(req.Header.Get("Idempotency-Key")) != "" {
+	keyed := strings.TrimSpace(req.Header.Get("Idempotency-Key")) != ""
+	if dry && keyed {
 		problem(w, http.StatusBadRequest, codeInvalidHeader, "a dry run keeps nothing; send it without Idempotency-Key")
+		return
+	}
+	served, outside := 0, 0
+	for i, op := range ops {
+		if op.row.override != nil {
+			served++
+			ops[i].path = rootOf(h.base, req) + "/" + op.r.Plural + strings.ReplaceAll(op.row.Path, "{id}", op.id)
+		}
+		if op.row.outside {
+			outside++
+		}
+	}
+	switch {
+	case served > 0 && keyed: // as the route of an override refuses one
+		problem(w, http.StatusBadRequest, codeInvalidHeader, "Idempotency-Key is not offered for a batch that holds an operation a module serves: it is not replayed")
+		return
+	case outside > 0 && outside < len(ops):
+		problem(w, http.StatusBadRequest, codeInvalidBatch, "the operations need two isolations: a move of an outbox row runs outside the transaction of the other writes, so a batch holds those moves only, or none")
+		return
+	case outside > 0:
+		h.runOutside(w, req, ops, dry)
 		return
 	}
 	by := model.StampOf(req.Context())
@@ -122,6 +153,95 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 		}
 		return nil, false, &dryRun{model.Record{"dry_run": true, "results": rec["results"]}} // the answer is made in the transaction; the error rolls it back
 	})
+}
+
+// runOutside runs a batch whose operations are all overrides that write outside a SERIALIZABLE transaction (WithOutside: core's outbox
+// moves) by the runner, all together: each item asked and judged, every citation bound, then the statements in one transaction of their own,
+// all of them or none. The answer is a batch's: the results, or the problem of the item that failed, with its index.
+// Law: OverridePaths.req_batch_all_or_none
+func (h batchHandler) runOutside(w http.ResponseWriter, req *http.Request, ops []batchOp, dry bool) {
+	if h.outside == nil {
+		h.fail(w, req, errors.New("z0: no runner for the batch of outbox moves"))
+		return
+	}
+	items := make([]OutsideItem, len(ops))
+	for i, op := range ops {
+		items[i] = OutsideItem{Row: op.row.ID, ID: op.id, Cites: op.cites}
+	}
+	failed, err := h.outside(req.Context(), items, dry)
+	if err != nil {
+		if failed >= 0 {
+			err = &itemError{failed, err}
+		}
+		h.refuse(w, req, err)
+		return
+	}
+	results := make([]any, len(ops))
+	for i, op := range ops {
+		results[i] = map[string]any{"op": op.row.Name, "status": http.StatusNoContent} // the answer of the route alone
+	}
+	rec := model.Record{"results": results}
+	if dry {
+		rec["dry_run"] = true
+	}
+	h.send(w, req, h.respond(req, http.StatusOK, rec), false)
+}
+
+// runOverride runs the item op of a batch, a row a module serves, as its route runs it (overridden: its own scope asked, its own mark, its own
+// citation), its handler's Do on tx, the batch's own transaction (model.OpenTx), which the handler may use until it returns. The answer of
+// the handler is the item's: a status of 400 or more is its error, with the problem the handler wrote; otherwise its status, and its body as
+// the record. The mark of one item is in no other item's context.
+// Law: OverridePaths.batch_as_alone
+func runOverride(ctx context.Context, tx model.Tx, op batchOp) (map[string]any, error) {
+	ictx, err := overridden(ctx, op.r, op.row, op.id, op.cites)
+	if err != nil {
+		return nil, err
+	}
+	open := model.NewOpenTx(tx)
+	defer open.Close()
+	var body io.Reader = http.NoBody
+	if op.body != nil {
+		b, err := json.Marshal(op.body)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(model.WithOpenTx(ictx, open), op.row.Method, op.path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if op.body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if op.ifMatch > 0 {
+		req.Header.Set("If-Match", etagOf(op.ifMatch, false))
+	}
+	req.SetPathValue("id", op.id)
+	w := httptest.NewRecorder()
+	op.row.override.ServeHTTP(w, req)
+	var doc map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &doc) // an answer that is no JSON object is answered with no record
+	if w.Code >= http.StatusBadRequest {
+		a := &model.Answer{Status: w.Code, Members: map[string]any{}}
+		a.Code, _ = doc["code"].(string)
+		a.Detail, _ = doc["detail"].(string)
+		for k, v := range doc {
+			if k != "status" && k != "title" && k != "code" && k != "detail" && k != "errors" {
+				a.Members[k] = v
+			}
+		}
+		if a.Code == "" {
+			a.Code, a.Detail = codeInternal, http.StatusText(w.Code)
+		}
+		return nil, a
+	}
+	res := map[string]any{"op": op.row.Name, "status": w.Code}
+	if doc != nil {
+		res["record"] = doc
+	}
+	return res, nil
 }
 
 // hideBatchSecrets is raw with the Secret values of every operation's body cut (hideSecrets); ops are the operations of
@@ -180,7 +300,7 @@ func (h batchHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[str
 		if problem != "" {
 			fault(i, "%s", problem)
 		}
-		if _, has := m["if_match"]; !has && op.row.Name != "" && op.row.Version { // the write names the version it changes
+		if _, has := m["if_match"]; !has && op.row.Name != "" && op.row.Version && op.row.override == nil { // the write names the version it changes (an override's If-Match is its handler's, as on its route)
 			bad = append(bad, map[string]any{"index": i, "status": http.StatusPreconditionRequired, "code": codePreconditionNeeded, "detail": op.row.Name + " needs if_match, the version of the record"})
 		}
 		if inv != nil {
@@ -254,6 +374,16 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 		}
 	}
 	body, hasBody := m["body"]
+	if row.override != nil { // the handler reads its own body, as on its route: any object, or none
+		if hasBody {
+			rec, ok := body.(map[string]any)
+			if !ok {
+				return op, "body must be an object", nil
+			}
+			op.body = model.Record(rec)
+		}
+		return op, "", nil
+	}
 	if needsBody := row.Body != model.BodyNone; hasBody != needsBody {
 		if needsBody {
 			return op, name + " needs a body", nil
@@ -282,6 +412,14 @@ func runBatch(ctx context.Context, tx model.Tx, ops []batchOp, by model.Stamp) (
 	results := make([]any, 0, len(ops))
 	ctx = engine.WithBudget(ctx) // the bound of inner writes is the request's, every operation together
 	for i, op := range ops {
+		if op.row.override != nil {
+			result, err := runOverride(ctx, tx, op)
+			if err != nil {
+				return nil, false, &itemError{i, err}
+			}
+			results = append(results, result)
+			continue
+		}
 		by := by
 		by.At = by.At.Add(time.Duration(i) * time.Microsecond) // records made by one batch keep their order in a list
 		// each operation names its own request, or none: the header of the batch cites nothing

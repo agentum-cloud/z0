@@ -38,6 +38,15 @@ var outboxView = regexp.MustCompile(`(?is)^\s*create\s+(or\s+replace\s+)?view\s+
 // outboxViewDrop is the DROP VIEW IF EXISTS that a diff of the outbox starts with (dropOutboxView).
 var outboxViewDrop = regexp.MustCompile(`(?is)^\s*drop\s+view\s+(if\s+exists\s+)?` + model.OutboxViewName + `\b`)
 
+// revisionFunc and revisionTrigger are the function and the trigger of the revision of an outbox row (model.OutboxRevision), z0's own as the
+// view is; dropRevisionTrigger is the DROP an undo that changes the table starts with.
+var (
+	revisionFunc    = regexp.MustCompile(`(?is)^\s*create\s+(or\s+replace\s+)?function\s+z0_outbox_revision\b`)
+	revisionTrigger = regexp.MustCompile(`(?is)^\s*create\s+(or\s+replace\s+)?trigger\s+z0_outbox_revision\b`)
+)
+
+const dropRevisionTrigger = "DROP TRIGGER IF EXISTS z0_outbox_revision ON z0_outbox"
+
 // errNoUndo: Atlas sees no change, or has no statement for one, so there is no file to write that would look complete.
 var errNoUndo = errors.New("migrate down: Atlas has no statement that undoes these files (a trigger, a policy, a grant, a sequence, a domain, an extension and a statement that changes no table are not planned); write the way back by hand")
 
@@ -168,34 +177,43 @@ func Down(ctx context.Context, cfg Config, name string, n int, allow bool) (stri
 	return path, nil, err
 }
 
-// undoView makes the plan p of the undo carry the view outbox_messages with the table it reads: a plan that changes or drops z0_outbox starts
-// with DROP VIEW IF EXISTS (the table cannot change under a view that reads its columns), and when the table remains ends with the view as the
-// files before the undone ones last wrote it (none when they wrote none: it did not exist then). Atlas plans tables only.
+// undoView makes the plan p of the undo carry z0's raw SQL of the outbox (outboxRaw: the view outbox_messages, the function and the trigger of
+// the revision) with the table it belongs to: a plan that changes or drops z0_outbox starts with DROP VIEW IF EXISTS (the table cannot change
+// under a view that reads its columns) and the DROP of the trigger (whose function may name a column the undo drops), and when the table
+// remains ends with each statement as the files before the undone ones last wrote it (none when they wrote none: it did not exist then).
+// Atlas plans tables only.
 func undoView(p *migrate.Plan, changes []schema.Change, before []migrate.File) error {
 	if !touchesOutbox(changes) && !dropsOutbox(changes) {
 		return nil
 	}
-	// PlanChanges wrote a DROP and the current text of the view for a changed table: the undo has its own, the text the earlier files wrote
-	p.Changes = slices.DeleteFunc(p.Changes, func(c *migrate.Change) bool { return c.Cmd == dropOutboxView || c.Cmd == model.OutboxView })
-	drop := &migrate.Change{Cmd: dropOutboxView, Comment: "drop view " + model.OutboxViewName}
-	p.Changes = append([]*migrate.Change{drop}, p.Changes...)
+	// PlanChanges wrote a DROP and the current raw SQL for a changed table: the undo has its own, the text the earlier files wrote
+	p.Changes = slices.DeleteFunc(p.Changes, func(c *migrate.Change) bool {
+		return c.Cmd == dropOutboxView || slices.ContainsFunc(outboxRaw(), func(r *migrate.Change) bool { return r.Cmd == c.Cmd })
+	})
+	drops := []*migrate.Change{{Cmd: dropOutboxView, Comment: "drop view " + model.OutboxViewName}, {Cmd: dropRevisionTrigger, Comment: "drop the trigger of the revision"}}
+	p.Changes = append(drops, p.Changes...)
 	if dropsOutbox(changes) {
 		return nil
 	}
-	var last string
+	raw := []*regexp.Regexp{outboxView, revisionFunc, revisionTrigger}
+	last := make([]string, len(raw))
 	for _, f := range before {
 		stmts, err := f.StmtDecls()
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrSetup, err)
 		}
 		for _, st := range stmts {
-			if outboxView.MatchString(st.Text) {
-				last = strings.TrimSuffix(strings.TrimSpace(st.Text), ";")
+			for i, re := range raw {
+				if re.MatchString(st.Text) {
+					last[i] = strings.TrimSuffix(strings.TrimSpace(st.Text), ";")
+				}
 			}
 		}
 	}
-	if last != "" {
-		p.Changes = append(p.Changes, &migrate.Change{Cmd: last, Comment: "create or replace view " + model.OutboxViewName})
+	for i, text := range last {
+		if text != "" {
+			p.Changes = append(p.Changes, &migrate.Change{Cmd: text, Comment: outboxRaw()[i].Comment})
+		}
 	}
 	return nil
 }
@@ -218,7 +236,7 @@ func refuseIrreversible(files []migrate.File) error {
 			return fmt.Errorf("%w: %w", ErrSetup, err)
 		}
 		for _, st := range stmts {
-			if irreversible.MatchString(st.Text) && !outboxView.MatchString(st.Text) && !outboxViewDrop.MatchString(st.Text) {
+			if irreversible.MatchString(st.Text) && !outboxView.MatchString(st.Text) && !outboxViewDrop.MatchString(st.Text) && !revisionFunc.MatchString(st.Text) {
 				return fmt.Errorf("migrate down cannot undo %s: it holds %.60q, and a view, a function, an enum value or a change of data is not planned; write that part by hand", f.Name(), strings.Join(strings.Fields(st.Text), " "))
 			}
 		}

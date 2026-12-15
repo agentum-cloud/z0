@@ -4,6 +4,7 @@
 package rest
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"net/http"
@@ -26,6 +27,35 @@ type options struct {
 	links       map[string]string // WithLink: relation to path, linked from the entry with no route of its own
 
 	overrides overrides // WithOverride: by operationId, the handler that serves a row of the table, and its OpenAPI operation
+	outside   Outside   // WithOutside: the runner of the /batch items of the overrides that write outside a SERIALIZABLE transaction
+	outsideOf map[string]bool
+}
+
+// OutsideItem is one /batch item of an override that writes outside the batch's SERIALIZABLE transaction: its row (operationId), the record
+// and the approval_request it cites ("" for none).
+type OutsideItem struct {
+	Row, ID, Cites string
+}
+
+// Outside runs every item of a /batch whose rows are all overrides that write outside a SERIALIZABLE transaction (core's outbox moves, at
+// READ COMMITTED), together: each item asked of its own row and judged, then every citation bound, then the statements, as the runner's own
+// transactions make them (dry: the last one rolled back). It answers nil, or the error of the item at the index failed (a *model.Refusal, a
+// *model.Answer, model.ErrApprovalRefused, or the server's own).
+type Outside func(ctx context.Context, items []OutsideItem, dry bool) (failed int, err error)
+
+// WithOutside makes /batch run the items of the rows ids (overrides, WithOverride) with run, never inside its SERIALIZABLE transaction: a
+// batch of such items only is run, and a batch that mixes one with any other item is refused (400) before anything runs.
+// Law: OverridePaths.batch_one_isolation
+func WithOutside(run Outside, ids ...string) Option {
+	return func(o *options) {
+		o.outside = run
+		if o.outsideOf == nil {
+			o.outsideOf = map[string]bool{}
+		}
+		for _, id := range ids {
+			o.outsideOf[id] = true
+		}
+	}
 }
 
 type overrides map[string]override
@@ -55,11 +85,12 @@ type override struct {
 
 // WithOverride makes the handler serve the row with the operationId id by h, and the OpenAPI document describe it by doc (an operation
 // object: its operationId is the row's, and it needs a "responses" member). The row keeps its path, its method and its scope: h is called
-// under the checks of override (no Idempotency-Key, no Approval-Request, the token's scope for this row alone) and then does the rest,
-// through z0.Do, so the rows of the table judge what it writes. The row's own run, its If-Match and its body are not used, and /batch
-// never reaches h: it refuses the row. MCP's run reaches h through the control of the document, which a plugin's action of Only has none of (so
-// MCP refuses it) and core's outbox_message actions have (so MCP runs them as REST does). An id that is no row of the service is ignored here: the
-// root package's start check refuses it.
+// under the checks of overridden (no Idempotency-Key, the token's scope for this row alone, the row's own operation marked, the citation of an
+// approval_request carried to its first Do) and then does the rest, through z0.Do, so the rows of the table judge what it writes. The row's
+// own run is not used; its If-Match and its body are h's. Every path reaches h through those checks: the route; MCP's run, which runs the
+// route in process through the control a document offers on the row's scope alone (offered); and a /batch item, whose Do runs on the batch's
+// transaction. An id that is no row of the service is ignored here: the root package's start check refuses it.
+// Law: OverridePaths.mcp_as_rest
 func WithOverride(id string, h http.Handler, doc map[string]any) Option {
 	return func(o *options) {
 		if o.overrides == nil {

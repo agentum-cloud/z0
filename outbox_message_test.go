@@ -156,7 +156,7 @@ func TestDiscardDeletesADeadRowOnly(t *testing.T) {
 }
 
 // Each operation has its own scope: a token that holds the scope of one is refused the other (403 insufficient_scope), and the one it holds
-// runs. A batch refuses both, as it refuses any action a module serves.
+// runs; a batch item of each is held to the same scope.
 func TestEachOutboxActionHasItsOwnScope(t *testing.T) {
 	t.Parallel()
 	scoped := func(_ context.Context, tok string) (Principal, error) {
@@ -176,15 +176,17 @@ func TestEachOutboxActionHasItsOwnScope(t *testing.T) {
 			}
 		}
 	}
+	// W6-OV: a batch runs each action as its route does, held to its own scope
 	id := f.row("ghost", "dead")
-	for _, op := range []string{"retry", "discard"} {
-		body := `{"operations":[{"resource":"outbox_messages","op":"` + op + `","id":"` + id + `","if_match":1}]}`
-		if code, b := f.do("retry", "POST", "/batch", body); code < 400 {
-			t.Errorf("a batch of %s: %d %s, want a refusal", op, code, b)
-		}
-	}
+	code, b := f.do("retry", "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"discard","id":"`+id+`"}]}`)
+	mustHave(t, "a batch of discard with the retry's scope", code, b, 403, "insufficient_scope", "outbox_messages:discard")
 	if s, _, ok := f.stateOf(id); !ok || s != "dead" {
-		t.Errorf("a batch changed the row to %q (there %v)", s, ok)
+		t.Errorf("a refused batch changed the row to %q (there %v)", s, ok)
+	}
+	code, b = f.do("retry", "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"retry","id":"`+id+`","if_match":1}]}`)
+	mustHave(t, "a batch of retry with its scope", code, b, 200)
+	if s, _, _ := f.stateOf(id); s != "pending" {
+		t.Errorf("a batch of retry left the row %q, want pending", s)
 	}
 }
 

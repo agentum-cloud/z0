@@ -35,9 +35,10 @@ var OutboxTable = Table{
 		{"claimed_by", "text", true}, {"claimed_until", "timestamptz", true}, {"last_error", "text", true},
 		{"action", "text", true}, {"request_id", "text", true}, {"tags", "text[]", true}, {"internal_by", "text", true},
 		{"kind", "text", true}, {"via", "text", true}, {"message_id", "uuid", false}, {"enqueued_at", "timestamptz", false},
+		{"revision", "bigint", false},
 	},
 	PrimaryKey: []string{"id", "handler"},
-	Defaults:   map[string]string{"message_id": "gen_random_uuid()", "enqueued_at": "clock_timestamp()"}, // PostgreSQL fills them: an insert names neither, and a column added to a live table fills its rows
+	Defaults:   map[string]string{"message_id": "gen_random_uuid()", "enqueued_at": "clock_timestamp()", "revision": "1"}, // PostgreSQL fills them: an insert names none, and a column added to a live table fills its rows
 	Indexes: []Index{{Name: "z0_outbox_due_idx", Columns: []string{"handler", "due_at", "id"},
 		Where: "(status = ANY (ARRAY['pending'::text, 'claimed'::text]))"}, // the rows still to deliver: the table's tail
 		{Name: "z0_outbox_message_id_key", Columns: []string{"message_id"}, Unique: true}},
@@ -56,14 +57,28 @@ func (r Resource) OnOutbox() bool { return r.ReadOnly && r.Plural == OutboxViewN
 // OutboxView creates OutboxViewName. It is raw SQL, written beside the table by migrate.DDL and at the end of every migrate diff that creates or
 // alters the table: Atlas plans tables only, so the statement is OR REPLACE (one text for a new app and for an upgrade). A view has no
 // column of its own, so the fields of the resource are its columns, in the order of Resource.Columns (the system columns, then the fields).
-// The system columns that a view has no source for are constants: updated_at the creation, no update and no delete; version is derived from what
-// changes (attempts, and a rank of the status), so the ETag of a row changes with a retry (RFC 9110 8.8.3). A column
-// has the type the field reads (an Int is bigint, a String is text), so attempts and the uuids that are text are cast here.
+// The system columns that a view has no source for are constants: updated_at the creation, no update and no delete; version is the row's
+// revision (OutboxRevision), which every UPDATE of the row raises and none sets, so a version never repeats on a row and the ETag is a strong
+// validator (RFC 9110 8.8.3). A column has the type the field reads (an Int is bigint, a String is text), so attempts and the uuids that are text
+// are cast here.
 const OutboxView = `CREATE OR REPLACE VIEW outbox_messages AS SELECT
-  message_id AS id, (attempts * 4 + CASE status WHEN 'pending' THEN 1 WHEN 'claimed' THEN 2 WHEN 'dead' THEN 3 ELSE 4 END)::bigint AS version, created_at, created_at AS updated_at, actor AS created_by, kind AS created_kind, via AS created_via,
+  message_id AS id, revision AS version, created_at, created_at AS updated_at, actor AS created_by, kind AS created_kind, via AS created_via,
   NULL::text AS updated_by, NULL::timestamptz AS deleted_at, NULL::text AS deleted_by,
   handler, resource, record_id::text AS record_id, op, status, attempts::bigint AS attempts, due_at, last_error, action, request_id, id::text AS event_id
 FROM z0_outbox`
+
+// OutboxRevision and OutboxRevisionTrigger are the counter of a row of the outbox: a row is written at revision 1 (the column's default), and
+// every UPDATE of it, whatever statement makes it (a claim, a Retry, a Wait, a Bury, a Done, a requeue, a hand-written one), takes the revision
+// before it plus one, whatever the statement sets; nothing resets it and a message_id is never reused, so a revision never repeats on a row.
+// It is the stamp an approval of an outbox move binds (the version of outbox_message): an approval of a dead row at revision n acts on that
+// state only. Raw SQL, written with OutboxView (Atlas plans tables only); the body is a quoted string, so the file's splitting of statements
+// meets no dollar quote.
+// Law: OverridePaths.outbox_right_revision
+const (
+	OutboxRevision = `CREATE OR REPLACE FUNCTION z0_outbox_revision() RETURNS trigger LANGUAGE plpgsql AS
+  'BEGIN NEW.revision := OLD.revision + 1; RETURN NEW; END'`
+	OutboxRevisionTrigger = `CREATE OR REPLACE TRIGGER z0_outbox_revision BEFORE UPDATE ON z0_outbox FOR EACH ROW EXECUTE FUNCTION z0_outbox_revision()`
+)
 
 // Event is what a write did: ids and metadata, never the record's data. It is the first block of a Message, and the public
 // z0.Event is an alias of it, so a new member is written here once. Build one with keyed literals only and never compare

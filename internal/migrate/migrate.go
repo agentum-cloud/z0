@@ -183,7 +183,9 @@ func DDL(rs []model.Resource, extra ...model.Table) (string, error) {
 		b.WriteString("\n" + c.Cmd + ";\n")
 	}
 	if slices.ContainsFunc(extra, func(t model.Table) bool { return t.Name == model.OutboxTable.Name }) { // the view of the outbox: Atlas plans tables only
-		b.WriteString("\n" + model.OutboxView + ";\n")
+		for _, c := range outboxRaw() {
+			b.WriteString("\n" + c.Cmd + ";\n")
+		}
 	}
 	return b.String(), nil
 }

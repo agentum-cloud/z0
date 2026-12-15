@@ -179,7 +179,7 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 			}
 			resolve = func(rctx context.Context, key string) (id string, err error) { // rctx carries the shipped-table mode of the rules
 				actx, _ := AsHandler(l.h).ctx(rctx)
-				err = inTx(actx, a.peers, raw, tx, func(t Tx) (e error) { id, e = l.resolve(t, key); return e })
+				err = inTx(actx, a.peers, raw, tx, nil, func(t Tx) (e error) { id, e = l.resolve(t, key); return e })
 				return id, err
 			}
 		}
@@ -192,7 +192,7 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 			if !ok {
 				return wrongSetup(fmt.Errorf("the Handler of the plugin that declares %q is not one this app registered", resource))
 			}
-			return inTx(actx, a.peers, raw, tx, func(t Tx) error { _, err := t.Create(resource, rec); return err })
+			return inTx(actx, a.peers, raw, tx, nil, func(t Tx) error { _, err := t.Create(resource, rec); return err })
 		}
 		if inserted, last, err = c.judge.Declare(ctx, tx, owners, a.peers, resolve, makeRecord); err != nil {
 			return err
@@ -294,7 +294,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	for i := range hooked { // before the flow engine reads them: the save of a flow refuses a step core's route alone makes
 		hooked[i].Only, hooked[i].Confirms = only[hooked[i].Name], confirms[hooked[i].Name]
 	}
-	out := appr.Hooks(fl.Hooks(hooked, allowed, readAsRun, flowWaitTimeout.Get), allowed, c.hiddenValue(rs))
+	out := appr.Hooks(fl.Hooks(hooked, allowed, readAsRun, flowWaitTimeout.Get), allowed, c.hiddenValue(rs), outboxTarget)
 	for i := range out {
 		out[i].Policy, out[i].Hides = j.Rules(out[i].Name), j.Hides(out[i].Name)
 	}

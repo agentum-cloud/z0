@@ -35,18 +35,25 @@ type operation struct {
 // setting its table hides from some readers): target is the record the write acts on, as stored (nil for a create). Nil names none.
 type Hidden = func(ctx context.Context, r model.Resource, target, body model.Record) []string
 
+// Outside reads the record id of r, a resource whose rows no write transaction reads (model.Resource.OnOutbox), for a request made on it: in a
+// snapshot of its own, outside the transaction of the request's create, with the requester's get question asked of it (found is false for a
+// row the requester may not read, as for one that is not there). It answers the row raw: its version is the row's revision.
+// Law: OverridePaths.outbox_right_revision
+type Outside = func(ctx context.Context, r model.Resource, id string) (rec model.Record, found bool, err error)
+
 // catalogue is the writes of the app by operationId, and its resources by name.
 type catalogue struct {
 	ops     map[string]operation
 	res     map[string]model.Resource
 	allowed func(context.Context, model.Request) error
 	hidden  Hidden
+	outside Outside
 }
 
 // Hooks is rs with the Hook of each approval resource; every other resource is left as it is. The writes it names are those of rs. allowed
-// asks the rules of a vote before the Hook reads its request.
-func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, hidden Hidden) []model.Resource {
-	c := catalogue{ops: map[string]operation{}, res: map[string]model.Resource{}, allowed: allowed, hidden: hidden}
+// asks the rules of a vote before the Hook reads its request; outside reads the row of the outbox a request names.
+func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, hidden Hidden, outside Outside) []model.Resource {
+	c := catalogue{ops: map[string]operation{}, res: map[string]model.Resource{}, allowed: allowed, hidden: hidden, outside: outside}
 	for _, r := range rs {
 		c.res[r.Name] = r
 		if r.Unstored {
@@ -117,7 +124,7 @@ func (c catalogue) request(ctx context.Context, req model.Request, rec map[strin
 		return fault("/status", model.CodeGenerated, "a request is made open: cancel and the run change it")
 	}
 	rec["resource"] = op.res.Name
-	cur, err := target(ctx, op, rec)
+	cur, err := target(ctx, op, rec, c.outside)
 	if err != nil {
 		return err
 	}
@@ -148,8 +155,8 @@ func (c catalogue) request(ctx context.Context, req model.Request, rec map[strin
 
 // target reads the record the operation acts on as the requester's own get shows it (a record the requester cannot read is answered as
 // one that is not there), and stamps its version, read raw: a mask of the table must not hide it. It returns that raw record (nil for an
-// operation on a collection). The id is stored in its canonical form, the one a run's route gives.
-func target(ctx context.Context, op operation, rec map[string]any) (model.Record, error) {
+// operation on a collection). The id is stored in its canonical form, the one a run's route gives. A row of the outbox is read by outside.
+func target(ctx context.Context, op operation, rec map[string]any, outside Outside) (model.Record, error) {
 	if _, ok := rec["record_id"]; !ok {
 		rec["record_id"] = nil // so that the pointer of a fault names a member
 	}
@@ -170,7 +177,16 @@ func target(ctx context.Context, op operation, rec map[string]any) (model.Record
 	id = model.CanonicalID(id)
 	rec["record_id"] = id
 	var cur model.Record
-	if op.Needs == model.StateDeleted { // a restore and an erase act on a deleted record, which the requester's own call would judge as a get that includes deleted
+	if op.res.OnOutbox() { // no write transaction reads the outbox: the row and the requester's get of it are read in a View of their own
+		if outside == nil {
+			return nil, unknown
+		}
+		got, found, err := outside(ctx, op.res, id)
+		if err != nil || !found {
+			return nil, orElse(err, unknown)
+		}
+		cur = got
+	} else if op.Needs == model.StateDeleted { // a restore and an erase act on a deleted record, which the requester's own call would judge as a get that includes deleted
 		got, found, err := model.DeletedGetterFrom(ctx)(ctx, op.res.Name, id)
 		if err != nil || !found || model.IsLive(got) { // a live record is not erased, and has nothing to restore
 			return nil, orElse(err, unknown)
@@ -374,7 +390,7 @@ func Cited(o model.Operation, run Run) Run {
 		if rid == "" {
 			return run(ctx, tx, r, id, body, by, ifMatch)
 		}
-		req, err := check(ctx, tx, o, r, id, body, by, rid)
+		req, err := Check(ctx, tx, o, r, id, body, by, rid, nil)
 		if err != nil {
 			return nil, false, err
 		}
@@ -386,8 +402,26 @@ func Cited(o model.Operation, run Run) Run {
 		if o.Body == model.BodyCreate && id == "" { // a create names no record until it has made one: the request is stamped with it, so that an erase of it finds the request
 			created = versionlife.Str(rec, "id")
 		}
-		return rec, true, use(ctx, tx, r.Peers[ResRequest], req, by, created)
+		return rec, true, Use(ctx, tx, r.Peers[ResRequest], req, by, created)
 	}
+}
+
+// BindOutside binds the request rid for the move o of r on the record id whose effect runs after tx, at READ COMMITTED (core's outbox moves):
+// cur is the record as a View of the caller judged it, never read again here (no SERIALIZABLE transaction reads z0_outbox). In tx it checks rid
+// against cur (its version is the row's revision, which never repeats), asks ask with the citation verified (the action's question, which
+// counts the votes of rid), and marks rid used. The effect may still find the row changed after this commits: the request is then used with
+// nothing done (fail closed).
+// Law: OverridePaths.outbox_right_revision
+func BindOutside(ctx context.Context, tx model.Tx, o model.Operation, r model.Resource, id string, cur model.Record, rid string, ask func(context.Context) error) error {
+	by := model.StampOf(ctx)
+	req, err := Check(ctx, tx, o, r, id, model.Record{}, by, rid, cur)
+	if err != nil {
+		return err
+	}
+	if err := ask(model.Verified(ctx, model.CitationFor(ctx, rid, r.Name, id))); err != nil {
+		return err
+	}
+	return Use(ctx, tx, r.Peers[ResRequest], req, by, "")
 }
 
 // Readable says whether a read of the record id of resource may bind the request rid, which its header cites: rid is open, not past its end,
@@ -408,9 +442,10 @@ func holds(ctx context.Context, req model.Record, resource, id, actor, via strin
 		versionlife.Str(req, "created_kind") == string(kind)
 }
 
-// check reads the request rid and the record, raw, and says whether the run o of r on id with body, by by, is the one the request holds.
+// Check reads the request rid and the record, raw, and says whether the run o of r on id with body, by by, is the one the request holds; it
+// answers the request. cur, when not nil, is the record as the caller read it in another snapshot, which is not read again.
 // Law: ApprovalRequest.run_binds
-func check(ctx context.Context, tx model.Tx, o model.Operation, r model.Resource, id string, body model.Record, by model.Stamp, rid string) (model.Record, error) {
+func Check(ctx context.Context, tx model.Tx, o model.Operation, r model.Resource, id string, body model.Record, by model.Stamp, rid string, cur model.Record) (model.Record, error) {
 	req, found, err := tx.Get(ResRequest, rid)
 	if err != nil {
 		return nil, err
@@ -424,9 +459,11 @@ func check(ctx context.Context, tx model.Tx, o model.Operation, r model.Resource
 	if id == "" {
 		return req, nil
 	}
-	cur, found, err := tx.Get(r.Name, id) // the state the operation needs: a restore and an erase hold a deleted record, the rest a live one
-	if err != nil {
-		return nil, err
+	found = cur != nil
+	if !found {
+		if cur, found, err = tx.Get(r.Name, id); err != nil { // the state the operation needs: a restore and an erase hold a deleted record, the rest a live one
+			return nil, err
+		}
 	}
 	state := found && model.IsLive(cur) == (o.Needs != model.StateDeleted)
 	want, _ := req["record_version"].(json.Number)
@@ -447,9 +484,9 @@ func sameBody(body map[string]any, req model.Record) bool {
 	return versionlife.SameJSON(sealed, req["input"]) && versionlife.SameJSON(digests, stored)
 }
 
-// use marks the request used: a raw write of core, in the transaction of the run, with its outbox rows. created is the id of the record the
+// Use marks the request used: a raw write of core, in the transaction of the run, with its outbox rows. created is the id of the record the
 // run made (a create's request has none before), which becomes the request's record_id so that the mask of an erase of that record finds it.
-func use(ctx context.Context, tx model.Tx, r model.Resource, old model.Record, by model.Stamp, created string) error {
+func Use(ctx context.Context, tx model.Tx, r model.Resource, old model.Record, by model.Stamp, created string) error {
 	rec := model.StampUpdate(old, maps.Clone(old), by)
 	rec["status"] = "used"
 	if created != "" {

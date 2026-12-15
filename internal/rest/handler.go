@@ -83,6 +83,11 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			h.sorts[k.Name] = k
 			h.sortNames = append(h.sortNames, k.Name)
 		}
+		for i, op := range h.ops {
+			if ov, ok := o.overrides[op.ID]; ok {
+				h.ops[i].override, h.ops[i].outside = ov.h, o.outsideOf[op.ID]
+			}
+		}
 		h.offers, h.controlOps = offers, controlOps(h.ops)
 		handlers[r.Name], byPlural[r.Plural] = h, h
 		literal := map[string][]string{} // a path that is no {id}, beside the {id} routes, and its methods
@@ -91,8 +96,8 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			if err != nil {
 				return nil, err
 			}
-			if ov, ok := o.overrides[op.ID]; ok {
-				serve = h.override(op, ov.h)
+			if op.override != nil {
+				serve = h.override(op)
 			}
 			mux.HandleFunc(op.Method+" /"+r.Plural+op.Path, serve)
 			if op.Path != "" && !strings.Contains(op.Path, "{") {
@@ -111,7 +116,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			}
 		}
 	}
-	mux.HandleFunc("POST /batch", batchHandler{resourceHandler{r: model.Resource{Name: "batch"}, store: store, base: o.basePath}, byPlural}.batch)
+	mux.HandleFunc("POST /batch", batchHandler{resourceHandler{r: model.Resource{Name: "batch"}, store: store, base: o.basePath}, byPlural, o.outside}.batch)
 	mux.HandleFunc("GET /{$}", entry(rs, o.basePath, o.pages, o.links))
 	for pattern, p := range o.pages {
 		mux.HandleFunc(pattern, p.h)
@@ -497,32 +502,38 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 		h.send(w, req, response{code: http.StatusOK, rec: dry.answer, requestID: model.RequestIDFrom(req.Context())}, false)
 		return
 	}
-	if status, code, detail, known := problemFor(err); known {
-		if status == http.StatusForbidden {
-			h.forbidden(w, req, err)
-			return
-		}
-		h.logRefusal(req, err)
-		if code == codeTimeout { // a write whose first try spent the retry budget (a lock wait, a slow rule): the operator reads the log, the client waits
-			slog.WarnContext(req.Context(), "z0: write timed out", "resource", h.r.Name, "method", req.Method, "path", req.URL.Path)
-			w.Header().Set("Retry-After", retryTimeout)
-		}
-		var extra map[string]any
-		if items := errorItems(err, status, code, detail); items != nil {
-			extra = map[string]any{"errors": items}
-		}
-		problemWith(w, status, code, detail, extra)
-		return
-	}
 	switch {
 	case err != nil:
-		h.fail(w, req, err)
+		h.refuse(w, req, err)
 	case !found:
 		problem(w, http.StatusNotFound, codeNotFound, model.TextNotFound)
 	default:
 		res.denied = h.deniedAfterWrite(req, res)
 		h.send(w, req, res, replayed)
 	}
+}
+
+// refuse answers the error err of a write: its problem when it is one the client caused, else the server's own (fail).
+func (h resourceHandler) refuse(w http.ResponseWriter, req *http.Request, err error) {
+	status, code, detail, known := problemFor(err)
+	if !known {
+		h.fail(w, req, err)
+		return
+	}
+	if status == http.StatusForbidden {
+		h.forbidden(w, req, err)
+		return
+	}
+	h.logRefusal(req, err)
+	if code == codeTimeout { // a write whose first try spent the retry budget (a lock wait, a slow rule): the operator reads the log, the client waits
+		slog.WarnContext(req.Context(), "z0: write timed out", "resource", h.r.Name, "method", req.Method, "path", req.URL.Path)
+		w.Header().Set("Retry-After", retryTimeout)
+	}
+	var extra map[string]any
+	if items := errorItems(err, status, code, detail); items != nil {
+		extra = map[string]any{"errors": items}
+	}
+	problemWith(w, status, code, detail, extra)
 }
 
 // oneHeader answers 400 when the request repeats the header name: two Content-Type or two If-Match
@@ -672,8 +683,15 @@ func (h resourceHandler) fail(w http.ResponseWriter, req *http.Request, err erro
 		h.forbidden(w, req, err)
 		return
 	}
-	if a, ok := errors.AsType[*model.Answer](err); ok { // a read-only operation's own answer
-		problemWith(w, a.Status, a.Code, a.Detail, a.Members)
+	if a, ok := errors.AsType[*model.Answer](err); ok { // a read-only operation's own answer, or an override's (a /batch item's: with its index)
+		extra := maps.Clone(a.Members)
+		if items := errorItems(err, a.Status, a.Code, a.Detail); items != nil {
+			if extra == nil {
+				extra = map[string]any{}
+			}
+			extra["errors"] = items
+		}
+		problemWith(w, a.Status, a.Code, a.Detail, extra)
 		return
 	}
 	if many, ok := errors.AsType[*model.TooManyParameters](err); ok { // the Store counted before it sent: the client's filter and the rule's scope together are too wide

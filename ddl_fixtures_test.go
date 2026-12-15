@@ -52,13 +52,14 @@ var (
 	subject = regexp.MustCompile(`^(?:CREATE TABLE|ALTER TABLE|CREATE (?:UNIQUE )?INDEX "[^"]+" ON) "([a-z0-9_]+)"`)
 )
 
-// names says the statement s is about one of tables: it creates, alters or indexes one, or is a view or function that reads one.
+// names says the statement s is about one of tables: it creates, alters or indexes one, is a view or function that reads one, or a trigger on
+// one and its function (the revision of the outbox, model.OutboxRevision).
 func names(s string, tables []string) bool {
 	if m := subject.FindStringSubmatch(s); m != nil {
 		return slices.Contains(tables, m[1])
 	}
 	return slices.ContainsFunc(tables, func(tb string) bool {
-		return strings.Contains(s, "FROM "+tb+";") || strings.Contains(s, "FROM "+tb+" ")
+		return strings.Contains(s, "FROM "+tb+";") || strings.Contains(s, "FROM "+tb+" ") || strings.Contains(s, " ON "+tb+" ") || strings.Contains(s, "FUNCTION "+tb+"_")
 	})
 }
 

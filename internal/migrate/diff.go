@@ -166,9 +166,18 @@ func (d concurrent) PlanChanges(ctx context.Context, name string, changes []sche
 	}
 	if touchesOutbox(changes) { // Atlas plans tables only: the view the outbox_message resource reads goes first (a view that reads a column keeps it from a change of its type or its drop), and is written after the tables, from the one const
 		p.Changes = append([]*migrate.Change{{Cmd: dropOutboxView, Comment: "drop view " + model.OutboxViewName}}, p.Changes...)
-		p.Changes = append(p.Changes, &migrate.Change{Cmd: model.OutboxView, Comment: "create or replace view " + model.OutboxViewName})
+		p.Changes = append(p.Changes, outboxRaw()...)
 	}
 	return p, nil
+}
+
+// outboxRaw is the raw SQL z0 writes after the tables of the outbox: the view, then the function and the trigger of the revision.
+func outboxRaw() []*migrate.Change {
+	return []*migrate.Change{
+		{Cmd: model.OutboxView, Comment: "create or replace view " + model.OutboxViewName},
+		{Cmd: model.OutboxRevision, Comment: "the revision of an outbox row: every update raises it"},
+		{Cmd: model.OutboxRevisionTrigger, Comment: "the trigger of the revision"},
+	}
 }
 
 // dropOutboxView is the first statement of a diff or an undo that touches the outbox: the view is made again after the tables.

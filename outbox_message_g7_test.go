@@ -134,7 +134,7 @@ func TestScopesListsTheOutboxMessageScopes(t *testing.T) {
 	}
 }
 
-// G7 L2: the ETag of an outbox row changes with a retry (the version is derived from attempts and the status).
+// G7 L2: the ETag of an outbox row changes with a retry; W6-OV: the version is the row's revision, which never repeats, so the tag is strong.
 func TestTheETagOfAnOutboxRowChangesWithARetry(t *testing.T) {
 	t.Parallel()
 	f := obApp(t, apVerify, allowAll())
@@ -154,8 +154,8 @@ func TestTheETagOfAnOutboxRowChangesWithARetry(t *testing.T) {
 	if after := etag(); before == "" || after == "" || after == before {
 		t.Errorf("the ETag is %s before and %s after a retry, want two different ones", before, after)
 	}
-	if !strings.HasPrefix(before, `W/"`) { // D-L2: the version can repeat for other contents, so the tag is weak
-		t.Errorf("the ETag of an outbox row is %s, want a weak one", before)
+	if !strings.HasPrefix(before, `"`) {
+		t.Errorf("the ETag of an outbox row is %s, want a strong one", before)
 	}
 }
 

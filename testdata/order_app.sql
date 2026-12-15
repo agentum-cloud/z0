@@ -385,6 +385,7 @@ CREATE TABLE "z0_outbox" (
   "via" text NULL,
   "message_id" uuid NOT NULL DEFAULT gen_random_uuid(),
   "enqueued_at" timestamptz NOT NULL DEFAULT clock_timestamp(),
+  "revision" bigint NOT NULL DEFAULT 1,
   PRIMARY KEY ("id", "handler")
 );
 
@@ -432,7 +433,12 @@ ALTER TABLE "approvals" ADD
 CONSTRAINT "approvals_approval_request_id_fkey" FOREIGN KEY ("approval_request_id") REFERENCES "approval_requests" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 
 CREATE OR REPLACE VIEW outbox_messages AS SELECT
-  message_id AS id, (attempts * 4 + CASE status WHEN 'pending' THEN 1 WHEN 'claimed' THEN 2 WHEN 'dead' THEN 3 ELSE 4 END)::bigint AS version, created_at, created_at AS updated_at, actor AS created_by, kind AS created_kind, via AS created_via,
+  message_id AS id, revision AS version, created_at, created_at AS updated_at, actor AS created_by, kind AS created_kind, via AS created_via,
   NULL::text AS updated_by, NULL::timestamptz AS deleted_at, NULL::text AS deleted_by,
   handler, resource, record_id::text AS record_id, op, status, attempts::bigint AS attempts, due_at, last_error, action, request_id, id::text AS event_id
 FROM z0_outbox;
+
+CREATE OR REPLACE FUNCTION z0_outbox_revision() RETURNS trigger LANGUAGE plpgsql AS
+  'BEGIN NEW.revision := OLD.revision + 1; RETURN NEW; END';
+
+CREATE OR REPLACE TRIGGER z0_outbox_revision BEFORE UPDATE ON z0_outbox FOR EACH ROW EXECUTE FUNCTION z0_outbox_revision();

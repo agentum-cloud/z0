@@ -17,7 +17,7 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   its OpenAPI entry, declared once. A path is exact and served by its method (another method is 405 with `Allow`, HEAD is served by GET); one
   public GET route may end in `{name...}` and serve every clean path below its prefix (a bundle of files). A route whose ID, method and path are
   those of an action of the plugin's `Handler.Only` is that action's *override*: core authenticates, refuses a token without the action's scope
-  (403 `insufficient_scope`), an `Approval-Request` and an `Idempotency-Key` (400), and calls the handler, which writes with `z0.Do`, so the rows
+  (403 `insufficient_scope`) and an `Idempotency-Key` (400), and calls the handler, which writes with `z0.Do`, so the rows
   judge it. The handler's `Do` is the row's own operation: core asked the action's scope once, so a `Do` as the request's own actor and `Via`
   (`z0.As` or `z0.AsHandlerFor` of `PrincipalFrom(ctx)`, also in a goroutine over the same context) asks no scope of the token for its writes,
   which the rows of their resources judge (a deny row still refuses; rows keep reading `$request.scopes`); a `Do` as another actor or `Via`, a
@@ -26,7 +26,20 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   scopes. A `Do` whose writes the request body names (the resource, the id or the fields) widens the action's scope to whatever the rows allow
   that actor: keeping the writes to the row's own operation is the module's duty, core never checks it. A Hook's `z0.Allowed(ctx, ...,
   PrincipalFrom(ctx))` inside such a `Do` stays checked against the token's scopes and so fails closed (403 `insufficient_scope`); a Hook that
-  asks a question of its own principal inside an override's `Do` must not rely on the cover. `/batch` refuses the action, and so does MCP: the document of the record has no control for an action of `Handler.Only`, so `run` finds none (core's own two overrides, the retry and the discard of `outbox_message`, are no action of an `Only`: MCP's `run` reaches their handler as REST does, see [outbox.md](outbox.md)). A route behind the token that overrides no action needs the scope `routes:<ID>` from every token, one z0
+  asks a question of its own principal inside an override's `Do` must not rely on the cover. **Every path reaches the override alike.** The
+  document of the record offers the action's control to a token that holds the action's scope (and to one z0 does not check), never to a
+  visitor, and never by the question of the rows (the `Only` claim refuses a client's own question): MCP's `run` runs the route in process, so it
+  gets what REST gets. A `/batch` item of the action runs as the route does, alone: its own scope asked, its own mark (it covers no other item),
+  its body and `if_match` given to the handler as the route's body and `If-Match`, and the handler's `Do` runs on the batch's own transaction,
+  `tx.SQL()` included, so a later item that fails rolls it back (what the handler writes outside `z0.Do`, through a pool of its own, is not in
+  that transaction and stays; a batch that is run again after a 40001 calls the handler again); its answer is the
+  item's result, a status of 400 or more refuses the batch. A batch that holds an override takes no `Idempotency-Key`, as the route takes none.
+  **Four eyes on an override.** An `Approval-Request` (the header, MCP's `approval_request`, a batch item's member) is carried to the handler's
+  first `Do`: that `Do` must be as the request's own actor and `Via`, and its first write must be the action itself on its record
+  (`tx.Action(resource, id, action, body)`, with the body the request holds); that write binds the request (the rows count its votes) and the
+  request is marked used in its transaction. Any other first write, or a first `Do` as another principal, is refused with nothing written, an
+  error that matches `z0.ErrForbidden` (core's own routes answer 409 `approval_refused`); a later write and a later `Do` cite nothing, so a
+  second write of the action is judged with no request. A route behind the token that overrides no action needs the scope `routes:<ID>` from every token, one z0
   does not check against the catalogue too (403 `insufficient_scope` before the handler; listed by `z0.Scopes(schemas, plugin)`); core answers the CORS preflight of a
   `CrossOrigin` route itself and no handler sees a preflight. A `CrossSite` route (a form another site posts as a top-level navigation, such as an OAuth
   authorization request) only skips the origin check: core answers no preflight for it and sets no CORS header; a route is never both. A `Form` route's `Body.Read` reads an `application/x-www-form-urlencoded` form

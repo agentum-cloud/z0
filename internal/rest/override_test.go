@@ -41,12 +41,23 @@ func TestAnOverride(t *testing.T) {
 	row := goRow(t, r)
 	var called int
 	var checked, covered bool
+	var pending *model.Pending
 	serve := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		called++
 		_, checked = model.ActorFrom(req.Context()).CheckedScopes()
 		id, via, ok := model.Covered(req.Context())
 		covered = ok && id == model.ActorFrom(req.Context()).ID && via == model.ActorFrom(req.Context()).Via
-		w.WriteHeader(http.StatusAccepted)
+		pending = model.PendingFrom(req.Context())
+		switch {
+		case model.CitationFrom(req.Context()) != "": // the raw citation binds nothing: only the first Do takes the Pending
+			w.WriteHeader(http.StatusTeapot)
+		case req.ContentLength > 0: // a body asks for the handler's own refusal
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"status":409,"code":"busy_job","detail":"the job is busy","job":"j1"}`)
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
 	})
 	doc := map[string]any{"summary": "the module's own", "operationId": "ignored", "responses": map[string]any{"202": map[string]any{"description": "taken"}}}
 	h, err := Handler([]model.Resource{r}, testdb.NewStore(t, r), WithOverride(row.ID, serve, doc))
@@ -72,7 +83,7 @@ func TestAnOverride(t *testing.T) {
 		"no scope of the row":          {token("jobs:read"), nil, 403, 0, "insufficient_scope"},
 		"the scope held":               {token(row.Scope), nil, 202, 1, ""},
 		"an Idempotency-Key":           {token(row.Scope), map[string]string{"Idempotency-Key": "k"}, 400, 0, "invalid_header"},
-		"an Approval-Request":          {token(row.Scope), map[string]string{"Approval-Request": "00000000-0000-4000-8000-000000000002"}, 400, 0, "invalid_header"},
+		"an Approval-Request":          {token(row.Scope), map[string]string{"Approval-Request": "00000000-0000-4000-8000-000000000002"}, 202, 1, ""},
 		"a token that is not checked":  {model.Actor{ID: "a1"}, nil, 202, 1, ""},
 		"no actor id":                  {model.Actor{}, nil, 403, 0, ""},
 		"a visitor":                    {model.Actor{Anonymous: true}, nil, 401, 0, ""},
@@ -80,10 +91,15 @@ func TestAnOverride(t *testing.T) {
 		"the scope and the check held": {token(row.Scope, "jobs:read"), nil, 202, 1, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			called, checked, covered = 0, true, false
+			called, checked, covered, pending = 0, true, false, nil
 			w := call(as(c.actor), "POST", path, "", c.hdr)
 			if w.Code != c.want || called != c.called {
 				t.Fatalf("%d %s (h called %d times), want %d (%d times)", w.Code, w.Body, called, c.want, c.called)
+			}
+			// W6-OV (Go-must 7): the citation reaches the first Do as the row's own, for its record
+			if cited := c.hdr["Approval-Request"]; c.called > 0 && (cited != "") != (pending != nil) ||
+				pending != nil && (pending.ID != cited || pending.Op.ID != row.ID || pending.Record != "00000000-0000-4000-8000-000000000001" || pending.Resource != "job") {
+				t.Errorf("h got the citation %+v for the header %q", pending, cited)
 			}
 			if c.code != "" && !strings.Contains(w.Body.String(), `"`+c.code+`"`) {
 				t.Errorf("the answer is %s, want the code %s", w.Body, c.code)
@@ -97,12 +113,68 @@ func TestAnOverride(t *testing.T) {
 		})
 	}
 
-	t.Run("a batch refuses the action", func(t *testing.T) {
-		called = 0
-		body := `{"operations":[{"resource":"jobs","op":"go","id":"00000000-0000-4000-8000-000000000001","if_match":1}]}`
-		w := call(as(token(row.Scope)), "POST", "/batch", body, nil)
-		if w.Code < 400 || called != 0 {
-			t.Fatalf("%d %s (h called %d times), want a refusal and no call", w.Code, w.Body, called)
+	// W6-OV (OverridePaths.batch_as_alone, Go-must 3): a batch item of the row is run as the route runs it, through the same checks; its scope
+	// is its own, and the mark of one item covers no other.
+	t.Run("a batch runs the action as its route", func(t *testing.T) {
+		const item = `{"resource":"jobs","op":"go","id":"00000000-0000-4000-8000-000000000001"}`
+		for name, c := range map[string]struct {
+			actor  model.Actor
+			body   string
+			hdr    map[string]string
+			want   int
+			called int
+			has    []string
+		}{
+			"the scope held":                   {token(row.Scope), `{"operations":[` + item + `]}`, nil, 200, 1, []string{`"status":202`, `"op":"go"`}},
+			"no scope of the row":              {token("jobs:read", "jobs:create"), `{"operations":[` + item + `]}`, nil, 403, 0, []string{"insufficient_scope", `"scope":"` + row.Scope + `"`, `"index":0`}},
+			"a plain item the token lacks":     {token(row.Scope), `{"operations":[` + item + `,{"resource":"jobs","op":"create","body":{"s":"x"}}]}`, nil, 403, 1, []string{"insufficient_scope", `"scope":"jobs:create"`, `"index":1`}},
+			"an Idempotency-Key":               {token(row.Scope), `{"operations":[` + item + `]}`, map[string]string{"Idempotency-Key": "k"}, 400, 0, []string{"invalid_header"}},
+			"a cited item":                     {token(row.Scope), `{"operations":[` + strings.Replace(item, `"}`, `","approval_request":"00000000-0000-4000-8000-000000000002"}`, 1) + `]}`, nil, 200, 1, []string{`"status":202`}},
+			"the handler's own refusal":        {token(row.Scope), `{"operations":[` + strings.Replace(item, `"}`, `","body":{"x":1}}`, 1) + `]}`, nil, 409, 1, []string{`"code":"busy_job"`, `"job":"j1"`, `"index":0`}},
+			"an item that is no object body":   {token(row.Scope), `{"operations":[` + strings.Replace(item, `"}`, `","body":1}`, 1) + `]}`, nil, 400, 0, []string{"invalid_batch"}},
+			"no actor id":                      {model.Actor{}, `{"operations":[` + item + `]}`, nil, 403, 0, nil},
+			"an item of no if_match is no 428": {token(row.Scope), `{"operations":[` + item + `]}`, nil, 200, 1, nil},
+		} {
+			t.Run(name, func(t *testing.T) {
+				called, pending = 0, nil
+				w := call(as(c.actor), "POST", "/batch", c.body, c.hdr)
+				if w.Code != c.want || called != c.called {
+					t.Fatalf("%d %s (h called %d times), want %d (%d times)", w.Code, w.Body, called, c.want, c.called)
+				}
+				for _, s := range c.has {
+					if !strings.Contains(w.Body.String(), s) {
+						t.Errorf("the answer %s lacks %s", w.Body, s)
+					}
+				}
+				if cited := strings.Contains(c.body, "approval_request"); c.called > 0 && cited != (pending != nil) || cited && pending != nil && pending.ID != "00000000-0000-4000-8000-000000000002" {
+					t.Errorf("h got the citation %+v", pending)
+				}
+			})
+		}
+	})
+
+	// W6-OV (OverridePaths.mcp_as_rest, Go-must 2): the document offers the control of the row on the row's scope for the token alone, never to a
+	// visitor; the rows of the table are not asked of it.
+	t.Run("the control is offered on the row's scope alone", func(t *testing.T) {
+		var rec model.Record
+		unmarshal(t, call(as(model.Actor{ID: "a1"}), "POST", "/jobs", `{"s":"a"}`, nil).Body.Bytes(), &rec)
+		for name, c := range map[string]struct {
+			actor model.Actor
+			want  bool
+		}{
+			"the scope held":     {token(row.Scope, "jobs:read"), true},
+			"a token without it": {token("jobs:read", "jobs:update"), false},
+			"an unchecked token": {model.Actor{ID: "a1"}, true},
+			"a visitor":          {model.Actor{Anonymous: true}, false},
+		} {
+			w := call(as(c.actor), "GET", "/jobs/"+rec["id"].(string), "", map[string]string{"Accept": mediaHyper})
+			var doc struct {
+				Controls map[string]any `json:"_controls"`
+			}
+			unmarshal(t, w.Body.Bytes(), &doc)
+			if _, has := doc.Controls["go"]; w.Code != 200 || has != c.want {
+				t.Errorf("%s: %d, the control go offered %v, want %v: %s", name, w.Code, has, c.want, w.Body)
+			}
 		}
 	})
 
