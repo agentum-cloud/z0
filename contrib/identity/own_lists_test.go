@@ -95,6 +95,27 @@ func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *tes
 	}
 }
 
+// 18.2d-2 L1: a grant at or below the person's cut (credentials_changed_at, here) is dead though the hourly prune has not deleted it yet: the page
+// does not list it, and lists the grant given after the cut.
+func TestThePageListsNoGrantAtOrBelowTheCut(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	_, chal := pkce()
+	a := browse(t, m)
+	if code, w := a.code(c, "ann@example.com", chal); code == "" { // the grant above the cut
+		t.Fatalf("no code: %d %v", w.Code, w.Header())
+	}
+	const cut = "https://cut.example/api"
+	exec(t, pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
+		VALUES (gen_random_uuid(), 1, now() - interval '1 hour', now() - interval '1 minute', $1, $2, 'notes:read', $3, 'person')`, uid, c.id, cut)
+	exec(t, pool, `UPDATE users SET credentials_changed_at = (SELECT updated_at FROM oauth_grants WHERE audience = $1) WHERE id = $2`, cut, uid) // the cut at the grant
+	if page := a.do("GET", "/account", nil).Body.String(); strings.Contains(page, cut) || !strings.Contains(page, apiRes) {
+		t.Errorf("the page lists the grant at the cut, or not the grant after it:\n%s", page)
+	}
+}
+
 // H1 (VERDICT-18.36), with the real question and the module's own rows (testdata/tables.json: identity-reads-clients is a row of the handler, no row lets a
 // person get a client): the person's get of the client is asked without the mark of the module's handler, so the page has no name, and the client id shows (M1).
 func TestThePageHasNoClientNameWhenOnlyTheHandlerMayGetIt(t *testing.T) {

@@ -44,6 +44,20 @@ func startSeeded(t *testing.T, pool *pgxpool.Pool, kek identity.Option, entries 
 	return err
 }
 
+// 18.36 D3: the module reads a client as itself (check A of the consent's grant, the account page), so {oauth_client, get} is a Need of a provider's
+// start: a table of oauth_client with no row for the module's get refuses the start, naming the resource and the get; with identity-reads-clients it starts.
+func TestTheStartNeedsTheModulesGetOfOAuthClient(t *testing.T) {
+	t.Parallel()
+	entry := []string{seedClient("seed-need", "closed")}
+	err := startSeeded(t, identity.NewDB(t, nil), newKEK(), entry, moduleDeletesClients, moduleCreatesClients)
+	if err == nil || !strings.Contains(err.Error(), "oauth_client") || !strings.Contains(err.Error(), "get") || !strings.Contains(err.Error(), "identity") {
+		t.Fatalf("the start with no row for the module's get of a client: %v, want a refusal naming the handler, the resource oauth_client and the get", err)
+	}
+	if err := startSeeded(t, identity.NewDB(t, nil), newKEK(), entry, moduleDeletesClients, moduleCreatesClients, identityReadsClients); err != nil {
+		t.Errorf("the start with identity-reads-clients: %v", err)
+	}
+}
+
 func clientsWhere(t *testing.T, pool *pgxpool.Pool, where string, args ...any) (n int) {
 	t.Helper()
 	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM oauth_clients WHERE `+where, args...).Scan(&n); err != nil {
@@ -91,8 +105,8 @@ func TestASeededClientTheRowsOrTheHookRefuseStopsTheInstall(t *testing.T) {
 		entry string
 		rows  []string
 	}{
-		"no row for the module's create": {seedClient("seed-norow", "closed"), []string{moduleDeletesClients}},
-		"a row that refuses the values":  {seedClient("seed-values", "open"), []string{moduleDeletesClients, `{"key":"module-creates-closed","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"},{"field":"signup","eq":"closed"}]},"then":{"effect":"allow"}}`}},
+		"no row for the module's create": {seedClient("seed-norow", "closed"), []string{moduleDeletesClients, identityReadsClients}},
+		"a row that refuses the values":  {seedClient("seed-values", "open"), []string{moduleDeletesClients, identityReadsClients, `{"key":"module-creates-closed","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"},{"field":"signup","eq":"closed"}]},"then":{"effect":"allow"}}`}},
 		"no sign-in mode":                {seedClient("seed-nomode", ""), []string{seededClientRows}},
 		"a mode that is none":            {seedClient("seed-badmode", "sometimes"), []string{seededClientRows}},
 	} {

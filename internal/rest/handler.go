@@ -743,12 +743,12 @@ func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string]bool)
 
 // keyOwner is the owner a key is kept under. A client is its actor and its Via, so an agent and the person it acts for do not share a
 // key (the ViaSep is in no actor, so no two owners are one). The engine's own write through the api of handler is a name that no client
-// can have, the one with no actor included. An actor is any text (an authenticator may give one that starts with \x1f), so an actor that
+// can have, the one with no actor included, with the actor and the Via it acts for, as a client's. An actor is any text (an authenticator may give one that starts with \x1f), so an actor that
 // starts with the separator is escaped by a prefix of its own: the two sets cannot meet, and no actor is refused.
 func keyOwner(handler, by, via string) string {
 	switch {
 	case handler != "":
-		return "\x1fz0:internal:" + handler + ":" + by
+		return "\x1fz0:internal:" + handler + ":" + by + model.ViaSep + via
 	case strings.HasPrefix(by, "\x1f"):
 		by = "\x1fz0:client:" + by
 	}

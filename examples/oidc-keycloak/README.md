@@ -44,7 +44,7 @@ curl -si localhost:8181/orders | head -4     # no token: 401 and the address of 
 
 Only `orders:read` and `orders:write` are optional client scopes: a token has one only when it asks (`scope=`) and the user has the matching realm role
 (`realm.json`: a role scope mapping per scope). Asking for both as `bob` gives `orders:read` only. The other names of the catalogue (`orders:list`, `orders:create`,
-`orders:update`, `orders:patch`, `orders:delete`, `orders:restore`, and the seven `memberships:*`) are default client scopes with no role mapping: every token holds them.
+`orders:update`, `orders:patch`, `orders:delete`, `orders:restore`, and the seven `memberships:*`) are default client scopes with no role mapping: every token of `z0-cli` and `z0-short` and of a dynamically registered client holds them (`z0-other` holds `basic` only).
 
 ## What was checked in a real token
 
@@ -73,5 +73,7 @@ nothing kept on disk.
 `realm.json` also replaces Keycloak's anonymous client registration policies by one: any host may register a client, with `localhost` redirect URIs only, and a client
 registered this way has no consent screen, full scope and the password grant, and there is no limit on their number. That is what lets an MCP client register itself in a
 demo; a realm with real users keeps Keycloak's defaults.
+The catalogue names are default client scopes with no role mapping, so z0's scope check narrows nothing here: the permission rows are the one gate.
+A real realm maps each name to a role, so that a token holds only the scopes its user was granted (RFC 6749 §3.3).
 `z0-short` has a token that lives 5 seconds, and `z0-other` a token for the audience `account`: the two are there for the checks of an expired token and a
 wrong audience.

@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -182,7 +181,7 @@ func TestOnlyALiveConfidentialClientHasASecretRow(t *testing.T) {
 // written; the client's creator, who may get it, makes the secret.
 func TestAPersonWhoCannotGetAClientCannotMakeItsSecret(t *testing.T) {
 	t.Parallel()
-	r := newSecretRig(t, moduleDeletesClients, anyoneCreatesClients, ownClientGet)
+	r := newSecretRig(t, moduleDeletesClients, identityReadsClients, anyoneCreatesClients, ownClientGet)
 	_, ann := r.person(t, "ann@example.com")
 	_, bob := r.person(t, "bob@example.com")
 	_, id := r.create(t, confClient, []string{"Authorization", "Bearer " + ann})
@@ -255,8 +254,13 @@ func TestRegeneratingAClientSecretKeepsTheOldOneForTheWindow(t *testing.T) {
 	}
 	var row map[string]any
 	_ = json.Unmarshal(stored, &row)
-	if row["secret"] != nil && reflect.DeepEqual(row["secret"], v4) || row["secret"] == "sha256:"+v4 {
-		t.Error("the value is stored in the clear")
+	for _, v := range []string{v1, v2, v3, v4} {
+		if strings.Contains(string(stored), v) {
+			t.Errorf("the stored row holds a value in the clear: %s", stored)
+		}
+	}
+	if row["secret"] != z0.DigestOf(v4) {
+		t.Errorf("the stored secret is %v, want the digest of the last value", row["secret"])
 	}
 }
 

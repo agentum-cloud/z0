@@ -124,16 +124,16 @@ func TestADeleteIsCheckedAfterTheWritesItsHookAsksFor(t *testing.T) {
 	type step struct {
 		name string
 		plan func(a, b, c string) namedPlan
-		want string // "referenced" (check B), "refused" (any other refusal), "" when the delete goes through
+		want string // "referenced" (check B), "check A", "once" (a record written twice on a chain), "refused" (any other refusal), "" when the delete goes through
 	}
 	for _, c := range []step{
 		{"the hook deletes the namers, two levels", func(a, b, c string) namedPlan { return namedPlan{del: map[string]string{a: b, b: c}} }, ""},
 		{"the hook leaves the namer", func(a, b, c string) namedPlan { return namedPlan{} }, "referenced"},
 		{"the hook deletes one namer and leaves the one below", func(a, b, c string) namedPlan { return namedPlan{del: map[string]string{a: b}} }, "referenced"},
-		{"the hook makes a node naming the deleted one", func(a, b, c string) namedPlan { return namedPlan{del: map[string]string{a: b, b: c}, other: a} }, "refused"}, // check A, not check B
+		{"the hook makes a node naming the deleted one", func(a, b, c string) namedPlan { return namedPlan{del: map[string]string{a: b, b: c}, other: a} }, "check A"}, // not check B
 		{"the hook restores the record it deletes", func(a, b, c string) namedPlan {
 			return namedPlan{del: map[string]string{a: b, b: c}, restore: a, other: a}
-		}, "refused"}, // a record once per chain: the only way to a live record that is named is closed
+		}, "once"}, // a record once per chain: the only way to a live record that is named is closed
 	} {
 		ids := make([]string, 3) // ids[1] names ids[0], ids[2] names ids[1]
 		if err := Do(ctx, As(ann), func(tx Tx) error {
@@ -160,6 +160,10 @@ func TestADeleteIsCheckedAfterTheWritesItsHookAsksFor(t *testing.T) {
 		got := ""
 		if _, ok := errors.AsType[*engine.Referenced](err); ok {
 			got = "referenced"
+		} else if h, ok := errors.AsType[*engine.HookRefusal](err); ok && h.Msg == "the hook wrote an invalid named_node" { // check A's Invalid (unknown_reference) of a queued write, as settle answers it: the body is otherwise valid
+			got = "check A"
+		} else if ok && h.Msg == "the hook wrote a record this write already wrote" {
+			got = "once"
 		} else if err != nil {
 			got = "refused"
 		}

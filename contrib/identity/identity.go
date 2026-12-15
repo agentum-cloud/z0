@@ -326,6 +326,7 @@ func (m *Module) needs() []z0.Need {
 	return append(own, []z0.Need{
 		{Resource: "oauth_grant", Op: z0.OpDelete},  // RevokeGrant: the operator or the host ends a grant, no end user acting
 		{Resource: "oauth_client", Op: z0.OpDelete}, // a registration that makes room, and the hourly prune: a registered client nobody holds a consent for goes
+		{Resource: "oauth_client", Op: z0.OpGet},    // check A of the consent's grant (its edge oauth_client_id) and the account page read the client as the module
 		{Resource: "signing_key", Op: z0.OpCreate},  // the scheduled rotation's next key
 		{Resource: "signing_key", Op: "rotate"},     // the scheduled rotation
 		{Resource: "signing_key", Op: "retire"},     // the retire of the active key that the Hook of a rotate queues

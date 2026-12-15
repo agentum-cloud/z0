@@ -165,8 +165,9 @@ func keepDigest(r model.Resource, old, rec model.Record) {
 // maxDraws bounds the redraws of give: a held digest of 256 random bits is never met twice, so more is a broken random source.
 const maxDraws = 16
 
-// give draws a value, stores its digest and hint in rec and hands the value to the holder. It redraws, inside the write and never as a 409,
-// while a live row of r holds the digest as its current or its previous one: two unique indexes are not enough, the previous digest has none.
+// give draws a value, stores its digest and hint in rec and hands the value to the holder. On a resource that keeps a previous digest it
+// redraws, inside the write and never as a 409, while a live row of r holds the digest as its current or its previous one: the previous digest
+// has no unique index. Without one, the unique index of the Digest field is the guard (a clash of 256 random bits is a 23505, retried once).
 // Law: SecretDigest.rowsOkR_regen
 func give(tx model.Tx, r model.Resource, d model.Field, rec model.Record, h *model.Holder) error {
 	for range maxDraws {
@@ -192,12 +193,14 @@ func give(tx model.Tx, r model.Resource, d model.Field, rec model.Record, h *mod
 	return fmt.Errorf("engine: %s: %d draws in a row met a held digest", r.Name, maxDraws)
 }
 
-// digestHeld says a live record of r holds the digest sum as its current digest or its previous one.
+// digestHeld says a live record of r holds the digest sum as its current digest or its previous one. A resource with no previous digest is
+// not read: its Digest field is Unique (model.Field's check), so the index answers.
 func digestHeld(tx model.Tx, r model.Resource, d model.Field, sum string) (bool, error) {
-	f := model.Where{Field: d.Name, Type: model.String, Cmp: model.Eq, Value: sum}
-	if prev, has := r.PreviousField(d); has {
-		f = model.Where{Cmp: model.Any, Sub: []model.Where{f, {Field: prev.Name, Type: model.String, Cmp: model.Eq, Value: sum}}}
+	prev, has := r.PreviousField(d)
+	if !has {
+		return false, nil
 	}
+	f := model.Where{Cmp: model.Any, Sub: []model.Where{{Field: d.Name, Type: model.String, Cmp: model.Eq, Value: sum}, {Field: prev.Name, Type: model.String, Cmp: model.Eq, Value: sum}}}
 	rows, err := tx.List(r.Name, model.Query{Filters: []model.Where{f}, SortField: "created_at", SortType: model.Time, Limit: 1})
 	return len(rows) > 0, err
 }

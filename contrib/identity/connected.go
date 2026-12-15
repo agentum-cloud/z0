@@ -49,10 +49,11 @@ type app struct {
 }
 
 // grantsSQL picks the candidates: the live grants of the person ($1), newest first, with the use of their tokens (identity.token is the module's table).
-const grantsSQL = `SELECT g.id::text, g.client_id, coalesce(g.oauth_client_id::text, ''), g.audience, g.scopes, g.consent_kind, g.created_at,
+// A grant at or below the person's cut (cutK: a credential change or a factor reset) is dead though the hourly prune has not deleted it yet: not listed.
+var grantsSQL = `SELECT g.id::text, g.client_id, coalesce(g.oauth_client_id::text, ''), g.audience, g.scopes, g.consent_kind, g.created_at,
 		max(greatest(t.created_at, t.used_at))
 	FROM oauth_grants g LEFT JOIN identity.token t ON t.grant_id = g.id AND t.kind IN ('access', 'refresh')
-	WHERE g.actor_id = $1 AND g.revoked_at IS NULL AND g.deleted_at IS NULL
+	WHERE g.actor_id = $1 AND g.revoked_at IS NULL AND g.deleted_at IS NULL AND g.updated_at > ` + cutK("g.actor_id") + `
 	GROUP BY g.id ORDER BY g.created_at DESC LIMIT $2`
 
 // grantsOf lists, in the Do of tx, the grants of who the rows let them get, newest first, one row for each client and resource (a unique index allows one

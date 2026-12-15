@@ -28,6 +28,9 @@ func AsForm(req *http.Request) *http.Request {
 // Access-Control-Allow-Origin).
 func ReadBody(w http.ResponseWriter, req *http.Request, limit int64, check func(model.Record) error) (model.Record, bool) {
 	if req.Context().Value(crossKey{}) != nil { // a refusal of core at a cross-origin route is readable by the script that sent the body
+		// the cap is held by the server's own writer first: past it, the server closes the connection (requestTooLarge), which the wrapper
+		// would hide; the reader below passes this one's *http.MaxBytesError through, with the same Limit
+		req.Body = http.MaxBytesReader(w, req.Body, limit)
 		w = anyOriginOnRefusal{w}
 	}
 	read := readObject

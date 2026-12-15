@@ -6,7 +6,6 @@ package identity
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"log/slog"
@@ -149,8 +148,6 @@ func (m *Module) authClient(r *http.Request, f url.Values) (*client, clientStatu
 	}
 	if !found {
 		_ = (client{}).secretOK(secret) // the same work for an id that is not one
-		d := sha256.Sum256([]byte(secret))
-		_ = subtle.ConstantTimeCompare(d[:], d[:])
 		return m.clientFailed(r, id)
 	}
 	var ok bool

@@ -110,12 +110,13 @@ func TestHyperReplayOfDeleteAsksGetWithDeleted(t *testing.T) {
 	}
 }
 
-// TestKeyOwner: the internal handler's owner is a name no client has, and a client's is its actor and the Via, the empty actor included; an
-// actor that starts with the separator is escaped, so no two owners are one.
+// TestKeyOwner: the internal handler's owner is a name no client has, with the actor and the Via it acts for (18.4a L5: a handler acting for ann
+// through two agents keeps two owners), and a client's is its actor and the Via, the empty actor included; an actor that starts with the separator
+// is escaped, so no two owners are one.
 func TestKeyOwner(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ handler, by, via, want string }{
-		{"h", "by", "via", "\x1fz0:internal:h:by"},
+		{"h", "by", "via", "\x1fz0:internal:h:by" + model.ViaSep + "via"},
 		{"", "", "", model.ViaSep},
 		{"", "ann", "bot", "ann" + model.ViaSep + "bot"},
 		{"", "\x1fx", "", "\x1fz0:client:\x1fx" + model.ViaSep},
@@ -123,6 +124,9 @@ func TestKeyOwner(t *testing.T) {
 		if got := keyOwner(c.handler, c.by, c.via); got != c.want {
 			t.Errorf("keyOwner(%q, %q, %q) = %q, want %q", c.handler, c.by, c.via, got, c.want)
 		}
+	}
+	if keyOwner("h", "ann", "bot") == keyOwner("h", "ann", "bot2") {
+		t.Error("a handler acting for ann through bot and through bot2 keeps its keys under one owner")
 	}
 }
 

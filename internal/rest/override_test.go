@@ -76,7 +76,6 @@ func TestAnOverride(t *testing.T) {
 		"a token that is not checked":  {model.Actor{ID: "a1"}, nil, 202, 1, ""},
 		"no actor id":                  {model.Actor{}, nil, 403, 0, ""},
 		"a visitor":                    {model.Actor{Anonymous: true}, nil, 401, 0, ""},
-		"a visitor with a key":         {model.Actor{Anonymous: true}, map[string]string{"Idempotency-Key": "k"}, 401, 0, ""}, // one answer for a visitor, with the header or without
 		"a scope of another row only":  {token("jobs:update", "jobs:delete"), nil, 403, 0, "insufficient_scope"},
 		"the scope and the check held": {token(row.Scope, "jobs:read"), nil, 202, 1, ""},
 	} {

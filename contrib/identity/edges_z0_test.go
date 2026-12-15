@@ -119,7 +119,7 @@ func TestTheTokenGrantFKActsOnlyAtErase(t *testing.T) {
 // exception: the Hook says "public" only to a person who may get the client.
 func TestASecretForAClientTheWriterCannotGetIsAnUnknownReference(t *testing.T) {
 	t.Parallel()
-	r := newSecretRig(t, moduleDeletesClients, anyoneCreatesClients, ownClientGet)
+	r := newSecretRig(t, moduleDeletesClients, identityReadsClients, anyoneCreatesClients, ownClientGet)
 	_, ann := r.person(t, "ann@example.com")
 	_, bob := r.person(t, "bob@example.com")
 	_, id := r.create(t, confClient, []string{"Authorization", "Bearer " + ann})
