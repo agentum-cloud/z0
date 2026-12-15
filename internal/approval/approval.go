@@ -65,7 +65,11 @@ func Prefetch(ctx context.Context, peers map[string]model.Resource, body model.R
 	}
 	id = model.CanonicalID(id)
 	for _, r := range peers {
-		if !r.OnOutbox() || !slices.ContainsFunc(model.Catalogue(r), func(o model.Operation) bool { return o.ID == opID }) {
+		named := func(o model.Operation) bool { return o.ID == opID } //mutant:equivalent cmp-flip it only adds a read no Hook takes: every answer is the same
+		if !r.OnOutbox() {                                            //mutant:equivalent drop-cond it only adds a read no Hook takes: every answer is the same
+			continue
+		}
+		if !slices.ContainsFunc(model.Catalogue(r), named) { //mutant:equivalent drop-cond it only adds a read no Hook takes: every answer is the same
 			continue
 		}
 		reads := maps.Clone(outsideReads(ctx))

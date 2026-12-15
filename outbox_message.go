@@ -147,7 +147,7 @@ func outboxRun(ctx context.Context, peers map[string]model.Resource, st *postgre
 	res := peers[outboxResource]
 	qctx, ok := questionAs(ctx, principal(model.ActorFrom(ctx)))
 	if !ok {
-		return -1, model.ErrForbidden
+		return -1, model.ErrForbidden //mutant:equivalent const-swap any negative index names no item (runOutside reads failed >= 0)
 	}
 	moves, gets := make([]string, len(items)), make([]context.Context, len(items))
 	for i, it := range items {
@@ -161,9 +161,9 @@ func outboxRun(ctx context.Context, peers map[string]model.Resource, st *postgre
 		gets[i] = g
 	}
 	recs := make([]model.Record, len(items))
-	failed, refusal := -1, error(nil)
+	failed, refusal := -1, error(nil) //mutant:equivalent const-swap the View's function sets both before any read
 	err := st.View(qctx, func(tx model.Tx) error {
-		failed, refusal = -1, nil
+		failed, refusal = -1, nil //mutant:equivalent const-swap refusal nil: failed is read only beside a refusal, as no item
 		for i, it := range items {
 			rec, found, err := tx.Get(outboxResource, it.ID)
 			if err != nil {

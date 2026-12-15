@@ -326,7 +326,6 @@ type reader struct {
 	// body names it, a replace writes it (it is not outside) or the Hook changed it. Such a field changed when, and only when, it is true
 	// (MaskWrite.changed); nil: by value.
 	named map[string]bool
-	given bool // AllowedOn: the Old of the question is the stored record, read by the caller in its own snapshot
 }
 
 // memo holds what the rules of one probe read, in the read-only snapshot of its View: that snapshot cannot change under it. Every key is

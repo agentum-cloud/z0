@@ -80,7 +80,7 @@ var errDryRun = errors.New("postgres: a dry run of the outbox steps")
 // Law: OverridePaths.req_batch_all_or_none
 func (s *Store) OutboxSteps(ctx context.Context, steps []OutboxStep, dry bool) (failed int, err error) {
 	err = s.runWith(ctx, RunOptions{ReadCommitted: true}, func(tx pgx.Tx) error {
-		failed = -1
+		failed = -1 //mutant:equivalent const-swap any negative index names no step (outboxRun reads it only beside an error, as no item)
 		for i, st := range steps {
 			j := st.Judged
 			args := []any{j.MessageID, j.Status, j.Attempts, j.LastError, j.Due, j.Revision}

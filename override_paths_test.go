@@ -72,7 +72,7 @@ func ovServe(h *Handler) http.Handler {
 			switch {
 			case err == nil:
 				continue
-			case errors.Is(err, model.ErrApprovalRefused):
+			case errors.Is(err, model.ErrApprovalRefused) && errors.Is(err, ErrForbidden): // a refused citation matches both, as Tx.Action promises
 				w.WriteHeader(http.StatusConflict)
 				_, _ = io.WriteString(w, `{"status":409,"code":"approval_refused"}`)
 			case WriteInsufficientScope(w, r, err):
@@ -415,6 +415,25 @@ func TestACitedOutboxRetryBindsItsRevision(t *testing.T) {
 	mustHave(t, "a request of a revision that is gone", code, b, 409, "approval_refused")
 	if f.snap(again) != was || f.status(r2) != "open" {
 		t.Errorf("the refused run changed the row or left the request %v", f.status(r2))
+	}
+
+	// the binding asks the action's question with the votes of the request: a request no one approved is refused, the row dead, the request
+	// open
+	bare := f.row("ghost", "dead")
+	rb := f.request(apAgentAlice, "retry_outbox_message", bare)
+	code, b = f.do(apAgentAlice, "POST", "/outbox_messages/"+bare+"/retry", "", "Approval-Request", rb)
+	mustHave(t, "a retry citing a request with no vote", code, b, 403)
+	if s, _, _ := f.stateOf(bare); s != "dead" || f.status(rb) != "open" {
+		t.Errorf("the refused run left the row %s and the request %v, want dead and open", s, f.status(rb))
+	}
+
+	// a request on an outbox row is made by a route, which reads the row first: a Do that makes one is refused, with no answer about the row
+	err = Do(f.a.Context(t.Context()), As(Principal{Actor: "n-alice", Kind: KindPerson}), func(tx Tx) error {
+		_, err := tx.Create("approval_request", map[string]any{"operation": "retry_outbox_message", "record_id": bare, "input": map[string]any{}, "expires_at": inAnHour()})
+		return err
+	})
+	if err == nil || Code(err) == "unknown_reference" || !strings.Contains(err.Error(), "never in a Do") {
+		t.Errorf("a Do that makes a request on an outbox row: %v", err)
 	}
 
 	// M-1: a dry run checks the citation and uses nothing: the request stays open, the row dead, and the real run then binds it

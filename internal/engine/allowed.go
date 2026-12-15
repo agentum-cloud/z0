@@ -21,18 +21,24 @@ func AllowedIn(ctx context.Context, tx model.Tx, peers map[string]model.Resource
 // snapshot (an outbox row, which no SERIALIZABLE transaction reads: the binding of a cited outbox move asks its action's question so).
 // Law: OverridePaths.outbox_right_revision
 func AllowedOn(ctx context.Context, tx model.Tx, peers map[string]model.Resource, req model.Request) error {
-	return allowed(ctx, &reader{tx: tx, peers: peers, given: true}, peers, req)
+	return judge(ctx, &reader{tx: tx, peers: peers}, peers, req, true)
 }
 
-// allowed asks the rule of req.Resource the one question a real request of that actor would meet: the request is made by request (the
+// allowed is judge of a record read through rd: the question every caller but AllowedOn asks, a question a rule asks inside included.
+func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, req model.Request) error {
+	return judge(ctx, rd, peers, req, false)
+}
+
+// judge asks the rule of req.Resource the one question a real request of that actor would meet: the request is made by request (the
 // actor, the agent, the kind, the instant and the id of ctx; the instant and the id of req when it sets them), the move and the new record
 // are req's (of a patch, the stored record with req's New laid over it), the old record is the stored one (its writers included) and req's
 // Old and Writers only when none is stored, and admits, the
 // test of every write, decides. nil is yes. A refusal carries the scopes a step-up asks for and
 // nothing else (no rule text, no row); an error of the database is returned as it is, for the transaction to run again. It never executes anything.
-// A resource with no rule, one that is not there and a rule that cannot answer all refuse.
+// A resource with no rule, one that is not there and a rule that cannot answer all refuse. given takes req.Old as the stored record of
+// this one question, never read through rd (AllowedOn); a question a rule asks inside it goes through allowed and reads.
 // Law: Policy.deny_by_default
-func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, req model.Request) error {
+func judge(ctx context.Context, rd *reader, peers map[string]model.Resource, req model.Request, given bool) error {
 	ctx = model.WithScopeNotes(withoutChain(ctx), nil) // the question is no part of the write it was asked in
 	r, ok := peers[req.Resource]
 	if !ok || r.Policy == nil || !shaped(req) {
@@ -53,8 +59,8 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 	// record given is judged, with the writers given.
 	id, _ := old["id"].(string)
 	found := false
-	if rd.given && id != "" {
-		old, found, rd.given = req.Old, true, false // the asked record only: a question a rule asks inside reads as AllowedIn does
+	if given && id != "" {
+		old, found = req.Old, true
 	} else if id != "" && !r.Unstored {
 		rec, ok, err := rd.tx.Get(r.Name, model.CanonicalID(id))
 		if err != nil {
