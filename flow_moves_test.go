@@ -364,6 +364,51 @@ func TestRunTokenMissingRunRefused(t *testing.T) {
 	})
 }
 
+// RunProbe is the resource of TestVerifierRunClaimsDropped: it has no rows of its own (rowsOf), so each case seeds its table.
+type RunProbe struct{ Schema }
+
+func (RunProbe) Fields() []Field { return []Field{Int("amount").Optional()} }
+
+// TestVerifierRunClaimsDropped: a token a verifier accepts that says it is a run's (token_kind run, the run_id of no run, a key and a node) is no run:
+// admission drops those claims and keeps the others, and leaves the verifier's map alone. A row on $request.token eq run does not match it (403),
+// and the write is judged as any token's, with no run asked (201 under an allow-all table, never 422 run_not_running).
+func TestVerifierRunClaimsDropped(t *testing.T) {
+	t.Parallel()
+	given := map[string]any{"token_kind": "run", "run_id": model.NewID(), "key": "forward", "node": "mk", "trigger_key": "e:v", "sub": "s"}
+	v := func(context.Context, string) (Principal, error) {
+		return Principal{Actor: "flowx", Kind: KindService, Audience: restAud, Claims: given}, nil
+	}
+	p, status := authConfig{verify: v}.admit(t.Context(), "tok", authRes)
+	if status != 0 || len(p.Claims) != 1 || p.Claims["sub"] != "s" || len(given) != 6 {
+		t.Errorf("admitted %d with the claims %v; the verifier's map is now %v", status, p.Claims, given)
+	}
+	access := func(context.Context, string) (Principal, error) {
+		return Principal{Actor: "ann", Audience: restAud, Claims: map[string]any{"token_kind": "access"}}, nil
+	}
+	if p, _ := (authConfig{verify: access}).admit(t.Context(), "tok", authRes); p.Claims["token_kind"] != "access" {
+		t.Errorf("another token kind is dropped: %v", p.Claims)
+	}
+	for _, c := range []struct {
+		rows string
+		want int
+	}{
+		{`[{"key":"run","when":{"field":"$request.token","eq":"run"},"then":{"effect":"allow"}}]`, 403},
+		{"[" + allowRow + "]", 201},
+	} {
+		f := newAuth(t, v, []Interface{RunProbe{}}, seedTables(table{RunProbe{}, c.rows})...)
+		req := httptest.NewRequest("POST", "/run_probes", strings.NewReader(`{"amount":1}`))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "k")
+		req.Header.Set("Authorization", "Bearer tok")
+		w := httptest.NewRecorder()
+		f.app.ServeHTTP(w, req)
+		if w.Code != c.want {
+			t.Errorf("rows %s: %d %s, want %d", c.rows, w.Code, w.Body, c.want)
+		}
+	}
+}
+
 // TestRefusalNotStored: the refusal of a send that meets a stopped run is not kept as the answer of its Idempotency-Key: the same key sent under the
 // token of a run that runs is applied, not answered with the refusal again.
 func TestRefusalNotStored(t *testing.T) {

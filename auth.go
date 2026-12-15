@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/textproto"
@@ -31,7 +32,8 @@ import (
 // catalogue (an outside IdP's openid, profile) is judged by the table alone. A name is derived by this release of this app: a verifier whose
 // tokens outlive a schema change, or whose tokens must always be held to their scopes (as the identity module's keys are), sets CheckScopes
 // on each Principal it returns. Audience is what the token was issued for; z0 requires its own
-// address in it. Claims is what else the verifier keeps. Kind says whether the token is a person's, an agent's or a service's: the
+// address in it. Claims is what else the verifier keeps, except the claims of a flow's run, which the engine alone sets: z0 drops a token_kind
+// run and the claims run_id, key, node and trigger_key from what a verifier returns. Kind says whether the token is a person's, an agent's or a service's: the
 // issuer of the token sets it, and a verifier that leaves it empty gives [KindUnknown], which is never a person (Experimental).
 type Principal struct {
 	Actor       string
@@ -292,8 +294,15 @@ func (a authConfig) admit(ctx context.Context, token, aud string) (Principal, in
 	case !oauthex.MatchesResource(p.Audience, aud):
 		return p, http.StatusUnauthorized
 	}
+	// The claims of a flow's run are core's own: only the engine puts them on a call (runCall), so a token kind run always has a run behind it and
+	// its guard. No token a verifier accepts carries them (docs/flow.md).
+	p.Claims = maps.Clone(p.Claims)
+	maps.DeleteFunc(p.Claims, func(k string, v any) bool { return slices.Contains(runClaims, k) || k == "token_kind" && v == "run" })
 	return p, 0
 }
+
+// runClaims are the claims of a flow's run beside its token kind, and the one of the read that starts a run: set by the engine alone.
+var runClaims = []string{"run_id", "key", "node", "trigger_key"}
 
 // into is ctx with the actor of p, which holds its token (see principal).
 func (a authConfig) into(ctx context.Context, p Principal) context.Context {
