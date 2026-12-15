@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/pgtest"
 )
@@ -17,16 +19,21 @@ func TestTheAppSweepsOldFilesAndCloseStopsIt(t *testing.T) {
 	t.Parallel()
 	tuneOf(t).purgeEvery.Set(10 * time.Millisecond)
 	t.Cleanup(func() { tuneOf(t).purgeEvery.Set(0) })
-	a, err := pgNew(t, []Interface{Claim{}}, allowAllSeed([]Interface{Claim{}})...)
+	var pool *pgxpool.Pool
+	a, err := pgNew(t, []Interface{Claim{}}, append(allowAllSeed([]Interface{Claim{}}), func(c *config) { pool = c.pool })...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows := a.store.(model.FileStore)
 	id := model.NewID()
-	if err := rows.NewFile(t.Context(), model.FileRow{ID: id, Name: "f", ContentType: "image/png", CreatedBy: "ann", CreatedAt: time.Now().Add(-48 * time.Hour)}); err != nil {
+	// a fresh file, stored, then made 48 hours old: one made old while pending could be doomed by a sweep before StoreFile
+	if err := rows.NewFile(t.Context(), model.FileRow{ID: id, Name: "f", ContentType: "image/png", CreatedBy: "ann", CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := rows.StoreFile(t.Context(), id, 1, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE z0_files SET created_at = created_at - interval '48 hours' WHERE id = $1::uuid`, id); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(pgtest.Patience)
