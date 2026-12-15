@@ -634,6 +634,70 @@ func TestAReplaceChangesAHiddenWriteOnlyField(t *testing.T) {
 	})
 }
 
+// Coupon holds a Secret pin and a z0-made digest code with its hint beside a plain title and note.
+type Coupon struct{ Schema }
+
+func (Coupon) Fields() []Field {
+	return []Field{String("title").MaxLen(20), String("note").MaxLen(20).Optional(), String("pin").MaxLen(20).Optional().Secret(),
+		String("code").Digest("c_"), String("hint").HintOf("code", 6)}
+}
+
+// MaskWrite Go-must 6 (review M-4 of 18.62, delta 3): a replace keeps an unsent Secret or z0-made field (keepSecrets), so it does not change
+// one the caller's mask hides. A coupon whose get row shows title and note and whose edit row lists note: the PUT of what the GET showed,
+// with a new note, commits and keeps the stored pin, code and hint.
+func TestAReplaceKeepsAHiddenSecretAndDigest(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		rows := `{"key":"create","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}},` +
+			`{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow","fields":["title","note"]}},` +
+			`{"key":"edit","when":{"field":"$request.action","in":["patch","update"]},"then":{"effect":"allow","fields":["note"]}}`
+		seed := WithSeed([]byte(`[{"name":"m-coupon","resource":"coupon","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + rows + `]}}]`))
+		f := newScoped(t, mk, []Interface{Coupon{}}, seed)
+		const tok = "u|coupons:create coupons:read coupons:update"
+		c, _, b := f.call(tok, "POST", "/coupons", `{"title":"t","note":"n","pin":"1234"}`)
+		if c != 201 {
+			t.Fatalf("create a coupon: %d %s", c, b)
+		}
+		id := idOf(t, b)
+		rawSet(t, f.app, "coupon", "/coupons/"+id, map[string]any{"code": model.DigestHex("c_known"), "hint": "c_know"}) // as an activate leaves it
+		stored := func() model.Record {
+			t.Helper()
+			var rec model.Record
+			if err := f.app.store.View(t.Context(), func(tx model.Tx) (err error) {
+				rec, _, err = tx.Get("coupon", id)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return rec
+		}
+		before := stored()
+		c, _, b = f.call(tok, "GET", "/coupons/"+id, "")
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(b), &rec); err != nil || c != 200 {
+			t.Fatalf("GET a coupon: %d %s", c, b)
+		}
+		kept := []string{"pin", "code", "hint"}
+		for _, name := range kept {
+			if _, has := rec[name]; has {
+				t.Fatalf("the GET shows the hidden %s: %s", name, b)
+			}
+		}
+		if c, _, b := f.call(tok, "PUT", "/coupons/"+id, `{"title":"`+fmt.Sprint(rec["title"])+`","note":"n2"}`, "If-Match", `"`+fmt.Sprint(rec["version"])+`"`); c != 200 {
+			t.Errorf("a PUT of what the GET showed with a new note, beside a hidden Secret and digest: %d %s, want 200", c, b)
+		}
+		after := stored()
+		for _, name := range kept {
+			if before[name] == nil || fmt.Sprint(after[name]) != fmt.Sprint(before[name]) {
+				t.Errorf("the hidden %s after the PUT: %v, want %v", name, after[name], before[name])
+			}
+		}
+		if after["note"] != "n2" {
+			t.Errorf("the note after the PUT: %v, want n2", after["note"])
+		}
+	})
+}
+
 // Plaque is a Placard whose get row hides its edge: customer_id is write-only to its clients.
 type Plaque struct{ Schema }
 

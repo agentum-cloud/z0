@@ -189,8 +189,9 @@ func unknownOutside(r model.Resource, body model.Record, hidden map[string]bool)
 // clientWrite is the body of a client's update or patch (finish): it asks the caller's mask (hiddenOn) on every such write, so whether the
 // rows are asked, and the error they can give, never depends on a stored value; refuses a body that names a field outside the write
 // (unknownOutside, first); then mk makes the new record of old, given the hidden fields. rd keeps the provenance the rule and check A read
-// (reader.named): a hidden field is changed when the body names it, and on a replace when it is not outside, since a PUT writes each such
-// field with the body's value, its Default or null.
+// (reader.named): a hidden field is changed when the body names it, and on a replace when it is not outside and the replace does not keep
+// it, since a PUT writes each such field with the body's value, its Default or null; an unsent Secret or z0-made field (Field.ServerSet: a
+// digest, its hint, previous digest and window end) is kept as stored (keepSecrets), so it is no edit.
 // Law: MaskWrite.write_noninterference
 func clientWrite(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, body model.Record, rd *reader, mk func(old model.Record, hidden map[string]bool) (model.Record, error)) (model.Record, error) {
 	hidden, err := hiddenOn(ctx, tx, r, old)
@@ -210,7 +211,8 @@ func clientWrite(ctx context.Context, tx model.Tx, r model.Resource, op model.Op
 		rd.named = make(map[string]bool, len(hidden))
 		for name := range hidden {
 			_, sent := body[name]
-			rd.named[name] = sent || op == model.OpUpdate && !out[name]
+			f, _ := r.Field(name)
+			rd.named[name] = sent || op == model.OpUpdate && !out[name] && !f.Secret && !f.ServerSet()
 		}
 	}
 	return rec, nil
