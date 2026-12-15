@@ -96,12 +96,12 @@ func TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope(t *testing.T)
 		t.Errorf("an audience the token is not for: %d", c)
 	}
 	// a narrowed login (checked, so it names the scopes of the create) holds notes:list only
-	exec(`UPDATE identity.token SET scopes = '{notes:list,api_keys:create,api_keys:activate,users:read}' WHERE actor = $1 AND kind = 'access'`, annID)
+	exec(`UPDATE identity.token SET scopes = '{notes:list,api_keys:create,api_keys:activate}' WHERE actor = $1 AND kind = 'access'`, annID)
 	if c := post("notes:read", resource); c != 422 {
 		t.Errorf("a scope the token lacks: %d", c)
 	}
 	// even a token that holds identity:keys makes no key with it
-	exec(`UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate,identity:keys,users:read}' WHERE actor = $1 AND kind = 'access'`, annID)
+	exec(`UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate,identity:keys}' WHERE actor = $1 AND kind = 'access'`, annID)
 	if c := post("notes:read identity:keys", resource); c != 422 {
 		t.Errorf("identity:keys in a key: %d", c)
 	}

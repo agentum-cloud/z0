@@ -57,15 +57,32 @@ func checkNotInUse(tx model.Tx, r model.Resource, id string) error {
 // flowRun is the resource of the runs of the flow engine (flow.ResRun, which this layer cannot import).
 const flowRun = "flow_run"
 
+// bodyKey carries the names of the fields the client's body names, taken at the start of an outer write, before its Hook runs.
+type bodyKey struct{}
+
+// withBody notes the field names body holds (a create's, a PUT's or a PATCH's body, an action's Input, a /batch item's body, an MCP call's
+// arguments, a hypermedia form's: every route reaches an Op with the client's body). The set is made once, here, from the body as the
+// client sent it; a Hook sees the record, never this set, so it cannot add to it. An inner write (a Hook's Writer, a cascade, a step) sets
+// its own from its own record, and asks no token name whatever it holds (scopeWith); a delete, a restore and a regenerate change no Ref.
+// Law: RefScope.token_read_through_body_edges
+func withBody(ctx context.Context, body model.Record) context.Context {
+	names := make(map[string]struct{}, len(body))
+	for k := range body {
+		names[k] = struct{}{}
+	}
+	return context.WithValue(ctx, bodyKey{}, names)
+}
+
 // checkTargets (check A) refuses a record that names a target the actor cannot get: one that is not live, or that the get scope of
 // its own resource hides (it is refused as if absent). A record that names itself is skipped (it counts as live), so one that
 // does so can be restored. A record that is deleted names nothing that matters, but its targets are checked all the same:
 // the only writes that reach here make it live. It reads every target of the record, also one a patch did not change: that
 // catches a row a migration left without a live target.
-// A target the write names (a create, or a Ref it changes) is asked the token's get scope of its resource as well as its rule. A target
-// the record already named (old, the same value) is no choice of the client: the action's own scope covers that read, and only the
-// rule of the target is asked; when the rule refuses a kept target that is live, the write is a refusal (403), never a 400 that calls the
-// live target absent.
+// A Ref the client's body names and the write changes (withBody) is asked the token's get scope of its target's resource as well as its
+// rule: the client chose that target. Every other Ref (one the Hook fills, one kept from old, a default) is part of the action's own
+// operation, which the token's one scope covers: only the rule of the target is asked (one action, one scope). When the rule refuses a
+// kept target that is live, the write is a refusal (403), never a 400 that calls the live target absent; a Hook-filled one the rule
+// hides is a 400 unknown_reference, as a body's is.
 // ponytail: a patch of one field reads every Ref of the record; read only the changed ones when a hot path shows it.
 // Law: Reference.step_preserves
 func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec model.Record) error {
@@ -74,10 +91,11 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec m
 		fs  []model.Where
 		can bool
 	}
-	type asking struct { // a target resource, asked for a Ref the write names or one it keeps
+	type asking struct { // a target resource, asked with the token's get scope (a Ref the body names and changes) or by its rule alone
 		target string
-		kept   bool
+		token  bool
 	}
+	named, _ := ctx.Value(bodyKey{}).(map[string]struct{})
 	views := map[asking]view{} // asked once for each
 	for _, f := range r.Fields {
 		id, _ := rec[f.Name].(string)
@@ -87,7 +105,10 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec m
 		if f.Target == r.Name && id == rec["id"] {
 			continue
 		}
-		key := asking{f.Target, old[f.Name] == rec[f.Name]}
+		kept := old[f.Name] == rec[f.Name]
+		_, inBody := named[f.Name]
+		// Law: RefScope.checkA_iff
+		key := asking{f.Target, inBody && !kept}
 		v, asked := views[key]
 		if !asked {
 			t, known := r.Peers[f.Target]
@@ -95,7 +116,7 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec m
 				t = model.Resource{Name: f.Target, Policy: model.Closed, Peers: r.Peers} // a target the app does not know has no rule: closed
 			}
 			askCtx := ctx
-			if key.kept {
+			if !key.token {
 				askCtx = unchecked(ctx)
 			}
 			fs, can, _, err := canGet(askCtx, tx, t)
@@ -118,7 +139,7 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec m
 			}
 		}
 		if !seen {
-			if key.kept { // the record already names a target that is live: the rows keep the actor from it, so the write is refused, never told the target is absent
+			if kept { // the record already names a target that is live: the rows keep the actor from it, so the write is refused, never told the target is absent
 				if _, live, err := GetLive(tx, f.Target, id); err != nil {
 					return err
 				} else if live {

@@ -264,8 +264,8 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	if !r.Changes(model.OpCreate) { // a ReadOnly view
 		return nil, notChanged(r)
 	}
-	holder := model.HolderFrom(ctx) // the value of a Digest field goes to the holder of the REST row, and to nothing the engine calls
-	ctx = model.WithoutHolder(begin(ctx, by))
+	holder := model.HolderFrom(ctx)                          // the value of a Digest field goes to the holder of the REST row, and to nothing the engine calls
+	ctx = withBody(model.WithoutHolder(begin(ctx, by)), rec) // the client's names, before the Hook
 	if holder != nil {
 		holder.Reset() // each attempt of a retried write starts with no value
 	}
@@ -450,7 +450,7 @@ func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by 
 // OpUpdate makes rec (the new user fields) the record id; ok is false when
 // there is no live record the actor can see.
 func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	ctx = begin(ctx, by)
+	ctx = withBody(begin(ctx, by), rec)
 	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, func(old model.Record) (model.Record, error) {
 		if err := checkGenerated(r, old, rec); err != nil {
 			return nil, err
@@ -462,7 +462,7 @@ func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec
 // OpPatch applies a merge patch to the live record id. The merged record
 // is tested by Check, the way a whole record is; its error is an *Invalid.
 func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patch model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	ctx = begin(ctx, by)
+	ctx = withBody(begin(ctx, by), patch)
 	return finish(ctx, tx, r, model.OpPatch, id, ifMatch, func(old model.Record) (model.Record, error) {
 		if err := checkGenerated(r, old, patch); err != nil {
 			return nil, err

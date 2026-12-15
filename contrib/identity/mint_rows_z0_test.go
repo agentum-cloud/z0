@@ -70,7 +70,7 @@ func TestMintLimitsUnderAnAllowAllTable(t *testing.T) {
 	}
 	r.edit.Store(func(q z0.Principal) z0.Principal { return q })
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/other"]}`, 422) // an audience the token lacks: the trigger
-	_, _ = r.pool.Exec(t.Context(), `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate,users:read}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(t.Context(), `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate}' WHERE kind = 'access'`)
 	r.mint(t, acc, keyBody("agent", "notes:write"), 422) // a wider key: the trigger
 	_, _ = r.pool.Exec(t.Context(), `UPDATE identity.token SET scopes = '{notes:read}' WHERE kind = 'access'`)
 	if c, got, hdr := r.do(t, "POST", "/api_keys", acc, keyBody("agent")); c != 403 || got["code"] != "insufficient_scope" ||

@@ -525,14 +525,14 @@ func TestMintEscalation(t *testing.T) {
 	// a caller with fewer scopes and audiences than the module has
 	// (a login whose list was narrowed is held to it, so the list names api_keys:create, the scope of the create, and api_keys:activate, the one a
 	// person's create is judged by too: core's check)
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate,users:read}', audience = ARRAY[$1] WHERE kind = 'access'`, resource)
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate}', audience = ARRAY[$1] WHERE kind = 'access'`, resource)
 	n := keys()
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:write"],"audience":["`+resource+`"]}`, 422)
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/mcp"]}`, 422)
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read","notes:write"],"audience":["`+resource+`"]}`, 422)
 	r.mint(t, acc, `{`+ok+`}`, 201) // a subset is fine
 	// a key copies only the scopes its minter holds exactly: notes:write does not let it mint notes:read
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:write,api_keys:create,api_keys:activate,users:read}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:write,api_keys:create,api_keys:activate}' WHERE kind = 'access'`)
 	r.mint(t, acc, `{`+ok+`}`, 422)
 	// a narrowed login without api_keys:create is refused by core, before the rows and the Hook
 	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read}' WHERE kind = 'access'`)
@@ -816,7 +816,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 		if identity.Owns(tok) {
 			return r.m.Verify(ctx, tok)
 		}
-		return z0.Principal{Actor: mallory, Scopes: []string{"api_keys:create", "api_keys:activate", "users:read"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person, so the trigger's claim check is what refuses it
+		return z0.Principal{Actor: mallory, Scopes: []string{"api_keys:create", "api_keys:activate"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person, so the trigger's claim check is what refuses it
 			Claims: map[string]any{"token_kind": "access", "token_id": tokID, "auth_time": time.Now().Unix()}}, nil
 	}
 	app, err := z0.New(append(r.m.Resources(), Note{}), append(append([]z0.Option{r.m.Plugin()}, z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")), seedFor(r.m, noteTable)...)...)

@@ -148,7 +148,7 @@ func TestEngineJudgesTheMint(t *testing.T) {
 		t.Error("a key made a key")
 	}
 	// the rows allow, and the trigger keeps its bound: no scope the minter's token lacks (a narrowed login is checked, so it names the scopes of the create)
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate,users:read}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate}' WHERE kind = 'access'`)
 	if c, out := post(acc, keyBody("agent", "notes:write")); c != 422 {
 		t.Errorf("a wider key: %d %v", c, out)
 	}
