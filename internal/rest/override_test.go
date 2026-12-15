@@ -175,6 +175,42 @@ func TestAnOverride(t *testing.T) {
 	})
 }
 
+// TestABatchOfOutsideMovesIsTheRunners: a batch of the rows WithOutside names goes to its runner whole, each item with its record and
+// citation, and answers each item's 204; the runner's refusal of one item is the batch's answer (W6-OV; OverridePaths.req_batch_all_or_none).
+func TestABatchOfOutsideMovesIsTheRunners(t *testing.T) {
+	t.Parallel()
+	r := overrideJob()
+	row := goRow(t, r)
+	var got []OutsideItem
+	var fail error
+	run := func(_ context.Context, items []OutsideItem, _ bool) (int, error) {
+		got = items
+		if fail != nil {
+			return 0, fail
+		}
+		return -1, nil
+	}
+	serve := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	h, err := Handler([]model.Resource{r}, testdb.NewStore(t, r), WithOverride(row.ID, serve, nil), WithOutside(run, row.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := model.Actor{ID: "a1", Token: &model.Token{Scopes: []string{row.Scope}, Check: true}}
+	as := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		h.ServeHTTP(w, req.WithContext(model.WithActor(req.Context(), a)))
+	})
+	const id, cites = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+	body := `{"operations":[{"resource":"jobs","op":"go","id":"` + id + `","approval_request":"` + cites + `"}]}`
+	w := call(as, "POST", "/batch", body, nil)
+	if w.Code != 200 || len(got) != 1 || got[0] != (OutsideItem{Row: row.ID, ID: id, Cites: cites}) || !strings.Contains(w.Body.String(), `"status":204`) {
+		t.Fatalf("%d %s, the runner got %+v: want 200 and the one item", w.Code, w.Body, got)
+	}
+	fail = model.ErrApprovalRefused
+	if w := call(as, "POST", "/batch", body, nil); w.Code != http.StatusConflict {
+		t.Fatalf("a refusal of the runner answers %d %s, want 409", w.Code, w.Body)
+	}
+}
+
 // TestAnEmptyBodyOfAnyFramingPassesAnActionWithNoInput: no body, a body of unknown length that ends at once (chunked), and a body of
 // length 0 are all "no body"; a chunked body that holds a member is still refused.
 func TestAnEmptyBodyOfAnyFramingPassesAnActionWithNoInput(t *testing.T) {
