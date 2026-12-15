@@ -42,8 +42,8 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 		"create_docket": `{"state":"open","title":"t"}`, "update_docket": `{"state":"open","title":"u"}`, "patch_docket": `{"title":"p"}`,
 		"patch_decision": `{"title":"p"}`, "patch_flow": `{"title":"p"}`,
 	}
-	// the runs, steps, waits and scans are written by the flow engine alone: no client makes the record an operation starts from
-	engineWritten := []string{"flow_run", "flow_step", "flow_wait", "flow_scan"}
+	// the runs, steps, waits, scans and tasks are written by the flow engine alone: no client makes the record an operation starts from
+	engineWritten := []string{"flow_run", "flow_step", "flow_wait", "flow_scan", "flow_task"}
 	// core's table of the approval requests grants get, list, create and cancel only: the generic writes of a request answer 403, by design
 	refusedByTheSeed := []string{"update_approval_request", "patch_approval_request", "delete_approval_request", "restore_approval_request",
 		"erase_approval_request", "erase_approval", "erase_decision", "erase_decision_version"} // the seed rows of core never name erase: closed by default

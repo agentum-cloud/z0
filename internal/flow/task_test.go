@@ -144,6 +144,19 @@ func TestTaskHook(t *testing.T) {
 	}
 }
 
+// TestOwnResource: the seven resources of the engine are its own (a flow neither starts from them nor calls them); an app's is not.
+func TestOwnResource(t *testing.T) {
+	t.Parallel()
+	for _, n := range []string{ResFlow, ResVersion, ResRun, ResStep, ResWait, ResScan, ResTask} {
+		if !OwnResource(n) {
+			t.Errorf("%s is not the engine's", n)
+		}
+	}
+	if OwnResource("refund") {
+		t.Error("an app's resource is the engine's")
+	}
+}
+
 // TestDrives: the driver goes on after retry, compensate and resume, and after a settle whose claim landed, never after one that did not.
 func TestDrives(t *testing.T) {
 	t.Parallel()

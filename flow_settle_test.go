@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -257,17 +258,17 @@ func TestATryFencesItsCall(t *testing.T) {
 			return code
 		}
 		before := w.effects()
-		for name, c := range map[string]struct {
-			run, node, row string
+		for i, c := range []struct {
+			name, run, node, row string
 		}{
-			"the try settled not landed": {run, "mk", flowStr(rows[0], "id")},
-			"the try answered":           {run, "mk", flowStr(rows[1], "id")},
-			"another node's row":         {run, "yy", zz},
-			"another run's row":          {other, "zz", zz},
+			{"the try settled not landed", run, "mk", flowStr(rows[0], "id")},
+			{"the try answered", run, "mk", flowStr(rows[1], "id")},
+			{"another node's row", run, "yy", zz},
+			{"another run's row", other, "zz", zz},
 		} {
 			_, auth := runCall(map[string]any{"id": c.run, "flow_id": fid, "started_by": "bob"}, fl.KeyForward, c.node, c.row)
-			if code := send(WithAuthority(w.app.carry(t.Context()), auth), "stray-"+name); code != 422 {
-				t.Errorf("%s: %d, want 422 run_not_running", name, code)
+			if code := send(WithAuthority(w.app.carry(t.Context()), auth), "stray-"+strconv.Itoa(i)); code != 422 {
+				t.Errorf("%s: %d, want 422 run_not_running", c.name, code)
 			}
 		}
 		if w.effects() != before {

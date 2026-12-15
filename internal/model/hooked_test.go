@@ -7,21 +7,31 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 type fakeReader struct{ noReader }
 
 type fakeWriter struct{ noWriter }
 
+// clockReader is the Reader of a transaction that tells the database's clock.
+type clockReader struct {
+	noReader
+	at time.Time
+}
+
+func (c clockReader) Now() (time.Time, error) { return c.at, nil }
+
 // TestHookedIsTheOneKeyOfAHooksServices: InHook is true only where a Reader of a write in flight is carried (a Hook, a Match), false in a
 // plain context (a Do) and in a question's, and each service answers what it was given or, outside a Hook, ErrNoReader and ErrNoWriter.
 func TestHookedIsTheOneKeyOfAHooksServices(t *testing.T) {
 	t.Parallel()
-	var stepped string
+	var stepped, created string
 	hooked := WithHooked(context.Background(), &Hooked{
 		Reader: fakeReader{}, Writer: fakeWriter{},
-		Get:  func(context.Context, string, string) (map[string]any, bool, error) { return nil, true, nil },
-		Step: func(resource, _ string, _ map[string]any) error { stepped = resource; return nil },
+		Get:        func(context.Context, string, string) (map[string]any, bool, error) { return nil, true, nil },
+		Step:       func(resource, _ string, _ map[string]any) error { stepped = resource; return nil },
+		StepCreate: func(resource string, _ map[string]any) error { created = resource; return nil },
 	})
 	for _, c := range []struct {
 		name string
@@ -51,6 +61,9 @@ func TestHookedIsTheOneKeyOfAHooksServices(t *testing.T) {
 	if err := QueueStep(hooked, "run", "r", nil); err != nil || stepped != "run" {
 		t.Errorf("QueueStep in a hook = %v (stepped %q), want the Step it was given", err, stepped)
 	}
+	if err := QueueCreateStep(hooked, "task", nil); err != nil || created != "task" {
+		t.Errorf("QueueCreateStep in a hook = %v (created %q), want the StepCreate it was given", err, created)
+	}
 	for name, ctx := range map[string]context.Context{
 		"a Do": context.Background(), "a question": WithHooked(WithQuestion(hooked), nil),
 		"a match": WithHooked(context.Background(), &Hooked{Reader: fakeReader{}}),
@@ -58,12 +71,22 @@ func TestHookedIsTheOneKeyOfAHooksServices(t *testing.T) {
 		if err := QueueStep(ctx, "run", "r", nil); !errors.Is(err, ErrNoWriter) {
 			t.Errorf("%s: QueueStep = %v, want ErrNoWriter", name, err)
 		}
+		if err := QueueCreateStep(ctx, "task", nil); !errors.Is(err, ErrNoWriter) {
+			t.Errorf("%s: QueueCreateStep = %v, want ErrNoWriter", name, err)
+		}
+		if _, err := NowFrom(ctx); !errors.Is(err, ErrNoReader) {
+			t.Errorf("%s: NowFrom = %v, want ErrNoReader", name, err)
+		}
 		if _, ok := WriterFrom(ctx).(noWriter); !ok {
 			t.Errorf("%s: WriterFrom is not noWriter", name)
 		}
 		if GetterFrom(ctx) != nil {
 			t.Errorf("%s: GetterFrom is not nil", name)
 		}
+	}
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	if got, err := NowFrom(WithHooked(context.Background(), &Hooked{Reader: clockReader{at: at}})); err != nil || !got.Equal(at) {
+		t.Errorf("NowFrom of a hook = %v %v, want the clock of its transaction %v", got, err, at)
 	}
 	if _, _, err := ReaderFrom(WithHooked(WithQuestion(hooked), nil)).Get("x", "y"); !errors.Is(err, ErrNoReader) {
 		t.Errorf("a question's ReaderFrom.Get = %v, want ErrNoReader", err)

@@ -34,8 +34,8 @@ func withOpenRules() Option {
 }
 
 // coreClosed names core's own resources, which every app has and which are closed until a table of theirs is in force: the two decision
-// resources and the six flow resources.
-const coreClosed = "decisions, decision_versions, flows, flow_versions, flow_runs, flow_steps, flow_waits, flow_scans, approval_requests, approvals"
+// resources and the seven flow resources.
+const coreClosed = "decisions, decision_versions, flows, flow_versions, flow_runs, flow_steps, flow_waits, flow_scans, flow_tasks, approval_requests, approvals"
 
 // coreNote is the start line of an app without WithRules whose own resources all have a rule: core's resources are closed
 // until a table of theirs is in force.
