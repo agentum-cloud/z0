@@ -71,11 +71,15 @@ func grantsHeard() z0.Option {
 
 }
 
-// grantRows is the seed of oauth_grant with the given rows ahead of the person's own delete and the module's delete.
+// grantRows is the seed of a provider's app on the shipped tables whose consent rows of oauth_grant are the given ones, in place of the shipped
+// consent (a person's): ownConsent.
 func grantRows(first ...string) string {
-	rows := append(first, `{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`, moduleRow)
-	return `[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
-		strings.Join(rows, ",") + `]}},` + keysEntry(moduleKeysActions) + `]`
+	return ShippedAll(map[string][]func([]Row) []Row{"oauth_grant": ownConsent(first...)})
+}
+
+// ownConsent is the edit of the shipped table of oauth_grant whose consent rows are the test's own, in place of the shipped one.
+func ownConsent(rows ...string) []func([]Row) []Row {
+	return []func([]Row) []Row{Drop("identity-writes-grant"), Before(rows...)}
 }
 
 // changedDoc makes a consent to a document client under seed, then changes the document and ends its freshness: the next /authorize fetches it.

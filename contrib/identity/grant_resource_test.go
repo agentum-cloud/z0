@@ -163,7 +163,7 @@ func TestConsentAskedOnEveryRun(t *testing.T) {
 func TestConsentAskedWithTheMergedRecord(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
-	allowIssues(m)
+	askTheRows(m)
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	signed(t, m, "bob@example.com", goodPassword, true)
 	rows := []string{
@@ -196,16 +196,11 @@ func TestConsentAskedWithTheMergedRecord(t *testing.T) {
 	}
 }
 
-// servedWithRows is served(m) with the table of resource res in force, made of rows.
+// servedWithRows is served(m) on the shipped tables, the table of resource res made of rows.
 func servedWithRows(t *testing.T, m *Module, res string, rows ...string) http.Handler {
 	t.Helper()
-	seed := `[{"name":"` + res + `","resource":"` + res + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
-	if m.provider() && res != "signing_key" { // the module's own rows of the signing keys: the start of a provider's app refuses without them
-		seed += "," + keysEntry(moduleKeysActions)
-	}
-	seed += "]"
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-	app, err := z0.New(m.Resources(), append([]z0.Option{m.Plugin()}, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"), z0.WithSeed([]byte(seed)))...)
+	app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"), shippedFor(m, map[string][]func([]Row) []Row{res: {Rows(rows...)}}))
 	if err != nil {
 		t.Fatal(err)
 	}

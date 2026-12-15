@@ -119,6 +119,15 @@ func ShippedRow(res, key string) string {
 	panic("identity: no shipped row " + key + " of " + res)
 }
 
+// ShippedInputs are the inputs of the shipped table of res, the JSON texts of the members of its array joined by commas (rowsTable's inputs).
+func ShippedInputs(res string) string {
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, shipped()[res].header["inputs"]); err != nil {
+		panic(err)
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(buf.String(), "["), "]")
+}
+
 // Keep keeps the rows of these keys, in the shipped order.
 func Keep(keys ...string) func([]Row) []Row {
 	return func(rows []Row) []Row {
@@ -165,16 +174,39 @@ func Replace(key, row string) func([]Row) []Row {
 	}
 }
 
+// Rows puts the rows of the test (JSON texts) in place of every shipped row: a table whose rows are the test's subject (what the start or a
+// write needs), under the shipped table's header.
+func Rows(rows ...string) func([]Row) []Row {
+	return func([]Row) []Row { return own(rows) }
+}
+
+// own is the rows of texts, each one row or several joined by commas.
 func own(texts []string) []Row {
-	out := make([]Row, len(texts))
-	for i, t := range texts {
-		var k struct{ Key string }
-		if err := json.Unmarshal([]byte(t), &k); err != nil {
+	var out []Row
+	for _, t := range texts {
+		var rows []json.RawMessage
+		if err := json.Unmarshal([]byte("["+t+"]"), &rows); err != nil {
 			panic(err)
 		}
-		out[i] = Row{k.Key, t}
+		for _, r := range rows {
+			var k struct{ Key string }
+			if err := json.Unmarshal(r, &k); err != nil {
+				panic(err)
+			}
+			out = append(out, Row{k.Key, string(r)})
+		}
 	}
 	return out
+}
+
+// ShippedAll is the seed of every shipped table (a provider's app declares each resource testdata/tables.json has a table for), the tables in
+// edit changed (the key is the resource).
+func ShippedAll(edit map[string][]func([]Row) []Row) string {
+	var entries []string
+	for _, res := range ShippedResources() {
+		entries = append(entries, ShippedEntry(res, edit[res]...))
+	}
+	return "[" + strings.Join(entries, ",") + "]"
 }
 
 // ShippedSeedJSON is the seed of an app of m: the shipped table of each resource m declares that testdata/tables.json has one for, and the entries

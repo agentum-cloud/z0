@@ -203,7 +203,7 @@ func TestAGrantMadeBeforeAStampIsRefusedAtUse(t *testing.T) {
 func TestAnEnrolForADisabledUserWritesNothing(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
-	ctx := context.Background()
+	ctx := appCtx(m) // the issue asks the rows of session: the context of the app, as the module's code has it
 	m.opt.kek = make([]byte, 32)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	exec(t, pool, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid)

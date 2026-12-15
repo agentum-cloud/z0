@@ -415,7 +415,7 @@ func TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone(t 
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
 	a := signedIn(t, m, c, "ann@example.com")
-	ctx := context.Background()
+	ctx := appCtx(m) // the issue asks the rows of session: the context of the app, as the module's code has it
 	_, chal := pkce()
 	fresh := func() string {
 		id, err := m.storeRequest(ctx, areq{client: c.id, redirect: cb, scopes: []string{"notes:read"}, audience: []string{apiRes}, challenge: chal}, nil)
@@ -586,6 +586,7 @@ func TestAHardDeleteOfAClientRevokesItsGrantsAndTokens_Spec_RFC7009_RFC6749_6(t 
 func TestARaisedKindAsksAboutTheEarlierScopesToo(t *testing.T) {
 	t.Parallel()
 	m, pool, ask := pm(t)
+	anyKindConsents(m) // a consent at the service kind
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, func(o *cOpts) { o.ceiling = "service" })
 	ctx := context.Background()
@@ -653,6 +654,7 @@ func TestARaisedKindAsksAboutTheEarlierScopesToo(t *testing.T) {
 func TestAKindConsentedAtLaterBoundsTheCodeAndTheRefresh(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
+	anyKindConsents(m) // consents at the agent and service kinds
 	signed(t, m, "ann@example.com", goodPassword, true)
 	ctx := context.Background()
 	ceiling := func(c cfx, k string) {
@@ -705,6 +707,7 @@ func TestAKindConsentedAtLaterBoundsTheCodeAndTheRefresh(t *testing.T) {
 func TestAGrantRemembersItsKindAndARaisedCeilingAsksAgain(t *testing.T) {
 	t.Parallel()
 	m, pool, ask := pm(t)
+	anyKindConsents(m) // a consent at the service kind
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, func(o *cOpts) { o.ceiling = "service" })
 	ctx := context.Background()

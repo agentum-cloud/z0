@@ -77,8 +77,10 @@ func deleteRig(t *testing.T, rows ...string) (m *Module, pool *pgxpool.Pool, c c
 	for i := range rows {
 		rows[i] = strings.ReplaceAll(rows[i], "BOB", bob) // a row names bob's id as BOB
 	}
-	seed := strings.Replace(grantRows(append(rows, personCreates, personPatches)...), moduleClientRow, moduleClientRow+","+personDeletesClients+","+personReadsClients, 1)
-	servedWith(m, z0.WithSeed([]byte(seed)), grantsHeard())
+	servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{
+		"oauth_grant":  ownConsent(append(rows, personCreates, personPatches)...),
+		"oauth_client": {After(personDeletesClients, personReadsClients)},
+	}), grantsHeard())
 	c = newClient(t, pool, nil)
 	issued(t, m, c, "ann@example.com")
 	issued(t, m, c, "bob@example.com")
@@ -397,7 +399,7 @@ func TestAConsentRacingTheDeleteOfItsClientLeavesNoLiveGrant(t *testing.T) {
 func TestARegistrationAnEvictionAndPruneLeaveOutboxRows(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
-	servedWith(m, z0.WithSeed([]byte(grantSeed)), clientsHeard())
+	registrationOpen(m, clientsHeard())
 	m.reg.dcrMax.Default = 2
 	rows := func(op string) int {
 		return countRows(t, pool, `SELECT count(*) FROM z0_outbox WHERE resource = 'oauth_client' AND op = $1 AND handler = 'clients'`, op)
@@ -467,7 +469,7 @@ func TestPruneDeletesClientsWhoseGrantsAreRevokedInBatchesThatFitTheCap(t *testi
 func TestARowThatRefusesTheModulesDeleteOfAClientFailsTheEvictionAndPrune(t *testing.T) {
 	m, pool, _ := pm(t)
 	refuse := `{"key":"keep","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"name","eq":"Protected"}]},"then":{"effect":"deny"}}`
-	servedWith(m, z0.WithSeed([]byte("["+grantEntry+","+signingEntry(moduleKeysActions)+","+clientEntry(refuse, moduleClientRow, openRegistrationRow)+","+keyEntry(moduleKeyRow)+"]")))
+	servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"oauth_client": {Before(refuse), After(openRegistrationRow)}}))
 	m.reg.dcrMax.Default = 1
 	kept := dynamicClient(t, m, "Protected", cb)
 	exec(t, pool, `UPDATE oauth_clients SET created_at = now() - interval '30 days' WHERE client_id = $1`, kept.id)

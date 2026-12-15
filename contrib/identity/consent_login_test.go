@@ -7,11 +7,8 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"os"
 	"testing"
 	"time"
-
-	"github.com/agentum-cloud/z0"
 )
 
 // Calvin 2026-12-10 (18.4a F2b): the write of a consent never carries the claims of the browser session, so the consent keeps what a row may need of
@@ -87,15 +84,11 @@ func TestARowReadsTheLoginTimeTheConsentWasGivenAt(t *testing.T) {
 // person, with no the direct row, admitted by own-grants-end-by-identity. The API's DELETE /oauth_grants is in TestShippedRowsGateTheGrantDelete.
 func TestTheShippedRowsLetAPersonEndTheirConsentInTheirBrowser(t *testing.T) {
 	t.Parallel()
-	tables, err := os.ReadFile("testdata/tables.json")
-	if err != nil {
-		t.Fatal(err)
-	}
 	m, pool, _ := pm(t)
-	allowIssues(m)
+	askTheRows(m)
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
-	servedWith(m, z0.WithSeed(tables)) // the app of the agent, the first over this database
+	servedWith(m) // the app of the agent, the first over this database: the shipped tables
 	a := newAgent(t, m)
 	_, chal := pkce()
 	if code, w := a.code(c, "ann@example.com", chal); code == "" {

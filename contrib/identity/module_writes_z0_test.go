@@ -185,23 +185,9 @@ func TestAnAppWithNoRowsOnOAuthClientIsClosed(t *testing.T) {
 // subject, anyone) creates no client, and the admin the file names does.
 func TestAPersonNamedCliCreatesNoClientUnderTheShippedRows(t *testing.T) {
 	t.Parallel()
-	tables, err := os.ReadFile("testdata/tables.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var entries []map[string]json.RawMessage
-	if err := json.Unmarshal(tables, &entries); err != nil {
-		t.Fatal(err)
-	}
-	var clientTable json.RawMessage
-	for _, e := range entries {
-		if string(e["name"]) == `"oauth_client"` {
-			clientTable, _ = json.Marshal(e)
-		}
-	}
 	pool := newDB(t, nil)
 	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: moduleName}),
-		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+string(clientTable)+`]`)))
+		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+ShippedEntry("oauth_client")+`]`)))
 	if err != nil {
 		t.Fatal(err)
 	}

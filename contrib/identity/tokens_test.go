@@ -37,7 +37,6 @@ func tokModule(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Module {
 	}
 	t.Cleanup(m.Close)
 	t.Cleanup(func() { closeServed(m) })
-	allowIssues(m)
 	return m
 }
 

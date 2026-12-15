@@ -258,6 +258,7 @@ func issued(t *testing.T, m *Module, c cfx, email string, extra ...string) map[s
 func TestTheCodeFlowIssuesAToken_Spec_RFC6749_4_1_RFC7636_RFC9207_RFC8707(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
+	anyKindConsents(m) // a consent at the agent kind too
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for _, ceiling := range []string{"person", "agent"} {
 		c := newClient(t, pool, func(o *cOpts) { o.ceiling = ceiling })
@@ -569,7 +570,7 @@ func TestClientAuthentication_Spec_RFC6749_2_3_and_3_2_1(t *testing.T) {
 func TestConsentIsAskedForEveryGrantAndAClientNameIsEscaped(t *testing.T) {
 	t.Parallel()
 	m, pool, asked := pm(t)
-	servedWith(m, z0.WithSeed([]byte(grantRows(personWritesGrant)))) // a person alone consents: an agent session is refused below
+	servedWith(m) // the shipped identity-writes-grant: a person alone consents, an agent session is refused below
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	evil := newClient(t, pool, func(o *cOpts) { o.name = `<script>alert(1)</script>"x` })
 	a := newAgent(t, m)
@@ -627,7 +628,7 @@ func TestConsentIsAskedForEveryGrantAndAClientNameIsEscaped(t *testing.T) {
 func TestATrustedClientSkipsThePageNeverTheQuestion(t *testing.T) {
 	t.Parallel()
 	m, pool, asked := pm(t)
-	servedWith(m, z0.WithSeed([]byte(grantRows(personWritesGrant)))) // a person alone consents: a service session is refused below
+	servedWith(m) // the shipped identity-writes-grant: a person alone consents, a service session is refused below
 	signed(t, m, "ann@example.com", goodPassword, true)
 	trusted := newClient(t, pool, func(o *cOpts) { o.trusted = true })
 	_, chal := pkce()

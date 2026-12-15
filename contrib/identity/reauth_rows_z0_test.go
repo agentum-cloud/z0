@@ -11,16 +11,19 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// The key limit and the fresh login of a mint are rows of api_key (15.7 S22), not the module's code.
-const (
-	keyLimitInput    = `{"name":"keys","value":{"count":{"resource":"api_key","where":{"field":"actor_id","eq":{"ref":"$record.actor_id"}}}}}`
-	keyLimitRow      = `{"key":"key-limit","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.keys","gte":100}]},"then":{"effect":"deny"}}`
-	loginRequiredRow = `{"key":"login-required","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}}`
-	// the same row for the table of api_key, whose actions include the move activate (a person's create is judged as the activate too)
-	loginRequiredKeyRow = `{"key":"login-required","when":{"all":[{"field":"$request.action","in":["create","activate"]},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}}`
+// The key limit and the fresh login of a mint are rows of api_key (15.7 S22), not the module's code: the shipped ones.
+var (
+	keyLimitInput = identity.ShippedInputs("api_key")
+	keyLimitRow   = identity.ShippedRow("api_key", "key-limit")
+	// loginRequiredKeyRow is the shipped row of api_key, whose actions include the move activate (a person's create is judged as the activate too)
+	loginRequiredKeyRow = identity.ShippedRow("api_key", "login-required")
 )
+
+// loginRequiredRow is login-required for a table of the test whose resource has no move activate.
+const loginRequiredRow = `{"key":"login-required","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}}`
 
 // At 99 live keys two mints at once leave 100 (the row counts in the write's SERIALIZABLE transaction); the 101st is refused by key-limit.
 func TestKeyLimitRow(t *testing.T) {

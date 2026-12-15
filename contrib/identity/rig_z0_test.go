@@ -4,9 +4,12 @@
 package identity_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -46,6 +49,67 @@ type rigSpec struct {
 	resources func([]z0.Interface) []z0.Interface
 	schemas   []z0.Interface // resources of the test besides Note
 	ddl       string         // statements run on the database before the module starts (the tables of schemas)
+}
+
+// The rig runs on the shipped rows: every table in force after its start is the shipped one of its resource (testdata/tables.json), or the
+// module's own seed (session, invitation, login_identity), row for row; a rig row that differs from the shipped seed fails here.
+func TestTheRigRunsOnTheShippedRows(t *testing.T) {
+	t.Parallel()
+	r := buildRig(t, rigSpec{edit: func(c *identity.Config) { c.Issuer = "http://localhost" }, opts: []identity.Option{newKEK()}})
+	want := map[string]json.RawMessage{}
+	var seeds []struct {
+		Resource string
+		Table    json.RawMessage
+	}
+	for _, src := range [][]byte{identity.IdentitySeed(), []byte(identity.ShippedSeedJSON(r.m))} {
+		var part []struct {
+			Resource string
+			Table    json.RawMessage
+		}
+		if err := json.Unmarshal(src, &part); err != nil {
+			t.Fatal(err)
+		}
+		seeds = append(seeds, part...)
+	}
+	for _, e := range seeds {
+		if e.Table != nil {
+			want[e.Resource] = e.Table
+		}
+	}
+	if len(want) < 10 { // tables.json's seven and the module's three
+		t.Fatalf("the shipped seed has %d tables: %v", len(want), want)
+	}
+	rows := func(table []byte) (out []any) {
+		var x struct{ Rows []any }
+		if err := json.Unmarshal(table, &x); err != nil {
+			t.Fatal(err)
+		}
+		return x.Rows
+	}
+	flows := map[string]string{} // a row's {"flow": name} is stored bound to the flow's id
+	fr, err := r.pool.Query(context.Background(), `SELECT id::text, name FROM flows`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for fr.Next() {
+		var id, name string
+		if err := fr.Scan(&id, &name); err != nil {
+			t.Fatal(err)
+		}
+		flows[id] = name
+	}
+	for res, table := range want {
+		var got []byte
+		if err := r.pool.QueryRow(context.Background(), `SELECT v."table" FROM decisions d JOIN decision_versions v ON v.id = d.active_version_id WHERE d.resource = $1`, res).Scan(&got); err != nil {
+			t.Fatalf("the table in force of %s: %v", res, err)
+		}
+		for id, name := range flows {
+			got = bytes.ReplaceAll(got, []byte(`"`+id+`"`), []byte(`{"flow": "`+name+`"}`))
+		}
+		if g, w := rows(got), rows(table); !reflect.DeepEqual(g, w) {
+			t.Errorf("the rows in force of %s differ from the shipped seed:\n got %v\nwant %v", res, g, w)
+		}
+	}
 }
 
 // rigScopes are the scopes the rig's module declares.

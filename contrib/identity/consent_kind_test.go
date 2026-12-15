@@ -20,6 +20,7 @@ var kindField = regexp.MustCompile(`name="kind" value="([^"]*)"`)
 func TestARaisedCeilingBetweenThePageAndTheSubmitShowsThePageAgain(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
+	anyKindConsents(m) // a consent at the service kind
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, func(o *cOpts) { o.ceiling = "service" })
 	issued(t, m, c, "ann@example.com", "scope", "notes:read") // consented at the service kind

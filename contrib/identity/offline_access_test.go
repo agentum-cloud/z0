@@ -9,8 +9,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-
-	"github.com/agentum-cloud/z0"
 )
 
 // IDR S04, OIDC-Core-11-1 and 11-2, RFC 9700 4.14.2: a client's token comes with a refresh token only when the grant holds offline_access
@@ -103,10 +101,8 @@ func TestOfflineAccessMatrix(t *testing.T) {
 func TestOfflineAccessTrustedClientAsksTheRows(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
-	allowIssues(m) // the engine of the app below, not the double
-	servedWith(m, z0.WithSeed([]byte(`[{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],`+
-		`"default":{"effect":"deny"},"rows":[{"key":"no-offline","when":{"field":"scopes","eq":"`+offlineScopes+`"},"then":{"effect":"deny"}},`+
-		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}},`+keysEntry(moduleKeysActions)+`]`)))
+	askTheRows(m) // the engine of the app below, not the double
+	servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"oauth_grant": {Before(`{"key":"no-offline","when":{"field":"scopes","eq":"` + offlineScopes + `"},"then":{"effect":"deny"}}`)}}))
 	signed(t, m, "ann@example.com", goodPassword, true)
 	ct := newClient(t, pool, func(o *cOpts) { o.trusted = true })
 	a := newAgent(t, m)

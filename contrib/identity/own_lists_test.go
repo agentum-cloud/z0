@@ -6,7 +6,6 @@ package identity
 import (
 	"context"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 
@@ -120,13 +119,9 @@ func TestThePageListsNoGrantAtOrBelowTheCut(t *testing.T) {
 // person get a client): the person's get of the client is asked without the mark of the module's handler, so the page has no name, and the client id shows (M1).
 func TestThePageHasNoClientNameWhenOnlyTheHandlerMayGetIt(t *testing.T) {
 	t.Parallel()
-	tables, err := os.ReadFile("testdata/tables.json")
-	if err != nil {
-		t.Fatal(err)
-	}
 	m, pool, _ := pm(t)
-	m.allowed = z0.Allowed
-	servedWith(m, z0.WithSeed(tables)) // first: a seed is taken by the first app over the database, and signed starts one
+	askTheRows(m)
+	servedWith(m) // first, on the shipped tables: a seed is taken by the first app over the database, and signed starts one
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, func(o *cOpts) { o.name = "Zebra Tool" })
 	a := newAgent(t, m)

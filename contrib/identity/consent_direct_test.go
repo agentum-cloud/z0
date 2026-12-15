@@ -35,7 +35,7 @@ func TestTheConsentIsAdmittedByTheHandlerRowAndNeverByARowOnDirect(t *testing.T)
 // grantBrowser is a browser that goes through an app whose table of oauth_grant is rows and the module's own row, the rows deciding (not the double of pm).
 func grantBrowser(t *testing.T, m *Module, rows ...string) *agent {
 	t.Helper()
-	allowIssues(m)
+	askTheRows(m)
 	a := newAgent(t, m)
 	a.through = servedWithRows(t, m, "oauth_grant", append(rows, moduleRow)...)
 	return a

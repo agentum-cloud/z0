@@ -4,8 +4,6 @@
 package identity_test
 
 import (
-	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 
@@ -84,23 +82,8 @@ func TestAnEnrolmentChallengeOfBeforeTheMarkOpensNoStep(t *testing.T) {
 // `$request.token` atom of docs/policy.md), and `$request.auth_age`, dropped from the row.
 func TestTheShippedRowOfTheUserTableNeedsAFreshDirectPerson(t *testing.T) {
 	t.Parallel()
-	tables, err := os.ReadFile("testdata/tables.json")
-	if err != nil {
-		t.Fatal(err)
-	}
 	o := newOffboard(t)
-	var shipped []struct {
-		Name  string
-		Table json.RawMessage
-	}
-	if err := json.Unmarshal([]byte(strings.ReplaceAll(string(tables), "00000000-0000-4000-8000-0000000000ad", o.bob)), &shipped); err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range shipped {
-		if e.Name == "user" {
-			setTable(t, o.r.srv.URL, "user", string(e.Table))
-		}
-	}
+	setTable(t, o.r.srv.URL, "user", strings.ReplaceAll(identity.Shipped("user"), "00000000-0000-4000-8000-0000000000ad", o.bob)) // the admin of the file is bob
 	agent := s(o.r.mint(t, o.bobTok, `{"name":"k","kind":"agent","scopes":["users:read","users:disable"],"audience":["`+resource+`"]}`, 201), "key")
 	_, clientTok, _ := o.grant(t, o.bob)
 	o.r.exec(t, `UPDATE identity.token SET scopes = '{users:read,users:disable}' WHERE actor = $1::uuid AND client_id = $2`, o.bob, o.client)

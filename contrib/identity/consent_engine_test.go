@@ -26,7 +26,7 @@ const (
 	allowEveryOne = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
 )
 
-// consentRig is a provider with ann signed in, an app whose rows of oauth_grant are rows (and the person's own delete and the module's), and a
+// consentRig is a provider with ann signed in, an app whose consent rows of oauth_grant are rows (in place of the shipped consent), and a
 // handler that hears every write of a grant.
 func consentRig(t *testing.T, rows ...string) (m *Module, pool *pgxpool.Pool, uid string, c cfx) {
 	t.Helper()

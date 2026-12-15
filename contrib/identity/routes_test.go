@@ -35,7 +35,7 @@ func TestAPrefixOnTheKeysPathIsAStartError(t *testing.T) {
 	}
 	t.Cleanup(m.Close)
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
-	app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"), z0.WithSeed([]byte(`[`+keyEntry(moduleKeyRow)+`]`)))
+	app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"), shippedFor(m, nil))
 	if app != nil {
 		app.Close()
 	}

@@ -139,7 +139,5 @@ func TestAVersionInForceBeforeTheConsentRefuses(t *testing.T) {
 	}
 }
 
-// refusesConsent is the table of oauth_grant of the shipped seed without the row that lets a person consent: the person's own delete and the
-// module's remain.
-const refusesConsent = `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
-	`{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` + moduleRow + `]}`
+// refusesConsent is the shipped table of oauth_grant without the row that lets a person consent.
+var refusesConsent = Shipped("oauth_grant", Drop("identity-writes-grant"))

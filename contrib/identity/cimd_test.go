@@ -91,7 +91,11 @@ func newDocRig(t *testing.T, enabled bool, app ...func(clientID string) z0.Optio
 	for _, f := range app {
 		opts = append(opts, f(r.id))
 	}
-	servedWith(m, opts...)
+	if len(opts) == 0 { // a document client's ceiling is agent: its people consent at that kind
+		anyKindConsents(m)
+	} else {
+		servedWith(m, opts...)
+	}
 	return r, a
 }
 

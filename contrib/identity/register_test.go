@@ -64,6 +64,7 @@ func TestTheConsentPageSaysAClientRegisteredItself_Spec_v21_7_9_2(t *testing.T) 
 	}
 
 	m, pool, _ := pm(t)
+	registrationOpen(m)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	body = consentPage(t, m, dynamicClient(t, m, hostile, cb))
 	if strings.Contains(body, "<script>") || !strings.Contains(body, "&lt;script&gt;") || !strings.Contains(body, `id="self_registered"`) || !strings.Contains(body, "An application asks") || !strings.Contains(body, "app.example.com") {
@@ -84,6 +85,7 @@ func TestTheConsentPageSaysAClientRegisteredItself_Spec_v21_7_9_2(t *testing.T) 
 func TestARegisteredClientRunsTheFlowAsAnAgentWithItsOwnConsent_Spec_D6(t *testing.T) {
 	t.Parallel()
 	m, pool, asked := pm(t)
+	registrationOpen(m)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := dynamicClient(t, m, "Notes", cb)
 	out := issued(t, m, c, "ann@example.com")
@@ -123,6 +125,7 @@ func TestARegisteredClientRunsTheFlowAsAnAgentWithItsOwnConsent_Spec_D6(t *testi
 func TestPruneRemovesRegisteredClientsNobodyUses_Spec_ASVS_V4_2_5(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
+	registrationOpen(m)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	used := dynamicClient(t, m, "Used", cb)
 	issued(t, m, used, "ann@example.com")
@@ -180,6 +183,7 @@ func TestAHostThatIsNotAsciiIsNotShownAsItIs_Spec_CIMD10_6(t *testing.T) {
 	signed(t, r.m, "ann@example.com", goodPassword, true)
 	check("a document", consentPage(t, r.m, r.client(), "redirect_uri", lookalike))
 	m, _, _ := pm(t)
+	registrationOpen(m)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	check("a registered client", consentPage(t, m, dynamicClient(t, m, "Notes", lookalike), "redirect_uri", lookalike))
 }
@@ -234,6 +238,7 @@ func TestAClientNameHasNoHiddenCharacter(t *testing.T) {
 func TestTheConsentPageWarnsWhenEveryRedirectAddressIsOnTheDevice_Spec_MCPauthsec19(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
+	registrationOpen(m)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	warned := func(body string) bool {
 		return strings.Contains(body, `id="local_only"`) && strings.Contains(body, "another program on this device")
@@ -269,6 +274,7 @@ func TestTheConsentPageWarnsWhenEveryRedirectAddressIsOnTheDevice_Spec_MCPauthse
 func TestARegistrationDeletesTheOldestUnusedClientAndNeverOneWithAConsent(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
+	registrationOpen(m)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	m.reg.dcrMax.Default = 3
 	add := func(requester string) (string, error) {
@@ -327,6 +333,7 @@ func TestTheConsentPageShowsTheRedirectHost_Spec_MCPauthsec20(t *testing.T) {
 		}
 	}
 	m, _, _ := pm(t)
+	registrationOpen(m)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	reg := dynamicClient(t, m, "Notes", "https://app.example.com:8443/cb", "https://other.example.org/cb")
 	shown(consentPage(t, m, reg, "redirect_uri", "https://app.example.com:8443/cb"), "app.example.com:8443")

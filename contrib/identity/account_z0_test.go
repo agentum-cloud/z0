@@ -6,12 +6,13 @@ package identity_test
 import (
 	"bytes"
 	"context"
-	"github.com/agentum-cloud/z0/contrib/mail"
 	"log/slog"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/contrib/mail"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
 )

@@ -29,8 +29,7 @@ func pruneRig(t *testing.T, keyRows ...string) (*Module, *pgxpool.Pool) {
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithKeyEncryptionKey(kek(t)), WithJWKSMaxAge(0))
 	m.keys.rotate = dur("identity.keys.rotate_every", "a test's period", time.Hour, 0, 3650*day)
-	seed := "[" + grantEntry + "," + signingEntry(moduleKeysActions) + "," + clientEntry(moduleClientRow, openRegistrationRow) + "," + keyEntry(append(keyRows, moduleKeyRow)...) + "]"
-	servedWith(m, z0.WithSeed([]byte(seed)), withHandler(z0.Handler{Name: "heard", Resources: []string{"api_key", "oauth_client"},
+	servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"oauth_client": {After(openRegistrationRow)}, "api_key": {Before(keyRows...)}}), withHandler(z0.Handler{Name: "heard", Resources: []string{"api_key", "oauth_client"},
 		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }}))
 	ann := signed(t, m, "ann@example.com", goodPassword, true)

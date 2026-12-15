@@ -351,7 +351,7 @@ func TestACodeIsNeverIssuedToAStaleLoginOrAnotherUser(t *testing.T) {
 	b := signedInFor(t, m, c, "ann@example.com")
 	_, chal := pkce()
 	zero := 0.0
-	ctx := context.Background()
+	ctx := appCtx(m)                                                                                                                             // the issue asks the rows of session: the context of the app, as the module's code has it
 	lie := bsession{actor: "someone-else", kind: z0.KindPerson, authTime: time.Now().Add(time.Hour), digest: digestOf(b.cookies[cookieSession])} // a fresh login of another user
 	id, err := m.storeRequest(ctx, areq{client: c.id, redirect: cb, scopes: []string{"openid"}, audience: []string{apiRes}, challenge: chal}, &zero)
 	if err != nil {
@@ -566,13 +566,7 @@ func (m *Module) signingKeyForTest(t *testing.T) (*jose.Private, string) {
 // userinfoApp is a z0 app with the module's options and verifier: /userinfo goes through the real pipeline (token, audience).
 func userinfoApp(t *testing.T, m *Module, pool *pgxpool.Pool) http.Handler {
 	t.Helper()
-	opts := append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth("https://api.example.com", m.Verify, m.Issuer()))
-	if m.provider() { // the row of the app for the module's delete of a grant; a module with no provider has no such resource
-		opts = append(opts, z0.WithSeed([]byte(grantSeed)))
-	} else { // the module's delete of a key: every module has it
-		opts = append(opts, z0.WithSeed([]byte(`[`+keyEntry(moduleKeyRow)+`]`)))
-	}
-	app, err := z0.New(m.Resources(), opts...)
+	app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth("https://api.example.com", m.Verify, m.Issuer()), shippedFor(m, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

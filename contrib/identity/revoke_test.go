@@ -680,6 +680,8 @@ func TestWithdrawWithNoKeyEndsNothing(t *testing.T) {
 func TestEndGrantsEndsTheTokensOfEveryGrantItMatches(t *testing.T) {
 	t.Parallel()
 	m, pool, a, b, _ := twoClients(t)
+	// ann deletes her grants in a Do of her own, which carries no token: the shipped own-grants-end wants a direct login's, so a row of the test
+	servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"oauth_grant": {After(`{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`)}}))
 	accA, refA := issuedTo(t, m, a, "ann@example.com")
 	accB, refB := issuedTo(t, m, b, "ann@example.com")
 	bob := signed(t, m, "bob@example.com", goodPassword, true)

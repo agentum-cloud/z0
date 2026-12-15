@@ -8,7 +8,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
@@ -22,17 +21,13 @@ const (
 	creatorRow = `{"key":"person-creates","when":{"all":[{"field":"$request.action","in":["create"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
 )
 
-// metadataSeed is the table of client_metadata with the rows given (the app writes them: the module ships none).
-func metadataSeed(rows ...string) z0.Option {
-	return z0.WithSeed([]byte(`[{"name":"client_metadata","resource":"client_metadata","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}]`))
-}
-
-// evictRig is a docRig whose app lets a person read and evict a cache row (and, with more rows, write it), with the consents of the first step.
+// evictRig is a docRig whose app's table of client_metadata is rows (a person reads and evicts a cache row, and with more rows writes it), with the
+// consents of the first step.
 func evictRig(t *testing.T, rows ...string) (*docRig, string, string) {
 	t.Helper()
+	seed := ShippedAll(map[string][]func([]Row) []Row{"oauth_grant": ownConsent(personCreates, personPatches), "client_metadata": {Rows(rows...)}})
 	r, _ := newDocRig(t, true,
-		func(string) z0.Option { return z0.WithSeed([]byte(grantRows(personCreates, personPatches))) },
-		func(string) z0.Option { return metadataSeed(rows...) },
+		func(string) z0.Option { return z0.WithSeed([]byte(seed)) },
 		func(string) z0.Option { return grantsHeard() })
 	uid := signed(t, r.m, "ann@example.com", goodPassword, true)
 	access := issued(t, r.m, r.client(), "ann@example.com")["access_token"].(string)

@@ -56,16 +56,8 @@ func (m *Module) variant(seed, start bool) []z0.Option {
 	return []z0.Option{o}
 }
 
-// allowIssues is the double of the questions the module puts to the rows, for a module a unit test calls with no app: it says yes, but for
-// the person's own grants, which go to the engine (z0.Allowed) as they do in an app.
-func allowIssues(m *Module) {
-	m.allowed = func(ctx context.Context, req z0.Request, who z0.Principal) error {
-		if req.Resource == "oauth_grant" {
-			return z0.Allowed(ctx, req, who)
-		}
-		return nil
-	}
-}
+// askTheRows puts the questions of the module back to the rows of the app (z0.Allowed), after a test double took them (grantsBy).
+func askTheRows(m *Module) { m.allowed = z0.Allowed }
 
 // FailIssues makes the question of an issue to the table of session fail with err (the rows cannot be read), before the app serves a request.
 func (m *Module) FailIssues(err error) {

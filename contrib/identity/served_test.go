@@ -34,12 +34,13 @@ func operatorReady(pool *pgxpool.Pool) {
 	}
 }
 
-// operatorOnly puts the operator's rows of the clients and the module's row of the user in force over a bare pool that no app of a test serves.
+// operatorOnly puts the shipped tables of the user and the clients (the operator's rows, the module's) in force over a bare pool that no app of a
+// test serves.
 func operatorOnly(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	_, self := z0.WithPlugin(z0.Plugin{Name: moduleName}) // the seed's rows name the handler, and a row naming none registered is refused
 	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{}, OAuthGrant{}}, z0.WithPool(pool), self,
-		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+clientEntry(operatorWritesClients)+`]`)))
+		z0.WithSeed([]byte(`[`+ShippedEntry("user")+`,`+ShippedEntry("oauth_client")+`]`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,11 +70,8 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 	if s, ok := servedApps.Load(m); ok {
 		return s.(servedApp).h
 	}
-	if len(opts) == 0 && m.provider() { // the row of the app that lets a person end their own grants: the module ends them through the engine (z0.Do)
-		opts = []z0.Option{z0.WithSeed([]byte(grantSeed))}
-	}
-	if len(opts) == 0 { // a module with no provider needs the one row of the keys
-		opts = []z0.Option{z0.WithSeed([]byte(`[` + keyEntry(moduleKeyRow) + `]`))}
+	if len(opts) == 0 { // the shipped tables of the module's resources
+		opts = []z0.Option{shippedFor(m, nil)}
 	}
 	verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken }
 	var app *z0.App
@@ -99,85 +97,74 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 	return s.(servedApp).h
 }
 
-// moduleRow is the row the app writes for the module's own delete of a grant (docs/identity.md "The rows the module needs"): the start of a
-// provider's app refuses to run without one.
-const moduleRow = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false}]},"then":{"effect":"allow"}}`
+// The rows of the internal tests are the shipped ones (testdata/tables.json, shipped_test.go), named as the tests call them: none is written by
+// hand, so none drifts from what the module ships. A row a test adds (a deny, a visitor's registration) is the test's own.
+var (
+	// moduleRow is the module's own delete of a grant: the start of a provider's app refuses to run without it.
+	moduleRow = ShippedRow("oauth_grant", "module-ends-grants")
+	// moduleClientRow is the module's own delete of a registered client (a registration that makes room, Prune) and its read of the client a
+	// consent names (the edge of the grant).
+	moduleClientRow = ShippedRow("oauth_client", "module-deletes-clients") + "," + ShippedRow("oauth_client", "identity-reads-clients")
+	// moduleKeyRow is the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired).
+	moduleKeyRow = ShippedRow("api_key", "module-ends-keys")
+	// moduleWritesUser is the module's create of a user (a sign-up, CreateUser, AddUser) and its get of one (check A of the module's write of a
+	// session, a link, a consent or a machine client reads the user it names as the module).
+	moduleWritesUser = ShippedRow("user", "identity-writes-user") + "," + ShippedRow("user", "identity-reads-users")
+	// personWritesGrant is the consent: the handler's create and widen of a person's own grant, for a person alone.
+	personWritesGrant = ShippedRow("oauth_grant", "identity-writes-grant")
+)
 
-// moduleKeysActions are the actions the module makes on signing_key: the add of the next key, the rotate, the retire the rotate queues and the rewrap.
+// moduleKeysActions are the actions the module makes on signing_key: the add of the next key, the rotate, the retire the rotate queues and the
+// rewrap (the shipped row module-signs).
 const moduleKeysActions = `"create","rotate","retire","rewrap"`
-
-// moduleClientRow is the rows the app writes for the module's own delete of a registered client (a registration that makes room, Prune) and
-// for its read of the client a consent names (the edge of the grant, `identity-reads-clients`).
-const moduleClientRow = `{"key":"module-deletes-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}},` +
-	`{"key":"identity-reads-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
 
 // openRegistrationRow is the row an operator writes to open dynamic registration: a visitor (nobody signed in) creates a client.
 const openRegistrationRow = `{"key":"visitors-register","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 
-// keysEntry is the seed entries of the module's own tables beside the grants: the table of signing_key whose one row admits the module to actions (a
-// list of quoted names, none: no row), and the table of oauth_client whose rows admit the module's delete and a visitor's registration.
-func keysEntry(actions string) string {
-	return signingEntry(actions) + `,` + clientEntry(moduleClientRow, openRegistrationRow, operatorWritesClients) + `,` + keyEntry(moduleKeyRow)
+// shippedFor is the seed of an app of m on the shipped tables of its resources, the tables in edit changed (the key is the resource).
+func shippedFor(m *Module, edit map[string][]func([]Row) []Row, extra ...string) z0.Option {
+	return z0.WithSeed([]byte(ShippedSeedEdited(m, edit, extra...)))
 }
 
-// moduleKeyRow is the row the app writes for the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired).
-const moduleKeyRow = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+// consentsAtAnyKind is the consent of an app whose people consent at any kind (the session's kind lowered to the client's ceiling, agent or
+// service): the shipped identity-writes-grant is a person's alone, and a test of an agent's or a service's consent puts this row in its place.
+const consentsAtAnyKind = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","widen"]},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 
-// moduleWritesUser is the row the app writes for the module's create of a user (a sign-up, CreateUser, AddUser): the actions proof, change and
-// factor are the module's own confirmed facts (z0.Handler.Confirms) and need no row. It is the shipped row (key identity-writes-user);
-// moduleCreatesUser is the same create under another key. operatorWritesClients is the row for the admin's (a person, adminActor)
-// create and patch of a client.
-const (
-	// moduleWritesUser is two rows (a table lists them joined by commas): the create of a user, and the module's get of one (identity-reads-users, the
-	// Need {user, get}: check A of the module's write of a session, a link, a consent or a machine client reads the user it names as the module).
-	moduleWritesUser      = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},{"key":"identity-reads-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
-	moduleCreatesUser     = `{"key":"module-creates-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
-	operatorWritesClients = `{"key":"admin-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"00000000-0000-4000-8000-0000000000ad"}]},"then":{"effect":"allow"}}`
-)
+// anyKind is the edit of the shipped table of oauth_grant that puts consentsAtAnyKind in place of the person's consent.
+var anyKind = map[string][]func([]Row) []Row{"oauth_grant": {Replace("identity-writes-grant", consentsAtAnyKind)}}
 
-// keyEntry is the seed entries of the table of api_key with the rows given, and of the table of user with the row of the module.
-func keyEntry(rows ...string) string {
-	return `{"name":"api_key","resource":"api_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}},` + userEntry(moduleWritesUser)
+// anyKindConsents serves m on the shipped tables with consentsAtAnyKind, with opts: the first app over the database.
+func anyKindConsents(m *Module, opts ...z0.Option) {
+	servedWith(m, append([]z0.Option{shippedFor(m, anyKind)}, opts...)...)
+}
+
+// registrationOpen serves m as anyKindConsents does (a registered client's ceiling is agent), with the operator's row that opens dynamic
+// registration: a test whose subject is a registered client.
+func registrationOpen(m *Module, opts ...z0.Option) {
+	servedWith(m, append([]z0.Option{shippedFor(m, map[string][]func([]Row) []Row{"oauth_grant": anyKind["oauth_grant"], "oauth_client": {After(openRegistrationRow)}})}, opts...)...)
 }
 
 // linkOpt is the table of login_identity the module seeds (linkSeed), for an app made of the module's options with no Plugin (m.options, which
 // carry no seed): the module's own create and delete of a link, and a person's own.
 func linkOpt() z0.Option { return z0.WithSeed([]byte("[" + linkSeed + "]")) }
 
-// userEntry is the seed entry of the table of user with the rows given.
-func userEntry(rows ...string) string {
-	return `{"name":"user","resource":"user","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
-}
+// userEntry is the seed entry of the table of user whose rows are the given ones (the test's subject: the rows the module needs).
+func userEntry(rows ...string) string { return ShippedEntry("user", Rows(rows...)) }
 
-// signingEntry is the seed entry of the table of signing_key whose one row admits the module to actions.
-func signingEntry(actions string) string {
-	rows := ""
+// moduleSigns is the edit of the shipped table of signing_key whose one row admits the module to actions (a list of quoted names; none: no row).
+func moduleSigns(actions string) map[string][]func([]Row) []Row {
+	var rows []string
 	if actions != "" {
-		rows = `{"key":"module-signs","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}`
+		rows = append(rows, `{"key":"module-signs","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":[`+actions+`]}]},"then":{"effect":"allow"}}`)
 	}
-	return `{"name":"signing_key","resource":"signing_key","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + rows + `]}}`
+	return map[string][]func([]Row) []Row{"signing_key": {Rows(rows...)}}
 }
 
-// clientEntry is the seed entry of the table of oauth_client with the rows given (the secret of a static client is the deploy's, written by SQL: no row).
-func clientEntry(rows ...string) string {
-	return `{"name":"oauth_client","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
-}
+// clientEntry is the seed entry of the table of oauth_client whose rows are the given ones (the secret of a static client is the deploy's, written by SQL: no row).
+func clientEntry(rows ...string) string { return ShippedEntry("oauth_client", Rows(rows...)) }
 
-// identityWritesGrant is the row of the consent: the handler's create and widen of a grant of the person's own, at any kind (the session's
-// kind lowered to the client's ceiling). personWritesGrant is the same row for a person alone (testdata/tables.json), for the tests of a
-// kind it refuses.
-const (
-	identityWritesGrant = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","widen"]},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
-	personWritesGrant   = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","widen"]},{"field":"$request.kind","eq":"person"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
-)
-
-// grantEntry is the seed entry of the table of oauth_grant of the app served(m) makes when the test gives no seed: a person gives a consent of their
-// own at any kind (identityWritesGrant) and ends the grants that are their own, and the module ends any.
-const grantEntry = `{"name":"oauth_grant","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},` +
-	`"rows":[` + identityWritesGrant + `,{"key":"own-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` + moduleRow + `]}}`
-
-// grantSeed is the seed of the app served(m) makes when the test gives none: grantEntry, and the module's own rows of the signing keys.
-var grantSeed = `[` + grantEntry + `,` + keysEntry(moduleKeysActions) + `]`
+// grantSeed is the seed of a provider's app on the shipped tables.
+var grantSeed = ShippedAll(nil)
 
 // appCtx is the context of the app served(m) makes: what a module's code outside a request gives to z0.Do (App.Context).
 func appCtx(m *Module) context.Context {
