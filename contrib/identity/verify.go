@@ -169,9 +169,6 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		}
 		return e
 	})
-	if err == nil && out == proved && b.Purpose != purposeChange {
-		m.endLeftKeys(r.Context(), userID) // more keys than one Do ends (keysPerDo): they stopped authenticating at the commit; a failure is logged, the next hourly prune ends them
-	}
 	if err == nil {
 		o := "ok"
 		if !right || out == refusedCode || out == taken {
@@ -233,7 +230,9 @@ func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string
 			}
 		}
 		if err = m.markVerified(ctx, dtx, userID, signup); err == nil && signup && k.pair.sub != "" {
-			_, err = dtx.Create("login_identity", map[string]any{"issuer": k.pair.iss, "subject": k.pair.sub, "user_id": userID})
+			if err = refuseAtCut(dtx, userID); err == nil {
+				_, err = dtx.Create("login_identity", map[string]any{"issuer": k.pair.iss, "subject": k.pair.sub, "user_id": userID})
+			}
 		}
 	case PurposeReset:
 		if emailKey != key {

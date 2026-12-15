@@ -666,8 +666,14 @@ func TestWithdrawWithNoKeyEndsNothing(t *testing.T) {
 	accB, _ := issuedTo(t, m, b, "ann@example.com")
 	var ann string
 	_ = pool.QueryRow(context.Background(), `SELECT id::text FROM users WHERE email = 'ann@example.com'`).Scan(&ann)
-	if found, err := endGrants(appCtx(m), z0.AsHandler(m.self), ann, ""); found || err != nil {
-		t.Errorf("no key: %v %v", found, err)
+	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) error {
+		n, e := endGrants(tx)
+		if n != 0 {
+			t.Errorf("no key: %d grants ended", n)
+		}
+		return e
+	}); err != nil {
+		t.Errorf("no key: %v", err)
 	}
 	if n := countWhere(t, pool, "oauth_grants", "actor_id::text = $1 AND revoked_at IS NULL", ann); n != 2 || !live(t, m, accA) || !live(t, m, accB) {
 		t.Errorf("a withdraw with no key ended something: %d grants live", n)

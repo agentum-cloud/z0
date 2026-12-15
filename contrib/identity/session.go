@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -455,98 +454,16 @@ func (m *Module) revokeKey(ctx context.Context, token, clientID string) (ended b
 	return ended, err
 }
 
-// keysPerDo is how many keys one Do of the module ends: z0 caps the writes of a Do (a thousand, the writes of the Hooks included).
-const keysPerDo = 500
-
-// endLiveRows deletes, as the module (tx: the Hook, the app's row, one outbox row each), the live rows of table (api_keys of the resource api_key, or
-// oauth_grants of oauth_grant) that cond picks (a condition on it with the args as $1...), at most keysPerDo, and says whether more were left. The
-// first refusal of a row is the error and nothing is deleted.
-func endLiveRows(tx z0.Tx, table, resource, cond string, args ...any) (n int64, more bool, err error) {
-	rows, err := tx.SQL().Query(tx.Context(), `SELECT id::text FROM `+table+` WHERE deleted_at IS NULL AND `+cond+` ORDER BY id LIMIT `+strconv.Itoa(keysPerDo+1), args...)
-	if err != nil {
-		return 0, false, err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return 0, false, err
-	}
-	if more = len(ids) > keysPerDo; more {
-		ids = ids[:keysPerDo]
-	}
-	for _, id := range ids {
-		if _, err := tx.Delete(resource, id); err != nil {
-			return 0, false, err
-		}
-	}
-	return int64(len(ids)), more, nil
-}
-
 // revokeTokensOf revokes every access and refresh token of a user, in tx: a password reset (the lost password may have been used). The pending rows
-// of the user (a second step, an enrolment) are tokens of the actor and go with them. The keys are not here: the patch of the user that stamps
-// credentials_changed_at, in the same transaction, stops every key made before it at the commit, whatever their number, and [Module.endLeftKeys]
-// deletes them after it.
+// of the user (a second step, an enrolment) are tokens of the actor and go with them. The keys, grants and links are not here: [Module.cutRows]
+// deletes them in the same transaction.
 func revokeTokensOf(ctx context.Context, tx pgx.Tx, userID string) error {
 	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND revoked_at IS NULL`, userID)
 	return err
 }
 
-// endLeftKeys deletes, after the commit of a reset (or of the proof of an address that had a password), the live keys of the user, keysPerDo a Do, as
-// the module through the engine (the Hook, the app's row for the module, one outbox row each). The keys stopped authenticating at that commit
-// (credentials_changed_at), so this only deletes them: it runs on a context that outlives the request (its values kept, its cancellation not)
-// with a deadline, and a failure (a row of the app that refuses the delete, a crash, the deadline) is logged at error level with the user and the
-// count of live keys left, never answered: the reset has committed. What is left is ended by the next hourly prune.
-func (m *Module) endLeftKeys(ctx context.Context, userID string) {
-	ctx = context.WithoutCancel(ctx)
-	// the keys, and, for a provider, the grants (a grant older than the stamp is refused at its use already, and a connected-applications list
-	// would still show it)
-	tables := [][3]string{{"api_keys", "api_key", `actor_id = $1 AND created_at <= ` + cutK("$1::uuid")}, {"login_identities", "login_identity", `user_id = $1 AND created_at <= ` + cutK("$1::uuid")}}
-	if m.provider() {
-		tables = append(tables, [3]string{"oauth_grants", "oauth_grant", `actor_id = $1 AND revoked_at IS NULL AND updated_at <= ` + cutK("$1::uuid")})
-	}
-	if live, err := m.liveKeys(ctx, userID); err == nil && live == 0 {
-		return
-	}
-	deadline := m.leftKeys
-	if deadline <= 0 {
-		deadline = 30 * time.Second
-	}
-	dctx, cancel := context.WithTimeout(ctx, deadline)
-	defer cancel()
-	var err error
-	for _, t := range tables { // a table that fails does not hold the next one back: each failure is joined and logged below
-		for more := true; more; {
-			e := z0.Do(dctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { _, more, e = endLiveRows(tx, t[0], t[1], t[2], userID); return e }) // the request's budget: a client waits (the prune's minute is for Prune alone)
-			if e != nil {
-				err = errors.Join(err, e)
-				break
-			}
-		}
-	}
-	if err == nil {
-		return
-	}
-	cctx, stop := context.WithTimeout(ctx, 5*time.Second) // counted on a context of its own: the deadline may be what failed
-	defer stop()
-	left, e := m.liveKeys(cctx, userID)
-	if e != nil {
-		left = -1
-	}
-	slog.Error("identity: keys of a user whose credentials changed are not deleted yet: they do not authenticate and the next hourly prune deletes them", "user", userID, "left", left, "error", err)
-}
-
-// liveKeys counts the live keys of a user and, for a provider, the live grants: two plain SELECTs, so z0vet sees each statement.
-func (m *Module) liveKeys(ctx context.Context, userID string) (n int64, err error) {
-	if m.provider() {
-		err = m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM api_keys WHERE actor_id = $1 AND deleted_at IS NULL) + (SELECT count(*) FROM oauth_grants WHERE actor_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL)
-			+ (SELECT count(*) FROM login_identities WHERE user_id = $1::uuid AND deleted_at IS NULL)`, userID).Scan(&n)
-		return n, err
-	}
-	err = m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM api_keys WHERE actor_id = $1 AND deleted_at IS NULL) + (SELECT count(*) FROM login_identities WHERE user_id = $1::uuid AND deleted_at IS NULL)`, userID).Scan(&n)
-	return n, err
-}
-
 // revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the caller's family (familyID): a password change (which
-// stamps credentials_changed_at, so the keys, consents and links of before end by their own cut). The tokens of the applications are not touched
+// stamps credentials_changed_at and deletes the keys, consents and links of before, [Module.cutRows]). The tokens of the applications are not touched
 // here (end_other_sessions leaves the applications alone): a password change adds [revokeClientTokens] in its own transaction. The pending rows of the user (a second step, an enrolment) are other
 // families and go too: a password change ends the challenges made with the old password (SET2 S07). It answers how many live sessions it ended:
 // the login families (access, refresh, browser) with a token that was live after the last mark, the pending rows not counted.
@@ -558,28 +475,22 @@ func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string) (ende
 	return ended, err
 }
 
-// revokeClientTokens revokes, in tx, every live token an application holds for a user (client_id set): a password change ends the consents, and the
-// cut must hold at the commit, not after it, so the tokens do not wait for the deletes of [Module.endLeftKeys] (the grant delete and its trigger
-// grant_ended only tidy what this already ended).
+// revokeClientTokens revokes, in tx, every live token an application holds for a user (client_id set): a password change ends the consents, and with
+// them every token an application holds, a code too (the grant delete of [Module.cutRows] and its trigger grant_ended only tidy what this already ended).
 func revokeClientTokens(ctx context.Context, tx pgx.Tx, userID string) error {
 	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND client_id IS NOT NULL AND revoked_at IS NULL`, userID)
 	return err
 }
 
-const (
-	pruneBatch = 1000
-	prunePause = 100 * time.Millisecond // between two full batches: a backlog of dead rows does not hold the database
-	// pruneBudget is how long a batch of the prune that PostgreSQL could not serialize is run again (the prune's own runs only: [Module.endLeftKeys] runs inside
-	// a request and keeps the request's budget): the module's startupBudget, as the rewrap has it. A request's write has two seconds (the client waits);
-	// The prune has no client, and one batch (a thousand rows, or clients with the grants of each, up to the cap of a Do) alone may run longer than that
-	// on a loaded database: a try that has outlasted the budget is never run again, so a conflict with any other writer would end the whole prune.
-	pruneBudget = startupBudget
-)
+// pruneBudget is how long a step of the prune that PostgreSQL could not serialize is run again: the module's startupBudget, as the rewrap has it. A
+// request's write has two seconds (the client waits); the prune has no client, and one step alone may run longer than that on a loaded database: a
+// try that has outlasted the budget is never run again, so a conflict with any other writer would end the whole prune.
+const pruneBudget = startupBudget
 
 // prune is the module's job, the Plugin.Prune of the app's hourly loop (core calls it on every instance, with the context of the app): it deletes
-// the tokens that have expired, found by their expiry (an index), the authorization requests that have expired (consumed or not), the digests of the proofs of a door that have ended, and deletes the keys that have expired or that a change of their owner's credentials left, the session records whose family has lapsed (so a user's delete never meets more of
-// them than one Do holds), and the registered clients nobody uses (as the module, through the engine, see pruneKeys and
-// pruneClients; the rows stay, soft-deleted), pruneBatch rows a statement with a short pause after a full one, and returns how many; the
+// the tokens that have expired, found by their expiry (an index), the authorization requests that have expired (consumed or not), the digests of the proofs of a door that have ended, and deletes the keys that have expired or that a change of their owner's credentials left, the session records whose family has lapsed,
+// and the registered clients nobody uses (as the module, through the engine, see pruneKeys and pruneClients; the rows stay, soft-deleted), one
+// statement for each table of the module and one transaction for each resource, and returns how many; the
 // windows are the settings of the module, and the scheduled rotation of the signing keys runs after it (rotateDue). It never deletes a live token: a token is live until its
 // expires_at, a refresh token that was used stays until then so that its reuse is still seen, and a revoked token stays until its own
 // expiry. A provider's registered clients go through the engine, as the module
@@ -596,16 +507,15 @@ func (m *Module) prune(ctx context.Context) (total int64, err error) {
 		}
 	}
 	for _, s := range []struct{ name, query string }{
-		{"tokens", `DELETE FROM identity.token WHERE digest IN (SELECT digest FROM identity.token WHERE expires_at <= now() LIMIT $1)`},
-		{"authorization requests", `DELETE FROM identity.auth_request WHERE digest IN (SELECT digest FROM identity.auth_request WHERE expires_at <= now() LIMIT $1)`},
+		{"tokens", `DELETE FROM identity.token WHERE expires_at <= now()`},
+		{"authorization requests", `DELETE FROM identity.auth_request WHERE expires_at <= now()`},
 		// a proof of a door whose end has passed is refused by its own end: its digest is no more needed
-		{"proofs", `DELETE FROM identity.proof_used WHERE digest IN (SELECT digest FROM identity.proof_used WHERE expires_at <= now() LIMIT $1)`},
+		{"proofs", `DELETE FROM identity.proof_used WHERE expires_at <= now()`},
 		// a client metadata document past its use stays while a grant or a live token stands on it: its redirect addresses are what a document that
 		// returns is compared with
 		{"client metadata documents", deadDocuments},
 		// who registered a client that is gone
-		{"registrations", `DELETE FROM identity.registration WHERE client_id IN (SELECT r.client_id FROM identity.registration r WHERE NOT EXISTS
-			(SELECT 1 FROM public.oauth_clients c WHERE c.client_id = r.client_id AND c.deleted_at IS NULL) LIMIT $1)`},
+		{"registrations", `DELETE FROM identity.registration r WHERE NOT EXISTS (SELECT 1 FROM public.oauth_clients c WHERE c.client_id = r.client_id AND c.deleted_at IS NULL)`},
 	} {
 		step(s.name, func() (int64, error) { return m.pruneRows(ctx, s.query) })
 	}
@@ -620,154 +530,101 @@ func (m *Module) prune(ctx context.Context) (total int64, err error) {
 	return total, err
 }
 
-// pruneRows runs the delete q ($1 is pruneBatch) in transactions of its own until a batch is not full, with the pause after a full one, and returns how many
-// rows went.
-func (m *Module) pruneRows(ctx context.Context, q string) (int64, error) {
-	var total int64
-	for {
-		var n int64
-		err := m.serializableWithin(ctx, pruneBudget, false, func(tx pgx.Tx) error {
-			tag, e := tx.Exec(ctx, q, pruneBatch)
-			n = tag.RowsAffected()
-			return e
-		})
-		if err != nil {
-			return total, err
-		}
-		total += n
-		if n < pruneBatch {
-			return total, nil
-		}
-		select {
-		case <-ctx.Done():
-			return total, ctx.Err()
-		case <-time.After(prunePause):
-		}
-	}
+// pruneRows runs the delete q in a transaction of its own and returns how many rows went.
+func (m *Module) pruneRows(ctx context.Context, q string) (n int64, err error) {
+	err = m.serializableWithin(ctx, pruneBudget, false, func(tx pgx.Tx) error {
+		tag, e := tx.Exec(ctx, q)
+		n = tag.RowsAffected()
+		return e
+	})
+	return n, err
 }
 
-// keysToPrune picks the live keys the prune deletes: a key that has expired, and a key made before the last change of its owner's credentials (the
-// verifier refuses it already, at the stamp itself too; a reset that had more keys than one Do ends leaves such keys).
+// keysToPrune picks the live keys the prune deletes: a key that has expired, and a key made at or before the last change of its owner's credentials
+// (none, while every cut deletes its keys in its own transaction: a backstop, Offboard.prune_idle).
 var keysToPrune = `(expires_at < now() OR created_at <= ` + cutK("api_keys.actor_id") + `)`
 
-// pruneKeys deletes, as the module (z0.Do, keysPerDo a Do with the pause of the other statements after a full one, the Hook, the app's row for
-// $request.handler = identity, one outbox row each), the keys that have expired and the keys a credential change left (made before the
-// owner's credentials_changed_at), and returns how many. The delete is a soft delete, as any delete of the engine. A row that refuses it is an
-// error and the keys stay. It needs a ctx that is one of an app ([z0.App.Context]) only when such a key exists.
+// pruneKeys deletes, as the module (see pruneLive), the keys that have expired and the keys at or below their owner's cut, and returns how many. The
+// delete is a soft delete, as any delete of the engine. A row that refuses it is an error and the keys stay. It needs a ctx that is one of an app
+// ([z0.App.Context]) only when such a key exists.
 func (m *Module) pruneKeys(ctx context.Context) (int64, error) {
 	return m.pruneLive(ctx, "api_keys", "api_key", keysToPrune)
 }
 
-// linksToPrune picks the live links the prune deletes: one made before the last change of its user's credentials or factor reset (selLinked refuses it
-// already: a crash or a deadline between the commit of a change and [Module.endLeftKeys] leaves such a link, which would hold its pair, a 409 to
-// any account that links it, until its person deleted it).
+// linksToPrune picks the live links the prune deletes: one made at or before the last change of its user's credentials or factor reset (none, while every
+// cut deletes its links: the backstop of a write path that missed the refusal at the cut).
 var linksToPrune = `created_at <= ` + cutK("login_identities.user_id")
 
-// grantsToPrune picks the live grants the prune deletes: one at or below the last change of its person's credentials or factor reset (it is dead for
-// every reader already, as a key is; the deletes after the commit of the change that failed or were cut short left it).
+// grantsToPrune picks the live grants the prune deletes: one at or below the last change of its person's credentials or factor reset (the backstop, as for
+// a key).
 var grantsToPrune = `revoked_at IS NULL AND updated_at <= ` + cutK("oauth_grants.actor_id")
 
 // sessionsToPrune picks the live session records Prune deletes: one whose family has lapsed (expires_at is the longest of its tokens, raised by each refresh
-// (the trigger identity.session_extend) and lowered to the instant the last live one was revoked). A record is never deleted otherwise, and the cascade of a user's delete ends at most the writes one Do
-// holds (writesPerDo): without this a user with more logins than that could never be deleted.
+// (the trigger identity.session_extend) and lowered to the instant the last live one was revoked). A record is never deleted otherwise.
 const sessionsToPrune = `expires_at <= now()`
-
-// writesPerDo is the cap of the writes one Do holds (z0 caps them at a thousand, the writes of the Hooks and of a cascade included).
-const writesPerDo = 1000
 
 // pruneLinks is pruneKeys for the links a credential change left.
 func (m *Module) pruneLinks(ctx context.Context) (int64, error) {
 	return m.pruneLive(ctx, "login_identities", "login_identity", linksToPrune)
 }
 
-// pruneLive deletes, as the module (see pruneKeys), the live rows of table (of the resource) that cond picks, and returns how many.
-func (m *Module) pruneLive(ctx context.Context, table, resource, cond string) (int64, error) {
+// pruneLive deletes, as the module, in ONE z0.Do (the engine's set delete: the Hook, the app's row for $request.handler = identity, one outbox row
+// each, no cap of writes), the live rows of table (of the resource) that cond picks, and returns how many. A row that refuses one refuses them all.
+// Law: Offboard.prune_idle
+func (m *Module) pruneLive(ctx context.Context, table, resource, cond string) (n int64, err error) {
 	var live bool
 	if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+table+` WHERE deleted_at IS NULL AND `+cond+`)`).Scan(&live); err != nil || !live {
 		return 0, err
 	}
-	var total int64
-	for {
-		var n int64
-		var more bool
-		err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) { n, more, e = endLiveRows(tx, table, resource, cond); return e }, z0.RetryFor(pruneBudget))
-		if err != nil {
-			return total, err
-		}
-		total += n
-		if !more {
-			return total, nil
-		}
-		select {
-		case <-ctx.Done():
-			return total, ctx.Err()
-		case <-time.After(prunePause):
-		}
-	}
+	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
+		n, e = deletePicked(tx, resource, `SELECT id::text FROM `+table+` WHERE deleted_at IS NULL AND `+cond)
+		return e
+	}, z0.RetryFor(pruneBudget))
+	return n, err
 }
 
-// pruneClientsBatch is how many clients one Do of pruneClients deletes: z0 caps the writes of one Do (a thousand, the writes of the Hooks included).
-const pruneClientsBatch = 500
+// idsPerSet is how many ids one set delete of deletePicked names: a filter's tree holds a few hundred conditions.
+const idsPerSet = 200
 
-// pruneClients deletes, as the module (z0.AsHandler: the Hook, the row of the app for $request.handler = identity, the outbox row of each delete),
-// the registered clients nobody holds a consent for, after the time the setting gives, pruneClientsBatch a Do with the pause of the other
-// statements after a full one, and returns how many. The delete is a soft delete, as any delete of the engine (the row stays as the record of who the
-// client was) and the trigger revokes what tokens are left. A refusal of the rows is an error, logged by z0, and the clients stay. A provider's prune
-// needs a ctx that is one of an app ([App.Context]); a module that is no provider has no clients to delete.
-func (m *Module) pruneClients(ctx context.Context) (int64, error) {
+// deletePicked deletes, in tx, through the engine's set delete, the records of resource whose ids the query pick (the module's own predicate) reads in
+// the same snapshot, and says how many.
+func deletePicked(tx z0.Tx, resource, pick string, args ...any) (n int64, err error) {
+	rows, err := tx.SQL().Query(tx.Context(), pick, args...)
+	if err != nil {
+		return 0, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, err
+	}
+	for part := range slices.Chunk(ids, idsPerSet) {
+		eq := make([]z0.Filter, len(part))
+		for i, id := range part {
+			eq[i] = z0.Eq("id", id)
+		}
+		k, err := tx.DeleteWhere(resource, z0.Any(eq...))
+		if n += int64(k); err != nil {
+			return n, err
+		}
+	}
+	return n, nil
+}
+
+// pruneClients deletes, as the module in one z0.Do (see pruneLive), the registered clients nobody holds a consent for, after the time the setting
+// gives, and returns how many: each delete ends every grant of the client that is not deleted, a revoked one included (its cascade). The delete is a
+// soft delete, as any delete of the engine (the row stays as the record of who the client was) and the trigger revokes what tokens are left. A refusal
+// of the rows is an error, logged by z0, and the clients stay. A provider's prune needs a ctx that is one of an app ([App.Context]); a module that is no
+// provider has no clients to delete.
+func (m *Module) pruneClients(ctx context.Context) (n int64, err error) {
 	if !m.provider() {
 		return 0, nil // the clients are the provider's: a module without an issuer has none, and its prune needs no app's context
 	}
-	var total int64
 	unused := m.reg.dcrUnused.Get(ctx).Seconds()
-	for {
-		var n int
-		var more bool
-		err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
-			n = 0 // the function runs again after a serialization failure: the count is of the run that commits
-			// The Hook of a client's delete ends every grant of it that is not deleted, a revoked one included (a release before the engine ended
-			// them left such grants), and those writes count against the cap of the Do: take clients while their deletes and grants fit.
-			rows, err := tx.SQL().Query(tx.Context(), `SELECT c.id::text, (SELECT count(*) FROM public.oauth_grants g WHERE g.client_id = c.client_id AND g.deleted_at IS NULL)
-				FROM public.oauth_clients c WHERE c.source = 'dynamic' AND c.deleted_at IS NULL
-				AND c.created_at < now() - make_interval(secs => $2)
-				AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.client_id AND g.revoked_at IS NULL AND g.deleted_at IS NULL) ORDER BY c.created_at LIMIT $1`,
-				pruneClientsBatch, unused)
-			if err != nil {
-				return err
-			}
-			type candidate struct {
-				id     string
-				grants int
-			}
-			cands, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (c candidate, err error) { return c, r.Scan(&c.id, &c.grants) })
-			if err != nil {
-				return err
-			}
-			more = len(cands) == pruneClientsBatch
-			writes := 0
-			for _, c := range cands {
-				if writes += 1 + c.grants; writes > writesPerDo && n > 0 { // the first client always goes: one that alone is over the cap fails, loudly (409 referenced)
-					more = true
-					break
-				}
-				if _, err := tx.Delete("oauth_client", c.id); err != nil {
-					return err
-				}
-				n++
-			}
-			return nil
-		}, z0.RetryFor(pruneBudget))
-		if err != nil {
-			return total, err
-		}
-		total += int64(n)
-		if !more {
-			return total, nil
-		}
-		select {
-		case <-ctx.Done():
-			return total, ctx.Err()
-		case <-time.After(prunePause):
-		}
-	}
+	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
+		n, e = deletePicked(tx, "oauth_client", `SELECT c.id::text FROM public.oauth_clients c WHERE c.source = 'dynamic' AND c.deleted_at IS NULL
+			AND c.created_at < now() - make_interval(secs => $1)
+			AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.client_id AND g.revoked_at IS NULL AND g.deleted_at IS NULL)`, unused)
+		return e
+	}, z0.RetryFor(pruneBudget))
+	return n, err
 }

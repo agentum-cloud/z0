@@ -422,15 +422,15 @@ func TestSuccessIsNotCounted(t *testing.T) {
 }
 
 // The rows of the throttle are pruned after two hours and the newer ones stay. The prune of the attempts is a write like any other:
-// SERIALIZABLE (only the claims, ends and purges of z0_outbox run outside it), in batches of pruneBatch rows, so a backlog is one
-// statement of at most that many.
+// SERIALIZABLE (only the claims, ends and purges of z0_outbox run outside it), and a backlog is one statement (18.7: no batches).
 //
 //testhygiene:serial as every test that records the statements: under load the outbox runner's claim falls into the recording
-func TestPruneRunsSerializableInBatches(t *testing.T) {
+func TestPruneRunsSerializable(t *testing.T) {
 	rec := &recorder{}
 	m := newModule(t, newDB(t, rec), nil)
 	key := keyOf("batches")
-	seed(t, m, key, 2*pruneBatch+500, 3*time.Hour)
+	const backlog = 2500
+	seed(t, m, key, backlog, 3*time.Hour)
 	seed(t, m, key, 2, 90*time.Minute)
 	rec.take()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -461,8 +461,8 @@ func TestPruneRunsSerializableInBatches(t *testing.T) {
 			level = ""
 		}
 	}
-	if deletes < 3 {
-		t.Errorf("%d delete statements for %d old rows: a batch is at most %d rows", deletes, 2*pruneBatch+500, pruneBatch)
+	if deletes < 1 {
+		t.Errorf("no delete statement for %d old rows", backlog)
 	}
 }
 

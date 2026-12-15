@@ -164,7 +164,7 @@ func (h *Handle) write(resource, id string, prep func(r model.Resource) (string,
 		}
 	}
 	id = model.CanonicalID(id)
-	if c := h.chain.take(resource, id, h.depth); c != capNone {
+	if c := h.chain.take(resource, id, h.depth, true); c != capNone {
 		return nil, "", h.capError(c, resource, id)
 	}
 	if hook {

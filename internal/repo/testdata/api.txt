@@ -647,11 +647,15 @@ func (t Tx) CreateIfAbsentOn(resource, key string, rec map[string]any) (id strin
 
 func (t Tx) Delete(resource, id string) (map[string]any, error)
 
+func (t Tx) DeleteWhere(resource string, conds ...Filter) (int, error)
+
 func (t Tx) Get(resource, id string) (map[string]any, bool, error)
 
 func (t Tx) List(resource string, limit int, conds ...Filter) ([]map[string]any, error)
 
 func (t Tx) Patch(resource, id string, patch map[string]any) (map[string]any, error)
+
+func (t Tx) PatchWhere(resource string, patch map[string]any, conds ...Filter) (int, error)
 
 func (t Tx) Restore(resource, id string) (map[string]any, error)
 

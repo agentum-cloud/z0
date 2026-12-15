@@ -296,8 +296,8 @@ func TestARefusingChildOrARestrictReferrerFailsTheWholeDelete(t *testing.T) {
 	}
 }
 
-// Law Reference.cascade_is_chain (C2): at most maxInner (1,000) writes follow one delete: a team with 1,000 badges loses them all with it, one
-// with 1,001 is 409 referenced, the detail naming the batch path, and nothing is deleted.
+// Law Reference.cascade_is_chain, SetWrite (18.7: the children of an edge are a set, with no cap of writes): a team with 1,000 badges loses them
+// all with it, and one with 1,001, past the maxInner of a Hook's writes, too; no badge is left live.
 func TestACascadeOfMoreThanMaxInnerIsReferencedAndTheBoundPasses(t *testing.T) {
 	t.Parallel()
 	rs, s := cascadeApp(t)
@@ -323,21 +323,23 @@ func TestACascadeOfMoreThanMaxInnerIsReferencedAndTheBoundPasses(t *testing.T) {
 		})
 	}
 	over := teamWith(1001)
-	err := del(over)
-	ref, ok := errors.AsType[*engine.Referenced](err)
-	if !ok || !ref.Cascade || ref.Resource != "badge" || ref.Field != "team_id" || !strings.Contains(ref.Error(), "/batch") {
+	if err := del(over); err != nil {
 		t.Fatalf("a delete of a team with 1,001 badges: %v", err)
-	}
-	if err := s.Do(t.Context(), func(tx model.Tx) error {
-		if !isLive(t, tx, "team", over) {
-			t.Error("the refused delete of a team with 1,001 badges deleted the team")
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
 	}
 	if err := del(teamWith(1000)); err != nil {
 		t.Errorf("a delete of a team with exactly 1,000 badges: %v", err)
+	}
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		if isLive(t, tx, "team", over) {
+			t.Error("the delete of a team with 1,001 badges left the team")
+		}
+		left, err := tx.List("badge", model.Query{SortField: "created_at", SortType: model.Time, Limit: 1})
+		if len(left) != 0 {
+			t.Errorf("a badge is live after the deletes of its teams")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -521,8 +523,8 @@ func TestACascadeLeavesNoLiveKidWhenTheRequestAlreadyWroteIt(t *testing.T) {
 	}
 }
 
-// Law Reference.cascade_is_chain (the bound of a request): one bound of maxInner writes serves every client write of a request (a /batch's
-// operations, [engine.WithBudget]): two teams of 600 badges each go one by one, and in one budget the second is 409 referenced.
+// Law Reference.cascade_is_chain, SetWrite (18.7): the children of a cascade count against no bound of writes, a request's either (a /batch's
+// operations, [engine.WithBudget]): two teams of 600 badges each go in one budget as they go one by one.
 func TestTheBoundOfACascadeIsTheRequestsNotEachWrites(t *testing.T) {
 	t.Parallel()
 	rs, s := cascadeApp(t)
@@ -550,14 +552,10 @@ func TestTheBoundOfACascadeIsTheRequestsNotEachWrites(t *testing.T) {
 			return nil
 		})
 	}
-	err := both(engine.WithBudget(t.Context()))
-	if ref, ok := errors.AsType[*engine.Referenced](err); !ok || !ref.Cascade || ref.Resource != "badge" {
-		t.Fatalf("two deletes of 600 cascading badges in one budget: %v, want 409 referenced (Cascade)", err)
+	if err := both(engine.WithBudget(t.Context())); err != nil {
+		t.Fatalf("two deletes of 600 cascading badges in one budget: %v", err)
 	}
-	liveAll(t, s, true, [2]string{"team", teams[0]}, [2]string{"team", teams[1]})
-	if err := both(t.Context()); err != nil {
-		t.Errorf("two deletes of 600 cascading badges, each its own request: %v", err)
-	}
+	liveAll(t, s, false, [2]string{"team", teams[0]}, [2]string{"team", teams[1]})
 }
 
 // Law Reference.cascade_is_chain (Inv under SERIALIZABLE, review of G5-C): a delete of a team that cascades and a create of a badge of the

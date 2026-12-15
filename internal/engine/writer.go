@@ -54,20 +54,23 @@ const (
 )
 
 // take counts one write of the record (resource, id) at depth below the client's write against the caps of the chain, the one rule of
-// the Writer of a hook and of a Do ([Handle]): a record once, at most maxDepth levels, at most maxInner writes.
-func (c *chain) take(resource, id string, depth int) capKind {
+// the Writer of a hook and of a Do ([Handle]): a record once, at most maxDepth levels, and, when counted, at most maxInner writes. A child of a
+// cascade is not counted: a delete over a set has no cap of writes (SetWrite), only the depth.
+func (c *chain) take(resource, id string, depth int, counted bool) capKind {
 	switch {
 	case c.seen[[2]string{resource, id}]:
 		return capSeen
 	case depth+1 > maxDepth:
 		return capDeep
-	case c.total >= maxInner, c.shared != nil && *c.shared >= maxInner:
+	case counted && (c.total >= maxInner || c.shared != nil && *c.shared >= maxInner):
 		return capMany
 	}
 	c.seen[[2]string{resource, id}] = true
-	c.total++
-	if c.shared != nil {
-		*c.shared++
+	if counted {
+		c.total++
+		if c.shared != nil {
+			*c.shared++
+		}
 	}
 	return capNone
 }

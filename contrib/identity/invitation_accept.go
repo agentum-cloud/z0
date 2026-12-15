@@ -72,9 +72,9 @@ func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var uid, ended string
+	var uid string
 	err := z0.Do(r.Context(), z0.AsHandler(m.self), func(tx z0.Tx) error {
-		uid, ended = "", ""
+		uid = ""
 		ctx, db := tx.Context(), tx.SQL()
 		if m.provider() {
 			if open, e := admits(tx, asString(b["client_id"]), modeInvitation, modeOpen); e != nil || !open { // first: the mode of the door's snapshot
@@ -109,13 +109,12 @@ func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
 				return errInviteRefused
 			}
 			if verified == nil {
-				if e = m.markVerified(ctx, tx, got, false); e != nil {
+				if e = m.markVerified(ctx, tx, got, false); e != nil { // the cut and its deletes, in this transaction
 					return e
 				}
-				ended = got
 			}
 		}
-		if made && pr.sub != "" { // only the user this accept made: an existing user's account is never linked by an invitation
+		if made && pr.sub != "" { // only the user this accept made (no cut yet: refuseAtCut has nothing to refuse): an existing user's account is never linked by an invitation
 			if _, e = tx.Create("login_identity", map[string]any{"issuer": pr.iss, "subject": pr.sub, "user_id": got}); e != nil {
 				return e
 			}
@@ -124,9 +123,6 @@ func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
 		_, e = tx.Action("invitation", id, inviteAccept, map[string]any{})
 		return e
 	})
-	if err == nil && ended != "" {
-		m.endLeftKeys(r.Context(), ended) // more keys than one Do ends: they stopped authenticating at the commit
-	}
 	switch {
 	case errors.Is(err, errInviteRefused), errors.Is(err, errProofUsed):
 		m.event(r, "invite", "refused")

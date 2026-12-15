@@ -125,7 +125,6 @@ type Module struct {
 	enqueue   func(context.Context, Message)                        // a unit test's double of the mail plugin (the app has none); nil in an app
 	self      z0.Handler                                            // the handle of z0.WithPlugin: the module's writes as itself (z0.AsHandler(m.self)); plug registers it
 	plug      z0.Option
-	leftKeys  time.Duration // how long the deletes of the keys a reset left (more than one Do ends) may run after its commit
 }
 
 // probeSQL is the one probe of [New], thirteen booleans in the order of its Scan (the last three: the pair columns of identity.otp, the table of used
@@ -269,7 +268,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 			return nil, errors.New("identity: the trigger identity.client_deleted still ends the grants of a deleted client in SQL, which no row of the application judges: apply " + clientDeletedMigration + " of identity.Migrations() (the delete of a client then ends them through the engine)")
 		}
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, hash: newHasher(), leftKeys: 30 * time.Second}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, hash: newHasher()}
 	m.thr = &throttle{m: m}
 	m.self, m.plug = z0.WithPlugin(m.plugin())
 	dummy, err := m.hash.make(ctx, "dummy password never matched")

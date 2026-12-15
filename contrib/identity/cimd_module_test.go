@@ -150,14 +150,15 @@ func TestAChangedDocumentTheModuleMayNotEndFailsLoudlyAndEndsNothing(t *testing.
 	}
 }
 
-// A client with more grants than one transaction may end (the engine caps the writes of one Do) is ended in several: every grant, one outbox row
-// each, and the changed document is stored only after the last.
+// A client with more grants than the thousand writes of a Do (18.7: the set delete has no cap) is ended in ONE transaction: every grant, one outbox
+// row each, and the changed document is stored with them.
 //
 //testhygiene:serial writes of more than a thousand grants; under the load of the parallel tests it ended in SQLSTATE 40001 (a 503)
 func TestAChangedDocumentEndsMoreGrantsThanOneTransactionMay(t *testing.T) {
 	r, _ := changedDoc(t)
+	const bulk = 1001 // past the thousand writes of a Do
 	exec(t, r.pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
-		SELECT gen_random_uuid(), 1, now(), now(), (SELECT id FROM users LIMIT 1), $1, 'notes:read', 'https://api.example.com/' || n, 'person' FROM generate_series(1, $2) n`, r.id, clientGrantsBatch+1)
+		SELECT gen_random_uuid(), 1, now(), now(), (SELECT id FROM users LIMIT 1), $1, 'notes:read', 'https://api.example.com/' || n, 'person' FROM generate_series(1, $2) n`, r.id, bulk)
 	_, chal := pkce()
 	if w := get(r.m, authz(r.client(), chal)); w.Code >= 500 {
 		t.Fatalf("the changed document: %d %s", w.Code, w.Body)
@@ -165,10 +166,13 @@ func TestAChangedDocumentEndsMoreGrantsThanOneTransactionMay(t *testing.T) {
 	if n := countWhere(t, r.pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", r.id); n != 0 {
 		t.Errorf("%d live grants after the change", n)
 	}
-	if n := countRows(t, r.pool, `SELECT count(*) FROM z0_outbox WHERE resource = 'oauth_grant' AND op = 'delete' AND handler = 'grants'`); n != clientGrantsBatch+2 {
-		t.Errorf("%d outbox rows of a delete, want %d (the consent and the bulk)", n, clientGrantsBatch+2)
+	if n := countRows(t, r.pool, `SELECT count(*) FROM z0_outbox WHERE resource = 'oauth_grant' AND op = 'delete' AND handler = 'grants'`); n != bulk+1 {
+		t.Errorf("%d outbox rows of a delete, want %d (the consent and the bulk)", n, bulk+1)
+	}
+	if n := countRows(t, r.pool, `SELECT count(DISTINCT request_id) FROM z0_outbox WHERE resource = 'oauth_grant' AND op = 'delete' AND handler = 'grants'`); n != 1 {
+		t.Errorf("the grants were ended by %d requests, want one transaction", n)
 	}
 	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND scopes = 'notes:write'", r.id); n != 1 {
-		t.Error("the changed document was not stored after the last batch")
+		t.Error("the changed document was not stored")
 	}
 }

@@ -302,29 +302,9 @@ func TestLinkThroughTheVerifiersOfTwoProviders(t *testing.T) {
 	}
 }
 
-// endLeftKeys runs inside the request of a password change, a proof or an accepted invitation: a client waits, so a batch PostgreSQL cannot
-// serialize is run again for the request's two seconds, not for Prune's minute. The end of every key fails with 40001 for ever, the deadline of
-// the deletes is twenty seconds, and the call returns long before it.
-func TestEndLeftKeysKeepsTheRequestBudget(t *testing.T) {
-	t.Parallel()
-	pgtest.Own(t) // the test adds a trigger
-	r := newTokRig(t)
-	id, tk := r.user(t, "ann@example.com")
-	r.mint(t, s(tk, "access_token"), keyBody("agent"), 201)
-	r.sql(t, `CREATE FUNCTION always_40001() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced' USING ERRCODE = '40001'; END $$`)
-	r.sql(t, `CREATE TRIGGER always_40001 BEFORE UPDATE ON api_keys FOR EACH ROW WHEN (NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION always_40001()`)
-	r.sql(t, `UPDATE users SET credentials_changed_at = now() + interval '1 minute' WHERE id = $1`, id)
-	r.m.SetLeftKeysDeadline(20 * time.Second)
-	start := time.Now()
-	r.m.EndLeftKeys(r.app.Context(context.Background()), id)
-	if d := time.Since(start); d > 10*time.Second {
-		t.Errorf("endLeftKeys ran %v on a batch that never serializes, want about the request's 2 s (not Prune's minute, up to its 20 s deadline here)", d)
-	}
-}
-
-// D4: endLeftKeys goes on after a table that fails. The database refuses the end of every key (a trigger of the test), the first table of the
-// deletes; the link of the same user, the next table, is still ended, and the key is left for the next Prune.
-func TestEndLeftKeysGoesOnAfterATableThatFails(t *testing.T) {
+// RT99 (a): the cut of a password change deletes the person's links in its own transaction, and a delete the database refuses (a trigger of the
+// test on the keys) fails the change whole: the link and the key stay live, the password is the old one (Offboard.cut_all_or_nothing).
+func TestACutDeletesTheLinksAndFailsWholeOnARefusedDelete(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the test adds a trigger
 	r := newTokRig(t)
@@ -335,12 +315,23 @@ func TestEndLeftKeysGoesOnAfterATableThatFails(t *testing.T) {
 	r.linked(t, d, id, access, "s1")
 	r.sql(t, `CREATE FUNCTION refuse_key_end() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the end of a key is refused'; END $$`)
 	r.sql(t, `CREATE TRIGGER refuse_key_end BEFORE UPDATE ON api_keys FOR EACH ROW WHEN (NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION refuse_key_end()`)
-	r.sql(t, `UPDATE users SET credentials_changed_at = now() + interval '1 minute' WHERE id = $1`, id)
-	r.m.EndLeftKeys(r.app.Context(context.Background()), id)
+	if c, _, _ := r.do(t, "POST", "/auth/password", access, `{"current":"correct horse battery","new":"a brand new password"}`); c < 400 {
+		t.Fatalf("a change whose key delete the database refuses: %d, want a failure", c)
+	}
 	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE actor_id = '`+id+`' AND deleted_at IS NULL`); n != 1 {
-		t.Fatalf("%d live keys after the refused end, want 1 (the test needs the first table to have failed)", n)
+		t.Errorf("%d live keys after the failed change, want 1", n)
+	}
+	if n := r.liveLinks(t, id); n != 1 {
+		t.Errorf("%d live links after the failed change, want 1 (nothing of the cut commits)", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM users WHERE id = '`+id+`' AND credentials_changed_at IS NOT NULL`); n != 0 {
+		t.Error("the failed change stamped the user")
+	}
+	r.sql(t, `DROP TRIGGER refuse_key_end ON api_keys`)
+	if c, _, _ := r.do(t, "POST", "/auth/password", access, `{"current":"correct horse battery","new":"a brand new password"}`); c != 204 {
+		t.Fatalf("the change: %d", c)
 	}
 	if n := r.liveLinks(t, id); n != 0 {
-		t.Errorf("%d live links after endLeftKeys, want 0 (the next table goes on after the one that failed)", n)
+		t.Errorf("%d live links at the answer of the change, want 0", n)
 	}
 }

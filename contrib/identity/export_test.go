@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -331,8 +330,8 @@ func CountKeyDraws(t interface{ Cleanup(func()) }) *atomic.Int64 {
 	return n
 }
 
-// MarkVerified is the proof of the address of the user id as the code of a verify makes it (win), in a transaction of its own, then the deletes of
-// the keys after the commit: it reports whether the address was proved (a verified or an unknown user: no).
+// MarkVerified is the proof of the address of the user id as the code of a verify makes it (win), in a transaction of its own (the cut's deletes
+// included): it reports whether the address was proved (a verified or an unknown user: no).
 func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (changed bool, err error) {
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		changed = false
@@ -344,9 +343,6 @@ func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (chan
 		changed = out == proved
 		return e
 	})
-	if err == nil && changed && !signup {
-		m.endLeftKeys(ctx, id)
-	}
 	return changed, err
 }
 
@@ -364,12 +360,6 @@ func (m *Module) Collect(ctx context.Context, id, action string) error {
 func (m *Module) CallerTx(w http.ResponseWriter, r *http.Request, user, tokenID string, fn func(z0.Tx) error) {
 	m.callerTx(w, r, caller{id: user, tokenID: tokenID}, false, "the test's write", z0.AsHandler(m.self), func(tx z0.Tx, _ tokenRow) (*factorNo, error) { return nil, fn(tx) })
 }
-
-// EndLeftKeys is the deletes after a reset's commit, run by a test on its own.
-func (m *Module) EndLeftKeys(ctx context.Context, id string) { m.endLeftKeys(ctx, id) }
-
-// SetLeftKeysDeadline sets how long the deletes after a reset's commit may run (a test makes them fail with a nanosecond).
-func (m *Module) SetLeftKeysDeadline(d time.Duration) { m.leftKeys = d }
 
 // SetRegistration turns dynamic registration on or off and sets its throttle and its cap, before an app is built on the module.
 func (m *Module) SetRegistration(on bool, rate, maxClients int) {

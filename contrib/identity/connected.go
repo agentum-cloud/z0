@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/agentum-cloud/z0"
 )
 
@@ -26,7 +24,6 @@ const (
 	accountRevoke = "/account/revoke"
 	accountEnd    = "/account/end"
 	maxApps       = 100 // ponytail: no paging; a person with 100 connected applications is the case to page
-	liveGrantsSQL = `SELECT id::text FROM oauth_grants WHERE actor_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND client_id = $2 ORDER BY created_at, id`
 )
 
 // noSuchSession is the one 404 of ending a session.
@@ -49,11 +46,11 @@ type app struct {
 }
 
 // grantsSQL picks the candidates: the live grants of the person ($1), newest first, with the use of their tokens (identity.token is the module's table).
-// A grant at or below the person's cut (cutK: a credential change or a factor reset) is dead though the hourly prune has not deleted it yet: not listed.
-var grantsSQL = `SELECT g.id::text, g.client_id, coalesce(g.oauth_client_id::text, ''), g.audience, g.scopes, g.consent_kind, g.created_at,
+// No grant at or below the person's cut is live: every cut deletes the person's grants in its own transaction ([Module.cutRows]).
+const grantsSQL = `SELECT g.id::text, g.client_id, coalesce(g.oauth_client_id::text, ''), g.audience, g.scopes, g.consent_kind, g.created_at,
 		max(greatest(t.created_at, t.used_at))
 	FROM oauth_grants g LEFT JOIN identity.token t ON t.grant_id = g.id AND t.kind IN ('access', 'refresh')
-	WHERE g.actor_id = $1 AND g.revoked_at IS NULL AND g.deleted_at IS NULL AND g.updated_at > ` + cutK("g.actor_id") + `
+	WHERE g.actor_id = $1 AND g.revoked_at IS NULL AND g.deleted_at IS NULL
 	GROUP BY g.id ORDER BY g.created_at DESC LIMIT $2`
 
 // grantsOf lists, in the Do of tx, the grants of who the rows let them get, newest first, one row for each client and resource (a unique index allows one
@@ -96,24 +93,6 @@ func (m *Module) grantsOf(tx z0.Tx, who z0.Principal) ([]app, error) {
 	return out, nil
 }
 
-// liveGrants reads, in tx, the ids of the live grants of actor for the client (clientID). It only reads: the ending is the engine's delete.
-func liveGrants(ctx context.Context, tx pgx.Tx, actor, clientID string) ([]string, error) {
-	rows, err := tx.Query(ctx, liveGrantsSQL, actor, clientID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
-}
-
 // withdrawGrant ends the grant id of a person with every token hanging on it, in ONE transaction (a redemption or a refresh racing it conflicts and runs
 // again): the engine's delete (tx.Delete) by the handler for the person who (z0.AsHandlerFor), so their kind and scopes are what the rows of oauth_grant
 // are asked with. A refusal of the rows matches z0.ErrForbidden, ends nothing and is logged. found is false for a grant the rows hide from the person,
@@ -139,7 +118,11 @@ func (m *Module) withdrawGrant(ctx context.Context, who z0.Principal, id string)
 // tokens are still live and the caller must know. The error matches z0.ErrForbidden or z0.ErrNotFound and is logged (the refusal by z0 itself,
 // naming the module).
 func (m *Module) revokeAs(ctx context.Context, actor, clientID string) (found bool, err error) {
-	found, err = endGrants(ctx, z0.AsHandler(m.self), actor, clientID)
+	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
+		n, e := endGrants(tx, z0.Eq("actor_id", actor), z0.Eq("client_id", clientID))
+		found = n > 0
+		return e
+	})
 	if err != nil {
 		if errors.Is(err, z0.ErrNotFound) { // z0 logs a refusal; a row that hides the grant from the module is told here
 			slog.Error("identity: the rows of oauth_grant hide a grant from the module, so it was not ended", "module", moduleName, "resource", "oauth_grant", "op", z0.OpDelete)
@@ -149,26 +132,17 @@ func (m *Module) revokeAs(ctx context.Context, actor, clientID string) (found bo
 	return found, nil
 }
 
-// endGrants is the ending itself, ONE z0.Do as auth: each live grant of actor for the client is deleted by the engine (its Hook, the rows of
-// oauth_grant, the outbox row of the delete), and the trigger identity.grant_ended revokes every token hanging on it in the same statement (the
-// codes included: a code in flight is refused at its redemption by the grant it reads), the one place that does. With no client it ends
-// nothing. The engine's answers come back as they are (z0.ErrForbidden, z0.ErrNotFound): what each caller makes of them is its own.
-func endGrants(ctx context.Context, auth z0.Authority, actor, clientID string) (found bool, err error) {
-	if clientID == "" {
-		return false, nil
+// endGrants is the ONE ending of grants of the module (F12: a person's grants for a client, every grant of a client whose document changed, and,
+// through [Module.cutRows], every grant of a user at a cut): in tx, the engine's set delete of the grants conds pick, each judged by the rows of
+// oauth_grant as the authority of tx, with its Hook and its outbox row, all of them or none, whatever their number. The trigger identity.grant_ended
+// revokes every token hanging on each in the same statement (the codes included: a code in flight is refused at its redemption by the grant it reads).
+// With no filter it ends nothing. The engine's answers come back as they are (z0.ErrForbidden, z0.ErrNotFound): what each caller makes of them is its own.
+// Law: SetWrite.set_is_each
+func endGrants(tx z0.Tx, conds ...z0.Filter) (int, error) {
+	if len(conds) == 0 {
+		return 0, nil
 	}
-	err = z0.Do(ctx, auth, func(tx z0.Tx) error {
-		found = false
-		ids, e := liveGrants(ctx, tx.SQL(), actor, clientID)
-		for _, id := range ids {
-			if _, e = tx.Delete("oauth_grant", id); e != nil {
-				break
-			}
-		}
-		found = e == nil && len(ids) > 0
-		return e
-	})
-	return found, err
+	return tx.DeleteWhere("oauth_grant", conds...)
 }
 
 // mayManage is the question about the person's own grants (the connected applications): may who list them (op list, no grant) or end this one

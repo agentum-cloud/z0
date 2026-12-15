@@ -230,11 +230,13 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 		if e = deleteOpenCodes(ctx, tx, c.id); e != nil {
 			return nil, e
 		}
+		if e = m.cutRows(dtx, c.id); e != nil { // the keys, consents and links of before, deleted at the commit of the stamp
+			return nil, e
+		}
 		return nil, m.notice(dtx, Message{To: c.email, Purpose: PurposePasswordChanged, Locale: locale(r)}) // in the transaction of the change: it is never lost
 	}); !done {
 		return
 	}
-	m.endLeftKeys(ctx, c.id) // the keys, consents and links that stopped authenticating at the commit (more than one Do ends): a failure is logged, the next hourly prune ends them
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
 }

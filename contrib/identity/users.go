@@ -6,6 +6,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -144,10 +145,9 @@ func (m *Module) credentialsStamp(ctx context.Context, db queryer, userID string
 	return stamp(at), err
 }
 
-// endCredentialsOf is the ONE end of a user's credentials, in the Do of a password reset, of the proof of an address that had a password, and of the
-// actions that follow it (a factor reset, a disable): it stamps the user (credentials_changed_at, with set), makes the action of the user ONCE (a record is
-// written once in a Do), revokes every token of the user and deletes the open codes. What outlives one Do (the keys and grants past the cap) is deleted by
-// [Module.endLeftKeys] after the commit; both already stopped authenticating by the stamp.
+// endCredentialsOf is the ONE end of a user's credentials, in the Do of a password reset and of the proof of an address that had a password: it stamps
+// the user (credentials_changed_at, with set), makes the action of the user ONCE (a record is written once in a Do), revokes every token of the user,
+// deletes the open codes and deletes the user's keys, grants and links ([Module.cutRows]), all in that one transaction.
 func (m *Module) endCredentialsOf(dtx z0.Tx, userID, action string, set map[string]any) error {
 	stamp, err := m.credentialsStamp(dtx.Context(), dtx.SQL(), userID)
 	if err != nil {
@@ -163,7 +163,49 @@ func (m *Module) endCredentialsOf(dtx z0.Tx, userID, action string, set map[stri
 	if err = revokeTokensOf(dtx.Context(), dtx.SQL(), userID); err != nil {
 		return err
 	}
-	return deleteOpenCodes(dtx.Context(), dtx.SQL(), userID)
+	if err = deleteOpenCodes(dtx.Context(), dtx.SQL(), userID); err != nil {
+		return err
+	}
+	return m.cutRows(dtx, userID)
+}
+
+// cutRows deletes, in the transaction of a cut (after its stamp), every key of the user (a pending one too), every link and, for a provider, every
+// grant, with the engine's set delete as the Do's authority, the module's handler: each judged by the rows for $request.handler = identity (the
+// module's Needs), with its Hook and its outbox row, whatever their number. By the floor of the stamp (identity.issued_max) the user's rows and the rows
+// at or below the cut are one set, so the cut leaves none live and the lists show none from its commit. A refusal of one (a row of the app, a Hook,
+// a record that names one) fails the cut whole, its stamp included: a setup fault, which z0 logs as an error.
+// Law: Offboard.cut_is_set_delete, Offboard.cut_all_or_nothing, Offboard.cut_ends_all
+func (m *Module) cutRows(dtx z0.Tx, userID string) error {
+	if _, err := dtx.DeleteWhere("api_key", z0.Eq("actor_id", userID)); err != nil {
+		return err
+	}
+	if _, err := dtx.DeleteWhere("login_identity", z0.Eq("user_id", userID)); err != nil {
+		return err
+	}
+	if !m.provider() {
+		return nil // the grants are the provider's
+	}
+	_, err := endGrants(dtx, z0.Eq("actor_id", userID))
+	return err
+}
+
+// errAtCut refuses the issue of a grant or a link stamped at or below its user's cut (cutK): it could never act, and a cut that commits first has
+// deleted every row of the user, so it is not made.
+var errAtCut = fmt.Errorf("identity: the issue is at or below its user's cut: %w", z0.ErrForbidden)
+
+// refuseAtCut is the refusal of an issue of a grant (its create or its widen) or a link, in its own transaction: the instant of the Do (the stamp
+// the engine writes) against the user's cut read from the user row in this transaction, never a cache, so a cut that commits between makes a cycle of
+// SERIALIZABLE and one of the two aborts. The comparison is SQL's, on the stored precision.
+// Law: Offboard.cut_inv
+func refuseAtCut(dtx z0.Tx, userID string) error {
+	var dead bool
+	if err := dtx.SQL().QueryRow(dtx.Context(), linkDead, z0.At(dtx.Context()), userID).Scan(&dead); err != nil {
+		return err
+	}
+	if dead {
+		return errAtCut
+	}
+	return nil
 }
 
 // canActSQL is the ONE condition of every statement that issues a credential (a pair of tokens, a browser session, a code, a second step, an
@@ -393,8 +435,8 @@ func conflict(err error) bool {
 // markVerified, in the module's Do for the person userID (the action proof), sets email_verified_at of a user whose address is not verified yet (the
 // caller read it so). A password that was set before the address was verified may be a stranger's (an account pre-hijack: signing up with
 // another person's address), so it is deleted and every token of the user revoked in the same transaction, and the user is patched ONCE with the
-// address verified and the instant of the credential change (credentials_changed_at: every key made before it stops authenticating at the commit; the
-// keys are deleted after it, see [Module.endLeftKeys]): the owner who proved the address sets a password of their own. The one exception is
+// address verified and the instant of the credential change (credentials_changed_at), and the keys, grants and links of the user are deleted in the same
+// transaction ([Module.endCredentialsOf]): the owner who proved the address sets a password of their own. The one exception is
 // signup: the proof made through the challenge the sign-up answered comes from the one who holds that challenge, who set the password, so only
 // the address is verified. The open challenges of the user go too, as for a reset.
 func (m *Module) markVerified(ctx context.Context, dtx z0.Tx, userID string, signup bool) error {

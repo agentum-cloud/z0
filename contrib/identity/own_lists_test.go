@@ -94,22 +94,25 @@ func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *tes
 	}
 }
 
-// 18.2d-2 L1: a grant at or below the person's cut (credentials_changed_at, here) is dead though the hourly prune has not deleted it yet: the page
-// does not list it, and lists the grant given after the cut.
+// 18.2d-2 L1, RT99 (a): a cut deletes the person's grants in its own transaction, so the page (the live grants, with no reading of the cut) lists no
+// grant of before it, and lists the grant given after it.
 func TestThePageListsNoGrantAtOrBelowTheCut(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
-	_, chal := pkce()
-	a := browse(t, m)
-	if code, w := a.code(c, "ann@example.com", chal); code == "" { // the grant above the cut
-		t.Fatalf("no code: %d %v", w.Code, w.Header())
-	}
 	const cut = "https://cut.example/api"
 	exec(t, pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
 		VALUES (gen_random_uuid(), 1, now() - interval '1 hour', now() - interval '1 minute', $1, $2, 'notes:read', $3, 'person')`, uid, c.id, cut)
-	exec(t, pool, `UPDATE users SET credentials_changed_at = (SELECT updated_at FROM oauth_grants WHERE audience = $1) WHERE id = $2`, cut, uid) // the cut at the grant
+	resetOf(t, m, uid) // the stamp and its deletes
+	if n := countWhere(t, pool, "oauth_grants", "audience = $1 AND deleted_at IS NULL", cut); n != 0 {
+		t.Fatalf("%d grants of before the cut live", n)
+	}
+	_, chal := pkce()
+	a := browse(t, m)
+	if code, w := a.code(c, "ann@example.com", chal); code == "" { // the grant after the cut
+		t.Fatalf("no code: %d %v", w.Code, w.Header())
+	}
 	if page := a.do("GET", "/account", nil).Body.String(); strings.Contains(page, cut) || !strings.Contains(page, apiRes) {
 		t.Errorf("the page lists the grant at the cut, or not the grant after it:\n%s", page)
 	}

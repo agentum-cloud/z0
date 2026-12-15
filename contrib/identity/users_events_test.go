@@ -13,8 +13,8 @@ import (
 
 // SET2 S11: the paths that run with no app in their context.
 
-// resetOf does what a password reset does to the user uid in its own Do (the stamp of the credential change, the tokens revoked) and then
-// ends the keys after the commit, as the reset does.
+// resetOf does what a password reset does to the user uid in its own Do: the stamp of the credential change, the tokens revoked, the keys, grants
+// and links deleted (the cut, in that transaction).
 func resetOf(t *testing.T, m *Module, uid string) {
 	t.Helper()
 	ctx := appCtx(m)
@@ -22,12 +22,14 @@ func resetOf(t *testing.T, m *Module, uid string) {
 		if err := actUser(tx, uid, "proof", map[string]any{"credentials_changed_at": instant(tx)}); err != nil {
 			return err
 		}
-		return revokeTokensOf(ctx, tx.SQL(), uid)
+		if err := revokeTokensOf(ctx, tx.SQL(), uid); err != nil {
+			return err
+		}
+		return m.cutRows(tx, uid)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.endLeftKeys(ctx, uid)
 }
 
 // CreateUser with a context that is no app's cannot leave the event of its create, so it makes no user and says why. (The owner the deploy

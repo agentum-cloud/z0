@@ -68,9 +68,29 @@ func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error 
 	if address != "" && action == "factor_reset" { // after the commit: the garbage is collected whatever the notice does (a failure is an error in the log)
 		m.noticeAfter(ctx, Message{To: address, Purpose: PurposeFactorReset})
 	}
-	m.endLeftKeys(ctx, id) // the keys and grants a credential change or a factor reset ended: they stopped authenticating at the commit
+	if err := m.collectCut(ctx, id); err != nil {
+		return err
+	}
 	if action != "" {
 		slog.Info("identity: the garbage of an administrator's action is collected", "event", "user_"+action, "user", id)
 	}
 	return nil
+}
+
+// collectCut deletes, as the module in one z0.Do (the engine's set delete), the keys, links and grants of the user at or below the user's cut, read at
+// delivery as the prune reads them: what a factor reset ended (its action is core's route, whose transaction is not the module's). A disable or an
+// end_sessions moves no cut, so it deletes nothing, and a key, link or grant made after the reset stays. A refusal is the error: the outbox delivers
+// the event again, and the hourly prune is the backstop.
+func (m *Module) collectCut(ctx context.Context, id string) error {
+	return z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
+		for _, c := range [][4]string{{"api_keys", "api_key", "actor_id", keysToPrune}, {"login_identities", "login_identity", "user_id", linksToPrune}, {"oauth_grants", "oauth_grant", "actor_id", grantsToPrune}} {
+			if c[1] == "oauth_grant" && !m.provider() {
+				continue
+			}
+			if _, e := deletePicked(dtx, c[1], `SELECT id::text FROM `+c[0]+` WHERE deleted_at IS NULL AND `+c[2]+` = $1::uuid AND `+c[3], id); e != nil {
+				return e
+			}
+		}
+		return nil
+	})
 }

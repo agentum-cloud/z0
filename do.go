@@ -109,7 +109,8 @@ func (s *doState) failed() error {
 // One failure ends the Do: a refused, absent or invalid write, an error of the database, and a Do inside a Do (which is refused), whatever
 // fn returns after it, even nil; nothing is committed, a private row written earlier in fn included. A Do is refused inside a
 // Hook, a Match, a question and another Do, and its context must be one of an app (as the writes of a [Tx] require). The caps of a Hook's [Writer] hold
-// for all of a Do's writes: a record once, at most 1000 writes, its Hooks' included. A Do is judged by the latest error PostgreSQL gave that is not 25P02, as seen through Exec, Query and QueryRow, whatever fn did with it.
+// for all of a Do's writes: a record once, at most 1000 writes, its Hooks' included; a write over a set ([Tx.DeleteWhere], [Tx.PatchWhere]) and
+// the children of a cascade write each record once and count against no cap. A Do is judged by the latest error PostgreSQL gave that is not 25P02, as seen through Exec, Query and QueryRow, whatever fn did with it.
 func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOption) error {
 	a, _ := ctx.Value(appKey{}).(*App)
 	if outer, _ := ctx.Value(doKey{}).(*doState); outer != nil {
@@ -336,6 +337,35 @@ func (t Tx) Delete(resource, id string) (map[string]any, error) {
 		out, err := t.d.Delete(resource, id)
 		return t.answer(resource, "delete", out, err)
 	})
+}
+
+// DeleteWhere deletes every live record of resource that satisfies every filter, as one write of the Do, and answers how many (Experimental).
+// The records are the ones a list of the authority reads with those filters: what its rows let it list, a filter on a field its mask hides
+// reading that field as empty. A handler's ([AsHandler], [AsHandlerFor]) are the records as stored, and one its rows hide refuses the whole. Each
+// is judged as [Tx.Delete] judges it, all of them before any is written, so a refusal of one refuses the whole and nothing is written (the error
+// is the per-record delete's: [ErrForbidden], [ErrNotFound], the 409 referenced). Then each is deleted with its event and its cascade, a record two
+// of them reach once; a live record outside the set that names one of them refuses the whole, while records of the set that name each other go.
+// There is no cap of writes: 5,000 records are one call, and the children of a cascade do not count against the Do's thousand. The answer
+// counts the records the filters picked, never a child of their cascade.
+func (t Tx) DeleteWhere(resource string, conds ...Filter) (int, error) {
+	n, err := t.d.WriteWhere(resource, model.OpDelete, nil, conds)
+	if _, err = t.answer(resource, "delete", nil, err); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// PatchWhere merges patch into every live record of resource that satisfies every filter, the records and the judgement as [Tx.DeleteWhere]
+// has them (each judged as [Tx.Patch] judges it, all before any is written), and answers how many (Experimental).
+func (t Tx) PatchWhere(resource string, patch map[string]any, conds ...Filter) (int, error) {
+	if patch == nil {
+		patch = map[string]any{}
+	}
+	n, err := t.d.WriteWhere(resource, model.OpPatch, patch, conds)
+	if _, err = t.answer(resource, "patch", nil, err); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // Restore brings the deleted record id back, as a client's restore does.

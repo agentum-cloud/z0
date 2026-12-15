@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -224,106 +223,47 @@ func TestAClientDeleteEndsMoreGrantsThanOnePageHolds(t *testing.T) {
 	}
 }
 
-// With more live grants than one delete ends (the writes a chain may queue) the delete is refused, before anything is written, and says to end the
-// grants first through the API (a person's /batch of their deletes: endGrantsInBatches makes them, a hundred a request); the delete that follows
-// succeeds. There is no method of the module for it any more.
+// 18.7 (clients.go's refusal at a thousand grants ends): a client with more live grants than the thousand writes of a Do goes with ONE delete of a
+// person, every grant with it (each judged, one outbox row each) and every token of the client revoked, in the one transaction.
 //
 //testhygiene:serial writes of 1202 grants; under the load of the parallel tests it ended in SQLSTATE 40001 ("too many concurrent writes")
 func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *testing.T) {
 	m, pool, c, ann := deleteRig(t, personEndsAnyGrant)
 	manyGrants(t, pool, ann, c.id, 1200)
-	err := deleteClientAsPerson(t, m, ann, c.id)                           // a person is told the reason; a module is given the answer of a missing record
-	if err == nil || !strings.Contains(err.Error(), "delete them first") { // core's 409 referenced: more live grants than one delete holds
-		t.Fatalf("the delete: %v, want core's referenced error that says to delete them first", err)
+	if err := deleteClientAsPerson(t, m, ann, c.id); err != nil {
+		t.Fatalf("the delete of a client with 1202 grants: %v", err)
 	}
-	err = deleteClientAsModule(t, m, c.id)
-	if err == nil {
-		t.Fatal("the module's delete of a client with 1202 grants succeeded")
-	}
-	if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND deleted_at IS NULL", c.id); n != 1 {
-		t.Errorf("the client is gone (%d live rows)", n)
-	}
-	if n := countWhere(t, pool, "oauth_grants", clientLiveGrants, c.id); n != 1202 {
-		t.Errorf("%d live grants after the refusal, want 1202", n)
-	}
-	if n := endGrantsInBatches(t, m, ann, c.id); n != 13 { // 1202 grants, a hundred a request
-		t.Errorf("%d requests of grant deletes, want 13", n)
+	if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND deleted_at IS NULL", c.id); n != 0 {
+		t.Errorf("the client is live (%d rows)", n)
 	}
 	if n := countWhere(t, pool, "oauth_grants", clientLiveGrants, c.id); n != 0 {
-		t.Errorf("%d live grants after the batches", n)
+		t.Errorf("%d live grants after the delete, want 0", n)
 	}
 	if n := deleteOutbox(t, pool, c.id); n != 1202 {
 		t.Errorf("%d outbox rows of the grants' deletes, want 1202", n)
 	}
 	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != 0 {
-		t.Errorf("%d tokens live after the batches", n)
-	}
-	if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND deleted_at IS NULL", c.id); n != 1 {
-		t.Errorf("the batches deleted the client (%d live rows)", n)
-	}
-	if err := deleteClientAsPerson(t, m, ann, c.id); err != nil {
-		t.Errorf("the delete after the grants ended: %v", err)
+		t.Errorf("%d tokens live after the delete", n)
 	}
 }
 
-// The cap is exact: the delete of the client is one of the writes a chain may queue, so a client with 999 live grants is ended by its delete, and one
-// with 1000 (the cap) or 1001 is refused with core's referenced error (delete them first, a POST /batch counting as one request). The rig makes two grants already.
+// 18.7 (SetWrite, no cap of writes): the grants of a client are the set of its cascade, so the delete of a client ends every one of them whatever their
+// number, the old cap of a thousand writes and past it: 999, 1000 and 1001 live grants all go with the client, in its one transaction. The rig makes
+// two grants already.
 func TestAClientWithExactlyTheCapOfGrantsIsRefusedWithTheReferencedError(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		more, live int
-		refused    bool
-	}{{997, 999, false}, {998, 1000, true}, {999, 1001, true}} {
+	for _, tc := range []struct{ more, live int }{{997, 999}, {998, 1000}, {999, 1001}} {
 		t.Run(fmt.Sprint(tc.live), func(t *testing.T) {
 			t.Parallel()
 			m, pool, c, ann := deleteRig(t, personEndsAnyGrant)
 			manyGrants(t, pool, ann, c.id, tc.more)
-			err := deleteClientAsPerson(t, m, ann, c.id)
-			switch {
-			case !tc.refused && err != nil:
+			if err := deleteClientAsPerson(t, m, ann, c.id); err != nil {
 				t.Fatalf("%d live grants: %v", tc.live, err)
-			case tc.refused && (err == nil || !strings.Contains(err.Error(), "delete them first")):
-				t.Fatalf("%d live grants: %v, want core's referenced error", tc.live, err)
 			}
-			want := tc.live
-			if !tc.refused {
-				want = 0
-			}
-			if n := countWhere(t, pool, "oauth_grants", clientLiveGrants, c.id); n != want {
-				t.Errorf("%d live grants after the delete, want %d", n, want)
+			if n := countWhere(t, pool, "oauth_grants", clientLiveGrants, c.id); n != 0 {
+				t.Errorf("%d live grants after the delete, want 0", n)
 			}
 		})
-	}
-}
-
-// endGrantsInBatches ends the live grants of the client as the advice of the 409 says: a person's POST /batch of their deletes, a hundred operations a
-// request (the most a batch holds), each request one transaction of the engine as that person, under the rows that let them end any grant. It is the
-// engine's own path of a batch (the rows judge every delete, the Hook and the outbox row of each are made); the rig has no token to send it over HTTP.
-func endGrantsInBatches(t *testing.T, m *Module, uid, clientID string) (requests int) {
-	t.Helper()
-	for {
-		rows, err := m.pool.Query(context.Background(), `SELECT id::text FROM oauth_grants WHERE client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL ORDER BY created_at, id LIMIT 100`, clientID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(ids) == 0 {
-			return requests
-		}
-		if err := z0.Do(appCtx(m), z0.As(z0.Principal{Actor: uid, Kind: z0.KindPerson}), func(tx z0.Tx) error {
-			for _, id := range ids {
-				if _, err := tx.Delete("oauth_grant", id); err != nil {
-					return err
-				}
-			}
-			return nil
-		}); err != nil {
-			t.Fatalf("request %d of the batches: %v", requests+1, err)
-		}
-		requests++
 	}
 }
 

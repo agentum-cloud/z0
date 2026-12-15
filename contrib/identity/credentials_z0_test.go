@@ -76,8 +76,9 @@ func (c *credRig) copyKey(t *testing.T, n int, digest string) {
 		extra = `jsonb_build_object('id', gen_random_uuid(), 'digest', $2::text, 'created_at', to_jsonb(greatest(now(), (SELECT credentials_changed_at FROM users WHERE id = k.actor_id) + interval '1 second')))`
 		args = append(args, digest)
 	}
-	if _, err := c.r.pool.Exec(context.Background(), `INSERT INTO api_keys SELECT (jsonb_populate_record(NULL::api_keys, to_jsonb(k) || `+extra+`)).*
-		FROM api_keys k, generate_series(1, $1::int) g WHERE k.id = (SELECT id FROM api_keys WHERE deleted_at IS NULL ORDER BY created_at, id LIMIT 1)`, args...); err != nil {
+	// the first key, live or deleted (a cut deletes every key of the user), copied live
+	if _, err := c.r.pool.Exec(context.Background(), `INSERT INTO api_keys SELECT (jsonb_populate_record(NULL::api_keys, to_jsonb(k) || `+extra+` || jsonb_build_object('deleted_at', NULL, 'deleted_by', NULL))).*
+		FROM api_keys k, generate_series(1, $1::int) g WHERE k.id = (SELECT id FROM api_keys ORDER BY created_at, id LIMIT 1)`, args...); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -106,40 +107,35 @@ func (c *credRig) live(t *testing.T) int {
 	return c.r.count(t, `SELECT count(*) FROM api_keys WHERE deleted_at IS NULL`)
 }
 
-// A reset of 1,500 keys ends none in its own Do: all the deletes run after the commit, here made to fail. At the commit of the reset NO key of
-// before authenticates; the 1,500 left are deleted by the next Prune, and a key made after the reset authenticates before and after it.
+// RT99 (a) and SetWrite (no cap of writes): a reset of a user with 5,000 keys deletes every one of them in its own transaction (Offboard
+// cut_is_set_delete), one outbox row each, all of the one request: at its answer none is live (GET /api_keys shows none) and none authenticates. A
+// key made after the reset authenticates, and Prune keeps it.
 //
-//testhygiene:serial slog.SetDefault: it reads the process log
-func TestAResetWhoseFollowUpFailsLeavesNoKeyAuthenticating(t *testing.T) {
-	out := logInto(t)
-	c := newCreds(t, 1497, nil)
+//testhygiene:serial a reset of 5,000 keys is one long SERIALIZABLE transaction, which the writes of the parallel tests would abort
+func TestAResetDeletesEveryKeyInItsOwnTransaction(t *testing.T) {
+	c := newCreds(t, 4997, []z0.Option{identity.Heard("keys", "api_key")})
 	ctx := context.Background()
-	for _, k := range c.keys {
-		if !c.works(t, k) {
-			t.Fatal("a key does not authenticate before the reset")
-		}
+	if n := c.live(t); n != 5000 {
+		t.Fatalf("%d live keys before the reset, want 5000", n)
 	}
-	if n := c.live(t); n != 1500 {
-		t.Fatalf("%d live keys before the reset, want 1500", n)
-	}
-	c.r.m.SetLeftKeysDeadline(time.Nanosecond) // the follow-up batches fail at once
 	code, body := c.reset(t, "a brand new password")
 	if code != 200 {
 		t.Fatalf("the reset: %d %v", code, body)
 	}
+	if n := c.live(t); n != 0 {
+		t.Errorf("%d live keys at the answer of the reset, want 0", n)
+	}
 	for i, k := range c.keys {
 		if c.works(t, k) {
-			t.Errorf("key %d authenticates after a reset whose follow-up failed", i)
+			t.Errorf("key %d authenticates after the reset", i)
 		}
 	}
-	if n := c.live(t); n != 1500 {
-		t.Errorf("%d live rows after the reset, want 1500 (the Do ends none)", n)
+	var rows, requests int
+	if err := c.r.pool.QueryRow(ctx, `SELECT count(*), count(DISTINCT request_id) FROM z0_outbox WHERE resource = 'api_key' AND op = 'delete' AND handler = 'keys'`).Scan(&rows, &requests); err != nil {
+		t.Fatal(err)
 	}
-	if got := out.String(); !strings.Contains(got, c.id) || !strings.Contains(got, "left=1500") || !strings.Contains(got, "level=ERROR") {
-		t.Errorf("the keys left are not logged at error level with the user and the count:\n%s", got)
-	}
-	if n := c.r.count(t, `SELECT count(*) FROM users WHERE id = '`+c.id+`' AND credentials_changed_at IS NOT NULL`); n != 1 {
-		t.Errorf("the reset did not stamp the user")
+	if rows != 5000 || requests != 1 {
+		t.Errorf("%d outbox rows of a delete in %d requests, want 5000 in one", rows, requests)
 	}
 	fresh := s(c.r.mint(t, s(body, "access_token"), `{"name":"after","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key")
 	if !c.works(t, fresh) {
@@ -148,11 +144,8 @@ func TestAResetWhoseFollowUpFailsLeavesNoKeyAuthenticating(t *testing.T) {
 	if _, err := c.r.m.Prune(c.r.app.Context(ctx)); err != nil {
 		t.Fatal(err)
 	}
-	if n := c.live(t); n != 1 {
-		t.Errorf("%d live keys after Prune, want only the key made after the reset", n)
-	}
-	if !c.works(t, fresh) {
-		t.Error("Prune ended the key made after the reset")
+	if n := c.live(t); n != 1 || !c.works(t, fresh) {
+		t.Errorf("%d live keys after Prune, want only the key made after the reset, live", n)
 	}
 }
 
@@ -196,41 +189,34 @@ func insertKeyCopy(ctx context.Context, q interface {
 }
 
 // A key committed before the reset whose creation instant is after the reset's instant (a replica whose clock is ahead) stops at the commit of the
-// reset like the others, with the follow-up made to fail, and Prune ends it: the stamp is after every live key.
+// reset like the others and is deleted by it (Offboard.cut_ends_all: by the floor, the user's keys and the keys at or below the cut are one set).
 func TestAKeyMadeAfterTheResetsInstantStopsAtTheResetAndIsPruned(t *testing.T) {
 	t.Parallel()
 	c := newCreds(t, 0, nil)
-	ctx := context.Background()
 	crafted := "z0k_B" + strings.Repeat("A", 42)
-	if err := insertKeyCopy(ctx, c.r.pool, crafted, `now() + interval '2 seconds'`); err != nil {
+	if err := insertKeyCopy(context.Background(), c.r.pool, crafted, `now() + interval '2 seconds'`); err != nil {
 		t.Fatal(err)
 	}
 	if !c.works(t, crafted) {
 		t.Fatal("the key made by the replica ahead does not authenticate before the reset")
 	}
-	c.r.m.SetLeftKeysDeadline(time.Nanosecond)
 	if code, body := c.reset(t, "a brand new password"); code != 200 {
 		t.Fatalf("the reset: %d %v", code, body)
 	}
 	if c.works(t, crafted) {
 		t.Error("a key made after the instant of the reset authenticates after it")
 	}
-	if _, err := c.r.m.Prune(c.r.app.Context(ctx)); err != nil {
-		t.Fatal(err)
-	}
 	if n := c.live(t); n != 0 {
-		t.Errorf("%d live keys after Prune, want none (the key of the clock ahead included)", n)
+		t.Errorf("%d live keys at the answer of the reset, want none (the key of the clock ahead included)", n)
 	}
 }
 
 // A key minted, with the session of before, after the reset's Do started and committed before the reset's transaction takes its snapshot, is
-// read by the reset: it stops at the commit although its creation instant is after the reset's, and Prune ends it.
+// read by the reset: it stops at the commit although its creation instant is after the reset's, and the reset deletes it.
 func TestAKeyMintedWhileTheResetStartsStopsAtTheReset(t *testing.T) {
 	t.Parallel()
 	tr := &onOtpLock{}
 	c := newTracedCreds(t, 0, tr, nil)
-	ctx := context.Background()
-	c.r.m.SetLeftKeysDeadline(time.Nanosecond)
 	ch, code := c.r.ask(t, c.mails, credEmail, "reset")
 	minted := make(chan string, 1)
 	tr.fn.Store(func() {
@@ -251,11 +237,8 @@ func TestAKeyMintedWhileTheResetStartsStopsAtTheReset(t *testing.T) {
 	if c.works(t, key) {
 		t.Error("a key minted while the reset ran authenticates after it")
 	}
-	if _, err := c.r.m.Prune(c.r.app.Context(ctx)); err != nil {
-		t.Fatal(err)
-	}
 	if n := c.live(t); n != 0 {
-		t.Errorf("%d live keys after Prune, want none", n)
+		t.Errorf("%d live keys at the answer of the reset, want none", n)
 	}
 }
 
@@ -287,6 +270,20 @@ func TestAMintRacingTheResetAbortsOneOfTheTwo(t *testing.T) {
 	}
 }
 
+// Offboard mint_at_cut_breaks: a mint stamped at or below its user's cut (a replica whose clock lags the cut, here a cut an hour ahead) is refused by
+// the trigger that reads the user row in the mint's transaction, and writes no key.
+func TestAMintAtOrBelowTheCutIsRefused(t *testing.T) {
+	t.Parallel()
+	c := newCreds(t, 0, nil)
+	c.r.sql(t, `UPDATE users SET credentials_changed_at = now() + interval '1 hour' WHERE id = $1`, c.id)
+	if code, out, _ := c.r.do(t, "POST", "/api_keys", s(c.tk, "access_token"), `{"name":"late","kind":"agent","scopes":"notes:read notes:list","audience":"`+resource+`"}`); code < 400 {
+		t.Errorf("a mint at or below the cut: %d %v, want a refusal", code, out)
+	}
+	if n := c.live(t); n != 3 {
+		t.Errorf("%d live keys, want the 3 of before", n)
+	}
+}
+
 // A key made at the very instant of the stamp is refused by the verifier, and Prune ends it.
 func TestAKeyMadeAtTheStampIsRefusedAndPruned(t *testing.T) {
 	t.Parallel()
@@ -311,31 +308,12 @@ func TestAKeyMadeAtTheStampIsRefusedAndPruned(t *testing.T) {
 	}
 }
 
-// With the normal deadline the reset ends every key of the user, more than one Do ends, before it answers.
-//
-//testhygiene:serial it holds the reset to the normal deadline, which the other tests of the package would eat into
-func TestAResetEndsMoreKeysThanOneDo(t *testing.T) {
-	c := newCreds(t, 1197, nil)
-	if code, body := c.reset(t, "a brand new password"); code != 200 {
-		t.Fatalf("the reset: %d %v", code, body)
-	}
-	if n := c.live(t); n != 0 {
-		t.Errorf("%d live keys after a reset, want 0", n)
-	}
-	for i, k := range c.keys {
-		if c.works(t, k) {
-			t.Errorf("key %d authenticates after the reset", i)
-		}
-	}
-}
-
-// The logout of everything (the proof of an address that was not verified) ends the keys of before by the stamp alone, here with the deletes after
-// the Do made to fail: the 1,500 left do not authenticate, a key made after does, and Prune deletes the old ones.
+// The logout of everything (the proof of an address that was not verified) deletes the 1,500 keys of before in its own transaction: none is live
+// or authenticates at its commit, a key made after does, and Prune keeps that one.
 func TestTheLogoutOfEverythingLeavesNoOldKeyAuthenticating(t *testing.T) {
 	t.Parallel()
 	c := newCreds(t, 1497, nil)
 	ctx := context.Background()
-	c.r.m.SetLeftKeysDeadline(time.Nanosecond)
 	if _, err := c.r.pool.Exec(ctx, `UPDATE users SET email_verified_at = NULL WHERE id = $1`, c.id); err != nil {
 		t.Fatal(err)
 	}
@@ -343,8 +321,8 @@ func TestTheLogoutOfEverythingLeavesNoOldKeyAuthenticating(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("MarkVerified: %v %v", changed, err)
 	}
-	if n := c.live(t); n != 1500 {
-		t.Errorf("%d live rows after the Do, want 1500", n)
+	if n := c.live(t); n != 0 {
+		t.Errorf("%d live keys after the Do, want 0", n)
 	}
 	for i, k := range c.keys {
 		if c.works(t, k) {
@@ -434,56 +412,43 @@ func TestADenyRowCannotRefuseTheModulesProofOfTheUser(t *testing.T) {
 	}
 }
 
-// The deletes of the keys run after the commit, so a row that refuses the module's delete of a key does NOT fail the reset: it answers 200, the stamp
-// is set so no old key authenticates, the refusal is logged at error level with the user and the count, and Prune answers the refusal too.
+// Offboard.cut_all_or_nothing (the ruling on H-1, fail closed): the deletes of the keys are the reset's own transaction, so a row that refuses the
+// module's delete of one key fails the reset WHOLE: no 200, no stamp, the old password still logs in and the new one does not, every key of before
+// is live and authenticates, and the refusal is logged at error level (a setup fault: the module's Needs give it the delete). Prune answers the
+// refusal too.
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
-func TestAResetSucceedsWhenTheRowsRefuseTheModulesDeleteOfAKey(t *testing.T) {
+func TestARowThatRefusesTheModulesDeleteOfAKeyFailsTheResetWhole(t *testing.T) {
 	out := logInto(t)
 	c := newCreds(t, 0, nil)
 	// the deny names a field of the record: a version that denies the module's delete of every key is refused at its activation (its Need)
 	deny := `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"actor_id","eq":"` + c.id + `"}]},"then":{"effect":"deny"}}`
 	setTable(t, c.r.srv.URL, "api_key", rowsTable("", deny, ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow, moduleEndsKeys))
-	if code, body := c.reset(t, "a brand new password"); code != 200 {
-		t.Fatalf("the reset under a deny row for the module's key delete: %d %v, want 200", code, body)
+	if code, body := c.reset(t, "a brand new password"); code < 400 {
+		t.Fatalf("the reset under a deny row for the module's key delete: %d %v, want a failure", code, body)
 	}
-	if code, _ := c.r.login(t, credEmail, "a brand new password"); code != 200 {
-		t.Errorf("the new password: %d", code)
+	if code, _ := c.r.login(t, credEmail, "a brand new password"); code == 200 {
+		t.Error("the new password of a failed reset logs in")
+	}
+	if code, _ := c.r.login(t, credEmail, "correct horse battery"); code != 200 {
+		t.Errorf("the old password after a failed reset: %d, want 200", code)
 	}
 	for i, k := range c.keys {
-		if c.works(t, k) {
-			t.Errorf("key %d authenticates after the reset", i)
+		if !c.works(t, k) {
+			t.Errorf("key %d does not authenticate after a failed reset", i)
 		}
 	}
 	if n := c.live(t); n != 3 {
-		t.Errorf("%d live rows, want the 3 the refused delete left", n)
+		t.Errorf("%d live keys, want the 3 of before", n)
 	}
-	if n := c.r.count(t, `SELECT count(*) FROM users WHERE id = '`+c.id+`' AND credentials_changed_at IS NOT NULL`); n != 1 {
-		t.Error("the reset did not stamp the user")
+	if n := c.r.count(t, `SELECT count(*) FROM users WHERE id = '`+c.id+`' AND credentials_changed_at IS NOT NULL`); n != 0 {
+		t.Error("a failed reset stamped the user")
 	}
-	if got := out.String(); !strings.Contains(got, c.id) || !strings.Contains(got, "left=3") || !strings.Contains(got, "level=ERROR") {
-		t.Errorf("the refused delete is not logged at error level with the user and the count:\n%s", got)
+	if got := out.String(); !strings.Contains(got, "api_key") || !strings.Contains(got, "level=ERROR") {
+		t.Errorf("the refused delete is not logged at error level with the resource:\n%s", got)
 	}
-	if _, err := c.r.m.Prune(c.r.app.Context(context.Background())); err == nil {
-		t.Error("Prune answers no error for the keys the rows refuse to delete")
-	}
-}
-
-// With the deletes made to fail the reset ends no key of the 600 in its own Do: the stamp stopped them all, they stay for the follow-up and Prune.
-//
-//testhygiene:serial slog.SetDefault: it reads the process log
-func TestAResetLeavesTheDeletesOfItsKeysToTheFollowUp(t *testing.T) {
-	out := logInto(t)
-	c := newCreds(t, 597, nil)
-	c.r.m.SetLeftKeysDeadline(time.Nanosecond)
-	if code, body := c.reset(t, "a brand new password"); code != 200 {
-		t.Fatalf("the reset: %d %v", code, body)
-	}
-	if n := c.live(t); n != 600 {
-		t.Errorf("%d live rows after the reset, want 600 (the Do ends none)", n)
-	}
-	if !strings.Contains(out.String(), "left=600") {
-		t.Errorf("the count of the keys left is not logged:\n%s", out.String())
+	if _, err := c.r.m.Prune(c.r.app.Context(context.Background())); err != nil {
+		t.Errorf("Prune with no key to end: %v", err)
 	}
 }
 

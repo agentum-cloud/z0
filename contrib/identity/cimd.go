@@ -238,7 +238,7 @@ func (m *Module) makeRoom(ctx context.Context, who string) error {
 	}
 	if all >= limit && all > live {
 		if err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, deadDocuments, pruneBatch)
+			_, err := tx.Exec(ctx, deadDocuments)
 			return err
 		}); err != nil {
 			return err
@@ -307,11 +307,11 @@ func (m *Module) dropDocument(ctx context.Context, id string, failure error, rev
 	return failure
 }
 
-// deadDocuments deletes, up to $1, the client metadata rows past their use (or evicted) that no grant and no live token stands on. These are
-// the cache's own deletes, by SQL: an evicted row is a row nothing stands on any more, and goes first.
-const deadDocuments = `DELETE FROM client_metadata WHERE url IN (SELECT c.url FROM client_metadata c WHERE (c.stale_until <= now() OR c.deleted_at IS NOT NULL)
+// deadDocuments deletes the client metadata rows past their use (or evicted) that no grant and no live token stands on. These are the cache's own
+// deletes, by SQL: an evicted row is a row nothing stands on any more.
+const deadDocuments = `DELETE FROM client_metadata c WHERE (c.stale_until <= now() OR c.deleted_at IS NOT NULL)
 	AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.url AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
-	AND NOT EXISTS (SELECT 1 FROM identity.token t WHERE t.client_id = c.url AND t.revoked_at IS NULL AND t.expires_at > now()) LIMIT $1)`
+	AND NOT EXISTS (SELECT 1 FROM identity.token t WHERE t.client_id = c.url AND t.revoked_at IS NULL AND t.expires_at > now())`
 
 // oldestDocument deletes the live document fetched longest ago (of the requester $1 when it is not empty) that no live grant and no live token stands on.
 const oldestDocument = `DELETE FROM client_metadata WHERE url = (SELECT c.url FROM client_metadata c WHERE c.stale_until > now() AND c.deleted_at IS NULL AND ($1 = '' OR c.requester = $1)
@@ -319,66 +319,35 @@ const oldestDocument = `DELETE FROM client_metadata WHERE url = (SELECT c.url FR
 	AND NOT EXISTS (SELECT 1 FROM identity.token t WHERE t.client_id = c.url AND t.revoked_at IS NULL AND t.expires_at > now())
 	ORDER BY c.fetched_at LIMIT 1 FOR UPDATE SKIP LOCKED)`
 
-// clientGrantsBatch is how many grants of a client one transaction ends: z0 caps the writes of one Do (a thousand, the writes of the Hooks included).
-const clientGrantsBatch = 500
-
-// storeDocument runs, as the module itself (z0.AsHandler), the change of a client's cache row: changed says whether the consents given to the
-// client end, and then each live grant of it is deleted by the engine (the Hook, the row of the app for $request.handler = identity, the outbox
-// row of the delete), every token that carries its client_id is revoked, and store writes the row, all in ONE transaction. A client with more than
-// clientGrantsBatch grants takes several, each ending a batch and the last the rest: the row is stored only after the last, so a change that was
-// not finished is found again by the next fetch. A refusal of the rows or a grant they hide is an ERROR (it matches z0.ErrForbidden or z0.ErrNotFound)
-// and is logged: the grants and their tokens are still live, and the document is not stored as changed.
+// storeDocument runs, as the module itself (z0.AsHandler), the change of a client's cache row in ONE transaction: changed says whether the consents
+// given to the client end, and then every grant of it ends ([endGrants]: the engine's set delete, whatever their number), every token that carries
+// its client_id is revoked, and store writes the row. A refusal of the rows or a grant they hide is an ERROR (it matches z0.ErrForbidden or
+// z0.ErrNotFound) and is logged: the grants and their tokens are still live, and the document is not stored as changed.
 func (m *Module) storeDocument(ctx context.Context, id string, changed func(pgx.Tx) (bool, error), store func(pgx.Tx) error) error {
-	for done := false; !done; {
-		err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
-			done = false
-			revoke, err := changed(tx.SQL())
-			if err != nil {
-				return err
-			}
-			if revoke {
-				if more, err := endClientGrants(ctx, tx, id); err != nil || more {
-					return err
-				}
-			}
-			done = true
-			return store(tx.SQL())
-		}, z0.RetryFor(startupBudget)) // a batch of 500 deletes takes seconds on a loaded machine, and core's 2 s lets one clash end it: a bound, not a wait
-		switch {
-		case errors.Is(err, z0.ErrNotFound): // z0 logs a refusal; a row that hides the grant from the module is told here
-			slog.Error("identity: the rows of oauth_grant hide a grant from the module, so it was not ended", "module", moduleName, "resource", "oauth_grant", "op", z0.OpDelete)
-			fallthrough
-		case errors.Is(err, z0.ErrForbidden):
-			return fmt.Errorf("identity: the grants of the client were NOT ended, they and their tokens are still live: %w", err)
-		case err != nil:
+	err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
+		revoke, err := changed(tx.SQL())
+		if err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// endClientGrants deletes, in tx, up to clientGrantsBatch live grants of a client through the engine and reports whether more may be left; when
-// none is it also revokes every token that carries the client_id (a code, an access and a refresh token), the same statements as the trigger
-// identity.client_deleted (the trigger identity.grant_ended revokes the tokens of each grant at its delete).
-func endClientGrants(ctx context.Context, tx z0.Tx, id string) (more bool, err error) {
-	rows, err := tx.SQL().Query(ctx, `SELECT id::text FROM oauth_grants WHERE client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL ORDER BY created_at, id LIMIT $2`, id, clientGrantsBatch)
-	if err != nil {
-		return false, err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return false, err
-	}
-	for _, gid := range ids {
-		if _, err = tx.Delete("oauth_grant", gid); err != nil {
-			return false, err
+		if revoke {
+			if _, err = endGrants(tx, z0.Eq("client_id", id)); err != nil {
+				return err
+			}
+			// the same statement as the trigger identity.client_deleted: a token of the client a grant did not carry (a code) ends too
+			if _, err = tx.SQL().Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE client_id = $1 AND revoked_at IS NULL`, id); err != nil {
+				return err
+			}
 		}
+		return store(tx.SQL())
+	}, z0.RetryFor(startupBudget)) // the deletes of many grants take seconds on a loaded machine, and core's 2 s lets one clash end them: a bound, not a wait
+	switch {
+	case errors.Is(err, z0.ErrNotFound): // z0 logs a refusal; a row that hides the grant from the module is told here
+		slog.Error("identity: the rows of oauth_grant hide a grant from the module, so it was not ended", "module", moduleName, "resource", "oauth_grant", "op", z0.OpDelete)
+		fallthrough
+	case errors.Is(err, z0.ErrForbidden):
+		return fmt.Errorf("identity: the grants of the client were NOT ended, they and their tokens are still live: %w", err)
 	}
-	if len(ids) == clientGrantsBatch {
-		return true, nil
-	}
-	_, err = tx.SQL().Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE client_id = $1 AND revoked_at IS NULL`, id)
-	return false, err
+	return err
 }
 
 func sameJSON(a, b []byte) bool {

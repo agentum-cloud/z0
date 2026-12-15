@@ -74,9 +74,8 @@ func admitted(ctx context.Context, q queryer, clientID string, modes ...string) 
 // ceiling, a resource, an actor, a way of authenticating but none, a sign-in mode but closed) is for the rows: a registrant's rows state the safe values in their
 // conditions on a create and list the fields a patch may change. A confidential client's secret is not here: it is the row of [OAuthClientSecret]
 // (a public, dynamic or CIMD client has none). A delete of the client deletes its secret and every live grant that names it (the edges are
-// cascades, each child a delete of its own as an inner write of the delete): the rows of oauth_client_secret and oauth_grant must let the actor of
-// the delete end them, so a person who deletes a client needs a row for that; a client with 1000 grants or more is refused (409 referenced) until
-// its grants are ended through the API (a /batch of their deletes).
+// cascades, each child a delete of its own as an inner write of the delete, whatever their number): the rows of oauth_client_secret and oauth_grant
+// must let the actor of the delete end them, so a person who deletes a client needs a row for that.
 type OAuthClient struct {
 	z0.Schema
 	declared []string // the scopes the application declares (set by the module's Resources); nil: the Hook does not check them, issuance still does
