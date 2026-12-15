@@ -7,12 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
 )
@@ -22,33 +20,7 @@ type storedRig struct{ *tokRig }
 
 func newStoredRig(t *testing.T, edit func(*identity.Config), send mail.Transport, opts ...identity.Option) *storedRig {
 	t.Helper()
-	pool := identity.NewDB(t, nil)
-	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
-		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, key text NOT NULL, value text NOT NULL, status text NOT NULL);
-		CREATE UNIQUE INDEX setting_rows_key_key ON setting_rows (key) WHERE deleted_at IS NULL;
-		CREATE TABLE notes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
-		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
-	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true}
-	if edit != nil {
-		edit(&cfg)
-	}
-	m, err := identity.New(ctx, pool, cfg, append([]identity.Option{identity.WithScopes("notes:read", "notes:write")}, opts...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
-	app, err := z0.New(append(m.Resources(), Note{}, SettingRow{}),
-		append(append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), withSettingsResource("setting_rows"), z0.WithAuth(resource, m.Verify, m.Issuer())), ownSeed(noteTable)...), mailOptions(send)...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	r := &tokRig{pool: pool, m: m, srv: httptest.NewServer(app)}
-	t.Cleanup(r.srv.Close)
-	return &storedRig{r}
+	return &storedRig{buildRig(t, rigSpec{edit: edit, send: send, opts: opts, stored: map[string]string{}})}
 }
 
 // set stores a value (JSON: a duration in milliseconds) for a key, active.

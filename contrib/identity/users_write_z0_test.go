@@ -8,13 +8,16 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 // The module's writes of a user are its own actions, claimed with Only: a person's own POST of a user is refused though every row allows it, and
 // no field of a user that is the module's (the verified flag, the factors, the address, the stamp of a credential change) is set by the API.
 func TestAPersonsDirectCreateOfAUserIsRefusedByTheHook(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", allowAllRow), keyTable, noteTable))
+	r := newAppRig(t, nil, nil, nil)
+	narrow(t, r.srv.URL, tableOf("user", "", allowAllRow))
 	_, tk := r.user(t, "ann@example.com")
 	access := s(tk, "access_token")
 	before := r.count(t, `SELECT count(*) FROM users`)
@@ -40,7 +43,8 @@ func TestAPersonsDirectCreateOfAUserIsRefusedByTheHook(t *testing.T) {
 func TestADenyRowMakesSignupFailLoudly(t *testing.T) {
 	t.Parallel()
 	const denySignups = `{"key":"no-signups","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"email","in":["taken@example.com","fresh@example.com"]}]},"then":{"effect":"deny"}}`
-	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", denySignups, ownUserRow, moduleWritesUser, moduleReadsUsers), keyTable, noteTable))
+	r := newAppRig(t, nil, nil, nil)
+	narrow(t, r.srv.URL, identity.ShippedEntry("user", identity.Keep("own-record", "identity-writes-user", "identity-reads-users"), identity.Before(denySignups)))
 	r.sql(t, `INSERT INTO users (id, version, created_at, updated_at, email, email_key) VALUES (gen_random_uuid(), 1, now(), now(), 'taken@example.com', 'taken@example.com')`)
 	users := r.count(t, `SELECT count(*) FROM users`)
 	var codes [2]int

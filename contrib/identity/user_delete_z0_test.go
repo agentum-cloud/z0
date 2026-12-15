@@ -24,9 +24,8 @@ func anyAdminRow(key, id, actions string) string {
 	return `{"key":"` + key + `","when":{"all":[{"field":"$request.action","in":[` + actions + `]},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"allow"}}`
 }
 
-// startWith is an app of a non-provider module whose table of user has the rows given (the module's own seed makes the other tables), and the
-// error z0.New answered.
-func startWith(t *testing.T, userRows ...string) error {
+// startWith is an app of a non-provider module on the shipped tables, the table of user with its rows edited as given, and the error z0.New answered.
+func startWith(t *testing.T, userEdit ...func([]identity.Row) []identity.Row) error {
 	t.Helper()
 	pool := identity.NewDB(t, nil)
 	m, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true})
@@ -35,7 +34,7 @@ func startWith(t *testing.T, userRows ...string) error {
 	}
 	t.Cleanup(m.Close)
 	app, err := z0.New(m.Resources(), append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()),
-		z0.WithSeed([]byte(`[`+tableOf("api_key", "", moduleEndsKeys)+`,`+tableOf("user", "", userRows...)+`]`)))...)
+		z0.WithSeed([]byte(identity.ShippedSeedEdited(m, map[string][]func([]identity.Row) []identity.Row{"user": userEdit}))))...)
 	if err == nil {
 		app.Close()
 	}
@@ -47,15 +46,15 @@ func startWith(t *testing.T, userRows ...string) error {
 // refusal names the resource and the get; with the row (identity-reads-users) it starts. Law: Reference.check_a_reads_the_target.
 func TestTheStartNeedsTheModulesGetOfUser(t *testing.T) {
 	t.Parallel()
-	err := startWith(t, ownUserRow, moduleWritesUser, moduleEndsOthers)
+	err := startWith(t, identity.Drop("identity-reads-users"))
 	if err == nil || !strings.Contains(err.Error(), "user") || !strings.Contains(err.Error(), "get") || !strings.Contains(err.Error(), "identity") {
 		t.Fatalf("the start with no row for the module's get of a user: %v, want a refusal naming the handler, the resource user and the get", err)
 	}
 	denyGet := `{"key":"no-module-get","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"deny"}}`
-	if err := startWith(t, denyGet, ownUserRow, moduleWritesUser, moduleEndsOthers, moduleReadsUsers); err == nil || !strings.Contains(err.Error(), "denied") {
+	if err := startWith(t, identity.Before(denyGet)); err == nil || !strings.Contains(err.Error(), "denied") {
 		t.Errorf("the start with a row that denies the module's get: %v, want the refusal", err)
 	}
-	if err := startWith(t, ownUserRow, moduleWritesUser, moduleEndsOthers, moduleReadsUsers); err != nil {
+	if err := startWith(t); err != nil {
 		t.Errorf("the start with the row of the module's get: %v", err)
 	}
 }
@@ -64,7 +63,8 @@ func TestTheStartNeedsTheModulesGetOfUser(t *testing.T) {
 // app whose table of user has no own-record row still links (F2 asked the person's get, and was 403).
 func TestALinkNeedsNoOwnRecordRow(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", moduleWritesUser, moduleEndsOthers, moduleReadsUsers), tableOf("api_key", "", moduleEndsKeys), noteTable))
+	r := newAppRig(t, nil, nil, nil)
+	narrow(t, r.srv.URL, identity.ShippedEntry("user", identity.Drop("own-record")))
 	d, _ := linkWorld(r)
 	id, tk := r.user(t, "ann@example.com")
 	access := s(tk, "access_token")
@@ -89,7 +89,7 @@ type deleteWorld struct {
 func newDeleteWorld(t *testing.T) *deleteWorld {
 	t.Helper()
 	heard := withHandler(z0.Handler{Name: "heard", Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
-	l := newLeavingMail(t, nil, append(ownSeed(noteTable, tableOf("oauth_grant", "", ownGrants, moduleEndsGrants)), heard))
+	l := newLeavingOwn(t, nil, []z0.Option{heard})
 	w := &deleteWorld{l: l}
 	d, lv := linkWorld(l.r)
 	w.lv = lv
@@ -235,7 +235,7 @@ func cmpOr(a, b string) string {
 func TestPruneEndsLapsedSessionRecords(t *testing.T) {
 	t.Parallel()
 	heard := withHandler(z0.Handler{Name: "heard", Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
-	r := newAppRig(t, nil, nil, append(ownSeed(noteTable), heard))
+	r := newAppRig(t, nil, nil, []z0.Option{heard})
 	_, first := r.user(t, "ann@example.com")
 	_, second := r.do2(t, "ann@example.com")
 	_, refreshing := r.user(t, "bob@example.com")

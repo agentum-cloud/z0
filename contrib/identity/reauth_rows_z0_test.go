@@ -25,7 +25,7 @@ const (
 // At 99 live keys two mints at once leave 100 (the row counts in the write's SERIALIZABLE transaction); the 101st is refused by key-limit.
 func TestKeyLimitRow(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, mintSeed(keyLimitInput, keyLimitRow))
+	r := mintRig(t, keyLimitInput, keyLimitRow)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	for range 99 {
@@ -54,7 +54,7 @@ func TestKeyLimitRow(t *testing.T) {
 // the missing auth_time with a plain refusal.
 func TestKeyLoginRow(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, mintSeed("", strings.Replace(loginRequiredKeyRow, "600", "300", 1)))
+	r := mintRig(t, "", strings.Replace(loginRequiredKeyRow, "600", "300", 1))
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	r.mint(t, acc, keyBody("agent"), 201) // just logged in
@@ -84,7 +84,7 @@ func TestKeyLoginRow(t *testing.T) {
 // by the table.
 func TestMintStaleLoginRefusedWithNoRow(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, mintSeed("", ""))
+	r := mintRig(t, "", "")
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	r.mint(t, acc, keyBody("agent"), 201) // just logged in

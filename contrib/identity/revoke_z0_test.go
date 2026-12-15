@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -43,18 +42,25 @@ type leaving struct {
 
 func newLeaving(t *testing.T) *leaving {
 	t.Helper()
-	return newLeavingOn(t, ownSeed(noteTable, tableOf("oauth_grant", "", ownGrants, moduleEndsGrants)))
+	return newLeavingOwn(t, nil, nil)
 }
 
-// newLeavingOn is newLeaving with the app's own options (its tables).
+// newLeavingOn is the leaving world on the shipped rows, with the app's own options.
 func newLeavingOn(t *testing.T, opts []z0.Option) *leaving { return newLeavingMail(t, nil, opts) }
+
+// newLeavingOwn is newLeavingMail with the table of oauth_grant narrowed to the person's own grants and the module's delete (the premise of
+// leaving: the admin's rows come with l.rows).
+func newLeavingOwn(t *testing.T, send mail.Transport, opts []z0.Option) *leaving {
+	t.Helper()
+	l := newLeavingMail(t, send, opts)
+	narrow(t, l.r.srv.URL, tableOf("oauth_grant", "", ownGrants, moduleEndsGrants))
+	return l
+}
 
 // newLeavingMail is newLeavingOn with a Transport.
 func newLeavingMail(t *testing.T, send mail.Transport, opts []z0.Option) *leaving {
 	t.Helper()
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, send, opts, identity.WithKeyEncryptionKey(kek),
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, send, opts, newKEK(),
 		identity.WithScopes("notes:read", "notes:list", "notes:write", "notes:create", "users:read", "users:disable", "api_keys:read", "api_keys:list", "api_keys:update", "api_keys:patch", "api_keys:delete"))
 	l := &leaving{r: r}
 	var tk map[string]any
@@ -344,11 +350,7 @@ func TestRevokeRacesRefresh(t *testing.T) {
 // same gate as own-change of the keys); it reads.
 func TestShippedRowsGateTheGrantDelete(t *testing.T) {
 	t.Parallel()
-	tables, err := os.ReadFile("testdata/tables.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	l := newLeavingOn(t, []z0.Option{z0.WithSeed(tables)})
+	l := newLeavingOn(t, nil)
 	gid, access, _ := l.grant(t, l.ann) // a token of the grant: issued to the client, so Via is the client
 	path := "/oauth_grants/" + gid
 	// an app that declares these scopes lets a client be consented to them: the scope check of core passes, so the rows alone must refuse
@@ -380,23 +382,11 @@ func TestShippedRowsGateTheGrantDelete(t *testing.T) {
 // consent of its own (own-grants-end). The admin's id of the file is replaced by the test's bob.
 func TestShippedAdminRowsNeedADirectLogin(t *testing.T) {
 	t.Parallel()
-	tables, err := os.ReadFile("testdata/tables.json")
-	if err != nil {
-		t.Fatal(err)
+	l := newLeavingOn(t, nil)
+	for _, res := range []string{"api_key", "oauth_grant"} { // the shipped tables with the admin's id of the file replaced by the test's bob
+		setTable(t, l.r.srv.URL, res, strings.ReplaceAll(identity.Shipped(res), "00000000-0000-4000-8000-0000000000ad", l.bob))
 	}
-	l := newLeavingOn(t, []z0.Option{z0.WithSeed(tables)})
-	var shipped []struct {
-		Name  string
-		Table json.RawMessage
-	}
-	if err := json.Unmarshal([]byte(strings.ReplaceAll(string(tables), "00000000-0000-4000-8000-0000000000ad", l.bob)), &shipped); err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range shipped {
-		if e.Name == "api_key" || e.Name == "oauth_grant" {
-			setTable(t, l.r.srv.URL, e.Name, string(e.Table))
-		}
-	}
+	setTable(t, l.r.srv.URL, "note", rowsTable("")) // the shipped tables have no table of notes: no row admits a read of one
 	made := l.r.mint(t, l.annTok, keyBody("agent"), 201)
 	key, keyPath := s(made, "key"), "/api_keys/"+s(made, "id")
 	gid, access, _ := l.grant(t, l.ann)

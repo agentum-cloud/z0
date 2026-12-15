@@ -37,6 +37,7 @@ func TestAClientsDeleteEndsItsSecretAndGrants(t *testing.T) {
 	if a, b, c := live(); a != 1 || b != 1 || c != 1 {
 		t.Fatalf("before the delete: %d client, %d secret, %d grant, want 1 each", a, b, c)
 	}
+	setTable(t, r.srv.URL, "oauth_grant", rowsTable("", moduleEndsGrants)) // the rows keep ann's grant: only the module ends one (the shipped own-grants-end would let her)
 	remove := func() int {
 		code, _, _ := r.do(t, "DELETE", "/oauth_clients/"+id, "", "", append(auth, "If-Match", `"1"`)...)
 		return code

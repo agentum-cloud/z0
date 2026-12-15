@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,23 +19,21 @@ import (
 	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
-// The rows of these tests. ownRows are what an app seeds so that a user reads their own record, reads and lists their own keys, renames or
-// deletes one of them (core holds a key to api_keys:update and api_keys:delete), and a person's access token makes a key directly.
-const (
-	allowAllRow = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
-	ownUserRow  = `{"key":"own-user","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
-	ownKeyReads = `{"key":"own-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+// The rows of these tests. The rows of the module's tables are the shipped ones (testdata/tables.json), read by key: no test writes one by hand,
+// so none drifts from what the module ships. A test row (allowAllRow, a deny row a case adds) is a row of the test.
+const allowAllRow = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
+
+// The shipped rows a test puts in a table of its own: what lets a user read their own record, a person read, rename or delete their own keys
+// (core holds a key to api_keys:update and api_keys:delete), and mint one with an access token directly.
+var (
+	ownUserRow  = identity.ShippedRow("user", "own-record")
+	ownKeyReads = identity.ShippedRow("api_key", "own-read")
 	// ownKeyWrites are two rows: a login (a direct person, which carries no scope names) and a token that holds api_keys:update or api_keys:delete (core's check)
-	ownKeyWrites = `{"key":"own-writes-login","when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},` +
-		`{"field":"$request.kind","eq":"person"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
-		`{"key":"own-writes","when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},` +
-		`{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
-	personMints = `{"key":"person-mints","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},` +
-		`{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$request.token","eq":"access"}]},"then":{"effect":"allow"}}`
+	ownKeyWrites = identity.ShippedRow("api_key", "own-change") + "," + identity.ShippedRow("api_key", "own-change-key")
+	personMints  = identity.ShippedRow("api_key", "person-mints")
 	// personActivates lets a person activate their own pending key (a person's create is judged as the activate too, so without it every
 	// key a person makes stays pending and shows no value)
-	personActivates = `{"key":"person-activates","when":{"all":[{"field":"$request.action","eq":"activate"},{"field":"$request.kind","eq":"person"},` +
-		`{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$request.token","eq":"access"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	personActivates = identity.ShippedRow("api_key", "person-activates")
 )
 
 // noteRows are the rows of Note: notes:read reads, notes:write writes; a note named approve-* only a person makes (the app's own "only a
@@ -62,108 +59,48 @@ func tableOf(res, inputs string, rows ...string) string {
 	return `{"name":"` + res + `","resource":"` + res + `","table":` + rowsTable(inputs, rows...) + `}`
 }
 
-// seedOf seeds tables; an app made by newOwnedRig is owned by ownerID, and the schemas declare the scopes the rows test.
-func seedOf(tables ...string) []z0.Option {
-	return []z0.Option{z0.WithSeed([]byte("[" + strings.Join(tables, ",") + "]"))}
-}
-
-// moduleWritesUser is the row the app writes for the module's create of a user (docs/identity.md "The rows the module needs"): a sign-up,
-// CreateUser, AddUser. The actions proof, change and factor are the module's own confirmed facts (z0.Handler.Confirms): they need no row. All
-// four are the module's alone (z0.Handler.Only). The start refuses to run without this row.
-const moduleWritesUser = `{"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
-
-// moduleEndsOthers is the row that admits the module's overrides on the caller's own record ($request.handler = identity): end_other_sessions,
-// change_password, change_email, enrol_factor and regenerate_recovery, the app owner's data, as the grants' (identity-writes-grant). An app without
-// it gets 403 at the route.
-const moduleEndsOthers = `{"key":"identity-own-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["end_other_sessions","change_password","change_email","enrol_factor","regenerate_recovery","start_link","link"]},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
-
-// operatorWritesClients is the row the app writes for an administrator (the person adminActor in the fixtures): the create and patch
-// of a client. It is data on the kind and the actor; the Hook admits the operator-only values under the module's key alone, whatever it says.
-const (
-	operatorWritesClients = `{"key":"admin-writes-clients","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"00000000-0000-4000-8000-0000000000ad"}]},"then":{"effect":"allow"}}`
-	// seededClientRows are the rows of the table of oauth_client of an app of a provider that gives nothing else: the module's delete and the operator.
+// The shipped rows of the module's own writes (docs/identity.md "The rows the module needs"), by what they are called in these tests.
+var (
+	// moduleWritesUser is the module's create of a user (a sign-up, CreateUser, AddUser). The actions proof, change and factor are the module's own
+	// confirmed facts (z0.Handler.Confirms): they need no row. The start refuses to run without this row.
+	moduleWritesUser = identity.ShippedRow("user", "identity-writes-user")
+	// moduleEndsOthers admits the module's overrides on the caller's own record ($request.handler = identity): end_other_sessions, change_password,
+	// change_email, enrol_factor, regenerate_recovery and the link actions. An app without it gets 403 at the route.
+	moduleEndsOthers = identity.ShippedRow("user", "identity-own-user")
+	// moduleReadsUsers is the module's get of a user: the link a door makes, a session, a consent and a machine client name their user, and the
+	// check of that reference asks the rows for the get.
+	moduleReadsUsers = identity.ShippedRow("user", "identity-reads-users")
+	// moduleEndsKeys is the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired).
+	moduleEndsKeys = identity.ShippedRow("api_key", "module-ends-keys")
+	// moduleEndsGrants is the operator's or the host's revocation of a grant, no end user acting: the module's own delete.
+	moduleEndsGrants = identity.ShippedRow("oauth_grant", "module-ends-grants")
+	// moduleDeletesClients is the module's own delete of a registered client (a registration that makes room, Prune), moduleCreatesClients the
+	// module's create of a static client's seed record, identityReadsClients the get the consent's create of a grant makes of its client, and
+	// operatorWritesClients the create and patch of an administrator (the person adminActor in the fixtures).
+	moduleDeletesClients  = identity.ShippedRow("oauth_client", "module-deletes-clients")
+	moduleCreatesClients  = identity.ShippedRow("oauth_client", "module-creates-clients")
+	identityReadsClients  = identity.ShippedRow("oauth_client", "identity-reads-clients")
+	operatorWritesClients = identity.ShippedRow("oauth_client", "admin-writes-clients")
+	// seededClientRows are the rows of the table of oauth_client of an app of a provider that gives nothing else.
 	seededClientRows = moduleDeletesClients + `,` + moduleCreatesClients + `,` + operatorWritesClients + `,` + identityReadsClients
-	// identityReadsClients is the row that lets the consent's create of a grant check the edge to its client (`oauth_client_id`) with no person get row.
-	identityReadsClients = `{"key":"identity-reads-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
-	// moduleCreatesClients is the row of a static client's seed record: the module's own create of it, judged by the seed tables at the first install.
-	moduleCreatesClients = `{"key":"module-creates-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 )
-
-// moduleReadsUsers is the row the app writes for the link a door makes (a sign-up's verify, an accept of an invitation, with an identity proof): the
-// create of the link names its user, and the check of that reference asks the rows for the module's get of the user, as the consent's does for a client
-// (identityReadsClients). It is no start requirement: an app without it refuses the proof's link, and the door answers 403 (the sign-up before it writes anything).
-const moduleReadsUsers = `{"key":"identity-reads-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
 
 // personReadsUsers is the row an app writes for whoever activates a key of another user (an administrator, for an agent's key): check A of the activate
 // asks the activator's get of the key's actor, the user the key acts as, so the activator needs a row that reads that user (the mint asks the minter's
 // own, ownUserRow).
 const personReadsUsers = `{"key":"persons-read-users","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
 
-// userTable, keyTable and noteTable are the tables of ownRows.
-var (
-	userTable = tableOf("user", "", ownUserRow, moduleWritesUser, moduleEndsOthers, moduleReadsUsers)
-	keyTable  = tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, loginRequiredKeyRow, moduleEndsKeys)
-	noteTable = tableOf("note", "", noteRows...)
-)
+// noteTable is the table of Note, the test's own resource: the one table of the rig that is not the module's.
+var noteTable = tableOf("note", "", noteRows...)
 
-// moduleEndsGrants is the row the app writes for the module (docs/identity.md "The rows the module needs"): the operator's or the host's
-// revocation of a grant, no end user acting, is the module's own delete; a provider's start refuses to run without it.
-const moduleEndsGrants = `{"key":"module-ends-grants","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"$request.anonymous","eq":false}]},"then":{"effect":"allow"}}`
-
-// moduleEndsKeys is the row the app writes for the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired):
-// every app of the module needs one.
-const moduleEndsKeys = `{"key":"module-ends-keys","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
-
-// moduleDeletesClients is the row the app writes for the module's own delete of a registered client (a registration that makes room, Prune): the
-// start of a provider's app refuses to run without one.
-const moduleDeletesClients = `{"key":"module-deletes-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
-
-// ownSeed seeds the tables of the module's user and api_key, and extra: the seed of an app whose module is no provider (it has no oauth_grant).
-// An extra table of oauth_grant makes the app a provider's: the module's rows of the signing keys and of the clients are added when extra has no
-// table of them.
-func ownSeed(extra ...string) []z0.Option {
-	if tabled(extra, "oauth_grant") {
-		for res, row := range map[string]string{"signing_key": moduleSigns(moduleKeys), "oauth_client": seededClientRows} {
-			if !tabled(extra, res) {
-				extra = append(extra, tableOf(res, "", row))
-			}
-		}
-	}
-	return seedOf(append([]string{userTable, keyTable}, extra...)...)
-}
-
-// tabled reports whether one of the seed entries is the table of res.
-func tabled(entries []string, res string) bool {
-	return slices.ContainsFunc(entries, func(s string) bool { return strings.Contains(s, `"resource":"`+res+`"`) })
-}
-
-// moduleSigns is the row the app writes for the module's own writes of the signing keys (docs/identity.md "The rows the module needs"): the add
-// of the next key, the rotate and the retire the rotate queues; actions are the quoted names the row admits it to.
+// moduleSigns is the row the app writes for the module's own writes of the signing keys, for the tests of a table that admits it to fewer actions
+// than the shipped row (module-signs): actions are the quoted names the row admits it to.
 func moduleSigns(actions string) string {
 	return `{"key":"module-signs","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":[` + actions + `]}]},"then":{"effect":"allow"}}`
 }
 
-// moduleKeys is moduleSigns for all three.
+// moduleKeys is moduleSigns for all four.
 const moduleKeys = `"create","rotate","retire","rewrap"`
-
-// providerSeed is ownSeed for the app of a provider: a table of oauth_grant and one of signing_key are the module's row alone when extra has none
-// (the start refuses a provider's app without those rows).
-func providerSeed(extra ...string) []z0.Option {
-	for res, row := range map[string]string{"oauth_grant": moduleEndsGrants, "signing_key": moduleSigns(moduleKeys), "oauth_client": seededClientRows} {
-		if !tabled(extra, res) {
-			extra = append(extra, tableOf(res, "", row))
-		}
-	}
-	return ownSeed(extra...)
-}
-
-// seedFor is ownSeed or providerSeed, by what m is: the OAuthGrant among its resources makes it a provider.
-func seedFor(m *identity.Module, extra ...string) []z0.Option {
-	if slices.ContainsFunc(m.Resources(), func(r z0.Interface) bool { _, ok := r.(identity.OAuthGrant); return ok }) {
-		return providerSeed(extra...)
-	}
-	return ownSeed(extra...)
-}
 
 // ownerID owns the decision tables of these tests and ownerToken is its bearer, which the rigs' verifiers take first (withOwner): the
 // rows a test changes while it runs are put in force through the API by their owner, as an app's are.
@@ -287,4 +224,30 @@ func mailOptions(send mail.Transport) []z0.Option {
 	}
 	_, plug := mail.New(send)
 	return []z0.Option{plug, z0.WithSeed([]byte("[" + mailTable + "]"))}
+}
+
+// mintTable is the entry of api_key a test puts in force over the shipped one when it wants an app with no row for the activate of a key (a
+// person's create stays pending): the reads, the changes, a person's mint and the module's delete of the shipped rows, and extra rows of the test.
+func mintTable(extra ...string) string {
+	return identity.ShippedEntry("api_key", identity.Keep("own-read", "own-change", "own-change-key", "person-mints", "module-ends-keys"), identity.After(extra...))
+}
+
+// activatorUsers is the entry of user of the tests of an activate by a person who is not the key's actor: the shipped rows, and the row that
+// lets a person read a user (personReadsUsers).
+func activatorUsers() string { return identity.ShippedEntry("user", identity.After(personReadsUsers)) }
+
+// narrow puts the tables (seed entries, as tableOf and identity.ShippedEntry make them) in force through the API of the app at url, over the
+// shipped rows the rig started on: a test that needs a table narrower or wider than the shipped one says so here, as the owner of the tables would.
+func narrow(t *testing.T, url string, entries ...string) {
+	t.Helper()
+	for _, e := range entries {
+		var x struct {
+			Resource string
+			Table    json.RawMessage
+		}
+		if err := json.Unmarshal([]byte(e), &x); err != nil {
+			t.Fatal(err)
+		}
+		setTable(t, url, x.Resource, string(x.Table))
+	}
 }

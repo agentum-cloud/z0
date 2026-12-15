@@ -50,7 +50,7 @@ func (g *grantEvents) option() z0.Option {
 func TestDeleteAppLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *testing.T) {
 	t.Parallel()
 	ev := &grantEvents{}
-	l := newLeavingOn(t, append(ownSeed(noteTable, tableOf("oauth_grant", "", ownGrants, moduleEndsGrants)), ev.option()))
+	l := newLeavingOwn(t, nil, []z0.Option{ev.option()})
 	gid, access, refresh := l.grant(t, l.ann)
 	if c := l.del(t, l.annTok, "/oauth_grants/"+gid); c != 204 {
 		t.Fatalf("DELETE /oauth_grants: %d", c)
@@ -96,7 +96,8 @@ func TestDeleteAppRefusedByARowEndsNothingAndAnotherPersonsIdIsStill404(t *testi
 	t.Parallel()
 	ev := &grantEvents{}
 	deny := `{"key":"no-end","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"deny"}}` // the person's (the handler ends it for them, kind person), not the module's own (kind unknown)
-	l := newLeavingOn(t, append(ownSeed(noteTable, tableOf("oauth_grant", "", deny, ownGrants, moduleEndsGrants)), ev.option()))
+	l := newLeavingOn(t, []z0.Option{ev.option()})
+	narrow(t, l.r.srv.URL, tableOf("oauth_grant", "", deny, ownGrants, moduleEndsGrants))
 	gid, access, _ := l.grant(t, l.ann)
 	if c := l.del(t, l.annTok, "/oauth_grants/"+gid); c != 403 {
 		t.Errorf("a deny row: %d, want 403", c)

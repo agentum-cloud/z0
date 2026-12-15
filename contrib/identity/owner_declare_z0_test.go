@@ -33,23 +33,19 @@ type deployRig struct {
 	*tokRig
 	mails inbox
 	extra []z0.Option
-	user  string // the seed entry of the table of user a later start ships: "" is ownSeed's, noUserSeed ships none
+	// the table of user a later start ships: the shipped one, edited (userEdit), or none (noUser)
+	userEdit []func([]identity.Row) []identity.Row
+	noUser   bool
 }
 
-// noUserSeed is deployRig.user for an app that ships no table of user.
-const noUserSeed = "-"
-
-// options is the seed of note's table and extra; the table of user is ownSeed's, none (noUserSeed) or d.user.
+// options is the shipped seed with note's table and extra; the table of user is the shipped one, edited by d.userEdit, or none when d.noUser.
 func (d *deployRig) options() []z0.Option {
-	seed := ownSeed(noteTable)
-	switch d.user {
-	case "":
-	case noUserSeed:
-		seed = seedOf(keyTable, noteTable)
-	default:
-		seed = seedOf(d.user, keyTable, noteTable)
+	var omit []string
+	if d.noUser {
+		omit = []string{"user"}
 	}
-	return append(append(seed, d.extra...), mailOptions(d.mails.send)...) // every instance of the deploy lists the mail plugin
+	seed := z0.WithSeed([]byte(identity.ShippedSeedOmitting(d.m, omit, map[string][]func([]identity.Row) []identity.Row{"user": d.userEdit}, noteTable)))
+	return append(append([]z0.Option{seed}, d.extra...), mailOptions(d.mails.send)...) // every instance of the deploy lists the mail plugin
 }
 
 // ownersOr is owners, or ownerID when it is empty.
@@ -66,7 +62,7 @@ func newDeploy(t *testing.T, owners string, opts ...z0.Option) *deployRig {
 	t.Helper()
 	t.Setenv("Z0_OWNER", ownersOr(owners)) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
 	d := &deployRig{mails: make(inbox, 20), extra: opts}
-	d.tokRig = newAppRig(t, nil, nil, d.options())
+	d.tokRig = newAppRig(t, nil, d.mails.send, d.extra) // lists the mail plugin, as every instance of the deploy does
 	return d
 }
 
@@ -468,7 +464,7 @@ func TestInitOwnerIsTheDeclaration(t *testing.T) {
 			t.Fatal(err)
 		}
 		os.Args = []string{"app", "init", "--owner", "Ann@Example.com"}
-		z0.Run(append(m.Resources(), Note{}), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer())), ownSeed(noteTable)...)...)
+		z0.Run(append(m.Resources(), Note{}), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), identity.ShippedSeed(m, noteTable))
 	}
 	d := newDeploy(t, "")
 	child := exec.Command(os.Args[0], "-test.run=^TestInitOwnerIsTheDeclaration$")
@@ -573,13 +569,13 @@ func TestTheShippedTableKeyChangesNoOtherQuestion(t *testing.T) {
 //
 //testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestAHandOverIsRefusedWhenTheShippedTableDeniesTheCreate(t *testing.T) {
-	for name, shipped := range map[string]string{
-		"a shipped table that denies": tableOf("user", "", ownUserRow, moduleWritesUser, moduleReadsUsers, deniedWithKey),
-		"no shipped table of user":    noUserSeed,
+	for name, ship := range map[string]func(*deployRig){
+		"a shipped table that denies": func(d *deployRig) { d.userEdit = []func([]identity.Row) []identity.Row{identity.After(deniedWithKey)} },
+		"no shipped table of user":    func(d *deployRig) { d.noUser = true },
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDeploy(t, annMail)
-			d.user = shipped
+			ship(d)
 			before := written(t, d.pool)
 			if _, err := d.start(t, bobMail); err == nil || !strings.Contains(err.Error(), "forbidden") {
 				t.Errorf("the start with a new address: %v, want forbidden", err)

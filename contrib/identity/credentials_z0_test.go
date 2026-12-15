@@ -57,6 +57,9 @@ func newTracedCreds(t *testing.T, copies int, tr pgx.QueryTracer, appOpts []z0.O
 	if copies > 0 {
 		c.copyKey(t, copies, "")
 	}
+	if copies+3 >= 100 { // past the shipped key-limit of one user: the limit is not these tests' subject
+		narrow(t, r.srv.URL, identity.ShippedEntry("api_key", identity.Drop("key-limit")))
+	}
 	return c
 }
 
@@ -364,7 +367,7 @@ func TestTheKeysTheModuleEndsLeaveOutboxRows(t *testing.T) {
 		Func:  func(context.Context, http.Handler, z0.Event) error { return nil },
 		Match: func(context.Context, z0.Request) []string { return []string{"heard"} }})
 
-	c := newCreds(t, 0, append(ownSeed(noteTable), h))
+	c := newCreds(t, 0, []z0.Option{h})
 	deletes := func() int {
 		return c.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'api_key' AND op = 'delete' AND (actor IS NULL OR actor = '') AND handler = 'keys'`)
 	}
@@ -560,7 +563,8 @@ func TestTheUseOfAKeyRacingItsRevoke(t *testing.T) {
 // body names it, on a patch and on a create, and the column stays empty.
 func TestNoWriteThroughTheApiSetsTheStamp(t *testing.T) {
 	t.Parallel()
-	c := newCreds(t, 0, seedOf(tableOf("user", "", allowAllRow), keyTable, noteTable))
+	c := newCreds(t, 0, nil)
+	narrow(t, c.r.srv.URL, tableOf("user", "", allowAllRow))
 	acc := s(c.tk, "access_token")
 	_, _, h := c.r.do(t, "GET", "/users/"+c.id, acc, "")
 	code, body, _ := c.r.do(t, "PATCH", "/users/"+c.id, acc, `{"credentials_changed_at":"2020-01-01T00:00:00Z"}`, "If-Match", h.Get("ETag"))

@@ -60,33 +60,35 @@ func (k *keyRules) tables() (user, key string) {
 	return rowsTable("", users...), rowsTable("", append(keys, moduleEndsKeys)...)
 }
 
-// seed is the option of the tables the flags say, and puts them in force at each change of a flag once the app of r runs.
-func (k *keyRules) seed(t *testing.T, r **tokRig, extra ...string) []z0.Option {
+// bind puts the tables the flags say in force over the shipped ones, through the API of the app of r, and again at each change of a flag.
+func (k *keyRules) bind(t *testing.T, r *tokRig) {
 	sync := func() {
 		user, key := k.tables()
-		setTable(t, (*r).srv.URL, "user", user)
-		mendTable(t, (*r).pool, "api_key") // after a fail
-		setTable(t, (*r).srv.URL, "api_key", key)
+		setTable(t, r.srv.URL, "user", user)
+		mendTable(t, r.pool, "api_key") // after a fail
+		setTable(t, r.srv.URL, "api_key", key)
 		if k.fail.Load() { // the rows cannot be read
-			breakTable(t, (*r).pool, "api_key")
+			breakTable(t, r.pool, "api_key")
 		}
 	}
 	for _, f := range []*flag{&k.agents, &k.denyAll, &k.fail, &k.allowWrites, &k.allowAll, &k.allowMint} {
 		f.sync = sync
 	}
-	user, key := k.tables()
-	return seedOf(append([]string{`{"name":"user","resource":"user","table":` + user + `}`, `{"name":"api_key","resource":"api_key","table":` + key + `}`}, extra...)...)
+	sync()
 }
 
-// noRules as the options of newAppRig make an app with no rule for anybody: its keys and users are closed, and the one table of the keys has the
-// rows the module needs (the app does not start without them). A nil list gets ownSeed.
-var noRules = seedOf(tableOf("api_key", "", moduleEndsKeys), tableOf("user", "", moduleWritesUser, moduleReadsUsers))
+// noRules puts the tables of an app with no rule for anybody in force over the shipped ones: its keys and users are closed, and the one table of
+// the keys has the rows the module needs.
+func noRules(t *testing.T, r *tokRig) {
+	t.Helper()
+	narrow(t, r.srv.URL, tableOf("api_key", "", moduleEndsKeys), tableOf("user", "", moduleWritesUser, moduleReadsUsers))
+}
 
 // keyRig is newAppRig on the tables of k. The module asks no question for a key now: core makes it and the rows judge it.
 func keyRig(t *testing.T, k *keyRules, send mail.Transport, appOpts ...z0.Option) *tokRig {
 	t.Helper()
-	var r *tokRig
-	r = newAppRig(t, nil, send, append(k.seed(t, &r, noteTable), appOpts...))
+	r := newAppRig(t, nil, send, appOpts)
+	k.bind(t, r)
 	return r
 }
 
@@ -281,7 +283,8 @@ func TestEngineForgedClaimsAndConcurrentMints(t *testing.T) {
 // person's access token included; the message of the refusal names the way out.
 func TestWithNoPolicyTheKeysAndTheUsersAreClosed(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, noRules)
+	r := newAppRig(t, nil, nil, nil)
+	noRules(t, r)
 	ann, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	c, out, _ := r.do(t, "POST", "/api_keys", acc, keyBody("agent", "notes:read"))

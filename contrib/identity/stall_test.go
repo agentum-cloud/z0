@@ -13,7 +13,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
@@ -22,7 +21,7 @@ import (
 //
 //testhygiene:serial it measures a latency, which the other tests of the package would add to
 func TestAnOpenWriteTransactionStallsNothing(t *testing.T) {
-	r := newRig(t, []z0.Interface{identity.User{}}, "", nil)
+	r := newRig(t, nil, "")
 	ctx := context.Background()
 	if c, b, _ := r.do(t, "POST", "/auth/signup", "", `{"email":"ann@example.com","password":"correct horse battery"}`); c != 202 {
 		t.Fatal(c, b)

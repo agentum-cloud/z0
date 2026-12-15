@@ -5,7 +5,6 @@ package identity_test
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"testing"
 
@@ -17,9 +16,8 @@ import (
 // (z0.Handler.Only: 403 to the person's own request under allow-all). The grant stays as the consent made it.
 func TestPatchOfAGrantMemberIsImmutable(t *testing.T) {
 	t.Parallel()
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, ownSeed(noteTable, tableOf("oauth_grant", "", allowAllRow)), identity.WithKeyEncryptionKey(kek))
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil, newKEK())
+	narrow(t, r.srv.URL, tableOf("oauth_grant", "", allowAllRow))
 	id, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	var gid string

@@ -5,7 +5,6 @@ package identity_test
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -32,13 +31,8 @@ func heardKeys() z0.Option {
 // moduleKeysRig is keysRig with a short publication wait (the next key may sign at once) and a handler that hears the keys.
 func moduleKeysRig(t *testing.T) *tokRig {
 	t.Helper()
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
-	rows := &keyRows{}
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, append(rows.seed(t, noteTable), heardKeys()),
-		identity.WithKeyEncryptionKey(kek), identity.WithJWKSMaxAge(0), identity.WithRetiredKeyWindow(time.Hour))
-	rows.url = r.srv.URL
-	return r
+	return newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, []z0.Option{heardKeys()},
+		newKEK(), identity.WithJWKSMaxAge(0), identity.WithRetiredKeyWindow(time.Hour))
 }
 
 // AddNextKey is a create of a next key and Rotate is the move rotate, each the module's own: an outbox row for each write (op, no actor, the

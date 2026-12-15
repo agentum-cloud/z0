@@ -22,7 +22,9 @@ const denyKeyMakers = `{"key":"deny-keys","when":{"field":"$request.action","in"
 // pendingRig is an app whose table of api_key lets a person make a key and no row lets them activate it: every key stays pending.
 func pendingRig(t *testing.T) *tokRig {
 	t.Helper()
-	return newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable))
+	r := newAppRig(t, nil, nil, nil)
+	narrow(t, r.srv.URL, mintTable())
+	return r
 }
 
 // A login older than 10 minutes gets the 401 step-up of RFC 9470 on the create and on the activate of a key, whatever the rows allow, and only
@@ -79,7 +81,7 @@ func TestAStaleLoginGetsTheStepUpOnCreateAndActivateButTheRowsAreFirst(t *testin
 func TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	r := newAppRig(t, nil, nil, mintSeed("", ""))
+	r := mintRig(t, "", "")
 	annID, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	post := func(scopes, audience string) int {
@@ -169,7 +171,8 @@ func activatesKeys(person string) string {
 // the persons are three actors: the key's actor is the agent's, and no rule of the Hook ties the activator to it.
 func TestAnAgentsKeyStaysPendingAndOnlyAPersonsFreshActivateMakesItWork(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(activatorUserTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, anyPersonReadsKeys, moduleEndsKeys), noteTable))
+	r := newAppRig(t, nil, nil, nil)
+	narrow(t, r.srv.URL, activatorUsers(), mintTable(agentMints, anyPersonReadsKeys))
 	botID, bot := r.user(t, "bot@example.com")
 	catID, cat := r.user(t, "cat@example.com") // a person no row names
 	annID, ann := r.user(t, "ann@example.com") // the person the row names
@@ -235,16 +238,13 @@ func TestAnAgentsKeyStaysPendingAndOnlyAPersonsFreshActivateMakesItWork(t *testi
 	}
 }
 
-// activatorUserTable is the table of user of the tests of an activate by a person who is not the key's actor: check A of the activate asks the activator's get
-// of the user the key acts as, so the rows let a person read a user (personReadsUsers).
-var activatorUserTable = tableOf("user", "", ownUserRow, personReadsUsers, moduleWritesUser, moduleEndsOthers, moduleReadsUsers)
-
 // A key a person made acts as that person, so its secret is shown to that person only (rg3s-2): the administrator the rows name to activate keys
 // is refused (403) for ann's pending key, though the row says yes, and the key stays pending with no value shown; ann herself activates it; and
 // the key an agent made is still activated by that administrator (the rows choose who installs an agent's key).
 func TestAPersonsKeyIsActivatedByItsOwnActorOnly(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(activatorUserTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, anyPersonReadsKeys, moduleEndsKeys), noteTable))
+	r := newAppRig(t, nil, nil, nil)
+	narrow(t, r.srv.URL, activatorUsers(), mintTable(agentMints, anyPersonReadsKeys))
 	botID, bot := r.user(t, "bot@example.com")
 	_, ann := r.user(t, "ann@example.com")
 	bobID, bob := r.user(t, "bob@example.com") // the administrator the row names
@@ -281,7 +281,8 @@ func TestAPersonsKeyIsActivatedByItsOwnActorOnly(t *testing.T) {
 // follows the rows, never a 400 unknown_reference that calls the live account absent. With the row that reads the user the same activate is 200.
 func TestAnActivatorWhoMayNotGetTheKeysUserIsRefusedNotToldItIsAbsent(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, anyPersonReadsKeys, moduleEndsKeys), noteTable))
+	r := newAppRig(t, nil, nil, nil)
+	narrow(t, r.srv.URL, mintTable(agentMints, anyPersonReadsKeys))
 	botID, bot := r.user(t, "bot@example.com")
 	bobID, bob := r.user(t, "bob@example.com")
 	r.edit.Store(func(p z0.Principal) z0.Principal {
@@ -316,7 +317,7 @@ func TestAnActivatorWhoMayNotGetTheKeysUserIsRefusedNotToldItIsAbsent(t *testing
 func TestAModuleDoMakesNoKey(t *testing.T) {
 	t.Parallel()
 	other, option := z0.WithPlugin(z0.Plugin{Name: "other", Handler: z0.Handler{Name: "other"}})
-	r := newAppRig(t, nil, nil, append(mintSeed("", ""), option))
+	r := mintRig(t, "", "", option)
 	annID, tk := r.user(t, "ann@example.com")
 	body := map[string]any{"name": "k", "kind": "agent", "scopes": "notes:read", "audience": resource}
 	ctx := r.app.Context(context.Background())

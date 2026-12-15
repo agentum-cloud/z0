@@ -11,7 +11,6 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
-	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
 // G5a, the sign-in mode of a client (Accounts.lean doors_of_mode, account_through_admitted_door, global_switch_bypasses, picked_mode_breaks,
@@ -23,12 +22,9 @@ import (
 func newProviderInviteRig(t *testing.T) *invRig {
 	t.Helper()
 	mails := make(inbox, 20)
-	_, plug := mail.New(mails.send)
-	flowMails := `{"key":"flow-creates-mail","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invite"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
-	peopleReadMail := `{"key":"people-read-mail","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
-	tables := []string{noteTable, tableOf("mail", "", moduleWritesMail, flowMails, peopleReadMail, mailEnds), tableOf("oauth_client", "", allowAllRow, visitorRow)}
 	r := &invRig{mails: mails}
-	r.tokRig = newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, append(providerSeed(tables...), plug), newKEK())
+	r.tokRig = newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, mails.send, nil, newKEK())
+	narrow(t, r.srv.URL, inviteMailTable, tableOf("oauth_client", "", allowAllRow, visitorRow))
 	_, tk := r.user(t, "admin@example.com")
 	r.admin = s(tk, "access_token")
 	setTable(t, r.srv.URL, "invitation", rowsTable("", inviteFlowRows, inviteAdminRow))

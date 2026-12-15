@@ -140,57 +140,7 @@ func newAppRig(t *testing.T, edit func(*identity.Config), send mail.Transport, a
 // newTracedRig is newAppRig on a pool whose statements tr sees (nil: none).
 func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config), send mail.Transport, appOpts []z0.Option, opts ...identity.Option) *tokRig {
 	t.Helper()
-	pool := identity.NewDB(t, tr)
-	if _, err := pool.Exec(context.Background(), `CREATE TABLE notes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
-		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
-	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true}
-	if edit != nil {
-		edit(&cfg)
-	}
-	if cfg.Issuer != "" {
-		cfg.SignupOpen = false // with the provider the mode of a client decides who signs up: the global switch is refused
-	}
-	m, err := identity.New(context.Background(), pool, cfg, append([]identity.Option{identity.WithScopes("notes:read", "notes:list", "notes:write", "notes:create", "users:read", "api_keys:read", "api_keys:list", "api_keys:update", "api_keys:patch", "api_keys:delete")}, opts...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
-	r := &tokRig{pool: pool, m: m}
-	if cfg.Issuer != "" {
-		addModeClient(t, pool, rigClientID, "open")
-		r.signupClient = rigClientID
-	}
-	verify := func(ctx context.Context, tok string) (z0.Principal, error) {
-		p, err := m.Verify(ctx, tok)
-		if f, ok := r.foreign.Load().(z0.Verifier); ok && errors.Is(err, z0.ErrInvalidToken) {
-			p, err = f(ctx, tok)
-		}
-		if k, ok := r.kind.Load().(z0.Kind); ok {
-			p.Kind = k
-		}
-		if f, ok := r.edit.Load().(func(z0.Principal) z0.Principal); ok && err == nil {
-			p = f(p)
-		}
-		if h, _ := r.hook.Load().(func()); err == nil && h != nil {
-			h()
-		}
-		return p, err
-	}
-	if appOpts == nil {
-		appOpts = seedFor(m, noteTable)
-	}
-	appOpts = append(appOpts, mailOptions(send)...)
-	app, err := z0.New(append(m.Resources(), Note{}), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer())), appOpts...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	r.app = app
-	r.srv = httptest.NewServer(app)
-	t.Cleanup(r.srv.Close)
-	return r
+	return buildRig(t, rigSpec{tr: tr, edit: edit, send: send, app: appOpts, opts: opts})
 }
 
 // ownRouteAction is the action of the user each OLD route of the account stands for (method and path of the route before P2d and P2e): POST
@@ -690,7 +640,8 @@ func TestRowsSeeTheDefaultEndOfAKey(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			noEnd := `{"key":"no-end","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"expires_at","eq":null}]},"then":{"effect":"deny"}}`
-			r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, personActivates, noEnd, moduleEndsKeys), noteTable), c.opts...)
+			r := newAppRig(t, nil, nil, nil, c.opts...)
+			narrow(t, r.srv.URL, identity.ShippedEntry("api_key", identity.Keep("own-read", "own-change", "own-change-key", "person-mints", "person-activates", "module-ends-keys"), identity.After(noEnd)))
 			_, tk := r.user(t, "ann@example.com")
 			r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, c.want)
 			if c.want != 201 {
@@ -745,10 +696,8 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 	for stored, revoked := range map[string]bool{"3600000": true, "61000": true, "60000": false} {
 		t.Run(stored, func(t *testing.T) {
 			t.Parallel()
-			kek := make([]byte, 32)
-			_, _ = rand.Read(kek)
-			// a provider: its seed has the operator's rows for the AddClient below
-			r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, providerSeed(noteTable), identity.WithKeyEncryptionKey(kek))
+			// a provider: its shipped rows have the operator's rows for the AddClient below
+			r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil, newKEK())
 			ctx := context.Background()
 			if _, err := r.pool.Exec(ctx, `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
 				created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, key text NOT NULL, value text NOT NULL, status text NOT NULL);
@@ -760,7 +709,7 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 				t.Fatal(err)
 			}
 			app, err := z0.New(append(r.m.Resources(), Note{}, SettingRow{}),
-				append(append([]z0.Option{r.m.Plugin()}, z0.WithPool(r.pool), withSettingsResource("setting_rows"), z0.WithAuth(resource, r.m.Verify, r.m.Issuer())), seedFor(r.m, noteTable)...)...)
+				r.m.Plugin(), z0.WithPool(r.pool), withSettingsResource("setting_rows"), z0.WithAuth(resource, r.m.Verify, r.m.Issuer())) // the rows are in force: the first app of the database took the seed
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -819,7 +768,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 		return z0.Principal{Actor: mallory, Scopes: []string{"api_keys:create", "api_keys:activate"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person, so the trigger's claim check is what refuses it
 			Claims: map[string]any{"token_kind": "access", "token_id": tokID, "auth_time": time.Now().Unix()}}, nil
 	}
-	app, err := z0.New(append(r.m.Resources(), Note{}), append(append([]z0.Option{r.m.Plugin()}, z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")), seedFor(r.m, noteTable)...)...)
+	app, err := z0.New(append(r.m.Resources(), Note{}), r.m.Plugin(), z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")) // the rows are in force: the rig's app took the seed
 	if err != nil {
 		t.Fatal(err)
 	}

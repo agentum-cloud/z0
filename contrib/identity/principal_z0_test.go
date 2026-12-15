@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -209,32 +208,11 @@ func TestPruneRacingRotationsDeletesNoLiveToken(t *testing.T) {
 // the next access token, with no option changed.
 func TestTheLifetimesAreSettingsWithTheOptionsAsDefaults(t *testing.T) {
 	t.Parallel()
-	pool := identity.NewDB(t, nil)
 	ctx := context.Background()
-	for _, q := range []string{
-		`CREATE TABLE overrides (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
-			created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, key text NOT NULL, value text NOT NULL, status text NOT NULL)`,
-		`CREATE UNIQUE INDEX overrides_key_key ON overrides (key) WHERE (deleted_at IS NULL)`,
-		`INSERT INTO overrides (id, version, created_at, updated_at, key, value, status) VALUES (gen_random_uuid(), 1, now(), now(), 'identity.token.access_ttl', '120000', 'active')`,
-	} {
-		if _, err := pool.Exec(ctx, q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true}, identity.WithAccessTTL(10*time.Minute), identity.WithRefreshTTL(48*time.Hour, 96*time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
-	app, err := z0.New(append(m.Resources(), Override{}), append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), withSettingsResource("overrides"), z0.WithSeed([]byte(`[`+tableOf("api_key", "", moduleEndsKeys)+`,`+tableOf("user", "", moduleWritesUser, moduleReadsUsers)+`]`)))...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	srv := httptest.NewServer(app)
-	t.Cleanup(srv.Close)
+	r := buildRig(t, rigSpec{stored: map[string]string{"identity.token.access_ttl": "120000"}, opts: []identity.Option{identity.WithAccessTTL(10 * time.Minute), identity.WithRefreshTTL(48*time.Hour, 96*time.Hour)}})
+	pool := r.pool
 	post := func(path, body string) (int, string) {
-		req, _ := http.NewRequest("POST", srv.URL+path, strings.NewReader(body))
+		req, _ := http.NewRequest("POST", r.srv.URL+path, strings.NewReader(body))
 		req.Host, req.Header = "localhost", http.Header{"Content-Type": {"application/json"}}
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -258,11 +236,4 @@ func TestTheLifetimesAreSettingsWithTheOptionsAsDefaults(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT extract(epoch FROM expires_at - created_at) FROM identity.token WHERE kind = 'refresh'`).Scan(&idle); err != nil || idle < 47*3600 || idle > 48*3600+60 {
 		t.Fatalf("the refresh life is %v s (%v), want the 48 hours of the option", idle, err)
 	}
-}
-
-// Override is the resource of the settings the app stores (the shape core reads, as contrib/settings declares it).
-type Override struct{ z0.Schema }
-
-func (Override) Fields() []z0.Field {
-	return []z0.Field{z0.String("key").MaxLen(100).Unique(), z0.String("value").MaxLen(100), z0.Enum("status").Values("active", "off").Default("active")}
 }

@@ -8,14 +8,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0"
@@ -40,48 +39,26 @@ type Probe struct{ z0.Schema }
 
 func (Probe) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
 
-type rig struct {
-	pool *pgxpool.Pool
-	m    *identity.Module
-	app  *z0.App
-	srv  *httptest.Server
-}
+// rig is the one rig whose tokens are also verify's (t-<id>, p-<id>), with Probe, which anyone may create, and the application's User when the
+// test gives it in place of the module's (user).
+type rig struct{ *tokRig }
 
-func newRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identity.Config)) *rig {
+func newRig(t *testing.T, user z0.Interface, ddl string) *rig {
 	t.Helper()
-	return newUsersRig(t, schemas, ddl, edit, userTable)
-}
-
-// newUsersRig is newRig with users as the table of user.
-func newUsersRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identity.Config), users string) *rig {
-	t.Helper()
-	pool := identity.NewDB(t, nil)
-	if _, err := pool.Exec(context.Background(), `CREATE TABLE probes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
-		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
+	sp := rigSpec{bare: true, schemas: []z0.Interface{Probe{}}, app: []z0.Option{z0.WithSeed([]byte("[" + tableOf("probe", "", allowAllRow) + "]"))},
+		ddl: `CREATE TABLE probes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
+		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`}
 	if ddl != "" {
-		if _, err := pool.Exec(context.Background(), ddl); err != nil {
-			t.Fatal(err)
+		sp.ddl += ";" + ddl
+	}
+	if user != nil {
+		sp.resources = func(rs []z0.Interface) []z0.Interface {
+			return append(slices.DeleteFunc(rs, func(i z0.Interface) bool { _, ok := i.(identity.User); return ok }), user)
 		}
 	}
-	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true}
-	if edit != nil {
-		edit(&cfg)
-	}
-	m, err := identity.New(context.Background(), pool, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
-	app, err := z0.New(append(schemas, Probe{}, identity.Session{}, identity.APIKey{}, identity.Invitation{}, identity.LoginIdentity{}), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, verify, "https://idp.example")), seedOf(users, tableOf("api_key", "", moduleEndsKeys), tableOf("probe", "", allowAllRow))...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	srv := httptest.NewServer(app)
-	t.Cleanup(srv.Close)
-	return &rig{pool, m, app, srv}
+	r := buildRig(t, sp)
+	r.foreign.Store(z0.Verifier(verify))
+	return &rig{r}
 }
 
 func (r *rig) do(t *testing.T, method, path, token, body string, hdr ...string) (int, string, http.Header) {
@@ -107,7 +84,7 @@ func (r *rig) do(t *testing.T, method, path, token, body string, hdr ...string) 
 // TestUserThroughZ0: a row the module wrote reads like a row z0 wrote, and nobody reads or writes another's.
 func TestUserThroughZ0(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, r0(), "", nil)
+	r := newRig(t, nil, "")
 	ann, err := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", false)
 	if err != nil {
 		t.Fatal(err)
@@ -179,8 +156,6 @@ func TestUserThroughZ0(t *testing.T) {
 	}
 }
 
-func r0() []z0.Interface { return []z0.Interface{identity.User{}} }
-
 // bearer adds a token to every request of a client.
 type bearer struct{ tok string }
 
@@ -193,7 +168,7 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 // TestUserThroughMCP: an agent with another user's token gets no record and no list, and cannot write.
 func TestUserThroughMCP(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, r0(), "", nil)
+	r := newRig(t, nil, "")
 	ann, _ := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", false)
 	bob, _ := r.m.CreateUser(r.app.Context(context.Background()), "bob@example.com", false)
 	ctx := context.Background()
@@ -245,7 +220,8 @@ func (User) Hook() z0.Hook {
 // person's actions are 403 and a PATCH of a member is 400, as with the module's Hook.
 func TestAnAppUserHookCannotOpenAMember(t *testing.T) {
 	t.Parallel()
-	r := newUsersRig(t, []z0.Interface{User{}}, `ALTER TABLE users ADD COLUMN display_name text`, nil, tableOf("user", "", allowAllRow))
+	r := newRig(t, User{}, `ALTER TABLE users ADD COLUMN display_name text`)
+	narrow(t, r.srv.URL, tableOf("user", "", allowAllRow))
 	ann, err := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", true)
 	if err != nil {
 		t.Fatal(err)
@@ -276,7 +252,7 @@ func TestAnAppUserHookCannotOpenAMember(t *testing.T) {
 // TestUserExtendedByEmbedding: the application's User, with a field of its own, is served, and the rows judge it.
 func TestUserExtendedByEmbedding(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, []z0.Interface{User{}}, `ALTER TABLE users ADD COLUMN display_name text`, nil)
+	r := newRig(t, User{}, `ALTER TABLE users ADD COLUMN display_name text`)
 	ann, _ := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", false)
 	bob, _ := r.m.CreateUser(r.app.Context(context.Background()), "bob@example.com", false)
 	if code, body, _ := r.do(t, "GET", "/users/"+ann.ID, "t-"+ann.ID, ""); code != 200 || !strings.Contains(body, `"email":"ann@example.com"`) {
@@ -345,7 +321,7 @@ type Bare struct{ identity.User }
 // TestOpenAPI: the users resource has no hash column, and both routes are described with no security requirement.
 func TestOpenAPI(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, r0(), "", nil)
+	r := newRig(t, nil, "")
 	code, body, _ := r.do(t, "GET", "/openapi.json", "t-x", "")
 	if code != 200 {
 		t.Fatalf("%d %s", code, body)

@@ -6,6 +6,8 @@ package identity_test
 import (
 	"context"
 	"testing"
+
+	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 // Law: RefScope.mint_cases. A login narrowed to notes:read, api_keys:create and api_keys:activate mints a key with no users:read: the minter
@@ -13,7 +15,7 @@ import (
 // of user still judge the get of the minter's own record. A body that names actor_id stays a 422 (the module's own refusal).
 func TestANarrowedLoginMintsWithNoReadOfUsers(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, mintSeed("", ""))
+	r := mintRig(t, "", "")
 	ann, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate}' WHERE kind = 'access'`); err != nil {
@@ -33,7 +35,8 @@ func TestANarrowedLoginMintsWithNoReadOfUsers(t *testing.T) {
 // Ref the Hook fills as they judge one the body names (a 400, the answer of an absent target).
 func TestRowsThatHideTheMintersUserRefuseTheMint(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(tableOf("api_key", "", allowAllRow), tableOf("note", "", allowAllRow), tableOf("user", "", moduleWritesUser, moduleReadsUsers)))
+	r := newAppRig(t, nil, nil, nil)
+	narrow(t, r.srv.URL, tableOf("api_key", "", allowAllRow), tableOf("note", "", allowAllRow), identity.ShippedEntry("user", identity.Drop("own-record")))
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate,users:read}' WHERE kind = 'access'`); err != nil {

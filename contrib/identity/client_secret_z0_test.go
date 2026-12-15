@@ -5,11 +5,9 @@ package identity_test
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -53,39 +51,23 @@ func newSecretRigWith(t *testing.T, extra []z0.Option, own bool, clientRows ...s
 	if clientRows == nil {
 		clientRows = []string{moduleDeletesClients, allowAllRow, visitorRow}
 	}
-	pool := identity.NewDB(t, nil)
-	opts := []z0.Option{}
-	if own {
-		if _, err := pool.Exec(context.Background(), `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
-			created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, key text NOT NULL, value text NOT NULL, status text NOT NULL);
-			CREATE UNIQUE INDEX setting_rows_key_key ON setting_rows (key) WHERE deleted_at IS NULL`); err != nil {
-			t.Fatal(err)
+	sp := rigSpec{
+		edit: func(c *identity.Config) {
+			c.Issuer, c.TrustedProxies = "http://localhost", []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
+		},
+		opts:   []identity.Option{newKEK()},
+		module: func(m *identity.Module) { m.SetRegistration(true, 100, 100) },
+		app:    extra,
+	}
+	if own { // the app declares the secrets itself, beside the settings it stores
+		sp.stored = map[string]string{}
+		sp.resources = func(rs []z0.Interface) []z0.Interface {
+			return append(slices.DeleteFunc(rs, func(i z0.Interface) bool { _, ok := i.(identity.OAuthClientSecret); return ok }), identity.OAuthClientSecret{})
 		}
-		opts = append(opts, withSettingsResource("setting_rows"))
 	}
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
-	cfg := identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
-	m, err := identity.New(context.Background(), pool, cfg, identity.WithScopes("notes:read", "notes:write"), identity.WithKeyEncryptionKey(kek))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
-	m.SetRegistration(true, 100, 100)
-	addModeClient(t, pool, rigClientID, "open")
-	resources := m.Resources()
-	if own {
-		resources = append(slices.DeleteFunc(resources, func(i z0.Interface) bool { _, ok := i.(identity.OAuthClientSecret); return ok }), identity.OAuthClientSecret{}, SettingRow{})
-	}
-	app, err := z0.New(resources, append(append(append(append([]z0.Option{m.Plugin()}, opts...), z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
-		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", clientRows...), tableOf("oauth_client_secret", "", personWritesSecrets))...), extra...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	r := &regRig{pool: pool, m: m, srv: httptest.NewServer(app), signupClient: rigClientID}
-	t.Cleanup(r.srv.Close)
-	return r
+	r := buildRig(t, sp)
+	narrow(t, r.srv.URL, tableOf("oauth_client", "", clientRows...), tableOf("oauth_client_secret", "", personWritesSecrets))
+	return &regRig{pool: r.pool, m: r.m, srv: r.srv, signupClient: r.signupClient}
 }
 
 // asClient is the /token answer of a request for a code that is no code, made as the client id with the secret: 400 invalid_grant means the

@@ -1,0 +1,131 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity_test
+
+import (
+	"context"
+	"errors"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
+)
+
+// The one rig. Every test app of this package is built here: the module over a database of its own (testdata/schema.sql and the migrations), the
+// resources of the module and the test's Note, and the shipped rows (identity.ShippedSeed: testdata/tables.json for the resources the module
+// declares, and the module's own seed of session, invitation and login_identity, which its plugin brings). A test whose subject needs a table
+// narrower or wider than the shipped one puts it in force through the API of the app (narrow, setTable) over this rig; none seeds a table by hand.
+
+// notesDDL is the table of Note, the test's own resource.
+const notesDDL = `CREATE TABLE notes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
+	created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`
+
+// settingRowsDDL is the table of SettingRow, the resource that holds the stored settings.
+const settingRowsDDL = `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
+	created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, key text NOT NULL, value text NOT NULL, status text NOT NULL);
+	CREATE UNIQUE INDEX setting_rows_key_key ON setting_rows (key) WHERE deleted_at IS NULL`
+
+// rigSpec is what a test chooses of the rig. The zero value is the module with no provider, the mail plugin off, and the module's declared scopes.
+type rigSpec struct {
+	tr   pgx.QueryTracer // the statements of the pool, seen by a tracer (nil: none)
+	edit func(*identity.Config)
+	send mail.Transport // the mail plugin's Transport (nil: no mail plugin)
+	app  []z0.Option    // options of the app besides the module's, the rows and the mail
+	opts []identity.Option
+	// stored makes the app read its settings from the table setting_rows (SettingRow): the values given are rows of it before the module starts.
+	stored map[string]string
+	bare   bool // the module declares no scope (no WithScopes)
+	// module is called on the module before the app is built on it (a switch only the module has: SetRegistration).
+	module func(*identity.Module)
+	// resources changes the resources of the app from the module's own (an app that declares one of them itself).
+	resources func([]z0.Interface) []z0.Interface
+	schemas   []z0.Interface // resources of the test besides Note
+	ddl       string         // statements run on the database before the module starts (the tables of schemas)
+}
+
+// rigScopes are the scopes the rig's module declares.
+var rigScopes = []string{"notes:read", "notes:list", "notes:write", "notes:create", "users:read", "api_keys:read", "api_keys:list", "api_keys:update", "api_keys:patch", "api_keys:delete"}
+
+func buildRig(t *testing.T, sp rigSpec) *tokRig {
+	t.Helper()
+	ctx := context.Background()
+	pool := identity.NewDB(t, sp.tr)
+	schemas, app := append([]z0.Interface{Note{}}, sp.schemas...), sp.app
+	ddl := notesDDL
+	if sp.ddl != "" {
+		ddl += ";" + sp.ddl
+	}
+	if sp.stored != nil {
+		ddl += ";" + settingRowsDDL
+		schemas = append(schemas, SettingRow{})
+		app = append([]z0.Option{withSettingsResource("setting_rows")}, app...)
+	}
+	if _, err := pool.Exec(ctx, ddl); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range sp.stored {
+		if _, err := pool.Exec(ctx, `INSERT INTO setting_rows (id, version, created_at, updated_at, key, value, status) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, 'active')`, k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true}
+	if sp.edit != nil {
+		sp.edit(&cfg)
+	}
+	if cfg.Issuer != "" {
+		cfg.SignupOpen = false // with the provider the mode of a client decides who signs up: the global switch is refused
+	}
+	opts := sp.opts
+	if !sp.bare {
+		opts = append([]identity.Option{identity.WithScopes(rigScopes...)}, opts...)
+	}
+	m, err := identity.New(ctx, pool, cfg, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	if sp.module != nil {
+		sp.module(m)
+	}
+	r := &tokRig{pool: pool, m: m}
+	if cfg.Issuer != "" {
+		addModeClient(t, pool, rigClientID, "open")
+		r.signupClient = rigClientID
+	}
+	verify := func(ctx context.Context, tok string) (z0.Principal, error) {
+		p, err := m.Verify(ctx, tok)
+		if f, ok := r.foreign.Load().(z0.Verifier); ok && errors.Is(err, z0.ErrInvalidToken) {
+			p, err = f(ctx, tok)
+		}
+		if k, ok := r.kind.Load().(z0.Kind); ok {
+			p.Kind = k
+		}
+		if f, ok := r.edit.Load().(func(z0.Principal) z0.Principal); ok && err == nil {
+			p = f(p)
+		}
+		if h, _ := r.hook.Load().(func()); err == nil && h != nil {
+			h()
+		}
+		return p, err
+	}
+	all := append([]z0.Option{m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer()), identity.ShippedSeed(m, noteTable)}, app...)
+	all = append(all, mailOptions(sp.send)...)
+	resources := m.Resources()
+	if sp.resources != nil {
+		resources = sp.resources(resources)
+	}
+	a, err := z0.New(append(resources, schemas...), all...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	r.app = a
+	r.srv = httptest.NewServer(a)
+	t.Cleanup(r.srv.Close)
+	return r
+}

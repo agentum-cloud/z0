@@ -4,39 +4,21 @@
 package identity_test
 
 import (
-	"context"
-	"crypto/rand"
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 // providerApp starts a z0 app with the provider on, and returns a getter that goes through the app's real server.
 func providerApp(t *testing.T, issuer string) (m *identity.Module, get func(path string) (int, string, http.Header)) {
 	t.Helper()
-	pool := identity.NewDB(t, nil)
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
-	m, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: issuer}, identity.WithKeyEncryptionKey(kek))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
-	app, err := z0.New(m.Resources(), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, verify, m.Issuer())), providerSeed()...)...)
-	if err != nil {
-		t.Fatalf("the provider does not mount in z0: %v", err)
-	}
-	t.Cleanup(app.Close)
-	srv := httptest.NewServer(app)
-	t.Cleanup(srv.Close)
-	return m, func(path string) (int, string, http.Header) {
-		req, _ := http.NewRequest("GET", srv.URL, nil)
+	r := buildRig(t, rigSpec{bare: true, edit: func(c *identity.Config) { c.Issuer = issuer }, opts: []identity.Option{newKEK()}})
+	return r.m, func(path string) (int, string, http.Header) {
+		req, _ := http.NewRequest("GET", r.srv.URL, nil)
 		req.URL.Opaque = path // sent as it is: no cleaning of a dot-dot by the client
 		req.Host = "localhost"
 		res, err := http.DefaultClient.Do(req)

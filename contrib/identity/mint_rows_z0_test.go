@@ -4,8 +4,6 @@
 package identity_test
 
 import (
-	"crypto/rand"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -14,24 +12,24 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// mintSeed is a seed whose api_key table has rows (before an allow-all row) and whose note table allows everything.
-func mintSeed(inputs, rows string) []z0.Option {
-	allow := `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
-	table := func(name, inputs, rows string) string {
-		return `{"name":"` + name + `","resource":"` + name + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],` +
-			`"default":{"effect":"deny"},"inputs":[` + inputs + `],"rows":[` + rows + `]}}`
-	}
+// mintRig is a rig whose api_key table has rows (before an allow-all row, with the inputs given) and whose note table allows everything: the
+// tables of the test, put in force over the shipped ones.
+func mintRig(t *testing.T, inputs, rows string, appOpts ...z0.Option) *tokRig {
+	t.Helper()
+	r := newAppRig(t, nil, nil, appOpts)
+	keys := []string{allowAllRow}
 	if rows != "" {
-		rows += ","
+		keys = []string{rows, allowAllRow}
 	}
-	return []z0.Option{z0.WithSeed([]byte(`[` + table("api_key", inputs, rows+allow) + `,` + table("note", "", allow) + `,` + table("user", "", ownUserRow+","+personReadsUsers+","+moduleWritesUser+","+moduleReadsUsers) + `]`))}
+	narrow(t, r.srv.URL, tableOf("api_key", inputs, keys...), tableOf("note", "", allowAllRow), activatorUsers())
+	return r
 }
 
 // The mint is a create of api_key judged by its table: a deny row refuses it with that row; the digest is in api_keys.digest and never
 // in the answer (the key is).
 func TestMintIsJudgedByTheTable(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, mintSeed("", `{"key":"no-service","when":{"field":"kind","eq":"service"},"then":{"effect":"deny"}}`))
+	r := mintRig(t, "", `{"key":"no-service","when":{"field":"kind","eq":"service"},"then":{"effect":"deny"}}`)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	out := r.mint(t, acc, keyBody("agent"), 201)
@@ -55,7 +53,7 @@ func TestMintIsJudgedByTheTable(t *testing.T) {
 // Under an allow-all table the limits Go keeps (plan §2.2) still refuse, and a scope refusal carries the RFC 9728 challenge.
 func TestMintLimitsUnderAnAllowAllTable(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, mintSeed("", ""))
+	r := mintRig(t, "", "")
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	key := s(r.mint(t, acc, keyBody("agent", "notes:read"), 201), "key")
@@ -86,14 +84,7 @@ func TestMintLimitsUnderAnAllowAllTable(t *testing.T) {
 // refused by that row, and the person lists their connected applications.
 func TestTheTablesOfTheREADME(t *testing.T) {
 	t.Parallel()
-	tables, err := os.ReadFile("testdata/tables.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil,
-		[]z0.Option{z0.WithSeed(tables)}, identity.WithKeyEncryptionKey(kek))
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil, newKEK())
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	for range 100 {
@@ -110,8 +101,8 @@ func TestTheTablesOfTheREADME(t *testing.T) {
 // The key-limit row counts the live keys in the write's own transaction: two mints at the limit minus one, exactly one succeeds.
 func TestMintKeyLimitRowUnderConcurrency(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, mintSeed(`{"name":"live","value":{"count":{"resource":"api_key","where":{"field":"actor_id","eq":{"ref":"$record.actor_id"}}}}}`,
-		`{"key":"key-limit","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.live","gte":2}]},"then":{"effect":"deny"}}`))
+	r := mintRig(t, `{"name":"live","value":{"count":{"resource":"api_key","where":{"field":"actor_id","eq":{"ref":"$record.actor_id"}}}}}`,
+		`{"key":"key-limit","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.live","gte":2}]},"then":{"effect":"deny"}}`)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	r.mint(t, acc, keyBody("agent"), 201)

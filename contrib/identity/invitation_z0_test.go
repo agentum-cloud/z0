@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
 )
@@ -41,17 +40,15 @@ type invRig struct {
 func newInviteRig(t *testing.T, withMail bool, extra ...string) *invRig {
 	t.Helper()
 	mails := make(inbox, 20)
-	tables := []string{noteTable}
-	opts := []z0.Option{}
+	var send mail.Transport
+	tables := extra
 	if withMail {
-		_, plug := mail.New(mails.send)
-		flowMails := `{"key":"flow-creates-mail","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invite"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
-		peopleReadMail := `{"key":"people-read-mail","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
-		tables = append(tables, tableOf("mail", "", moduleWritesMail, flowMails, peopleReadMail, mailEnds))
-		opts = append(opts, plug)
+		send = mails.send
+		tables = append([]string{inviteMailTable}, extra...)
 	}
 	r := &invRig{mails: mails}
-	r.tokRig = newAppRig(t, nil, nil, append(ownSeed(append(tables, extra...)...), opts...))
+	r.tokRig = newAppRig(t, nil, send, nil)
+	narrow(t, r.srv.URL, tables...)
 	_, tk := r.user(t, "admin@example.com")
 	r.admin = s(tk, "access_token")
 	setTable(t, r.srv.URL, "invitation", rowsTable("", inviteFlowRows, inviteAdminRow))
@@ -62,6 +59,11 @@ const (
 	moduleWritesMail = `{"key":"identity-creates-mail","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 	mailEnds         = `{"key":"mail-ends-mail","when":{"all":[{"field":"$request.handler","eq":"mail"},{"field":"$request.action","in":["patch","update"]}]},"then":{"effect":"allow"}}`
 )
+
+// inviteMailTable is the table of mail of an app that sends invitations: the module's and the flow's creates, a person's reads, the plugin's end.
+var inviteMailTable = tableOf("mail", "", moduleWritesMail,
+	`{"key":"flow-creates-mail","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invite"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`,
+	`{"key":"people-read-mail","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`, mailEnds)
 
 // invite makes an invitation as the admin and returns its id and the token the mail carried.
 func (r *invRig) invite(t *testing.T, email string) (id, token string) {

@@ -152,8 +152,8 @@ func TestSecurityNoticeNeedsNoSlot(t *testing.T) {
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestARefusedMailIsAnError(t *testing.T) {
 	out := identity.CaptureLogs(t)
-	_, plug := mail.New(func(context.Context, mail.Message) error { return nil })
-	r := newAppRig(t, nil, nil, append(ownSeed(noteTable, tableOf("mail", "", mailEnds)), plug))
+	r := newAppRig(t, nil, func(context.Context, mail.Message) error { return nil }, nil)
+	narrow(t, r.srv.URL, tableOf("mail", "", mailEnds)) // the rows of mail refuse the module's create
 	if _, err := identity.AddUser(context.Background(), r.pool, "refused@example.com", "correct horse battery"); err != nil {
 		t.Fatal(err)
 	}

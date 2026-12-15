@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"github.com/agentum-cloud/z0/contrib/mail"
 	"net/http"
 	"net/url"
 	"slices"
@@ -16,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/contrib/mail"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
@@ -47,7 +48,7 @@ type offboard struct {
 func newOffboard(t *testing.T, extra ...string) *offboard {
 	t.Helper()
 	mails := make(inbox, 32)
-	l := newLeavingMail(t, mails.send, ownSeed(noteTable, tableOf("oauth_grant", "", ownGrants, moduleEndsGrants)))
+	l := newLeavingOwn(t, mails.send, nil)
 	o := &offboard{l, mails}
 	o.rows(t, append([]string{offboardRow(l.bob)}, extra...)...)
 	return o

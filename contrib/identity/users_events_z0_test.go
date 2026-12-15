@@ -106,7 +106,7 @@ func (r *tokRig) newest(t *testing.T, before int, op, id string, version int, ac
 func eventRig(t *testing.T, ev *userEvents, tr pgx.QueryTracer, more ...z0.Option) *mfaRig {
 	t.Helper()
 	mails := make(inbox, 20)
-	opts := append(append(ownSeed(noteTable), ev.option()), more...)
+	opts := append([]z0.Option{ev.option()}, more...)
 	return &mfaRig{tokRig: newTracedRig(t, tr, nil, mails.send, opts, newKEK()), mails: mails, email: "ann@example.com", pw: "my own password 1"}
 }
 
@@ -572,7 +572,7 @@ func TestCreateUserEvent(t *testing.T) {
 	t.Parallel()
 	ev := &userEvents{}
 	var mod atomic.Pointer[identity.Module]
-	r := newAppRig(t, nil, nil, append(seedOf(userTable, keyTable, noteTable), ev.option(), makeRoute(&mod))) // POST /mk makes the user from the request's context
+	r := newAppRig(t, nil, nil, []z0.Option{ev.option(), makeRoute(&mod)}) // POST /mk makes the user from the request's context
 	mod.Store(r.m)
 	ann, tk := r.user(t, "ann@example.com")
 	before := len(r.userRows(t))
@@ -590,7 +590,8 @@ func TestCreateUserEvent(t *testing.T) {
 // that leaves it alone goes through); a create that carries it is refused.
 func TestMFAConfirmedAtReadOnly(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", allowAllRow), keyTable, noteTable), newKEK())
+	r := newAppRig(t, nil, nil, nil, newKEK())
+	narrow(t, r.srv.URL, tableOf("user", "", allowAllRow))
 	id, tk := r.user(t, "ann@example.com")
 	access := s(tk, "access_token")
 	r.confirmed(t, access)
@@ -624,7 +625,7 @@ func TestMFAConfirmedAtReadOnly(t *testing.T) {
 // A row of session reads mfa_confirmed_at through count(user ...): the user whose factor is confirmed is let in, the one with none is not.
 func TestSessionRowReadsMFAConfirmedAt(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, ownSeed(noteTable), newKEK())
+	r := newAppRig(t, nil, nil, nil, newKEK())
 	r.user(t, "with@example.com")
 	r.user(t, "without@example.com")
 	r.sql(t, `UPDATE users SET mfa_confirmed_at = now() WHERE email = 'with@example.com'`)

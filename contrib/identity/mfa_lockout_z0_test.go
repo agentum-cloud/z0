@@ -7,17 +7,14 @@ package identity_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"log/slog"
-	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
@@ -288,28 +285,7 @@ func TestMFAConcurrentWrongCodes(t *testing.T) {
 // The cap is a live setting: a stored value changed while the module runs locks and unlocks.
 func TestMFAMaxFailuresIsALiveSetting(t *testing.T) {
 	t.Parallel()
-	pool := identity.NewDB(t, nil)
-	ctx := context.Background()
-	r := &tokRig{pool: pool}
-	for _, q := range []string{
-		`CREATE TABLE overrides (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
-			created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, key text NOT NULL, value text NOT NULL, status text NOT NULL)`,
-		`CREATE UNIQUE INDEX overrides_key_key ON overrides (key) WHERE (deleted_at IS NULL)`,
-	} {
-		r.sql(t, q)
-	}
-	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true}, newKEK())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
-	app, err := z0.New(append(m.Resources(), Override{}), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), withSettingsResource("overrides")), seedFor(m)...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	r.m, r.srv = m, httptest.NewServer(app)
-	t.Cleanup(r.srv.Close)
+	r := buildRig(t, rigSpec{opts: []identity.Option{newKEK()}, stored: map[string]string{}})
 	_, tk := r.user(t, "ann@example.com")
 	tok := s(tk, "access_token")
 	secret, _ := r.confirmed(t, tok)
@@ -317,10 +293,10 @@ func TestMFAMaxFailuresIsALiveSetting(t *testing.T) {
 	if r.locked(t, tok) {
 		t.Fatal("two wrong codes under the default cap of 10: locked")
 	}
-	r.sql(t, `INSERT INTO overrides VALUES (gen_random_uuid(), 1, now(), now(), NULL, NULL, NULL, NULL, NULL, NULL, 'identity.mfa.max_failures', '2', 'active')`)
+	r.sql(t, `INSERT INTO setting_rows VALUES (gen_random_uuid(), 1, now(), now(), NULL, NULL, NULL, NULL, NULL, NULL, 'identity.mfa.max_failures', '2', 'active')`)
 	settle()
 	r.remove(t, tok, r.code(t, secret, 0), 403, "factor_locked") // the lowered cap holds the two failures the row has: no code is judged, the right one too
-	r.sql(t, `UPDATE overrides SET value = '3'`)
+	r.sql(t, `UPDATE setting_rows SET value = '3'`)
 	settle()
 	r.remove(t, tok, r.code(t, secret, 3), 403, "invalid_code") // two failures are under the raised cap: the wrong code is judged, and its count reaches it
 	if !r.locked(t, tok) {

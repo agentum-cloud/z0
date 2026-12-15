@@ -21,7 +21,8 @@ import (
 func TestTheActivateOfAKeyHasTheGateOfTheMint(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable)) // the person's create stays pending
+	r := newAppRig(t, nil, nil, nil)
+	narrow(t, r.srv.URL, mintTable()) // the person's create stays pending
 	annID, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	var ids [6]string // one pending key for each attempt, so that a case that got through does not hide the next
@@ -92,7 +93,8 @@ func TestTheActivateOfAKeyHasTheGateOfTheMint(t *testing.T) {
 func TestAKeyIsNotActivatedByATokenRevokedBeforeTheWriteEnds(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	r := newAppRig(t, nil, nil, seedOf(activatorUserTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, agentMints, moduleEndsKeys), noteTable))
+	r := newAppRig(t, nil, nil, nil)
+	narrow(t, r.srv.URL, activatorUsers(), mintTable(agentMints))
 	botID, tk := r.user(t, "bot@example.com") // the minter: an agent, whose key a person may activate (a person's own key is its actor's alone)
 	r.edit.Store(func(p z0.Principal) z0.Principal {
 		if p.Actor == botID {
@@ -152,7 +154,8 @@ func TestAKeyIsNotActivatedByATokenRevokedBeforeTheWriteEnds(t *testing.T) {
 func TestTheTriggerOfTheMinterChecksTheActivate(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable))
+	r := newAppRig(t, nil, nil, nil)
+	narrow(t, r.srv.URL, mintTable())
 	annID, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	first, second := s(r.mint(t, acc, keyBody("agent"), 201), "id"), s(r.mint(t, acc, keyBody("agent"), 201), "id")
@@ -196,7 +199,8 @@ func TestTheHookRefusesAnActivateTheModuleDidNotGate(t *testing.T) {
 func TestAKeyForADisabledUserIsRefusedByTheTrigger(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable))
+	r := newAppRig(t, nil, nil, nil)
+	narrow(t, r.srv.URL, mintTable())
 	annID, tk := r.user(t, "ann@example.com")
 	pending := s(r.mint(t, s(tk, "access_token"), keyBody("agent"), 201), "id")
 	var token string

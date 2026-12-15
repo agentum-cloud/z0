@@ -5,7 +5,6 @@ package identity_test
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
@@ -31,23 +29,23 @@ func (k *keyRows) table() string {
 			actions = append(actions, `"`+a+`"`)
 		}
 	}
-	return rowsTable("", `{"key":"flags","when":{"field":"$request.action","in":[`+strings.Join(actions, ",")+`]},"then":{"effect":"allow"}}`, moduleSigns(moduleKeys))
+	return identity.Shipped("signing_key", identity.Before(`{"key":"flags","when":{"field":"$request.action","in":[`+strings.Join(actions, ",")+`]},"then":{"effect":"allow"}}`))
 }
 
-// seed is the option of the tables of the app, and puts the table of signing_key in force at each change of a flag once the app runs.
-func (k *keyRows) seed(t *testing.T, extra ...string) []z0.Option {
+// bind puts the table of signing_key the flags say in force over the shipped one, through the API of the app at url, and again at each change of
+// a flag.
+func (k *keyRows) bind(t *testing.T, url string) {
+	k.url = url
 	sync := func() { setTable(t, k.url, "signing_key", k.table()) }
 	k.create.sync, k.rotate.sync, k.retire.sync = sync, sync, sync
-	return providerSeed(append(extra, `{"name":"signing_key","resource":"signing_key","table":`+k.table()+`}`)...)
+	sync()
 }
 
 func keysRig(t *testing.T) (*tokRig, *keyRows, string) {
 	t.Helper()
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
 	rows := &keyRows{}
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, rows.seed(t, noteTable), identity.WithKeyEncryptionKey(kek))
-	rows.url = r.srv.URL
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil, newKEK())
+	rows.bind(t, r.srv.URL)
 	_, tk := r.user(t, "ann@example.com")
 	return r, rows, s(tk, "access_token")
 }
@@ -237,9 +235,8 @@ func TestAKeyIsOnlyAddedAndRotated(t *testing.T) {
 // empty PATCH is refused, and the sealed key stays as it was.
 func TestRewrapIsAnOnlyAction(t *testing.T) {
 	t.Parallel()
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, providerSeed(noteTable, tableOf("signing_key", "", allowAllRow)), identity.WithKeyEncryptionKey(kek))
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil, newKEK())
+	narrow(t, r.srv.URL, tableOf("signing_key", "", allowAllRow))
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	var id, sealed string
@@ -262,9 +259,8 @@ func TestRewrapIsAnOnlyAction(t *testing.T) {
 // whose sealed private key does not open is 403, never the open's error, and the Hook did not open the key.
 func TestAPersonsRewrapIsRefusedBeforeTheKeyIsOpened(t *testing.T) {
 	t.Parallel()
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, providerSeed(noteTable, tableOf("signing_key", "", allowAllRow)), identity.WithKeyEncryptionKey(kek))
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil, newKEK())
+	narrow(t, r.srv.URL, tableOf("signing_key", "", allowAllRow))
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	var id string

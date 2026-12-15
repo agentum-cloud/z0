@@ -5,7 +5,6 @@ package identity_test
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
@@ -38,23 +36,8 @@ var clientRows = map[any]string{
 
 func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 	t.Helper()
-	pool := identity.NewDB(t, nil)
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
-	cfg := identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
-	m, err := identity.New(context.Background(), pool, cfg, identity.WithScopes("notes:read", "notes:write"), identity.WithKeyEncryptionKey(kek))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
-	m.SetRegistration(on, rate, maxClients)
-	addModeClient(t, pool, rigClientID, "open")
-	r := &regRig{pool: pool, m: m, signupClient: rigClientID}
-	app, err := z0.New(m.Resources(), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, withOwner(m.Verify), m.Issuer())),
-		ownSeed(tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client", "", seededClientRows), tableOf("oauth_client_secret", "", personWritesSecrets))...)...) // a client's delete ends its secret: a person's rows must let them
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := newRegistrationRig(t, on, rate, maxClients)
+	narrow(t, r.srv.URL, tableOf("oauth_grant", "", moduleEndsGrants), tableOf("oauth_client_secret", "", personWritesSecrets)) // a client's delete ends its secret: a person's rows must let them
 	r.mode.sync = func() {
 		tb, ok := clientRows[r.mode.Load()]
 		if !ok {
@@ -62,55 +45,36 @@ func newRegRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 		}
 		setTable(t, r.srv.URL, "oauth_client", tb)
 	}
-	t.Cleanup(app.Close)
-	r.srv = httptest.NewServer(app)
-	t.Cleanup(r.srv.Close)
 	return r
+}
+
+// newRegistrationRig is the one rig with the provider, a key encryption key, the trusted proxy of the tests and the registration switched as
+// given (on, its throttle and its cap), as a regRig.
+func newRegistrationRig(t *testing.T, on bool, rate, maxClients int) *regRig {
+	t.Helper()
+	r := buildRig(t, rigSpec{
+		edit: func(c *identity.Config) {
+			c.Issuer, c.TrustedProxies = "http://localhost", []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
+		},
+		opts:   []identity.Option{newKEK()},
+		module: func(m *identity.Module) { m.SetRegistration(on, rate, maxClients) },
+	})
+	return &regRig{pool: r.pool, m: r.m, srv: r.srv, signupClient: r.signupClient}
 }
 
 // visitorRow admits a visitor's create: the open registration an operator writes (docs/identity.md).
 const visitorRow = `{"key":"visitor","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 
 // grantsTable lets a signed-in actor give and end a grant (a consent), as the rig's grants switch does.
-const grantsTable = `{"name":"grants","resource":"oauth_grant","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
-	`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[{"key":"signed","when":{"field":"$actor.present","eq":true},"then":{"effect":"allow"}},` + moduleEndsGrants + `]}}`
+var grantsTable = tableOf("oauth_grant", "", `{"key":"signed","when":{"field":"$actor.present","eq":true},"then":{"effect":"allow"}}`, moduleEndsGrants)
 
-// newSeededRegRig is a regRig with registration on, rate and maxClients its limits, whose permission tables are the one row of
-// oauth_client given and the tables more (WithSeed), with no Go rule: a visitor's write is admitted only by a row.
+// newSeededRegRig is a regRig with registration on, rate and maxClients its limits, whose table of oauth_client is the row given before the shipped
+// rows of the module (its delete and its get of a client), and the tables more, put in force over the shipped ones: a visitor's write is admitted
+// only by a row.
 func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...string) *regRig {
 	t.Helper()
-	pool := identity.NewDB(t, nil) // its schema has the owner table the seed writes to
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
-	cfg := identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
-	m, err := identity.New(context.Background(), pool, cfg, identity.WithScopes("notes:read", "notes:write"), identity.WithKeyEncryptionKey(kek))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
-	m.SetRegistration(true, rate, maxClients)
-	addModeClient(t, pool, rigClientID, "open")
-	if !tabled(more, "oauth_grant") {
-		more = append(more, tableOf("oauth_grant", "", moduleEndsGrants)) // the row the start of a provider's app needs
-	}
-	if !tabled(more, "signing_key") {
-		more = append(more, tableOf("signing_key", "", moduleSigns(moduleKeys)))
-	}
-	if !tabled(more, "api_key") {
-		more = append(more, tableOf("api_key", "", moduleEndsKeys)) // every app of the module has the row for the module's delete of a key
-	}
-	if !tabled(more, "user") {
-		more = append(more, tableOf("user", "", moduleWritesUser, moduleReadsUsers)) // and for the person's own writes of their user, and the module's read of one
-	}
-	seed := `[{"name":"registration","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
-		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + row + `,` + moduleDeletesClients + `,` + identityReadsClients + `]}}` + strings.Join(append([]string{""}, more...), ",") + `]`
-	app, err := z0.New(m.Resources(), append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(seed)))...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	r := &regRig{pool: pool, m: m, srv: httptest.NewServer(app), signupClient: rigClientID}
-	t.Cleanup(r.srv.Close)
+	r := newRegistrationRig(t, true, rate, maxClients)
+	narrow(t, r.srv.URL, append([]string{identity.ShippedEntry("oauth_client", identity.Keep("module-deletes-clients", "identity-reads-clients"), identity.Before(row))}, more...)...)
 	return r
 }
 

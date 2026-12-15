@@ -120,7 +120,7 @@ func TestARevokeGrantTheModuleCannotSeeIsAnErrorAndTheGrantStaysLive(t *testing.
 func TestARevokeGrantIsNotJudgedByThePersonsRows(t *testing.T) {
 	t.Parallel()
 	ev := &grantEvents{}
-	l := newLeavingOn(t, append(ownSeed(noteTable, tableOf("oauth_grant", "", moduleEndsGrants)), ev.option()))
+	l := newLeavingOn(t, []z0.Option{ev.option()})
 	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", `{"key":"no-person","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"deny"}}`, moduleEndsGrants))
 	gid, access, refresh := l.grant(t, l.ann)
 	other, _, _ := l.grant(t, l.bob)
@@ -181,8 +181,8 @@ func TestAProviderAppWithNoRowForTheModuleDoesNotStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	app, err := z0.New(m.Resources(), append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer())),
-		seedOf(userTable, keyTable, tableOf("oauth_grant", "", ownGrants))...)...)
+	app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()),
+		z0.WithSeed([]byte(identity.ShippedSeedEdited(m, map[string][]func([]identity.Row) []identity.Row{"oauth_grant": {identity.Drop("module-ends-grants")}}))))
 	if err == nil {
 		app.Close()
 		t.Fatal("the app started with no row for the module")

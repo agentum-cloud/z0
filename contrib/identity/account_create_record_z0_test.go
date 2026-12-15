@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
@@ -41,7 +42,8 @@ func TestAccountCreateRecord(t *testing.T) {
 	signedUp := `{"key":"signed-up","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"created_kind","eq":"person"}]},"then":{"effect":"allow"}}`
 	mk := `{"key":"mk","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"name","eq":"mk:bob@example.com"}]},"then":{"effect":"allow"}}`
 	var mod atomic.Pointer[identity.Module]
-	r := newAppRig(t, nil, nil, append(seedOf(tableOf("user", "", signedUp, moduleWritesUser, moduleReadsUsers), keyTable, tableOf("note", "", mk)), makeRoute(&mod)))
+	r := newAppRig(t, nil, nil, []z0.Option{makeRoute(&mod)})
+	narrow(t, r.srv.URL, identity.ShippedEntry("user", identity.After(signedUp)), tableOf("note", "", mk))
 	mod.Store(r.m)
 	id, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")

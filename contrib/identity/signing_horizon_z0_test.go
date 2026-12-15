@@ -5,12 +5,9 @@ package identity_test
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
@@ -50,43 +47,17 @@ func TestRotateWaitsForTheHorizon(t *testing.T) {
 // row is lowered and the key made at once, so the snapshot of this instance (a second behind the stored row) cannot be what the create reads.
 func TestAKeyMadeAfterALoweringWaitsForTheAnswersStillCached(t *testing.T) {
 	t.Parallel()
-	pool := identity.NewDB(t, nil)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
-		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, key text NOT NULL, value text NOT NULL, status text NOT NULL);
-		CREATE UNIQUE INDEX setting_rows_key_key ON setting_rows (key) WHERE deleted_at IS NULL;
-		CREATE TABLE notes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
-		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
+	r := buildRig(t, rigSpec{edit: func(c *identity.Config) { c.Issuer = "http://localhost" }, opts: []identity.Option{newKEK()}, stored: map[string]string{"identity.keys.jwks_max_age": "100000"}})
 	set := func(ms string) {
 		t.Helper()
-		if _, err := pool.Exec(ctx, `INSERT INTO setting_rows (id, version, created_at, updated_at, key, value, status)
-			VALUES (gen_random_uuid(), 1, now(), now(), 'identity.keys.jwks_max_age', $1, 'active')
-			ON CONFLICT (key) WHERE deleted_at IS NULL DO UPDATE SET value = $1`, ms); err != nil {
+		if _, err := r.pool.Exec(ctx, `UPDATE setting_rows SET value = $1 WHERE key = 'identity.keys.jwks_max_age'`, ms); err != nil {
 			t.Fatal(err)
 		}
 	}
-	set("100000")
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
-	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost"},
-		identity.WithScopes("notes:read", "notes:write"), identity.WithKeyEncryptionKey(kek))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
 	rows := &keyRows{}
-	rows.create.Store(true) // before seed: the seed reads it
-	app, err := z0.New(append(m.Resources(), Note{}, SettingRow{}),
-		append(append([]z0.Option{m.Plugin()}, z0.WithPool(pool), withSettingsResource("setting_rows"), z0.WithAuth(resource, m.Verify, m.Issuer())), rows.seed(t, noteTable)...)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	addModeClient(t, pool, rigClientID, "open")
-	r := &tokRig{pool: pool, m: m, srv: httptest.NewServer(app), signupClient: rigClientID}
-	t.Cleanup(r.srv.Close)
+	rows.create.Store(true)
+	rows.bind(t, r.srv.URL)
 	_, tk := r.user(t, "ann@example.com")
 	settle() // the snapshot holds 100 s
 	if c, _, h := r.do(t, "GET", "/.well-known/jwks.json", "", ""); c != 200 || h.Get("Cache-Control") != "public, max-age=100" {
@@ -110,7 +81,7 @@ func TestAKeyMadeAfterALoweringWaitsForTheAnswersStillCached(t *testing.T) {
 	if _, _, h := r.do(t, "GET", "/.well-known/jwks.json", "", ""); h.Get("Cache-Control") != "public, max-age=10" {
 		t.Errorf("the JWKS announces %q, want the stored 10 s", h.Get("Cache-Control"))
 	}
-	if _, err := pool.Exec(ctx, `UPDATE identity.signing_horizon SET horizon = now() - interval '1 second'; ALTER TABLE signing_keys DISABLE TRIGGER USER; DELETE FROM signing_keys WHERE status = 'next'; ALTER TABLE signing_keys ENABLE TRIGGER USER`); err != nil {
+	if _, err := r.pool.Exec(ctx, `UPDATE identity.signing_horizon SET horizon = now() - interval '1 second'; ALTER TABLE signing_keys DISABLE TRIGGER USER; DELETE FROM signing_keys WHERE status = 'next'; ALTER TABLE signing_keys ENABLE TRIGGER USER`); err != nil {
 		t.Fatal(err)
 	}
 	create()

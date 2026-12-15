@@ -55,7 +55,8 @@ func TestAMintedKeyIsStoredAsItsDigest(t *testing.T) {
 func TestAPendingKeyNeverAuthenticates(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	r := newAppRig(t, nil, nil, seedOf(userTable, tableOf("api_key", "", ownKeyReads, ownKeyWrites, personMints, moduleEndsKeys), noteTable)) // no person-activates
+	r := newAppRig(t, nil, nil, nil)
+	narrow(t, r.srv.URL, mintTable()) // no person-activates
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	out := r.mint(t, acc, mintBodyOf("agent"), 201)

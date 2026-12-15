@@ -20,7 +20,8 @@ import (
 // confirmed and the members of the module all set, so that every write below would change one.
 func guardRig(t *testing.T) (r *tokRig, id, access string) {
 	t.Helper()
-	r = newAppRig(t, nil, nil, seedOf(tableOf("user", "", allowAllRow), keyTable, noteTable), newKEK())
+	r = newAppRig(t, nil, nil, nil, newKEK())
+	narrow(t, r.srv.URL, tableOf("user", "", allowAllRow))
 	id, tk := r.user(t, "ann@example.com")
 	access = s(tk, "access_token")
 	r.confirmed(t, access)
@@ -72,7 +73,8 @@ var factorBodies = map[string]string{
 // The Q7 stop test: the action confirm_factor stamps mfa_confirmed_at (the Hook's, from the clock of the request) and remove_factor clears it, with no input.
 func TestTheFactorActionsStampAndClearMfaConfirmedAt(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", allowAllRow), keyTable, noteTable), newKEK())
+	r := newAppRig(t, nil, nil, nil, newKEK())
+	narrow(t, r.srv.URL, tableOf("user", "", allowAllRow))
 	id, _ := r.user(t, "ann@example.com")
 	ctx := r.app.Context(context.Background())
 	for _, action := range []string{"confirm_factor", "remove_factor"} {
@@ -108,7 +110,8 @@ func TestAPersonCannotSetMfaConfirmedAt(t *testing.T) {
 // A person cannot prove their own address by the route: the action proof is the module's alone, so every row allowing it changes nothing.
 func TestAPersonCannotProveTheirOwnAddressByTheRoute(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, seedOf(tableOf("user", "", allowAllRow), keyTable, noteTable), newKEK())
+	r := newAppRig(t, nil, nil, nil, newKEK())
+	narrow(t, r.srv.URL, tableOf("user", "", allowAllRow))
 	id, tk := r.user(t, "ann@example.com")
 	access := s(tk, "access_token")
 	r.sql(t, `UPDATE users SET email_verified_at = NULL WHERE id = $1`, id)
