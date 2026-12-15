@@ -31,6 +31,7 @@ var notListed = map[string]string{
 	"WWW-Authenticate":               "a response header (the same client)",
 	"Content-Length":                 "set by the browser, never listed",
 	"Access-Control-Request-Headers": "what the preflight asks, never reflected",
+	"X-Forwarded-For":                "set by a proxy in front, never by a script: /mcp hands it, with RemoteAddr, to the requests it runs in process",
 }
 
 // headerRead finds the header names the non-test code of the folders reads: Header.Get, Header.Values and a variable of a header

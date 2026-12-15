@@ -75,7 +75,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		for _, m := range r.Moves {
 			moveDocs[m.Name] = model.FieldDocs(r, plurals, model.MoveSchema(r, m))
 		}
-		h := resourceHandler{r: r, ops: operations(r), store: store, files: o.files, base: o.basePath, plurals: plurals, createDocs: model.FieldDocs(r, plurals, model.CreateSchema(r)), replaceDocs: model.FieldDocs(r, plurals, model.ReplaceSchema(r)), moveDocs: moveDocs, searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers}
+		h := resourceHandler{r: r, ops: operations(r), store: store, files: o.files, base: o.basePath, plurals: plurals, createDocs: model.FieldDocs(r, plurals, model.CreateSchema(r)), replaceDocs: model.FieldDocs(r, plurals, model.ReplaceSchema(r)), moveDocs: moveDocs, searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers, outsideRead: o.outsideRead}
 		for _, p := range model.FilterParams(r) {
 			h.params[p.Name] = p
 		}
@@ -116,7 +116,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			}
 		}
 	}
-	mux.HandleFunc("POST /batch", batchHandler{resourceHandler{r: model.Resource{Name: "batch"}, store: store, base: o.basePath}, byPlural, o.outside}.batch)
+	mux.HandleFunc("POST /batch", batchHandler{resourceHandler{r: model.Resource{Name: "batch"}, store: store, base: o.basePath, outsideRead: o.outsideRead}, byPlural, o.outside}.batch)
 	mux.HandleFunc("GET /{$}", entry(rs, o.basePath, o.pages, o.links))
 	for pattern, p := range o.pages {
 		mux.HandleFunc(pattern, p.h)
@@ -237,6 +237,7 @@ type resourceHandler struct {
 	offers      engine.Offers              // the write controls of a document, by the table of operations: what the probe asks the rule about
 	ops         []operation                // the table of the resource, made once
 	controlOps  [3][]model.Op              // the write operations of the table that a live record, a deleted one and the collection offer
+	outsideRead approval.Outside           // WithOutsideRead: the read of the outbox row the create of an approval_request names, nil for none
 }
 
 func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
@@ -354,6 +355,9 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 		}
 		if op.Version { // another version under a used key is another request
 			shown = []any{cond, shown}
+		}
+		if op.Op == model.OpCreate && h.r.Name == approval.ResRequest { // the outbox row a request names is read now, never in the create's transaction
+			req = req.WithContext(approval.Prefetch(req.Context(), h.r.Peers, body, h.outsideRead))
 		}
 		by := model.StampOf(req.Context())
 		if _, digest := h.r.DigestField(); digest && (op.Op == model.OpCreate || engine.IsCoreMove(h.r, op.Name)) { // the one row that may show the value of a Digest field, once

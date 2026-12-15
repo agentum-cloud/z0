@@ -269,12 +269,6 @@ func quoteLiteral(s string) string {
 	return "convert_from(decode('" + hex.EncodeToString([]byte(s)) + "', 'hex'), 'UTF8')"
 }
 
-// Raw is the pgx transaction under t, for a z0.Do that runs on the transaction of a /batch (model.OpenTx). nil for a transaction of no pgx.Tx.
-func (t *pgTx) Raw() pgx.Tx {
-	raw, _ := t.q.(pgx.Tx)
-	return raw
-}
-
 // DoRaw is Do for a module that writes through the engine and with its own SQL in one transaction (z0.Do): fn is given the pgx
 // transaction as well as the model.Tx on it, and o is the budget of the retry. Like Do, fn can run many times.
 func (s *Store) DoRaw(ctx context.Context, o RunOptions, fn func(raw pgx.Tx, tx model.Tx) error) error {

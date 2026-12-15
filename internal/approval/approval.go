@@ -36,10 +36,53 @@ type operation struct {
 type Hidden = func(ctx context.Context, r model.Resource, target, body model.Record) []string
 
 // Outside reads the record id of r, a resource whose rows no write transaction reads (model.Resource.OnOutbox), for a request made on it: in a
-// snapshot of its own, outside the transaction of the request's create, with the requester's get question asked of it (found is false for a
-// row the requester may not read, as for one that is not there). It answers the row raw: its version is the row's revision.
+// snapshot of its own, with the requester's get question asked of it (found is false for a row the requester may not read, as for one that
+// is not there). It answers the row raw: its version is the row's revision. Prefetch calls it before the request's create opens its
+// transaction.
 // Law: OverridePaths.outbox_right_revision
 type Outside = func(ctx context.Context, r model.Resource, id string) (rec model.Record, found bool, err error)
+
+type outsideKey struct{}
+
+// outsideRead is what Prefetch read of one row.
+type outsideRead struct {
+	rec   model.Record
+	found bool
+	err   error
+}
+
+// Prefetch is ctx with the row that body, the body of the create of an approval_request, names read by read when its operation is one of a
+// resource of peers whose rows no write transaction reads (an outbox row): the create's caller calls it before the create's transaction
+// opens, so that transaction neither waits on a second connection of the pool nor reads z0_outbox. The Hook takes the row from ctx; a row
+// moved after this read leaves the request stamped with a revision that is gone, which its run's binding refuses. Any other body, and a nil
+// read, leave ctx as it is.
+// Law: OverridePaths.outbox_right_revision
+func Prefetch(ctx context.Context, peers map[string]model.Resource, body model.Record, read Outside) context.Context {
+	opID, _ := body["operation"].(string)
+	id, _ := body["record_id"].(string)
+	if _, ok := model.UUIDBytes(id); !ok || read == nil {
+		return ctx
+	}
+	id = model.CanonicalID(id)
+	for _, r := range peers {
+		if !r.OnOutbox() || !slices.ContainsFunc(model.Catalogue(r), func(o model.Operation) bool { return o.ID == opID }) {
+			continue
+		}
+		reads := maps.Clone(outsideReads(ctx))
+		if reads == nil {
+			reads = map[string]outsideRead{}
+		}
+		rec, found, err := read(ctx, r, id)
+		reads[r.Name+"/"+id] = outsideRead{rec, found, err}
+		return context.WithValue(ctx, outsideKey{}, reads)
+	}
+	return ctx
+}
+
+func outsideReads(ctx context.Context) map[string]outsideRead {
+	m, _ := ctx.Value(outsideKey{}).(map[string]outsideRead)
+	return m
+}
 
 // catalogue is the writes of the app by operationId, and its resources by name.
 type catalogue struct {
@@ -47,13 +90,12 @@ type catalogue struct {
 	res     map[string]model.Resource
 	allowed func(context.Context, model.Request) error
 	hidden  Hidden
-	outside Outside
 }
 
 // Hooks is rs with the Hook of each approval resource; every other resource is left as it is. The writes it names are those of rs. allowed
-// asks the rules of a vote before the Hook reads its request; outside reads the row of the outbox a request names.
-func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, hidden Hidden, outside Outside) []model.Resource {
-	c := catalogue{ops: map[string]operation{}, res: map[string]model.Resource{}, allowed: allowed, hidden: hidden, outside: outside}
+// asks the rules of a vote before the Hook reads its request.
+func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, hidden Hidden) []model.Resource {
+	c := catalogue{ops: map[string]operation{}, res: map[string]model.Resource{}, allowed: allowed, hidden: hidden}
 	for _, r := range rs {
 		c.res[r.Name] = r
 		if r.Unstored {
@@ -124,7 +166,7 @@ func (c catalogue) request(ctx context.Context, req model.Request, rec map[strin
 		return fault("/status", model.CodeGenerated, "a request is made open: cancel and the run change it")
 	}
 	rec["resource"] = op.res.Name
-	cur, err := target(ctx, op, rec, c.outside)
+	cur, err := target(ctx, op, rec)
 	if err != nil {
 		return err
 	}
@@ -155,8 +197,8 @@ func (c catalogue) request(ctx context.Context, req model.Request, rec map[strin
 
 // target reads the record the operation acts on as the requester's own get shows it (a record the requester cannot read is answered as
 // one that is not there), and stamps its version, read raw: a mask of the table must not hide it. It returns that raw record (nil for an
-// operation on a collection). The id is stored in its canonical form, the one a run's route gives. A row of the outbox is read by outside.
-func target(ctx context.Context, op operation, rec map[string]any, outside Outside) (model.Record, error) {
+// operation on a collection). The id is stored in its canonical form, the one a run's route gives. A row of the outbox is the one Prefetch read.
+func target(ctx context.Context, op operation, rec map[string]any) (model.Record, error) {
 	if _, ok := rec["record_id"]; !ok {
 		rec["record_id"] = nil // so that the pointer of a fault names a member
 	}
@@ -177,15 +219,15 @@ func target(ctx context.Context, op operation, rec map[string]any, outside Outsi
 	id = model.CanonicalID(id)
 	rec["record_id"] = id
 	var cur model.Record
-	if op.res.OnOutbox() { // no write transaction reads the outbox: the row and the requester's get of it are read in a View of their own
-		if outside == nil {
-			return nil, unknown
+	if op.res.OnOutbox() { // no write transaction reads the outbox: the row and the requester's get of it were read before this transaction
+		got, ok := outsideReads(ctx)[op.res.Name+"/"+id]
+		if !ok {
+			return nil, errors.New("z0: a request on a row of " + op.res.Name + " is made by its route, MCP or /batch, which read the row first; never in a Do")
 		}
-		got, found, err := outside(ctx, op.res, id)
-		if err != nil || !found {
-			return nil, orElse(err, unknown)
+		if got.err != nil || !got.found {
+			return nil, orElse(got.err, unknown)
 		}
-		cur = got
+		cur = got.rec
 	} else if op.Needs == model.StateDeleted { // a restore and an erase act on a deleted record, which the requester's own call would judge as a get that includes deleted
 		got, found, err := model.DeletedGetterFrom(ctx)(ctx, op.res.Name, id)
 		if err != nil || !found || model.IsLive(got) { // a live record is not erased, and has nothing to restore

@@ -33,8 +33,8 @@ func (h resourceHandler) override(op operation) http.HandlerFunc {
 	}
 }
 
-// overridden is the context the handler of the override row op of r runs with, on every path (the route, an MCP run through the route, a
-// /batch item): a request with no actor is refused (ErrForbidden); the scope of the row is asked of the token (AsOperation: a refusal that
+// overridden is the context the handler of the override row op of r runs with, on every path (the route, and an MCP run through the route):
+// a request with no actor is refused (ErrForbidden); the scope of the row is asked of the token (AsOperation: a refusal that
 // names it), and is then no more checked against the names of the schema, so the Do of the handler is judged by the rows alone; the context is
 // marked with the request's actor and Via, so a Do of the handler as that actor and Via (z0.As, z0.AsHandlerFor of PrincipalFrom) is the row's
 // own operation, its writes asking no scope; a Do as another actor or Via stays checked. A citation rid of an approval_request ("" for none) is

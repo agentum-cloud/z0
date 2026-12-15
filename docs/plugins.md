@@ -26,15 +26,14 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   scopes. A `Do` whose writes the request body names (the resource, the id or the fields) widens the action's scope to whatever the rows allow
   that actor: keeping the writes to the row's own operation is the module's duty, core never checks it. A Hook's `z0.Allowed(ctx, ...,
   PrincipalFrom(ctx))` inside such a `Do` stays checked against the token's scopes and so fails closed (403 `insufficient_scope`); a Hook that
-  asks a question of its own principal inside an override's `Do` must not rely on the cover. **Every path reaches the override alike.** The
+  asks a question of its own principal inside an override's `Do` must not rely on the cover. **REST and MCP reach the override alike.** The
   document of the record offers the action's control to a token that holds the action's scope (and to one z0 does not check), never to a
-  visitor, and never by the question of the rows (the `Only` claim refuses a client's own question): MCP's `run` runs the route in process, so it
-  gets what REST gets. A `/batch` item of the action runs as the route does, alone: its own scope asked, its own mark (it covers no other item),
-  its body and `if_match` given to the handler as the route's body and `If-Match`, and the handler's `Do` runs on the batch's own transaction,
-  `tx.SQL()` included, so a later item that fails rolls it back (what the handler writes outside `z0.Do`, through a pool of its own, is not in
-  that transaction and stays; a batch that is run again after a 40001 calls the handler again); its answer is the
-  item's result, a status of 400 or more refuses the batch. A batch that holds an override takes no `Idempotency-Key`, as the route takes none.
-  **Four eyes on an override.** An `Approval-Request` (the header, MCP's `approval_request`, a batch item's member) is carried to the handler's
+  visitor, and never by the question of the rows (the `Only` claim refuses a client's own question): MCP's `run` runs the route in process, with
+  the caller's `RemoteAddr` and `X-Forwarded-For` (stdio: `127.0.0.1`), so it gets what REST gets, the module's limits by address included. A
+  module's override runs on its route and on MCP, not in `/batch`: a batch item of the action is refused 400 `invalid_batch`, since its handler may
+  commit a refusal of its own (a count of failed codes) that a batch would roll back (core's outbox moves are the exception, see
+  [outbox.md](outbox.md)).
+  **Four eyes on an override.** An `Approval-Request` (the header, MCP's `approval_request`) is carried to the handler's
   first `Do`: that `Do` must be as the request's own actor and `Via`, and its first write must be the action itself on its record
   (`tx.Action(resource, id, action, body)`, with the body the request holds); that write binds the request (the rows count its votes) and the
   request is marked used in its transaction. Any other first write, or a first `Do` as another principal, is refused with nothing written, an

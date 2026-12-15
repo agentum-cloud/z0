@@ -75,7 +75,7 @@ func (c config) outboxOverrides(rs []model.Resource, st *postgres.Store) []rest.
 	run := func(ctx context.Context, items []rest.OutsideItem, dry bool) (int, error) {
 		return outboxRun(ctx, peers, st, items, dry)
 	}
-	return append(o, rest.WithOutside(run, rows...))
+	return append(o, rest.WithOutside(run, rows...), rest.WithOutsideRead(outboxTarget))
 }
 
 // outboxDoc is the operation object of the override of move.
@@ -141,7 +141,7 @@ func outboxAct(peers map[string]model.Resource, st *postgres.Store, move string)
 //  3. the statements run in ONE READ COMMITTED transaction (Store.OutboxSteps), each by its row's key, judged values and revision: the first that
 //     changes nothing rolls back the rest and answers its item's 404 or 409. A request bound in 2 then stays used with nothing done (fail closed).
 //
-// It answers nil, or the error of the item at the index failed. dry rolls the statements back.
+// It answers nil, or the error of the item at the index failed. dry rolls the binding and the statements back.
 // Law: OverridePaths.req_batch_is_the_retries
 func outboxRun(ctx context.Context, peers map[string]model.Resource, st *postgres.Store, items []rest.OutsideItem, dry bool) (int, error) {
 	res := peers[outboxResource]
@@ -202,7 +202,7 @@ func outboxRun(ctx context.Context, peers map[string]model.Resource, st *postgre
 		return failed, refusal
 	}
 	if slices.ContainsFunc(items, func(it rest.OutsideItem) bool { return it.Cites != "" }) {
-		if failed, err := outboxBind(ctx, qctx, peers, st, items, moves, recs); err != nil {
+		if failed, err := outboxBind(ctx, qctx, peers, st, items, moves, recs, dry); err != nil {
 			return failed, err
 		}
 	}
@@ -224,9 +224,10 @@ func outboxRun(ctx context.Context, peers map[string]model.Resource, st *postgre
 }
 
 // outboxBind binds the approval_request every cited item names, all in ONE SERIALIZABLE transaction that reads no outbox row (recs are the rows
-// as the View of outboxRun read them): it commits before any statement runs, and a refusal of one leaves every request as it was.
+// as the View of outboxRun read them): it commits before any statement runs, and a refusal of one leaves every request as it was. dry checks
+// every citation and rolls the transaction back: a dry run marks no request used.
 // Law: OverridePaths.override_four_eyes
-func outboxBind(ctx, qctx context.Context, peers map[string]model.Resource, st *postgres.Store, items []rest.OutsideItem, moves []string, recs []model.Record) (int, error) {
+func outboxBind(ctx, qctx context.Context, peers map[string]model.Resource, st *postgres.Store, items []rest.OutsideItem, moves []string, recs []model.Record, dry bool) (int, error) {
 	res := peers[outboxResource]
 	ops := map[string]model.Operation{}
 	for _, o := range model.Catalogue(res) {
@@ -247,10 +248,19 @@ func outboxBind(ctx, qctx context.Context, peers map[string]model.Resource, st *
 				return err
 			}
 		}
+		if dry {
+			return errDryBind
+		}
 		return nil
 	})
+	if errors.Is(err, errDryBind) {
+		err = nil
+	}
 	return failed, err
 }
+
+// errDryBind rolls back the binding of a dry run: every request checked, none used.
+var errDryBind = errors.New("z0: a dry run binds no approval_request")
 
 // outboxAsk is the question of move on the stored row rec.
 func outboxAsk(move string, rec model.Record) model.Request {
@@ -275,9 +285,10 @@ func outboxAnswer(err error) error {
 	return err
 }
 
-// outboxTarget is the read of the outbox row an approval_request names (approval.Outside): in a View of its own, outside the transaction of the
-// request's create (no SERIALIZABLE transaction reads z0_outbox), the row raw and the get question of the requester ctx carries, as the request's
-// target is read for any other resource (a row they may not read is not found: unknown_reference, as one that is not there).
+// outboxTarget is the read of the outbox row an approval_request names (approval.Outside), made before the request's create opens its
+// transaction (approval.Prefetch: no transaction waits on a second connection, and no SERIALIZABLE one reads z0_outbox): in a View of its own,
+// the row raw and the get question of the requester ctx carries, as the request's target is read for any other resource (a row they may not
+// read is not found: unknown_reference, as one that is not there).
 // Law: OverridePaths.outbox_right_revision
 func outboxTarget(ctx context.Context, r model.Resource, id string) (model.Record, bool, error) {
 	a, _ := ctx.Value(appKey{}).(*App)

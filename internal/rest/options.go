@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/agentum-cloud/z0/internal/approval"
 )
 
 // Option changes what Handler and OpenAPI make.
@@ -29,6 +31,16 @@ type options struct {
 	overrides overrides // WithOverride: by operationId, the handler that serves a row of the table, and its OpenAPI operation
 	outside   Outside   // WithOutside: the runner of the /batch items of the overrides that write outside a SERIALIZABLE transaction
 	outsideOf map[string]bool
+	// outsideRead is WithOutsideRead's: the read of the outbox row the create of an approval_request names
+	outsideRead approval.Outside
+}
+
+// WithOutsideRead makes the create of an approval_request (its route, an MCP run through it, a /batch item) read the outbox row the request
+// names by read, before the create's transaction opens (approval.Prefetch): no transaction waits on a second connection of the pool, and
+// none that is SERIALIZABLE reads z0_outbox.
+// Law: OverridePaths.outbox_right_revision
+func WithOutsideRead(read approval.Outside) Option {
+	return func(o *options) { o.outsideRead = read }
 }
 
 // OutsideItem is one /batch item of an override that writes outside the batch's SERIALIZABLE transaction: its row (operationId), the record
@@ -87,9 +99,10 @@ type override struct {
 // object: its operationId is the row's, and it needs a "responses" member). The row keeps its path, its method and its scope: h is called
 // under the checks of overridden (no Idempotency-Key, the token's scope for this row alone, the row's own operation marked, the citation of an
 // approval_request carried to its first Do) and then does the rest, through z0.Do, so the rows of the table judge what it writes. The row's
-// own run is not used; its If-Match and its body are h's. Every path reaches h through those checks: the route; MCP's run, which runs the
-// route in process through the control a document offers on the row's scope alone (offered); and a /batch item, whose Do runs on the batch's
-// transaction. An id that is no row of the service is ignored here: the root package's start check refuses it.
+// own run is not used; its If-Match and its body are h's. Every path reaches h through those checks: the route, and MCP's run, which runs the
+// route in process through the control a document offers on the row's scope alone (offered). /batch refuses the row (400), unless WithOutside
+// names it: h may commit a refusal of its own, which a batch would roll back. An id that is no row of the service is ignored here: the root
+// package's start check refuses it.
 // Law: OverridePaths.mcp_as_rest
 func WithOverride(id string, h http.Handler, doc map[string]any) Option {
 	return func(o *options) {

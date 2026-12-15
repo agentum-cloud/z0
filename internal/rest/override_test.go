@@ -48,16 +48,11 @@ func TestAnOverride(t *testing.T) {
 		id, via, ok := model.Covered(req.Context())
 		covered = ok && id == model.ActorFrom(req.Context()).ID && via == model.ActorFrom(req.Context()).Via
 		pending = model.PendingFrom(req.Context())
-		switch {
-		case model.CitationFrom(req.Context()) != "": // the raw citation binds nothing: only the first Do takes the Pending
+		if model.CitationFrom(req.Context()) != "" { // the raw citation binds nothing: only the first Do takes the Pending
 			w.WriteHeader(http.StatusTeapot)
-		case req.ContentLength > 0: // a body asks for the handler's own refusal
-			w.Header().Set("Content-Type", "application/problem+json")
-			w.WriteHeader(http.StatusConflict)
-			_, _ = io.WriteString(w, `{"status":409,"code":"busy_job","detail":"the job is busy","job":"j1"}`)
-		default:
-			w.WriteHeader(http.StatusAccepted)
+			return
 		}
+		w.WriteHeader(http.StatusAccepted)
 	})
 	doc := map[string]any{"summary": "the module's own", "operationId": "ignored", "responses": map[string]any{"202": map[string]any{"description": "taken"}}}
 	h, err := Handler([]model.Resource{r}, testdb.NewStore(t, r), WithOverride(row.ID, serve, doc))
@@ -113,43 +108,22 @@ func TestAnOverride(t *testing.T) {
 		})
 	}
 
-	// W6-OV (OverridePaths.batch_as_alone, Go-must 3): a batch item of the row is run as the route runs it, through the same checks; its scope
-	// is its own, and the mark of one item covers no other.
-	t.Run("a batch runs the action as its route", func(t *testing.T) {
+	// W6-OV H-2: a module's override runs on its route and on MCP, never in a batch: its handler may commit a refusal of its own, which the
+	// batch would roll back. Every item of it is refused 400, the handler not called, whatever else the batch holds.
+	t.Run("a batch refuses the action", func(t *testing.T) {
 		const item = `{"resource":"jobs","op":"go","id":"00000000-0000-4000-8000-000000000001"}`
-		for name, c := range map[string]struct {
-			actor  model.Actor
-			body   string
-			hdr    map[string]string
-			want   int
-			called int
-			has    []string
-		}{
-			"the scope held":                   {token(row.Scope), `{"operations":[` + item + `]}`, nil, 200, 1, []string{`"status":202`, `"op":"go"`}},
-			"no scope of the row":              {token("jobs:read", "jobs:create"), `{"operations":[` + item + `]}`, nil, 403, 0, []string{"insufficient_scope", `"scope":"` + row.Scope + `"`, `"index":0`}},
-			"a plain item the token lacks":     {token(row.Scope), `{"operations":[` + item + `,{"resource":"jobs","op":"create","body":{"s":"x"}}]}`, nil, 403, 1, []string{"insufficient_scope", `"scope":"jobs:create"`, `"index":1`}},
-			"an Idempotency-Key":               {token(row.Scope), `{"operations":[` + item + `]}`, map[string]string{"Idempotency-Key": "k"}, 400, 0, []string{"invalid_header"}},
-			"a cited item":                     {token(row.Scope), `{"operations":[` + strings.Replace(item, `"}`, `","approval_request":"00000000-0000-4000-8000-000000000002"}`, 1) + `]}`, nil, 200, 1, []string{`"status":202`}},
-			"the handler's own refusal":        {token(row.Scope), `{"operations":[` + strings.Replace(item, `"}`, `","body":{"x":1}}`, 1) + `]}`, nil, 409, 1, []string{`"code":"busy_job"`, `"job":"j1"`, `"index":0`}},
-			"an item that is no object body":   {token(row.Scope), `{"operations":[` + strings.Replace(item, `"}`, `","body":1}`, 1) + `]}`, nil, 400, 0, []string{"invalid_batch"}},
-			"no actor id":                      {model.Actor{}, `{"operations":[` + item + `]}`, nil, 403, 0, nil},
-			"an item of no if_match is no 428": {token(row.Scope), `{"operations":[` + item + `]}`, nil, 200, 1, nil},
+		for name, body := range map[string]string{
+			"alone":                 `{"operations":[` + item + `]}`,
+			"cited":                 `{"operations":[` + strings.Replace(item, `"}`, `","approval_request":"00000000-0000-4000-8000-000000000002"}`, 1) + `]}`,
+			"after a plain item":    `{"operations":[{"resource":"jobs","op":"create","body":{"s":"x"}},` + item + `]}`,
+			"in a dry run":          `{"operations":[` + item + `],"dry_run":true}`,
+			"with a body and match": `{"operations":[` + strings.Replace(item, `"}`, `","if_match":1,"body":{"x":1}}`, 1) + `]}`,
 		} {
-			t.Run(name, func(t *testing.T) {
-				called, pending = 0, nil
-				w := call(as(c.actor), "POST", "/batch", c.body, c.hdr)
-				if w.Code != c.want || called != c.called {
-					t.Fatalf("%d %s (h called %d times), want %d (%d times)", w.Code, w.Body, called, c.want, c.called)
-				}
-				for _, s := range c.has {
-					if !strings.Contains(w.Body.String(), s) {
-						t.Errorf("the answer %s lacks %s", w.Body, s)
-					}
-				}
-				if cited := strings.Contains(c.body, "approval_request"); c.called > 0 && cited != (pending != nil) || cited && pending != nil && pending.ID != "00000000-0000-4000-8000-000000000002" {
-					t.Errorf("h got the citation %+v", pending)
-				}
-			})
+			called = 0
+			w := call(as(token(row.Scope, "jobs:create")), "POST", "/batch", body, nil)
+			if w.Code != 400 || called != 0 || !strings.Contains(w.Body.String(), "invalid_batch") || !strings.Contains(w.Body.String(), "served by a module") {
+				t.Errorf("%s: %d %s (h called %d times), want 400 invalid_batch and no call", name, w.Code, w.Body, called)
+			}
 		}
 	})
 

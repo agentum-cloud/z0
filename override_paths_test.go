@@ -15,10 +15,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // W6-OV (z0-laws OverridePaths): an override runs through one dispatch on REST, MCP's run and /batch, is offered on its row's scope alone,
@@ -207,10 +209,10 @@ func (f *obFix) voted(tok, op, id string) string {
 	return r
 }
 
-// Go-musts 1 to 3 (mcp_as_rest, batch_as_alone): a login narrowed to the row's scope gets the dispatch on REST, through MCP (the control is
-// offered on its scope alone: the module's Only refuses a client's own question of the row) and as a batch item, alike; one without the row's
-// scope is refused on each, naming it, and MCP offers it no control; a batch whose plain item the login lacks is refused, naming that one, and
-// commits nothing of the override's Do.
+// Go-musts 1 and 2 (mcp_as_rest): a login narrowed to the row's scope gets the dispatch on REST and through MCP (the control is offered on its
+// scope alone: the module's Only refuses a client's own question of the row), alike; one without the row's scope is refused on REST, naming
+// it, and MCP offers it no control. A batch item of the module's override is refused 400 for both (H-2: a module's override runs on its route
+// and on MCP, not in /batch), alone or beside a plain item, and nothing of it runs.
 func TestAnOverrideIsAlikeOnEveryPath(t *testing.T) {
 	t.Parallel()
 	f := ovApp(t, nil)
@@ -248,48 +250,41 @@ func TestAnOverrideIsAlikeOnEveryPath(t *testing.T) {
 		}
 		batch := `{"operations":[{"resource":"carriers","op":"dispatch","id":"` + id + `"}]}`
 		code, b = f.do(c.tok, "POST", "/batch", batch)
-		want := 200
-		if c.code != 201 {
-			want = 403
-		}
-		if got, scope := problemOf(b); code != want || scope != c.scope || c.scope != "" && got != "insufficient_scope" {
-			t.Errorf("a batch with %s: %d %s, want %d naming %q", c.tok, code, b, want, c.scope)
-		}
-		if n, runs := f.packets()-before, map[bool]int{true: 3, false: 0}[c.code == 201]; n != runs {
+		mustHave(t, "a batch with "+c.tok, code, b, 400, "invalid_batch", "served by a module")
+		if n, runs := f.packets()-before, map[bool]int{true: 2, false: 0}[c.code == 201]; n != runs {
 			t.Errorf("with %s: %d packets made on the three paths, want %d", c.tok, n, runs)
 		}
 	}
-	// the mark of the override covers no other item: a plain create the login lacks refuses the batch, naming it, and the Do is rolled back
 	id, before := f.carrier(""), f.packets()
 	v := f.version(id)
-	code, b := f.do(with, "POST", "/batch", `{"operations":[{"resource":"carriers","op":"dispatch","id":"`+id+`"},{"resource":"packets","op":"create","body":{"label":"q"}}]}`)
-	mustHave(t, "the override with a plain item the login lacks", code, b, 403, "insufficient_scope", `"scope":"packets:create"`, `"index":1`)
+	code, b := f.do(with, "POST", "/batch", `{"operations":[{"resource":"packets","op":"create","body":{"label":"q"}},{"resource":"carriers","op":"dispatch","id":"`+id+`"}]}`)
+	mustHave(t, "the override after a plain item", code, b, 400, "invalid_batch", `"index":1`)
 	if f.packets() != before || f.version(id) != v {
 		t.Errorf("the refused batch left %d packets (want %d) and the carrier at version %d (want %d)", f.packets(), before, f.version(id), v)
 	}
 }
 
-// Go-musts 3 and 4 (batch_one_isolation): the Do of an override item runs on the batch's transaction, so a later item the rows refuse rolls it
-// back (no packet, no dispatch); a retry of an outbox row with any SERIALIZABLE item is refused 400 before anything runs; with an
-// Idempotency-Key a batch that holds an override is refused, as its route refuses one.
-func TestABatchOverrideRunsOnTheBatchTransaction(t *testing.T) {
+// Go-must 4 (batch_one_isolation) and H-2: a module's override is refused in a batch, a dry run too, and runs nothing; a retry of an outbox row
+// with any SERIALIZABLE item is refused 400 before anything runs; with an Idempotency-Key a batch of outbox moves is refused, as their route
+// refuses one.
+func TestABatchRefusesAModuleOverride(t *testing.T) {
 	t.Parallel()
-	f := ovApp(t, map[string]string{"packet": noPacketNo})
+	f := ovApp(t, nil)
 	id, before := f.carrier(""), f.packets()
 	v := f.version(id)
-	code, b := f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"carriers","op":"dispatch","id":"`+id+`"},{"resource":"packets","op":"create","body":{"label":"no"}}]}`)
-	mustHave(t, "the override then a write the rows refuse", code, b, 403, `"index":1`)
-	if f.packets() != before || f.version(id) != v {
-		t.Errorf("the refused batch left %d packets (want %d) and the carrier at version %d (want %d)", f.packets(), before, f.version(id), v)
+	for _, body := range []string{
+		`{"operations":[{"resource":"carriers","op":"dispatch","id":"` + id + `"},{"resource":"packets","op":"create","body":{"label":"q"}}]}`,
+		`{"operations":[{"resource":"carriers","op":"dispatch","id":"` + id + `"}],"dry_run":true}`,
+	} {
+		code, b := f.do(apAlice, "POST", "/batch", body)
+		mustHave(t, "a module's override in a batch", code, b, 400, "invalid_batch", "served by a module", `"index":0`)
 	}
-	code, b = f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"carriers","op":"dispatch","id":"`+id+`"}],"dry_run":true}`)
-	mustHave(t, "a dry run of the override", code, b, 200, `"dry_run":true`, `"status":201`)
 	if f.packets() != before || f.version(id) != v {
-		t.Errorf("a dry run kept %d packets or the dispatch", f.packets()-before)
+		t.Errorf("the refused batches left %d packets (want %d) and the carrier at version %d (want %d)", f.packets(), before, f.version(id), v)
 	}
-	code, b = f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"carriers","op":"dispatch","id":"`+id+`"}]}`, "Idempotency-Key", "k1")
-	mustHave(t, "an override in a batch with an Idempotency-Key", code, b, 400, "invalid_header")
 	dead := f.row("ghost", "dead")
+	code, b := f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"retry","id":"`+dead+`"}]}`, "Idempotency-Key", "k1")
+	mustHave(t, "outbox moves in a batch with an Idempotency-Key", code, b, 400, "invalid_header")
 	carriers := f.rowsIn("carriers")
 	code, b = f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"retry","id":"`+dead+`"},{"resource":"carriers","op":"create","body":{}}]}`)
 	mustHave(t, "a retry with a plain create", code, b, 400, "invalid_batch", "isolations")
@@ -422,6 +417,17 @@ func TestACitedOutboxRetryBindsItsRevision(t *testing.T) {
 		t.Errorf("the refused run changed the row or left the request %v", f.status(r2))
 	}
 
+	// M-1: a dry run checks the citation and uses nothing: the request stays open, the row dead, and the real run then binds it
+	dry := f.row("ghost", "dead")
+	rd := f.voted(apAgentAlice, "retry_outbox_message", dry)
+	code, b = f.do(apAgentAlice, "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"retry","id":"`+dry+`","approval_request":"`+rd+`"}],"dry_run":true}`)
+	mustHave(t, "a dry run of a cited retry", code, b, 200, `"dry_run":true`)
+	if s, _, _ := f.stateOf(dry); s != "dead" || f.status(rd) != "open" {
+		t.Errorf("the dry run left the row %s and the request %v, want dead and open", s, f.status(rd))
+	}
+	code, b = f.do(apAgentAlice, "POST", "/outbox_messages/"+dry+"/retry", "", "Approval-Request", rd)
+	mustHave(t, "the run after the dry run", code, b, 204)
+
 	// Go-must 9: a batch binds its citations in one transaction: the second cancelled refuses both, and changes no request and no row
 	x, y := f.row("ghost", "dead"), f.row("ghost", "dead")
 	rx, ry := f.voted(apAgentAlice, "retry_outbox_message", x), f.voted(apAgentAlice, "retry_outbox_message", y)
@@ -493,7 +499,7 @@ func TestAnOverrideBindsItsCitation(t *testing.T) {
 		t.Errorf("two concurrent runs: %v and %d packets, want one 201, one 409 and one packet", codes, f.packets()-n)
 	}
 
-	// the same through MCP and as a batch item
+	// the same through MCP; a batch item is refused (H-2) and leaves the request open
 	cs := mcpAs(t, ts.URL, apAgentAlice)
 	cm := f.carrier("")
 	rm := f.voted(apAgentAlice, "dispatch_carrier", cm)
@@ -510,9 +516,41 @@ func TestAnOverrideBindsItsCitation(t *testing.T) {
 	cb := f.carrier("")
 	rb := f.voted(apAgentAlice, "dispatch_carrier", cb)
 	code, b = f.do(apAgentAlice, "POST", "/batch", `{"operations":[{"resource":"carriers","op":"dispatch","id":"`+cb+`","approval_request":"`+rb+`"}]}`)
-	mustHave(t, "the cited batch item", code, b, 200)
-	if f.status(rb) != "used" {
-		t.Errorf("the cited batch item left the request %v", f.status(rb))
+	mustHave(t, "the cited batch item", code, b, 400, "invalid_batch")
+	if f.status(rb) != "open" {
+		t.Errorf("the refused batch item left the request %v", f.status(rb))
+	}
+}
+
+// H-1: the create of an approval_request on an outbox row reads the row before its transaction opens, so four times as many creates at once
+// as the pool has connections are all answered: none holds a connection while it waits for a second (the deadline is only the bound of a
+// failure, never reached when the code is right).
+func TestRequestsOnAnOutboxRowNeverWaitOnASecondConnection(t *testing.T) {
+	t.Parallel()
+	f := obApp(t, apVerify, allowAll())
+	dead := f.row("ghost", "dead")
+	body := `{"operation":"retry_outbox_message","record_id":"` + dead + `","input":{},"expires_at":"` + inAnHour() + `"}`
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	codes := make([]int, 4*testdb.MaxConns)
+	var wg sync.WaitGroup
+	for i := range codes {
+		wg.Go(func() {
+			req := httptest.NewRequestWithContext(ctx, "POST", "/approval_requests", strings.NewReader(body))
+			req.Host = "localhost"
+			req.Header.Set("Authorization", "Bearer "+apAgentAlice)
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			f.a.ServeHTTP(w, req)
+			codes[i] = w.Code
+		})
+	}
+	wg.Wait()
+	for i, c := range codes {
+		if c != http.StatusCreated {
+			t.Errorf("create %d of %d at once: %d, want 201 (all: %v)", i, len(codes), c, codes)
+			break
+		}
 	}
 }
 

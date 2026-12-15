@@ -6,7 +6,6 @@ package model
 import (
 	"context"
 	"errors"
-	"sync"
 	"sync/atomic"
 )
 
@@ -92,7 +91,7 @@ func OfRecord(req Request) Request {
 }
 
 // Pending is the citation of an override (a row a module serves itself): the request ID it cites, the row (Op) and the record it was cited
-// for. Only core makes one (internal/rest, for the route, an MCP run and a /batch item alike); the first z0.Do of the override's handler
+// for. Only core makes one (internal/rest, for the route and an MCP run alike); the first z0.Do of the override's handler
 // takes it (Take) and binds it to its first write, which must be the row's own as the request's own principal. Every later Do cites nothing.
 // Law: OverridePaths.binds_row_write_only
 type Pending struct {
@@ -117,49 +116,6 @@ func WithPending(ctx context.Context, p *Pending) context.Context {
 func PendingFrom(ctx context.Context) *Pending {
 	p, _ := ctx.Value(pendingKey{}).(*Pending)
 	return p
-}
-
-// OpenTx is the transaction of a /batch, open while the handler of one of its override items runs: a z0.Do of that handler runs on it
-// (never on a second transaction, which would neither roll back with the batch nor see its writes). Use runs one Do at a time; once the
-// item's handler has returned the transaction is closed to it, so a Do the handler left running later is refused.
-// Law: OverridePaths.batch_one_isolation
-type OpenTx struct {
-	mu     sync.Mutex
-	tx     Tx
-	closed bool
-}
-
-// NewOpenTx is tx, open to the handler of one item.
-func NewOpenTx(tx Tx) *OpenTx { return &OpenTx{tx: tx} }
-
-// Use runs fn on the transaction, unless it is closed.
-func (o *OpenTx) Use(fn func(Tx) error) error {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.closed {
-		return errors.New("z0.Do: the batch item this Do belongs to has ended")
-	}
-	return fn(o.tx)
-}
-
-// Close ends the item: every later Use is refused.
-func (o *OpenTx) Close() {
-	o.mu.Lock()
-	o.closed = true
-	o.mu.Unlock()
-}
-
-type openTxKey struct{}
-
-// WithOpenTx is ctx whose z0.Do runs on o.
-func WithOpenTx(ctx context.Context, o *OpenTx) context.Context {
-	return context.WithValue(ctx, openTxKey{}, o)
-}
-
-// OpenTxFrom is the OpenTx ctx carries, nil for none.
-func OpenTxFrom(ctx context.Context) *OpenTx {
-	o, _ := ctx.Value(openTxKey{}).(*OpenTx)
-	return o
 }
 
 // CodeApprovalRefused is the code of the 409 a write that cites a request answers when the request does not allow this run: it is not open or

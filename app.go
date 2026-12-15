@@ -458,7 +458,7 @@ func newHandler(rs []model.Resource, store model.Store, c config) (http.Handler,
 	mcpHandler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, &sdk.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true, JSONResponse: true})
 	mux.Handle(mcpPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept")
-		ctx, box := mcp.WithStepUp(r.Context())
+		ctx, box := mcp.WithStepUp(mcp.WithClient(r.Context(), r)) // each call runs as the REST route would see the caller
 		mcpHandler.ServeHTTP(&stepUpWriter{ResponseWriter: w, box: box}, r.WithContext(ctx))
 	}))
 	mux.Handle("/", api)

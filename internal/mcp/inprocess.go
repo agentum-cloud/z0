@@ -4,11 +4,13 @@
 package mcp
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"strings"
 )
 
@@ -30,10 +32,37 @@ type inProcess struct {
 	prefix string // the base path, without its last "/"
 }
 
+type clientKey struct{}
+
+// client is the address of the caller of an MCP request, as the service sees it on its REST routes: the RemoteAddr of the connection and the
+// X-Forwarded-For a proxy in front added.
+type client struct {
+	addr      string
+	forwarded []string
+}
+
+// WithClient is ctx carrying the address of the caller of r, an MCP request over HTTP: each request InProcess makes for it carries that
+// RemoteAddr and X-Forwarded-For, so the service keys its limits and its events on the caller, as on its REST routes.
+func WithClient(ctx context.Context, r *http.Request) context.Context {
+	return context.WithValue(ctx, clientKey{}, client{r.RemoteAddr, slices.Clone(r.Header.Values("X-Forwarded-For"))})
+}
+
+// localAddr is the address of a request InProcess makes for no caller over HTTP (stdio: the one local user).
+const localAddr = "127.0.0.1:0"
+
 // RoundTrip runs the handler on a copy of the request and returns what it wrote. It gives up when the request ends. A panic
 // of the handler is logged and answers 500: it runs on a goroutine of its own, where nothing else would catch it.
 func (t inProcess) RoundTrip(req *http.Request) (*http.Response, error) {
 	r := req.Clone(req.Context())
+	c, ok := req.Context().Value(clientKey{}).(client)
+	if !ok {
+		c.addr = localAddr
+	}
+	r.RemoteAddr = c.addr
+	r.Header.Del("X-Forwarded-For")
+	for _, v := range c.forwarded {
+		r.Header.Add("X-Forwarded-For", v)
+	}
 	p := "/" + strings.TrimPrefix(strings.TrimPrefix(r.URL.EscapedPath(), t.prefix), "/")
 	r.URL.Path, r.URL.RawPath = p, p
 	if u, err := url.PathUnescape(p); err == nil {

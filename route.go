@@ -31,10 +31,11 @@ import (
 // An override is a Route whose ID, Method and Path are those of an action of a resource, which the plugin owns through Handler.Only: the
 // handler is then that action's single server. Core authenticates, refuses a token that lacks the action's scope (403 insufficient_scope)
 // and an Idempotency-Key (400), and then calls the handler, which does its work with [Do] so that the rows of the permission table judge it.
-// Every path reaches the handler through those same checks: the route; MCP's run, which runs the route in process (the document offers the
-// action's control to a token that holds its scope, never to a visitor); and a /batch item, whose Do runs on the batch's own transaction. A
-// citation of an approval_request (the header Approval-Request, MCP's approval_request, a batch item's member) binds the first write of the
-// handler's first Do, which must be the action itself on its record ([Tx.Action]). The OpenAPI entry of the action is the Route's own: its
+// Both paths reach the handler through those same checks: the route, and MCP's run, which runs the route in process (the document offers the
+// action's control to a token that holds its scope, never to a visitor) with the caller's address. /batch refuses the action (400): the handler
+// may commit a refusal of its own (a count of failures), which a batch would roll back. A citation of an approval_request (the header
+// Approval-Request, MCP's approval_request) binds the first write of the handler's first Do, which must be the action itself on its record
+// ([Tx.Action]). The OpenAPI entry of the action is the Route's own: its
 // Summary, Body, Answer and Status.
 type Route struct {
 	Method, Path string

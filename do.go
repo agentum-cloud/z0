@@ -149,17 +149,7 @@ func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOpt
 		}
 		bind = p
 	}
-	run := func(raw pgx.Tx, mtx model.Tx) error { return inTx(actx, a.peers, raw, mtx, bind, fn) }
-	if open := model.OpenTxFrom(ctx); open != nil { // the Do of an override item of a /batch: on the batch's own transaction
-		return open.Use(func(mtx model.Tx) error {
-			r, ok := mtx.(interface{ Raw() pgx.Tx })
-			if !ok || r.Raw() == nil {
-				return errors.New("z0.Do: the transaction of the batch has no pgx transaction")
-			}
-			return run(r.Raw(), mtx)
-		})
-	}
-	return st.DoRaw(actx, o, run)
+	return st.DoRaw(actx, o, func(raw pgx.Tx, mtx model.Tx) error { return inTx(actx, a.peers, raw, mtx, bind, fn) })
 }
 
 // errCiteRefused is the refusal of a write of an override's Do that its citation does not allow: the first Do is as another principal than the
@@ -167,7 +157,7 @@ func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOpt
 // it as a refusal) and model.ErrApprovalRefused (core answers 409 approval_refused).
 var errCiteRefused = fmt.Errorf("%w: %w", model.ErrApprovalRefused, model.ErrForbidden)
 
-// inTx runs fn as a Do's function on a transaction that is open already (a Do's, a /batch's, or the declaration's of the start): actx is the
+// inTx runs fn as a Do's function on a transaction that is open already (a Do's, or the declaration's of the start): actx is the
 // context of the authority, with the instant and the request id; bind is the citation its first write binds, nil for none.
 func inTx(actx context.Context, peers map[string]model.Resource, raw pgx.Tx, mtx model.Tx, bind *model.Pending, fn func(tx Tx) error) error {
 	state := &doState{bind: bind}
@@ -360,8 +350,8 @@ func (t Tx) Restore(resource, id string) (map[string]any, error) {
 // rule and the Strict check see that action by name). On a resource with a Digest field the action named activate is core's activate, declared or
 // not: by a person with no Via it answers the value under the digest field's name, as [Tx.Create] does; by any other principal it is refused.
 //
-// In the handler of an override that cites an approval_request (the header Approval-Request of its route, the approval_request of an MCP run,
-// the member of a /batch item), the first write of its first Do is the one the request allows: it must be this Action of the row's own move on
+// In the handler of an override that cites an approval_request (the header Approval-Request of its route, the approval_request of an MCP run),
+// the first write of its first Do is the one the request allows: it must be this Action of the row's own move on
 // the row's record, made as the request's own actor and Via, with the body the request holds. That write binds the request, which is used in
 // the same transaction (a Do refused leaves it open); every other write, and every later Do, cites nothing. Any other first write, and a first Do
 // as another principal, is refused with nothing written: the error matches [ErrForbidden].

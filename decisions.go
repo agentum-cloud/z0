@@ -294,7 +294,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	for i := range hooked { // before the flow engine reads them: the save of a flow refuses a step core's route alone makes
 		hooked[i].Only, hooked[i].Confirms = only[hooked[i].Name], confirms[hooked[i].Name]
 	}
-	out := appr.Hooks(fl.Hooks(hooked, allowed, readAsRun, flowWaitTimeout.Get), allowed, c.hiddenValue(rs), outboxTarget)
+	out := appr.Hooks(fl.Hooks(hooked, allowed, readAsRun, flowWaitTimeout.Get), allowed, c.hiddenValue(rs))
 	for i := range out {
 		out[i].Policy, out[i].Hides = j.Rules(out[i].Name), j.Hides(out[i].Name)
 	}

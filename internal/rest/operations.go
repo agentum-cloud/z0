@@ -23,8 +23,8 @@ type operation struct {
 	// it. found is false when there is no record it can be done to. A row with neither is refused when the Handler is made.
 	serve func(h resourceHandler, w http.ResponseWriter, req *http.Request)
 	run   func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (rec model.Record, found bool, err error)
-	// override is the handler of a module that serves the row in place of run (WithOverride), nil for none: the route, an MCP run (through
-	// the route) and a /batch item all reach it through the same checks (overridden).
+	// override is the handler of a module that serves the row in place of run (WithOverride), nil for none: the route and an MCP run (through
+	// the route) reach it through the same checks (overridden); /batch refuses it, unless it is outside.
 	override http.Handler
 	// outside says the override writes outside the SERIALIZABLE transaction of a write (core's outbox moves, at READ COMMITTED, WithOutside):
 	// /batch runs such items with Outside, all of them together, never beside a SERIALIZABLE item.
