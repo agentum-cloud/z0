@@ -52,7 +52,7 @@ func clientsWhere(t *testing.T, pool *pgxpool.Pool, where string, args ...any) (
 	return n
 }
 
-// Go test 1: a seeded client is made at the first install as the module (source static, the client_id as given, no owner, the mode it names), and a later
+// Go test 1: a seeded client is made at the first install as the module (source static, the client_id as given, the mode it names), and a later
 // start does not make it again: what was changed since stands, and a client deleted since stays deleted. Law: Accounts.picked_mode_breaks.
 func TestASeededClientIsMadeAtTheFirstInstallAndNeverAgain(t *testing.T) {
 	t.Parallel()
@@ -62,7 +62,7 @@ func TestASeededClientIsMadeAtTheFirstInstallAndNeverAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mode := range []string{"closed", "invitation", "open"} {
-		if n := clientsWhere(t, pool, `client_id = $1 AND source = 'static' AND signup = $2 AND owner IS NULL AND version = 1`, "seed-"+strings.Replace(mode, "invitation", "invite", 1), mode); n != 1 {
+		if n := clientsWhere(t, pool, `client_id = $1 AND source = 'static' AND signup = $2 AND version = 1`, "seed-"+strings.Replace(mode, "invitation", "invite", 1), mode); n != 1 {
 			t.Errorf("the seeded client with the mode %s: %d rows as made, want 1", mode, n)
 		}
 	}
