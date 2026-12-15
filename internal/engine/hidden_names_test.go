@@ -64,6 +64,49 @@ func TestHiddenOfNamesWhatTheResourceRedactsOnEitherImage(t *testing.T) {
 	}
 }
 
+// An action that edits one field besides its own is asked as the action and as the plain ask of that edit; one that edits nothing
+// else is asked as the action alone, and so is a hidden field the write does not name (MaskWrite.changed), whatever its value.
+func TestAsksOfAddsThePlainAskOfOneEdit(t *testing.T) {
+	t.Parallel()
+	r := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{
+		{Name: "status", Type: model.String, Enum: []string{"open", "shut"}, Default: "open"},
+		{Name: "note", Type: model.String, MaxLength: 50, Optional: true},
+	}, Moves: []model.Move{{Name: "shut", Field: "status", To: "shut", From: []string{"open"}}}}
+	req := model.Request{Op: model.OpPatch, Action: "shut"}
+	old := model.Record{"status": "open", "note": "a"}
+	for _, c := range []struct {
+		what string
+		req  model.Request
+		rec  model.Record
+		want int
+	}{
+		{"one edit beside the action", req, model.Record{"status": "shut", "note": "b"}, 2},
+		{"the action alone", req, model.Record{"status": "shut", "note": "a"}, 1},
+		{"a hidden note the write does not name", model.Named(req, map[string]bool{"note": false}), model.Record{"status": "shut", "note": "b"}, 1},
+	} {
+		if got := asksOf(r, c.req, old, c.rec); len(got) != c.want {
+			t.Errorf("%s: %d asks, want %d", c.what, len(got), c.want)
+		}
+	}
+}
+
+// The Check after the Hook skips a hidden field whose value came from the store (named false) and the Hook left as it was
+// (MaskWrite.fromStore): a stored memo past a limit raised since passes; the same value the write names, or with no provenance, is refused.
+func TestRunHookSkipsTheCheckOfAHiddenStoredValueAlone(t *testing.T) {
+	t.Parallel()
+	r := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "memo", Type: model.String, MaxLength: 5, Optional: true}},
+		Hook: func(context.Context, model.Request, map[string]any) error { return nil }}
+	rec := model.Record{"memo": "too long"}
+	for _, c := range []struct {
+		hidden map[string]bool
+		ok     bool
+	}{{map[string]bool{"memo": false}, true}, {map[string]bool{"memo": true}, false}, {nil, false}} {
+		if _, err := runHook(t.Context(), nil, r, model.Request{Op: model.OpPatch}, rec, c.hidden); (err == nil) != c.ok {
+			t.Errorf("hidden %v: %v, want ok %v", c.hidden, err, c.ok)
+		}
+	}
+}
+
 // The hidden names of an audit row are the fields whose mask condition fails on THIS record, sorted, whether the record holds them or not;
 // no mask is no name.
 func TestHiddenNamesAreTheFieldsTheMaskHidesOnTheRecord(t *testing.T) {

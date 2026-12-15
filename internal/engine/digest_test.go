@@ -4,6 +4,7 @@
 package engine_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -124,6 +125,38 @@ func TestTheHolderIsEmptyAfterAnActivateThatFailsOrRetries(t *testing.T) {
 	}
 	if v := h2.Values(); v != nil {
 		t.Errorf("an activate that failed after drawing its value left %v in the holder", v)
+	}
+}
+
+// The engine alone makes the digest and the hint: a patch whose Hook sets them commits with them as stored (none, on a pending key).
+func TestAPatchKeepsTheDigestAndHintAHookSets(t *testing.T) {
+	t.Parallel()
+	rs := digestResource()
+	rs[0].Hook = func(_ context.Context, req model.Request, rec map[string]any) error {
+		if req.Op == model.OpPatch {
+			rec["token"], rec["hint"] = model.DigestHex("p_forged"), "p_forg"
+		}
+		return nil
+	}
+	st := testdb.NewStore(t, rs...)
+	agent := model.WithActor(t.Context(), model.Actor{ID: "bot", Kind: model.KindAgent})
+	by := model.Stamp{At: time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC), By: "bot", Kind: model.KindAgent}
+	if err := st.Do(agent, func(tx model.Tx) error {
+		rec, err := engine.OpCreate(agent, tx, rs[0], model.Record{"name": "k"}, by)
+		if err != nil {
+			return err
+		}
+		_, _, err = engine.OpPatch(agent, tx, rs[0], rec["id"].(string), model.Record{"name": "k2"}, by, 0)
+		if err != nil {
+			return err
+		}
+		got, _, err := tx.Get("key", rec["id"].(string))
+		if got["name"] != "k2" || got["token"] != nil || got["hint"] != nil {
+			t.Errorf("the key after a patch whose Hook set the digest and the hint: %v", got)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

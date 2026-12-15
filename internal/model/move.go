@@ -152,10 +152,10 @@ func (r Resource) StrictIn(f Field) bool {
 // A changed key r does not declare is kept: no row lists it, so a row that lists fields refuses it (closed). A field named holds (the
 // caller's mask hides it: Named) changed by provenance alone, never by its values. Sorted.
 // Law: HookSetEdit.p10_reads
-// Law: MaskWrite.declassify_any_order
 func (r Resource) Edits(m Move, old, rec map[string]any, named map[string]bool) []string {
 	var out []string
 	own := func(name string) bool { return name == m.Field || slices.Contains(m.Input, name) }
+	// Law: MaskWrite.declassify_any_order
 	changed := func(f Field) bool {
 		if n, hidden := named[f.Name]; hidden {
 			return n

@@ -86,11 +86,9 @@ func withBody(ctx context.Context, body model.Record) context.Context {
 // unknown_reference, which the actor could learn by a GET. A Ref the write changes (named in the body or filled by the Hook) to a target
 // the actor cannot get is a 400 unknown_reference, hidden or absent alike.
 // A Ref the caller's mask hides (named holds it: reader.named) changes when, and only when, the body names it, a replace writes it or the Hook
-// changed it, never
-// by comparing values: a guess of the stored target sent again is asked as a change.
+// changed it, never by comparing values: a guess of the stored target sent again is asked as a change.
 // ponytail: a patch of one field reads every Ref of the record; read only the changed ones when a hot path shows it.
 // Law: Reference.step_preserves
-// Law: MaskWrite.declassify_any_order
 func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec model.Record, hidden map[string]bool) error {
 	var errs []FieldError
 	type view struct { // what the actor can get of a target resource: the records that satisfy fs, none when !can
@@ -112,6 +110,7 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec m
 			continue
 		}
 		kept := old[f.Name] == rec[f.Name]
+		// Law: MaskWrite.declassify_any_order
 		if changed, isHidden := hidden[f.Name]; isHidden {
 			kept = !changed
 		}
