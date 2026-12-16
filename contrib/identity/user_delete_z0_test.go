@@ -43,7 +43,7 @@ func startWith(t *testing.T, userEdit ...func([]identity.Row) []identity.Row) er
 
 // The module reads the user its writes name (a session, a link, a consent, a machine client) as itself: check A of the write reads the edge's target
 // under the writer's get, so {user, get} is a Need of the start. An app whose table of user has no row for the module's get does not start, and the
-// refusal names the resource and the get; with the row (identity-reads-users) it starts. Law: Reference.check_a_reads_the_target.
+// refusal names the resource and the get; with the row (identity-reads-users) it starts. Law: RefScope.checkA_iff.
 func TestTheStartNeedsTheModulesGetOfUser(t *testing.T) {
 	t.Parallel()
 	err := startWith(t, identity.Drop("identity-reads-users"))

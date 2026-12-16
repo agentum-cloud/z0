@@ -149,7 +149,7 @@ func (m *Module) issueLogin(dtx z0.Tx, user string, amr []string, ttl time.Durat
 // pairWriter is the write of a login that issues a pair of tokens of the family fam: the rows of session are asked first, then insertPair
 // stores the pair in *p, with every scope the module has and both audiences, then the record of the session is made (id = fam).
 //
-// Law: Session.record_only_by_issue
+// Law: SessionRecord.record_only_by_issue
 func (m *Module) pairWriter(fam string, p *pair) func(dtx z0.Tx, actor string, amr []string) error {
 	return func(dtx z0.Tx, actor string, amr []string) (e error) {
 		ctx, tx := dtx.Context(), dtx.SQL()

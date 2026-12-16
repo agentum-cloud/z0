@@ -61,7 +61,7 @@ func (Session) Edges() []z0.Edge {
 // dead already and the step-up would guard nothing (the rows of user, which may ask auth_age, judged the deleter). The module's own page,
 // which checks its browser session's login time in code, passes.
 //
-// Law: Session.record_only_by_issue, Session.delete_stepup_after_scope, SessionRecord.user_delete_ends_records
+// Law: SessionRecord.record_only_by_issue, Session.delete_stepup_after_scope, SessionRecord.user_delete_ends_records
 func (Session) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
 		switch {

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // The Go-musts of z0-laws IdentityPredicates (story 18.8 P2): each test below is one of them, against PostgreSQL.
@@ -119,6 +120,7 @@ func atMark(t *testing.T, pool *pgxpool.Pool, table, actor, column, uid string, 
 // Law: IdentityPredicates.no_coalesce_kills
 func TestTheCutIsOneFunction(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test disables a trigger
 	m, pool, _ := pm(t)
 	ctx := appCtx(m)
 	uid, tk := loginAs(t, m, "ann@example.com")
@@ -783,6 +785,7 @@ func TestAForcedEnrolmentNeedsAVerifiedAddress(t *testing.T) {
 // Law: IdentityPredicates.touch_unchecked_revives
 func TestAUseThatWritesNothingIsNotLive(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test makes a function and a trigger
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	cookie, d, _ := browserOf(t, m, uid)

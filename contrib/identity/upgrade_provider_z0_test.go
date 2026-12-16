@@ -19,6 +19,7 @@ import (
 // trigger a refresh no longer raises the session's record, and a revoke leaves an ended family's record listed.
 func TestNewRefusesADatabaseWithoutTheSessionSettleTrigger(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test drops a trigger and makes it again
 	r := newTokRig(t)
 	ctx := context.Background()
 	start := func() error {
