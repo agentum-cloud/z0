@@ -213,17 +213,26 @@ func TestEveryUserCreateNeedsTheHandlerMark(t *testing.T) {
 	}
 }
 
-// A person sees no control of proof, change or factor on their own user, though the rows allow every write: the controls ask the same judge.
-func TestAPersonSeesNoProofChangeOrFactorControl(t *testing.T) {
+// A person sees no control of proof or change on their own user, though the rows allow every write: the controls ask the same judge, which
+// refuses a client's own question of an action the module confirms. The factor's actions are the module's own routes (overrides, served to a
+// person's own login): their controls are offered on the row's scope alone, never on that question (OverridePaths.mcp_as_rest), so the
+// person sees confirm_factor and remove_factor, the routes they call.
+func TestAPersonSeesTheFactorRoutesButNoProofOrChangeControl(t *testing.T) {
 	t.Parallel()
 	r, id, access := guardRig(t)
 	c, out, _ := r.do(t, "GET", "/users/"+id, access, "", "Accept", "application/vnd.z0+json")
-	if _, ok := out["_controls"]; c != 200 || !ok {
+	controls, ok := out["_controls"].(map[string]any)
+	if c != 200 || !ok {
 		t.Fatalf("GET own: %d %v, want 200 with controls", c, out)
 	}
-	for _, a := range []string{"proof", "change", "confirm_factor", "remove_factor"} {
-		if _, ok := out["_controls"].(map[string]any)[a]; ok {
+	for _, a := range []string{"proof", "change"} {
+		if _, ok := controls[a]; ok {
 			t.Errorf("a person sees the control %s", a)
+		}
+	}
+	for _, a := range []string{"confirm_factor", "remove_factor"} {
+		if ctl, _ := controls[a].(map[string]any); ctl == nil || !strings.HasSuffix(ctl["href"].(string), "/users/"+id+"/"+a) {
+			t.Errorf("the person's own route %s has no control on their user: %v", a, controls[a])
 		}
 	}
 }
