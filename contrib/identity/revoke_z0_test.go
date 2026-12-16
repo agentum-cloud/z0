@@ -18,6 +18,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // When someone leaves (docs/identity.md): an admin ends the person's keys and consents with the DELETE that exists, judged by the rows of
@@ -456,6 +457,7 @@ func TestGrantEndsTokensWithNoGrantID(t *testing.T) {
 // triggers gone it ends the grant and nothing else.
 func TestEndGrantsOneSource(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test drops triggers
 	l := newLeaving(t)
 	l.rows(t, "", "")
 	gid, access, refresh := l.grant(t, l.ann)

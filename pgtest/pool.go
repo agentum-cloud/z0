@@ -85,13 +85,16 @@ func Run(m *testing.M) int {
 	return code
 }
 
-// FromDDL lends a database of the pool holding what the statements ddl make, as Fresh does, and takes it back when the test ends.
-// Each database of the pool is copied from the template once, and its role gets statement_timeout, lock_timeout and
-// idle_in_transaction_session_timeout 30s; a database given back is reset to the template's rows and sequence values. A test that
-// changed the schema or the database (a table, a function, a trigger, a setting...) fails, and the database is dropped: such a test
-// takes Fresh. Run must wrap the tests of the package.
+// FromDDL lends a database of the pool holding what the statements ddl, run in order on one connection, make, and takes it back when
+// the test ends. The statements run once per distinct list, into a template (z0_test_tpl_ and a hash of ddl); each database of the pool
+// is copied from it once, and its role gets statement_timeout, lock_timeout and idle_in_transaction_session_timeout 30s. A database given
+// back is reset to the template's rows and sequence values. A test that changed the schema or the database (a table, a function, a
+// trigger, a setting...) fails, and the database is dropped: such a test calls Own first. Run must wrap the tests of the package.
 func FromDDL(t testing.TB, ddl ...string) string {
 	t.Helper()
+	if owned(t) {
+		return fresh(t, ddl)
+	}
 	tpl := templateName(ddl)
 	name, err := borrow(t, tpl, ddl)
 	if err != nil {
@@ -109,6 +112,31 @@ func FromDDL(t testing.TB, ddl ...string) string {
 		t.Fatal(err)
 	}
 	return u
+}
+
+// owners holds the names of the tests that called Own.
+var owners sync.Map
+
+// Own makes each database FromDDL gives the test t, and its subtests, a copy of the test's own, dropped when it ends, never one of the
+// pool: for a test that changes the schema or the database itself (a migration, a trigger, an ALTER, a setting of the database).
+func Own(t testing.TB) {
+	t.Helper()
+	owners.Store(t.Name(), true)
+	t.Cleanup(func() { owners.Delete(t.Name()) })
+}
+
+// owned says whether t or a test it runs under called Own.
+func owned(t testing.TB) bool {
+	for name := t.Name(); ; {
+		if _, ok := owners.Load(name); ok {
+			return true
+		}
+		i := strings.LastIndexByte(name, '/')
+		if i < 0 {
+			return false
+		}
+		name = name[:i]
+	}
 }
 
 // borrow takes a database of the template tpl from the pool, or makes one.
@@ -186,7 +214,7 @@ func giveBack(t testing.TB, tpl, name string, st *state) {
 		dropDatabase(ctx, next)
 		hold("", next)
 		if c := changed(""); errors.As(err, &c) {
-			t.Errorf("pgtest: the test changed its database, which FromDDL lends again: it takes pgtest.Fresh\n%s", c)
+			t.Errorf("pgtest: the test changed its database, which FromDDL lends again: it calls pgtest.Own(t) first\n%s", c)
 		} else {
 			t.Logf("pgtest: %s is dropped, not reused: %v", name, err)
 		}
@@ -366,7 +394,15 @@ func difference(was, is string) string {
 			out = append(out, "- "+l)
 		}
 	}
-	slices.Sort(out)
+	slices.SortFunc(out, func(a, b string) int { // the columns of a new table last: its own line says more
+		if ca, cb := strings.HasPrefix(a[2:], "column "), strings.HasPrefix(b[2:], "column "); ca != cb {
+			if ca {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(a, b)
+	})
 	if len(out) > 8 {
 		out = append(out[:8], fmt.Sprintf("... %d more", len(out)-8))
 	}

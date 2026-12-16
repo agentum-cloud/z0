@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -24,6 +25,7 @@ func refusalStore(t *testing.T) *postgres.Store {
 	t.Helper()
 	rs := model.Link([]model.Resource{{Name: "acct", Plural: "accts", Fields: []model.Field{
 		{Name: "n", Type: model.Int}, {Name: "pin", Type: model.String, Secret: true}}}})
+	pgtest.Own(t) // the rules below change the schema
 	pool := newDB(t, rs)
 	for _, s := range []string{
 		`ALTER TABLE accts ADD CONSTRAINT n_positive CHECK (n > 0)`,

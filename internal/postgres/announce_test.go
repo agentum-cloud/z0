@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -40,6 +41,7 @@ func noteApp(t *testing.T) (*pgxpool.Pool, []model.Resource) {
 // finds at the end of each statement. The setting ends with the transaction. In a read Announce does nothing.
 func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // each test of the file adds a trigger
 	direct, rs := noteApp(t)
 	for _, q := range []string{
 		`CREATE TABLE seen (n serial PRIMARY KEY, v text)`,
@@ -137,6 +139,7 @@ func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 // failure of any other statement is, even when fn does nothing with the error: keepLatest watches the results of a batch.
 func TestASerializationFailureInsideTheBatchIsRunAgain(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t)
 	direct, rs := noteApp(t)
 	for _, q := range []string{
 		`CREATE SEQUENCE once_seq`,
@@ -171,6 +174,7 @@ func TestASerializationFailureInsideTheBatchIsRunAgain(t *testing.T) {
 // even when fn swallows the error, so keepLatest watches the rows of a batch, each Next and the close.
 func TestASerializationFailureAfterTheFirstRowOfTheBatchIsRunAgain(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t)
 	rs := model.Link([]model.Resource{{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Unique: true}}}})
 	direct := newDB(t, rs)
 	for _, q := range []string{
@@ -206,6 +210,7 @@ func TestASerializationFailureAfterTheFirstRowOfTheBatchIsRunAgain(t *testing.T)
 // after the Next and Close of the rows of a Query, is run again. (A batch notes its own results too, so these are the paths that no batch covers.)
 func TestASerializationFailureOfARowOrRowsIsRunAgain(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t)
 	direct, rs := noteApp(t)
 	for _, q := range []string{
 		`CREATE SEQUENCE row_seq`, `CREATE SEQUENCE rows_seq`,

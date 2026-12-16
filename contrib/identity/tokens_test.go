@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 const tokResource = "http://localhost"
@@ -481,6 +482,7 @@ func TestVerifierWaitsForNothingAndFailsClosed(t *testing.T) {
 //
 //testhygiene:serial as every test that records the statements: under load the outbox runner's claim falls into the recording
 func TestLastUsedIsNotAHotRow(t *testing.T) {
+	pgtest.Own(t) // the test adds a trigger
 	rec := &recorder{}
 	pool := newDB(t, rec)
 	m := tokModule(t, pool)

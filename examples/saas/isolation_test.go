@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -507,8 +508,13 @@ func (f *fx) r21() {
 }
 
 // isolation runs the matrix on a fixture. Row 17 (a flow) has a fixture of its own (channels_test.go): it needs an owner and the rows of the flow's account.
-func isolation(t *testing.T, seed []byte) *fx {
+func isolation(t *testing.T, seed []byte) *fx { return isolationWaiting(t, seed, 0) }
+
+// isolationWaiting is isolation whose waits for an invite's mail end after wait (0: pgtest.Patience): a mutation that stops the mail
+// waits that long for each, and a mail later than it only fails the row the mutation wants to fail.
+func isolationWaiting(t *testing.T, seed []byte, wait time.Duration) *fx {
 	f := newFx(t, seed)
+	f.mail.wait = wait
 	for _, r := range []func(){f.r1, f.r2, f.r3, f.r4, f.r5, f.r6, f.r7, f.r8, f.r9, f.r10, f.r12, f.r13, f.r14, f.r15, f.r16, f.r18, f.r19, f.r20, f.r21, f.r11} {
 		r()
 	}
@@ -652,7 +658,7 @@ func TestEveryIsolationRowMatters(t *testing.T) {
 	for _, m := range muts {
 		t.Run(m.name, func(t *testing.T) {
 			t.Parallel()
-			f := isolation(t, m.seed(t))
+			f := isolationWaiting(t, m.seed(t), 10*time.Second)
 			for _, r := range m.rows {
 				if f.failed[r] == "" {
 					t.Errorf("%s still holds with %s", r, m.name)

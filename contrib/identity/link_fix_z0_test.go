@@ -20,6 +20,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/identity/oidc"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // G5 fix round (VERDICT-w5-g5-sec and -cor): the tests of F2, F3, F4, F5, F8, I1, S1, S3, S4, S5 and S7.
@@ -306,6 +307,7 @@ func TestLinkThroughTheVerifiersOfTwoProviders(t *testing.T) {
 // the deletes is twenty seconds, and the call returns long before it.
 func TestEndLeftKeysKeepsTheRequestBudget(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
 	r := newTokRig(t)
 	id, tk := r.user(t, "ann@example.com")
 	r.mint(t, s(tk, "access_token"), keyBody("agent"), 201)
@@ -324,6 +326,7 @@ func TestEndLeftKeysKeepsTheRequestBudget(t *testing.T) {
 // deletes; the link of the same user, the next table, is still ended, and the key is left for the next Prune.
 func TestEndLeftKeysGoesOnAfterATableThatFails(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
 	r := newTokRig(t)
 	d, _ := linkWorld(r)
 	id, tk := r.user(t, "ann@example.com")

@@ -214,6 +214,7 @@ func TestATempTableNamedAuditsDoesNotTakeTheTrail(t *testing.T) {
 // unannounced: the announcement names one record, and the audit trigger compares the id.
 func TestAnotherRecordOfTheResourceWrittenInTheStatementIsUnannounced(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
 	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
 	g.create("/notes", `{"title":"victim","body":"before"}`)
 	for _, q := range []string{

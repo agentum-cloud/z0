@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -165,6 +166,7 @@ func TestInvalidEmailIsThrottled(t *testing.T) {
 // a 503 at every sign-up before), until the field is declared or the column has a default.
 func TestARequiredFieldOfTheAppBreaksSignupUntilItHasADefault(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a column
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
 	ctx := context.Background()
@@ -214,6 +216,7 @@ const (
 // write twice); any other database failure stays 503 unavailable.
 func TestABusyWriteAnswersAsCoreDoes(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds triggers
 	for name, tc := range map[string]struct {
 		body   string
 		status int

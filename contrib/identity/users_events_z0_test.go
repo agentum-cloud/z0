@@ -17,6 +17,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // SET2 S11 (trial T8): the module writes `users` by its own SQL, so it leaves the outbox rows through a z0.Do, in the transaction of each write: a
@@ -275,6 +276,7 @@ func TestForcedEnrolEvent(t *testing.T) {
 // A sign-up whose write fails after the insert leaves no user, no code and no row: the outbox row is in the transaction (here the table refuses it).
 func TestSignupRolledBackNoEvent(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a constraint
 	ev := &userEvents{}
 	r := eventRig(t, ev, nil)
 	r.sql(t, `ALTER TABLE z0_outbox ADD CONSTRAINT refuses_all CHECK (false) NOT VALID`)

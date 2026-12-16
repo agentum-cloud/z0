@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // versionOwner owns the decision tables of the app ownedGrantApp makes and "the-owner" is its bearer.
@@ -82,6 +83,7 @@ func putVersion(t *testing.T, h http.Handler, res, table string) {
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestAVersionPutInForceBetweenTwoRunsOfTheConsentRefuses(t *testing.T) {
+	pgtest.Own(t) // the test adds a trigger
 	m, pool, ask := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)

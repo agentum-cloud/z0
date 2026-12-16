@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package pgtest gives a test a PostgreSQL database: lent from the package's pool and reset when the test ends (FromDDL), or a database
-// of its own, dropped when the test ends (Fresh, Scratch). With no PostgreSQL answering, a test FAILS: a skip would mean nothing was
-// tested. The PostgreSQL is 127.0.0.1:5464 (user and password z0); Z0_TEST_PG overrides it. Experimental.
+// of its own, dropped when the test ends (FromDDL after Own, Scratch). With no PostgreSQL answering, a test FAILS: a skip would mean
+// nothing was tested. The PostgreSQL is 127.0.0.1:5464 (user and password z0); Z0_TEST_PG overrides it. Experimental.
 package pgtest
 
 import (
@@ -63,14 +63,13 @@ func Scratch(t testing.TB, options string) string {
 	return ownCopy(t, name)
 }
 
-// Fresh is a database of its own holding what the statements ddl, run in order on one connection, make, dropped when the test ends:
-// for a test that changes the schema or the database itself (a migration, an ALTER, a setting of the database), which FromDDL refuses.
-// The statements run once per distinct list, into a template that every later call copies (CREATE DATABASE ... TEMPLATE, PostgreSQL's
-// default strategy WAL_LOG, which its documentation names the efficient one for a small template; FILE_COPY would force two
+// fresh is a database of the test's own holding what the statements ddl, run in order on one connection, make, dropped when the test
+// ends. The statements run once per distinct list, into a template that every later call copies (CREATE DATABASE ... TEMPLATE,
+// PostgreSQL's default strategy WAL_LOG, which its documentation names the efficient one for a small template; FILE_COPY would force two
 // checkpoints per test). The template is z0_test_tpl_ and a hash of ddl: the hub's tools/pg-clean-testdbs drops it when idle and old, as
 // any z0_test_ database, and a test that then misses it builds it again. Only what the database itself holds is copied: ALTER DATABASE
 // and ALTER ROLE ... IN DATABASE settings are not.
-func Fresh(t testing.TB, ddl ...string) string {
+func fresh(t testing.TB, ddl []string) string {
 	t.Helper()
 	name, err := fromTemplate(t, ddl)
 	if err != nil {

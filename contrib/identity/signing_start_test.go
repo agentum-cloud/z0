@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // The first signing key is the start of the app's: the module's WithStart makes it through the engine as the module, in two transactions (a create
@@ -121,6 +122,7 @@ func TestTheStartMakesTheFirstKeyThroughTheEngine(t *testing.T) {
 // nothing between the instant of the Do and the insert hides the lead.
 func TestTheFirstKeySignsAtOnceWithTheHostClockAhead(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a schema
 	for name, lead := range map[string]string{"50 ms": "50 milliseconds", "5 s": "5 seconds"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -264,6 +266,7 @@ func TestReplicasStartingTogetherMakeOneActiveKeyThroughTheEngine(t *testing.T) 
 // (40001 and 40P01). Two tries that each end in a deadlock after 1.1 s do not fail the start.
 func TestFirstKeyStartSurvivesSlowDeadlocks(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
 	pool := newDB(t, nil)
 	ctx := context.Background()
 	k := kek(t)

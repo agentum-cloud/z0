@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // browse is an agent that goes through the assembled app.
@@ -140,6 +141,7 @@ func TestARowOfAnotherActorOrClientNeverCovers(t *testing.T) {
 // 40001 is run again from the start, and the second run writes (and is judged) again; the grant is written once.
 func TestConsentAskedOnEveryRun(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
 	m, pool, ask := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
@@ -246,6 +248,7 @@ func TestGrantPerResourceIndex(t *testing.T) {
 // grant), and the unique index of the pair is replaced by the one of the resource.
 func TestGrantMigrationSplitsNothing(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test puts the schema as it was back
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	ctx := context.Background()

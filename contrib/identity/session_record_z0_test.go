@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // family is the family of the access token tok: the id of its session record.
@@ -171,6 +172,7 @@ func TestASessionIsNeverPatchedOrRestored(t *testing.T) {
 // refused; a failing trigger rolls the delete back.
 func TestDeletingASessionRevokesItsFamilyInItsTransaction(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a function
 	r := newTokRig(t)
 	id, first := r.user(t, "ann@example.com")
 	_, other := r.do2(t, "ann@example.com")

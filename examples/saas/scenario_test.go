@@ -36,6 +36,15 @@ type mailbox struct {
 	mu      sync.Mutex
 	msgs    []mail.Message
 	invites map[string]string // member id -> the address the invite handler mailed
+	wait    time.Duration     // how long the matrix waits for an invite's mail (0: pgtest.Patience)
+}
+
+// patience is how long the matrix waits for an invite's mail: a mutation that stops the mail waits less than a gate under load may need.
+func (m *mailbox) patience() time.Duration {
+	if m.wait > 0 {
+		return m.wait
+	}
+	return pgtest.Patience
 }
 
 // invite is the mailer of the invite handler (main.go inviteMail).

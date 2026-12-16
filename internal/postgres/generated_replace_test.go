@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // A replace and a patch never clear a Generated field: the replace carries what the database gave into rec, and a hook sees it. The
@@ -17,6 +18,7 @@ import (
 // it needs the pool to set the default, and an engine test may not import postgres.
 func TestAReplaceKeepsAGeneratedValue(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test sets a default
 	var seen any
 	r := model.Resource{Name: "sale", Plural: "sales", Fields: []model.Field{
 		{Name: "qty", Type: model.Int}, {Name: "number", Type: model.String, Optional: true, Generated: true}}}

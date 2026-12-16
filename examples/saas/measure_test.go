@@ -63,6 +63,11 @@ func TestBListsBesideTenThousandDocsOfA(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Cleanup(func() { // the database goes back to pgtest's pool as it came: the pool's own cleanup runs after this one
+		if _, err := f.pool.Exec(context.Background(), `ALTER TABLE docs RESET (autovacuum_enabled)`); err != nil {
+			t.Error(err)
+		}
+	})
 	before := median("aB")
 	aloneBuffers := listBuffers()
 

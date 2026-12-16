@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // rotate presents a refresh token at /auth/token and returns the new pair, nil when it was refused.
@@ -39,6 +40,7 @@ func (r *tokRig) exec(t *testing.T, q string, args ...any) {
 // as a person's, and a key is untouched.
 func TestTheTokenPrincipalMigrationKeepsLiveTokensAndKeys(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test puts an older schema back
 	r := newTokRig(t)
 	ctx := context.Background()
 	_, tk := r.user(t, "mig@example.com")

@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -200,6 +201,7 @@ func TestRewrapReportsWhatNoKeyOpensAndLeavesIt(t *testing.T) {
 // More rows than a batch, in an application without the provider (no table signing_keys).
 func TestRewrapGoesThroughEveryBatch(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test drops a table
 	ctx := context.Background()
 	pool := newDB(t, nil)
 	older, newer := kek(t), kek(t)

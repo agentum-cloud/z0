@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // Tests of Store.Requeue and Store.Discard, the two statements of an operator on one outbox row (HANDOFF-lean-w5-g7, "Go test list (P1)").
@@ -474,6 +475,7 @@ func TestEnqueuedAtIsTheDatabaseClock(t *testing.T) {
 // every change of z0_outbox that the store makes.
 func TestTheOutboxStatementsRunAtReadCommitted(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
 	a := newAdmin(t)
 	_, dead := a.rows("dead", "h")
 	_, dead2 := a.rows("dead", "h")

@@ -41,8 +41,11 @@ type exampleT struct {
 }
 
 func (*exampleT) Helper()                   {}
+func (*exampleT) Name() string              { return "Example" }
+func (*exampleT) Logf(string, ...any)       {}
 func (*exampleT) Fatal(a ...any)            { panic(fmt.Sprint(a...)) }
 func (*exampleT) Fatalf(f string, a ...any) { panic(fmt.Sprintf(f, a...)) }
+func (*exampleT) Errorf(f string, a ...any) { panic(fmt.Sprintf(f, a...)) }
 func (e *exampleT) Cleanup(f func())        { e.done = append(e.done, f) }
 func (e *exampleT) drop() {
 	for i := len(e.done) - 1; i >= 0; i-- {

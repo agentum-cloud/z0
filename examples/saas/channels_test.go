@@ -85,7 +85,7 @@ func (f *fx) r14() {
 
 // waitMail waits for the handler to have mailed an invite.
 func (m *mailbox) waitMail(member string) string {
-	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(m.patience()); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if to := m.invited(member); to != "" {
 			return to
 		}
@@ -118,7 +118,7 @@ func (f *fx) r16() {
 	before := view()
 	n := f.n + 1
 	f.churn() // A invites, among others, late<n>
-	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end) && !f.mail.mailedTo(fmt.Sprintf("late%d@example.com", n)); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(f.mail.patience()); time.Now().Before(end) && !f.mail.mailedTo(fmt.Sprintf("late%d@example.com", n)); time.Sleep(50 * time.Millisecond) {
 	}
 	f.ok("r16", f.mail.mailedTo(fmt.Sprintf("late%d@example.com", n)), "the handler never mailed A's new invite")
 	time.Sleep(3 * time.Second) //testhygiene:ok an absence has no condition to wait for: a handler that writes into B has had its turn (each polls on its own)

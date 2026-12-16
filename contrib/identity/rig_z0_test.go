@@ -49,7 +49,7 @@ type rigSpec struct {
 	// resources changes the resources of the app from the module's own (an app that declares one of them itself).
 	resources func([]z0.Interface) []z0.Interface
 	schemas   []z0.Interface // resources of the test besides Note
-	ddl       string         // statements run on the database before the module starts (the tables of schemas)
+	ddl       string         // statements of the database's template, after the module's (the tables of schemas)
 }
 
 // The rig runs on the shipped rows: every table in force after its start is the shipped one of its resource (testdata/tables.json), the
@@ -128,7 +128,6 @@ var rigScopes = []string{"notes:read", "notes:list", "notes:write", "notes:creat
 func buildRig(t *testing.T, sp rigSpec) *tokRig {
 	t.Helper()
 	ctx := context.Background()
-	pool := identity.NewDB(t, sp.tr)
 	schemas, app := append([]z0.Interface{Note{}}, sp.schemas...), sp.app
 	ddl := notesDDL
 	if sp.ddl != "" {
@@ -139,9 +138,7 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 		schemas = append(schemas, SettingRow{})
 		app = append([]z0.Option{withSettingsResource("setting_rows")}, app...)
 	}
-	if _, err := pool.Exec(ctx, ddl); err != nil {
-		t.Fatal(err)
-	}
+	pool := identity.NewDB(t, sp.tr, ddl) // the tables of the rig are in the template of the list
 	for k, v := range sp.stored {
 		if _, err := pool.Exec(ctx, `INSERT INTO setting_rows (id, version, created_at, updated_at, key, value, status) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, 'active')`, k, v); err != nil {
 			t.Fatal(err)

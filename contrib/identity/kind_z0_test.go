@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 func mintBodyOf(kind string) string {
@@ -152,6 +153,7 @@ func revertTokenPrincipal(t *testing.T, pool *pgxpool.Pool) {
 // A database that lacks the newest migration is refused at New, with the file to apply, not at the first token.
 func TestNewNeedsTheNewestMigration(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test puts an older schema back
 	pool := identity.NewDB(t, nil)
 	previousRelease(t, pool)
 	_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource})
@@ -173,6 +175,7 @@ func TestNewNeedsTheNewestMigration(t *testing.T) {
 // A provider whose database lacks the consent columns of oauth_grants is refused at New, with the file to apply, not at the first consent.
 func TestNewNeedsTheGrantConsentColumns(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test drops columns
 	for _, col := range []string{"consent_amr", "consent_auth_time"} {
 		pool := identity.NewDB(t, nil)
 		if _, err := pool.Exec(context.Background(), `ALTER TABLE oauth_grants DROP COLUMN `+col); err != nil {

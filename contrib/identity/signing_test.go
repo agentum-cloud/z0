@@ -426,6 +426,7 @@ func TestAddUserMakesAVerifiedUserWhoLogsIn(t *testing.T) {
 
 func TestProviderRefusesToStartOnADatabaseWithoutTheKeyTable(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test drops a constraint
 	pool := newDB(t, nil)
 	if _, err := pool.Exec(context.Background(), `ALTER TABLE signing_keys DROP CONSTRAINT signing_keys_one_live`); err != nil {
 		t.Fatal(err)
@@ -443,6 +444,7 @@ func TestProviderRefusesToStartOnADatabaseWithoutTheKeyTable(t *testing.T) {
 // (every file up to 20261215000000 applied) is refused at start, or a next key would sign at once.
 func TestTheStartRefusesADatabaseWithoutTheNotBeforeTrigger(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test puts an older function back
 	pool := newDB(t, nil)
 	old, err := fs.ReadFile(Migrations(), "20261212000000_identity_signing_key_fixed.sql")
 	if err != nil {

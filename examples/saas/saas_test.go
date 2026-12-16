@@ -57,7 +57,10 @@ func postgres(t *testing.T) *pgxpool.Pool {
 		}
 		sqls = append(sqls, string(b))
 	}
-	u := pgtest.FromDDL(t, sqls...) // a copy of a template built once for these statements
+	if os.Getenv("SAAS_AUTOEXPLAIN") != "" {
+		pgtest.Own(t) // the settings below are the database's: a copy of the test's own
+	}
+	u := pgtest.FromDDL(t, sqls...) // a database of the pool, from a template built once for these statements
 	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	if os.Getenv("SAAS_AUTOEXPLAIN") != "" { // the app's own statements and plans, in the server log: every session of this database loads auto_explain (the pool's tracer sees none)

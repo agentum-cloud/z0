@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,16 +73,19 @@ func get(t *testing.T, c *pgx.Conn, q string, dest ...any) {
 	}
 }
 
-// Parallel Fresh calls of one new list build its template once and each get a copy of their own; a template dropped meanwhile (as
-// tools/pg-clean-testdbs does) is built again.
-func TestFreshCopiesOneTemplateAndRebuildsADroppedOne(t *testing.T) {
+// Parallel FromDDL calls of tests that called Own, for one new list, build its template once and each get a copy of their own, dropped
+// with the test; a template dropped meanwhile (as tools/pg-clean-testdbs does) is built again.
+func TestOwnCopiesOneTemplateAndRebuildsADroppedOne(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t)
 	ddl := []string{"CREATE TABLE t (n bigint)", fmt.Sprintf("INSERT INTO t VALUES (%d)", time.Now().UnixNano())} // a list no earlier run built
+	var names sync.Map
 	oneRow := func(t *testing.T) {
 		var n int64
-		get(t, connect(t, pgtest.Fresh(t, ddl...)), "SELECT count(*) FROM t", &n)
-		if n != 1 {
-			t.Errorf("%d rows", n)
+		var name string
+		get(t, connect(t, pgtest.FromDDL(t, ddl...)), "SELECT count(*), current_database() FROM t", &n, &name)
+		if _, again := names.LoadOrStore(name, true); n != 1 || again {
+			t.Errorf("%d rows in %s, lent before %v", n, name, again)
 		}
 	}
 	admin := connect(t, pgtest.DSN())
@@ -92,9 +96,15 @@ func TestFreshCopiesOneTemplateAndRebuildsADroppedOne(t *testing.T) {
 			t.Run(strconv.Itoa(i), func(t *testing.T) { t.Parallel(); oneRow(t) })
 		}
 	})
-	var tmps int
-	if err := admin.QueryRow(t.Context(), "SELECT count(*) FROM pg_database WHERE datname LIKE $1", tpl+`\_%`).Scan(&tmps); err != nil || tmps != 0 {
-		t.Errorf("%d temporary databases left, %v", tmps, err)
+	var tmps, left int
+	names.Range(func(name, _ any) bool {
+		var n int
+		_ = admin.QueryRow(t.Context(), "SELECT count(*) FROM pg_database WHERE datname = $1", name).Scan(&n)
+		left += n
+		return true
+	})
+	if err := admin.QueryRow(t.Context(), "SELECT count(*) FROM pg_database WHERE datname LIKE $1", tpl+`\_%`).Scan(&tmps); err != nil || tmps != 0 || left != 0 {
+		t.Errorf("%d temporary databases left, %d copies, %v", tmps, left, err)
 	}
 	if _, err := admin.Exec(t.Context(), "DROP DATABASE "+tpl+" WITH (FORCE)"); err != nil { // fails if no template was made
 		t.Fatal(err)
@@ -172,7 +182,7 @@ func (c *cleanups) end() {
 	}
 }
 
-// A test that changes the schema or the settings of a database FromDDL lent fails and names Fresh; the database is dropped, and the next
+// A test that changes the schema or the settings of a database FromDDL lent fails and names Own; the database is dropped, and the next
 // one lent has none of the change.
 func TestFromDDLRefusesADatabaseTheTestChanged(t *testing.T) {
 	t.Parallel()
@@ -195,7 +205,7 @@ func TestFromDDLRefusesADatabaseTheTestChanged(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", change, err)
 		}
-		if c.end(); len(c.errs) != 1 || !strings.Contains(c.errs[0], "pgtest.Fresh") {
+		if c.end(); len(c.errs) != 1 || !strings.Contains(c.errs[0], "pgtest.Own(t)") {
 			t.Errorf("%s: %q", change, c.errs)
 		}
 	}

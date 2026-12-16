@@ -45,11 +45,9 @@ func (s *syncBuffer) String() string {
 // scratch is pgtest.Scratch: a database of its own, dropped with the test; it returns its URL.
 func scratch(t testing.TB) string { return pgtest.Scratch(t, "") }
 
-// fromDDL is pgtest.FromDDL: a database of the pool with what the statements ddl make, reset when the test ends.
+// fromDDL is pgtest.FromDDL: a database of the pool with what the statements ddl make, reset when the test ends (a test that changes
+// the schema calls pgtest.Own first).
 func fromDDL(t testing.TB, ddl ...string) string { return pgtest.FromDDL(t, ddl...) }
-
-// freshDDL is pgtest.Fresh: a database of its own with what the statements ddl make, for a test that changes its schema.
-func freshDDL(t testing.TB, ddl ...string) string { return pgtest.Fresh(t, ddl...) }
 
 // scratchWith is scratch with options of CREATE DATABASE.
 func scratchWith(t *testing.T, options string) string { return pgtest.Scratch(t, options) }
@@ -191,6 +189,7 @@ func TestServeOnTheTablesOfTheDDL(t *testing.T) {
 
 func TestAnExtraColumnWarnsAndServes(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test changes the schema, as each of the drift tests below
 	u := applied(t)
 	exec(t, u, `ALTER TABLE orders ADD COLUMN extra int`, `DROP INDEX orders_paid_created_at_id_idx`)
 	a := start(t, envOf("DATABASE_URL", u), []Interface{Order{}})
@@ -206,6 +205,7 @@ func TestAnExtraColumnWarnsAndServes(t *testing.T) {
 
 func TestAChangedTypeBlocksUnlessTheCheckIsWarn(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t)
 	u := applied(t)
 	exec(t, u, `ALTER TABLE orders ALTER COLUMN total TYPE text`)
 	code, _, errs := do(t, envOf("DATABASE_URL", u), []Interface{Order{}})
@@ -220,6 +220,7 @@ func TestAChangedTypeBlocksUnlessTheCheckIsWarn(t *testing.T) {
 
 func TestDriftBlocks(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t)
 	for _, c := range []struct {
 		name string
 		sql  []string
@@ -247,6 +248,7 @@ func TestDriftBlocks(t *testing.T) {
 // A NOT NULL column that fills itself is not a reason to stop: every create works.
 func TestAColumnThatFillsItselfWarnsOnly(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t)
 	for _, c := range []struct{ name, sql string }{
 		{"identity", `ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY`},
 		{"serial", `ADD COLUMN ser bigserial`},

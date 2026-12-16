@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // New refuses a database that has the function identity.session_extend but not its trigger on identity.token (G5e delta L-d3): without the
@@ -42,6 +43,7 @@ func TestNewRefusesADatabaseWithoutTheSessionExtendTrigger(t *testing.T) {
 // is in place, and the cache of the client metadata documents exists and is empty.
 func TestTheProviderMigrationsKeepTheLiveTokensOfTheOldSchema(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test puts an older schema back
 	r := newTokRig(t)
 	ctx := context.Background()
 	_, tk := r.user(t, "old@example.com")

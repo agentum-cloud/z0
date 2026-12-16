@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // TestRowsOfTheFirstReleaseBehaveAsDocumented: testdata/outbox-v0.1.0.sql holds a row of z0_outbox in each status, as v0.1.0
@@ -21,6 +22,7 @@ import (
 // deliver and purge them as the page says.
 func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test puts the first release's view back
 	db := newDB(t, Resources())
 	const indexdef = `SELECT indexdef FROM pg_indexes WHERE indexname = 'z0_outbox_due_idx'`
 	var want string

@@ -116,6 +116,7 @@ func TestThrottleRace(t *testing.T) {
 // the count errors, the answer is 503 and no password was checked.
 func TestThrottleFailsClosed(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test puts a view in place of a table
 	m, tok := newCounting(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for _, sql := range []string{
@@ -144,6 +145,7 @@ func TestThrottleFailsClosed(t *testing.T) {
 // inserts fail would guess without limit).
 func TestThrottleInsertFailsClosed(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
 	m, tok := newCounting(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for _, sql := range []string{

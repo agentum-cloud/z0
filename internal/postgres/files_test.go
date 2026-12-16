@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/agentum-cloud/z0/storagetest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -122,6 +123,7 @@ func TestFilesDeleteAndOpenMissing(t *testing.T) {
 // stored bytes are the sent ones
 func TestFilesRerunWritesTheSameBytes(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
 	f, db := filesOver(t)
 	for _, q := range []string{
 		`CREATE SEQUENCE hit`,

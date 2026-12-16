@@ -301,6 +301,7 @@ func TestAFieldSomeGetRowLeavesOutHoldsNoValueWhateverTheWriterSees(t *testing.T
 // core's announcement hides every Secret of the live schema, so no value of pin is in any row.
 func TestAStaleSecretFlagKeepsNoValue(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test replaces a trigger
 	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
 	trail, err := audit.SQL(schemas)
 	if err != nil {

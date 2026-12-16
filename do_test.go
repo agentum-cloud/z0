@@ -16,6 +16,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // z0.Do, the one transaction in which a module writes core's resources and its own tables.
@@ -479,6 +481,7 @@ func TestDoAReadThatFailsFailsTheDo(t *testing.T) {
 //
 //testhygiene:serial writes doSeen, package state other tests share
 func TestASwallowedSerializationFailureIsRetried(t *testing.T) {
+	pgtest.Own(t) // the test puts a view in place of a table
 	a, pool := doApp(t)
 	ctx := a.carry(t.Context())
 	var note map[string]any

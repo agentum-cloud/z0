@@ -30,6 +30,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // Note is a resource whose rows (noteRows) decide on Principal.Scopes as they are: z0 carries the scopes, the rows check them.
@@ -696,6 +697,7 @@ func (SettingRow) Fields() []z0.Field {
 // (10 seconds) is in force; one inside it is used. A token used 40 seconds ago tells them apart.
 func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a table
 	for stored, revoked := range map[string]bool{"3600000": true, "61000": true, "60000": false} {
 		t.Run(stored, func(t *testing.T) {
 			t.Parallel()

@@ -588,6 +588,7 @@ func jsonOfAny(v any) string { b, _ := json.Marshal(v); return string(b) }
 // person's.)
 func TestTheStartNeedsTheStampColumn(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test drops a column
 	pool := identity.NewDB(t, nil)
 	if _, err := pool.Exec(context.Background(), `ALTER TABLE users DROP COLUMN credentials_changed_at`); err != nil {
 		t.Fatal(err)

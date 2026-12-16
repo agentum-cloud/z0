@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // G3 P2d: password and email are overrides of the actions change_password and change_email of the user (POST /users/{id}/change_password and
@@ -125,6 +127,7 @@ func TestThePasswordsOfAChangeAreInNoTrace(t *testing.T) {
 // and aborts the first with 40001: two runs wrote the same hash.
 func TestThePasswordIsHashedOnceUnderA40001(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
 	r := newTokRig(t)
 	id, tk := r.user(t, "ann@example.com")
 	r.sql(t, `DELETE FROM identity.attempt`)

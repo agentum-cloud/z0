@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -133,6 +134,7 @@ func (l *logSink) String() string              { l.mu.Lock(); defer l.mu.Unlock(
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestADatabaseErrorOfTheHookReaderKeepsItsCauseOnPostgreSQL(t *testing.T) {
+	pgtest.Own(t) // the test drops a table
 	url, pool := cartServer(t)
 	_, tag, b := saleCall(t, "POST", url+"/carts", "", `{}`)
 	id := idOf(t, b)

@@ -280,6 +280,7 @@ func (r *tokRig) loginAsync() chan int {
 // after the commit of the table, is refused. An answer kept from the first run would let the login in, and would put one question only.
 func TestSessionAskedAgainOnEachRetry(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
 	r := newTokRig(t)
 	r.user(t, "ann@example.com")
 	r.sql(t, `DELETE FROM identity.attempt`)

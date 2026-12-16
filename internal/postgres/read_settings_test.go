@@ -29,7 +29,12 @@ func settingsOf(t *testing.T, ctx context.Context, tx pgx.Tx) (jit, plan, timeou
 func TestEveryReadRunsWithNoJitCustomPlansAndAStatementTimeout(t *testing.T) {
 	t.Parallel()
 	rs := Resources()
-	s, err := postgres.New(t.Context(), newDB(t, rs), rs)
+	db := newDB(t, rs)
+	var own string // the database's own statement_timeout, which a write keeps
+	if err := db.QueryRow(t.Context(), `SELECT current_setting('statement_timeout')`).Scan(&own); err != nil {
+		t.Fatal(err)
+	}
+	s, err := postgres.New(t.Context(), db, rs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +60,7 @@ func TestEveryReadRunsWithNoJitCustomPlansAndAStatementTimeout(t *testing.T) {
 	if err := s.RunForTest(alice, func(tx pgx.Tx) error { jit, plan, wtimeout = settingsOf(t, alice, tx); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if jit == "off" || plan == "force_custom_plan" || wtimeout != "0" {
+	if jit == "off" || plan == "force_custom_plan" || wtimeout != own || own == "5s" || own == "250ms" {
 		t.Errorf("a write: jit %q, plan_cache_mode %q, statement_timeout %q", jit, plan, wtimeout)
 	}
 }

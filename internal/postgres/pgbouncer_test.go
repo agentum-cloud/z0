@@ -96,6 +96,7 @@ func TestThroughPgBouncer(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	rs := Resources()
+	pgtest.Own(t) // the test adds a table
 	direct := newDB(t, rs)
 	pool := pooled(t, direct)
 	s, err := postgres.New(ctx, pool, rs)
@@ -315,6 +316,7 @@ func TestAContextDoneBeforeCommitIsNotOutcomeUnknown(t *testing.T) {
 func TestAnErrorAtCommitThatIsNoLostConnectionIsFinal(t *testing.T) {
 	t.Parallel()
 	rs := Resources()
+	pgtest.Own(t) // the test adds tables
 	direct := newDB(t, rs)
 	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // G3 P2e: the second factor is four overrides of the user (POST /users/{id}/enrol_factor, confirm_factor, remove_factor, regenerate_recovery) and the
@@ -160,6 +161,7 @@ func TestTheSecretIsInNoTrace(t *testing.T) {
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestAConfirmWhoseTransactionFailsWritesNoRefusedEvent(t *testing.T) {
+	pgtest.Own(t) // the test adds a function
 	r, id, tok := mfaUser(t, "ann@example.com")
 	logs := &poLog{}
 	old := slog.Default()

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -87,6 +88,7 @@ func TestIntrospectionNeedsAConfidentialClient_Spec_RFC7662_2_1(t *testing.T) {
 
 func TestIntrospectionAnswersOnlyTheResourceServerOfTheToken_Spec_RFC7662_2_2_and_4_and_5_1(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test renames a table
 	m, pool, _ := pm(t)
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	c, a, b, none := newClient(t, pool, nil), rs(t, pool, rsA), rs(t, pool, rsB), rs(t, pool, "")

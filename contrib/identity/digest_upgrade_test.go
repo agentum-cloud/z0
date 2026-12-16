@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // The upgrade of docs/identity.md "Upgrading to the key digest column": a database as the release before it left it (the keys' digests in
@@ -18,6 +19,7 @@ import (
 // the stored form is core's: the lowercase hex of the SHA-256 of the whole key.
 func TestAKeyMintedBeforeTheDigestColumnStillVerifies(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test applies the migrations of an upgrade
 	ctx := context.Background()
 	pool := newDBAt(t, nil, "testdata/schema_before_digest.sql", "20261219000003_identity_signing_key_declared.sql")
 	const uid = "00000000-0000-4000-8000-0000000000a1"

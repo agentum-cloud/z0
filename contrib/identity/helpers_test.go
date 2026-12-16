@@ -115,16 +115,17 @@ func adminURL() string {
 	return "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
 }
 
-// newDB makes a database of its own with the table users and the schema identity, and returns a pool on it.
-func newDB(t *testing.T, tr pgx.QueryTracer) *pgxpool.Pool {
+// newDB lends a database of pgtest's pool with the table users, the schema identity and the statements extra (the tables of a test's
+// app), and returns a pool on it.
+func newDB(t *testing.T, tr pgx.QueryTracer, extra ...string) *pgxpool.Pool {
 	t.Helper()
-	return newDBAt(t, tr, "testdata/schema.sql", "")
+	return newDBAt(t, tr, "testdata/schema.sql", "", extra...)
 }
 
 // newDBAt is newDB with the schema file given and the migrations applied up to the file named last (inclusive; "" is all of them): a
 // database as an earlier release left it, for the tests of an upgrade (testdata/schema_before_digest.sql is the shape before the key digest
 // column).
-func newDBAt(t *testing.T, tr pgx.QueryTracer, schemaFile, last string) *pgxpool.Pool {
+func newDBAt(t *testing.T, tr pgx.QueryTracer, schemaFile, last string, extra ...string) *pgxpool.Pool {
 	t.Helper()
 	schema, err := os.ReadFile(schemaFile) // what "z0 ddl" prints for User and APIKey
 	if err != nil {
@@ -143,7 +144,7 @@ func newDBAt(t *testing.T, tr pgx.QueryTracer, schemaFile, last string) *pgxpool
 		}
 		sqls = append(sqls, string(mig))
 	}
-	cfg, err := pgxpool.ParseConfig(pgtest.FromDDL(t, sqls...)) // a copy of a template built once per list: the module's tests share it
+	cfg, err := pgxpool.ParseConfig(pgtest.FromDDL(t, append(sqls, extra...)...)) // the module's tests share the template of a list
 	if err != nil {
 		t.Fatal(err)
 	}

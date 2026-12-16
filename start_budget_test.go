@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // The writes of the start have no client that waits, so a first run that outlasts a request's two seconds and then loses to another replica
@@ -35,6 +37,7 @@ func TestTheDeclarationOfTheStartIsRunAgainAfterASlowFirstRun(t *testing.T) {
 // fails with 40001, the declaration is run again, and the command ends 0.
 func TestInitOwnerIsRunAgainAfterASlowFirstRun(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
 	u := initDB(t)
 	exec(t, u,
 		`CREATE SEQUENCE slow_init`,

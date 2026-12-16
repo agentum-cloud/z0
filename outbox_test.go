@@ -165,6 +165,7 @@ func TestCloseWaitsForTheHandlerInFlightButNotLonger(t *testing.T) {
 
 func TestServeOnADatabaseWithoutTheOutboxTableRefusesWhenAHandlerIsRegistered(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test drops a table
 	u := applied(t)
 	h := withHandler(th("h4", func(context.Context, http.Handler, Event) error { return nil }))
 	var o, e syncBuffer
