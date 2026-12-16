@@ -54,7 +54,6 @@ var requeueSQL = `UPDATE "` + model.OutboxTable.Name + `" SET status = 'pending'
 // gone and no runner of a removed handler takes it back). The judgement is the registry's, whichever instance serves the discard, never a
 // request's: the NOT EXISTS reads the registry at the statement's snapshot, and the lease guard is rechecked on the row it locks.
 // Law: Outbox.discard_only_dead_or_orphan
-// Law: Instances.live_instance_keeps_row
 var discardSQL = `DELETE FROM ` + outboxName + ` WHERE ` + judged +
 	` AND (status = 'dead' OR (NOT EXISTS (SELECT 1 FROM ` + instancesName + ` i WHERE ` + outboxName + `.handler = ANY(i.handlers) AND i.beat_at >= ` + liveSince +
 	`) AND (status <> 'claimed' OR claimed_until < now())))`
