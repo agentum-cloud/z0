@@ -420,6 +420,8 @@ func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a are
 		m.promptError(w, r, a, c, none, true)
 	case errors.Is(err, errNoMFA):
 		mfaUnavailablePage(w, bs.actor)
+	case errors.Is(err, errUnverified):
+		errorPage(w, http.StatusForbidden, unverifiedDetail)
 	case err != nil:
 		busyPage(w, err)
 	case stale: // the person logs in again; that login, being fresh, enrols
@@ -728,6 +730,9 @@ func (m *Module) loginSubmit(w http.ResponseWriter, r *http.Request) {
 			errorPage(w, http.StatusForbidden, "the rules of this application need a second factor: sign in with your password")
 		case errors.Is(err, errNoMFA):
 			mfaUnavailablePage(w, user)
+		case errors.Is(err, errUnverified):
+			m.event(r, "login", "denied", "user", user, "amr", "pwd")
+			errorPage(w, http.StatusForbidden, unverifiedDetail)
 		case errors.Is(err, errSessionRefused):
 			m.event(r, "login", "denied", "user", user, "amr", "pwd")
 			errorPage(w, http.StatusForbidden, "this application does not let you sign in")

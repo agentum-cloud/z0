@@ -148,7 +148,8 @@ func (m *Module) noKEK(w http.ResponseWriter) bool {
 
 // mfaEnroll is the override of the action enrol_factor of the user, POST /users/{id}/enrol_factor (a person's own login, no Via, else 403 with nothing
 // written): it writes an unconfirmed factor (it replaces an older unconfirmed one) and answers its secret, once. The rows of the app judge the action;
-// the secret is in no record, event or outbox row, and each call draws a new one.
+// the secret is in no record, event or outbox row, and each call draws a new one. A user whose address is not verified enrols nothing (403
+// verified_email_required).
 func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 	if m.noKEK(w) {
 		return
@@ -174,6 +175,12 @@ func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 	if done, _ := m.callerTx(w, r, c, true, factorWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
 		if err := lockUser(r.Context(), dtx.SQL(), c.id); err != nil {
+			return nil, err
+		}
+		switch err := unverified(r.Context(), dtx.SQL(), c.id); {
+		case errors.Is(err, errUnverified):
+			return verifiedRequired, nil
+		case err != nil:
 			return nil, err
 		}
 		at := z0.At(dtx.Context())

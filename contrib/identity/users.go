@@ -37,7 +37,7 @@ func (User) Fields() []z0.Field {
 		z0.String("email_key").MaxLen(maxEmail).Unique().Immutable().Comment("The address in lower case: what a login matches."),
 		z0.Time("email_verified_at").Optional().Immutable(),
 		z0.Time("disabled_at").Optional().Immutable().Comment("Set: the user cannot log in. The module's actions disable and enable set and clear it."),
-		z0.Time("mfa_confirmed_at").Optional().HookSet().Comment("Set when a second factor is confirmed, empty when it is removed or reset: the Hook sets it on the actions confirm_factor and remove_factor, read-only to the API. A row of session reads it with count(user ...)."),
+		z0.Time("mfa_confirmed_at").Optional().HookSet().Comment("Set when a second factor is confirmed, empty when it is removed or reset: the Hook sets it on the actions confirm_factor and remove_factor and clears it at the first proof of the address, read-only to the API. A row of session reads it with count(user ...)."),
 		z0.Int("recovery_left").Generated().Comment("How many recovery codes of the second factor are unused: kept by a trigger of the database; empty when none is left."),
 		z0.Time("mfa_pending_until").Generated().Comment("The instant an enrolled and not yet confirmed authenticator stops waiting for its code (identity.mfa.confirm_ttl from the enrolment): kept by a trigger of the database; empty when no enrolment is half done. An instant that has passed means not pending: compare it with now."),
 		z0.Time("mfa_locked_until").Generated().Comment("The instant the authenticator's codes stop being refused, after too many wrong ones: kept by a trigger of the database; empty when never locked. An instant that has passed means not locked: compare it with now (a recovery code clears it at once)."),
@@ -226,6 +226,10 @@ func (User) Hook() z0.Hook {
 			case "remove_factor":
 				rec["mfa_confirmed_at"] = nil
 				return nil
+			case "proof": // the first proof of an address ends a factor set before it, in the engine's one write of the proof (a factor is enrolled only on a verified address)
+				if req.Old["email_verified_at"] == nil {
+					rec["mfa_confirmed_at"] = nil
+				}
 			}
 			if marks, admin := marksOf[req.Action]; admin || req.Action == "enable" {
 				now := z0.At(ctx) // a body value is overwritten: the instant of the commit is the request's, never the caller's
@@ -414,9 +418,10 @@ func conflict(err error) bool {
 
 // markVerified, in the module's Do for the person userID (the action proof), sets email_verified_at of a user whose address is not verified yet (the
 // caller read it so). Whatever credentials the user holds may be a stranger's (an account pre-hijack: signing up with another person's address), so,
-// whatever they are, the password, the second factor (pending or on) and its recovery codes are deleted, mfa_confirmed_at cleared, every token of the user
-// revoked and the open challenges deleted in the same transaction, the user is patched ONCE with the address verified and the instant of the credential
-// change (credentials_changed_at), and the keys, grants and links of the user are deleted ([Module.endCredentialsOf]): the owner who proved the address
+// whatever they are, the password, the second factor (pending or on) and its recovery codes are deleted, every token of the user revoked and the open
+// challenges deleted in the same transaction, the user is patched ONCE with the address verified and the instant of the credential change
+// (credentials_changed_at; the Hook clears mfa_confirmed_at in that patch), and the keys, grants and links of the user are deleted
+// ([Module.endCredentialsOf]); a reset of an unverified address does the same before it sets the new password: the owner who proved the address
 // sets a password of their own and logs in with no second step. The one exception is signup: the proof made through the challenge the sign-up answered
 // comes from the one who holds that challenge, who set the password, so only the address is verified.
 // Law: IdentityPredicates.proofNew_clears_holds

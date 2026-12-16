@@ -296,6 +296,10 @@ func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr str
 	case errors.Is(err, errNoMFA):
 		mfaUnavailable(w, userID)
 		return
+	case errors.Is(err, errUnverified): // the rows want a factor, and a factor is enrolled only on a verified address
+		m.event(r, "login", "denied", "user", userID, "amr", amr)
+		problem(w, verifiedRequired.status, verifiedRequired.code, unverifiedDetail, 0)
+		return
 	case errors.Is(err, errSessionRefused): // the rows of session: no token was made
 		m.event(r, "login", "denied", "user", userID, "amr", amr)
 		problem(w, http.StatusForbidden, "access_denied", "the rules of this application do not let this login in", 0)

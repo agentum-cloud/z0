@@ -347,8 +347,9 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 	signed(t, m, "ann@example.com", goodPassword, true)
 	ch1, c1 := askOTP(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
 	ch2, c2 := askOTP(t, m, b, "192.0.2.2:1", "ann@example.com", "reset")
-	// Both are made to overlap: each is held in its transaction. The second waits at the user's row, before it holds its own code: if it held
-	// it, each would delete the other's, a deadlock that can spend the retry budget (409 contention).
+	// Both are made to overlap: each is held in its transaction. The first ends every open code of the user (the other's included) and then waits
+	// at the password, its last write; the second waits at the user's row, before it holds its own code: if it held it, each would delete the
+	// other's, a deadlock that can spend the retry budget (409 contention).
 	var uid string
 	if err := m.pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email_key = 'ann@example.com'`).Scan(&uid); err != nil {
 		t.Fatal(err)
@@ -365,8 +366,8 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 	}
 	waitForLocks(t, m.pool, 2)
 	var free int
-	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM (SELECT FROM identity.otp WHERE user_id = $1 AND used_at IS NULL FOR UPDATE SKIP LOCKED) f`, uid).Scan(&free); err != nil || free != 1 {
-		t.Errorf("codes the waiting reset holds none of: %d %v", free, err)
+	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM (SELECT FROM identity.otp WHERE user_id = $1 AND used_at IS NULL FOR UPDATE SKIP LOCKED) f`, uid).Scan(&free); err != nil || free != 0 {
+		t.Errorf("open codes the first reset has not ended before its password: %d %v", free, err)
 	}
 	release()
 	wg.Wait()

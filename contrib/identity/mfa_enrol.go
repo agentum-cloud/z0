@@ -42,11 +42,32 @@ var (
 	errPasswordLogin = errors.New("identity: a login with a second factor starts with the password")
 	// errNoMFA: the rows want a second factor and the module has no key encryption key to seal one with: nobody enrols, and nobody is let in.
 	errNoMFA = errors.New("identity: a second factor is needed and cannot be enrolled: no key encryption key")
+	// errUnverified: a second factor is enrolled only on a verified address, so the proof of an address only ever ends what someone who never
+	// proved it set ([Module.markVerified]).
+	errUnverified = errors.New("identity: a second factor needs a verified address")
 )
+
+// unverifiedSQL says the address of the user $1 is not verified, read in the enrolling transaction (email_verified_at is set by a proof and never
+// cleared, so a read that says verified stays true at the commit).
+const unverifiedSQL = `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND email_verified_at IS NULL)`
+
+// unverified answers [errUnverified] for a user whose address is not verified.
+func unverified(ctx context.Context, tx pgx.Tx, userID string) error {
+	var no bool
+	if err := tx.QueryRow(ctx, unverifiedSQL, userID).Scan(&no); err != nil || !no {
+		return err
+	}
+	return errUnverified
+}
+
+const unverifiedDetail = "a second factor needs a verified address: verify the address first"
+
+// verifiedRequired is the answer of an enrolment of a user whose address is not verified.
+var verifiedRequired = &factorNo{http.StatusForbidden, "verified_email_required", unverifiedDetail}
 
 // enrolStep is asked, in the transaction that issues, when the rows of session refused a login of a user with no confirmed factor
 // (refused is that refusal). It returns the challenge it wrote, or an error: refused itself when nothing a factor adds would lift it (the rows
-// decided nothing, or deny the login with a factor too), errPasswordLogin, errNoMFA or the database's. The lifted question is the same with the
+// decided nothing, or deny the login with a factor too), errPasswordLogin, errUnverified, errNoMFA or the database's. The lifted question is the same with the
 // methods `pwd otp mfa` at age 0, as askCode asks it. ttl is the life of the row, as pendingStep's.
 func (m *Module) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []string, refused error, ttl time.Duration) (challenge string, err error) {
 	if errors.Is(refused, z0.ErrUndetermined) { // never a challenge for a question no row decided (StepUp.lean undetermined_never_challenges)
@@ -61,6 +82,9 @@ func (m *Module) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []
 		return "", errPasswordLogin
 	case !isKEK(m.opt.kek):
 		return "", errNoMFA
+	}
+	if err = unverified(ctx, tx, userID); err != nil {
+		return "", err
 	}
 	tok, d := newToken(prefixEnrol)
 	err = wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)

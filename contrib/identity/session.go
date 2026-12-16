@@ -114,7 +114,7 @@ func (m *Module) audiences() []string { return []string{m.cfg.Resource, m.cfg.Re
 // loginPair issues the first pair of a family: every scope the module has, both audiences, amr ("pwd" or "email") as the way in. amr is a
 // first factor: for a user with a second one it issues nothing and returns [pendingLogin]; for a user with none whom the rows of session
 // refuse and would let in with one, it issues nothing and returns [enrolRequired] (the password), [errPasswordLogin] (any other first
-// factor) or [errNoMFA] (no key encryption key).
+// factor), [errNoMFA] (no key encryption key) or [errUnverified] (an address not verified).
 func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err error) {
 	write := m.pairWriter(newUUID(), &p)
 	var challenge, enrol string

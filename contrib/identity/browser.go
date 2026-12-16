@@ -156,7 +156,7 @@ func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr
 // browserLive reads the session again inside tx and says whether it is still live (identity.session_live, idle the limit in seconds: a logout, a
 // reset or a timeout that came before is seen). The user, the login time, the methods and the kind it returns are the row's of this transaction, never
 // what the request read before it.
-// Law: IdentityPredicates.browserLive_drops_idle
+// Law: IdentityPredicates.live_iff
 func browserLive(ctx context.Context, tx pgx.Tx, digest []byte, idle float64) (bs bsession, live bool, err error) {
 	var kind string
 	var stale bool
@@ -170,5 +170,5 @@ func browserLive(ctx context.Context, tx pgx.Tx, digest []byte, idle float64) (b
 
 // freshBrowser reads whether the browser session of a digest ($1) is a live one (identity.session_live, $2 the idle limit) whose login is at most $3
 // seconds old (identity.login_fresh): the age a sensitive act asks (reauthWindow) and the consent's max_age.
-// Law: IdentityPredicates.freshBrowser_reads_less
+// Law: IdentityPredicates.reauth_boundary
 const freshBrowser = `SELECT EXISTS (SELECT 1 FROM identity.token t WHERE t.digest = $1 AND t.kind = 'browser' AND identity.login_fresh(t, $2, $3))` // #nosec G101 -- a SQL query

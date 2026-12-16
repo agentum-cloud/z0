@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -26,6 +27,23 @@ var WithHandler, Heard = withHandler, heard
 
 // CaptureLogs is logs: what the module logs for the length of the test (serial).
 var CaptureLogs = logs
+
+// BrowserFor makes a browser session of the user as a login of the pages does, in a Do on ctx (the app's), and returns its cookie and its family.
+func (m *Module) BrowserFor(ctx context.Context, uid string) (cookie, family string, err error) {
+	write, set := m.newBrowser(httptest.NewRequest("GET", "/", nil).WithContext(ctx))
+	if err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error { return write(dtx, uid, []string{amrPassword}) }); err != nil {
+		return "", "", err
+	}
+	w := httptest.NewRecorder()
+	set(w)
+	for _, c := range w.Result().Cookies() {
+		if c.Name == cookieSession {
+			cookie = c.Value
+		}
+	}
+	err = m.pool.QueryRow(ctx, `SELECT family::text FROM identity.token WHERE digest = $1`, digestOf(cookie)).Scan(&family)
+	return cookie, family, err
+}
 
 // Spy tells f of each question the module puts to the rows itself: a mint's create of api_key (before the write), a registration's
 // create of oauth_client and a consent's create or widen of oauth_grant, with who asks. A test double that counts or watches; the rows alone answer.

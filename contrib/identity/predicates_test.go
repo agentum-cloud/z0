@@ -428,6 +428,8 @@ func TestAnIssueAtOrBelowTheCutWritesNothing(t *testing.T) {
 func TestEveryRevokeEndsTheRecordInItsTransaction(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
+	const deletesUsers = `{"key":"test-deletes-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+	servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"user": {After(deletesUsers)}})) // the first app: the user's delete below is the module's, by a row of the test
 	ctx := appCtx(m)
 	inTx := func(q string, args ...any) {
 		t.Helper()
@@ -480,6 +482,16 @@ func TestEveryRevokeEndsTheRecordInItsTransaction(t *testing.T) {
 		"a mark (users_cut_tokens)": func(uid, _ string) (string, string) {
 			_, _, fam := browserOf(t, m, uid)
 			inTx(`UPDATE users SET sessions_valid_after = now() WHERE id = $1`, uid)
+			return fam, ""
+		},
+		"the user's delete (the cascade to its records)": func(uid, email string) (string, string) {
+			fam := famOf(t, pool, str(login(t, m, email), "access_token"))
+			if err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error { _, e := tx.Delete("user", uid); return e }); err != nil {
+				t.Fatal(err)
+			}
+			if n := countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam); n != 0 {
+				t.Errorf("%d rows of the family live after the user's delete", n)
+			}
 			return fam, ""
 		},
 	}
@@ -694,6 +706,98 @@ func TestTheProofOfAnAddressEndsEveryCredential(t *testing.T) {
 	}
 }
 
+// Go-must 8 (review M1, notes c): a reset of an unverified address is the address's first proof: it ends the pre-hijacker's factor and recovery codes
+// as a verify does, so the owner's reset answers the login itself and the owner's new password logs in with no second step. A verified user keeps the
+// factor and its codes through every proof path: a reset (it answers mfa_required) and a verify (MarkVerified changes nothing).
+// Law: IdentityPredicates.proofNew_clears_holds
+// Law: IdentityPredicates.proof_keeps_factor
+func TestOnlyTheFirstProofOfAnAddressEndsTheFactor(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	ctx := appCtx(m)
+	recovery := strings.Repeat("R", recoveryChars)
+	reset := func(uid, email string) (int, string) { // a reset challenge of the user, as /otp makes it, proved with a new password
+		ch := newChallenge(8)
+		exec(t, pool, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at) VALUES ($1, $2, $3, $4, 'reset', now() + interval '10 minutes')`,
+			ch.id, ch.digest, uid, email)
+		return prove(m, "192.0.2.201:1", ch.text, email, "reset", ch.code, "the owner's new password")
+	}
+	factor := func(uid string) (on bool, rows int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT identity.factor_on($1) AND mfa_confirmed_at IS NOT NULL FROM users WHERE id = $1`, uid).Scan(&on); err != nil {
+			t.Fatal(err)
+		}
+		return on, countWhere(t, pool, "identity.mfa", "user_id = $1", uid) + countWhere(t, pool, "identity.recovery", "user_id = $1 AND used_at IS NULL", uid)
+	}
+
+	email := "pre" + newUUID()[:8] + "@example.com"
+	pre := signed(t, m, email, goodPassword, false) // the pre-hijacker's password, factor and code
+	factorOf(t, m, pool, pre, true, recovery)
+	if c, body := reset(pre, email); c != 200 || !strings.Contains(body, "access_token") {
+		t.Errorf("the owner's reset of an unverified address: %d %s, want the login with no second step", c, body)
+	}
+	if on, rows := factor(pre); on || rows != 0 {
+		t.Errorf("the reset of an unverified address left the factor on %v, %d factor rows and codes", on, rows)
+	}
+	exec(t, pool, `DELETE FROM identity.attempt`)
+	if c, body, _ := post(m, "/auth/login", "192.0.2.200:1", cr(email, "the owner's new password")); c != 200 || !strings.Contains(body, "access_token") {
+		t.Errorf("the owner's login after the reset: %d %s, want no second step", c, body)
+	}
+
+	email = "own" + newUUID()[:8] + "@example.com"
+	owner := signed(t, m, email, goodPassword, true)
+	factorOf(t, m, pool, owner, true, recovery)
+	if c, body := reset(owner, email); c != 401 || !strings.Contains(body, "mfa_required") {
+		t.Errorf("the reset of a verified address: %d %s, want mfa_required", c, body)
+	}
+	if changed, err := m.MarkVerified(ctx, owner, false); err != nil || changed {
+		t.Errorf("a verify of a verified address: changed %v, %v", changed, err)
+	}
+	if on, rows := factor(owner); !on || rows != 2 {
+		t.Errorf("a verified user's factor after a reset and a verify: on %v, %d factor rows and codes, want on and 2", on, rows)
+	}
+}
+
+// Notes (b) of the review: a second factor is enrolled only on a verified address. The forced enrolment of a user whose address is not verified is
+// refused (errUnverified: 403 verified_email_required) with no challenge written; a verified user gets one.
+func TestAForcedEnrolmentNeedsAVerifiedAddress(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	ctx := appCtx(m)
+	for _, verified := range []bool{false, true} {
+		uid := signed(t, m, "u"+newUUID()[:8]+"@example.com", goodPassword, verified)
+		var challenge string
+		err := m.serializable(ctx, false, func(tx pgx.Tx) (e error) {
+			challenge, e = m.enrolStep(ctx, tx, uid, []string{amrPassword}, errSessionRefused, time.Minute)
+			return e
+		})
+		n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND kind = 'enrol'", uid)
+		if verified && (err != nil || challenge == "" || n != 1) || !verified && (!errors.Is(err, errUnverified) || challenge != "" || n != 0) {
+			t.Errorf("verified %v: the enrolment answered %q, %v, with %d challenges", verified, challenge, err, n)
+		}
+	}
+}
+
+// Go-must 3 (review L5): a use whose write finds nothing to write (here a trigger of the test drops it, as a session that died between the read and the
+// write does) is no use: browser() answers not live, though its read found the session live. A use whose write holds is live and moves the last use.
+// Law: IdentityPredicates.touch_unchecked_revives
+func TestAUseThatWritesNothingIsNotLive(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	cookie, d, _ := browserOf(t, m, uid)
+	exec(t, pool, `UPDATE identity.token SET used_at = now() - interval '90 seconds' WHERE digest = $1`, d) // live, and more than a minute old: the use writes
+	exec(t, pool, `CREATE FUNCTION test_drop_touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`)
+	exec(t, pool, `CREATE TRIGGER test_drop_touch BEFORE UPDATE ON identity.token FOR EACH ROW EXECUTE FUNCTION test_drop_touch()`)
+	if _, ok, err := m.browser(withCookie(cookie)); ok || err != nil {
+		t.Errorf("a use whose write wrote nothing: live %v, %v", ok, err)
+	}
+	exec(t, pool, `DROP TRIGGER test_drop_touch ON identity.token`)
+	if _, ok, err := m.browser(withCookie(cookie)); !ok || err != nil || countWhere(t, pool, "identity.token", "digest = $1 AND used_at > now() - interval '1 minute'", d) != 1 {
+		t.Errorf("a use whose write holds: live %v, %v, or its last use did not move", ok, err)
+	}
+}
+
 // confirmIn is the confirm of the factor of uid at the instant at, as confirmFactor and the Hook of confirm_factor write it in one transaction: the row
 // proved by confirmSQL, then the one copy of "on", users.mfa_confirmed_at, only when the row was.
 const confirmIn = `WITH f AS (` + confirmSQL + `) UPDATE users SET mfa_confirmed_at = $3 WHERE id = $1 AND EXISTS (SELECT 1 FROM f)`
@@ -711,11 +815,11 @@ func TestAConfirmRacingTheProofLeavesTheFactorOff(t *testing.T) {
 		uid := signed(t, m, "pre"+newUUID()[:8]+"@example.com", goodPassword, false)
 		factorOf(t, m, pool, uid, false)
 		confirm := func(q execer) error { _, e := q.Exec(ctx, confirmIn, uid, int64(1), time.Now()); return e }
-		proof := func(q execer) error { // the SQL of markVerified: the end of the credentials, then the patch of the user
-			if _, e := q.Exec(ctx, `SELECT identity.end_credentials($1, true)`, uid); e != nil {
+		proof := func(q execer) error { // the SQL of markVerified: the patch of the user (the Hook clears mfa_confirmed_at in it), then the end of the credentials
+			if _, e := q.Exec(ctx, `UPDATE users SET email_verified_at = now(), credentials_changed_at = now(), mfa_confirmed_at = NULL WHERE id = $1`, uid); e != nil {
 				return e
 			}
-			_, e := q.Exec(ctx, `UPDATE users SET email_verified_at = now(), credentials_changed_at = now() WHERE id = $1`, uid)
+			_, e := q.Exec(ctx, `SELECT identity.end_credentials($1, true)`, uid)
 			return e
 		}
 		begin := func() pgx.Tx {

@@ -60,9 +60,9 @@ CREATE FUNCTION identity.session_listed(s public.sessions, idle float8) RETURNS 
 $$;
 
 -- end_credentials(uid, proof): the SQL part of the end of a user's credentials, in the transaction of a password reset or of the proof of an address
--- (the caller stamps credentials_changed_at and deletes the keys, grants and links through the engine): every token row is revoked and the open codes
--- deleted; the proof of an address (proof) also deletes the password, the second factor (pending or on) and its recovery codes, and clears
--- mfa_confirmed_at, so nothing a pre-hijacker set survives.
+-- (the caller patches the user through the engine, credentials_changed_at and, for the first proof of an address, mfa_confirmed_at cleared by the Hook
+-- of User, and deletes the keys, grants and links through the engine): every token row is revoked and the open codes deleted; the proof of an address
+-- (proof) also deletes the password, the second factor (pending or on) and its recovery codes, so nothing a pre-hijacker set survives.
 -- Law: IdentityPredicates.proofNew_clears_holds
 CREATE FUNCTION identity.end_credentials(uid uuid, proof boolean) RETURNS void LANGUAGE sql AS $$
   UPDATE identity.token SET revoked_at = now() WHERE actor = uid AND revoked_at IS NULL;
@@ -70,7 +70,6 @@ CREATE FUNCTION identity.end_credentials(uid uuid, proof boolean) RETURNS void L
   DELETE FROM identity.password WHERE user_id = uid AND proof;
   DELETE FROM identity.recovery WHERE user_id = uid AND proof;
   DELETE FROM identity.mfa WHERE user_id = uid AND proof;
-  UPDATE public.users SET mfa_confirmed_at = NULL WHERE id = uid AND proof AND mfa_confirmed_at IS NOT NULL;
 $$;
 
 -- The cut and "can act" in the triggers, by the functions.
@@ -112,8 +111,10 @@ BEGIN
 END $$;
 
 -- A session record follows its family in the transaction of each write of the family's rows: the largest expires_at of its unrevoked rows, a browser
--- record's last use its row's, and ended (deleted_at, its end lowered to the instant) when no unrevoked row is left. In place of session_extend (it only
--- raised) and session_mirror (it lowered the end to the revoke's instant and left the record listed).
+-- record's last use its row's, and ended (deleted_at and updated_at the instant, its end lowered to it, a new version) when no unrevoked row is left.
+-- In place of session_extend (it only raised) and session_mirror (it lowered the end to the revoke's instant and left the record listed). The record
+-- mirrors its rows, which are the truth every verifier reads, so the end is the database's, in the transaction of the revoke, whatever made it (a
+-- statement, a trigger): no deleted_by and no outbox row of session; the event is the revoke's cause (a logout, a reset, a mark, a delete).
 -- Law: IdentityPredicates.revoke_ends_family
 DROP TRIGGER token_session_extend ON identity.token;
 DROP TRIGGER token_session_mirror ON identity.token;
@@ -128,7 +129,7 @@ BEGIN
   END IF;
   SELECT max(expires_at) INTO e FROM identity.token WHERE family = NEW.family AND revoked_at IS NULL;
   IF e IS NULL THEN
-    UPDATE public.sessions SET deleted_at = now(), expires_at = least(expires_at, now()), version = version + 1 WHERE id = NEW.family AND deleted_at IS NULL;
+    UPDATE public.sessions SET deleted_at = now(), updated_at = now(), expires_at = least(expires_at, now()), version = version + 1 WHERE id = NEW.family AND deleted_at IS NULL;
   ELSE
     UPDATE public.sessions s SET expires_at = e,
         last_used_at = CASE WHEN NEW.kind = 'browser' THEN coalesce(NEW.used_at, s.last_used_at) ELSE s.last_used_at END

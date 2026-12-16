@@ -81,7 +81,7 @@ const (
 
 // otpVerify is POST {Prefix}/otp/verify: {challenge, email, purpose, code} and, for a reset, {password}. The code of one purpose never completes
 // another. verify makes the address verified and answers a login; reset sets the password, verifies the address, revokes every token and key
-// and answers a login; change swaps the address of the user who asked for it, answers 204, starts no session and clears nothing (the one who asked is logged in and proves the new address; only the other open codes end). Every refusal of a code
+// and answers a login (the reset of an unverified address is its first proof: it ends the second factor and its codes too, as verify does); change swaps the address of the user who asked for it, answers 204, starts no session and clears nothing (the one who asked is logged in and proves the new address; only the other open codes end). Every refusal of a code
 // is the same 401 invalid_code.
 func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 	body, ok := verifyBody.Read(w, r)
@@ -239,16 +239,17 @@ func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string
 		if emailKey != key {
 			return refusedCode, "", nil
 		}
-		if _, err = tx.Exec(ctx, setPassword, userID, hash); err != nil {
-			return refusedCode, "", err
-		}
 		// ONE patch of the user: the instant of the credential change, which stops every older key and grant at the commit, and the address
-		// verified when it was not; the second factor stays (only the proof of an address, markVerified, clears it)
+		// verified when it was not. A reset of a verified address keeps the second factor (a mailbox alone never passes it); a reset of an
+		// unverified one is the address's first proof, so, as markVerified, it ends whatever was set before it (the password, the factor and its
+		// codes) before the new password is set
 		set := map[string]any{}
 		if v == nil {
 			set["email_verified_at"] = instant(dtx)
 		}
-		err = m.endCredentialsOf(dtx, userID, "proof", set, false)
+		if err = m.endCredentialsOf(dtx, userID, "proof", set, v == nil); err == nil {
+			_, err = tx.Exec(ctx, setPassword, userID, hash)
+		}
 	case purposeChange:
 		address := key // a row of this module always has the address as typed
 		if typed != nil {
