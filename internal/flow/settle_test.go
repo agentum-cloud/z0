@@ -575,4 +575,7 @@ func TestARefusedCallIsNeverKept(t *testing.T) {
 	if out, kept := Kept(Step{Expect: []string{"unique_conflict"}}, row); !kept || out["code"] != "unique_conflict" {
 		t.Errorf("an expected refusal of a sent call: %v %v", out, kept)
 	}
+	if out, kept := Kept(Step{Expect: []string{"other"}}, row); kept {
+		t.Errorf("a refusal the step does not expect is kept: %v", out)
+	}
 }
