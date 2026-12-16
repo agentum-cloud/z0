@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// TestFlowSeedOpens: the first tables of an app that has owners open the six flow resources as the draft says: the owner reads and authors flows and
+// TestFlowSeedOpens: the first tables of an app that has owners open the seven flow resources as the draft says: the owner reads and authors flows and
 // versions, activates one, starts a run by hand and reads runs, steps, waits and scans, and writes the last three never; anyone else is refused on every
 // road; an app with no decision tables (no owner, no seed) has all six closed, the owner of the other app included.
 func TestFlowSeedOpens(t *testing.T) {

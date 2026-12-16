@@ -483,14 +483,14 @@ func (r *flowRunner) driveSafe() (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			slog.Error("flow: the driver panicked for a run", "run", r.id, "panic_type", fmt.Sprintf("%T", p)) // the type, never the value: it may hold the app's data
-			err = r.stuck()
+			err = r.stuck(fl.WhyDriver, "")
 		}
 	}()
 	if err = r.drive(); err != nil {
 		var wait *outbox.WaitError
 		if !errors.As(err, &wait) {
 			slog.Warn("flow: the driver failed for a run", "run", r.id, "error", err.Error())
-			err = r.stuck()
+			err = r.stuck(fl.WhyDriver, "")
 		}
 	}
 	return err
@@ -522,8 +522,9 @@ func (r *flowRunner) settled(ev Event) error {
 	}
 }
 
-// stuck makes the run an incident when it still runs, with the version it reads now; a run that is not running any longer is left as it is.
-func (r *flowRunner) stuck() error {
+// stuck makes the run an incident for why at the step node when it still runs, with the version it reads now; a run that is not running any longer
+// is left as it is.
+func (r *flowRunner) stuck(why, node string) error {
 	run, tag, ok := r.get("/flow_runs/" + r.id)
 	if !ok {
 		return r.later()
@@ -531,7 +532,7 @@ func (r *flowRunner) stuck() error {
 	if status := flowStr(run, "status"); status != fl.RunRunning && status != fl.RunCompensating {
 		return nil
 	}
-	return r.incident(tag, fl.WhyDriver, "")
+	return r.incident(tag, why, node)
 }
 
 // drive does the steps of the run, one after another, until it ends, must wait (RetryAt) or is no longer running.
@@ -617,21 +618,11 @@ func outcomeOf(row map[string]any, k string) map[string]any {
 	return m
 }
 
-// stepKept is what the later steps read of a step row that is over: the outputs of a step completed, the code of a refusal its `expect` lists; false
-// for a step that did not complete (skipped, failed with a code it did not list, or with no row).
-func stepKept(s fl.Step, row map[string]any) (map[string]any, bool) {
-	switch flowStr(row, "status") {
-	case fl.StepCompleted, fl.StepCompensated: // a step that was undone still has its outputs: the undo of an earlier step may read them
-		if m := outcomeOf(row, "ok"); m != nil {
-			return m, true
-		}
-		return map[string]any{}, true
-	case fl.StepFailed:
-		if code := flowStr(outcomeOf(row, "no"), "code"); slices.Contains(s.Expect, code) && !slices.Contains(fl.CallRefusals, code) { // a call the rules refused is never walked past
-			return map[string]any{"code": code}, true
-		}
-	}
-	return nil, false
+// remade says a failed row of a step is made again as the run's try: a failure of a lower try, one an operator retried; never one of this try (the
+// run's incident), and never one whose outcome is unknown, whatever its try: its call may have landed, and the next try is sent under the next key.
+// Law: FlowSettle.move_needs_nothing_landed
+func remade(row map[string]any, try int) bool {
+	return tryOf(row) < try && flowStr(outcomeOf(row, "no"), "code") != fl.OutcomeUnknown
 }
 
 // advance does the next step of the run; it answers whether the rows changed so that they are read again. The steps go in order, each decided
@@ -646,7 +637,7 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 		if flowStr(row, "status") == fl.StepSkipped {
 			continue
 		}
-		if out, ok := stepKept(s, row); ok {
+		if out, ok := fl.Kept(s, row); ok {
 			rd.Done[s.ID] = out
 			if s.End == nil {
 				continue
@@ -664,7 +655,7 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 		}
 		retried := false
 		if flowStr(row, "status") == fl.StepFailed { // a refusal the step kept and did not list, or the end of a wait: the run stops, the steps stay
-			if tryOf(row) >= try { // the failure of this try; a lower try is one an operator retried: the step is made again, as the run's try
+			if !remade(row, try) {
 				return false, r.incident(tag, cmp.Or(flowStr(outcomeOf(row, "no"), "code"), fl.WhyCall), s.ID)
 			}
 			row, retried = nil, true
@@ -697,11 +688,16 @@ func (r *flowRunner) skip(s fl.Step, try int) (bool, error) {
 }
 
 // makeRow writes the row of a step. A run that no longer runs makes none (the Hook says not_running): the delivery is done, and a move that runs the
-// run again goes on from the rows there are.
+// run again goes on from the rows there are. A row refused because an earlier try of the node was sent and has no stored outcome (the Hook says
+// outcome_unknown: that call may have landed) makes the run an incident outcome_unknown at the node, for a person to settle; the row is not made.
+// Law: FlowSettle.move_needs_nothing_landed
 func (r *flowRunner) makeRow(b map[string]any) (bool, error) {
 	code, m, tag := r.do(r.ctx, "POST", "/flow_steps", b)
-	if code == http.StatusCreated {
+	switch {
+	case code == http.StatusCreated:
 		r.wrote = m
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.OutcomeUnknown):
+		return false, r.stuck(fl.OutcomeUnknown, flowStr(b, "node"))
 	}
 	return r.makeRowWrite(code, m, tag)
 }
@@ -867,8 +863,9 @@ func (r *flowRunner) refused(s fl.Step, try, status int, code string) (bool, err
 // send makes the effect: the request of the call under the key run:step:try, the same one however often it is sent. Its deadline is the earlier
 // of the deadline of a send counted from now, after the write that recorded the send committed, and the same counted from that write's instant on
 // the database's clock (last_sent_at): an instance's clock ahead of the database's cuts the request short, one behind it never lengthens it. So no
-// request of the step outlasts last_sent_at + L, the instant a settle waits for, whatever the clocks. What the step keeps of the answer is its
-// outputs and nothing else.
+// request of the step outlasts last_sent_at + L, the instant a settle waits for, whatever the clocks. An instance whose clock is ahead of the
+// database's by more than the deadline cancels every send before it leaves (safe, never live: docs/flow.md, "The sends of a step"). What the step
+// keeps of the answer is its outputs and nothing else.
 // Law: FlowSettle.settle_before_landing_pays_twice
 func (r *flowRunner) send(as context.Context, op model.Operation, res model.Resource, s fl.Step, row map[string]any, id, ifMatch string, try int) (bool, error) {
 	last, _ := time.Parse(time.RFC3339Nano, flowStr(row, fl.LastSentAtKey))

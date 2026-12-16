@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +30,7 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 	}
 }
 
-// Hooks is rs with the hooks of the six flow resources; every other resource is left as it is.
+// Hooks is rs with the hooks of the seven flow resources; every other resource is left as it is.
 //
 // read reads a record as a get of the starter or of the account of a run shows it (the input of a manual start, the wait's read of its record),
 // timeout is the setting z0.flow.wait_timeout in force, and send the clock of a call's send.
@@ -156,50 +157,49 @@ func endTask(ctx context.Context, fid string, s Schedule, start time.Time) error
 
 // firstNotFired is the first due instant of s after start that no run of the schedule fired: the next one after the later of start and the latest
 // due_at of its runs (each run is at a due instant, and none at or before the start: before_start). runAtOrAfter(d) says a run of the flow has a
-// due_at at or after d; it is asked over the due sequence, doubling then halving the index, so an end after years of runs reads a few rows.
+// due_at at or after d; it is asked over the due sequence, doubling then halving the index, so an end after years of runs reads a few rows. An
+// index's instant is counted on from the instant of lo, the latest index found fired, so only that one is kept: the memory is constant, never the
+// sequence up to the doubled index.
 // Law: Schedule.ended_task_names_first_not_fired
 func firstNotFired(s Schedule, start time.Time, runAtOrAfter func(time.Time) (bool, error)) (time.Time, bool, error) {
-	var dues []time.Time
+	lo, loAt := -1, start // fired(lo) (or lo is -1, at the start), and loAt is its instant
 	at := func(i int) (time.Time, bool) {
-		for len(dues) <= i {
-			from := start
-			if len(dues) > 0 {
-				from = dues[len(dues)-1]
-			}
-			d, ok := s.Next(from)
-			if !ok {
+		d := loAt
+		for range i - lo {
+			var ok bool
+			if d, ok = s.Next(d); !ok {
 				return time.Time{}, false
 			}
-			dues = append(dues, d)
 		}
-		return dues[i], true
+		return d, true
 	}
-	fired := func(i int) (bool, error) {
+	fired := func(i int) (time.Time, bool, error) {
 		d, ok := at(i)
 		if !ok {
-			return false, nil
+			return d, false, nil
 		}
-		return runAtOrAfter(d)
+		f, err := runAtOrAfter(d)
+		return d, f, err
 	}
-	lo, hi := -1, 0 // fired(lo) (or lo is -1), and hi is the first index found not fired
+	hi := 0 // the first index found not fired
 	for {
-		f, err := fired(hi)
+		d, f, err := fired(hi)
 		if err != nil {
 			return time.Time{}, false, err
 		}
 		if !f {
 			break
 		}
-		lo, hi = hi, 2*hi+1
+		lo, loAt, hi = hi, d, 2*hi+1
 	}
 	for hi-lo > 1 {
 		mid := lo + (hi-lo)/2
-		f, err := fired(mid)
+		d, f, err := fired(mid)
 		if err != nil {
 			return time.Time{}, false, err
 		}
 		if f {
-			lo = mid
+			lo, loAt = mid, d
 		} else {
 			hi = mid
 		}
@@ -309,19 +309,23 @@ func engineMove(ctx context.Context, req model.Request, rec map[string]any) erro
 // paused clears it; retry adds one to the try (the rows the engine makes next are the next try) and is refused to a run that began to compensate;
 // compensate adds one too, except to an incident met while compensating before the plan, which goes on on the same try; terminate and compensate
 // cancel the waits of the run in the same transaction (a write of the Hook, judged as a step of the move), and no other move changes the try;
-// compensate is refused (nothing_to_undo) when no step of the run can be undone, and then cancels nothing; settle writes the step it names
-// (settleRun). A wait's deadline is never written by a pause or a resume: a run that waits keeps the end it had.
-func moveRun(ctx context.Context, req model.Request, rec map[string]any, send func() Sending) error {
+// compensate is refused (outcome_unknown) while a step of the run was sent and has no stored outcome, and (nothing_to_undo) when no step of the run
+// can be undone, and then cancels nothing; settle writes the step it names (settleRun). A wait's deadline is never written by a pause or a resume: a
+// run that waits keeps the end it had.
+func moveRun(ctx context.Context, req model.Request, rec map[string]any, send func() Sending, ops Ops, read ReadAs) error {
 	next := json.Number(strconv.FormatInt(intOf(req.Old["try"])+1, 10)) // a whole number in the Record form
 	rec["paused_at"] = nil
 	switch req.Action {
 	case MoveSettle:
-		return settleRun(ctx, req, rec, send().Landing())
+		return settleRun(ctx, req, rec, send().Landing(), ops, read)
 	case MovePause:
 		rec["paused_at"] = model.TimeText(req.At)
 	case MoveRetry:
 		return retryRun(ctx, req, rec)
 	case MoveCompensate:
+		if err := noUnknownStep(ctx, req.Old); err != nil { // first: an undo of a step that may have landed is never made blind, nor a step of it sent twice
+			return err
+		}
 		if err := nothingToUndo(ctx, req.Old); err != nil { // before anything is written or cancelled: the run stays whole
 			return err
 		}
@@ -337,7 +341,8 @@ func moveRun(ctx context.Context, req model.Request, rec map[string]any, send fu
 	return nil
 }
 
-// retryRun is the move retry, a person's or the engine's: refused to a run that began to compensate and while a step of its try is unknown; it adds
+// retryRun is the move retry, a person's or the engine's: refused to a run that began to compensate and while a step of it was sent and has no
+// stored outcome (noUnknownStep); it adds
 // one to the try (the rows the engine makes next are the next try; a step that is completed is never made again, so a step settled landed is not
 // sent again) and ends the incident (node and why).
 func retryRun(ctx context.Context, req model.Request, rec map[string]any) error {
@@ -352,18 +357,37 @@ func retryRun(ctx context.Context, req model.Request, rec map[string]any) error 
 	return nil
 }
 
-// noUnknownStep refuses the retry of a run one of whose steps failed in the run's current try with an unknown outcome: a new try is sent under a new key, and no read
-// can say whether the first one landed. A step of the run's own try only: a run's try grows by a retry, which this refuses first, or by a compensate,
-// after which a retry never goes forward.
+// noUnknownStep refuses a move that opens a try (retry, compensate) while the latest row of a node of the run, of any try, a forward step, an
+// undo or an item, was sent and has no stored outcome (openRow): a new try is sent under a new key, and no read can say whether the first one landed.
+// It is the early answer; the guard itself is where the next try's row is made (noOpenTry), since the move and the making of the row are two
+// transactions.
+// Law: FlowSettle.move_needs_nothing_landed
 func noUnknownStep(ctx context.Context, run map[string]any) error {
-	rows, err := model.ReaderFrom(ctx).List(ResStep, model.MaxLimit, model.CondEq("flow_run_id", versionlife.Str(run, "id")), model.CondEq("status", StepFailed), model.CondEq("try", run["try"]))
+	rows, err := allSteps(model.ReaderFrom(ctx), versionlife.Str(run, "id"))
 	if err != nil {
 		return err
 	}
-	for _, r := range rows {
-		if unknownOutcome(r) {
-			return model.FieldError{Field: "/status", Code: OutcomeUnknown, Detail: "a step may have an effect that no read can find: retry would make it twice; a person looks at the target and settles the step (settle), or ends the run (terminate)"}
+	for _, r := range latestRows(rows) {
+		if openRow(r) {
+			return openTry("/status")
 		}
+	}
+	return nil
+}
+
+// noOpenTry refuses the row of a node's try made over an earlier row of the node that is open (openRow), in the transaction that makes it: the move
+// that raised the run's try committed before, and the earlier row may have been sent, or turned unknown, since. A row at the same try is another
+// runner's, which the unique key refuses.
+// Law: FlowSettle.move_needs_nothing_landed
+func noOpenTry(ctx context.Context, rec map[string]any) error {
+	try, node := intOf(rec["try"]), versionlife.Str(rec, "node")
+	rows, err := allSteps(model.ReaderFrom(ctx), versionlife.Str(rec, "flow_run_id"), model.CondEq("node", node), model.CondCmp("try", model.Lt, try))
+	if err != nil {
+		return err
+	}
+	rows = slices.DeleteFunc(rows, func(r map[string]any) bool { return versionlife.Str(r, "node") != node || intOf(r["try"]) >= try })
+	if openRow(latestRows(rows)[node]) {
+		return openTry("/try")
 	}
 	return nil
 }
@@ -521,7 +545,7 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 		if req.Old == nil || req.Action == "" || req.Op != model.OpUpdate && req.Op != model.OpPatch {
 			return refuse(ctx, req, rec)
 		}
-		err := clientMove(ctx, req, rec, send)
+		err := clientMove(ctx, req, rec, send, ops, read)
 		if err == nil {
 			return nil // the table is asked of the move after this Hook, as of every write
 		}
@@ -531,13 +555,13 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 }
 
 // clientMove is the move of a run a client asks: it changes the status and nothing else (runServer), and moveRun does the rest.
-func clientMove(ctx context.Context, req model.Request, rec map[string]any, send func() Sending) error {
+func clientMove(ctx context.Context, req model.Request, rec map[string]any, send func() Sending, ops Ops, read ReadAs) error {
 	for _, k := range runServer {
 		if !versionlife.SameJSON(req.Old[k], rec[k]) {
 			return errors.New(k + ": an action changes the status of a run and nothing else")
 		}
 	}
-	return moveRun(ctx, req, rec, send)
+	return moveRun(ctx, req, rec, send, ops, read)
 }
 
 // asTheTable is the Hook's refusal fault of the write req makes of the record rec, told to a caller the table allows only: the table is asked

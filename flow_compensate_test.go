@@ -172,6 +172,8 @@ func TestUndoKey(t *testing.T) {
 
 // TestCompensateResolvesUnknownFirst: a step that was sent and has no answer (its effect landed, the answer was lost) is sent again under its own key
 // before the plan is made, never undone blind: the stored answer is replayed, the step completes with its output, and its undo is the first of the plan.
+// compensate itself is refused while such a step is left, so the run is made compensating past the move's Hook here.
+// Law: FlowSettle.move_needs_nothing_landed
 func TestCompensateResolvesUnknownFirst(t *testing.T) {
 	t.Parallel()
 	for _, landed := range []bool{true, false} { // the effect landed and the answer was lost, or the send never arrived
@@ -211,10 +213,14 @@ func TestCompensateResolvesUnknownFirst(t *testing.T) {
 					defer mu.Unlock()
 					return len(rows) == 1 && rows[0]["outcome"] == nil && len(keys) == 1
 				})
-				if code := w.move(run, "compensate"); code != 200 {
+				if code := w.move(run, "compensate"); code != 422 { // a step sent with no answer refuses the move first (FlowSettle Go-must 9)
 					t.Fatalf("compensate: %d", code)
 				}
-				w.until(run, fl.RunCompensated)
+				w.sqlMove(run, fl.RunCompensating, 2) // the move, past its Hook: the driver's own resolution is the guard behind it
+				if _, err := w.pool.Exec(t.Context(), `UPDATE flow_runs SET undoing = true WHERE id = $1`, run); err != nil {
+					t.Fatal(err)
+				}
+				eventually(t, "the run is compensated", func() bool { _ = w.driveNow(run); return w.run(run)["status"] == fl.RunCompensated })
 				mu.Lock()
 				if len(keys) != 2 || keys[0] != keys[1] || keys[0] != run+":a:1" {
 					t.Errorf("the step was sent under %v", keys)
@@ -442,7 +448,8 @@ func TestUndoingIsTheEnginesAlone(t *testing.T) {
 }
 
 // TestCompensateRefusedWhileOutcomeUnknown: a step whose outcome is unknown past its key window may have an effect, so it is never left out of a plan:
-// compensate does not end such a run `compensated`, it stays an incident (and makes no refund), and terminate still ends it.
+// compensate is refused (outcome_unknown), the run stays an incident on its try (and makes no refund), and terminate still ends it.
+// Law: FlowSettle.move_needs_nothing_landed
 func TestCompensateRefusedWhileOutcomeUnknown(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -464,13 +471,11 @@ func TestCompensateRefusedWhileOutcomeUnknown(t *testing.T) {
 		if rows := w.stepRows(run, "a"); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || !strings.Contains(mustJSON(rows[0]["outcome"]), fl.OutcomeUnknown) {
 			t.Fatalf("the step is not unknown: %v", rows)
 		}
-		if code := w.move(run, "compensate"); code != 200 {
-			t.Fatalf("compensate: %d", code)
+		if code, m := w.call("POST", "/flow_runs/"+run+"/compensate", "", "If-Match", w.etag("/flow_runs/"+run)); code != 422 || !strings.Contains(mustJSON(m), fl.OutcomeUnknown) {
+			t.Fatalf("compensate: %d %v", code, m)
 		}
-		eventually(t, "the move was made and the run is an incident again", func() bool { r := w.run(run); return r["try"] == float64(2) && r["status"] == fl.RunIncident })
-		time.Sleep(300 * time.Millisecond)
-		if r := w.run(run); r["status"] != fl.RunIncident || r["planned"] != false {
-			t.Errorf("the run is %v with its plan %v: a step that may have an effect was left out", r["status"], r["plan"])
+		if r := w.run(run); r["status"] != fl.RunIncident || r["planned"] != false || r["try"] != float64(1) || r["undoing"] != false || w.liveRefunds(1) != 0 {
+			t.Errorf("the run is %v with its plan %v, try %v: a step that may have an effect was left out", r["status"], r["plan"], r["try"])
 		}
 		if code := w.move(run, "terminate"); code != 200 || w.run(run)["status"] != fl.RunTerminated {
 			t.Errorf("terminate: %d, the run is %v", code, w.run(run)["status"])
@@ -574,7 +579,8 @@ func TestPlanSeesTheRowsPastTheFirstPage(t *testing.T) {
 }
 
 // TestPlanRefusedWhileAStepIsUnknown: the Hook of the run refuses the plan while a call step has been sent and has no answer (step_unknown), whatever the
-// driver does before it asks: the plan is never made from rows that leave out an effect that may be there.
+// driver does before it asks: the plan is never made from rows that leave out an effect that may be there. compensate itself is refused while such a
+// step is left, so the run is made compensating past the move's Hook here: the plan's refusal is the guard behind it.
 func TestPlanRefusedWhileAStepIsUnknown(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -591,9 +597,12 @@ func TestPlanRefusedWhileAStepIsUnknown(t *testing.T) {
 		fid, vid := w.flow("unknown", defOf(reserve("a", 1)))
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
-		eventually(t, "the step is sent and unknown", func() bool { rows := w.stepRows(run, "a"); return len(rows) == 1 && rows[0]["outcome"] == nil })
-		if code := w.move(run, "compensate"); code != 200 {
+		eventually(t, "the step is sent and unknown", func() bool { rows := w.stepRows(run, "a"); return len(rows) == 1 && rows[0][fl.SentAtKey] != nil })
+		if code := w.move(run, "compensate"); code != 422 { // a step sent with no answer refuses the move first (FlowSettle Go-must 9)
 			t.Fatalf("compensate: %d", code)
+		}
+		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_runs SET status = 'compensating', undoing = true, try = 2 WHERE id = $1`, run); err != nil { // the move, past its Hook
+			t.Fatal(err)
 		}
 		engine := w.app.carry(t.Context())
 		_, h, _ := apiReq(engine, w.app.engineAPI, "GET", "/flow_runs/"+run, "")
@@ -811,9 +820,10 @@ func (Parked) Hook() Hook {
 
 func init() { rowsOf[reflect.TypeOf(Parked{})] = "[" + allowRow + "]" }
 
-// TestForShareOrdersPlan: a call in flight holds its run FOR SHARE until it commits, so a compensate that commits meanwhile waits for it, and the plan,
-// made after, sees the answer of that call: the step is completed and its undo is the plan. Nothing the
-// call made is left out of the plan.
+// TestForShareOrdersPlan: a call in flight was stamped sent before it left, so a compensate asked meanwhile is refused (outcome_unknown, FlowSettle Go-must
+// 9), whether it waits for the call's transaction or not; once the call is answered, compensate plans it: the step is completed and its undo is the
+// plan. Nothing the call made is left out of the plan.
+// Law: FlowSettle.compensate_unknown_pays_twice
 //
 //testhygiene:serial writes ledgerHold, package state other tests share
 func TestForShareOrdersPlan(t *testing.T) {
@@ -826,7 +836,7 @@ func TestForShareOrdersPlan(t *testing.T) {
 		w := worldOf(t, mk, []Interface{Parked{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
 		a := w.app
 		fid, vid := w.flow("ledger", defOf(`{"stepId":"lg","operationId":"create_parked","requestBody":{"note":"hold"},"outputs":{"rid":"$response.body#/id"},`+
-			`"compensate":{"operationId":"delete_parked","parameters":{"id":"$steps.lg.rid"}}}`))
+			`"compensate":{"operationId":"delete_parked","parameters":{"id":"$steps.lg.rid"}}}`, `{"stepId":"hold","delay":"1h"}`))
 		activate(t, a, "", Parked{}, refundRows(fid))
 		run := w.start(fid, vid, "bob", "", "k1")
 		select {
@@ -837,22 +847,21 @@ func TestForShareOrdersPlan(t *testing.T) {
 		done := make(chan int, 1)
 		go func() { done <- w.move(run, "compensate") }()
 		var code int
-		blocked := false
 		select {
 		case code = <-done:
-		case <-time.After(700 * time.Millisecond):
-			blocked = true
-		}
-		if strings.HasSuffix(t.Name(), "postgres") && !blocked {
-			t.Errorf("the compensate did not wait for the call that reads the run")
-		}
-		close(out)
-		if blocked {
+			close(out)
+		case <-time.After(700 * time.Millisecond): // it waits for the call's transaction
+			close(out)
 			code = <-done
 		}
-		if code != 200 {
-			t.Fatalf("compensate: %d", code)
+		if code != 422 {
+			t.Fatalf("compensate over a call in flight: %d", code)
 		}
+		eventually(t, "the call is answered", func() bool {
+			rows := w.stepRows(run, "lg")
+			return len(rows) == 1 && rows[0]["status"] == fl.StepCompleted
+		})
+		w.mustMove(run, "compensate")
 		w.until(run, fl.RunCompensated)
 		if rows := w.stepRows(run, "lg"); len(rows) != 1 || rows[0]["status"] != fl.StepCompensated {
 			t.Errorf("the step the call made: %v", rows)

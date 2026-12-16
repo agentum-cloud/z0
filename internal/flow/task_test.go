@@ -178,8 +178,10 @@ func TestDrives(t *testing.T) {
 	}
 }
 
-// TestRetryRun: the move retry, a person's or the engine's (the driver after a settle that landed), adds one to the try and ends the incident; it is
-// refused while a step of the try is unknown and to a run that began to compensate. The engine's other writes of a run are not a retry.
+// TestRetryRun (FlowSettle Go-must 9): the move retry, a person's or the engine's (the driver after a settle that landed), adds one to the try and ends
+// the incident; it is refused while the latest row of a node, of any try, a step or an undo, was sent and has no stored outcome (failed unknown, or
+// active with a send), and to a run that began to compensate. The engine's other writes of a run are not a retry.
+// Law: FlowSettle.inflight_move_pays_twice
 func TestRetryRun(t *testing.T) {
 	t.Parallel()
 	incident := func(m map[string]any) map[string]any {
@@ -197,6 +199,9 @@ func TestRetryRun(t *testing.T) {
 	}{
 		{"an incident", incident(nil), nil, ""},
 		{"a step unknown", incident(nil), []map[string]any{unknownRow()}, OutcomeUnknown},
+		{"a step sent, its answer lost", incident(nil), []map[string]any{sentActive()}, OutcomeUnknown},
+		{"an undo sent, its answer lost", incident(nil), []map[string]any{undoSent()}, OutcomeUnknown},
+		{"an unknown step settled and retried since", incident(nil), []map[string]any{unknownRow(), retriedRow()}, ""},
 		{"compensating", incident(map[string]any{"undoing": true}), nil, "compensating"},
 		{"planned", incident(map[string]any{"planned": true}), nil, "compensating"},
 	} {
@@ -208,7 +213,7 @@ func TestRetryRun(t *testing.T) {
 			if engine {
 				err = engineMove(ctx, req, rec)
 			} else {
-				err = moveRun(ctx, req, rec, func() Sending { return Sending{} })
+				err = moveRun(ctx, req, rec, func() Sending { return Sending{} }, Ops{}, nil)
 			}
 			if got := codeOf(err); got != c.code || c.code == "" && err != nil {
 				t.Errorf("%s (engine %v): %v, want %q", c.name, engine, err, c.code)

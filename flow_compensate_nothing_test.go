@@ -148,8 +148,9 @@ func TestCompensateKeepsTheWait(t *testing.T) {
 	})
 }
 
-// TestCompensateEmptyPlanIsIncident (Lean `empty_plan_is_incident`): a step is sent and has no answer, so compensate is allowed; the step is sent again and
-// refused, nothing was sent, the plan is empty, and the run is an incident, never `compensated`. A second compensate is refused; terminate ends it.
+// TestCompensateEmptyPlanIsIncident (Lean `empty_plan_is_incident`): a step is sent and has no answer; compensate is refused over it (FlowSettle Go-must
+// 9), so the run is made compensating past the move's Hook; the step is sent again and refused, nothing was sent, the plan is empty, and the run is an
+// incident, never `compensated`. A second compensate is refused; terminate ends it.
 func TestCompensateEmptyPlanIsIncident(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -179,10 +180,18 @@ func TestCompensateEmptyPlanIsIncident(t *testing.T) {
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
 		eventually(t, "the step is sent and unknown", func() bool { rows := w.stepRows(run, "a"); return len(rows) == 1 && rows[0]["outcome"] == nil })
-		if code := w.move(run, "compensate"); code != 200 {
+		if code := w.move(run, "compensate"); code != 422 { // a step sent with no answer refuses the move first (FlowSettle Go-must 9)
 			t.Fatalf("compensate: %d", code)
 		}
-		eventually(t, "the empty plan is an incident", func() bool { r := w.run(run); return r["status"] == fl.RunIncident && r["why"] == fl.WhyNothing })
+		w.sqlMove(run, fl.RunCompensating, 2) // the move, past its Hook: the driver's own resolution is the guard behind it
+		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_runs SET undoing = true WHERE id = $1`, run); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "the empty plan is an incident", func() bool {
+			_ = w.driveNow(run)
+			r := w.run(run)
+			return r["status"] == fl.RunIncident && r["why"] == fl.WhyNothing
+		})
 		time.Sleep(300 * time.Millisecond)
 		r := w.run(run)
 		if r["status"] != fl.RunIncident || r["undoing"] != true || r["planned"] != true || !reflect.DeepEqual(r["plan"], []any{}) {

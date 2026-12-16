@@ -132,7 +132,8 @@ func planItems(rows map[string]map[string]any, id string, n int) func(each strin
 }
 
 // item does the body of item i until each of its steps is over, one write at a time, deciding each step as advance does a plain one (a row that is
-// there decides, `when` is judged once, a failure of this try is the incident, one of a lower try is made again). The row it wrote is the one it
+// there decides, `when` is judged once, a failure of this try is the incident, one of a lower try is made again unless its outcome is unknown:
+// remade). The row it wrote is the one it
 // reads next: every row of the run is read again only when the write was another runner's. failed says one of its steps ended in a refusal it
 // expects; done is false when the delivery must end (err says how).
 func (r *flowRunner) item(run map[string]any, tag string, def any, steps []fl.Step, s fl.Step, i int, rd fl.Reading, rows map[string]map[string]any) (failed, done bool, err error) {
@@ -145,14 +146,14 @@ func (r *flowRunner) item(run map[string]any, tag string, def any, steps []fl.St
 			if flowStr(row, "status") == fl.StepSkipped {
 				break
 			}
-			if out, ok := stepKept(sub, row); ok {
+			if out, ok := fl.Kept(sub, row); ok {
 				rd.Done[b.ID] = out
 				failed = failed || flowStr(row, "status") == fl.StepFailed
 				break
 			}
 			retried := false
 			if flowStr(row, "status") == fl.StepFailed {
-				if tryOf(row) >= try {
+				if !remade(row, try) {
 					return failed, false, r.incident(tag, cmp.Or(flowStr(outcomeOf(row, "no"), "code"), fl.WhyCall), sub.ID)
 				}
 				row, retried = nil, true

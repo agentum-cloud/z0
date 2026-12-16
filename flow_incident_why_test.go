@@ -182,11 +182,11 @@ func TestARefusedCallIsNeverKept(t *testing.T) {
 		}
 	})
 	row := map[string]any{"status": fl.StepFailed, "outcome": map[string]any{"no": map[string]any{"status": 403, "code": fl.CallNotAllowed}}}
-	if out, kept := stepKept(fl.Step{Expect: []string{fl.CallNotAllowed}}, row); kept {
+	if out, kept := fl.Kept(fl.Step{Expect: []string{fl.CallNotAllowed}}, row); kept {
 		t.Errorf("a refused call is kept: %v", out)
 	}
 	row["outcome"] = map[string]any{"no": map[string]any{"status": 409, "code": "unique_conflict"}}
-	if _, kept := stepKept(fl.Step{Expect: []string{"unique_conflict"}}, row); !kept {
+	if _, kept := fl.Kept(fl.Step{Expect: []string{"unique_conflict"}}, row); !kept {
 		t.Error("an expected refusal of a sent call is not kept")
 	}
 }

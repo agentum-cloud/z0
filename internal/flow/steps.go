@@ -259,9 +259,10 @@ func (o Ops) Find(id string) (model.Operation, model.Resource, bool) {
 	return op.Operation, op.resource, ok
 }
 
-// stepHook lets the engine write a step: a new one starts active with no answer and never sent, and an answer is written once, for the step of the
-// run and the node it was made for; a send is recorded before the request leaves (sent); a delay is over when the database's clock says so,
-// whichever clock the engine reads. The one write of a step that is not the engine's is the settle of a run (settledStep).
+// stepHook lets the engine write a step: a new one starts active with no answer and never sent, never over an earlier try of its node that was sent
+// and has no stored outcome (noOpenTry), and an answer is written once, for the step of the run and the node it was made for; a send is recorded
+// before the request leaves (sent); a delay is over when the database's clock says so, whichever clock the engine reads. The one write of a step that
+// is not the engine's is the settle of a run (settledStep).
 // Law: FlowSteps.decided_in_order
 func stepHook(mayCreate hook, send func() Sending) hook {
 	refuse := engineOnly(mayCreate)
@@ -288,12 +289,16 @@ func stepHook(mayCreate hook, send func() Sending) hook {
 			}
 			// the row of a step is made when it may send: a run that does not run makes none (a stop that commits between the settle of a wait and the
 			// row, or a pause, leaves the step unmade); the row of an undo is made for a step of the plan of a run that compensates
+			var err error
 			if step, undo := strings.CutPrefix(versionlife.Str(rec, "node"), UndoPrefix); undo {
-				return undoStep(ctx, versionlife.Str(rec, "flow_run_id"), step)
+				err = undoStep(ctx, versionlife.Str(rec, "flow_run_id"), step)
+			} else {
+				_, err = runOf(ctx, versionlife.Str(rec, "flow_run_id"))
 			}
-			if _, err := runOf(ctx, versionlife.Str(rec, "flow_run_id")); err != nil {
+			if err != nil {
 				return err
 			}
+			return noOpenTry(ctx, rec) // never a next try over one that may have landed
 		case model.OpUpdate, model.OpPatch:
 			for _, k := range []string{"flow_run_id", "node", "try"} {
 				if !versionlife.SameJSON(req.Old[k], rec[k]) {

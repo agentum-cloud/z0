@@ -568,7 +568,7 @@ func TestNothingToUndoSeesItemRows(t *testing.T) {
 }
 
 // TestPlanRefusedWhileAnItemIsUnknown: an item's step that was sent and has no answer is never left out of the plan (step_unknown), as a step of the
-// run is not.
+// run is not (compensate itself is refused first: the run is made compensating past the move's Hook here).
 func TestPlanRefusedWhileAnItemIsUnknown(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -584,9 +584,12 @@ func TestPlanRefusedWhileAnItemIsUnknown(t *testing.T) {
 		w := eachWorld(t, mk, "10")
 		w.eachRows("b", 10)
 		run := w.eachRun(eachDef("b", itemMkU), "k1")
-		eventually(t, "the item is sent and unknown", func() bool { rows := w.stepRows(run, "e:0:mk"); return len(rows) == 1 && rows[0]["outcome"] == nil })
-		if code := w.move(run, "compensate"); code != 200 {
+		eventually(t, "the item is sent and unknown", func() bool { rows := w.stepRows(run, "e:0:mk"); return len(rows) == 1 && rows[0][fl.SentAtKey] != nil })
+		if code := w.move(run, "compensate"); code != 422 { // an item sent with no answer refuses the move first (FlowSettle Go-must 9)
 			t.Fatalf("compensate: %d", code)
+		}
+		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_runs SET status = 'compensating', undoing = true, try = 2 WHERE id = $1`, run); err != nil { // the move, past its Hook
+			t.Fatal(err)
 		}
 		engine := w.app.carry(t.Context())
 		_, h, _ := apiReq(engine, w.app.engineAPI, "GET", "/flow_runs/"+run, "")

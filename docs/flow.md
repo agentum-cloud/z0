@@ -245,9 +245,12 @@ refused on `$old` and `$new` as on `$input`.
 
 - **`retry`** (from `incident`) makes the step that failed again, as the run's next try: its row is a new one (try 2, the refused one stays) and
   its key is `run:step:2`, so the first try, which had no effect, is never confused with the second. A step that was refused (a stored answer) or
-  that surely did not land may be retried; **a step of `outcome_unknown`** (its send had no answer past the window its key is remembered in)
-  **is not**: a new try has a new key and no read finds the first effect, so `retry` is refused (a fault `outcome_unknown`) and the run stays an
-  `incident` for a person to look at the target and `settle` the step (below), or `terminate`. The record the step acts on is read again
+  that surely did not land may be retried; **a step that was sent and has no stored outcome** (`outcome_unknown`: its send had no answer past the
+  window its key is remembered in; or still `active` with a send, its answer lost while the run became an incident for another reason), of any try,
+  a step, an undo or an item, **is not**: a new try has a new key and no read finds the first effect, so `retry` is refused (a fault
+  `outcome_unknown`) and the run stays an `incident` for a person to look at the target and `settle` the step (below), or `terminate`. The same
+  holds where the next try's row is made, in its own transaction: the engine never makes a row of a node over one of its rows that was sent and has
+  no stored outcome (the write is refused, `outcome_unknown`, and the run becomes an incident `outcome_unknown` at that node). The record the step acts on is read again
   before the new try, so the version it sends is today's. A wait that timed out waits again: a new wait row, a fresh deadline. The run's `try` is
   the count of retries plus one, and every row the engine makes for the run carries it.
 - **`terminate`** (from `running`, `paused`, `incident`) ends the run, `terminated`, and undoes nothing. A wait of the run that is still waiting becomes
@@ -266,7 +269,8 @@ refused on `$old` and `$new` as on `$input`.
 - **The sends of a step.** Each send of a call is recorded on its row before the request leaves, in a write of its own, by the database's clock:
   `sends` counts them, `sent_at` is the first and `last_sent_at` the latest. The request's deadline is 30 seconds, counted both from the commit of
   that write on the engine's clock and from `last_sent_at` on the database's, whichever ends first, and L is twice that: no request of the step lands
-  after `last_sent_at` + L, whatever the skew of the clocks. The step is sent again under its key only while now + L is before
+  after `last_sent_at` + L, whatever the skew of the clocks. The engine's clock must be within that deadline of the database's: one ahead of it by
+  more cancels every send before it leaves, so the step ends `outcome_unknown` with nothing sent (safe, but no run goes on). The step is sent again under its key only while now + L is before
   `sent_at` + the window its key is remembered in (23 hours); past it the same write makes the step `failed` with `outcome_unknown`, and nothing is
   sent. A row that was never sent (made, then the run paused) is never unknown: it is sent at resume as a first send, whatever the clock.
 - **A run that the driver cannot go on with** (it panics, or the api refuses a row of the run for a reason no waiting mends) is an incident, written in
@@ -294,29 +298,40 @@ refused on `$old` and `$new` as on `$input`.
 
 ## Settle
 
-A step of `outcome_unknown` may have made its effect: z0 cannot tell, and a new try would pay twice. A person looks at the target and says
-what became of it, with the action `settle` of the run (from `incident`; `POST /flow_runs/{id}/settle` with `If-Match`):
+A step that was sent and has no stored outcome (`outcome_unknown`, or `active` with a send on a run that is an `incident`) may have made its
+effect: z0 cannot tell, and a new try would pay twice. A person looks at the target and says what became of it, with the action `settle` of the
+run (from `incident`; `POST /flow_runs/{id}/settle` with `If-Match`):
 
 ```json
-{"settled": {"node": "pay", "landed": true, "outputs": {"payout_id": "po_123"}}}
+{"settled": {"node": "pay", "landed": true, "outputs": {"payout_id": "po_123", "status": "paid"}}}
 ```
 
-- `node` is the step's node (an item of an `each` is `<each>:<i>:<step>`, an undo `undo:<step>`); `landed` is true or false; a step that
-  landed carries **every output it declares and no other** (`outputs`), one that did not carries none.
-- It is taken **once**, for the latest row of the node whose outcome is unknown, and only for a row that was sent; a second settle, a row that
-  was answered or never sent, and a settle before `last_sent_at` + L (a request may still land; the fault says the instant) are 422 (`not_unknown`,
-  `never_sent`, `in_flight`). Two settles at once: one wins, the other is 422.
-- **Landed**: the step is `completed` with those outputs, as its answer, and the run goes on by itself: the settle wakes the engine, which makes
-  the move `retry` as its own write (one outbox row; `retry`'s rules hold, so another step still unknown keeps the run an `incident`) and drives the
-  run from the next step. No `retry` ever sends a completed step again. A run moved after the settle (a person's `retry`, `compensate` or
-  `terminate`) is that move's; if the engine stops before its move, the run stays an `incident` with the step completed, and a person's `retry`
-  goes on from the next step. `compensate` undoes the step, its undo reading the outputs the claim gave. **Not landed**: the step is `failed` with
-  the code `not_landed`, a definite no that no `expect` walks past, and the run stays an `incident`; `retry` sends the step as the next try, under
-  its own key (`run:step:<try+1>`), and `compensate` has nothing of it to undo.
+- `node` is the step's node (an item of an `each` is `<each>:<i>:<step>`, an undo `undo:<step>`); `landed` is true or false.
+- It is taken **once**, for the latest row of the node that was sent and has no stored outcome; a second settle, a row that was answered or never
+  sent, and a settle before `last_sent_at` + L (counted from the LAST send: a request sent again may land until then; the fault says the instant)
+  are 422 (`not_unknown`, `never_sent`, `in_flight`). Two settles at once: one wins, the other is 422.
+- **z0 trusts only the landed bit.** The outputs it stores are its own read, never the claim's, so a row that grants `settle` lends no authority over
+  a record the flow did not name:
+  - A call on the record its request names whose answer is that record (a get, an update, a patch, an action): the claim carries **every output the
+    step declares and no other**, and an output that keeps the answer's `id` must be that record's id (else 422 `bad_claim`). Every output is then read
+    from the record as the flow's account reads it, in the settle's transaction (a record it may not read, or that is gone, is 422 `bad_claim`). The
+    read gives the record **as it is now**, not the answer the call had: a field changed since the call is stored at its current value.
+  - Any other call (a create: z0's records keep neither the `Idempotency-Key` nor the request id they were made under, so z0 cannot tell which record
+    the call made; an `evaluate`; a call that answers no record) and an undo: landed carries **no outputs**, and is 422 `bad_claim` when any
+    `$steps.<step>.<output>` reference of the run's version reads one of the step (a later request, `when` or `end`, an `each`'s list, a wait's
+    deadline, an undo, a step of the same item of an `each`). Such a step is settled "not landed", or the run is terminated.
+- **Landed**: the step is `completed` with the outputs z0 read, as its answer (an `end` is judged on them), and the run goes on by itself: the settle
+  wakes the engine, which makes the move `retry` as its own write (one outbox row; `retry`'s rules hold, so another step still unknown keeps the run an
+  `incident`) and drives the run from the next step. No `retry` ever sends a completed step again. A run moved after the settle (a person's `retry`,
+  `compensate` or `terminate`) is that move's; if the engine stops before its move, the run stays an `incident` with the step completed, and a
+  person's `retry` goes on from the next step. `compensate` undoes the step, its undo reading the outputs z0 read; an undo settled landed is
+  compensated with nothing sent. **Not landed**: the step is `failed` with the code `not_landed`, a definite no that no `expect` walks past, and the
+  run stays an `incident`; `retry` (or `compensate`, for an undo) sends the step as the next try, under its own key (`run:step:<try+1>`), and
+  `compensate` has nothing of a forward step not landed to undo.
 - The row records who settled (`settled_by`, `settled_kind`, `settled_via`) and when (`settled_at`, the database's clock). The run keeps the claim
   (`settled`).
-- **z0 trusts the claim.** Look at the target after the instant z0 shows (`last_sent_at` + L), never before: a wrong "not landed" pays twice, a
-  wrong "landed" plans a refund of nothing, and wrong outputs make the undo act on the wrong thing.
+- Look at the target after the instant z0 shows (`last_sent_at` + L), never before: a wrong "not landed" pays twice, and a wrong "landed" plans a
+  refund of nothing.
 - Who may settle is a row of `flow_runs` (`$request.action` `settle`, scope `flow_runs:settle`), as for every move: the seed opens none, and z0
   asks no kind of principal. An app that wants a person to say it writes `{"field": "$request.kind", "eq": "person"}` in the row.
 
@@ -352,11 +367,14 @@ operation the undo calls that names the flow's id, since the undo is a call of t
   last first (`flow_runs.plan`, with `planned`). A wait is never in it, a step with no `compensate` is not, and a step that was refused or skipped
   has nothing to undo. The call reads what the step kept (`$steps.<step>.<output>`) and acts as the flow's account for the starter, judged by
   the tables of the day, like any call.
-- **A step that was sent and has no answer** is not undone blind. Before the plan is made it is sent again under its own key: its kept answer is
-  replayed, or the send lands (a forward key is taken while the run compensates and has no plan), or the api refuses it (then it is never undone).
-  The plan is refused (a fault `step_unknown`) while such a step is left. A step whose outcome stayed unknown past the window its key is remembered
-  in (`outcome_unknown`) may have an effect that nothing can find: it is never left out of a plan, so the plan is refused (a fault `outcome_unknown`)
-  and the run stays an `incident`; a person looks at the target and settles the step ("Settle"), then `compensate` again, or `terminate` ends it.
+- **A step that was sent and has no answer** is not undone blind. `compensate` is refused (a fault `outcome_unknown`, before anything is written or
+  cancelled) while the latest row of a step, an undo or an item, of any try, was sent and has no stored outcome: wait for its answer, or, once the
+  run is an `incident`, a person looks at the target and settles the step ("Settle"), then `compensate` again, or `terminate` ends it. A row made
+  before the move and sent after it is sent again under its own key before the plan: its kept answer is replayed, or the send lands (a forward key is
+  taken while the run compensates and has no plan), or the api refuses it (then it is never undone). The plan is refused (a fault `step_unknown`)
+  while such a step is left, and (a fault `outcome_unknown`) while one is unknown past the window its key is remembered in: an effect that may be
+  there is never left out of a plan. An undo that turns unknown makes the run an `incident` `outcome_unknown` at `undo:<step>`, and is never sent
+  again under the next key until it is settled.
 - **Nothing to undo.** `compensate` of a run in which no step that declares `compensate` was sent or applied (no row `active`, `completed`,
   `compensated`, or `failed` with `outcome_unknown`) is 422 `nothing_to_undo`: the run stays as it was, a wait stays `waiting`, and `retry` and
   `terminate` still apply. A step in flight that is then refused leaves an empty plan: the run is an `incident` with `why` `nothing_to_undo`,

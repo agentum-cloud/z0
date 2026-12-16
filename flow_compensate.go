@@ -5,7 +5,6 @@ package z0
 
 import (
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -43,14 +42,14 @@ func (r *flowRunner) undo(run map[string]any, tag string, steps []fl.Step, rows 
 	rd := fl.Reading{Input: in, Done: map[string]map[string]any{}}
 	steps = fl.Flatten(steps, func(node string) map[string]any { return rows[node] }) // the steps of the items of an each are steps of the run
 	for _, s := range steps {
-		if out, ok := stepKept(s, rows[s.ID]); ok {
+		if out, ok := fl.Kept(s, rows[s.ID]); ok {
 			rd.Done[s.ID] = out
 		}
 	}
 	if run["planned"] != true {
 		for _, s := range steps {
 			if row := rows[s.ID]; s.Operation != "" && flowStr(row, "status") == fl.StepActive {
-				return r.call(run, tag, s, row, itemReading(s, steps, rows, rd))
+				return r.call(run, tag, s, row, fl.ItemReading(s, steps, rows, rd))
 			}
 		}
 		code, m, _ := r.do(r.ctx, "PATCH", "/flow_runs/"+r.id, map[string]any{"planned": true}, "If-Match", tag)
@@ -78,31 +77,17 @@ func (r *flowRunner) undo(run map[string]any, tag string, steps []fl.Step, rows 
 		case fl.StepCompleted:
 			return r.undone(forward)
 		case fl.StepFailed:
-			if tryOf(urow) >= tryOf(run) { // refused under this try: the run is an incident (a try that compensate made since is another)
+			switch code := flowStr(outcomeOf(urow, "no"), "code"); {
+			case code == fl.OutcomeUnknown: // the undo may have landed: a person settles it, and a new try is never made over it
+				return false, r.incident(tag, fl.OutcomeUnknown, us.ID)
+			case !remade(urow, tryOf(run)): // refused under this try: the run is an incident (a try that compensate made since is another)
 				return false, r.incident(tag, fl.WhyUndo, id)
 			}
 			urow = nil
 		}
-		return r.call(run, tag, us, urow, itemReading(steps[i], steps, rows, rd))
+		return r.call(run, tag, us, urow, fl.ItemReading(steps[i], steps, rows, rd))
 	}
 	return false, r.settle(tag, fl.RunCompensated, "", "")
-}
-
-// itemReading is rd as the step s reads it: for a step of an item of an each, the item as $item and the outputs of the steps of the same item under
-// their own ids ($steps.<sub>.x); any other step reads rd.
-func itemReading(s fl.Step, steps []fl.Step, rows map[string]map[string]any, rd fl.Reading) fl.Reading {
-	if s.Of == "" {
-		return rd
-	}
-	group := strings.TrimSuffix(s.ID, s.Sub) // "<each>:<i>:"
-	done := maps.Clone(rd.Done)
-	for _, b := range steps {
-		if out, ok := stepKept(b, rows[b.ID]); ok && b.Of == s.Of && strings.HasPrefix(b.ID, group) {
-			done[b.Sub] = out
-		}
-	}
-	rd.Done, rd.Item, rd.Each = done, s.Item, s.Of
-	return rd
 }
 
 // undone marks the row of a step whose undo is completed: compensated.

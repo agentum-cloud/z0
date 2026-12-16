@@ -47,12 +47,70 @@ func unknownRow() map[string]any {
 		"outcome": map[string]any{"no": map[string]any{"code": OutcomeUnknown}}, SendsKey: json.Number("1"), SentAtKey: t0, LastSentAtKey: t0}
 }
 
-// settleDef has one call step a, whose output is rid, undone by u.
-var settleDef = map[string]any{"steps": []any{map[string]any{"stepId": "a", "operationId": "op", "outputs": map[string]any{"rid": "$response.body#/id"},
-	"compensate": map[string]any{"operationId": "u", "parameters": map[string]any{"id": "$steps.a.rid"}}}}}
+// sentActive is unknownRow still active: sent at t0, its answer lost, no window passed (the run an incident for another reason).
+func sentActive() map[string]any {
+	r := unknownRow()
+	r["status"], r["outcome"] = StepActive, nil
+	return r
+}
 
-// TestSettleRun (FlowSettle, Go-musts 2 and 4): a settle is taken for the latest row of the node, once, when it is unknown and was sent, and from its
-// last send + L on, by the database's clock; landed carries every declared output and no other. Each refusal queues nothing.
+// undoSent is sentActive of the undo of a.
+func undoSent() map[string]any {
+	r := sentActive()
+	r["id"], r["node"] = "u1", UndoPrefix+"a"
+	return r
+}
+
+// retriedRow is the row of a at try 2, answered.
+func retriedRow() map[string]any {
+	return map[string]any{"id": "s2", "flow_run_id": "r", "node": "a", "try": json.Number("2"), "status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{}}}
+}
+
+// TestCompensateRefusedOverAnOpenRow (FlowSettle Go-must 9): compensate is refused (outcome_unknown) while the latest row of a node, a step or an
+// undo, of any try, was sent and has no stored outcome; first, before the targets are read and before any wait is cancelled.
+// Law: FlowSettle.compensate_unknown_pays_twice
+func TestCompensateRefusedOverAnOpenRow(t *testing.T) {
+	t.Parallel()
+	for _, rows := range [][]map[string]any{{unknownRow()}, {sentActive()}, {undoSent()}} {
+		queued := 0
+		ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: &txReader{rows: rows}, Step: func(string, string, map[string]any) error { queued++; return nil }})
+		req := model.Request{Op: model.OpPatch, Action: MoveCompensate, Old: map[string]any{"id": "r", "status": RunIncident, "try": json.Number("2")}}
+		rec := map[string]any{"status": RunCompensating, "try": json.Number("2")}
+		if err := moveRun(ctx, req, rec, func() Sending { return Sending{} }, Ops{}, nil); codeOf(err) != OutcomeUnknown || queued != 0 || rec["try"] != json.Number("2") {
+			t.Errorf("compensate over %v: %v, %d writes, try %v", rows[0]["node"], err, queued, rec["try"])
+		}
+	}
+}
+
+// settleDef has one call step a on the payout its run started from, whose output is rid, undone by a patch of it.
+var settleDef = map[string]any{"steps": []any{map[string]any{"stepId": "a", "operationId": "patch_payout", "parameters": map[string]any{"id": "$input.pid"},
+	"outputs": map[string]any{"rid": "$response.body#/id"}, "compensate": map[string]any{"operationId": "patch_payout", "parameters": map[string]any{"id": "$steps.a.rid"}}}}}
+
+// settleOps is the catalogue of the settle tests: the payouts, with an amount and the account that made each.
+var settleOps = NewOps([]model.Resource{{Name: "payout", Plural: "payouts", Fields: []model.Field{{Name: "amount", Type: model.Int}}}})
+
+// payouts reads the payouts p1 and p2 as the run's account reads them; any other id is not there.
+func payouts(_ context.Context, resource, id string, run map[string]any) (map[string]any, bool, error) {
+	if resource != "payout" || run == nil || id != "p1" && id != "p2" {
+		return nil, false, nil
+	}
+	return map[string]any{"id": id, "amount": int64(40)}, true, nil
+}
+
+// settleCtx is a hook's context over the rows and the version def, the database's clock at now, and the writes it queues.
+func settleCtx(def any, rows []map[string]any, now time.Time) (context.Context, *[]any) {
+	var queued []any
+	rd := &txReader{recs: map[string]map[string]any{"v": {"definition": def}}, rows: rows, now: now}
+	return model.WithHooked(context.Background(), &model.Hooked{Reader: rd, Step: func(res, id string, patch map[string]any) error {
+		queued = append(queued, res, id, patch)
+		return nil
+	}}), &queued
+}
+
+// TestSettleRun (FlowSettle, Go-musts 2 and 4): a settle is taken for the latest row of the node, once, when it is open (failed unknown, or active
+// with a send) and from its LAST send + L on, by the database's clock; landed carries every declared output and no other. Each refusal queues
+// nothing.
+// Law: FlowSettle.settle_before_landing_pays_twice
 func TestSettleRun(t *testing.T) {
 	t.Parallel()
 	const landing = time.Minute
@@ -64,6 +122,11 @@ func TestSettleRun(t *testing.T) {
 	delete(unsent, LastSentAtKey)
 	second := unknownRow()
 	second["id"], second["try"] = "s2", json.Number("2")
+	active := unknownRow() // sent, its answer lost, the run an incident for another reason: no window has passed
+	active["status"], active["outcome"] = StepActive, nil
+	resent := unknownRow() // sent again 30 seconds after its first send
+	resent["status"], resent["outcome"], resent[SendsKey], resent[LastSentAtKey] = StepActive, nil, json.Number("2"), t0.Add(30*time.Second)
+	activeUnsent := row("a", StepActive)
 	for _, c := range []struct {
 		name   string
 		status string
@@ -76,8 +139,14 @@ func TestSettleRun(t *testing.T) {
 	}{
 		{"not landed", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{unknownRow()}, t0.Add(landing), "",
 			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": NotLanded}}}, "s1"},
-		{"landed", RunIncident, map[string]any{"node": "a", "landed": true, "outputs": map[string]any{"rid": "x"}}, []map[string]any{unknownRow()}, t0.Add(landing), "",
-			map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{"rid": "x"}, "no": nil}}, "s1"},
+		{"landed", RunIncident, map[string]any{"node": "a", "landed": true, "outputs": map[string]any{"rid": "p1"}}, []map[string]any{unknownRow()}, t0.Add(landing), "",
+			map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{"rid": "p1"}, "no": nil}}, "s1"},
+		{"an active row sent", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{active}, t0.Add(landing), "",
+			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": NotLanded}}}, "s1"},
+		{"sent again, past the first send + L", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{resent}, t0.Add(landing + time.Second), "in_flight", nil, ""},
+		{"sent again, past its last send + L", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{resent}, t0.Add(30*time.Second + landing), "",
+			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": NotLanded}}}, "s1"},
+		{"an active row never sent", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{activeUnsent}, t0.Add(landing), "never_sent", nil, ""},
 		{"the latest try", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{completed("1"), second}, t0.Add(landing), "",
 			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": NotLanded}}}, "s2"},
 		{"a run that runs", RunRunning, map[string]any{"node": "a", "landed": false}, []map[string]any{unknownRow()}, t0.Add(landing), "not_incident", nil, ""},
@@ -98,24 +167,118 @@ func TestSettleRun(t *testing.T) {
 		{"never sent", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{unsent}, t0.Add(landing), "never_sent", nil, ""},
 		{"in flight", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{unknownRow()}, t0.Add(landing - time.Nanosecond), "in_flight", nil, ""},
 	} {
-		var queued []any
-		rd := &txReader{recs: map[string]map[string]any{"v": {"definition": settleDef}}, rows: c.rows, now: c.now}
-		ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: rd, Step: func(res, id string, patch map[string]any) error {
-			queued = append(queued, res, id, patch)
-			return nil
-		}})
-		req := model.Request{Action: MoveSettle, Old: map[string]any{"id": "r", "status": c.status, "flow_version_id": "v", "try": json.Number("2")}}
+		ctx, q := settleCtx(settleDef, c.rows, c.now)
+		req := model.Request{Action: MoveSettle, Old: map[string]any{"id": "r", "status": c.status, "flow_version_id": "v", "try": json.Number("2"), "input": map[string]any{"pid": "p1"}}}
 		rec := map[string]any{SettledKey: c.claim}
-		err := settleRun(ctx, req, rec, landing)
+		err := settleRun(ctx, req, rec, landing, settleOps, payouts)
 		if got := codeOf(err); got != c.code || c.code == "" && err != nil {
 			t.Errorf("%s: %v, want %q", c.name, err, c.code)
 			continue
 		}
-		switch {
+		switch queued := *q; {
 		case c.code != "" && queued != nil:
 			t.Errorf("%s: refused, and queued %v", c.name, queued)
 		case c.code == "" && (len(queued) != 3 || queued[0] != ResStep || queued[1] != c.row || !jsonEq(queued[2], c.patch)):
 			t.Errorf("%s: queued %v, want %s %v", c.name, queued, c.row, c.patch)
+		}
+	}
+}
+
+// outputsDef is a run whose steps settle each way: a acts on the payout the run started from (read by nothing later), u on a payout the run's account
+// cannot read; c makes a payout that d reads, e one that nothing reads; x runs over the payouts, its item step m acts on the item's payout, n makes
+// one that the item's own k reads.
+const outputsDef = `{"steps":[
+ {"stepId":"a","operationId":"patch_payout","parameters":{"id":"$input.pid"},"outputs":{"rid":"$response.body#/id","amt":"$response.body#/amount"},
+  "compensate":{"operationId":"patch_payout","parameters":{"id":"$input.pid"}}},
+ {"stepId":"u","operationId":"patch_payout","parameters":{"id":"p3"},"outputs":{"uid":"$response.body#/id"}},
+ {"stepId":"c","operationId":"create_payout","requestBody":{"amount":1},"outputs":{"cid":"$response.body#/id"}},
+ {"stepId":"d","operationId":"patch_payout","parameters":{"id":"$steps.c.cid"}},
+ {"stepId":"e","operationId":"create_payout","requestBody":{"amount":2},"outputs":{"eid":"$response.body#/id"}},
+ {"stepId":"x","each":{"operationId":"list_payouts"},"steps":[
+  {"stepId":"m","operationId":"patch_payout","parameters":{"id":"$item.id"},"outputs":{"mid":"$response.body#/id"}},
+  {"stepId":"n","operationId":"create_payout","requestBody":{"amount":3},"outputs":{"nid":"$response.body#/id"}},
+  {"stepId":"k","operationId":"patch_payout","parameters":{"id":"$steps.n.nid"}}]}]}`
+
+// TestSettledOutputs (FlowSettle Go-musts 6 and 11): a landed settle stores z0's own read, never the claim. On a record the request names, the claim's
+// id must be that record's and every output is read again from it as the run's account (a record it cannot read refuses); a create, which z0 cannot
+// read back, and an undo land with no outputs, and are refused when any reference of the version reads one, an item's own steps included.
+// Law: FlowSettle.settle_outputs_observed
+func TestSettledOutputs(t *testing.T) {
+	t.Parallel()
+	var def any
+	if err := json.Unmarshal([]byte(outputsDef), &def); err != nil {
+		t.Fatal(err)
+	}
+	snap := map[string]any{"id": "snap", "node": SnapshotNode("x"), "try": json.Number("1"), "status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{"items": []any{map[string]any{"id": "p2"}}}}}
+	run := map[string]any{"id": "r", "flow_version_id": "v", "input": map[string]any{"pid": "p1"}}
+	for _, c := range []struct {
+		name, node string
+		claim      any
+		code       string         // "" taken
+		want       map[string]any // the outputs stored
+	}{
+		{"read again", "a", map[string]any{"rid": "p1", "amt": 999}, "", map[string]any{"rid": "p1", "amt": int64(40)}},
+		{"another record's id", "a", map[string]any{"rid": "p2", "amt": 40}, "bad_claim", nil},
+		{"an output missing", "a", map[string]any{"rid": "p1"}, "bad_claim", nil},
+		{"a record the account cannot read", "u", map[string]any{"uid": "p3"}, "bad_claim", nil},
+		{"a create read later", "c", nil, "bad_claim", nil},
+		{"a create with outputs", "c", map[string]any{"cid": "p1"}, "bad_claim", nil},
+		{"a create nothing reads", "e", nil, "", map[string]any{}},
+		{"a create nothing reads, with outputs", "e", map[string]any{"eid": "p1"}, "bad_claim", nil},
+		{"outputs that are no object", "e", []any{"p1"}, "bad_claim", nil},
+		{"an undo", UndoPrefix + "a", map[string]any{}, "", map[string]any{}},
+		{"an undo with outputs", UndoPrefix + "a", map[string]any{"rid": "p1"}, "bad_claim", nil},
+		{"an item on its record", ItemNode("x", 0, "m"), map[string]any{"mid": "p2"}, "", map[string]any{"mid": "p2"}},
+		{"an item on another record", ItemNode("x", 0, "m"), map[string]any{"mid": "p1"}, "bad_claim", nil},
+		{"an item's create its own step reads", ItemNode("x", 0, "n"), nil, "bad_claim", nil},
+		{"no step", "zz", nil, "bad_claim", nil},
+	} {
+		ctx, _ := settleCtx(def, []map[string]any{snap}, t0)
+		got, err := settledOutputs(ctx, run, c.node, c.claim, settleOps, payouts)
+		if codeOf(err) != c.code || c.code == "" && (err != nil || !jsonEq(got, c.want)) {
+			t.Errorf("%s: %v %v, want %q %v", c.name, got, err, c.code, c.want)
+		}
+	}
+}
+
+// TestNoNextTryOverAnOpenRow (FlowSettle Go-must 10): the step Hook refuses the row of a node's next try while the node's latest row is open (sent, no
+// stored outcome: active with a send, or failed outcome_unknown), of any try; a refusal, a not_landed, an answer or a row never sent lets it be made,
+// and a row of the same try is another runner's (the unique key's), never this refusal.
+// Law: FlowSettle.move_needs_nothing_landed
+func TestNoNextTryOverAnOpenRow(t *testing.T) {
+	t.Parallel()
+	h := stepHook(func(context.Context, model.Request, map[string]any) error { return nil }, func() Sending { return Sending{Window: time.Hour, Deadline: time.Minute} })
+	at := func(try string, status string, code ...string) map[string]any {
+		r := row("a", status, code...)
+		r["id"], r["try"] = "a"+try+status, json.Number(try)
+		if status != StepSkipped {
+			r[SentAtKey] = t0
+		}
+		return r
+	}
+	unsentActive := at("1", StepActive)
+	delete(unsentActive, SentAtKey)
+	for _, c := range []struct {
+		name string
+		rows []map[string]any
+		try  string
+		code string
+	}{
+		{"active, sent", []map[string]any{at("1", StepActive)}, "2", OutcomeUnknown},
+		{"unknown", []map[string]any{at("1", StepFailed, OutcomeUnknown)}, "2", OutcomeUnknown},
+		{"unknown, two tries down", []map[string]any{at("1", StepFailed, NotLanded), at("2", StepFailed, OutcomeUnknown)}, "4", OutcomeUnknown},
+		{"not landed", []map[string]any{at("1", StepFailed, NotLanded)}, "2", ""},
+		{"refused", []map[string]any{at("1", StepFailed, CallNotAllowed)}, "2", ""},
+		{"an older try unknown, settled since", []map[string]any{at("1", StepFailed, NotLanded), at("2", StepFailed, CallNotAllowed)}, "3", ""},
+		{"never sent", []map[string]any{unsentActive}, "2", ""},
+		{"the same try", []map[string]any{at("2", StepActive)}, "2", ""},
+		{"no row", nil, "1", ""},
+	} {
+		rd := &txReader{recs: map[string]map[string]any{"r": {"status": RunRunning}}, rows: c.rows, now: t0}
+		ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: rd})
+		rec := map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number(c.try), "status": StepActive, SendsKey: json.Number("0")}
+		if err := h(ctx, model.Request{Op: model.OpCreate, Handler: HandlerName}, rec); codeOf(err) != c.code || c.code == "" && err != nil {
+			t.Errorf("%s: %v, want %q", c.name, err, c.code)
 		}
 	}
 }
@@ -150,6 +313,8 @@ func TestSettledStep(t *testing.T) {
 	known["outcome"] = map[string]any{"no": map[string]any{"code": NotLanded}}
 	active := row("a", StepActive)
 	active["flow_run_id"] = "r"
+	sentActive := unknownRow()
+	sentActive["status"], sentActive["outcome"] = StepActive, nil
 	for _, c := range []struct {
 		name  string
 		op    model.Op
@@ -159,6 +324,7 @@ func TestSettledStep(t *testing.T) {
 		code  string // "" taken; "-" an error with no code
 	}{
 		{"landed", model.OpPatch, outer, unknownRow(), landed(nil), ""},
+		{"an active row sent", model.OpPatch, outer, sentActive, notLanded, ""},
 		{"not landed", model.OpUpdate, outer, unknownRow(), notLanded, ""},
 		{"another move", model.OpPatch, &model.Request{Action: MoveRetry, Old: map[string]any{"id": "r"}}, unknownRow(), landed(nil), "not_settle"},
 		{"another run", model.OpPatch, &model.Request{Action: MoveSettle, Old: map[string]any{"id": "q"}}, unknownRow(), landed(nil), "not_settle"},

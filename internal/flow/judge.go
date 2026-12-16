@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -61,6 +62,42 @@ type Reading struct {
 	// Item is the item of the each Each that a step of its body reads as $item (the stored snapshot's entry); nil outside a body.
 	Item map[string]any
 	Each string
+}
+
+// Kept is what the later steps read of a step row that is over: the outputs of a step completed, the code of a refusal its `expect` lists; false
+// for a step that did not complete (skipped, failed with a code it did not list, or with no row).
+func Kept(s Step, row map[string]any) (map[string]any, bool) {
+	o, _ := row["outcome"].(map[string]any)
+	switch versionlifeStr(row, "status") {
+	case StepCompleted, StepCompensated: // a step that was undone still has its outputs: the undo of an earlier step may read them
+		if m, _ := o["ok"].(map[string]any); m != nil {
+			return m, true
+		}
+		return map[string]any{}, true
+	case StepFailed:
+		no, _ := o["no"].(map[string]any)
+		if code := versionlifeStr(no, "code"); slices.Contains(s.Expect, code) && !slices.Contains(CallRefusals, code) { // a call the rules refused is never walked past
+			return map[string]any{"code": code}, true
+		}
+	}
+	return nil, false
+}
+
+// ItemReading is rd as the step s reads it: for a step of an item of an each, the item as $item and the outputs of the steps of the same item under
+// their own ids ($steps.<sub>.x); any other step reads rd. rows are the latest row of each node.
+func ItemReading(s Step, steps []Step, rows map[string]map[string]any, rd Reading) Reading {
+	if s.Of == "" {
+		return rd
+	}
+	group := strings.TrimSuffix(s.ID, s.Sub) // "<each>:<i>:"
+	done := maps.Clone(rd.Done)
+	for _, b := range steps {
+		if out, ok := Kept(b, rows[b.ID]); ok && b.Of == s.Of && strings.HasPrefix(b.ID, group) {
+			done[b.Sub] = out
+		}
+	}
+	rd.Done, rd.Item, rd.Each = done, s.Item, s.Of
+	return rd
 }
 
 // outputsOf declares the outputs of a step as the save check does: the field of the answer each name keeps, and the code of an expected refusal.

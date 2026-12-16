@@ -50,7 +50,7 @@ func planning(ctx context.Context, req model.Request, rec map[string]any) error 
 		case status == StepActive && calls[node]:
 			return model.FieldError{Field: "/planned", Code: "step_unknown", Detail: "a step was sent and has no answer: it is resolved under its own key before the plan"}
 		case status == StepFailed && unknownOutcome(r):
-			return model.FieldError{Field: "/planned", Code: OutcomeUnknown, Detail: "a step may have an effect that no read can find: a person looks at the target and ends the run (terminate)"}
+			return model.FieldError{Field: "/planned", Code: OutcomeUnknown, Detail: "a step may have an effect that no read can find: a person looks at the target and settles the step (settle), or ends the run (terminate)"}
 		case status == StepCompleted:
 			done[node] = true
 		}
@@ -90,12 +90,13 @@ func stepsAndRows(ctx context.Context, run map[string]any) ([]Step, []map[string
 	return Flatten(steps, func(node string) map[string]any { return snaps[node] }), rows, err
 }
 
-// allSteps are every row of the steps of a run, a page at a time: oldest first, the next page from the time of the last row (an id has no order).
-// A full page that holds no row not seen yet is an error, never a list that is cut short and acted on.
-func allSteps(rd model.Reader, run string) ([]map[string]any, error) {
+// allSteps are every row of the steps of a run that meets more, a page at a time: oldest first, the next page from the time of the last row (an id
+// has no order). A full page that holds no row not seen yet is an error, never a list that is cut short and acted on.
+func allSteps(rd model.Reader, run string, more ...model.Cond) ([]map[string]any, error) {
 	var out []map[string]any
 	seen := map[string]bool{}
-	conds := []model.Cond{model.CondEq("flow_run_id", run)}
+	base := append([]model.Cond{model.CondEq("flow_run_id", run)}, more...)
+	conds := base
 	for {
 		page, err := rd.List(ResStep, model.MaxLimit, conds...)
 		if err != nil {
@@ -114,8 +115,19 @@ func allSteps(rd model.Reader, run string) ([]map[string]any, error) {
 		if fresh == 0 {
 			return nil, model.FieldError{Field: "/planned", Code: "too_many_steps", Detail: "a page of rows made in one instant: the steps of the run cannot be read in full"}
 		}
-		conds = []model.Cond{model.CondEq("flow_run_id", run), model.CondCmp("created_at", model.Gte, page[len(page)-1]["created_at"])}
+		conds = append(slices.Clone(base), model.CondCmp("created_at", model.Gte, page[len(page)-1]["created_at"]))
 	}
+}
+
+// latestRows are the rows with the highest try of each node among rows: the row each node is at.
+func latestRows(rows []map[string]any) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	for _, r := range rows {
+		if n := versionlife.Str(r, "node"); out[n] == nil || intOf(r["try"]) > intOf(out[n]["try"]) {
+			out[n] = r
+		}
+	}
+	return out
 }
 
 // unknownOutcome says a step row was failed with the code of a send whose answer never came (past the window of its key).
@@ -123,6 +135,25 @@ func unknownOutcome(row map[string]any) bool {
 	o, _ := row["outcome"].(map[string]any)
 	no, _ := o["no"].(map[string]any)
 	return no["code"] == OutcomeUnknown
+}
+
+// openRow says a step row was sent and has no stored outcome, whatever its status: active with a send (its request may be in flight, or may have
+// landed and lost its answer), or failed outcome_unknown. Its call may have landed: no next try of its node opens over it, and a person settles it.
+// Law: FlowSettle.move_needs_nothing_landed
+func openRow(row map[string]any) bool {
+	switch versionlife.Str(row, "status") {
+	case StepActive:
+		return !instant(row[SentAtKey]).IsZero()
+	case StepFailed:
+		return unknownOutcome(row)
+	}
+	return false
+}
+
+// openTry is the refusal of a move or a row that would open a node's next try while the node's latest row is open (openRow).
+func openTry(field string) error {
+	return model.FieldError{Field: field, Code: OutcomeUnknown, Detail: "a step was sent and has no stored outcome: a new try is sent under a new key and could make it twice; " +
+		"wait for its answer, or, once the run is an incident, look at the target and settle the step (settle), or end the run (terminate)"}
 }
 
 // undoTargets are the ids of the steps that declare an undo and were sent or applied: a row `active` (sent, no answer: the plan resolves it first),
