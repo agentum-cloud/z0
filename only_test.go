@@ -304,6 +304,8 @@ func TestTheOwnerJudgesTheVerifiedPrincipalNeverTheClaimsItPasses(t *testing.T) 
 		{"an agent's Do, asked as a person of the same actor", base, AsHandlerFor(h, agent), kindAdmin, false},
 		{"a Do with a via, asked with none", base, AsHandlerFor(h, viaBot), kindAdmin, false},
 		{"a Do for the admin started from bob's request", request(bob), AsHandlerFor(h, kindAdmin), kindAdmin, false},
+		{"a Do for another admin started from an admitted request", request(mfaOn), AsHandlerFor(h, kindAdmin), kindAdmin, false},
+		{"an admin who logged in with mfa, asked with another login", request(mfaOn), AsHandlerFor(h, mfaOff), mfaOff, false},
 		{"a fresh login, recorded", request(person("age-admin", pwd)), AsHandlerFor(h, ageAdmin), ageAdmin, true},
 		{"nothing recorded, asked with a fresh auth_time", base, AsHandlerFor(h, ageAdmin), person("age-admin", pwd), false},
 		{"a row on the handler alone", base, AsHandlerFor(h, ann), ann, false},
@@ -325,6 +327,16 @@ func TestTheOwnerJudgesTheVerifiedPrincipalNeverTheClaimsItPasses(t *testing.T) 
 	if err := ask("a forged copy of the request's principal", ctx, AsHandlerFor(h, forged), mfaBare); !errors.Is(err, ErrForbidden) {
 		t.Errorf("an admin without mfa whose module wrote mfa into PrincipalFrom's claims: %v, want ErrForbidden", err)
 	}
+	// nor does one that writes mfa into the amr slice of the copy, in place (DL1)
+	ctx = request(person("mfa-admin", map[string]any{"token_kind": "access", "amr": []string{"pwd", "otp", "x"}, "auth_time": now}))
+	inPlace, _ := PrincipalFrom(ctx)
+	inPlace.Claims["amr"].([]string)[2] = "mfa"
+	if again, _ := PrincipalFrom(ctx); !reflect.DeepEqual(again.Claims["amr"], []string{"pwd", "otp", "x"}) {
+		t.Errorf("the request's amr after a write into the copy: %v, want [pwd otp x]", again.Claims["amr"])
+	}
+	if err := ask("a copy written in place", ctx, AsHandlerFor(h, inPlace), mfaBare); !errors.Is(err, ErrForbidden) {
+		t.Errorf("an admin without mfa whose module wrote mfa into the amr of PrincipalFrom's claims: %v, want ErrForbidden", err)
+	}
 	// an AsHandlerFor whose context an As built records none (Do refuses it there; its authority would record nothing)
 	if err := Do(request(mfaOn), As(mfaOn), func(tx Tx) error {
 		actx, ok := AsHandlerFor(h, mfaOn).ctx(tx.Context())
@@ -334,6 +346,28 @@ func TestTheOwnerJudgesTheVerifiedPrincipalNeverTheClaimsItPasses(t *testing.T) 
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// PrincipalFrom answers deep copies (DL1): a write into a slice or a map of its Scopes, Audience or Claims, at any depth, changes nothing of the
+// request, and a nil claim stays a nil claim.
+func TestPrincipalFromAnswersDeepCopies(t *testing.T) {
+	t.Parallel()
+	given := func() Principal {
+		return Principal{Actor: "ann", Kind: KindPerson, Scopes: []string{"a"}, Audience: []string{"https://x"}, Claims: map[string]any{
+			"amr": []string{"pwd"}, "groups": []any{"g", []any{"h"}}, "ext": map[string]any{"m": map[string]any{"k": "v"}}, "none": nil}}
+	}
+	ctx := authConfig{}.into(t.Context(), given())
+	p, ok := PrincipalFrom(ctx)
+	if !ok || !reflect.DeepEqual(p, given()) {
+		t.Fatalf("PrincipalFrom: %v %+v, want the principal given", ok, p)
+	}
+	p.Scopes[0], p.Audience[0] = "b", "https://y"
+	p.Claims["amr"].([]string)[0] = "mfa"
+	p.Claims["groups"].([]any)[1].([]any)[0] = "admin"
+	p.Claims["ext"].(map[string]any)["m"].(map[string]any)["k"] = "w"
+	if again, _ := PrincipalFrom(ctx); !reflect.DeepEqual(again, given()) {
+		t.Errorf("the request's principal after writes into the copy: %+v, want the principal given", again)
 	}
 }
 

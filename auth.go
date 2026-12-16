@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -78,13 +79,45 @@ func ParseKind(s string) Kind { return model.ParseKind(s) }
 func NarrowKind(k, ceiling Kind) Kind { return model.NarrowKind(k, ceiling) }
 
 // PrincipalFrom returns the [Principal] that the verifier of [WithAuth] gave the request ctx belongs to; false on a public path, in an App
-// without WithAuth, and under a [WithActor] given after it (a new actor has no token). Its Claims are a copy: changing them changes nothing of
-// the request.
+// without WithAuth, and under a [WithActor] given after it (a new actor has no token). Its Scopes, Audience and Claims are deep copies (every
+// slice and map in them, a claim's value included): changing them changes nothing of the request.
 func PrincipalFrom(ctx context.Context) (Principal, bool) {
 	a := model.ActorFrom(ctx)
 	p := principal(a)
-	p.Claims = maps.Clone(p.Claims)
+	p.Scopes, p.Audience, p.Claims = deepCopy(p.Scopes), deepCopy(p.Audience), deepCopy(p.Claims)
 	return p, a.Token != nil
+}
+
+// deepCopy is v with every slice and map it holds copied, at any depth (a pointer, a struct and a cycle are not followed: a verifier's claims
+// are JSON's values).
+func deepCopy[T any](v T) T {
+	return copyValue(reflect.ValueOf(&v).Elem()).Interface().(T)
+}
+
+func copyValue(v reflect.Value) reflect.Value {
+	switch v.Kind() {
+	case reflect.Interface:
+		if !v.IsNil() {
+			return copyValue(v.Elem())
+		}
+	case reflect.Slice:
+		if !v.IsNil() {
+			c := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+			for i := range v.Len() {
+				c.Index(i).Set(copyValue(v.Index(i)))
+			}
+			return c
+		}
+	case reflect.Map:
+		if !v.IsNil() {
+			c := reflect.MakeMapWithSize(v.Type(), v.Len())
+			for it := v.MapRange(); it.Next(); {
+				c.SetMapIndex(it.Key(), copyValue(it.Value()))
+			}
+			return c
+		}
+	}
+	return v
 }
 
 // principal is the Principal of a: its token's part when it has one.

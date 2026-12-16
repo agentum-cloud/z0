@@ -107,16 +107,17 @@ func (c *credRig) live(t *testing.T) int {
 	return c.r.count(t, `SELECT count(*) FROM api_keys WHERE deleted_at IS NULL`)
 }
 
-// RT99 (a) and SetWrite (no cap of writes): a reset of a user with 5,000 keys deletes every one of them in its own transaction (Offboard
-// cut_is_set_delete), one outbox row each, all of the one request: at its answer none is live (GET /api_keys shows none) and none authenticates. A
-// key made after the reset authenticates, and Prune keeps it.
+// RT99 (a) and SetWrite (no cap of writes): a reset of a user with 1,001 keys, past the old cap of a thousand writes and three pages of the set's
+// list, deletes every one of them in its own transaction (Offboard cut_is_set_delete), one outbox row each, all of the one request: at its answer
+// none is live (GET /api_keys shows none) and none authenticates. A key made after the reset authenticates, and Prune keeps it. (5,000 members in
+// one write is the engine's TestASetOf5000IsOneWrite: over REST a set is bounded by the request's deadline.)
 //
-//testhygiene:serial a reset of 5,000 keys is one long SERIALIZABLE transaction, which the writes of the parallel tests would abort
+//testhygiene:serial a reset of 1,001 keys is one long SERIALIZABLE transaction, which the writes of the parallel tests would abort
 func TestAResetDeletesEveryKeyInItsOwnTransaction(t *testing.T) {
-	c := newCreds(t, 4997, []z0.Option{identity.Heard("keys", "api_key")})
+	c := newCreds(t, 998, []z0.Option{identity.Heard("keys", "api_key")})
 	ctx := context.Background()
-	if n := c.live(t); n != 5000 {
-		t.Fatalf("%d live keys before the reset, want 5000", n)
+	if n := c.live(t); n != 1001 {
+		t.Fatalf("%d live keys before the reset, want 1001", n)
 	}
 	code, body := c.reset(t, "a brand new password")
 	if code != 200 {
@@ -134,8 +135,8 @@ func TestAResetDeletesEveryKeyInItsOwnTransaction(t *testing.T) {
 	if err := c.r.pool.QueryRow(ctx, `SELECT count(*), count(DISTINCT request_id) FROM z0_outbox WHERE resource = 'api_key' AND op = 'delete' AND handler = 'keys'`).Scan(&rows, &requests); err != nil {
 		t.Fatal(err)
 	}
-	if rows != 5000 || requests != 1 {
-		t.Errorf("%d outbox rows of a delete in %d requests, want 5000 in one", rows, requests)
+	if rows != 1001 || requests != 1 {
+		t.Errorf("%d outbox rows of a delete in %d requests, want 1001 in one", rows, requests)
 	}
 	fresh := s(c.r.mint(t, s(body, "access_token"), `{"name":"after","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key")
 	if !c.works(t, fresh) {
