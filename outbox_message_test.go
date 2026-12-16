@@ -301,7 +301,7 @@ func TestCloseLeavesTheRegistry(t *testing.T) {
 	}
 	judged := func() postgres.OutboxJudged {
 		j, due := postgres.OutboxJudged{MessageID: id}, time.Time{}
-		if err := pool.QueryRow(t.Context(), `SELECT status, attempts, last_error, due_at FROM z0_outbox WHERE message_id = $1::uuid`, id).Scan(&j.Status, &j.Attempts, &j.LastError, &due); err != nil {
+		if err := pool.QueryRow(t.Context(), `SELECT status, attempts, last_error, due_at, revision FROM z0_outbox WHERE message_id = $1::uuid`, id).Scan(&j.Status, &j.Attempts, &j.LastError, &due, &j.Revision); err != nil {
 			t.Fatal(err)
 		}
 		j.Due = model.TimeText(due)
