@@ -14,9 +14,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // Law: SecretDigest.regenerate_overlap (18.6): the secret of a confidential client is the row of its own Digest resource oauth_client_secret,
@@ -280,12 +282,24 @@ func TestADeclaredClientSecretReadsTheStoredOverlap(t *testing.T) {
 	_, out, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"oauth_client_id":"`+id+`"}`, auth...)
 	v1, sid := s(out, "secret"), s(out, "id")
 	r.runSQL(t, `INSERT INTO setting_rows (id, version, created_at, updated_at, key, value, status) VALUES (gen_random_uuid(), 1, now(), now(), 'identity.client.secret_overlap', '0', 'active')`)
-	settle()
-	c, out, _ := r.do(t, "POST", "/oauth_client_secrets/"+sid+"/regenerate", "application/json", "{}", append(auth, "If-Match", `"1"`)...)
-	if c != 200 {
-		t.Fatalf("regenerate: %d %v", c, out)
+	// The app rereads the stored settings once a second. A regenerate is the probe: it regenerates until one kept the replaced value for no
+	// time (its secret_previous_until is not after the request), which is the stored 0 in force; the default would put it an hour ahead.
+	old, cur, end := "", v1, time.Now().Add(pgtest.Patience)
+	for version := 1; ; version++ {
+		c, out, _ := r.do(t, "POST", "/oauth_client_secrets/"+sid+"/regenerate", "application/json", "{}", append(auth, "If-Match", `"`+strconv.Itoa(version)+`"`)...)
+		if c != 200 {
+			t.Fatalf("regenerate: %d %v", c, out)
+		}
+		old, cur = cur, s(out, "secret")
+		if r.rowsN(t, `SELECT count(*) FROM oauth_client_secrets WHERE id = $1 AND secret_previous_until <= now()`, sid) == 1 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the stored overlap of 0 never came in force")
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	if !r.authed(t, cid, s(out, "secret")) || r.authed(t, cid, v1) {
+	if !r.authed(t, cid, cur) || r.authed(t, cid, old) {
 		t.Error("a stored overlap of 0 ends the old value at once, and the new one opens")
 	}
 }
