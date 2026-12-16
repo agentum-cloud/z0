@@ -933,7 +933,9 @@ func TestALaggingConfirmIsRefused(t *testing.T) {
 	m, pool, _ := pm(t)
 	ctx := context.Background()
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
-	exec(t, pool, `UPDATE users SET factors_reset_at = now() WHERE id = $1`, uid)
+	// the reset stamped on the issuing clock, as the Hook of factor_reset stamps it (z0.At): a database clock that leads the host's put the mark above the
+	// login's instant below, and the login made no step
+	exec(t, pool, `UPDATE users SET factors_reset_at = $2 WHERE id = $1`, uid, time.Now())
 	var reset time.Time
 	if err := pool.QueryRow(ctx, `SELECT factors_reset_at FROM users WHERE id = $1`, uid).Scan(&reset); err != nil {
 		t.Fatal(err)
