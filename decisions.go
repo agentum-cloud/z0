@@ -293,6 +293,13 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	hooked := j.Hooks(rs)
 	for i := range hooked { // before the flow engine reads them: the save of a flow refuses a step core's route alone makes
 		hooked[i].Only, hooked[i].Confirms = only[hooked[i].Name], confirms[hooked[i].Name]
+		if hs := c.seedMakers[hooked[i].Name]; len(hs) > 0 { // the plugins that declare it, as they make its seed records: their code opens its Secrets
+			owners := make([]string, len(hs))
+			for k, h := range hs {
+				owners[k] = h.Name
+			}
+			hooked[i].Owners = owners
+		}
 	}
 	out := appr.Hooks(fl.Hooks(hooked, allowed, readAsRun, flowWaitTimeout.Get, c.tune.sending), allowed, c.hiddenValue(rs))
 	for i := range out {

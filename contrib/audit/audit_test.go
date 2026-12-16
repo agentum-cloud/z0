@@ -135,6 +135,32 @@ func TestRewrapLeavesNoAuditRow(t *testing.T) {
 	}
 }
 
+// L3 of the 18.8-S review: a write that changes only a Secret leaves a row that says so, {"pin":{"changed":true}} (core compares the values
+// opened and names the field in its announcement); a write that leaves the Secret as it was does not name it, though its column holds a fresh
+// seal. No row holds a value of it.
+// Law: Audit.audit_row_of_commit
+func TestAChangedSecretIsMarkedChanged(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
+	id := g.create("/notes", `{"title":"a","pin":"PIN-ONE"}`)
+	for _, body := range []string{`{"pin":"PIN-TWO"}`, `{"title":"b"}`} {
+		if c, b := g.ask("PATCH", "/notes/"+id, body); c != 200 {
+			t.Fatalf("patch %s: %d %s", body, c, b)
+		}
+	}
+	rs := g.trail("note")
+	if len(rs) != 3 {
+		t.Fatalf("the trail has %d rows, want the create and two patches: %+v", len(rs), rs)
+	}
+	_, inTitle := rs[2].Changes["pin"]
+	if !changed(rs[0].Changes["pin"]) || len(rs[1].Changes) != 1 || !changed(rs[1].Changes["pin"]) || inTitle {
+		t.Errorf("the rows: create %v, pin %v, title %v", rs[0].Changes, rs[1].Changes, rs[2].Changes)
+	}
+	if s := fmt.Sprint(rs); strings.Contains(s, "PIN-ONE") || strings.Contains(s, "PIN-TWO") {
+		t.Errorf("the trail holds a value of the Secret: %s", s)
+	}
+}
+
 // rig is an app on its own database, the trail on, and a way to ask as alice and to read the trail.
 type rig struct {
 	t    *testing.T
@@ -271,7 +297,7 @@ func ops(rs []row) string {
 }
 
 // Test 2 of the design: a create, a patch, an action, a delete and a restore each leave one row with every member, the actor and the
-// request; a Secret field is left out (its column holds a fresh seal on every write), never its value.
+// request; a Secret field is {"changed":true} and never its value.
 func TestEveryOperationLeavesOneRow(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
@@ -291,7 +317,7 @@ func TestEveryOperationLeavesOneRow(t *testing.T) {
 		t.Fatalf("the trail is %q", got)
 	}
 	r := rs[0]
-	if _, pin := r.Changes["pin"]; r.By != "alice" || r.RequestID == "" || r.Changes["title"] != "a" || pin {
+	if r.By != "alice" || r.RequestID == "" || r.Changes["title"] != "a" || !changed(r.Changes["pin"]) {
 		t.Errorf("the create row: %+v", r)
 	}
 	if rs[1].Changes["title"].([]any)[1] != "b" || rs[2].Changes["status"].([]any)[1] != "approved" || len(rs[3].Changes) != 0 || len(rs[4].Changes) != 0 {

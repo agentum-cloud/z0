@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"reflect"
@@ -61,6 +62,160 @@ func init() {
 	rowsOf[reflect.TypeOf(Kist{})] = "[" + allowRow + "]"
 	rowsOf[reflect.TypeOf(Tin{})] = "[" + allowRow + "]"
 	rowsOf[reflect.TypeOf(Invite{})] = "[" + allowRow + "]"
+	for _, s := range []Interface{Hoard{}, Tithe{}, Peeker{}} {
+		rowsOf[reflect.TypeOf(s)] = "[" + allowRow + "]"
+	}
+}
+
+// Hoard holds a Secret of the plugin keeper. Tithe is keeper's too and Peeker the plugin spy's: the Hook of each copies into copied what it
+// reads of the Secret of the hoard its target names, or what the write it is made for holds of it (Request.Outer). A hoard named relay asks,
+// in its Hook, for a peeker and a tithe of its own.
+type Hoard struct{ Schema }
+
+func (Hoard) Fields() []Field { return []Field{String("name"), String("n").Secret().Optional()} }
+
+func (Hoard) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		if req.Op != OpCreate || rec["name"] != "relay" {
+			return nil
+		}
+		for _, r := range []string{"peeker", "tithe"} {
+			if _, err := WriterFrom(ctx).Create(r, map[string]any{"name": "outer"}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+type Tithe struct{ Schema }
+
+func (Tithe) Fields() []Field { return copierFields() }
+func (Tithe) Hook() Hook      { return copyHook }
+
+type Peeker struct{ Schema }
+
+func (Peeker) Fields() []Field { return copierFields() }
+func (Peeker) Hook() Hook      { return copyHook }
+
+func copierFields() []Field {
+	return []Field{String("name"), String("target").Optional(), String("copied").Optional().HookSet()}
+}
+
+func copyHook(ctx context.Context, req Request, rec map[string]any) error {
+	if req.Op != OpCreate {
+		return nil
+	}
+	if req.Outer != nil {
+		rec["copied"] = "outer:" + str(req.Outer.New["n"])
+		return nil
+	}
+	if str(rec["target"]) == "" {
+		return nil
+	}
+	v, _, err := ReaderFrom(ctx).Get("hoard", str(rec["target"]))
+	if s := str(v["n"]); s != "" {
+		rec["copied"] = s
+	}
+	return err
+}
+
+// seenByMatch is what the Match of each plugin's handler read of the Secret of the hoard a write names, by handler and hoard id.
+var seenByMatch sync.Map
+
+func matchHoard(handler string) func(context.Context, Request) []string {
+	return func(ctx context.Context, req Request) []string {
+		if target := str(req.New["target"]); target != "" {
+			v, _, _ := ReaderFrom(ctx).Get("hoard", target)
+			seenByMatch.Store(handler+":"+target, str(v["n"]))
+		}
+		return nil
+	}
+}
+
+// M1 of the 18.8-S review: a sealed Secret opens only for the code that owns its resource. The plugin that declares the hoard (keeper) reads its
+// Secret in the raw read of its Hooks (of another of its resources too), of its handler's Match and of a Do as its handler, and in the
+// Request.Outer of a write made for a hoard; another plugin (spy) gets the record without it in each of them, so its Hook cannot copy it into
+// a plain field. The app's own code (a Do as no handler) reads the Secrets of the app's own resources and not the plugin's. No row is asked: an
+// allow-all table opens nothing more.
+// Law: Secret.outputs_independent_of_secrets
+func TestASecretOpensForTheCodeThatOwnsItsResource(t *testing.T) {
+	t.Parallel()
+	noop := func(context.Context, http.Handler, Event) error { return nil }
+	keeper, keeperOpt := WithPlugin(Plugin{Name: "keeper", Schemas: []Interface{Hoard{}, Tithe{}}, Handler: Handler{Func: noop, Resources: []string{"tithe"}, Match: matchHoard("keeper")}})
+	spy, spyOpt := WithPlugin(Plugin{Name: "spy", Schemas: []Interface{Peeker{}}, Handler: Handler{Func: noop, Resources: []string{"peeker"}, Match: matchHoard("spy")}})
+	a, ts := postgresApp(t, []Interface{Kist{}, Hoard{}, Tithe{}, Peeker{}}, keeperOpt, spyOpt, asAnn)
+	const nV, pinV = "HOARD-N-0451", "KIST-PIN-0452"
+	vault := mkRec(t, ts.URL, "hoards", `{"name":"v","n":"`+nV+`"}`)
+	kist := mkRec(t, ts.URL, "kists", `{"name":"k","pin":"`+pinV+`"}`)
+
+	copied := func(plural, id string) string {
+		t.Helper()
+		c, _, b := hdo(t, "GET", ts.URL+"/"+plural+"/"+id, "")
+		if c != 200 {
+			t.Fatalf("GET %s %s: %d %s", plural, id, c, b)
+		}
+		var rec map[string]any
+		_ = json.Unmarshal([]byte(b), &rec)
+		return str(rec["copied"])
+	}
+	if got := copied("peekers", mkRec(t, ts.URL, "peekers", `{"name":"s","target":"`+vault+`"}`)); got != "" {
+		t.Errorf("the Hook of another plugin copied the Secret: %q", got)
+	}
+	if got := copied("tithes", mkRec(t, ts.URL, "tithes", `{"name":"l","target":"`+vault+`"}`)); got != nV {
+		t.Errorf("the Hook of the owner's other resource read %q, want the plain text", got)
+	}
+	for handler, want := range map[string]string{"spy": "", "keeper": nV} {
+		if got, ok := seenByMatch.Load(handler + ":" + vault); !ok || got != want {
+			t.Errorf("the Match of %s read %q (%v), want %q", handler, got, ok, want)
+		}
+	}
+	mkRec(t, ts.URL, "hoards", `{"name":"relay","n":"`+nV+`"}`)
+	for plural, want := range map[string]string{"peekers": "outer:", "tithes": "outer:" + nV} {
+		_, _, b := hdo(t, "GET", ts.URL+"/"+plural, "")
+		if !strings.Contains(b, `"copied":"`+want+`"`) {
+			t.Errorf("Request.Outer of the %s made for a hoard: want copied %q, got %s", plural, want, b)
+		}
+	}
+
+	read := func(auth Authority, resource, id string) map[string]any {
+		t.Helper()
+		var rec map[string]any
+		var listed []map[string]any
+		if err := Do(a.Context(t.Context()), auth, func(tx Tx) (err error) {
+			if rec, _, err = tx.Get(resource, id); err != nil {
+				return err
+			}
+			listed, err = tx.List(resource, 200)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range listed { // a list gives each record as a get does
+			if l["id"] == id && !reflect.DeepEqual(l, rec) {
+				t.Errorf("%s %s: the list gives %v, the get %v", resource, id, l, rec)
+			}
+		}
+		return rec
+	}
+	ann := As(Principal{Actor: "ann", Kind: KindPerson})
+	for _, c := range []struct {
+		who                 string
+		auth                Authority
+		resource, id, field string
+		want                any
+	}{
+		{"the owner's Do", AsHandler(keeper), "hoard", vault, "n", nV},
+		{"another plugin's Do", AsHandler(spy), "hoard", vault, "n", nil},
+		{"the app's Do", ann, "hoard", vault, "n", nil},
+		{"the app's Do", ann, "kist", kist, "pin", pinV},
+		{"a plugin's Do", AsHandler(keeper), "kist", kist, "pin", nil},
+	} {
+		rec := read(c.auth, c.resource, c.id)
+		if rec["name"] == nil || rec[c.field] != c.want {
+			t.Errorf("%s reads %s.%s as %v, want %v", c.who, c.resource, c.field, rec[c.field], c.want)
+		}
+	}
 }
 
 // Go-must 3: a Digest the Hook sets is no sealed Secret: the app runs it with no key encryption key, its column holds the digest as the Hook wrote

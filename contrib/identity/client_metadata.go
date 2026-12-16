@@ -16,8 +16,9 @@ import (
 // reads it and ends one: the delete is an eviction. An evicted row is no longer served, so the next /authorize fetches the document again; the row
 // stays, soft-deleted, as the record of the last redirect addresses and scopes the consents were given to, which a document that returns is compared
 // with like any refetch (a changed document ends the consents). The prune deletes a row nothing stands on. The requester (the digest of the key of the
-// address that caused the fetch, keyOf) is a Digest the module sets: no answer, event or audit row holds it, and no address is stored in clear. Who reads
-// and who evicts is for the rows of the policy.
+// address that caused the fetch, keyOf) is a Digest the module sets: no answer, event or audit row holds it. It pseudonymises the address and does no
+// more: a plain SHA-256, not keyed, of a key drawn from a small space (2^32 IPv4 addresses, the /64 of an IPv6 one), so a reader of the column or a
+// dump finds the address by trying every candidate. Who reads and who evicts is for the rows of the policy.
 type ClientMetadata struct{ z0.Schema }
 
 // Plural: the resource is the cache of many documents, and "metadata" has no plural.
@@ -36,7 +37,7 @@ func (ClientMetadata) Fields() []z0.Field {
 		z0.Time("expires_at").Comment("When the cache ends the use without a fetch."),
 		z0.Time("stale_until").Comment("When the row stops being served at all (a document that cannot be fetched is used until then)."),
 		z0.Time("failed_at").Optional().Comment("When the last fetch failed for a reason of the server of the document; none when it succeeded."),
-		z0.String("requester").Digest("").HookSet().Comment("The SHA-256, in hex, of the key of the address (an IPv4 address, an IPv6 /64) whose request caused the fetch: the limit on the rows one address may have. No address is stored in clear."),
+		z0.String("requester").Digest("").HookSet().Comment("The SHA-256, in hex, of the key of the address (an IPv4 address, an IPv6 /64) whose request caused the fetch: the limit on the rows one address may have. It pseudonymises the address: not keyed, it is reversed by trying every address."),
 	}
 }
 

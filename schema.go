@@ -80,6 +80,7 @@ func resources(schemas []Interface) ([]model.Resource, error) {
 	if len(schemas) == 0 {
 		return nil, errors.New("z0: no schema: pass the generated list, z0.New(schema.All)")
 	}
+	given := len(schemas)
 	schemas = append(slices.Clone(schemas), coreSchemas...)
 	var rs []model.Resource
 	var own [][]error // the errors of each schema, so the output follows the order of the declarations
@@ -87,6 +88,9 @@ func resources(schemas []Interface) ([]model.Resource, error) {
 	index := map[string]int{} // the schema of each resource name, the last when it is declared twice
 	for i, s := range schemas {
 		r, w, err := resourceOf(s)
+		if _, outbox := s.(outboxMessage); i >= given || outbox { // core's own: no plugin's code and no app's opens a Secret of it (model.Resource.OpenedBy)
+			r.Owners = []string{model.CoreOwner}
+		}
 		own = append(own, flat(err))
 		if r.Name != "" {
 			rs = append(rs, r)

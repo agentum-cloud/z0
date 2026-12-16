@@ -255,8 +255,8 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 			return nil, fmt.Errorf("postgres: the position does not fit the sort")
 		}
 	}
-	// A list answered to a client, or read in a read-only transaction, neither selects nor opens a Secret: only a write's own reads (a Hook,
-	// the module's code) do, so a seal that does not open fails no list.
+	// A list answered to a client, or read in a read-only transaction, neither selects nor opens a Secret: only a write's own reads do (the engine
+	// hands the value on to the code that owns the resource alone: model.Resource.OpenedBy), so a seal that does not open fails no list.
 	open := tx.write && !q.Answer
 	sel, base := t.selCut, t.cut
 	if open {

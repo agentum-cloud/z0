@@ -34,8 +34,10 @@ func TestMain(m *testing.M) {
 
 // The deploy declares the owners of the decision tables by Z0_OWNER, as every app does.
 func init() {
-	_ = os.Setenv("Z0_OWNER", "owner@example.com") // the environment of the deploy, set once before any test runs; identity names owners by address
-	_ = os.Setenv("APP_KEK", "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a")
+	_ = os.Setenv("Z0_OWNER", "owner@example.com")   // the environment of the deploy, set once before any test runs; identity names owners by address
+	if _, given := os.LookupEnv("APP_KEK"); !given { // the ddl of postgres runs with it empty: ddl needs no key
+		_ = os.Setenv("APP_KEK", "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a")
+	}
 }
 
 // postgres makes a database of its own on the PostgreSQL of Z0_TEST_PG from the DDL the app prints and the files of the identity module, and returns a
@@ -43,7 +45,7 @@ func init() {
 func postgres(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "ddl")
-	cmd.Env = append(os.Environ(), "SAAS_DDL=1")
+	cmd.Env = append(os.Environ(), "SAAS_DDL=1", "APP_KEK=") // no key encryption key: ddl seals nothing and runs without one (L1 of the 18.8-S review)
 	ddl, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("ddl: %v", err)
@@ -105,7 +107,7 @@ func start(t *testing.T, seed []byte) error {
 	defer id.Close()
 	auditPlugin := audit.Plugin()
 	_, mailPlugin := mail.New(sender)
-	app, err := z0.New(schemas(), id.Plugin(), auditPlugin, mailPlugin, z0.WithPool(pool), z0.WithSeed(seed), kek())
+	app, err := z0.New(schemas(), append([]z0.Option{id.Plugin(), auditPlugin, mailPlugin, z0.WithPool(pool), z0.WithSeed(seed)}, kek()...)...)
 	if err == nil {
 		app.Close()
 	}

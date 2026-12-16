@@ -114,9 +114,9 @@ var (
 	personWritesGrant = ShippedRow("oauth_grant", "identity-writes-grant")
 )
 
-// moduleKeysActions are what the module does on signing_key: the add of the next key, the rotate, the retire the rotate queues and the get of
-// its private keys through core (the shipped row module-signs).
-const moduleKeysActions = `"create","rotate","retire","get"`
+// moduleKeysActions are the writes the module makes on signing_key: the add of the next key, the rotate and the retire the rotate queues (the
+// shipped row module-signs). Its read of the private keys asks no row.
+const moduleKeysActions = `"create","rotate","retire"`
 
 // openRegistrationRow is the row an operator writes to open dynamic registration: a visitor (nobody signed in) creates a client.
 const openRegistrationRow = `{"key":"visitors-register","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`

@@ -146,9 +146,9 @@ func TestAVersionWithoutARowOfTheModulesWriteIsRefusedAtItsActivation(t *testing
 		keep   string // the actions the module's row still has
 		rotate bool   // the call: Rotate after a next key was added, else AddNextKey
 	}{
-		"no create row": {`"rotate","retire","get"`, false},
-		"no rotate row": {`"create","retire","get"`, true},
-		"no retire row": {`"create","rotate","get"`, true},
+		"no create row": {`"rotate","retire"`, false},
+		"no rotate row": {`"create","retire"`, true},
+		"no retire row": {`"create","rotate"`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := moduleKeysRig(t)

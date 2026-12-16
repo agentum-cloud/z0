@@ -14,8 +14,10 @@ import (
 
 // function is the one trigger function. TG_ARGV[0] is the resource and TG_ARGV[1] the JSON array of its user fields, a Secret or a Digest
 // left out: a Secret's column holds a fresh seal on every write (so it would read as changed by every write, a rewrap's included), and a
-// Digest's says nothing to a reader. It writes the row of the audits table in the transaction of the write; core's announcement (z0.write) is
-// used only when it names this resource and this record, so a write core did not announce (raw SQL, a Part parent's bump) is names only.
+// Digest's says nothing to a reader. Core's announcement names the Secret fields whose value the write changed (secrets, compared opened), and
+// each is {"changed":true}; a rewrap is not announced, so it names none and leaves no row. It writes the row of the audits table in the
+// transaction of the write; core's announcement (z0.write) is used only when it names this resource and this record, so a write core did not
+// announce (raw SQL, a Part parent's bump) is names only.
 // Each row carries the version the record has after the write (record_version), and an update that moved the version leaves a row even
 // when no user field changed (a Part parent's bump: its changes are {}), so the rows of a record are its versions 1, 2, 3 with no gap; an
 // update that changed neither leaves none. The row's time is the one the write stamped on the record (updated_at, or
@@ -70,6 +72,9 @@ BEGIN
       ELSE jsonb_build_array(o->f.key, n->f.key) END), '{}') INTO ch
     FROM jsonb_array_elements_text(TG_ARGV[1]::jsonb) f(key)
     WHERE CASE WHEN o IS NULL THEN n->f.key <> 'null' ELSE o->f.key IS DISTINCT FROM n->f.key END;
+  IF known THEN
+    ch := ch || COALESCE((SELECT jsonb_object_agg(s, '{"changed":true}'::jsonb) FROM jsonb_array_elements_text(w->'secrets') s), '{}');
+  END IF;
   IF NOT known AND op = 'update' AND ch = '{}' AND o->>'version' = n->>'version' THEN RETURN NULL; END IF;
   INSERT INTO audits (id, version, created_at, updated_at, created_by, created_kind, created_via, resource, record_id, record_version, op, action, handler, request_id, changes)
   VALUES (gen_random_uuid(), 1, stamped, stamped, NULLIF(current_setting('z0.actor', true), ''),

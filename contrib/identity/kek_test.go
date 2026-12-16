@@ -18,6 +18,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
 )
 
 const kekIssuer = "https://id.example.com"
@@ -118,6 +120,56 @@ func TestRewrapMovesEveryRowToTheNewKey(t *testing.T) {
 	// again: nothing left
 	if n, unopened, err := alone.Rewrap(appCtx(alone)); err != nil || n != 0 || len(unopened) != 0 {
 		t.Errorf("a second rewrap: %d %v %v", n, unopened, err)
+	}
+}
+
+// L2 of the 18.8-S review: core's App.Rewrap seals the private signing keys again through the trigger of signing_keys, which lets private_enc
+// change (a migration that froze the column would fail every provider's rewrap). Keys sealed under AppKEK, then an app of (newer, AppKEK): the
+// rewrap seals the two again and a second one moves none; newer alone starts (the start opens every active key), and AppKEK alone is refused
+// there, naming the record whose private_enc does not open.
+// Law: Sealed.rewrap_complete
+// Law: Sealed.old_kek_opens_nothing
+func TestCoreRewrapSealsTheSigningKeysAgain(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, nil)
+	m := provider(t, pool, kekIssuer, WithSigningAlgorithms("RS256", "ES256")) // the rig: an active key of each algorithm, sealed as core seals under AppKEK
+	newer := kek(t)
+	start := func(current []byte, previous ...[]byte) (*z0.App, error) {
+		app, err := z0.New(m.Resources(), m.Plugin(), shippedFor(m, nil), z0.WithPool(pool), z0.WithAuth(m.cfg.Resource, noTokens, "https://idp.example"),
+			z0.WithKeyEncryptionKey(current, previous...))
+		if err == nil {
+			t.Cleanup(app.Close)
+		}
+		return app, err
+	}
+	both, err := start(newer, AppKEK)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := both.Rewrap(context.Background()); n != 2 || err != nil {
+		t.Fatalf("the rewrap sealed %d values (%v), want the two private keys", n, err)
+	}
+	if n, err := both.Rewrap(context.Background()); n != 0 || err != nil {
+		t.Fatalf("a second rewrap sealed %d values (%v), want none", n, err)
+	}
+	rows, err := pool.Query(context.Background(), `SELECT id::text, private_enc FROM signing_keys`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id, sealed string
+	if _, err := pgx.ForEachRow(rows, []any{&id, &sealed}, func() error {
+		if _, err := OpenAsCore("signing_key", "private_enc", id, sealed); err == nil {
+			t.Errorf("the key %s still opens under the old key", id)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := start(newer); err != nil {
+		t.Errorf("the new key alone does not start: %v", err)
+	}
+	if _, err := start(AppKEK); err == nil || !strings.Contains(err.Error(), "the Secret private_enc of the signing_key record") {
+		t.Errorf("the old key alone: %v, want the start refused naming the key that does not open", err)
 	}
 }
 

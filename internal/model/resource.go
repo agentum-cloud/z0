@@ -55,6 +55,10 @@ type Resource struct {
 	// Confirms is the actions of Only whose owner declared them as confirming a fact it checked itself (z0.Handler.Confirms, filled by the
 	// assembly): the engine admits such an action's write by its owner's own mark, with nobody behind it, before the rows (ruleScope). nil when none.
 	Confirms map[string]bool
+	// Owners are the plugins that declare the resource in their Schemas (z0.Plugin.Name; the app's type that replaces one keeps them), filled
+	// by the assembly: none for the app's own resources, CoreOwner for core's. A sealed Secret of the resource opens, in the raw read of a Hook,
+	// a Match or a Do, for their code alone (OpenedBy).
+	Owners []string
 	// HighImpact is the operations of the resource declared high impact besides its moves: only OpDelete in v0.4.0. It sets the
 	// Effect of that row (Catalogue); nothing else reads it.
 	HighImpact []Op

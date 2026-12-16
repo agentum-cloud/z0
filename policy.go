@@ -92,7 +92,10 @@ type Hook = model.Hook
 // in the transaction of the write, so a record the write or an earlier item of a /batch changed is read as changed. It is valid
 // only inside the hook call: a Reader the hook keeps answers an error once the hook has returned, and the Reader of any other
 // context answers an error. An error of the Reader is the database's: return it as it is, so that a serialization failure is
-// retried.
+// retried. A Secret field holds its value only for the code that owns the resource: the Hook of a resource the same plugin declares
+// (Plugin.Schemas), the Match of that plugin's handler, and for a resource of the app's own the Hook of another of the app's; for any other
+// the field is left out, as a get leaves it out. The request a Hook is given holds the Secrets of its own record, and of the writes it is made
+// for ([Request].Outer) only as the same rule allows.
 func ReaderFrom(ctx context.Context) Reader { return model.ReaderFrom(ctx) }
 
 // Writer is what a [Hook] of a create, an update, a patch or a delete writes other records through, as the actor of its own write:

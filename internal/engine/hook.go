@@ -167,7 +167,14 @@ func refuseHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Re
 // z0.InsufficientScope is a *model.Refusal that names the scopes, as a rule's scope refusal is (a 403, or a 404 where the actor may not know the record).
 func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, rec model.Record) (err error) {
 	req = asked(req)
-	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers}}
+	for o := req.Outer; o != nil; o = o.Outer { // the writes this one is made for (asked copied them): a Secret of a resource the Hook's code does not own is not its to see
+		or := r.Peers[o.Resource]
+		if !or.OpenedBy(r.Owners) {
+			o.Old, o.New = model.Unopened(or, o.Old), model.Unopened(or, o.New)
+		}
+	}
+	// the Hook is its resource's code: its raw reads open the Secrets of the resources that code owns, and of no other (model.Resource.OpenedBy)
+	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers, code: true, by: r.Owners}}
 	defer hr.done.Store(true)
 	hooked := &model.Hooked{Reader: hr}
 	hctx := model.WithAsker(ctx, func(c context.Context, q model.Request) error { // reads through the transaction of the write, as the hook's Reader does
@@ -176,7 +183,12 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		}
 		hr.mu.Lock() // a hook may ask from several goroutines: the transaction has one connection
 		defer hr.mu.Unlock()
-		return allowed(c, hr.rd, r.Peers, q)
+		rd := &reader{tx: hr.rd.tx, peers: hr.rd.peers} // the rules' own reader: a rule reads every value, whoever asks
+		err := allowed(c, rd, r.Peers, q)
+		if rd.dbErr != nil {
+			hr.rd.fail(rd.dbErr) // the write fails with the database's error, whatever the Hook does with this one
+		}
+		return err
 	})
 	hooked.Get = func(c context.Context, resource, id string) (map[string]any, bool, error) { // a client's get, in the same transaction
 		if hr.done.Load() {

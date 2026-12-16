@@ -46,13 +46,18 @@ func main() {
 // options is the engine, the settings module, the app's own plugin "shop" with the settings, the key encryption key, and the trial login.
 func options(engine []z0.Option) []z0.Option {
 	_, shop := z0.WithPlugin(z0.Plugin{Name: "shop", Settings: []z0.AnySetting{page, burst, limit, hosts}})
-	return append(engine, settings.Plugin(), shop, kek(), z0.WithAuth(audience, trialVerify, "https://idp.invalid"))
+	return append(append(engine, settings.Plugin(), shop, z0.WithAuth(audience, trialVerify, "https://idp.invalid")), kek()...)
 }
 
 // kek is the key encryption key of the app, 64 hex digits in SHOP_KEK: an approval request of the Redacted shop.net.hosts keeps a sealed
 // digest of its value, so an app that serves the settings resource needs one. Keep it out of git (an .env file in development, the platform's
-// secret manager in production); with none, or one that is not 32 bytes, the start is refused and names why.
-func kek() z0.Option {
-	k, _ := hex.DecodeString(os.Getenv("SHOP_KEK"))
-	return z0.WithKeyEncryptionKey(k)
+// secret manager in production). With none, kek gives no option: migrate and ddl, which seal nothing, run, and the start of serve is refused,
+// naming the resource that needs one. A value that is not 64 hex digits is refused by every command.
+func kek() []z0.Option {
+	v := os.Getenv("SHOP_KEK")
+	if v == "" {
+		return nil
+	}
+	k, _ := hex.DecodeString(v) // a value that is no hex is short of 32 bytes: WithKeyEncryptionKey refuses it
+	return []z0.Option{z0.WithKeyEncryptionKey(k)}
 }

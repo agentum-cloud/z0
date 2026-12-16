@@ -346,6 +346,28 @@ type reader struct {
 	// body names it, a replace writes it (it is not outside) or the Hook changed it. Such a field changed when, and only when, it is true
 	// (MaskWrite.changed); nil: by value.
 	named map[string]bool
+	// code says the reader is the raw read of a Hook, a Match or a Do, made by the code of the plugins by (none: the app's): a sealed Secret of a
+	// resource that code does not own is left out of what it reads (model.Resource.OpenedBy). Any other reader (a rule's, the engine's) reads
+	// every value as the store gives it.
+	code bool
+	by   []string
+}
+
+// cut is rec, a record of r read through rd, as rd's code may see it: without the sealed Secrets of a resource it does not own.
+func (rd *reader) cut(r model.Resource, rec map[string]any) map[string]any {
+	if !rd.code || rec == nil || r.OpenedBy(rd.by) {
+		return rec
+	}
+	return model.Unopened(r, rec)
+}
+
+// codeOf is the reader of a Do or a Match of the handler named h ("" for a Do of no handler: the app's code) over tx.
+func codeOf(tx model.Tx, peers map[string]model.Resource, h string) *reader {
+	rd := &reader{tx: tx, peers: peers, code: true}
+	if h != "" {
+		rd.by = []string{h}
+	}
+	return rd
 }
 
 // memo holds what the rules of one probe read, in the read-only snapshot of its View: that snapshot cannot change under it. Every key is
@@ -420,12 +442,13 @@ func (rd *reader) peer(name string) (model.Resource, error) {
 }
 
 func (rd *reader) Get(resource, id string) (map[string]any, bool, error) {
-	if _, err := rd.peer(resource); err != nil {
+	r, err := rd.peer(resource)
+	if err != nil {
 		return nil, false, err
 	}
 	id = model.CanonicalID(id)
 	if a, hit := rd.memo.get(resource, id); hit {
-		return maps.Clone(a.rec), a.ok, nil
+		return rd.cut(r, maps.Clone(a.rec)), a.ok, nil
 	}
 	rec, ok, err := GetLive(rd.tx, resource, id)
 	if err != nil {
@@ -433,7 +456,7 @@ func (rd *reader) Get(resource, id string) (map[string]any, bool, error) {
 		return nil, false, err
 	}
 	rd.memo.putGet(resource, id, getAnswer{maps.Clone(rec), ok})
-	return maps.Clone(rec), ok, nil
+	return rd.cut(r, maps.Clone(rec)), ok, nil
 }
 
 func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[string]any, error) {
@@ -454,7 +477,7 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 	}
 	key := fmt.Sprintf("%s %d %s", resource, limit, digest) // the scoped fs, never conds: a bound value is a pointer
 	if out, hit := rd.memo.list(key); hit {
-		return out, nil
+		return rd.cutAll(r, out), nil
 	}
 	recs, err := rd.tx.List(resource, model.Query{Filters: fs, SortField: "created_at", SortType: model.Time, Limit: limit})
 	if err != nil {
@@ -476,7 +499,15 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 		out[i] = maps.Clone(rec)
 	}
 	rd.memo.putList(key, out)
-	return cloneAll(out), nil
+	return rd.cutAll(r, cloneAll(out)), nil
+}
+
+// cutAll is cut of each record of recs, in place in the slice.
+func (rd *reader) cutAll(r model.Resource, recs []map[string]any) []map[string]any {
+	for i, rec := range recs {
+		recs[i] = rd.cut(r, rec)
+	}
+	return recs
 }
 
 func cloneAll(recs []map[string]any) []map[string]any {

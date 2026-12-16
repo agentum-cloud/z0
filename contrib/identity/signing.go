@@ -29,8 +29,8 @@ import (
 // SigningKey is the resource of the keys the module signs with (the table signing_keys). The API reads its public side: kid, alg,
 // public_jwk, status, not_before and retire_at, as the rows of the policy allow; private_enc, the private key, is a Secret: core seals it at
 // rest with the app's key encryption key (z0.WithKeyEncryptionKey), bound to the record, and it is in no answer. The module reads it through
-// core, in a z0.Do as its own handler (the row for its get of signing_key, a Need), and never sees the key encryption key. Two writes come
-// through the API, each judged by the rows: a create (POST with {"alg"}
+// core, in a z0.Do as its own handler: core opens it for the code of the plugin that declares signing_key (this module) and for no other, and
+// the module never sees the key encryption key. Two writes come through the API, each judged by the rows: a create (POST with {"alg"}
 // only) adds the next key, which the Hook makes and seals, and the action rotate (next to active) makes it the signing one and retires the
 // active key in the same transaction by a queued action retire, which the rows must allow too. The module also makes and rotates keys itself
 // (the scheduled rotation, [Module.addNextKey] and [Module.rotateKey]), through the same engine as the module: the app writes its rows for $request.handler = identity
@@ -513,9 +513,10 @@ func notPublished(err error) bool {
 }
 
 // readKeys reads the signing keys of status (active or next; of alg alone when alg is not "") through core, in a z0.Do as the module's own
-// handler: the store opens private_enc with the app's key encryption key, so the module gets the private key and never the key encryption key.
-// The app's rows admit the module's get of signing_key (a Need: the start refuses without the row). ctx is a context of the app (a request's,
-// or the start's). A value that does not open (another key encryption key, a value moved from another record) fails the read, naming the record.
+// handler: the store opens private_enc with the app's key encryption key, and core hands it to the Do of the plugin that declares signing_key
+// alone, so the module gets the private key and never the key encryption key. The read is raw and asks no row. ctx is a context of the app (a
+// request's, or the start's). A value that does not open (another key encryption key, a value moved from another record) fails the read, naming
+// the record.
 // Law: Sealed.moved_row_refused
 func (m *Module) readKeys(ctx context.Context, alg string, status ...string) ([]*jose.Private, error) {
 	var recs []map[string]any

@@ -15,6 +15,29 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
+// L3 of the 18.8-S review: the announcement of a write names the Secret fields whose value it changed, compared opened (a Digest too): a create
+// each it sets, an update each that differs, never a plain field or a Secret left as it was.
+func TestTheAnnouncementNamesTheSecretsAWriteChanged(t *testing.T) {
+	t.Parallel()
+	r := model.Resource{Name: "kist", Fields: []model.Field{{Name: "a", Type: model.String}, {Name: "pin", Type: model.String, Secret: true},
+		{Name: "doc", Type: model.String, Secret: true}, {Name: "key", Type: model.String, Secret: true, Digest: true}}}
+	old := model.Record{"a": "x", "pin": "p", "doc": "d", "key": "k1"}
+	for name, c := range map[string]struct {
+		old, rec model.Record
+		want     []string
+	}{
+		"a create":                  {nil, model.Record{"a": "x", "pin": "p"}, []string{"pin"}},
+		"a plain field":             {old, model.Record{"a": "y", "pin": "p", "doc": "d", "key": "k1"}, nil},
+		"a Secret and a Digest":     {old, model.Record{"a": "x", "pin": "q", "doc": "d", "key": "k2"}, []string{"pin", "key"}},
+		"a Secret removed":          {old, model.Record{"a": "x", "pin": "p", "key": "k1"}, []string{"doc"}},
+		"a delete keeps the values": {old, model.StampDelete(old, model.Stamp{}), nil},
+	} {
+		if got := changedSecrets(r, c.old, c.rec); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 // TestMergePatchMergesObjects is the example of RFC 7396 §3: an object member is
 // merged, any other value replaces, and null removes below the top.
 func TestMergePatchMergesObjects(t *testing.T) {
@@ -37,8 +60,8 @@ type goneTx struct{ model.Tx }
 func (goneTx) Get(string, string) (model.Record, bool, error) {
 	return model.Record{"id": "x", "version": int64(1)}, true, nil
 }
-func (goneTx) Update(string, model.Record) error                   { return model.ErrNotFound }
-func (goneTx) Announce(string, string, model.Op, string, []string) {}
+func (goneTx) Update(string, model.Record) error                             { return model.ErrNotFound }
+func (goneTx) Announce(string, string, model.Op, string, []string, []string) {}
 
 // listFailsTx fails every list with err, as a database does.
 type listFailsTx struct {

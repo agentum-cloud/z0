@@ -12,12 +12,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 )
 
 // A Secret field is sealed at rest (Calvin, 2026-12-16): its column holds the seal of the value, never the value. The seal is AES-256-GCM under
 // the current key encryption key (KEK) of the app, a fresh random 96-bit nonce for each seal, and as additional data the address of the value:
 // the resource, the field and the record id. The column holds the text base64(version, nonce, sealed box). The store seals in the write and
-// opens in the read, inside core: a Hook and the module's code see the plain text, an answer never does (Hide). A Digest field (z0's, or one
+// opens in the read, inside core: the code that owns the resource (its Hook, its plugin's Match and Do, the app's for its own resources) sees
+// the plain text, any other code's raw read leaves it out (OpenedBy, Unopened), and an answer never holds it (Hide). A Digest field (z0's, or one
 // the Hook sets) and the previous digest of one are cut as a Secret is but not sealed: they are compared, never read back, and SQL looks them up.
 
 // KEKLen is the length of a key encryption key: AES-256.
@@ -146,6 +149,36 @@ func (k *Keys) OpenValue(resource, field, id, stored string) (any, error) {
 // (those are cut as a Secret is, stored as their digest, and looked up by SQL).
 // Law: Sealed.dump_opens_nothing
 func (f Field) Sealed() bool { return f.Secret && !f.Digest && !f.HookDigest && f.PreviousOf == "" }
+
+// OpenedBy says the code of by reads the plain text of the sealed Secrets of r in a raw read (a Hook's or a Match's Reader, a Do's Tx.Get and
+// Tx.List). by is the plugins that code is of: the Owners of a Hook's resource (a Hook is its resource's), a handler's Name (a Match's, a Do of
+// AsHandler), none for the app's own code (a Do of As). It opens r when it shares a plugin with r.Owners, or when both are none: the app reads
+// its own. Core's resources are CoreOwner's, which a Hook of core's alone is of; core's checks read through the store.
+func (r Resource) OpenedBy(by []string) bool {
+	if len(r.Owners) == 0 {
+		return len(by) == 0
+	}
+	return slices.ContainsFunc(by, func(o string) bool { return slices.Contains(r.Owners, o) })
+}
+
+// Unopened is rec without the sealed Secret fields of r: what the raw read of code that does not own r gets (OpenedBy), as a get leaves them
+// out. It returns rec itself when it holds none, else a copy.
+// Law: Secret.outputs_independent_of_secrets
+func Unopened(r Resource, rec Record) Record {
+	var out Record
+	for _, f := range r.Fields {
+		if _, has := rec[f.Name]; f.Sealed() && has {
+			if out == nil {
+				out = maps.Clone(rec)
+			}
+			delete(out, f.Name)
+		}
+	}
+	if out == nil {
+		return rec
+	}
+	return out
+}
 
 // SealedFields are the fields of r whose columns hold seals.
 func (r Resource) SealedFields() []Field {

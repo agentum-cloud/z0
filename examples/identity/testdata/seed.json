@@ -477,8 +477,7 @@
                 "in": [
                   "create",
                   "rotate",
-                  "retire",
-                  "get"
+                  "retire"
                 ]
               }
             ]

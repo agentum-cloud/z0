@@ -172,10 +172,11 @@ type Tx interface {
 	// write that reads a row it must find as it read it, inside SERIALIZABLE, takes the row lock instead of a lock of its own.
 	GetForShare(resource, id string) (rec Record, ok bool, err error)
 	// Announce says what the next write of the transaction is, for an audit trigger of the user: the resource, the record id, the op, the
-	// name of the move ("" for none) and the fields the mask hides on that record. The PostgreSQL Store sends it as the setting z0.write
+	// name of the move ("" for none), the fields the mask hides on that record and the Secret fields whose value the write changes (compared
+	// opened: their columns hold a fresh seal on every write). The PostgreSQL Store sends it as the setting z0.write
 	// (local to the transaction) in the same round trip as the next Insert, InsertIfAbsent or Update, which sends every announcement
 	// pending and then clears it. It does nothing in a read-only transaction.
-	Announce(resource, id string, op Op, action string, hidden []string)
+	Announce(resource, id string, op Op, action string, hidden, secrets []string)
 
 	// LoadKey returns the answer kept for an Idempotency-Key, if it was kept at
 	// or after since.

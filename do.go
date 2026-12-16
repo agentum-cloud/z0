@@ -245,7 +245,9 @@ func (t Tx) Context() context.Context { return t.ctx }
 // judge it): use the writes of the Tx.
 func (t Tx) SQL() pgx.Tx { return t.raw }
 
-// Get reads a live record of any resource, raw, as [ReaderFrom] does in a Hook. An error of the read fails the Do.
+// Get reads a live record of any resource, raw, as [ReaderFrom] does in a Hook. An error of the read fails the Do. A Secret field holds its
+// value only when the Do is the code that owns the resource: a Do as the handler ([AsHandler], [AsHandlerFor]) of the plugin that declares it
+// in its Schemas, or a Do as no handler ([As]) for a resource of the app's own. For any other the field is left out, as a get leaves it out.
 func (t Tx) Get(resource, id string) (map[string]any, bool, error) {
 	rec, ok, err := t.d.Reader().Get(resource, id)
 	if err != nil {
@@ -254,7 +256,8 @@ func (t Tx) Get(resource, id string) (map[string]any, bool, error) {
 	return rec, ok, err
 }
 
-// List reads up to limit (1 to 200) live records of resource that satisfy every filter, oldest first, raw. An error fails the Do.
+// List reads up to limit (1 to 200) live records of resource that satisfy every filter, oldest first, raw, its Secret fields as [Tx.Get]
+// gives them. An error fails the Do.
 func (t Tx) List(resource string, limit int, conds ...Filter) ([]map[string]any, error) {
 	recs, err := t.d.Reader().List(resource, limit, conds...)
 	if err != nil {

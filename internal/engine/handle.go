@@ -77,7 +77,8 @@ func (h *Handle) Cite(c model.Citation) (off func()) {
 }
 
 // Reader reads the live records of any resource, raw, in the transaction (what a Hook's ReaderFrom gives). A Do's only: a Hook's Writer has no such method.
-func (h *Handle) Reader() model.Reader { return &reader{tx: h.tx, peers: h.peers} }
+// The Do is the code of the handler it acts as (none: the app's), so a sealed Secret opens only for a resource that code owns (model.Resource.OpenedBy).
+func (h *Handle) Reader() model.Reader { return codeOf(h.tx, h.peers, model.InternalFrom(h.ctx)) }
 
 // Allowed is the question of z0.Allowed asked in this transaction: the rules in force in it, with its own writes. A Do's only.
 func (h *Handle) Allowed(ctx context.Context, req model.Request) error {

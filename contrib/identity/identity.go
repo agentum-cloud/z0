@@ -322,8 +322,7 @@ func (m *Module) needs() []z0.Need {
 		{Resource: "signing_key", Op: z0.OpCreate},  // the scheduled rotation's next key
 		{Resource: "signing_key", Op: "rotate"},     // the scheduled rotation
 		{Resource: "signing_key", Op: "retire"},     // the retire of the active key that the Hook of a rotate queues
-		{Resource: "signing_key", Op: z0.OpGet},     // the read of the private keys through core (readKeys), which opens private_enc: the module's handler alone
-	}...)
+	}...) // the read of the private keys (readKeys) is a raw read of the module's Do: core opens private_enc for the plugin that declares signing_key, and asks no row
 }
 
 // Plugin is what the application passes to z0.New or z0.Run next to its schemas, z0.Run(schema.All, m.Plugin()): the module's handler named

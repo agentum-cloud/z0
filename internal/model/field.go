@@ -65,7 +65,7 @@ type Field struct {
 	Immutable bool
 	// Inverse is the name of the link back on the target, "" for the plural of the resource that holds the field.
 	Inverse string
-	// Secret means a write may set the field, a Hook and a Rule see it, and no answer ever holds it (see Hide). A replace that
+	// Secret means a write may set the field, a Rule and the code that owns the resource see it (Resource.OpenedBy), and no answer ever holds it (see Hide). A replace that
 	// leaves it out keeps the stored value. Its column holds the seal of the value (Sealed, seal.go), unless it is a Digest or the
 	// previous digest of one, which are cut the same way and stored as their digest.
 	Secret bool

@@ -144,8 +144,9 @@ func (tx *pgTx) getBy(resource, id, lock string) (model.Record, bool, error) {
 	if !ok {
 		return nil, false, nil
 	}
-	// A write opens the Secret values: its Hook and the module's code see them, and it seals them again. A read-only transaction (a get or a
-	// list answered to a client, which cut them) neither selects nor opens them, so a seal that does not open fails no read.
+	// A write opens the Secret values: it seals them again, and the engine hands them on to the code that owns the resource alone (its Hook, its
+	// plugin's Match and Do; model.Resource.OpenedBy). A read-only transaction (a get or a list answered to a client, which cut them) neither
+	// selects nor opens them, so a seal that does not open fails no read.
 	sel := t.selCut
 	if tx.write {
 		sel = t.sel
@@ -158,12 +159,15 @@ func (tx *pgTx) getBy(resource, id, lock string) (model.Record, bool, error) {
 }
 
 // Announce keeps what the next write is (model.Tx.Announce); announced sends it with that write.
-func (tx *pgTx) Announce(resource, id string, op model.Op, action string, hidden []string) {
+func (tx *pgTx) Announce(resource, id string, op model.Op, action string, hidden, secrets []string) {
 	if !tx.write {
 		return
 	}
 	if hidden == nil {
 		hidden = []string{}
+	}
+	if secrets == nil {
+		secrets = []string{}
 	}
 	b, _ := json.Marshal(struct {
 		Resource string   `json:"resource"`
@@ -171,7 +175,8 @@ func (tx *pgTx) Announce(resource, id string, op model.Op, action string, hidden
 		Op       string   `json:"op"`
 		Action   string   `json:"action"`
 		Hidden   []string `json:"hidden"`
-	}{resource, id, string(op), action, hidden}) // strings and a string slice always marshal
+		Secrets  []string `json:"secrets"`
+	}{resource, id, string(op), action, hidden, secrets}) // strings and string slices always marshal
 	tx.pending = string(b)
 }
 

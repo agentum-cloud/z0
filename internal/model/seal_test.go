@@ -19,6 +19,38 @@ var (
 
 const sealID = "6f1c2b0e-8d2a-4c41-9b7e-1f0a2d3c4b5a"
 
+// M1 of the 18.8-S review: a sealed Secret opens for the code of a plugin that declares the resource, and for the app's own code on the app's
+// own resource; for every other code it is left out of the record (a Digest, which no read opens, stays), and core's resources open for core's
+// Hooks alone.
+func TestASealedSecretOpensForItsOwnersCode(t *testing.T) {
+	t.Parallel()
+	fields := []Field{{Name: "a", Type: String}, {Name: "pin", Type: String, Secret: true}, {Name: "key", Type: String, Secret: true, Digest: true}}
+	plugin := Resource{Name: "vault", Fields: fields, Owners: []string{"keeper", "other"}}
+	app := Resource{Name: "kist", Fields: fields}
+	core := Resource{Name: "approval_request", Fields: fields, Owners: []string{CoreOwner}}
+	for _, c := range []struct {
+		r    Resource
+		by   []string
+		want bool
+	}{
+		{plugin, []string{"keeper"}, true}, {plugin, []string{"other"}, true}, {plugin, []string{"spy"}, false}, {plugin, nil, false},
+		{app, nil, true}, {app, []string{"keeper"}, false},
+		{core, []string{CoreOwner}, true}, {core, nil, false}, {core, []string{"keeper"}, false},
+	} {
+		if got := c.r.OpenedBy(c.by); got != c.want {
+			t.Errorf("%s opened by %v: %v, want %v", c.r.Name, c.by, got, c.want)
+		}
+	}
+	rec := Record{"a": "x", "pin": "p", "key": "d"}
+	cut := Unopened(plugin, rec)
+	if _, has := cut["pin"]; has || cut["a"] != "x" || cut["key"] != "d" || rec["pin"] != "p" {
+		t.Errorf("Unopened gives %v and leaves the record %v: want pin cut from a copy, a and the digest kept", cut, rec)
+	}
+	if bare := (Record{"a": "x"}); len(Unopened(plugin, bare)) != 1 {
+		t.Error("a record with no Secret lost a member")
+	}
+}
+
 func keysOf(t *testing.T, cur []byte, prev ...[]byte) *Keys {
 	t.Helper()
 	k, err := NewKeys(cur, prev...)

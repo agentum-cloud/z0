@@ -71,7 +71,7 @@ func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 			return err
 		}
 		counts[0] = seen.n.Load()
-		tx.Announce("note", id2, model.OpCreate, "", []string{"title"})
+		tx.Announce("note", id2, model.OpCreate, "", []string{"title"}, []string{"pin"})
 		if err := tx.Insert("note", n2); err != nil {
 			return err
 		}
@@ -87,7 +87,7 @@ func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 			return err
 		}
 		counts[3] = seen.n.Load()
-		tx.Announce("note", id3, model.OpPatch, "rename", nil)
+		tx.Announce("note", id3, model.OpPatch, "rename", nil, nil)
 		n3["title"] = "e"
 		if err := tx.Update("note", n3); err != nil {
 			return err
@@ -112,8 +112,8 @@ func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 		got = append(got, v)
 	}
 	rows.Close()
-	want := []string{"", `{"resource":"note","id":"` + id2 + `","op":"create","action":"","hidden":["title"]}`, "", "",
-		`{"resource":"note","id":"` + id3 + `","op":"patch","action":"rename","hidden":[]}`, ""}
+	want := []string{"", `{"resource":"note","id":"` + id2 + `","op":"create","action":"","hidden":["title"],"secrets":["pin"]}`, "", "",
+		`{"resource":"note","id":"` + id3 + `","op":"patch","action":"rename","hidden":[],"secrets":[]}`, ""}
 	if counts != [5]int32{0, 1, 1, 1, 2} || held != "" || !slices.Equal(got, want) {
 		t.Errorf("batches after each write %v, held %q, what each write's trigger found %q", counts, held, got)
 	}
@@ -127,7 +127,7 @@ func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 	// a read sends nothing and writes nothing
 	before := seen.n.Load()
 	err = s.View(t.Context(), func(tx model.Tx) error {
-		tx.Announce("note", "x", model.OpCreate, "", nil)
+		tx.Announce("note", "x", model.OpCreate, "", nil, nil)
 		return tx.Insert("note", model.NewRecord(model.Record{"title": "z"}, model.Stamp{}))
 	})
 	if err != model.ErrReadOnly || seen.n.Load() != before {
@@ -159,7 +159,7 @@ func TestASerializationFailureInsideTheBatchIsRunAgain(t *testing.T) {
 	runs := 0
 	err = s.Do(t.Context(), func(tx model.Tx) error {
 		runs++
-		tx.Announce("note", n["id"].(string), model.OpCreate, "", nil)
+		tx.Announce("note", n["id"].(string), model.OpCreate, "", nil, nil)
 		_ = tx.Insert("note", n) // the error is swallowed: only the watch of the batch can see it
 		return nil
 	})
@@ -196,7 +196,7 @@ func TestASerializationFailureAfterTheFirstRowOfTheBatchIsRunAgain(t *testing.T)
 	runs := 0
 	err = s.Do(t.Context(), func(tx model.Tx) error {
 		runs++
-		tx.Announce("note", n["id"].(string), model.OpCreate, "", nil)
+		tx.Announce("note", n["id"].(string), model.OpCreate, "", nil, nil)
 		_, _, _ = tx.InsertIfAbsent("note", n, key) // the error is swallowed: only the watch of the batch's rows can see it
 		return nil
 	})

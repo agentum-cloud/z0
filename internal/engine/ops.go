@@ -101,10 +101,11 @@ func (e *MatchFailed) Error() string {
 // match is the tags h.Match says of req: the request as a rule gets it (copies, with the writers cut out), its Old and New without
 // their Secret fields, so no handler sees what another changed and no tag is made of a Secret. A panic, or a tag that cannot be
 // kept, is a *MatchFailed, logged here once: the type of the panic and never its value, never a tag. The context h.Match gets carries
-// the Reader of the write's transaction, as a hook's does (raw, read-only, valid until it returns); an error of that Reader is the
-// database's and is returned as it is, so that the Store may run the write again.
+// the Reader of the write's transaction, as a hook's does (raw, read-only, valid until it returns; a sealed Secret opens in it only for a
+// resource of the handler's own plugin); an error of that Reader is the database's and is returned as it is, so that the Store may run the
+// write again.
 func match(ctx context.Context, tx model.Tx, r model.Resource, h model.OutboxHandler, req model.Request) (tags []string, err error) {
-	hr := &hookReader{rd: &reader{tx: tx, peers: r.Peers}}
+	hr := &hookReader{rd: codeOf(tx, r.Peers, h.Name)} // the handler's code: it opens the Secrets of its own plugin's resources alone
 	defer hr.done.Store(true)
 	defer func() {
 		if p := recover(); p != nil && hr.rd.dbErr == nil { // a panic after a failed read is the database's error, retried below: no line
@@ -176,6 +177,20 @@ func bumpParents(tx model.Tx, peers map[string]model.Resource, r model.Resource,
 	return nil
 }
 
+// changedSecrets are the Secret fields of r whose value the write of old (nil for a create) to rec changes, compared as opened values: the
+// audit trigger marks each {"changed":true}, which it cannot tell itself, a sealed column holding a fresh seal on every write. A write core
+// does not announce (a rewrap) names none.
+// Law: Audit.audit_row_of_commit
+func changedSecrets(r model.Resource, old, rec model.Record) []string {
+	var out []string
+	for _, f := range r.Fields {
+		if f.Secret && !model.SameValue(f, old[f.Name], rec[f.Name]) {
+			out = append(out, f.Name)
+		}
+	}
+	return out
+}
+
 // commit is the one end of every write: the new record rec names only records the actor can see (not for a delete), and
 // is then stored (inserted for a create, else updated), the records it is a part of are bumped and its message enqueued. old is
 // the record as stored, nil for a create. The scope has been tested by then: by OpCreate for a create, by target for the others.
@@ -206,7 +221,7 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 		return nil, err
 	}
 	id, _ := rec["id"].(string)
-	tx.Announce(r.Name, id, op, move, hidden) // goes with the write below, commitAbsent's too: one statement for the audit trigger
+	tx.Announce(r.Name, id, op, move, hidden, changedSecrets(r, old, rec)) // goes with the write below, commitAbsent's too: one statement for the audit trigger
 	if a, _ := ctx.Value(absentKey{}).(*absentRun); a != nil && !a.used && op == model.OpCreate {
 		return nil, commitAbsent(ctx, tx, r, rec, by, a)
 	}
@@ -575,7 +590,7 @@ func OpErase(ctx context.Context, tx model.Tx, r model.Resource, id string, by m
 		if err := releaseFiles(tx, r, id, old, by); err != nil {
 			return nil, false, err
 		}
-		tx.Announce(r.Name, id, model.OpErase, "", nil) // the audit trigger scrubs the trail of the record on this DELETE (Audit.erase_scrubs)
+		tx.Announce(r.Name, id, model.OpErase, "", nil, nil) // the audit trigger scrubs the trail of the record on this DELETE (Audit.erase_scrubs)
 		if err := tx.Erase(r.Name, id); err != nil {
 			return nil, false, err
 		}
