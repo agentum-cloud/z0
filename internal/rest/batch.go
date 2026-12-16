@@ -433,7 +433,7 @@ func batchResult(rs []model.Resource) obj {
 	var names []string
 	var records []obj
 	for _, r := range rs {
-		if r.Unstored { // no operation and no record schema
+		if !r.Routed() { // no operation and no record schema
 			continue
 		}
 		names = append(names, batchNames(operations(r))...)

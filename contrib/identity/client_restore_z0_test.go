@@ -47,8 +47,8 @@ func TestADeletedClientIsNotRestored(t *testing.T) {
 	if err := r.pool.QueryRow(context.Background(), `SELECT version FROM oauth_clients WHERE id = $1`, id).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if c, out, _ := r.do(t, "POST", "/oauth_clients/"+id+"/restore", "", "", append(auth, "If-Match", `"`+strconv.Itoa(version)+`"`)...); c != 422 || s(out, "code") != "hook_refused" {
-		t.Errorf("restore: %d %v, want 422 hook_refused", c, out)
+	if c, out, _ := r.do(t, "POST", "/oauth_clients/"+id+"/restore", "", "", append(auth, "If-Match", `"`+strconv.Itoa(version)+`"`)...); c != 404 && c != 405 {
+		t.Errorf("restore: %d %v, want no route (NoRestore)", c, out)
 	}
 	exchange("invalid_client")
 }

@@ -276,14 +276,14 @@ func TestGrantDeleteNeedsRow(t *testing.T) {
 func TestGrantRestoreRefused(t *testing.T) {
 	t.Parallel()
 	l := newLeaving(t)
-	l.rows(t, "", `"delete","restore"`)
+	l.rows(t, "", `"delete"`) // a row cannot name restore: oauth_grant is NoRestore
 	gid, access, _ := l.grant(t, l.ann)
 	path := "/oauth_grants/" + gid
 	if c := l.del(t, l.bobTok, path); c != 204 {
 		t.Fatalf("delete: %d", c)
 	}
 	_, _, h := l.r.do(t, "GET", path, l.bobTok, "", "Accept", "application/vnd.z0+json")
-	if c, out, _ := l.r.do(t, "POST", path+"/restore", l.bobTok, "", "If-Match", h.Get("ETag")); c != 422 {
+	if c, out, _ := l.r.do(t, "POST", path+"/restore", l.bobTok, "", "If-Match", h.Get("ETag")); c != 404 && c != 405 {
 		t.Errorf("restore: %d %v", c, out)
 	}
 	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND (deleted_at IS NULL OR revoked_at IS NULL)`); n != 0 {

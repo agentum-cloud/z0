@@ -155,6 +155,12 @@ func (h *Handle) write(resource, id string, prep func(r model.Resource) (string,
 		}
 		return nil, "", fmt.Errorf("z0.Do: the app has no resource %q", resource)
 	}
+	if r.Private { // no operation: its module writes it with its own SQL, and its parents' cascade deletes it
+		if hook {
+			return nil, "", h.refuse("the hook wrote to a Private resource, which only its module's SQL writes", "resource", resource)
+		}
+		return nil, "", &model.Refusal{Resource: resource}
+	}
 	if prep != nil {
 		var err error
 		if id, err = prep(r); err != nil {

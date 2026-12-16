@@ -161,6 +161,10 @@ type Tx interface {
 	// foreign keys are checked at its end, so members may name each other, a cycle across two tables included (two separate deletes would fail
 	// on the first). It returns ErrNotFound when a member is not there and ErrStillNamed when a record outside the set still names one.
 	EraseSet(set map[string][]string) error
+	// DeleteNaming soft-deletes, in ONE statement, every live record of resource whose Ref field names id: version one more, deleted_at and
+	// deleted_by set from by, as a delete of each would. It sends no announcement and says how many it deleted. The cascade into a Private
+	// child is its one caller (engine deletePrivate).
+	DeleteNaming(resource, field, id string, by Stamp) (int64, error)
 	// RunNames says whether a flow run whose status is one of live names the record id of resource: its record_id is the id, or a member of its
 	// input that the schema declares a reference to the resource holds it. It is the predicate the masks of Erase and EraseSet use, so a run an
 	// erase would mask is a run that refuses it. false when the app has no flow runs.

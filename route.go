@@ -126,7 +126,7 @@ type catalogueRow struct {
 func catalogueIDs(rs []model.Resource) map[string]catalogueRow {
 	rows := map[string]catalogueRow{}
 	for _, r := range rs {
-		if r.Unstored {
+		if !r.Routed() {
 			continue
 		}
 		for _, o := range model.Catalogue(r) {

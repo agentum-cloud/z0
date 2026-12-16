@@ -411,6 +411,40 @@ over HTTP whose Hook's Writer updates, patches or restores such a record fails t
 (it answered 200 before; this is intended). The rule is one predicate, `Resource.Changes(op)`, which the catalogue and the engine both read; `New` refuses an
 Immutable resource that declares an action or a `Digest` field, since the one write of either is a patch and could never run.
 
+A method `NoRestore() bool` (Experimental) that returns true declares a resource whose deleted records never come back: the catalogue has
+no restore row for it, so there is no restore route (its path answers 404), scope, OpenAPI operation, control, `/batch` restore, `/mcp`
+tool, flow step or approval of one, and `z0.Do`'s `Tx.Restore` and a Hook's Writer refuse it with a Go error that says the resource is
+NoRestore. It is a mark of the schema, not a row: no table can reopen it. Every other operation stays. An Immutable and a Private
+resource are NoRestore too. Identity's user, session, API key, invitation, client, client secret and grant declare it: a revoked
+credential stays revoked.
+
+### Private resources
+
+A method `Private() bool` (Experimental) that returns true declares a table that a module keeps for itself (a credential's state, a
+token row): its module writes it with its own SQL (`Tx.SQL()` of `z0.Do`), and the delete of a parent it names deletes it.
+
+- It has no operation: no route (every path of it answers 404), no scope, no OpenAPI path, no link in any document, no `/batch`
+  operation, no `/mcp` reach, no approval and no flow that names it (a trigger, a step or a read). `z0.Do`'s writes and reads
+  (`Tx.Get`, `Tx.List`), a Hook's Reader and Writer, `z0.Allowed` and an input of a table that names it are refused.
+- Its name stays in the vocabulary of the tables, so it has a permission table, and that table judges its delete. A row of it may name
+  the action `delete` (or `erase`) only, and read the principal and the request alone (`$actor.*`, `$request.*` but
+  `$request.writers`): a field of the record (bare, `$record`, `$old`, `$new`), an input and a field a row gives are refused when the table
+  is written. So one judgement holds for every record of it.
+- `New` refuses on it a Hook, an action, `Scopes()`, a `File` or `Digest` field, a `Part` edge, `Writers`, `HighImpact`, `Unstored`,
+  `Immutable` and `ReadOnly`, and refuses any edge of any resource that targets it. It may have edges to its parents. It is NoRestore.
+- A parent's delete reaches it through a `Cascade()` edge as ONE judgement and ONE statement: when a live child names the parent, the
+  child's delete is judged once, as the deleter, with the parent's delete as `Outer`; a refusal is the parent's 409 `referenced` with
+  nothing written; an allow is one `UPDATE … SET deleted_at, deleted_by WHERE <edge> = $id AND deleted_at IS NULL` in the parent's
+  transaction, whatever the number of children (the 1,000-write cap of a cascade does not count it). With no live child, nothing is asked.
+- No write of it leaves an audit row, a version of a parent or an outbox row: contrib/audit has no trigger on its table, a handler with
+  empty `Resources` does not cover it, and `WithHandler` refuses one that names it. A `keep_for@<name>` setting is refused (only a parent's
+  cascade deletes a record of it); `erase_after@<name>` erases its deleted records.
+- The module's insert, and its update of an edge column, reads in its own statement that each parent it names is live, as core's check of
+  an edge does: `INSERT INTO <table> (...) SELECT ... WHERE EXISTS (SELECT 1 FROM <parents> WHERE id = $1 AND deleted_at IS NULL)`.
+  Under SERIALIZABLE that insert and the parent's cascade then conflict (one is run again), so no live row names a deleted parent. A
+  row with no parent edge needs no such read.
+- Its table is in the app's schema like any other: a resource of the app with its name or its plural is refused at start.
+
 How to declare and use relations, with runnable examples (reading across, `expand`, a parent with its children, tenancy): [relations.md](relations.md).
 
 A resource may have edges and no field: its `Fields()` returns nothing. A resource with neither is refused.

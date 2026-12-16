@@ -30,9 +30,14 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 	}
 	env := withRelated(Facts{}.env(res), cat, inputs)
 	for _, rel := range related(inputs) {
-		if _, ok := cat.Resources[rel]; !ok {
+		if r, ok := cat.Resources[rel]; !ok {
 			f.add(tp+"/inputs", FaultUnknownName, "the app has no resource %q to read", rel)
+		} else if r.Private {
+			f.add(tp+"/inputs", FaultUnknownName, "the resource %q is Private: no condition reads it", rel)
 		}
+	}
+	if res.Private {
+		checkPrivate(f, t, tp)
 	}
 	decl := map[string][]condition.Field{}
 	for name, s := range env.Slots {
@@ -74,6 +79,51 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 			refuseDate(f, v, rp+"/when")
 			refuseOwners(f, v, rp+"/when")
 		})
+	}
+}
+
+// checkPrivate refuses in the table t of a Private resource everything a row could read of a record: an input (a read of any table: an
+// aggregate, values, a path), a field a row gives, and in a when any name but the principal's and the request's ($actor.*, $request.* but
+// $request.writers, which are the record's): a field of the record, $record.*, $old.*, $new.*, $input.*. Its rows then answer one value for
+// every record (FieldBlind), so the cascade asks them once for all its children. The actions a row may name are the delete and the erase
+// (model.Resource.Actions), so a get or a list row is refused as no value of $request.action.
+// Law: SetWrite.privateKid_of_fieldBlind
+func checkPrivate(f *faults, t Table, tp string) {
+	if t.Inputs != nil {
+		f.add(tp+"/inputs", FaultKind, "the table of %s, a Private resource, reads nothing: no input", t.Resource)
+	}
+	principal := func(name string) bool {
+		return (strings.HasPrefix(name, "$actor.") || strings.HasPrefix(name, "$request.")) && name != "$request.writers"
+	}
+	for j, r := range t.Rows {
+		rp := fmt.Sprintf("%s/rows/%d", tp, j)
+		if len(r.Then.Fields) > 0 {
+			f.add(rp+"/then/fields", FaultKind, "the table of %s, a Private resource, gives no field: none of its records is shown", t.Resource)
+		}
+		if r.When == nil {
+			continue
+		}
+		c, err := condition.ParseNode(r.When)
+		if err != nil {
+			continue // checkTable reports it
+		}
+		var bad []string
+		c.Atoms(func(a *condition.Node) {
+			if !principal(a.Field) {
+				bad = append(bad, a.Field)
+			}
+		})
+		c.EachValue(func(v *condition.Value) {
+			switch {
+			case v.Kind == condition.Ref && !principal(v.RefText()):
+				bad = append(bad, v.RefText())
+			case v.Kind == condition.Aggregate || v.Kind == condition.Values || v.Kind == condition.Path:
+				bad = append(bad, v.Fn)
+			}
+		})
+		if len(bad) > 0 {
+			f.add(rp+"/when", FaultKind, "the table of %s, a Private resource, reads the principal and the request alone, not %s", t.Resource, strings.Join(slices.Compact(bad), ", "))
+		}
 	}
 }
 

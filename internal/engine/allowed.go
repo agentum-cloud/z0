@@ -41,7 +41,7 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 func judge(ctx context.Context, rd *reader, peers map[string]model.Resource, req model.Request, given bool) error {
 	ctx = model.WithScopeNotes(withoutChain(ctx), nil) // the question is no part of the write it was asked in
 	r, ok := peers[req.Resource]
-	if !ok || r.Policy == nil || !shaped(req) {
+	if !ok || r.Policy == nil || r.Private || !shaped(req) { // a Private resource has no request to ask about
 		return &model.Refusal{Resource: req.Resource}
 	}
 	asked := request(ctx, r, req.Op)

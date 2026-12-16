@@ -206,14 +206,14 @@ func wrote(tag pgconn.CommandTag, err error) error {
 	return err
 }
 
-// Hook keeps what the fields cannot: no restore of a deleted user, an address and its key kept together on every write that sets or changes them,
-// and a create with no second factor and no credential change (Immutable lets a create set any member). The rest is the engine's: the create and
+// NoRestore: a user that was deleted is not restored.
+func (User) NoRestore() bool { return true }
+
+// Hook keeps what the fields cannot: an address and its key kept together on every write that sets or changes them, and a create with no second factor and no credential change (Immutable lets a create set any member). The rest is the engine's: the create and
 // the actions are the module's alone (Only), the members of the module change only by those actions (Immutable). An application that wraps this Hook must call it and keep its refusal.
 func (User) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
-		case z0.OpRestore:
-			return errors.New("a user that was deleted is not restored")
 		case z0.OpCreate:
 			if rec["mfa_confirmed_at"] != nil || rec["credentials_changed_at"] != nil || rec["sessions_valid_after"] != nil || rec["factors_reset_at"] != nil {
 				return errors.New("a user is made with no second factor, no credential change and no revocation mark")

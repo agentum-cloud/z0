@@ -464,6 +464,9 @@ func retentionRule(ctx context.Context, snap *settingSnap, base, q string, quali
 		w, _ = eraseAfter.parse(raw) // d.check has held it to the bounds: both settings are a Duration of the same bounds
 	}
 	if base == keepFor.Key {
+		if w > 0 && r.Private {
+			return fault("keep_for@%s is refused: %s is Private, and only the cascade of a record it names deletes one; use erase_after", q, q)
+		}
 		if w > 0 && len(r.Inbound) > 0 {
 			return fault("keep_for@%s is refused: another record names %s (%s), so a deleted one could stay named for ever; use erase_after", q, q, r.Inbound[0].From)
 		}

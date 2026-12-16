@@ -54,8 +54,10 @@ func (Session) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("user", User{}).Immutable().Cascade()}
 }
 
-// Hook keeps the record to the module's logins: a create made by any other handler (a person, a key, another module) is refused, a restore is
-// refused (the family stays ended), and the delete of a family that is not the caller's own current one of a live user needs a fresh login (a
+// NoRestore: a session that was deleted is not restored (the family stays ended).
+func (Session) NoRestore() bool { return true }
+
+// Hook keeps the record to the module's logins: a create made by any other handler (a person, a key, another module) is refused, and the delete of a family that is not the caller's own current one of a live user needs a fresh login (a
 // 401 step-up that comes after the rows: a family the caller cannot get stays a 404, a delete the rows refuse a 403). A record whose user is
 // gone asks none: the user's delete is stored before its cascade runs, every verifier refuses the tokens of a deleted user, so the family is
 // dead already and the step-up would guard nothing (the rows of user, which may ask auth_age, judged the deleter). The module's own page,
@@ -65,8 +67,6 @@ func (Session) Edges() []z0.Edge {
 func (Session) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
 		switch {
-		case req.Op == z0.OpRestore:
-			return errors.New("a session that was deleted is not restored")
 		case req.Op == z0.OpCreate && req.Handler != moduleName:
 			return errors.New("a session is made by a login of the module, not here")
 		case req.Op == z0.OpDelete && req.Handler != moduleName && !endsFresh(ctx, req):

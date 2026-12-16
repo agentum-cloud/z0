@@ -86,7 +86,7 @@ type Resource struct {
 	Unstored bool
 	// Immutable says a record of the resource is never changed once created: it may be deleted, but the catalogue has no update,
 	// patch or restore row, so no route (a request answers 405), no OpenAPI path, no control and no /mcp reach for them, and the engine
-	// refuses them as well for a Do and a Hook's Writer (see Changes). It declares no action and no Digest field.
+	// refuses them as well for a Do and a Hook's Writer (see Changes). It declares no action and no Digest field. It is NoRestore too.
 	Immutable bool
 	// ReadOnly says the resource is a view that z0 never writes (core's outbox_message over z0_outbox): the catalogue has get, list and its
 	// moves, and no row that creates, changes, deletes, restores or erases a record, so no route, no control and no /mcp reach for them, and the
@@ -97,6 +97,18 @@ type Resource struct {
 	// Actor says the id of a record of the resource becomes a Principal's Actor or Via (a flow, a user, a key): z0 draws it, and a create
 	// that names an id is refused (400 invalid_id) unless it is a Do's own write.
 	Actor bool
+	// NoRestore says a deleted record of the resource never comes back (z0.Schema's NoRestore, a revoked credential): the catalogue has no
+	// restore row, so no route, scope, control or /mcp reach, and the engine refuses a restore of it for a Do, a Hook's Writer and a flow
+	// step (see Changes). It is a mark, never a row: no permission table can give the restore back.
+	// Law: Reference.deleted_stays_deleted
+	NoRestore bool
+	// Private says the resource has a table and no operation (z0.Schema's Private): its catalogue is empty, so no route, OpenAPI path,
+	// scope, /mcp tool, /batch item, flow, approval or Ref pick reaches it; its name is refused in every read of a condition; the engine
+	// writes none of its records for a Do, a Hook's Writer or a step (Handle), and the one write it makes is the delete of the private
+	// children of a record a cascade deletes: one judgement, one statement (engine queueCascade). Its module writes its rows with its own
+	// SQL. It is NoRestore too. A table of it may hold delete and erase rows that read the principal alone (decision checkTable).
+	// Law: SetWrite.const_set_once
+	Private bool
 
 	vocab *vocab // set by Link: see Vocabulary
 }
@@ -107,12 +119,23 @@ func (r Resource) String() string { return r.Name }
 // Changes says a write of kind op may change a record of r once it is created. An Immutable resource is created and deleted, never
 // changed: for it an update, a patch, a restore, an action (a patch) and the activate of a Digest field are no row of the catalogue (Catalogue)
 // and no write of the engine (finish); New refuses a declaration that could not run (check). This is the one place of that rule.
+// A NoRestore resource has no restore. A Private resource is deleted (by a cascade) and erased (by retention), and nothing else: it has
+// no catalogue at all (Catalogue).
 func (r Resource) Changes(op Op) bool {
-	if r.ReadOnly { // a view: get and list only; its moves are the catalogue's own rows (Catalogue), served by an override
+	switch {
+	case r.ReadOnly: // a view: get and list only; its moves are the catalogue's own rows (Catalogue), served by an override
 		return op == OpGet || op == OpList
+	case r.Private:
+		return op == OpDelete || op == OpErase
+	case op == OpRestore && r.NoRestore:
+		return false
 	}
 	return !r.Immutable || op != OpUpdate && op != OpPatch && op != OpRestore
 }
+
+// Routed says r has routes: a resource that is neither Unstored nor Private. The builders of the routes, the OpenAPI document, the
+// hypermedia, /batch, the approvals and the operations list read it.
+func (r Resource) Routed() bool { return !r.Unstored && !r.Private }
 
 // Unique is one unique tuple of a resource: Names are its members (see Resource.Uniques). Field limits it to the records where that
 // field, a member name as in Names, is null (In empty) or holds one of In: a record outside holds no value and never clashes; "" is no
@@ -173,18 +196,27 @@ type OutboxHandler struct {
 
 // EnableOutbox returns rs, linked, with the outbox on for the resources the handlers are registered for: the Outbox of a
 // resource lists the handlers that hold it, in the order of hs, so a write leaves one row for each. A name that
-// is no resource is an error. It leaves rs alone.
+// is no resource is an error, and so is a Private one: no handler holds a Private resource, and a handler with no Resources holds every other
+// (its module's raw writes and its parents' cascade leave no row: OutboxRows.rows_of_commit). It leaves rs alone.
+// Law: OutboxRows.rows_of_commit
 func EnableOutbox(rs []Resource, hs []OutboxHandler) ([]Resource, error) {
 	out := slices.Clone(rs)
 	for _, h := range hs {
 		for _, n := range h.Resources {
-			if !slices.ContainsFunc(out, func(r Resource) bool { return r.Name == n }) {
+			i := slices.IndexFunc(out, func(r Resource) bool { return r.Name == n })
+			if i < 0 {
 				return nil, fmt.Errorf("WithHandler names %q, which is no resource of the app", n)
+			}
+			if out[i].Private {
+				return nil, fmt.Errorf("WithHandler names %q, which is Private: no write of it leaves an outbox row", n)
 			}
 		}
 	}
 	for i := range out {
 		out[i].Outbox = nil
+		if out[i].Private {
+			continue
+		}
 		for _, h := range hs {
 			if len(h.Resources) == 0 || slices.Contains(h.Resources, out[i].Name) {
 				out[i].Outbox = append(out[i].Outbox, h)
@@ -354,7 +386,7 @@ func (r Resource) check() (ps []*Problem) {
 	if len(moves) == 0 { // a bad move is told once: its catalogue row is not the scope's fault
 		ps = append(ps, r.checkScopes()...)
 	}
-	if _, digest := r.DigestField(); !r.ReadOnly && !r.Changes(OpPatch) && (len(r.Moves) > 0 || digest) { // the one write of either is a patch, which Changes refuses
+	if _, digest := r.DigestField(); !r.ReadOnly && !r.Private && !r.Changes(OpPatch) && (len(r.Moves) > 0 || digest) { // a Private one: privateProblems // the one write of either is a patch, which Changes refuses
 		ps = append(ps, bad(r.Name, "", "resource %q is Immutable: a record of it is created and deleted, never changed, so it can declare no action and no Digest field (their one write is a patch)", r.Name))
 	}
 	if _, digest := r.DigestField(); r.ReadOnly && (r.Hook != nil || r.Writers || len(r.FileFields()) > 0 || digest) { // a view nothing writes: a Hook, the writers, a file and a key's value have no write to belong to
@@ -531,6 +563,7 @@ func ValidateAll(rs []Resource) error {
 	}
 	ps = append(ps, OperationIDProblems(sound, nil)...)
 	ps = append(ps, unstoredProblems(rs)...)
+	ps = append(ps, privateProblems(rs)...)
 	taken := map[string]bool{} // tables and indexes share one namespace in PostgreSQL
 	for _, r := range rs {
 		taken[r.Plural] = true
@@ -584,6 +617,50 @@ func unstoredProblems(rs []Resource) (ps []*Problem) {
 		}
 		if len(what) > 0 {
 			ps = append(ps, bad(u.Name, "", "resource %q is Unstored (no table, no route), so it cannot have: %s", u.Name, strings.Join(what, ", ")))
+		}
+	}
+	return ps
+}
+
+// privateProblems is one fault for each Private resource that declares what needs an operation or a write of the engine, or that a record
+// could name: a Hook (its delete is judged once for every row, so nothing may see one row: FieldBlind.hook), an action, a scope name, a File
+// or Digest field, Writers, a Part edge, HighImpact, Unstored, Immutable or ReadOnly; and one for each edge of any resource that targets a
+// Private one (no record names a private child, and none sits below it: PrivateKid.unnamed, PrivateKid.leaf). The fault names them all. A
+// Private resource may declare edges to the records it belongs to, restrict or Cascade().
+// Law: SetWrite.privateKid_of_fieldBlind
+func privateProblems(rs []Resource) (ps []*Problem) {
+	for _, p := range rs {
+		if !p.Private {
+			continue
+		}
+		var what []string
+		add := func(when bool, s string) {
+			if when {
+				what = append(what, s)
+			}
+		}
+		add(p.Hook != nil, "a Hook")
+		for _, m := range p.Moves {
+			what = append(what, "action "+m.Name)
+		}
+		add(len(p.Scopes) > 0, "Scopes()")
+		for _, f := range p.Fields {
+			add(f.Type == File, "file "+f.Name)
+			add(f.Digest, "Digest field "+f.Name)
+			add(f.Part, "Part edge "+EdgeName(f))
+		}
+		add(p.Writers, "Writers")
+		add(len(p.HighImpact) > 0, "HighImpact")
+		add(p.Unstored, "Unstored")
+		add(p.Immutable, "Immutable")
+		add(p.ReadOnly, "ReadOnly")
+		for _, r := range rs {
+			for _, f := range r.Fields {
+				add(f.Type == Ref && f.Target == p.Name, "the target of edge "+EdgeName(f)+" of "+r.Name)
+			}
+		}
+		if len(what) > 0 {
+			ps = append(ps, bad(p.Name, "", "resource %q is Private (no operation: its module writes it, its parents' cascade deletes it), so it cannot have: %s", p.Name, strings.Join(what, ", ")))
 		}
 	}
 	return ps

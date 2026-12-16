@@ -94,14 +94,15 @@ func instantOf(v any) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// NoRestore: an invitation that was deleted is not restored (invite again): the digest of a deleted invitation stays.
+func (Invitation) NoRestore() bool { return true }
+
 // Hook is the one place with logic. A create checks the address (no read of any user, so its answer cannot depend on who exists), refuses
 // when no mail plugin is listed (an invitation that can never be mailed) and sets the end of the life. send draws the token and queues the
-// mail in the same commit as the digest; a final state clears the digest. A restore is refused: the digest of a deleted invitation stays.
+// mail in the same commit as the digest; a final state clears the digest.
 func (i Invitation) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch {
-		case req.Op == z0.OpRestore:
-			return errors.New("an invitation that was deleted is not restored: invite again")
 		case req.Op == z0.OpCreate:
 			if _, err := EmailKey(asString(rec["email"])); err != nil {
 				return z0.FieldError{Field: "/email", Code: "invalid_email", Detail: "the email is not accepted"}

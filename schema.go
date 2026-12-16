@@ -27,7 +27,12 @@ import (
 // path or /mcp reach: a request answers 405), a method Actor() bool that returns true declares a resource whose record id becomes an
 // actor (a Principal's Actor or Via): z0 draws every id of it, and a create that names one answers 400 invalid_id (only a [Do]'s own write may
 // name it), so no record of another resource can borrow an actor's id, a method Scopes() []string declares scope names no operation of it names (one word of
-// at most 255 bytes each, of printable ASCII with no `"` or `\`), which a `$request.scopes` cell may test and the scope check knows, and
+// at most 255 bytes each, of printable ASCII with no `"` or `\`), which a `$request.scopes` cell may test and the scope check knows,
+// a method NoRestore() bool that returns true declares a resource whose deleted record never comes back (a revoked credential): it has no
+// restore operation, route, scope or /mcp reach, and no row of a permission table can give one, a method Private() bool that returns true
+// declares a resource that has a table and no operation (docs/schema.md, "Private resources"): no route, OpenAPI path, scope, /mcp reach,
+// /batch item, flow, approval or read of a condition reaches it, its module writes it with its own SQL, and only the cascade of the
+// delete of a record it names deletes its rows (a private resource is NoRestore too), and
 // a method Actions() []Action names the steps of its Enum fields (see [Action]).
 //
 //	type Order struct{ z0.Schema }
@@ -261,7 +266,7 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 	return r, w, errors.Join(errs...)
 }
 
-// marks reads the optional bool methods of a schema (v, a pointer to it) into r: Writers, Unstored and Immutable.
+// marks reads the optional bool methods of a schema (v, a pointer to it) into r: Writers, Unstored, Immutable, Actor, NoRestore and Private.
 func marks(v any, r *model.Resource) {
 	if k, ok := v.(interface{ Writers() bool }); ok {
 		r.Writers = k.Writers()
@@ -274,6 +279,12 @@ func marks(v any, r *model.Resource) {
 	}
 	if a, ok := v.(interface{ Actor() bool }); ok {
 		r.Actor = a.Actor()
+	}
+	if p, ok := v.(interface{ NoRestore() bool }); ok {
+		r.NoRestore = p.NoRestore()
+	}
+	if p, ok := v.(interface{ Private() bool }); ok && p.Private() {
+		r.Private, r.NoRestore = true, true // a private record is deleted by its parent's cascade alone, and never comes back
 	}
 	if a, ok := v.(interface{ readOnly() bool }); ok { // unexported: only a core schema is a view
 		r.ReadOnly = a.readOnly()
@@ -315,6 +326,8 @@ var optionalMethods = []struct {
 	{"Unstored", "Unstored() bool", hasMethod[interface{ Unstored() bool }]},
 	{"Immutable", "Immutable() bool", hasMethod[interface{ Immutable() bool }]},
 	{"Actor", "Actor() bool", hasMethod[interface{ Actor() bool }]},
+	{"NoRestore", "NoRestore() bool", hasMethod[interface{ NoRestore() bool }]},
+	{"Private", "Private() bool", hasMethod[interface{ Private() bool }]},
 	{"Comment", "Comment() string", hasMethod[interface{ Comment() string }]},
 	{"Scopes", "Scopes() []string", hasMethod[interface{ Scopes() []string }]},
 	{"Actions", "Actions() []z0.Action", hasMethod[interface{ Actions() []Action }]},

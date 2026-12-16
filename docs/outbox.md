@@ -18,7 +18,9 @@ slice later is no breaking change); compare `Event.ID`.
 `Run` and `New` take the option. Nothing changes without it: no table, no message, no runner, and the output of `ddl` is the
 same as before. A name that is no resource of the app (use the name, `order`, not the plural) is refused: `New` returns an
 error and `Run` exits 2 (`serve` and `mcp` check it; `ddl` and `migrate` do not). The table `z0_outbox` is the same whatever the names: with a handler it exists, and a write of a
-resource that is not named leaves no row in it. A restore of a record that is not deleted writes nothing, named or not.
+resource that is not named leaves no row in it. A restore of a record that is not deleted writes nothing, named or not. A
+[Private](schema.md#private-resources) resource is never covered: a handler with no `Resources` leaves it out, and one that names it is
+refused.
 
 ## What is promised
 

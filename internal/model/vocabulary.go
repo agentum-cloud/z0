@@ -9,8 +9,12 @@ import "slices"
 // checks them, never from a second list.
 
 // Actions are the names a policy row may use for an operation of r: the name of every catalogue row, and "read" for a get and a
-// list together.
+// list together. A Private resource has no operation: its rows name the delete its parents' cascade judges and the erase of retention, and
+// nothing else (no read: none of its records is ever shown).
 func (r Resource) Actions() []string {
+	if r.Private {
+		return []string{string(OpDelete), string(OpErase)}
+	}
 	var out []string
 	for _, o := range Catalogue(r) {
 		out = append(out, o.Name)

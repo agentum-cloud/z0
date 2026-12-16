@@ -109,13 +109,14 @@ func (OAuthClient) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("actor", User{}).Optional().Immutable()}
 }
 
+// NoRestore: a client that was deleted is not restored (no restore route, scope or row can bring it back).
+func (OAuthClient) NoRestore() bool { return true }
+
 // Hook completes a client and refuses a bad one. It runs for the writes of the API, and for the two writes the module makes through the engine
 // (a registration, which the context key registeringKey marks, and a delete of an unused registered client, as the module).
 func (o OAuthClient) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
-		case z0.OpRestore:
-			return errors.New("a client that was deleted is not restored")
 		case z0.OpCreate, z0.OpUpdate, z0.OpPatch:
 		default:
 			return nil
@@ -336,17 +337,17 @@ func (OAuthClientSecret) Fields() []z0.Field {
 	}
 }
 
-// Hook refuses a restore (a deleted secret stays ended) and a create for a client that is not a live confidential one (422): a public client
+// NoRestore: a deleted secret stays ended (make a new one).
+func (OAuthClientSecret) NoRestore() bool { return true }
+
+// Hook refuses a create for a client that is not a live confidential one (422): a public client
 // has no secret to prove itself with. That the writer may get the client, and that it is live, is core's check of the edge (the writer's get: 400
 // unknown_reference, the same answer for a client that is not there and one the rows hide), so a create cannot probe or claim a client it cannot see;
 // what is left here is the way the client authenticates, read raw. The Hook runs before that check, so it says "public" only to a writer who may
 // get the client: to any other it says nothing, and check A answers as it does for a client that is not there.
 func (OAuthClientSecret) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
-		switch req.Op {
-		case z0.OpRestore:
-			return errors.New("a secret that was deleted is not restored: make a new one")
-		case z0.OpCreate:
+		if req.Op == z0.OpCreate {
 			id, _ := rec["oauth_client_id"].(string)
 			c, found, err := z0.ReaderFrom(ctx).Get("oauth_client", id)
 			if err != nil {
@@ -414,16 +415,10 @@ func (OAuthGrant) Actions() []z0.Action {
 // grantOnly are the writes of a grant the handler alone makes (z0.Handler.Only): the consent page's create and widen.
 var grantOnly = []z0.Need{{Resource: "oauth_grant", Op: z0.OpCreate}, {Resource: "oauth_grant", Op: "widen"}}
 
-// Hook refuses a restore whoever the rows let, and lets every other write through: the engine admits the create and the widen from the handler
-// alone (grantOnly), every member is Immutable (a PATCH or a PUT that changes one is core's 400 immutable), and the rows say who deletes.
-func (OAuthGrant) Hook() z0.Hook {
-	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
-		if req.Op == z0.OpRestore {
-			return errors.New("a grant that was ended is not restored: the consent page makes a new one")
-		}
-		return nil
-	}
-}
+// NoRestore: a grant that was ended is not restored, whoever the rows let (the consent page makes a new one). The engine admits the create and
+// the widen from the handler alone (grantOnly), every member is Immutable (a PATCH or a PUT that changes one is core's 400 immutable), and the
+// rows say who deletes.
+func (OAuthGrant) NoRestore() bool { return true }
 
 // client is a row of oauth_clients as the provider reads it.
 type client struct {

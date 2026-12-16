@@ -42,7 +42,7 @@ var moreRows seam[func(model.Resource) []operation]
 // operations lists the operations of r, in a fixed order: the catalogue, each row with what runs it. An Unstored resource has none:
 // no route, no batch operation, no OpenAPI path.
 func operations(r model.Resource) []operation {
-	if r.Unstored {
+	if !r.Routed() {
 		return nil
 	}
 	var rows []operation

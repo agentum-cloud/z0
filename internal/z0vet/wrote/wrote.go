@@ -5,7 +5,8 @@
 // and the resources of contrib/identity) outside internal/postgres. A resource is written by core's engine (z0.Do with tx.Create, Update,
 // Patch, Delete: the Hook, the judge, the scope, the moves, the writers and the outbox row of the write); a module's own SQL on its
 // table skips every one of them (the api_keys, oauth_clients, oauth_grants and signing_keys of identity left no outbox row for a
-// week). A table of a module's own (identity.token, identity.password, ...) is not a resource and is not read.
+// week). A table of a module's own (identity.token, identity.password, ...) is not a resource and is not read, and neither is the table of a
+// Private resource (z0.Schema's Private): the engine writes none of its records, so its module's SQL is its one writer and is never listed.
 //
 // A site is a constant string expression that is not a name (a literal, a concatenation, a constant declaration): it is reported where
 // it is written, once, however many functions use a constant that holds it, and however far the constant is from its use (the type

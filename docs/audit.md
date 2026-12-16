@@ -50,7 +50,7 @@ opens the reads (put a condition on the actor or a scope in it as you would for 
 ## What it does not record
 
 - A write that skips core's commit is not announced: the redaction stamp and the purge. The trigger sees an update of the table and writes a row of names only; a row removed from the table leaves none (there is no `DELETE` trigger). A decision table's own history is its versions and the activations of its decision.
-- A column a trigger of yours adds is not in `changes`: the fields are the resource's declared ones. A resource switched off with `off`, an Unstored resource and `audit` have no trigger.
+- A column a trigger of yours adds is not in `changes`: the fields are the resource's declared ones. A resource switched off with `off`, an Unstored resource, a [Private](schema.md#private-resources) resource and `audit` have no trigger.
 - The function pins its `search_path` (`pg_catalog`, the schema the migration ran in, `pg_temp` last), so a temporary table named `audits` takes nothing.
 - It is not a security boundary: any session that may write the table may write a row. The trail is made to say who did a thing; it is held by the grants of the database role as much as by the policy.
 

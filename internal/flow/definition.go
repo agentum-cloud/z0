@@ -66,6 +66,9 @@ type operation struct {
 func newCatalogue(rs []model.Resource, allowed func(context.Context, model.Request) error) *catalogue {
 	c := &catalogue{res: map[string]model.Resource{}, ops: map[string]operation{}, events: map[string]operation{}, fields: map[string][]condition.Field{}, allowed: allowed}
 	for _, r := range rs {
+		if r.Private { // no flow starts from it, writes it, waits on it or reads it: its name is no resource of a definition
+			continue
+		}
 		c.res[r.Name] = r
 		c.fields[r.Name] = condition.FieldsOf(r)
 		for _, o := range model.Catalogue(r) {

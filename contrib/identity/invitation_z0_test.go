@@ -28,7 +28,7 @@ import (
 var inviteFlowRows = identity.ShippedRow("invitation", "flow-sends-and-expires") + "," + identity.ShippedRow("invitation", "flow-reads")
 
 // inviteAdminRow is the app's: a person invites, reads and cancels (never sends: that is the flow's).
-const inviteAdminRow = `{"key":"people-manage","when":{"all":[{"field":"$request.action","in":["create","get","list","revoke","patch","update","delete","restore"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
+const inviteAdminRow = `{"key":"people-manage","when":{"all":[{"field":"$request.action","in":["create","get","list","revoke","patch","update","delete"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
 
 type invRig struct {
 	*tokRig

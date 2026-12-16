@@ -242,7 +242,8 @@ func (t Tx) fail(err error) error {
 func (t Tx) Context() context.Context { return t.ctx }
 
 // SQL is the pgx transaction, for the module's own tables. A declared resource's table is not written through it (the engine would not
-// judge it): use the writes of the Tx.
+// judge it): use the writes of the Tx. A Private resource's table is the exception: it has no write of the Tx, and its module writes it here
+// (an insert reads, in its own statement, that the parent it names is live: docs/schema.md, "Private resources").
 func (t Tx) SQL() pgx.Tx { return t.raw }
 
 // Get reads a live record of any resource, raw, as [ReaderFrom] does in a Hook. An error of the read fails the Do. A Secret field holds its

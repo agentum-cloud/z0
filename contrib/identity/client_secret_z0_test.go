@@ -263,8 +263,8 @@ func TestADeletedClientSecretIsNotRestored(t *testing.T) {
 	if c, out, _ := r.do(t, "DELETE", "/oauth_client_secrets/"+sid, "", "", append(auth, "If-Match", `"1"`)...); c != 200 && c != 204 {
 		t.Fatalf("delete secret: %d %v", c, out)
 	}
-	if c, out, _ := r.do(t, "POST", "/oauth_client_secrets/"+sid+"/restore", "", "", append(auth, "If-Match", `"2"`)...); c != 422 || s(out, "code") != "hook_refused" {
-		t.Errorf("restore: %d %v, want 422 hook_refused", c, out)
+	if c, out, _ := r.do(t, "POST", "/oauth_client_secrets/"+sid+"/restore", "", "", append(auth, "If-Match", `"2"`)...); c != 404 && c != 405 {
+		t.Errorf("restore: %d %v, want no route (NoRestore)", c, out)
 	}
 	if r.authed(t, cid, v1) {
 		t.Error("a restore reopened /token for a revoked value")

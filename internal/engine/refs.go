@@ -164,6 +164,35 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec m
 	return inv
 }
 
+// deletePrivate is the cascade of the delete of record id into the Private children of kind that name it in the edge in: queued as the
+// per-row deletes are (after the parent's own judgement and write, before its check B), in the parent's transaction, as its actor, with the
+// parent's delete as Outer. When no live child names id, nothing is asked and nothing written. Else the delete of kind is judged ONCE, with no
+// record: a Private resource has no Hook, no get is asked of it, and its rows read the principal alone (decision checkTable), so that one
+// judgement is the judgement of every child (SetWrite.privateKid_of_fieldBlind). A refusal is the parent's 409 referenced, nothing written;
+// an allow is ONE statement that soft-deletes every live child (Tx.DeleteNaming). It writes no audit announcement, no outbox row (no handler
+// holds a Private resource) and counts nothing against the caps of the chain: one statement, whatever the number of children, and no
+// cascade below a private child (it is no edge's target).
+// Law: SetWrite.const_set_once
+func deletePrivate(ctx context.Context, tx model.Tx, kind model.Resource, in model.Inbound, id string, by model.Stamp) error {
+	live, err := tx.List(kind.Name, model.Query{
+		Filters:   []model.Where{{Field: in.Field, Type: model.Ref, Cmp: model.Eq, Value: id}},
+		SortField: "created_at", SortType: model.Time, Limit: 1,
+	})
+	if err != nil || len(live) == 0 { // no child, no question (SetWrite.judge_empty_breaks)
+		return err
+	}
+	rd := &reader{tx: tx, peers: kind.Peers}
+	fs, err := ruleScope(ctx, rd, kind, request(ctx, kind, model.OpDelete))
+	if _, refused := errors.AsType[*model.Refusal](err); refused || err == nil && len(fs) > 0 { // a scope that would test a record: no row of a Private table gives one
+		return &Referenced{Resource: in.From, Field: in.Field}
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.DeleteNaming(kind.Name, in.Field, id, by)
+	return err
+}
+
 // checkNotNamed (check B) refuses to delete record id of r while a live record names it. A record of r that names itself is not
 // counted: it goes with the one deleted. Nor is a record a cascade of the chain has queued for delete (a diamond: a record that names
 // the deleted one and a record the cascade deletes first; the queued delete runs in this transaction, and a fault of it undoes all).
@@ -207,6 +236,10 @@ func queueCascade(ctx context.Context, tx model.Tx, r model.Resource, id string)
 	q, _ := ctx.Value(queueKey{}).(*queue)
 	for _, in := range r.Inbound {
 		if !in.Cascade || q == nil {
+			continue
+		}
+		if kind := r.Peers[in.From]; kind.Private {
+			q.runs = append(q.runs, func(ctx context.Context, tx model.Tx) error { return deletePrivate(ctx, tx, kind, in, id, q.by) })
 			continue
 		}
 		kids, err := listAll(tx, in.From, model.Query{Filters: []model.Where{{Field: in.Field, Type: model.Ref, Cmp: model.Eq, Value: id}}})

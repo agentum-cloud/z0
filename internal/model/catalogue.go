@@ -183,8 +183,12 @@ const (
 // Key is the name of the operation among all resources: "order.update".
 func (op Operation) Key(r Resource) string { return r.Name + "." + op.Name }
 
-// Catalogue lists the operations of r, in a fixed order: the table, then the moves.
+// Catalogue lists the operations of r, in a fixed order: the table, then the moves. A Private resource has none.
+// Law: Scopes.one_op_one_scope
 func Catalogue(r Resource) []Operation {
+	if r.Private {
+		return nil
+	}
 	rows := table(r)
 	var moves []Move // an action and the activate are patches: an Immutable resource has none (Changes); a ReadOnly one keeps its moves, which a module serves
 	if r.Changes(OpPatch) || r.ReadOnly {
@@ -318,7 +322,7 @@ func table(r Resource) []Operation {
 			Outcomes: []Outcome{{400, TextBadHeader, Always, "invalid_header"}, notFound, {409, TextStillNamed, IfReferenced, "referenced"}, {409, TextInUse, Always, "in_use"}},
 		}),
 	}
-	if !r.Changes(OpRestore) { // an Immutable resource: list, create, get and delete; a deleted record never comes back
+	if !r.Changes(OpRestore) { // an Immutable or a NoRestore resource: a deleted record never comes back
 		rows[5].Summary = "hide the record for good"
 	}
 	return slices.DeleteFunc(rows, func(o Operation) bool { return !r.Changes(o.Op) })

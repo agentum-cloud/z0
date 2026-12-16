@@ -438,6 +438,9 @@ func (rd *reader) peer(name string) (model.Resource, error) {
 	if !ok {
 		return r, fmt.Errorf("the rule reads %q, which is not a resource of the app", name)
 	}
+	if r.Private { // read by its module's SQL alone: no Reader, Hook, Match or Do reads it
+		return r, fmt.Errorf("the read names %q, which is Private: its module reads it with its own SQL", name)
+	}
 	return r, nil
 }
 

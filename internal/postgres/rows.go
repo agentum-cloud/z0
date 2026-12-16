@@ -355,6 +355,36 @@ func (tx *pgTx) Erase(resource, id string) error {
 	return nil
 }
 
+// DeleteNaming is UPDATE t SET version = version + 1, deleted_at, deleted_by WHERE field = id AND deleted_at IS NULL: the stamps of a
+// delete, on every live record that names id, in one statement. Under SERIALIZABLE its read of the rows that name id conflicts with a raw
+// insert that read the parent live (Reference.raw_put_preserves), so one of the two retries.
+// Law: SetWrite.const_set_once
+func (tx *pgTx) DeleteNaming(resource, field, id string, by model.Stamp) (int64, error) {
+	if !tx.write {
+		return 0, model.ErrReadOnly
+	}
+	t, err := tx.s.table(resource)
+	if err != nil {
+		return 0, err
+	}
+	if f, ok := t.r.Field(field); !ok || f.Type != model.Ref {
+		return 0, fmt.Errorf("postgres: %s has no edge field %q", resource, field)
+	}
+	u, ok := model.UUIDBytes(id)
+	if !ok {
+		return 0, nil
+	}
+	var who any // NULL for a write with no actor, as the stamp of a delete leaves deleted_by out
+	if by.By != "" {
+		who = by.By
+	}
+	tag, err := tx.q.Exec(tx.ctx, "UPDATE "+t.name+` SET "version" = "version" + 1, "deleted_at" = $2, "deleted_by" = $3 WHERE "`+field+`" = $1 AND `+model.LiveSQL, u, by.At, who)
+	if err != nil {
+		return 0, t.fail(err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // EraseSet deletes the rows of every id of every resource of set in one statement: WITH d0 AS (DELETE FROM t0 ...), ... SELECT the counts. NO
 // ACTION foreign keys are checked at the end of the statement, so a set closed under its edges, a cycle across two tables included, goes
 // whole, and 23503 means a record outside it still names a member (model.ErrStillNamed). Each table's AFTER DELETE triggers run inside it.

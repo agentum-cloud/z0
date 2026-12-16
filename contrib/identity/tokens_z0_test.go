@@ -384,7 +384,7 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 	if dh.Get("ETag") == "" {
 		t.Fatal("no ETag of the deleted key")
 	}
-	if c, out, _ := r.do(t, "POST", "/api_keys/"+s(api, "id")+"/restore", acc, "", "If-Match", dh.Get("ETag")); c != 422 {
+	if c, out, _ := r.do(t, "POST", "/api_keys/"+s(api, "id")+"/restore", acc, "", "If-Match", dh.Get("ETag")); c != 404 && c != 405 {
 		t.Errorf("restore of a revoked key: %d %v", c, out)
 	}
 	if c, _, _ := r.do(t, "GET", "/notes", key, ""); c != 401 {

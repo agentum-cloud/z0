@@ -78,6 +78,9 @@ const (
 	maxKeyAudience = 8
 )
 
+// NoRestore: a deleted key stays revoked, whoever rules the keys.
+func (APIKey) NoRestore() bool { return true }
+
 // Hook is the gate of the mint, for a create and for the activate of a key (the route's, or the person's create that ends active), kept in code
 // whatever the rows say. The caller is an access token: no module Do (req.Handler), no key, no client's token and no agent behind it (ErrAsRule:
 // 403, after the rows). A create is a person's, or a minter's own kind (an agent's key for an agent, a service's for a service): a person's
@@ -88,12 +91,10 @@ const (
 // actor activates it (ErrAsRule), whatever the rows say: its secret is shown to that person only, and a four-eyes approval of it is core's
 // approval, after which the person activates. A create gets the actor, the minter's token and family from the caller, and the end of its life from
 // the setting; the trigger api_keys_minter_check keeps the scopes and the audience within the token's, in the write's transaction. Hook
-// never sees the key: core makes it after. A restore is refused whoever rules the keys: a deleted key stays revoked.
+// never sees the key: core makes it after.
 func (k APIKey) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch {
-		case req.Op == z0.OpRestore:
-			return errors.New("a key that was deleted is not restored")
 		case req.Op != z0.OpCreate && req.Action != moveActivate:
 			return nil
 		}

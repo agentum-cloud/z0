@@ -76,6 +76,9 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		}
 	}
 	for _, in := range h.r.Inbound {
+		if h.r.Peers[in.From].Private { // its records have no route to link to
+			continue
+		}
 		links[in.Name] = link(h.root(req) + "/" + in.Plural + "?" + url.QueryEscape(in.Field) + "=" + id)
 	}
 	controls := map[string]any{}
@@ -308,7 +311,7 @@ func entry(rs []model.Resource, base string, pages map[string]extra, linked map[
 		}
 		items := []any{}
 		for _, r := range rs {
-			if !r.Unstored { // it has no route to link to
+			if r.Routed() { // else it has no route to link to
 				items = append(items, map[string]any{"name": r.Name, "href": root + "/" + r.Plural})
 			}
 		}

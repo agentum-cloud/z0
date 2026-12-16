@@ -37,7 +37,7 @@ func (k *keyRules) tables() (user, key string) {
 	const activate = `{"field":"$request.action","eq":"activate"}` // a person's create is judged as the activate too
 	users, keys := []string{ownUserRow, moduleWritesUser, moduleReadsUsers}, []string{ownKeyReads, ownKeyWrites}
 	if k.allowWrites.Load() {
-		users = append(users, row("user-writes", "allow", `{"field":"$request.action","in":["update","patch","delete","restore"]}`, `{"field":"id","eq":{"ref":"$actor.id"}}`))
+		users = append(users, row("user-writes", "allow", `{"field":"$request.action","in":["update","patch","delete"]}`, `{"field":"id","eq":{"ref":"$actor.id"}}`))
 		keys = append(keys, row("key-writes", "allow", `{"field":"$request.action","in":["update","patch"]}`, mine))
 	}
 	if k.allowAll.Load() {
@@ -386,8 +386,8 @@ func TestDeletedKeyIsNotRestored(t *testing.T) {
 			if c == 200 || c == 204 {
 				t.Errorf("a deleted key was restored: %d %v", c, o)
 			}
-			if name == "a row allows every action" && c != 422 {
-				t.Errorf("restore: %d %v, want 422 hook_refused", c, o)
+			if c != 404 && c != 405 { // NoRestore: no restore route, whatever the rows allow
+				t.Errorf("restore: %d %v, want no route", c, o)
 			}
 			if c, _, _ := r.do(t, "GET", "/notes", s(out, "key"), ""); c != 401 {
 				t.Errorf("the deleted key answers %d, want 401", c)

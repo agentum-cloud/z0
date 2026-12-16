@@ -73,7 +73,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	}
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
-		if r.Unstored { // no path and no record schema
+		if !r.Routed() { // no path and no record schema
 			continue
 		}
 		schemas[r.Name] = model.Schema(r)
@@ -164,7 +164,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 func bearerScheme(doc, paths obj, rs []model.Resource, routeScopes []string) {
 	var scopes []string
 	for _, r := range rs {
-		if !r.Unstored {
+		if r.Routed() {
 			scopes = append(scopes, r.ScopeNames()...)
 		}
 	}
@@ -358,6 +358,9 @@ func specLinks(r model.Resource) obj {
 		}
 	}
 	for _, in := range r.Inbound {
+		if r.Peers[in.From].Private { // no list to name
+			continue
+		}
 		links[in.Name] = obj{"operationId": "list_" + in.Plural, "parameters": obj{in.Field: "$response.body#/id"}}
 	}
 	if len(links) == 0 {

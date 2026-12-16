@@ -271,6 +271,9 @@ func notChanged(r model.Resource) error {
 	if r.ReadOnly {
 		return &HookRefusal{Msg: "the " + r.Name + " resource is ReadOnly: no write reaches it", fault: true}
 	}
+	if !r.Immutable { // NoRestore alone refuses the restore only
+		return &HookRefusal{Msg: "the " + r.Name + " resource is NoRestore: a deleted record of it stays deleted", fault: true}
+	}
 	return &HookRefusal{Msg: "the " + r.Name + " resource is Immutable: a record of it is created and deleted, never changed", fault: true}
 }
 

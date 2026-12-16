@@ -52,7 +52,7 @@ func (a *App) retain(ctx context.Context, stderr io.Writer) {
 	for _, n := range names {
 		// each key is read on its own: a delete the rows refuse does not keep the erase of the same resource from its window
 		k, err := keepFor.committedAt(rctx, keepFor.Key+"@"+n)
-		if err == nil && k > 0 {
+		if err == nil && k > 0 && !a.peers[n].Private { // a Private record is deleted by its parent's cascade alone (keep_for@ of it is refused)
 			err = a.keep(rctx, n, now.Add(-k))
 		}
 		var werr error
