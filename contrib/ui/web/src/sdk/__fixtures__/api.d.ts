@@ -14938,7 +14938,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description not_dead: the row is not one this action may change; stale: it changed after it was judged */
+            /** @description not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14986,7 +14986,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description not_dead: the row is not one this action may change; stale: it changed after it was judged */
+            /** @description not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run */
             409: {
                 headers: {
                     [name: string]: unknown;

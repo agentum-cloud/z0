@@ -27137,7 +27137,7 @@
                 }
               }
             },
-            "description": "not_dead: the row is not one this action may change; stale: it changed after it was judged"
+            "description": "not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run"
           },
           "default": {
             "content": {
@@ -27201,7 +27201,7 @@
                 }
               }
             },
-            "description": "not_dead: the row is not one this action may change; stale: it changed after it was judged"
+            "description": "not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run"
           },
           "default": {
             "content": {
