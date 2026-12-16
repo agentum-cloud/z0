@@ -49,7 +49,7 @@ func (SigningKey) Fields() []z0.Field {
 		z0.String("kid").MaxLen(64).Unique().HookSet().Immutable().Comment("The id of the key: the thumbprint of its public key."),
 		z0.String("alg").MaxLen(10).Filter().Immutable().Comment("RS256 or ES256."),
 		z0.JSON("public_jwk").HookSet().Immutable().Comment("The public key as a JWK: what the JWKS lists."),
-		z0.String("private_enc").MaxLen(4000).Secret().HookSet().Comment("The private key (its DER, in base64), sealed at rest by core with the key encryption key of the app; never in an answer."),
+		z0.String("private_enc").MaxLen(4000).Secret().HookSet().Comment("The private key (its DER, in base64), sealed at rest by core with the key encryption key of the app; never in an answer."), //mutant:equivalent const-swap the DER of an RS256 or ES256 key in base64 is under 2,500 characters: no key reaches 4000 or 4001
 		z0.Enum("status").Values("next", "active", "retired").Default("next").Strict().Filter().Comment("next: published and not signing; active: signing; retired: only verifies."),
 		z0.Time("not_before").HookSet().Immutable().Comment("A next key becomes active no earlier than this: the time clients and resource servers had to fetch it."),
 		z0.Time("retire_at").Optional().Comment("Of a retired key: when it leaves the JWKS."),

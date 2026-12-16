@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -479,6 +480,31 @@ func TestRewrapAfterARotation(t *testing.T) {
 	code := run(context.Background(), []string{"rewrap"}, envOf("DATABASE_URL", u), nil, &out, &errs, []Interface{Kist{}, Tin{}}, append(allowAllSeed([]Interface{Kist{}, Tin{}}), WithKeyEncryptionKey(kekB))...)
 	if code != 0 || !strings.Contains(out.String(), "rewrap: 0 values") {
 		t.Errorf("the command: %d %s %s", code, out.String(), errs.String())
+	}
+}
+
+// Go-must 8: a rewrap visits every row present at its start, past one batch (a batch is 100 rows): 203 values sealed under the old key are each
+// sealed again, and a second rewrap finds none left.
+// Law: Sealed.rewrap_complete
+// Law: Sealed.rewrap_skips_cell_leaks
+func TestRewrapGoesThroughEveryBatch(t *testing.T) {
+	t.Parallel()
+	_, pool, _ := sealWorld(t)
+	const n = 203
+	for i := range n {
+		id := model.NewID()
+		s, err := testKeys.SealValue("tin", "pin", id, "P-"+strconv.Itoa(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		execSQL(t, pool, `INSERT INTO tins (id, version, created_at, updated_at, pin) VALUES ($1, 1, now(), now(), $2)`, id, s)
+	}
+	rotated := sealApp(t, pool, WithKeyEncryptionKey(kekB, testKEK))
+	if got, err := rotated.Rewrap(t.Context()); got != n || err != nil {
+		t.Fatalf("the rewrap sealed %d values again (%v), want %d", got, err, n)
+	}
+	if got, err := rotated.Rewrap(t.Context()); got != 0 || err != nil {
+		t.Errorf("a second rewrap: %d %v, want 0", got, err)
 	}
 }
 

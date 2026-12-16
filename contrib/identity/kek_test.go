@@ -6,8 +6,10 @@ package identity
 // The change of the module's key encryption key (the second factors'): both keys open, only the current one seals, Rewrap re-seals every sealed row.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"slices"
 	"strings"
 	"sync"
@@ -145,6 +147,44 @@ func TestRewrapReportsWhatNoKeyOpensAndLeavesIt(t *testing.T) {
 	}
 	if sealedOf(t, pool, moved) != wasMoved || sealedOf(t, pool, lost) != wasLost {
 		t.Error("a row that does not open was written")
+	}
+}
+
+// The module's seal of a second factor: the version byte 1, a fresh nonce on each seal, the user and "totp" as the additional data; a seal of
+// another version, another user, another key, tampered or cut does not open.
+func TestTheModulesSealOfAFactorIsBoundAndVersioned(t *testing.T) {
+	t.Parallel()
+	m := &Module{opt: options{kek: kek(t)}}
+	plain := []byte("a TOTP secret")
+	s, err := m.seal("u1", "totp", plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := base64.StdEncoding.DecodeString(s)
+	if len(raw) == 0 || raw[0] != 1 || bytes.Contains(raw, plain) {
+		t.Fatalf("the seal is not version 1, or holds the secret: %x", raw)
+	}
+	if again, _ := m.seal("u1", "totp", plain); again == s {
+		t.Error("the nonce repeats")
+	}
+	if got, err := m.open("u1", "totp", s); err != nil || !bytes.Equal(got, plain) {
+		t.Fatalf("open: %q %v", got, err)
+	}
+	other := append([]byte{2}, raw[1:]...)
+	cut := raw[:len(raw)-1]
+	flipped := bytes.Clone(raw)
+	flipped[len(flipped)-1] ^= 1
+	for name, f := range map[string]func() error{
+		"another user":    func() error { _, err := m.open("u2", "totp", s); return err },
+		"another version": func() error { _, err := m.open("u1", "totp", base64.StdEncoding.EncodeToString(other)); return err },
+		"cut":             func() error { _, err := m.open("u1", "totp", base64.StdEncoding.EncodeToString(cut)); return err },
+		"tampered":        func() error { _, err := m.open("u1", "totp", base64.StdEncoding.EncodeToString(flipped)); return err },
+		"another key":     func() error { _, err := (&Module{opt: options{kek: kek(t)}}).open("u1", "totp", s); return err },
+		"no key":          func() error { _, err := (&Module{}).open("u1", "totp", s); return err },
+	} {
+		if f() == nil {
+			t.Errorf("%s: the seal opened", name)
+		}
 	}
 }
 

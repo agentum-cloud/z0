@@ -15,7 +15,7 @@ import (
 )
 
 // rewrapBatch is how many rows one transaction of Rewrap reads and seals again.
-const rewrapBatch = 100
+const rewrapBatch = 100 //mutant:equivalent const-swap the size of a batch bounds one transaction only: any size seals the same values (TestRewrapGoesThroughEveryBatch crosses batches)
 
 // Rewrap seals again under the current key every Secret value that a previous key sealed, in every table of the store that has a Secret
 // field (the schema names them: core's approval_request too, no list of a module), every row present at its start, deleted ones included (a
