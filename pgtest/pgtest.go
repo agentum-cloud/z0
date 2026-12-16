@@ -1,9 +1,9 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package pgtest gives a test a PostgreSQL database of its own, dropped when the test ends, copied from a template built once per DDL
-// list. With no PostgreSQL answering, a test FAILS: a skip would mean nothing was tested. The PostgreSQL is 127.0.0.1:5464 (user and
-// password z0); Z0_TEST_PG overrides it. Experimental.
+// Package pgtest gives a test a PostgreSQL database: lent from the package's pool and reset when the test ends (FromDDL), or a database
+// of its own, dropped when the test ends (Fresh, Scratch). With no PostgreSQL answering, a test FAILS: a skip would mean nothing was
+// tested. The PostgreSQL is 127.0.0.1:5464 (user and password z0); Z0_TEST_PG overrides it. Experimental.
 package pgtest
 
 import (
@@ -56,33 +56,74 @@ func NoPostgres(t testing.TB, dsn string, err error) {
 // returns its URL. No connection stays open between the two statements.
 func Scratch(t testing.TB, options string) string {
 	t.Helper()
-	u, err := create(t, options)
+	name, err := create(t, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ownCopy(t, name)
+}
+
+// Fresh is a database of its own holding what the statements ddl, run in order on one connection, make, dropped when the test ends:
+// for a test that changes the schema or the database itself (a migration, an ALTER, a setting of the database), which FromDDL refuses.
+// The statements run once per distinct list, into a template that every later call copies (CREATE DATABASE ... TEMPLATE, PostgreSQL's
+// default strategy WAL_LOG, which its documentation names the efficient one for a small template; FILE_COPY would force two
+// checkpoints per test). The template is z0_test_tpl_ and a hash of ddl: the hub's tools/pg-clean-testdbs drops it when idle and old, as
+// any z0_test_ database, and a test that then misses it builds it again. Only what the database itself holds is copied: ALTER DATABASE
+// and ALTER ROLE ... IN DATABASE settings are not.
+func Fresh(t testing.TB, ddl ...string) string {
+	t.Helper()
+	name, err := fromTemplate(t, ddl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ownCopy(t, name)
+}
+
+// ownCopy drops the database name when the test ends (a DROP DATABASE forces a checkpoint) and returns its URL.
+func ownCopy(t testing.TB, name string) string {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), Patience)
+		defer cancel()
+		dropDatabase(ctx, name)
+	})
+	u, err := urlOf(name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return u
 }
 
+// dropDatabase drops the database name, whoever is connected to it.
+func dropDatabase(ctx context.Context, name string) {
+	if c, err := pgx.Connect(ctx, DSN()); err == nil {
+		_, _ = c.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+		_ = c.Close(ctx)
+	}
+}
+
+// urlOf is the URL of the database name on the server of DSN.
+func urlOf(name string) (string, error) {
+	u, err := url.Parse(DSN())
+	if err != nil {
+		return "", err
+	}
+	u.Path = "/" + name
+	return u.String(), nil
+}
+
 // building holds one mutex per template name: the tests of one process that miss a template wait for one build.
 var building sync.Map
 
-// FromDDL is a Scratch database holding what the statements ddl, run in order on one connection, make. The statements run once per
-// distinct list, into a template that every later call copies (CREATE DATABASE ... TEMPLATE, PostgreSQL's default strategy WAL_LOG,
-// which its documentation names the efficient one for a small template; FILE_COPY would force two checkpoints per test). The template
-// is z0_test_tpl_ and a hash of ddl: the hub's tools/pg-clean-testdbs drops it when idle and old, as any z0_test_ database, and a test
-// that then misses it builds it again. Only what the database itself holds is copied: ALTER DATABASE and ALTER ROLE ... IN DATABASE
-// settings are not, so a test sets those on its own copy.
-func FromDDL(t testing.TB, ddl ...string) string {
+// fromTemplate makes a database copied from the template of ddl, built first when it is missing, and returns its name.
+func fromTemplate(t testing.TB, ddl []string) (string, error) {
 	t.Helper()
 	tpl := templateName(ddl)
-	u, err := create(t, "TEMPLATE "+tpl)
+	name, err := create(t, "TEMPLATE "+tpl)
 	if missing(err) {
-		u, err = buildThenCreate(t, tpl, ddl)
+		name, err = buildThenCreate(t, tpl, ddl)
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return u
+	return name, err
 }
 
 // templateName is z0_test_tpl_ and a hash of the list ddl.
@@ -99,8 +140,8 @@ func buildThenCreate(t testing.TB, tpl string, ddl []string) (string, error) {
 	mu, _ := building.LoadOrStore(tpl, new(sync.Mutex))
 	mu.(*sync.Mutex).Lock()
 	defer mu.(*sync.Mutex).Unlock()
-	if u, err := create(t, "TEMPLATE "+tpl); !missing(err) {
-		return u, err
+	if name, err := create(t, "TEMPLATE "+tpl); !missing(err) {
+		return name, err
 	}
 	if err := build(tpl, ddl); err != nil {
 		return "", fmt.Errorf("template %s: %w", tpl, err)
@@ -113,15 +154,12 @@ func buildThenCreate(t testing.TB, tpl string, ddl []string) (string, error) {
 func build(tpl string, ddl []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	dsn := DSN()
-	admin, err := pgx.Connect(ctx, dsn)
+	admin, err := pgx.Connect(ctx, DSN())
 	if err != nil {
 		return err
 	}
 	defer func() { _ = admin.Close(ctx) }()
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	tmp := fmt.Sprintf("%s_%x", tpl, b)
+	tmp := tpl + "_" + randomHex()
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+tmp); err != nil {
 		return err
 	}
@@ -131,12 +169,11 @@ func build(tpl string, ddl []string) error {
 			_, _ = admin.Exec(ctx, "DROP DATABASE IF EXISTS "+tmp+" WITH (FORCE)")
 		}
 	}()
-	u, err := url.Parse(dsn)
+	u, err := urlOf(tmp)
 	if err != nil {
 		return err
 	}
-	u.Path = "/" + tmp
-	c, err := pgx.Connect(ctx, u.String())
+	c, err := pgx.Connect(ctx, u)
 	if err != nil {
 		return err
 	}
@@ -170,7 +207,14 @@ func missing(err error) bool {
 	return errors.As(err, &pe) && pe.Code == "3D000"
 }
 
-// create makes the database of a test with the tail options of CREATE DATABASE, drops it when the test ends and returns its URL.
+// randomHex is 12 random hexadecimal digits: the tail of a database name.
+func randomHex() string {
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	return fmt.Sprintf("%x", b)
+}
+
+// create makes a database z0_test_ with the tail options of CREATE DATABASE and returns its name.
 func create(t testing.TB, options string) (string, error) {
 	t.Helper()
 	dsn := DSN()
@@ -180,26 +224,11 @@ func create(t testing.TB, options string) (string, error) {
 	if err != nil {
 		NoPostgres(t, dsn, err)
 	}
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	name := fmt.Sprintf("z0_test_%x", b)
+	name := "z0_test_" + randomHex()
 	_, err = admin.Exec(ctx, "CREATE DATABASE "+name+" "+options)
 	_ = admin.Close(ctx)
 	if err != nil {
 		return "", err
 	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if c, err := pgx.Connect(ctx, dsn); err == nil {
-			_, _ = c.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
-			_ = c.Close(ctx)
-		}
-	})
-	u, err := url.Parse(dsn)
-	if err != nil {
-		return "", err
-	}
-	u.Path = "/" + name
-	return u.String(), nil
+	return name, nil
 }

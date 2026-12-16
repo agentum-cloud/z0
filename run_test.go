@@ -45,8 +45,11 @@ func (s *syncBuffer) String() string {
 // scratch is pgtest.Scratch: a database of its own, dropped with the test; it returns its URL.
 func scratch(t testing.TB) string { return pgtest.Scratch(t, "") }
 
-// fromDDL is pgtest.FromDDL: a database of its own with what the statements ddl make, copied from a template built once per list.
+// fromDDL is pgtest.FromDDL: a database of the pool with what the statements ddl make, reset when the test ends.
 func fromDDL(t testing.TB, ddl ...string) string { return pgtest.FromDDL(t, ddl...) }
+
+// freshDDL is pgtest.Fresh: a database of its own with what the statements ddl make, for a test that changes its schema.
+func freshDDL(t testing.TB, ddl ...string) string { return pgtest.Fresh(t, ddl...) }
 
 // scratchWith is scratch with options of CREATE DATABASE.
 func scratchWith(t *testing.T, options string) string { return pgtest.Scratch(t, options) }

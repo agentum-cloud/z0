@@ -25,7 +25,7 @@ var (
 
 // TestMain removes the directory of the application's binary after the tests.
 func TestMain(m *testing.M) {
-	code := m.Run()
+	code := pgtest.Run(m) // the databases of pgtest's pool are dropped at the end
 	if appDir != "" {
 		_ = os.RemoveAll(appDir)
 	}

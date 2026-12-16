@@ -269,12 +269,9 @@ func pgDB(t testing.TB, schemas []Interface, opts ...Option) string {
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, opts...); code == 0 {
 		ddl = append(ddl, out.String())
 	}
-	u := fromDDL(t, ddl...)
-	// the three timeouts z0 warns about when a role has none, so that a test that reads the start note reads core's own; a setting of
-	// the role in a database is not copied with a template, so it is set on the copy
-	exec(t, u, `DO $$ DECLARE s text; BEGIN FOREACH s IN ARRAY ARRAY['statement_timeout','idle_in_transaction_session_timeout','lock_timeout'] LOOP `+
-		`EXECUTE format('ALTER ROLE %I IN DATABASE %I SET %I = ''30s''', current_user, current_database(), s); END LOOP; END $$`)
-	return u
+	// a database of pgtest's pool has the three timeouts z0 warns about when a role has none, so a test that reads the start note reads
+	// core's own
+	return fromDDL(t, ddl...)
 }
 
 // postgresAppWith is postgresApp over a pool that tune (when not nil) has changed before it opens, for a tracer.

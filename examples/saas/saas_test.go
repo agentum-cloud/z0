@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("SAAS_DDL") != "" {
 		main() // exits
 	}
-	os.Exit(m.Run())
+	os.Exit(pgtest.Run(m)) // the databases of pgtest's pool are dropped at the end
 }
 
 // The deploy declares the owners of the decision tables by Z0_OWNER, as every app does.

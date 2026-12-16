@@ -533,7 +533,7 @@ func itemDBOf(t *testing.T, ddl string) {
 	t.Setenv("DATABASE_URL", u)
 }
 
-// newItemDB makes a database of its own with the DDL ddl (pgtest.FromDDL), dropped when the test ends, and returns its URL.
+// newItemDB lends a database of pgtest's pool with the DDL ddl (pgtest.FromDDL), reset when the test ends, and returns its URL.
 func newItemDB(t *testing.T, ddl string) string { t.Helper(); return pgtest.FromDDL(t, ddl) }
 
 func (w *World) Call(tok, method, path, body string, hdr ...string) (int, []byte) {

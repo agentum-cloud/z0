@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/agentum-cloud/z0/pgtest"
 )
+
+func TestMain(m *testing.M) { os.Exit(pgtest.Run(m)) }
 
 // failCatcher is a testing.TB that keeps the message of Fatalf (and does not stop the test).
 type failCatcher struct {
@@ -50,31 +53,40 @@ func TestNoPostgresFailsAndHidesThePassword(t *testing.T) {
 	}
 }
 
-// Parallel FromDDL calls of one new list build its template once and each get a copy of their own; a template dropped meanwhile (as
+// connect opens a connection to u, closed when the test ends.
+func connect(t *testing.T, u string) *pgx.Conn {
+	t.Helper()
+	c, err := pgx.Connect(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+	return c
+}
+
+// get scans the one row of q into dest.
+func get(t *testing.T, c *pgx.Conn, q string, dest ...any) {
+	t.Helper()
+	if err := c.QueryRow(context.Background(), q).Scan(dest...); err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+}
+
+// Parallel Fresh calls of one new list build its template once and each get a copy of their own; a template dropped meanwhile (as
 // tools/pg-clean-testdbs does) is built again.
-func TestFromDDLCopiesOneTemplateAndRebuildsADroppedOne(t *testing.T) {
+func TestFreshCopiesOneTemplateAndRebuildsADroppedOne(t *testing.T) {
 	t.Parallel()
 	ddl := []string{"CREATE TABLE t (n bigint)", fmt.Sprintf("INSERT INTO t VALUES (%d)", time.Now().UnixNano())} // a list no earlier run built
 	oneRow := func(t *testing.T) {
-		c, err := pgx.Connect(t.Context(), pgtest.FromDDL(t, ddl...))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = c.Close(context.Background()) }()
 		var n int64
-		if err := c.QueryRow(t.Context(), "SELECT count(*) FROM t").Scan(&n); err != nil || n != 1 {
-			t.Errorf("%d rows, %v", n, err)
+		get(t, connect(t, pgtest.Fresh(t, ddl...)), "SELECT count(*) FROM t", &n)
+		if n != 1 {
+			t.Errorf("%d rows", n)
 		}
 	}
-	admin, err := pgx.Connect(t.Context(), pgtest.DSN())
-	if err != nil {
-		pgtest.NoPostgres(t, pgtest.DSN(), err)
-	}
+	admin := connect(t, pgtest.DSN())
 	tpl := pgtest.TemplateName(ddl)
-	t.Cleanup(func() {
-		_, _ = admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+tpl+" WITH (FORCE)")
-		_ = admin.Close(context.Background())
-	})
+	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+tpl+" WITH (FORCE)") })
 	t.Run("copies", func(t *testing.T) {
 		for i := range 8 {
 			t.Run(strconv.Itoa(i), func(t *testing.T) { t.Parallel(); oneRow(t) })
@@ -88,4 +100,109 @@ func TestFromDDLCopiesOneTemplateAndRebuildsADroppedOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	oneRow(t)
+}
+
+// A database FromDDL lends comes back as the template made it: the same database (no CREATE and no DROP per test), the template's rows
+// restored without running a trigger, the others gone, every sequence where the template left it, the connection the test left ended,
+// its advisory lock released, and the role's three timeouts set.
+func TestFromDDLLendsTheSameDatabaseReset(t *testing.T) {
+	t.Parallel()
+	ddl := []string{fmt.Sprintf(`CREATE TABLE t (id bigserial PRIMARY KEY, n bigint);
+		CREATE TABLE u (t bigint REFERENCES t ON DELETE CASCADE);
+		CREATE TABLE log (x int);
+		CREATE SEQUENCE s;
+		INSERT INTO t (n) VALUES (%d);
+		SELECT nextval('s');
+		CREATE FUNCTION logged() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN INSERT INTO log VALUES (1); RETURN NEW; END$$;
+		CREATE TRIGGER logged AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION logged()`, time.Now().UnixNano())}
+	var first uint32
+	var left *pgx.Conn
+	t.Run("dirty", func(t *testing.T) {
+		u := pgtest.FromDDL(t, ddl...)
+		var err error
+		if left, err = pgx.Connect(context.Background(), u); err != nil { // never closed: the pool ends it
+			t.Fatal(err)
+		}
+		get(t, left, "SELECT oid FROM pg_database WHERE datname = current_database()", &first)
+		for _, timeout := range []string{"statement_timeout", "lock_timeout", "idle_in_transaction_session_timeout"} {
+			var v string
+			if get(t, left, "SELECT current_setting('"+timeout+"')", &v); v != "30s" {
+				t.Errorf("%s %q", timeout, v)
+			}
+		}
+		for _, q := range []string{"INSERT INTO t (n) VALUES (2)", "INSERT INTO u SELECT id FROM t", "SELECT nextval('s')", "SELECT pg_advisory_lock(7)", "CREATE TEMP TABLE tmp (x int)"} {
+			if _, err := left.Exec(context.Background(), q); err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+		}
+	})
+	if err := left.Ping(context.Background()); err == nil {
+		t.Error("the connection the test left is still open")
+	}
+	t.Run("clean", func(t *testing.T) {
+		c := connect(t, pgtest.FromDDL(t, ddl...))
+		var again uint32
+		var rows, refs, logs, s, id int64
+		var locked bool
+		get(t, c, "SELECT oid FROM pg_database WHERE datname = current_database()", &again)
+		get(t, c, "SELECT (SELECT count(*) FROM t), (SELECT count(*) FROM u), (SELECT count(*) FROM log), nextval('s'), nextval('t_id_seq'), pg_try_advisory_lock(7)",
+			&rows, &refs, &logs, &s, &id, &locked)
+		if again != first || rows != 1 || refs != 0 || logs != 0 || s != 2 || id != 2 || !locked {
+			t.Errorf("database %d then %d; %d rows of t, %d of u, %d of log; next s %d, next id %d; lock free %v", first, again, rows, refs, logs, s, id, locked)
+		}
+	})
+}
+
+// cleanups is a testing.TB that keeps the cleanups and the Errorf messages, to run the end of a test inside another.
+type cleanups struct {
+	testing.TB
+	fns  []func()
+	errs []string
+}
+
+func (*cleanups) Helper()            {}
+func (c *cleanups) Cleanup(f func()) { c.fns = append(c.fns, f) }
+func (c *cleanups) Errorf(format string, args ...any) {
+	c.errs = append(c.errs, fmt.Sprintf(format, args...))
+}
+
+func (c *cleanups) end() {
+	for i := len(c.fns) - 1; i >= 0; i-- {
+		c.fns[i]()
+	}
+}
+
+// A test that changes the schema or the settings of a database FromDDL lent fails and names Fresh; the database is dropped, and the next
+// one lent has none of the change.
+func TestFromDDLRefusesADatabaseTheTestChanged(t *testing.T) {
+	t.Parallel()
+	ddl := []string{fmt.Sprintf("CREATE TABLE t (n bigint); INSERT INTO t VALUES (%d)", time.Now().UnixNano())}
+	for _, change := range []string{
+		"CREATE TABLE extra (x int)",
+		"ALTER TABLE t ADD COLUMN m int",
+		"CREATE INDEX ON t (n)",
+		"CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+		"COMMENT ON TABLE t IS 'x'",
+		"DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET work_mem = ''8MB''', current_database()); END $$",
+	} {
+		c := &cleanups{TB: t}
+		conn, err := pgx.Connect(context.Background(), pgtest.FromDDL(c, ddl...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = conn.Exec(context.Background(), change)
+		_ = conn.Close(context.Background())
+		if err != nil {
+			t.Fatalf("%s: %v", change, err)
+		}
+		if c.end(); len(c.errs) != 1 || !strings.Contains(c.errs[0], "pgtest.Fresh") {
+			t.Errorf("%s: %q", change, c.errs)
+		}
+	}
+	var extra, m, functions int64
+	get(t, connect(t, pgtest.FromDDL(t, ddl...)), `SELECT count(to_regclass('extra')), count(*) FILTER (WHERE attname = 'm'), (SELECT count(*) FROM pg_proc WHERE proname = 'f')
+		FROM pg_attribute WHERE attrelid = 't'::regclass`, &extra, &m, &functions)
+	if extra+m+functions != 0 {
+		t.Errorf("the next database lent has the table extra %d, the column m %d, the function f %d", extra, m, functions)
+	}
 }

@@ -13,7 +13,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
+
+// TestMain drops the databases of pgtest's pool when the tests end.
+func TestMain(m *testing.M) { os.Exit(pgtest.Run(m)) }
 
 func TestRun(t *testing.T) {
 	t.Parallel()

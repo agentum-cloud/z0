@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata golden files")
@@ -23,7 +24,7 @@ func fixedBuildInfo() (*debug.BuildInfo, bool) {
 
 func TestMain(m *testing.M) {
 	readBuildInfo.Set(fixedBuildInfo)
-	os.Exit(m.Run())
+	os.Exit(pgtest.Run(m)) // the databases of pgtest's pool are dropped at the end
 }
 
 //testhygiene:serial writes readBuildInfo, package state other tests share
