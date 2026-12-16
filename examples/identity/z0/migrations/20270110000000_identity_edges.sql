@@ -127,6 +127,13 @@ BEGIN
     IF NOT FOUND THEN
       RAISE EXCEPTION 'identity: the minter''s token is no longer valid';
     END IF;
+    -- a mint or an activate stamped at or below the cut of the key's user (cutK) is refused, read from the user row in this transaction: every cut
+    -- deletes the user's keys in its own, so a key at or below it would be one the cut missed (Offboard.cut_inv)
+    PERFORM 1 FROM public.users k WHERE k.id = NEW.actor_id
+      AND CASE WHEN TG_OP = 'INSERT' THEN NEW.created_at ELSE NEW.updated_at END > coalesce(greatest(k.credentials_changed_at, k.factors_reset_at), '-infinity');
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'identity: the key is at or below the cut of its user';
+    END IF;
   END IF;
   NEW.minted_by_token := '';
   RETURN NEW;
