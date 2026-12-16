@@ -49,7 +49,10 @@ func NewDB(t testing.TB, rs ...model.Resource) *pgxpool.Pool {
 	return pool
 }
 
-// NewStore is the Store over a NewDB for rs.
+// Keys are the key encryption keys of every Store NewStore gives: a Secret field is sealed at rest, so a Store that writes one needs them.
+var Keys, _ = model.NewKeys([]byte("testdb-key-encryption-key-32-byt"))
+
+// NewStore is the Store over a NewDB for rs, sealing under Keys.
 func NewStore(t testing.TB, rs ...model.Resource) model.Store {
 	t.Helper()
 	pool := NewDB(t, rs...)
@@ -59,6 +62,7 @@ func NewStore(t testing.TB, rs ...model.Resource) model.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.Keys = Keys
 	return s
 }
 

@@ -663,7 +663,7 @@ func TestAReplaceKeepsAHiddenSecretAndDigest(t *testing.T) {
 		stored := func() model.Record {
 			t.Helper()
 			var rec model.Record
-			if err := f.app.store.View(t.Context(), func(tx model.Tx) (err error) {
+			if err := f.app.store.Do(t.Context(), func(tx model.Tx) (err error) { // a write's read: the sealed pin opened
 				rec, _, err = tx.Get("coupon", id)
 				return err
 			}); err != nil {

@@ -271,7 +271,7 @@ func ops(rs []row) string {
 }
 
 // Test 2 of the design: a create, a patch, an action, a delete and a restore each leave one row with every member, the actor and the
-// request; a Secret field is {"changed":true} and never its value.
+// request; a Secret field is left out (its column holds a fresh seal on every write), never its value.
 func TestEveryOperationLeavesOneRow(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
@@ -291,7 +291,7 @@ func TestEveryOperationLeavesOneRow(t *testing.T) {
 		t.Fatalf("the trail is %q", got)
 	}
 	r := rs[0]
-	if r.By != "alice" || r.RequestID == "" || r.Changes["title"] != "a" || !changed(r.Changes["pin"]) {
+	if _, pin := r.Changes["pin"]; r.By != "alice" || r.RequestID == "" || r.Changes["title"] != "a" || pin {
 		t.Errorf("the create row: %+v", r)
 	}
 	if rs[1].Changes["title"].([]any)[1] != "b" || rs[2].Changes["status"].([]any)[1] != "approved" || len(rs[3].Changes) != 0 || len(rs[4].Changes) != 0 {
@@ -338,8 +338,8 @@ func TestAFieldSomeGetRowLeavesOutHoldsNoValueWhateverTheWriterSees(t *testing.T
 	}
 }
 
-// W5-C A2: the trigger of an app that made pin a Secret after it printed the trail still says pin is no Secret ("pin":false in its arguments);
-// core's announcement hides every Secret of the live schema, so no value of pin is in any row.
+// W5-C A2: the trigger of an app that made pin a Secret after it printed the trail still lists pin among its fields ("pin" in its
+// arguments); core's announcement hides every Secret of the live schema, so no value of pin is in any row.
 func TestAStaleSecretFlagKeepsNoValue(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the test replaces a trigger
@@ -348,10 +348,10 @@ func TestAStaleSecretFlagKeepsNoValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(trail, `"pin":true`) {
-		t.Fatal(`the trail has no "pin":true to make stale`)
+	if strings.Contains(trail, `"pin"`) || !strings.Contains(trail, `"memo"`) {
+		t.Fatal(`the trail lists pin, or has no "memo" to make it stale beside`)
 	}
-	if _, err := g.pool.Exec(t.Context(), strings.ReplaceAll(trail, `"pin":true`, `"pin":false`)); err != nil {
+	if _, err := g.pool.Exec(t.Context(), strings.ReplaceAll(trail, `"memo"`, `"memo","pin"`)); err != nil {
 		t.Fatal(err)
 	}
 	id := g.create("/notes", `{"title":"a","pin":"1234"}`)
@@ -491,19 +491,19 @@ func TestNoCorePathReadsTheTrail(t *testing.T) {
 	}
 }
 
-// SQL leaves out the resource audit, a switched-off resource and a resource that has no table, and prints the Secret as true.
+// SQL leaves out the resource audit, a switched-off resource, a resource that has no table, and a Secret field.
 func TestSQLSkipsWhatItShould(t *testing.T) {
 	t.Parallel()
 	s, err := audit.SQL(schemas, "line")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`TRIGGER "notes_audit"`, `"pin":true`, `"title":false`, `TRIGGER "orders_audit"`} {
+	for _, want := range []string{`TRIGGER "notes_audit"`, `"title"`, `TRIGGER "orders_audit"`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("SQL lacks %s", want)
 		}
 	}
-	for _, not := range []string{`"audits_audit"`, `"lines_audit"`, `"created_at"`, `"deleted_at"`} {
+	for _, not := range []string{`"audits_audit"`, `"lines_audit"`, `"created_at"`, `"deleted_at"`, `"pin"`} {
 		if strings.Contains(s, not+" ") || strings.Contains(s[strings.Index(s, "TRIGGER"):], not) {
 			t.Errorf("SQL has %s", not)
 		}

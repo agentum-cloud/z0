@@ -28,9 +28,10 @@ The outbox event carries the same `Kind` and `Via` ([outbox.md](outbox.md)).
 
 ## Hidden fields
 
-A row never holds a value it should not. In `changes` a field is `{"changed":true}` (that it changed, not what to) when it is
+A row never holds a value it should not. A `Secret` or a `Digest` field is not in `changes` at all (the list comes from the schema, so a
+raw write leaves it out too): a Secret's column holds a fresh seal on every write, so it would read as changed by every write, the rewrap of
+a key rotation included, which leaves no row. In `changes` a field is `{"changed":true}` (that it changed, not what to) when it is
 
-- a `Secret` or a `Digest` field (the list comes from the schema, so a raw write hides it too);
 - hidden by the policy: a field that some allow row of a get leaves out of its `fields`, in the table in force at the write, whatever that row's condition and whatever the writer sees. A reader of `/audits` may see less of the record than its writer did, and the row cannot mask inside `changes`, so the names are the table's: the union over its rows, the old record's and the new one's alike. Values stored before a later table stay as they were;
 - any field of a write core did not announce (raw SQL on a resource's table, a Part parent's bump, a write another trigger makes in the statement of an announced write): its masks are unknown. A write of that kind that changes no user field leaves no row. An announcement is for the one statement of its write: z0 clears it in the same batch, so a raw statement after an engine write in one `z0.Do` is not taken for it.
 

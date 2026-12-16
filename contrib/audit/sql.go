@@ -12,8 +12,9 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// function is the one trigger function. TG_ARGV[0] is the resource and TG_ARGV[1] the JSON object of its user fields, each true when it
-// is a Secret or a Digest. It writes the row of the audits table in the transaction of the write; core's announcement (z0.write) is
+// function is the one trigger function. TG_ARGV[0] is the resource and TG_ARGV[1] the JSON array of its user fields, a Secret or a Digest
+// left out: a Secret's column holds a fresh seal on every write (so it would read as changed by every write, a rewrap's included), and a
+// Digest's says nothing to a reader. It writes the row of the audits table in the transaction of the write; core's announcement (z0.write) is
 // used only when it names this resource and this record, so a write core did not announce (raw SQL, a Part parent's bump) is names only.
 // Each row carries the version the record has after the write (record_version), and an update that moved the version leaves a row even
 // when no user field changed (a Part parent's bump: its changes are {}), so the rows of a record are its versions 1, 2, 3 with no gap; an
@@ -64,10 +65,10 @@ BEGIN
     WHEN o->>'deleted_at' IS NULL AND n->>'deleted_at' IS NOT NULL THEN 'delete'
     WHEN o->>'deleted_at' IS NOT NULL AND n->>'deleted_at' IS NULL THEN 'restore' ELSE 'update' END;
   SELECT COALESCE(jsonb_object_agg(f.key, CASE
-      WHEN NOT known OR f.value = 'true' OR w->'hidden' ? f.key THEN '{"changed":true}'::jsonb
+      WHEN NOT known OR w->'hidden' ? f.key THEN '{"changed":true}'::jsonb
       WHEN o IS NULL THEN n->f.key
       ELSE jsonb_build_array(o->f.key, n->f.key) END), '{}') INTO ch
-    FROM jsonb_each(TG_ARGV[1]::jsonb) f
+    FROM jsonb_array_elements_text(TG_ARGV[1]::jsonb) f(key)
     WHERE CASE WHEN o IS NULL THEN n->f.key <> 'null' ELSE o->f.key IS DISTINCT FROM n->f.key END;
   IF NOT known AND op = 'update' AND ch = '{}' AND o->>'version' = n->>'version' THEN RETURN NULL; END IF;
   INSERT INTO audits (id, version, created_at, updated_at, created_by, created_kind, created_via, resource, record_id, record_version, op, action, handler, request_id, changes)
@@ -102,12 +103,13 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString(function)
-	trigger := func(name string, user map[string]bool) {
+	trigger := func(name string, user []string) {
 		i := slices.IndexFunc(ops, func(o z0.Operation) bool { return o.Resource == name && o.Op == z0.OpList })
 		if i < 0 { // Unstored: no list, no table
 			return
 		}
-		j, _ := json.Marshal(user) // a map of strings to booleans always marshals
+		slices.Sort(user)
+		j, _ := json.Marshal(user) // a list of strings always marshals
 		table := strings.ReplaceAll(strings.TrimPrefix(ops[i].Path, "/"), "-", "_")
 		fmt.Fprintf(&b, "\nCREATE OR REPLACE TRIGGER %q AFTER INSERT OR UPDATE OR DELETE ON %q FOR EACH ROW EXECUTE FUNCTION z0_audit('%s', '%s');\n",
 			table+"_audit", table, name, strings.ReplaceAll(string(j), "'", "''"))
@@ -121,10 +123,10 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		user := map[string]bool{}
+		user := []string{} // never null: the trigger walks the array
 		for _, f := range fs {
-			if !isSystem(f.Name) {
-				user[f.Name] = f.Secret
+			if !isSystem(f.Name) && !f.Secret { // Law: Sealed.rewrap_same_plain (a rewrap leaves no row)
+				user = append(user, f.Name)
 			}
 		}
 		trigger(name, user)
@@ -147,10 +149,10 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		user := map[string]bool{}
+		user := []string{}
 		for k := range props {
 			if _, ok := kept[k]; !ok {
-				user[k] = false
+				user = append(user, k)
 			}
 		}
 		trigger(name, user)

@@ -12,8 +12,8 @@ import "github.com/agentum-cloud/z0"
 // Audit is one write of one record: the resource, the record, the version it has after the write (record_version), the op (create,
 // update, patch, delete, restore, erase), the action when the write was one, the handler that wrote it and the request it was part of, and what changed. Who, which kind, through which agent and when are
 // the system columns created_by, created_kind, created_via and created_at, set by the trigger. The row is never changed; a Secret or
-// Digest field, a field the policy hid on the record and any field of a write the trigger was not told of are {"changed":true}, never a
-// value. Which request may read it is a row of the policy: with none the resource is closed.
+// Digest field is left out, and a field the policy hid on the record and any field of a write the trigger was not told of are
+// {"changed":true}, never a value. Which request may read it is a row of the policy: with none the resource is closed.
 type Audit struct{ z0.Schema }
 
 // Fields lists the members of a row.

@@ -83,10 +83,10 @@ func TestADatabaseRefusalSaysTheRuleAndNeverTheRow(t *testing.T) {
 		if !ok || pe.Code != c.code {
 			t.Fatalf("n=%d: the refusal does not unwrap to the PgError %s: %v", c.n, c.code, err)
 		}
-		if !strings.Contains(pe.Detail, pinText) {
-			t.Errorf("n=%d: the Detail %q of PostgreSQL no longer holds the row: the premise of the test is gone", c.n, pe.Detail)
+		if pe.Detail == "" || strings.Contains(pe.Detail, pinText) { // the pin is sealed at rest: the row PostgreSQL quotes holds its seal
+			t.Errorf("n=%d: the Detail %q of PostgreSQL holds no row, or the pin in clear", c.n, pe.Detail)
 		}
-		if strings.Contains(dr.Error()+dr.Msg, pinText) {
+		if strings.Contains(dr.Error()+dr.Msg, pinText) || strings.Contains(dr.Error()+dr.Msg, pe.Detail) {
 			t.Errorf("n=%d: the refusal holds the row: %q", c.n, dr.Error())
 		}
 	}

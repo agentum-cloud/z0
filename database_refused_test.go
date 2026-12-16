@@ -66,6 +66,7 @@ CREATE CONSTRAINT TRIGGER postings_balanced AFTER INSERT ON postings DEFERRABLE 
 	if err != nil {
 		t.Fatal(err)
 	}
+	store.Keys = testKeys // the pin is sealed: a DETAIL that quotes NEW.pin quotes its seal
 	h, err := newHandler(rs, store, newConfig(nil))
 	if err != nil {
 		t.Fatal(err)

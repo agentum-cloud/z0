@@ -532,7 +532,10 @@ func runProbeCut(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 	}
 }
 
-// runProbeSecret: the rule of a probe sees the record as stored, a Secret field included, as the rule of a write does.
+// runProbeSecret: a get or a list neither selects nor opens a Secret (it is sealed at rest, and one seal that does not open must fail no
+// read), so the rule of its probe sees the record without it; the rule of the write sees it and decides. No rule a table makes can read a
+// Secret (secret_field), so only a rule written in Go, as here, can tell the two apart: the control it offers is refused by the write.
+// Law: Sealed.moved_row_refused
 func runProbeSecret(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	vault := model.Resource{Name: "vault", Plural: "vaults", Fields: []model.Field{{Name: "pin", Type: model.String, MaxLength: 20, Optional: true, Secret: true}},
 		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
@@ -554,7 +557,7 @@ func runProbeSecret(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 	if r := call(admin, "DELETE", "/vaults/"+nore, "", "If-Match", `"1.z0"`); r.code != 200 && r.code != 204 {
 		t.Fatalf("delete: %d %s", r.code, r.body)
 	}
-	for id, want := range map[string]string{locked: "patch update", open: "delete patch update", locked2: "patch update", nore: ""} {
+	for id, want := range map[string]string{locked: "delete patch update", open: "delete patch update", locked2: "delete patch update", nore: "erase restore"} {
 		if got := controlsOf(call(admin, "GET", "/vaults/"+id, "", "Accept", hyperType).rec); got != want {
 			t.Errorf("get of vault %s offers %q, want %q", id, got, want)
 		}
@@ -564,10 +567,16 @@ func runProbeSecret(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 		t.Fatalf("the list has %d vaults, want 4", len(items))
 	}
 	for _, it := range items { // the list is the get, for a deleted record too
-		want := map[any]string{locked: "patch update", locked2: "patch update", open: "delete patch update", nore: ""}[it["id"]]
+		want := map[any]string{locked: "delete patch update", locked2: "delete patch update", open: "delete patch update", nore: "erase restore"}[it["id"]]
 		if got := controlsOf(it); got != want {
 			t.Errorf("list of vaults offers %q for %v, want %q", got, it["id"], want)
 		}
+	}
+	if r := call(admin, "DELETE", "/vaults/"+locked, "", "If-Match", `"1.z0"`); r.code != 403 { // the write's rule sees the pin
+		t.Errorf("delete of a locked vault: %d %s, want 403", r.code, r.body)
+	}
+	if r := call(admin, "POST", "/vaults/"+nore+"/restore", "", "If-Match", `"2.z0"`); r.code != 403 {
+		t.Errorf("restore of a vault its pin keeps deleted: %d %s, want 403", r.code, r.body)
 	}
 }
 
