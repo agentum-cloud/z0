@@ -94,6 +94,47 @@ func verify(scopes []string) func(context.Context, string) (z0.Principal, error)
 	}
 }
 
+// kekA seals the Secret of every rig; kekB is the key a rotation moves to.
+var kekA, kekB = []byte("0123456789abcdef0123456789abcdef"), []byte("fedcba9876543210fedcba9876543210")
+
+// A rewrap after a rotation seals the Secret pin again under the new key and leaves no row in the trail: it moves no version, and the trigger
+// has no change to write (Go-must 9 of Sealed).
+// Law: Sealed.rewrap_same_plain
+func TestRewrapLeavesNoAuditRow(t *testing.T) {
+	t.Parallel()
+	seed := seedOf(table("note", writeNote, getAll), table("order", allowAll), table("line", allowAll), table("audit", allowAll))
+	g := newRig(t, seed)
+	if c, b := g.ask("POST", "/notes", `{"title":"a","pin":"PIN-AUDIT-1"}`); c != 201 {
+		t.Fatalf("create: %d %s", c, b)
+	}
+	count := func() (n int) {
+		if err := g.pool.QueryRow(context.Background(), `SELECT count(*) FROM audits`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := count()
+	all, err := z0.Scopes(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := z0.New(own, audit.Plugin(), z0.WithPool(g.pool), z0.WithSeed(seed), z0.WithKeyEncryptionKey(kekB, kekA), z0.WithAuth(aud, verify(all), "https://idp.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(rotated.Close)
+	if n, err := rotated.Rewrap(context.Background()); n != 1 || err != nil {
+		t.Fatalf("rewrap: %d %v, want the one pin", n, err)
+	}
+	if after := count(); after != before {
+		t.Errorf("a rewrap wrote %d rows of the trail", after-before)
+	}
+	var trail string
+	if err := g.pool.QueryRow(context.Background(), `SELECT coalesce(string_agg(t::text, ' '), '') FROM audits t`).Scan(&trail); err != nil || strings.Contains(trail, "PIN-AUDIT-1") {
+		t.Errorf("the trail holds the pin (%v): %s", err, trail)
+	}
+}
+
 // rig is an app on its own database, the trail on, and a way to ask as alice and to read the trail.
 type rig struct {
 	t    *testing.T
@@ -135,7 +176,7 @@ func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(own, append(append([]z0.Option{audit.Plugin()}, z0.WithPool(pool), z0.WithSeed(seed),
+	app, err := z0.New(own, append(append([]z0.Option{audit.Plugin()}, z0.WithPool(pool), z0.WithSeed(seed), z0.WithKeyEncryptionKey(kekA),
 		z0.WithAuth(aud, verify(all), "https://idp.test")), more...)...)
 	if err != nil {
 		t.Fatal(err)

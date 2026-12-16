@@ -23,7 +23,7 @@ import (
 func TestWithNoPolicyTheSettingsAreClosed(t *testing.T) {
 	db := newPG(t)
 	app, err := z0.New([]z0.Interface{},
-		append([]z0.Option{settings.Plugin()}, db.opt, withSettings(maxPage), z0.WithAuth(aud, verifyAll, "https://idp.test"))...)
+		append([]z0.Option{settings.Plugin()}, db.opt, kek, withSettings(maxPage), z0.WithAuth(aud, verifyAll, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

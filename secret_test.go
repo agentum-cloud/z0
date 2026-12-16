@@ -63,9 +63,11 @@ func appOver(t *testing.T, wrap func(http.Handler) http.Handler, schemas ...Inte
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if store, err = postgres.New(t.Context(), pool, rs); err != nil {
+	pg, err := postgres.New(t.Context(), pool, rs)
+	if err != nil {
 		t.Fatal(err)
 	}
+	pg.Keys, store = testKeys, pg
 	h, err := newHandler(rs, store, newConfig(nil))
 	if err != nil {
 		t.Fatal(err)
@@ -107,10 +109,11 @@ func onEachStore(t *testing.T, f func(t *testing.T, app func(...Interface) (stri
 	})
 }
 
-// storedRows are the raw rows of a resource, newest first.
+// storedRows are the raw rows of a resource, newest first, read as a write reads them: its Secret values opened (a read-only transaction
+// neither selects nor opens them).
 func storedRows(t *testing.T, store model.Store, resource string) (recs []model.Record) {
 	t.Helper()
-	err := store.View(t.Context(), func(tx model.Tx) (err error) {
+	err := store.Do(t.Context(), func(tx model.Tx) (err error) {
 		recs, err = tx.List(resource, model.Query{SortField: "created_at", SortType: model.Time, Desc: true, Limit: 100})
 		return err
 	})

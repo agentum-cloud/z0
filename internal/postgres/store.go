@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -47,6 +48,15 @@ type Store struct {
 	// instance is this Store's id in the registry of the instances (model.OutboxInstancesTable): fresh for each Store, so each process (each
 	// App) is its own instance. Beat and Leave write its entry; the claim is fenced by it.
 	instance string
+
+	// Keys are the key encryption keys of the app, set once by the start before any request: a write seals every Secret value under the
+	// current one, a read opens with the current one and then the previous ones. nil is an app with none: a write that would seal fails
+	// (model.ErrNoKEK) and stores nothing.
+	Keys *model.Keys
+
+	// RewrapStep, when set (by a test), runs inside Rewrap between the read of a value it seals again and its conditional write: a test writes
+	// the record there, as any writer may.
+	RewrapStep func(resource, field, id string)
 }
 
 // depth is K for the reads of ctx.
@@ -97,7 +107,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 		if err := s.needTable(ctx, r.Plural, fmt.Sprintf("resource %q", r.Name)); err != nil {
 			return nil, err
 		}
-		t := &table{r: r, name: `"` + r.Plural + `"`, cols: map[string]bool{}, unique: map[string][]string{}}
+		t := &table{s: s, r: r, name: `"` + r.Plural + `"`, cols: map[string]bool{}, unique: map[string][]string{}}
 		for _, u := range r.UniqueIndexes() {
 			t.unique[u.Name] = u.Columns
 			s.unique[u.Name] = u.Columns
@@ -109,10 +119,13 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 		}
 		t.unique[r.Plural+"_pkey"] = []string{"id"} // a client-chosen id that is taken, even by a deleted record
 		var cols, all, marks, sets []string
-		generated, asText := map[string]bool{}, map[string]bool{}
+		generated, asText, sealed := map[string]bool{}, map[string]bool{}, map[string]model.Field{}
 		for _, f := range r.Fields {
 			generated[f.Name] = f.Generated
-			asText[f.Name] = f.Type == model.JSON // read as text: pgx would decode a jsonb into float64s and lose digits
+			asText[f.Name] = f.Type == model.JSON && !f.Sealed() // read as text: pgx would decode a jsonb into float64s and lose digits
+			if f.Sealed() {
+				sealed[f.Name] = f
+			}
 		}
 		for i, c := range r.Columns() {
 			t.cols[c.Name] = true
@@ -123,6 +136,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 				all = append(all, q+"::text")
 			default:
 				all = append(all, q)
+			}
+			if f, ok := sealed[c.Name]; ok { // a Secret is never Generated: its column is written
+				t.sealed = append(t.sealed, sealedCol{f: f, col: i, arg: len(t.written)})
 			}
 			if generated[c.Name] { // the database provides it: neither written nor, on a read-back, left out
 				continue
@@ -136,6 +152,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 		}
 		t.all = all
 		t.sel = "SELECT " + strings.Join(all, ", ") + " FROM " + t.name
+		t.cut = slices.Clone(all)
+		for _, c := range t.sealed {
+			t.cut[c.col] = "NULL::text"
+		}
+		t.selCut = "SELECT " + strings.Join(t.cut, ", ") + " FROM " + t.name
 		t.insertHead = "INSERT INTO " + t.name + " (" + strings.Join(cols, ", ") + ") VALUES (" + strings.Join(marks, ", ") + ")"
 		t.insert = t.insertHead + " RETURNING " + strings.Join(all, ", ")
 		t.update = "UPDATE " + t.name + " SET " + strings.Join(sets, ", ") + ` WHERE "id" = $1 RETURNING ` + strings.Join(all, ", ")

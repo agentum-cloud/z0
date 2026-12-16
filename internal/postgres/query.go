@@ -22,9 +22,9 @@ func tooMany(args []any) error {
 }
 
 // rows reads the rows of a query into records (without their Secret fields when hide), up to the one that takes them over model.PageBytes (a page needs no more).
-// The query's last columns are one boolean for each of masked, whether that field is shown: a hidden field is left out of its record (the
-// query selected it as NULL), so the page is weighed as masked.
-func (t *table) rows(ctx context.Context, q db, hide bool, masked []string, sql string, args ...any) ([]model.Record, error) {
+// open says the sealed values are opened (t.record); else they are left out. The query's last columns are one boolean for each of masked,
+// whether that field is shown: a hidden field is left out of its record (the query selected it as NULL), so the page is weighed as masked.
+func (t *table) rows(ctx context.Context, q db, hide, open bool, masked []string, sql string, args ...any) ([]model.Record, error) {
 	if err := tooMany(args); err != nil {
 		return nil, err
 	}
@@ -41,7 +41,10 @@ func (t *table) rows(ctx context.Context, q db, hide bool, masked []string, sql 
 			return nil, err
 		}
 		shown := vals[len(vals)-len(masked):]
-		rec := t.r.FromValues(vals[:len(vals)-len(masked)])
+		rec, err := t.record(vals[:len(vals)-len(masked)], open && !hide)
+		if err != nil {
+			return nil, err
+		}
 		if hide { // an answer's page is weighed without its Secret fields
 			rec = model.Hide(t.r, rec)
 		}
@@ -252,9 +255,15 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 			return nil, fmt.Errorf("postgres: the position does not fit the sort")
 		}
 	}
-	sel := t.sel
+	// A list answered to a client, or read in a read-only transaction, neither selects nor opens a Secret: only a write's own reads (a Hook,
+	// the module's code) do, so a seal that does not open fails no list.
+	open := tx.write && !q.Answer
+	sel, base := t.selCut, t.cut
+	if open {
+		sel, base = t.sel, t.all
+	}
 	if len(masked) > 0 { // a masked field is NULL where it is hidden, so its value never leaves the database; then whether it is shown (rows)
-		cols := slices.Clone(t.all)
+		cols := slices.Clone(base)
 		for _, name := range masked {
 			bound, undo := len(args), n.mark()
 			on := "FALSE" // a condition SQL cannot compile hides its field (fail closed), and leaves no parameter, join or CTE behind
@@ -277,7 +286,7 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	}
 	// NULL sorts last ascending and first descending (the default of PostgreSQL)
 	sql += fmt.Sprintf(` ORDER BY %s %s, "id" %s LIMIT %s`, sortBy, dir, dir, arg(q.Limit))
-	recs, err := t.rows(tx.ctx, tx.q, q.Answer, masked, sql, args...)
+	recs, err := t.rows(tx.ctx, tx.q, q.Answer, open, masked, sql, args...)
 	if recs == nil {
 		recs = []model.Record{}
 	}

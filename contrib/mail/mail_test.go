@@ -26,6 +26,9 @@ import (
 
 const secret = "7391-SECRET-code" // the code of every test: it must be found nowhere once the row ends
 
+// kek is the key encryption key of every app of the tests: the code is a Secret, sealed at rest.
+var kek = z0.WithKeyEncryptionKey([]byte("0123456789abcdef0123456789abcdef"))
+
 // The rows of mail: the handler named mail patches, the handler named writer creates, alice does everything (reads included), bob has no row.
 const (
 	rowMail   = `{"key":"mail","when":{"all":[{"field":"$request.handler","eq":"mail"},{"field":"$request.action","in":["patch","update"]}]},"then":{"effect":"allow"}}`
@@ -97,7 +100,7 @@ func build(t *testing.T, policy []byte) (*rig, error) {
 		}
 		return z0.Principal{Actor: tok, Scopes: scopes, Audience: []string{"https://api.test", "https://api.test/mcp"}}, nil
 	}
-	g.app, err = z0.New(nil, plug, wplug, z0.WithPool(pool), z0.WithSeed(policy), z0.WithAuth("https://api.test", verify, "https://idp.test"))
+	g.app, err = z0.New(nil, plug, wplug, z0.WithPool(pool), kek, z0.WithSeed(policy), z0.WithAuth("https://api.test", verify, "https://idp.test"))
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +207,7 @@ func TestTheSettingsReachTheSendSites(t *testing.T) {
 	_, popt := z0.WithPlugin(probe)
 	h, mopt := mail.New(g.sink.send)
 	_ = h
-	app, err := z0.New(nil, mopt, popt, z0.WithPool(g.pool), z0.WithSeed(seed(rowMail)))
+	app, err := z0.New(nil, mopt, popt, z0.WithPool(g.pool), kek, z0.WithSeed(seed(rowMail)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +339,7 @@ func TestAFailureRetriesThenWipes(t *testing.T) {
 	if err := mail.Deliver(ctx, g.h, g.sink.send, e); err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatalf("the error of a failed send: %v", err)
 	}
-	if s, code := g.row(id); s != "queued" || code != secret {
+	if s, code := g.row(id); s != "queued" || code == "" || strings.Contains(code, secret) { // the row keeps its code, sealed (Secret)
 		t.Fatalf("after a failed try the row is %s %q", s, code)
 	}
 	e.Attempt = 20

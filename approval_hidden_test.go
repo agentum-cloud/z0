@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/jackc/pgx/v5"
 )
 
 // PinVault has a Secret member: its pin is write-only, and no answer holds it.
@@ -50,11 +51,11 @@ func (f *apFix) request(op, record, input string) (int, string) {
 	return f.do(apBob, "POST", "/approval_requests", `{"operation":"`+op+`",`+rec+`"input":`+input+`,"expires_at":"`+inAnHour()+`"}`)
 }
 
-// stored is the request r as the store holds it, raw.
+// stored is the request r as the store holds it, raw, read as a write reads it: its sealed secrets opened.
 func (f *apFix) stored(r string) model.Record {
 	f.t.Helper()
 	var rec model.Record
-	err := f.a.store.View(f.t.Context(), func(tx model.Tx) (err error) {
+	err := f.a.store.Do(f.t.Context(), func(tx model.Tx) (err error) {
 		rec, _, err = tx.Get("approval_request", r)
 		return err
 	})
@@ -124,6 +125,38 @@ func TestApprovalInputHoldsNoSecret(t *testing.T) {
 	if strings.Contains(b, pin) {
 		t.Errorf("the answer holds the secret: %s", b)
 	}
+}
+
+// Go-must 11 and D3 of the review: the secrets of a request are sealed at rest, as every Secret is: the column holds neither the digest
+// nor JSON, and opens with the key at the request's own address to the digests. D2: a request that hides a member but holds no secrets entry
+// for it (its secrets put to NULL by SQL) is refused at the run, 409, whatever value the run gives.
+// Law: Sealed.dump_opens_nothing
+// Law: Sealed.no_kek_fails_closed
+func TestApprovalSecretsAreSealed(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, nil, nil, PinVault{})
+	const pin = "SEALED-PIN-9"
+	l := f.make(apBob, "/pin_vaults", `{"label":"a","pin":"first"}`)
+	code, b := f.request("patch_pin_vault", l, `{"pin":"`+pin+`"}`)
+	mustHave(t, "a request naming a Secret member", code, b, 201, `"pin":true`)
+	r := approvalIDOf(t, b)
+	digest := model.DigestHex(`"` + pin + `"`)
+	var raw string
+	f.rawDo(func(tx pgx.Tx) error {
+		return tx.QueryRow(f.t.Context(), `SELECT secrets FROM approval_requests WHERE id = $1`, r).Scan(&raw)
+	})
+	if strings.Contains(raw, digest) || json.Valid([]byte(raw)) {
+		t.Errorf("the stored secrets are not sealed: %s", raw)
+	}
+	if p, _, err := testKeys.Open(model.ResApprovalRequest, "secrets", r, raw); err != nil || !jsonEq(json.RawMessage(p), `{"pin":"`+digest+`"}`) {
+		t.Errorf("the secrets open to %s %v", p, err)
+	}
+	f.rawDo(func(tx pgx.Tx) error {
+		_, err := tx.Exec(f.t.Context(), `UPDATE approval_requests SET secrets = NULL WHERE id = $1`, r)
+		return err
+	})
+	code, b = f.do(apBob, "PATCH", "/pin_vaults/"+l, `{"pin":"`+pin+`"}`, "If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/pin_vaults/"+l)["version"]), "Approval-Request", r)
+	mustHave(t, "a run of a request that lost its secrets", code, b, 409, "approval_refused")
 }
 
 // Law: ApprovalRequest.never_widens. The citation a write verified binds for that write's resource and principal alone: a question a Hook

@@ -66,7 +66,8 @@ type Field struct {
 	// Inverse is the name of the link back on the target, "" for the plural of the resource that holds the field.
 	Inverse string
 	// Secret means a write may set the field, a Hook and a Rule see it, and no answer ever holds it (see Hide). A replace that
-	// leaves it out keeps the stored value.
+	// leaves it out keeps the stored value. Its column holds the seal of the value (Sealed, seal.go), unless it is a Digest or the
+	// previous digest of one, which are cut the same way and stored as their digest.
 	Secret bool
 	// Generated means the database provides the value (a default, a trigger, a generated column): a client cannot write the field
 	// (CodeGenerated), z0 leaves its column out of the INSERT and the UPDATE and reads the stored row back, and a replace or a

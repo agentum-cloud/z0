@@ -1,0 +1,110 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
+)
+
+// WithKeyEncryptionKey is the key encryption key (KEK) of the app: 32 bytes that seal every [FieldBuilder.Secret] value at rest (AES-256-GCM,
+// a fresh nonce for each write, bound to the resource, the field and the record id, so a value copied to another record or field does not
+// open there). previous are older keys of 32 bytes that only open: what one of them sealed is still read, and every write seals under
+// current. Rotate the key by deploying current and previous on every instance, then running `<app> rewrap` ([App.Rewrap]) until it reports
+// 0 values left, then dropping previous (docs/schema.md, "Secret").
+//
+// The KEK is an option of the app and nothing else: in development the app reads it from its environment (an .env file kept out of git), in
+// production from the platform's secret manager. It is never a setting, a row, a log line or an error text, and z0 keeps no copy of it outside
+// the process. An app needs one when it runs a resource that declares a Secret field (its own or a plugin's) or serves the settings resource
+// ([Plugin].SettingsResource): the start refuses without it, naming the reason. New and Run refuse (exit 2) a key that is not 32 bytes and a
+// second WithKeyEncryptionKey. Experimental.
+// Law: Sealed.dump_opens_nothing
+func WithKeyEncryptionKey(current []byte, previous ...[]byte) Option {
+	return func(c *config) {
+		c.kekGiven++
+		c.keys, c.kekErr = model.NewKeys(current, previous...)
+	}
+}
+
+// fallbackKeys are the keys of an app no WithKeyEncryptionKey gives one: none. The tests of this package set a key of their own
+// (export_test.go), so each app they make with a Secret field starts, and take it away where they test an app with none.
+var fallbackKeys *model.Keys
+
+// kekFault is the fault of the options WithKeyEncryptionKey gave.
+func (c config) kekFault() error {
+	switch {
+	case c.kekGiven > 1:
+		return errors.New("WithKeyEncryptionKey is given more than once: an app has one current key, and its previous ones in the same option")
+	case c.kekErr != nil:
+		return fmt.Errorf("WithKeyEncryptionKey: %w", c.kekErr)
+	}
+	return nil
+}
+
+// kekNeed is why the app cannot start without a key encryption key, nil when it can: it runs a resource that declares a Secret field (core's
+// approval_request aside, which seals only what one of the two others puts in it, and holds NULL otherwise), or it serves the settings
+// resource, whose Redacted and undeclared values an approval keeps sealed.
+// Law: Sealed.no_kek_fails_closed
+func (c config) kekNeed(rs []model.Resource) error {
+	if c.keys != nil || c.tune.of().noKEKCheck.Load() {
+		return nil
+	}
+	for _, r := range rs {
+		if r.Unstored || r.Name == model.ResApprovalRequest {
+			continue
+		}
+		if fs := r.SealedFields(); len(fs) > 0 {
+			return fmt.Errorf("the resource %s declares the Secret field %s, which is sealed at rest: give the app its key encryption key (WithKeyEncryptionKey)", r.Name, fs[0].Name)
+		}
+	}
+	if s, ok := c.settingsResource(rs); ok {
+		return fmt.Errorf("the app serves the settings resource %s, whose hidden values an approval keeps sealed: give the app its key encryption key (WithKeyEncryptionKey)", s.Name)
+	}
+	return nil
+}
+
+// Rewrap seals again, under the current key of [WithKeyEncryptionKey], every Secret value that one of its previous keys sealed: every field of
+// every resource the app runs (a plugin's and core's own), every record, deleted ones included. Each value is opened and sealed again at its
+// own address; the update sets that column alone and only where it still holds what was read, so it moves no version, writes no event and no
+// audit row, and a write that changed the value meanwhile keeps it. It returns how many values it sealed again. A value that opens under no key
+// given (another key, or a value moved from another record or field by SQL) is left as it is, and the error names each such address, never a
+// value: drop no previous key until a rewrap returns no error. Run it only once every instance holds the current key: an instance that seals
+// under an older one while it runs leaves values the current key alone cannot open. Experimental.
+func (a *App) Rewrap(ctx context.Context) (int, error) {
+	s, ok := a.store.(*postgres.Store)
+	if !ok {
+		return 0, fmt.Errorf("rewrap needs the PostgreSQL store, not %T", a.store)
+	}
+	n, unopened, err := s.Rewrap(ctx)
+	if err != nil {
+		return n, err
+	}
+	if len(unopened) > 0 {
+		return n, fmt.Errorf("rewrap: %d values open under no key given, left as they are: %s", len(unopened), strings.Join(unopened, ", "))
+	}
+	return n, nil
+}
+
+// rewrapCommand is `<app> rewrap`: the App the environment names (as serve makes it, and nothing served), its Rewrap, and the count on stdout.
+func rewrapCommand(ctx context.Context, rs []model.Resource, getenv func(string) string, stdout, stderr io.Writer, c config) int {
+	app, err := newApp(ctx, rs, getenv, stderr, c)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "z0:", err)
+		return exitCode(err)
+	}
+	defer app.Close()
+	n, err := app.Rewrap(ctx)
+	_, _ = fmt.Fprintf(stdout, "rewrap: %d values sealed again under the current key\n", n)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "z0:", err)
+		return 1
+	}
+	return 0
+}

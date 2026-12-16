@@ -1,0 +1,153 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+)
+
+var (
+	kekA = bytes.Repeat([]byte{1}, KEKLen)
+	kekB = bytes.Repeat([]byte{2}, KEKLen)
+)
+
+const sealID = "6f1c2b0e-8d2a-4c41-9b7e-1f0a2d3c4b5a"
+
+func keysOf(t *testing.T, cur []byte, prev ...[]byte) *Keys {
+	t.Helper()
+	k, err := NewKeys(cur, prev...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// The stored form is the version byte, a fresh 96-bit nonce and the box, under the current key: two seals of one value differ, and each opens
+// with its own address alone.
+// Law: Sealed.enc_inj
+func TestSealFormAndAddress(t *testing.T) {
+	k := keysOf(t, kekA)
+	a, err := k.Seal("vault", "pin", sealID, []byte("1234"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := k.Seal("vault", "pin", sealID, []byte("1234"))
+	raw, err := base64.StdEncoding.DecodeString(a)
+	if err != nil || raw[0] != sealV1 || len(raw) != 1+12+4+16 || a == b || strings.Contains(a, "1234") {
+		t.Fatalf("seal %q: a version byte, a 12-byte nonce, the box and its tag, fresh each time (other %q)", a, b)
+	}
+	if p, cur, err := k.Open("vault", "pin", sealID, a); err != nil || string(p) != "1234" || !cur {
+		t.Fatalf("open at its own address: %q %v %v", p, cur, err)
+	}
+	for _, at := range [][3]string{{"vault", "pin", "6f1c2b0e-8d2a-4c41-9b7e-1f0a2d3c4b5b"}, {"vault", "code", sealID}, {"safe", "pin", sealID}} {
+		var se *SealError
+		if _, _, err := k.Open(at[0], at[1], at[2], a); !errors.As(err, &se) || se.Resource != at[0] || se.Field != at[1] || se.ID != at[2] {
+			t.Errorf("a seal moved to %v opens, or its refusal names another address: %v", at, err)
+		} else if strings.Contains(err.Error(), "1234") {
+			t.Errorf("the refusal holds the value: %v", err)
+		}
+	}
+}
+
+// The AAD joins the names with a NUL, which no name holds (ident), so two addresses never share one: the control concat_aad_collides, a join
+// with no separator, makes these pairs collide.
+// Law: Sealed.enc_inj
+func TestAADSeparatesAddresses(t *testing.T) {
+	pairs := [][2][3]string{
+		{{"ab", "c", sealID}, {"a", "bc", sealID}},
+		{{"a", "b_c", sealID}, {"a_b", "c", sealID}},
+		{{"a", "b", sealID}, {"a", "b" + sealID[:1], sealID[1:]}},
+	}
+	for _, p := range pairs {
+		if bytes.Equal(AAD(p[0][0], p[0][1], p[0][2]), AAD(p[1][0], p[1][1], p[1][2])) {
+			t.Errorf("%v and %v share an AAD", p[0], p[1])
+		}
+	}
+	for _, name := range []string{"pin\x00x", "a\x00"} {
+		if ident.MatchString(name) {
+			t.Errorf("the name rule takes %q, which holds a NUL", name)
+		}
+	}
+}
+
+// A previous key opens and the current key seals; a key that is neither opens nothing, whatever AAD it tries; no key seals nothing.
+// Law: Sealed.old_kek_opens_nothing
+func TestSealKeys(t *testing.T) {
+	old := keysOf(t, kekA)
+	s, _ := old.Seal("vault", "pin", sealID, []byte("x"))
+	rotated := keysOf(t, kekB, kekA)
+	if p, cur, err := rotated.Open("vault", "pin", sealID, s); err != nil || string(p) != "x" || cur {
+		t.Fatalf("a previous key opens, and is not the current one: %q %v %v", p, cur, err)
+	}
+	fresh, _ := rotated.Seal("vault", "pin", sealID, []byte("x"))
+	if _, _, err := old.Open("vault", "pin", sealID, fresh); err == nil {
+		t.Fatal("the old key alone opens what the current one sealed")
+	}
+	if _, _, err := keysOf(t, kekB).Open("vault", "pin", sealID, s); err == nil {
+		t.Fatal("the new key alone opens what the old one sealed")
+	}
+	if _, err := (*Keys)(nil).Seal("vault", "pin", sealID, []byte("x")); !errors.Is(err, ErrNoKEK) {
+		t.Fatalf("no key seals: %v", err)
+	}
+	if _, _, err := (*Keys)(nil).Open("vault", "pin", sealID, s); err == nil {
+		t.Fatal("no key opens")
+	}
+	for _, bad := range [][]byte{nil, kekA[:31], append(bytes.Clone(kekA), 0)} {
+		if _, err := NewKeys(bad); err == nil {
+			t.Errorf("a key of %d bytes is taken", len(bad))
+		}
+		if _, err := NewKeys(kekA, bad); err == nil {
+			t.Errorf("a previous key of %d bytes is taken", len(bad))
+		}
+	}
+}
+
+// A Record value goes through the seal as it is: a string, a number with its digits, a JSON document.
+// Law: Sealed.rewrap_same_plain
+func TestSealValueRoundTrip(t *testing.T) {
+	k := keysOf(t, kekA)
+	for _, v := range []any{"pin", json.Number("12345678901234567890.5"), true, map[string]any{"a": []any{json.Number("1"), "b"}}} {
+		s, err := k.SealValue("vault", "pin", sealID, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := k.OpenValue("vault", "pin", sealID, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, _ := json.Marshal(v)
+		b, _ := json.Marshal(got)
+		if !bytes.Equal(a, b) {
+			t.Errorf("%v comes back as %v", v, got)
+		}
+	}
+}
+
+// Only a Secret field that is no Digest and no previous digest is sealed; its column is text whatever its type, and no index may name it.
+// Law: Sealed.dump_opens_nothing
+func TestSealedFieldsAndTheirIndexes(t *testing.T) {
+	sealed := Field{Name: "doc", Type: JSON, Secret: true, Optional: true}
+	digest := Field{Name: "digest", Type: String, Secret: true, Digest: true, DigestPrefix: "k_", Unique: true, Optional: true, MaxLength: DigestLen}
+	if !sealed.Sealed() || digest.Sealed() || (Field{Name: "p", Type: String, Secret: true, PreviousOf: "digest"}).Sealed() {
+		t.Fatal("a Digest or a previous digest is sealed, or a Secret is not")
+	}
+	if columnType(sealed) != "text" {
+		t.Fatalf("the column of a sealed JSON field is %s, want text", columnType(sealed))
+	}
+	pin := Field{Name: "pin", Type: String, Secret: true}
+	for _, r := range []Resource{
+		{Name: "vault", Plural: "vaults", Fields: []Field{{Name: "n", Type: String}, pin}, Plain: [][]string{{"pin"}}},
+		{Name: "vault", Plural: "vaults", Fields: []Field{{Name: "n", Type: String}, pin}, Plain: [][]string{{"n", "pin"}}},
+		{Name: "vault", Plural: "vaults", Fields: []Field{{Name: "n", Type: String}, pin}, Uniques: []Unique{{Names: []string{"n", "pin"}}}},
+	} {
+		if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "sealed at rest") {
+			t.Errorf("an index on a Secret is taken: %v", err)
+		}
+	}
+}

@@ -53,6 +53,7 @@ func refusalStore(t *testing.T) *postgres.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
+	store.Keys = sealKeys
 	return store
 }
 

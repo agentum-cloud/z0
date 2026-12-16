@@ -71,6 +71,8 @@ type tuning struct {
 	tuneOutbox atomic.Pointer[func(*outbox.Runner)]
 	// purgeStore forgets the keys in place of rest.PurgeKeys.
 	purgeStore atomic.Pointer[func(context.Context, model.Store, time.Time) (int, error)]
+	// noKEKCheck lets the app start with no key encryption key where it needs one (kekNeed): a test of what a write does then.
+	noKEKCheck atomic.Bool
 }
 
 // of is t, or the defaults when t is nil (a config or an App built by hand).

@@ -67,9 +67,12 @@ func assembleOwned(owners string, around func(string, model.Rule) model.Rule, sc
 	var j *decision.Judge
 	decision.Assembled = func(built *decision.Judge) { j, built.Around = built, around }
 	defer func() { decision.Assembled = nil }()
-	app, err := z0.New(schemas, opts...)
+	app, err := z0.New(schemas, append([]z0.Option{z0.WithKeyEncryptionKey(testKEK)}, opts...)...) // an app with a Secret field starts
 	return app, j, err
 }
+
+// testKEK is the key encryption key of every app the harness makes.
+var testKEK = []byte("0123456789abcdef0123456789abcdef")
 
 // appOf is the app a table of schemas is checked against, with the scopes a module declares: the resources z0.New makes of schemas,
 // core's three decision resources among them. The judge is built before the store is opened, and the catalogue needs no store: z0.New is

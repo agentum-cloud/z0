@@ -24,6 +24,7 @@ func TestThePageDoesNotDependOnTheSizeOfASecret(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		store.Keys = sealKeys
 		memo := strings.Repeat("m", 25<<10)
 		for i := range 210 {
 			rec := model.StampCreate(model.Record{"id": fmt.Sprintf("00000000-0000-4000-8000-%012d", i), "memo": memo, "pin": secret}, model.Stamp{})

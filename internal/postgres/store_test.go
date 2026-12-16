@@ -36,8 +36,12 @@ func newStoreOver(t *testing.T, db *pgxpool.Pool, rs ...model.Resource) model.St
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.Keys = sealKeys
 	return s
 }
+
+// sealKeys are the key encryption keys of a Store of the tests that writes a Secret.
+var sealKeys, _ = model.NewKeys([]byte("0123456789abcdef0123456789abcdef"))
 
 func TestStore(t *testing.T) {
 	t.Parallel()

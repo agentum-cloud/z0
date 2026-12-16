@@ -37,7 +37,7 @@ func TestARowThatAdmitsOnlyTheHandlerLetsItsWriteCommit(t *testing.T) {
 	t.Parallel()
 	hd, opt := z0.WithPlugin(z0.Plugin{Name: "mover"})
 	opts := append(table(readRow, `{"key":"mover","when":{"all":[{"field":"$request.handler","eq":"mover"},{"field":"$request.action","in":["create"]}]},"then":{"effect":"allow"}}`), opt)
-	app, err := z0.New([]z0.Interface{}, append(opts, newPG(t).opt, withSettings(rate), z0.WithAuth(aud, verifyScopes, "https://idp.test"))...)
+	app, err := z0.New([]z0.Interface{}, append(opts, newPG(t).opt, kek, withSettings(rate), z0.WithAuth(aud, verifyScopes, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

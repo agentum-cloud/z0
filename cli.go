@@ -35,7 +35,8 @@ import (
 // two variables in conflict).
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
-// the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash and init --owner OWNER
+// the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash, rewrap (every
+// Secret value sealed again under the current key encryption key, [App.Rewrap]) and init --owner OWNER
 // (the first decision tables for OWNER, an id or what [WithPlugin] turns into one, before anyone has a table in force).
 //
 // The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the
@@ -93,6 +94,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	}
 	if cmd == "mcp" {
 		return mcpCommand(ctx, rs, getenv, stdin, stdout, stderr, c)
+	}
+	if cmd == "rewrap" {
+		return rewrapCommand(ctx, rs, getenv, stdout, stderr, c)
 	}
 	if cmd != "serve" {
 		return usageError(stderr)
@@ -270,6 +274,7 @@ var commands = []struct{ use, does string }{
 	{"migrate lint", "analyze the migrations"},
 	{"migrate check", "fail when the migrations do not reach the declarations"},
 	{"migrate hash", "write atlas.sum for the migration files, after one was added by hand"},
+	{"rewrap", "seal every Secret value again under the current key encryption key (after a rotation); fails while a value opens under no key given"},
 	{"init --owner OWNER", "declare the owner (an email address or an id) as the start does, once per owner set: their decision tables go in force; a set already declared writes nothing"},
 }
 

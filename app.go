@@ -138,6 +138,9 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err := c.check(rs); err != nil {
 		return nil, err
 	}
+	if err := c.kekNeed(rs); err != nil { // not in check: ddl and migrate seal nothing, and run without the key
+		return nil, wrongSetup(err)
+	}
 	pins, err := c.pinsOf(getenv("Z0_SETTINGS")) // after check: the declarations hold; before the API, whose document marks the pinned keys
 	if err != nil {
 		return nil, wrongSetup(err)
@@ -669,6 +672,7 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 	}
 	s.ListTimeout = listTimeout.Get // the context of a request carries the settings of the app
 	s.PathDepth = pathDepth.Get
+	s.Keys = c.keys
 	if err := s.BackfillFolds(ctx); err != nil { // before the first request: a prefix search never misses a row that was there before its column
 		closeAll()
 		return nil, nil, fmt.Errorf("the folded text of the Search fields cannot be filled: %w", err)

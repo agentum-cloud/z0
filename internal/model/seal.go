@@ -1,0 +1,158 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+// A Secret field is sealed at rest (Calvin, 2026-12-16): its column holds the seal of the value, never the value. The seal is AES-256-GCM under
+// the current key encryption key (KEK) of the app, a fresh random 96-bit nonce for each seal, and as additional data the address of the value:
+// the resource, the field and the record id. The column holds the text base64(version, nonce, sealed box). The store seals in the write and
+// opens in the read, inside core: a Hook and the module's code see the plain text, an answer never does (Hide). A Digest field and the previous
+// digest of one are cut as a Secret is but not sealed: they are compared, never read back, and SQL looks them up.
+
+// KEKLen is the length of a key encryption key: AES-256.
+const KEKLen = 32
+
+// sealV1 is the first byte of a seal: the version of its format.
+const sealV1 = 1
+
+// ErrNoKEK is the refusal of a write that would seal a value when the app holds no key encryption key: the write stores nothing (fail closed).
+// Law: Sealed.no_kek_fails_closed
+var ErrNoKEK = errors.New("z0: a Secret value cannot be sealed: the app has no key encryption key (WithKeyEncryptionKey)")
+
+// SealError is a stored value that opens under no key encryption key given, with the AAD of the address it is read at (another key, or a seal
+// moved from another address): the operation fails. It names the address, never the value.
+// Law: Sealed.moved_row_refused
+type SealError struct{ Resource, Field, ID string }
+
+func (e *SealError) Error() string {
+	return fmt.Sprintf("z0: the Secret %s of the %s record %s does not open with any key encryption key given (another key, or a value moved from another record or field)", e.Field, e.Resource, e.ID)
+}
+
+// Keys are the key encryption keys of an app: Current seals and opens, each of Previous only opens (a rotation: deploy current and previous
+// everywhere, rewrap, then drop the previous ones). A nil *Keys is an app with none. They are an option of the app, never a setting, a row, a log
+// line or an error text.
+type Keys struct {
+	current  cipher.AEAD
+	previous []cipher.AEAD
+}
+
+// NewKeys checks the keys (each KEKLen bytes, current given) and makes their ciphers.
+func NewKeys(current []byte, previous ...[]byte) (*Keys, error) {
+	k := &Keys{}
+	var err error
+	if k.current, err = aead(current); err != nil {
+		return nil, errors.New("the key encryption key is not 32 bytes")
+	}
+	for i, p := range previous {
+		g, err := aead(p)
+		if err != nil {
+			return nil, fmt.Errorf("previous key encryption key %d is not 32 bytes", i+1)
+		}
+		k.previous = append(k.previous, g)
+	}
+	return k, nil
+}
+
+func aead(key []byte) (cipher.AEAD, error) {
+	if len(key) != KEKLen {
+		return nil, errors.New("not 32 bytes")
+	}
+	b, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(b)
+}
+
+// AAD is the additional data of the seal at an address: the UTF-8 of resource NUL field NUL id. A name holds no NUL (ident) and the id is
+// canonical (lower case, hyphenated), so two addresses never share one.
+// Law: Sealed.enc_inj
+func AAD(resource, field, id string) []byte {
+	return []byte(resource + "\x00" + field + "\x00" + id)
+}
+
+// Seal is the stored form of the plain text at the address: the version byte, a fresh nonce and the sealed box under the current key, in base64.
+// A nil k is ErrNoKEK.
+func (k *Keys) Seal(resource, field, id string, plain []byte) (string, error) {
+	if k == nil {
+		return "", ErrNoKEK
+	}
+	g := k.current
+	out := make([]byte, 1+g.NonceSize(), 1+g.NonceSize()+len(plain)+g.Overhead())
+	out[0] = sealV1
+	_, _ = rand.Read(out[1:]) // never fails (Go 1.24)
+	out = g.Seal(out, out[1:], plain, AAD(resource, field, id))
+	return base64.StdEncoding.EncodeToString(out), nil
+}
+
+// Open is the plain text of the stored form at the address, opened with the current key and then each previous one, each with the address's
+// AAD; current says the current key opened it. A value that opens under none is a *SealError.
+func (k *Keys) Open(resource, field, id, stored string) (plain []byte, current bool, err error) {
+	fail := &SealError{Resource: resource, Field: field, ID: id}
+	if k == nil {
+		return nil, false, fail
+	}
+	raw, err := base64.StdEncoding.DecodeString(stored)
+	n := k.current.NonceSize()
+	if err != nil || len(raw) < 1+n+k.current.Overhead() || raw[0] != sealV1 {
+		return nil, false, fail
+	}
+	nonce, box, aad := raw[1:1+n], raw[1+n:], AAD(resource, field, id)
+	for i, g := range append([]cipher.AEAD{k.current}, k.previous...) {
+		if plain, err := g.Open(nil, nonce, box, aad); err == nil {
+			return plain, i == 0, nil
+		}
+	}
+	return nil, false, fail
+}
+
+// SealValue is the stored form of v, a Record value of a Secret field (a string, a json.Number, a bool, a JSON value), at the address: the
+// seal of its JSON.
+func (k *Keys) SealValue(resource, field, id string, v any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return k.Seal(resource, field, id, b)
+}
+
+// OpenValue is the Record value the stored form at the address holds: the way back of SealValue.
+func (k *Keys) OpenValue(resource, field, id, stored string) (any, error) {
+	b, _, err := k.Open(resource, field, id, stored)
+	if err != nil {
+		return nil, err
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	var v any
+	if err := d.Decode(&v); err != nil {
+		return nil, &SealError{Resource: resource, Field: field, ID: id}
+	}
+	return v, nil
+}
+
+// Sealed says the field's column holds the seal of its value: a Secret field that is no Digest and no previous digest of one (those are cut as a
+// Secret is, stored as their digest, and looked up by SQL).
+func (f Field) Sealed() bool { return f.Secret && !f.Digest && f.PreviousOf == "" }
+
+// SealedFields are the fields of r whose columns hold seals.
+func (r Resource) SealedFields() []Field {
+	var out []Field
+	for _, f := range r.Fields {
+		if f.Sealed() {
+			out = append(out, f)
+		}
+	}
+	return out
+}

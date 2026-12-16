@@ -20,6 +20,9 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
+// kek is the key encryption key of every app of the tests: an app that serves the settings resource needs one.
+var kek = z0.WithKeyEncryptionKey([]byte("0123456789abcdef0123456789abcdef"))
+
 // pg is the database of one test: its url, and the option that makes an App use a pool of it.
 type pg struct {
 	url string
@@ -51,7 +54,7 @@ func release(t *testing.T, db pg, maxPage int) hi {
 	pr := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "%d %d %d", page.Get(r.Context()), fx.Get(r.Context()), rt.Get(r.Context()))
 	})
-	app, err := z0.New([]z0.Interface{}, append(testOptions(), db.opt,
+	app, err := z0.New([]z0.Interface{}, append(testOptions(), db.opt, kek,
 		withSettings(page, fx, rt), z0.WithAuth(aud, verifyHI, "https://idp.test"), withPublic(pr, "/probe"))...)
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +113,7 @@ var revealRows = []byte(`[{"name":"settings","resource":"setting","table":{"hit"
 // revealRows.
 func releaseHosts(t *testing.T, db pg, mode string) string {
 	t.Helper()
-	opts := append([]z0.Option{settings.Plugin()}, db.opt, z0.WithSeed(revealRows), z0.WithAuth(aud, verifyAll, "https://idp.test"))
+	opts := append([]z0.Option{settings.Plugin()}, db.opt, kek, z0.WithSeed(revealRows), z0.WithAuth(aud, verifyAll, "https://idp.test"))
 	if mode != "" {
 		opts = append(opts, withSettings(&z0.Setting[string]{Key: "shop.net.hosts", Default: "a", OneOf: []string{"a", secret}, Live: true, Redacted: mode == "redacted"}))
 	}

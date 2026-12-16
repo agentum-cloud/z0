@@ -30,7 +30,7 @@ func verifyScopes(_ context.Context, tok string) (z0.Principal, error) {
 // scoped is an app of the module under the options given (its rows), with the settings ss and the tokens of verifyScopes.
 func scoped(t *testing.T, opts []z0.Option, ss ...z0.AnySetting) hi {
 	t.Helper()
-	app, err := z0.New([]z0.Interface{}, append(opts, newPG(t).opt, withSettings(ss...), z0.WithAuth(aud, verifyScopes, "https://idp.test"))...)
+	app, err := z0.New([]z0.Interface{}, append(opts, newPG(t).opt, kek, withSettings(ss...), z0.WithAuth(aud, verifyScopes, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

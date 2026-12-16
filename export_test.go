@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // plugPublic is the one test shim of the legacy Plugin.Public: h served at each of paths for every method, as public Routes (the IDs are
@@ -62,6 +64,18 @@ func PoolFor(schemas []Interface, opts ...Option) (Option, func()) {
 
 // plugHandler registers h as a plugin's Handler does (see Plugin.Handler): the handle of [AsHandler] and its option.
 func plugHandler(h Handler) (Handler, Option) { return registerHandler(h, false) }
+
+// testKEK is the key encryption key of every app the tests make that names none (fallbackKeys), so an app with a Secret field starts;
+// testKeys are its ciphers, for a store a test makes by hand.
+var (
+	testKEK     = []byte("0123456789abcdef0123456789abcdef")
+	testKeys, _ = model.NewKeys(testKEK)
+)
+
+func init() { fallbackKeys = testKeys }
+
+// withoutKEK takes away the key encryption key of the tests (fallbackKeys): an app that holds none.
+func withoutKEK() Option { return func(c *config) { c.keys = nil } }
 
 // withTuning gives the app the test seams t (tuneOf).
 func withTuning(t *tuning) Option { return func(c *config) { c.tune = t } }

@@ -404,6 +404,8 @@ func (r Resource) checkUniques() (ps []*Problem) {
 					fault("%q cannot be unique: a %s has no index", n, f.Type)
 				case Types[f.Type].Unindexed:
 					fault("%q cannot be indexed: a %s has no index", n, f.Type)
+				case f.Sealed():
+					fault("%q is Secret, so sealed at rest with a fresh nonce on every write: no index can find its value (a value only compared is a Digest)", n)
 				case f.Secret && kind == "Unique":
 					fault("%q is Secret: a conflict would say its value is taken", n)
 				}

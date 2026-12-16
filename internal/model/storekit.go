@@ -131,8 +131,11 @@ func (r Resource) Columns() []Column {
 	return cs
 }
 
-// columnType is the PostgreSQL type of the column of f.
+// columnType is the PostgreSQL type of the column of f: text for a sealed field, whatever its type (the column holds the seal of its value).
 func columnType(f Field) string {
+	if f.Sealed() {
+		return "text"
+	}
 	if sql := Types[f.Type].Sql; sql != nil {
 		return sql(f)
 	}

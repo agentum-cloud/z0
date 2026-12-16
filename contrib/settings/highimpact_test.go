@@ -82,7 +82,7 @@ func newHIWith(t *testing.T, db pg, schema z0.Interface, base []z0.Option, extra
 	if _, plain := schema.(settings.Setting); plain { // the plugin brings it
 		list = nil
 	}
-	app, err := z0.New(list, append(append(base, db.opt,
+	app, err := z0.New(list, append(append(base, db.opt, kek,
 		withSettings(rate, fixed, limit, marker), z0.WithAuth(aud, verifyHI, "https://idp.test"), withPublic(probeHI, "/probe")), extra...)...)
 	if err != nil {
 		t.Fatal(err)

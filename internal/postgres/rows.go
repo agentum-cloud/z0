@@ -18,16 +18,76 @@ import (
 )
 
 type table struct {
+	s          *Store
 	r          model.Resource
 	cols       map[string]bool     // column names
 	unique     map[string][]string // unique index name to its columns
 	name       string              // quoted
 	all        []string            // the columns sel selects, in the order of r.Columns()
 	sel        string              // SELECT <columns> FROM <table>
+	cut        []string            // all, with NULL in place of each sealed column: what a read that opens no Secret selects
+	selCut     string              // SELECT <cut> FROM <table>
 	insertHead string              // INSERT of the columns z0 writes, up to the VALUES
 	insert     string              // INSERT of the columns z0 writes, RETURNING every column
 	update     string              // UPDATE: every column z0 writes but id, WHERE id = $1, RETURNING every column
 	written    []int               // the positions in the columns of the ones z0 writes (a Generated field's is not)
+	sealed     []sealedCol         // the columns of the Secret fields, which hold seals
+}
+
+// sealedCol is the column of a sealed field: its position in the columns (and in a row read) and in the parameters of a write.
+type sealedCol struct {
+	f        model.Field
+	col, arg int
+}
+
+// sealArgs puts in args, the parameters of a write of rec, the seal of each Secret value of rec at its address (the resource, the field and the
+// id of rec), under the current key: a fresh nonce on every write, so a write never puts back seal bytes it read. A NULL stays NULL and needs
+// no key; a value with no key is model.ErrNoKEK, and the write stores nothing.
+// Law: Sealed.no_kek_fails_closed
+// Law: Sealed.id_text_collides (the id in its one canonical text, as a read gives it back)
+func (t *table) sealArgs(rec model.Record, args []any) error {
+	s, _ := rec["id"].(string)
+	id := model.CanonicalID(s)
+	for _, c := range t.sealed {
+		v := rec[c.f.Name]
+		if v == nil {
+			args[c.arg] = nil
+			continue
+		}
+		s, err := t.s.Keys.SealValue(t.r.Name, c.f.Name, id, v)
+		if err != nil {
+			return err
+		}
+		args[c.arg] = s
+	}
+	return nil
+}
+
+// record is the Record of a row read (vals in the order of the columns). A sealed column is opened when open says so, with the AAD of the row's
+// own address, never read as null when it does not open (a *model.SealError fails the read); otherwise its value is left out, never opened.
+// Law: Sealed.moved_row_refused
+func (t *table) record(vals []any, open bool) (model.Record, error) {
+	seals := make([]any, len(t.sealed))
+	for i, c := range t.sealed {
+		seals[i], vals[c.col] = vals[c.col], nil
+	}
+	rec := t.r.FromValues(vals)
+	if !open {
+		return rec, nil
+	}
+	id, _ := rec["id"].(string)
+	for i, c := range t.sealed {
+		s, ok := seals[i].(string)
+		if !ok {
+			continue
+		}
+		v, err := t.s.Keys.OpenValue(t.r.Name, c.f.Name, id, s)
+		if err != nil {
+			return nil, err
+		}
+		rec[c.f.Name] = v
+	}
+	return rec, nil
 }
 
 func (s *Store) table(resource string) (*table, error) {
@@ -81,7 +141,13 @@ func (tx *pgTx) getBy(resource, id, lock string) (model.Record, bool, error) {
 	if !ok {
 		return nil, false, nil
 	}
-	recs, err := t.rows(tx.ctx, tx.q, false, nil, t.sel+` WHERE "id" = $1`+lock, u)
+	// A write opens the Secret values: its Hook and the module's code see them, and it seals them again. A read-only transaction (a get or a
+	// list answered to a client, which cut them) neither selects nor opens them, so a seal that does not open fails no read.
+	sel := t.selCut
+	if tx.write {
+		sel = t.sel
+	}
+	recs, err := t.rows(tx.ctx, tx.q, false, tx.write, nil, sel+` WHERE "id" = $1`+lock, u)
 	if err != nil || len(recs) == 0 {
 		return nil, false, err
 	}
@@ -186,6 +252,9 @@ func (tx *pgTx) InsertIfAbsent(resource string, rec model.Record, key model.Uniq
 		args[i] = all[c]
 		param[t.r.Columns()[c].Name] = i + 1
 	}
+	if err := t.sealArgs(rec, args); err != nil {
+		return nil, false, err
+	}
 	live := model.LiveSQL
 	if key.Where != "" {
 		live = key.Where + " AND " + live
@@ -220,7 +289,10 @@ func (tx *pgTx) InsertIfAbsent(resource string, rec model.Record, key model.Uniq
 		if err != nil {
 			return nil, false, err
 		}
-		stored, made = t.r.FromValues(vals[:len(vals)-1]), vals[len(vals)-1] == true
+		if stored, err = t.record(vals[:len(vals)-1], true); err != nil {
+			return nil, false, err
+		}
+		made = vals[len(vals)-1] == true
 	}
 	if err := rows.Err(); err != nil {
 		return nil, false, t.fail(err)
@@ -350,7 +422,10 @@ func (t *table) store(tx *pgTx, sql string, rec model.Record) error {
 	for i, c := range t.written {
 		args[i] = all[c]
 	}
-	stored, err := t.rows(tx.ctx, tx.writer(), false, nil, sql, args...)
+	if err := t.sealArgs(rec, args); err != nil {
+		return err
+	}
+	stored, err := t.rows(tx.ctx, tx.writer(), false, true, nil, sql, args...)
 	if err != nil {
 		return t.fail(err)
 	}

@@ -63,6 +63,11 @@ type config struct {
 
 	searchFold func(string) string // WithSearchFold; nil is Unicode's
 
+	// keys are the key encryption keys of WithKeyEncryptionKey (nil: none), kekErr why they are refused, kekGiven how many times it was given
+	keys     *model.Keys
+	kekErr   error
+	kekGiven int
+
 	// spy is told of each request a rule is asked, before it answers: set only by the tests (withSpy, export_test.go)
 	spy func(context.Context, model.Request)
 	// tune is the test seams of the app: set only by the tests (withTuning, export_test.go); nil is the defaults
@@ -209,7 +214,7 @@ func (c config) specOptions(rs []model.Resource) []rest.Option {
 }
 
 func newConfig(opts []Option) config {
-	var c config
+	c := config{keys: fallbackKeys}
 	for _, o := range opts {
 		o(&c)
 	}
@@ -305,6 +310,7 @@ func (c config) check(rs []model.Resource) error {
 			return nil
 		},
 		c.anonErr,
+		c.kekFault,
 		func() error { return c.routeFault(rs) },
 		func() error { return c.pagesFault(rs) },
 		func() error { return c.docsFault(rs) },
