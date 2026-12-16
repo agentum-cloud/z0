@@ -8,16 +8,19 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
-	"testing/cryptotest"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // Each test names the rule of a Digest field it runs.
@@ -572,57 +575,74 @@ func TestThePurgeRetiresExpiredPendingKeysOnly(t *testing.T) {
 	})
 }
 
-// Go-must: a 23505 on the digest index is retried with a NEW draw, never answered 409. The random source is fixed by a seed: a first run
-// learns the value the create draws first, a second run holds a live row with the digest of that value, so the first attempt collides.
-// The Hook runs once per attempt: two runs of it show the retry happened (a vacuous pass is a one-attempt create).
+// Go-must: a 23505 on the digest index is retried with a NEW draw, never answered 409. The collision is made, not drawn: a trigger gives the
+// first insert of the create the digest of a held row, so that attempt meets the digest's unique index whatever value it drew, and keeps the
+// first 60 bits of the digest that attempt drew in a sequence (a setval is never rolled back). The Hook runs once per attempt: two runs of it
+// show the retry happened (a vacuous pass is a one-attempt create); the digest of the value shown is not the first attempt's.
 //
-//testhygiene:serial writes vaultForce, package state other tests share; writes vaultSeen, package state other tests share
+//testhygiene:serial writes vaultSeen, package state other tests share
 func TestADigestCollisionIsRetriedWithANewDraw(t *testing.T) {
-	create := func(t *testing.T, held string) (val string, attempts int, store model.Store) {
-		u, store := appOver(t, digestActor, DigestHooked{})
-		cryptotest.SetGlobalRandom(t, 7) // after the app is up: what it draws from here on is the same in both runs
-		if err := store.Do(t.Context(), func(tx model.Tx) error {
-			return tx.Insert("digest_hooked", model.NewRecord(model.Record{"name": "held", "token": held}, model.Stamp{At: time.Now(), By: "seed"}))
-		}); err != nil {
-			t.Fatal(err)
-		}
-		vaultSeen.Lock()
-		vaultSeen.token, vaultSeen.hint = nil, nil
-		vaultSeen.Unlock()
-		c, body := send(t, "POST", u+"/digest_hookeds", `{"name":"a"}`, "", person...)
-		val, _ = decode(t, body)["token"].(string)
-		if c != 201 || !keyShape.MatchString(val) {
-			t.Fatalf("create: %d %s, want 201 and a value", c, body)
-		}
-		vaultSeen.Lock()
-		defer vaultSeen.Unlock()
-		return val, len(vaultSeen.token), store
+	pgtest.Own(t) // the test adds a trigger and two sequences
+	schemas := []Interface{DigestHooked{}}
+	pool, err := pgxpool.New(t.Context(), fromDDL(t, seededDDL(t, schemas)))
+	if err != nil {
+		t.Fatal(err)
 	}
-	var first string
-	t.Run("learn the first draw", func(t *testing.T) {
-		var n int
-		if first, n, _ = create(t, model.DigestHex("none")); n != 1 {
-			t.Fatalf("%d attempts with no collision, want 1", n)
+	t.Cleanup(pool.Close)
+	held := model.DigestHex("held")
+	if _, err := pool.Exec(t.Context(), `CREATE SEQUENCE first_draw MINVALUE 0; CREATE SEQUENCE attempt;
+		CREATE FUNCTION collide() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			IF NEW.name = 'a' AND nextval('attempt') = 1 THEN
+				PERFORM setval('first_draw', ('x' || substr(NEW.token, 1, 15))::bit(60)::bigint);
+				NEW.token := '`+held+`';
+			END IF;
+			RETURN NEW; END $$;
+		CREATE TRIGGER collide BEFORE INSERT ON digest_hookeds FOR EACH ROW EXECUTE FUNCTION collide()`); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(schemas, append(allowAllSeed(schemas), WithPool(pool))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	ts := httptest.NewServer(digestActor(a))
+	t.Cleanup(ts.Close)
+	if err := a.store.Do(t.Context(), func(tx model.Tx) error {
+		return tx.Insert("digest_hooked", model.NewRecord(model.Record{"name": "held", "token": held}, model.Stamp{At: time.Now(), By: "seed"}))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	vaultSeen.Lock()
+	vaultSeen.token, vaultSeen.hint = nil, nil
+	vaultSeen.Unlock()
+	c, body := send(t, "POST", ts.URL+"/digest_hookeds", `{"name":"a"}`, "", person...)
+	val, _ := decode(t, body)["token"].(string)
+	if c != 201 || !keyShape.MatchString(val) {
+		t.Fatalf("create: %d %s, want 201 and a value", c, body)
+	}
+	vaultSeen.Lock()
+	n := len(vaultSeen.token)
+	vaultSeen.Unlock()
+	if n != 2 { // W5-I (18.6 L3): a resource with no previous digest is not probed; the unique index of the digest is the guard, a 23505 retried once
+		t.Fatalf("%d attempts, want 2: the first attempt should have met the held digest's unique index", n)
+	}
+	var first, shown int64
+	var set bool
+	if err := pool.QueryRow(t.Context(), `SELECT last_value, is_called, ('x' || substr($1, 1, 15))::bit(60)::bigint FROM first_draw`, model.DigestHex(val)).Scan(&first, &set, &shown); err != nil || !set {
+		t.Fatalf("the first attempt's draw was not kept (%v): the trigger did not make the collision", err)
+	}
+	if first == shown {
+		t.Errorf("the retry drew the same value again")
+	}
+	rows := storedRows(t, a.store, "digest_hooked")
+	if len(rows) != 2 {
+		t.Fatalf("%d rows, want the held one and the new one", len(rows))
+	}
+	for _, r := range rows {
+		if r["name"] == "a" && r["token"] != model.DigestHex(val) {
+			t.Errorf("stored %v, want the digest of the value shown (the retry's draw)", r["token"])
 		}
-	})
-	t.Run("collide with it", func(t *testing.T) {
-		val, n, store := create(t, model.DigestHex(first))
-		if n != 2 { // W5-I (18.6 L3): a resource with no previous digest is not probed; the unique index of the digest is the guard, a 23505 retried once
-			t.Fatalf("%d attempts, want 2: the first draw (%q) should have met the held digest's unique index", n, first)
-		}
-		if val == first {
-			t.Errorf("the retry drew the same value again")
-		}
-		rows := storedRows(t, store, "digest_hooked")
-		if len(rows) != 2 {
-			t.Fatalf("%d rows, want the held one and the new one", len(rows))
-		}
-		for _, r := range rows {
-			if r["name"] == "a" && r["token"] != model.DigestHex(val) {
-				t.Errorf("stored %v, want the digest of the value shown (the retry's draw)", r["token"])
-			}
-		}
-	})
+	}
 }
 
 // Go-must: a forced 40001 resets the holder. The Hook of the first activate (A) runs a whole second activate (B) before A draws its value,
