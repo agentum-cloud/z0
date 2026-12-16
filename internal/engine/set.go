@@ -82,17 +82,18 @@ func (h *Handle) WriteWhere(resource string, op model.Op, patch map[string]any, 
 	plan := make([]planned, 0, len(ids))
 	for _, id := range ids {
 		p := planned{ctx: begin(h.ctx, h.by), id: id}
-		var mk func(model.Record) (model.Record, error)
-		if op == model.OpPatch {
-			p.ctx = withBody(p.ctx, patch)
-			mk = func(old model.Record) (model.Record, error) {
-				if err := checkGenerated(r, old, patch); err != nil {
-					return nil, err
+		var mk func(model.Record, map[string]bool) (model.Record, error)
+		var body model.Record
+		if op == model.OpPatch { // as OpPatch: the caller's mask, then the guards on the body after the rule (finish)
+			p.ctx, body = withBody(p.ctx, patch), patch
+			mk = func(old model.Record, hidden map[string]bool) (model.Record, error) {
+				if errs := madeFaults(r, patch); errs != nil {
+					return nil, newInvalid(errs)
 				}
-				return mergeChecked(r, old, patch, h.by)
+				return mergeChecked(r, old, patch, h.by, hidden)
 			}
 		}
-		_, found, err := finish(p.ctx, h.tx, r, op, id, 0, mk, func(old, rec model.Record, rd *reader) (model.Record, bool, error) {
+		_, found, err := finish(p.ctx, h.tx, r, op, id, 0, body, mk, func(old, rec model.Record, rd *reader) (model.Record, bool, error) {
 			p.old, p.rec, p.rd = old, rec, rd
 			if op == model.OpDelete { // the children are read and queued on the snapshot; they are deleted after their parent, as a delete of one does
 				return nil, true, queueCascade(p.ctx, h.tx, r, id)
