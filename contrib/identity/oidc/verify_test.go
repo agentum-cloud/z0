@@ -250,8 +250,9 @@ func TestAKeySetThatDoesNotAnswerInTimeOrIsTooBig(t *testing.T) {
 	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
-	v, _ := verifierOf(t, p, WithHTTPClient(&http.Client{Timeout: 50 * time.Millisecond}))
-	p.jwksDelay.Store(int64(500 * time.Millisecond))
+	// the timeout covers the discovery too: one second, so a loaded machine still discovers; the key set waits ten times longer
+	v, _ := verifierOf(t, p, WithHTTPClient(&http.Client{Timeout: time.Second}))
+	p.jwksDelay.Store(int64(10 * time.Second))
 	outage(t, v, k.sign(t, p.claims()))
 
 	p.jwksDelay.Store(0)

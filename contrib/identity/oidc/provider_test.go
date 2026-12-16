@@ -83,7 +83,11 @@ func (p *provider) serve(w http.ResponseWriter, r *http.Request) {
 		})
 	case "/jwks":
 		p.jwksHits.Add(1)
-		time.Sleep(time.Duration(p.jwksDelay.Load()))
+		select { // a client that gave up ends the wait, so the server's Close does not wait for the delay
+		case <-time.After(time.Duration(p.jwksDelay.Load())):
+		case <-r.Context().Done():
+			return
+		}
 		if s := p.jwksStatus.Load(); s != 0 {
 			http.Error(w, "down", int(s))
 			return
