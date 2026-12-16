@@ -44,9 +44,9 @@ type sealedCol struct {
 // id of rec), under the current key: a fresh nonce on every write, so a write never puts back seal bytes it read. A NULL stays NULL and needs
 // no key; a value with no key is model.ErrNoKEK, and the write stores nothing. The id is in its one canonical text, as a read gives it back.
 // Law: Sealed.no_kek_fails_closed
-// Law: Sealed.id_text_collides
 func (t *table) sealArgs(rec model.Record, args []any) error {
 	s, _ := rec["id"].(string)
+	// Law: Sealed.id_text_collides
 	id := model.CanonicalID(s)
 	for _, c := range t.sealed {
 		v := rec[c.f.Name]

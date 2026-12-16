@@ -17,7 +17,7 @@ import (
 // stay exported for the app's own tables and wrapping.
 var appOptions = map[string]bool{
 	"WithPlugin": true, "WithSeed": true, "WithMiddleware": true, "WithAuth": true, "WithAnonymous": true, "WithPool": true,
-	"WithBasePath": true, "WithSearchFold": true, "WithRequestIDHeader": true, "WithResourceScopes": true,
+	"WithBasePath": true, "WithSearchFold": true, "WithRequestIDHeader": true, "WithResourceScopes": true, "WithKeyEncryptionKey": true,
 	"WithoutExplorer": true, "WithoutMCP": true,
 }
 
