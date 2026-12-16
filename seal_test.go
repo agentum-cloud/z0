@@ -109,7 +109,7 @@ func mkRec(t *testing.T, url, plural, body string) string {
 
 // Go-must 1, 4, 7: a Secret value is stored sealed, never as its text, in a text column whatever its type; it opens with the key and the
 // address of its own row; a NULL stays NULL. A write seals afresh: a patch of another field stores another seal of the same value, never
-// the bytes it read. No row of any table holds the key, in any encoding.
+// the bytes it read. No setting of the registry is the key, and no row of any table holds it, in any encoding.
 // Law: Sealed.dump_opens_nothing
 // Law: Sealed.kek_in_db_opens
 func TestSecretIsSealedAtRest(t *testing.T) {
@@ -150,6 +150,15 @@ func TestSecretIsSealedAtRest(t *testing.T) {
 	}
 	if p, _, err := testKeys.Open("kist", "pin", id, again); err != nil || string(p) != `"`+pinV+`"` {
 		t.Errorf("after a patch of another field the pin opens to %q %v", p, err)
+	}
+	decls := DeclaredSettings(a.Context(t.Context()))
+	if len(decls) == 0 {
+		t.Fatal("the app's context lists no setting: the check below would see nothing")
+	}
+	for _, s := range decls {
+		if k := strings.ToLower(s.Key); strings.Contains(k, "kek") || strings.Contains(k, "encryption") || strings.Contains(k, "seal") {
+			t.Errorf("the setting %s names the key encryption key: it is an option of the app, never a setting", s.Key)
+		}
 	}
 	var tables []string
 	rows, err := pool.Query(t.Context(), `SELECT quote_ident(table_name) FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`)

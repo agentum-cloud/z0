@@ -22,4 +22,7 @@ An application of `contrib/settings` whose policy is data: who reads and writes 
 The login of `login.go` is a trial: the bearer token names the caller (alice and bob are persons, carol is the one the `hide` row spares, viewer only reads, bot is
 an agent, viabot is alice acting through bot). Put your own login in its place.
 
+The app serves the settings resource, so it needs a key encryption key (`z0.WithKeyEncryptionKey`): 64 hex digits in `SHOP_KEK`, kept out
+of git. An approval request of the Redacted `shop.net.hosts` keeps the digest of its value sealed under it.
+
 `go test ./...` runs against PostgreSQL (`Z0_TEST_PG`, skipped when none answers).

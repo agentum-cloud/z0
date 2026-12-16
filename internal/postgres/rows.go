@@ -42,9 +42,9 @@ type sealedCol struct {
 
 // sealArgs puts in args, the parameters of a write of rec, the seal of each Secret value of rec at its address (the resource, the field and the
 // id of rec), under the current key: a fresh nonce on every write, so a write never puts back seal bytes it read. A NULL stays NULL and needs
-// no key; a value with no key is model.ErrNoKEK, and the write stores nothing.
+// no key; a value with no key is model.ErrNoKEK, and the write stores nothing. The id is in its one canonical text, as a read gives it back.
 // Law: Sealed.no_kek_fails_closed
-// Law: Sealed.id_text_collides (the id in its one canonical text, as a read gives it back)
+// Law: Sealed.id_text_collides
 func (t *table) sealArgs(rec model.Record, args []any) error {
 	s, _ := rec["id"].(string)
 	id := model.CanonicalID(s)
@@ -53,6 +53,9 @@ func (t *table) sealArgs(rec model.Record, args []any) error {
 		if v == nil {
 			args[c.arg] = nil
 			continue
+		}
+		if id == "" { // the address needs the id drawn before the seal: a seal at no id would open nowhere
+			return fmt.Errorf("postgres: the Secret %s of a %s record with no id cannot be sealed", c.f.Name, t.r.Name)
 		}
 		s, err := t.s.Keys.SealValue(t.r.Name, c.f.Name, id, v)
 		if err != nil {

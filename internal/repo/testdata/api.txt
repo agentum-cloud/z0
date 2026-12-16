@@ -38,6 +38,8 @@ func (a *App) Context(ctx context.Context) context.Context
 
 func (a *App) RefoldSearch(ctx context.Context, resource string) error
 
+func (a *App) Rewrap(ctx context.Context) (int, error)
+
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request)
 
 func As(p Principal) Authority
@@ -684,6 +686,8 @@ func WithAuth(resource string, verify Verifier, issuers ...string) Option
 func WithAuthority(ctx context.Context, auth Authority) context.Context
 
 func WithBasePath(path string) Option
+
+func WithKeyEncryptionKey(current []byte, previous ...[]byte) Option
 
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
 

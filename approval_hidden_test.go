@@ -129,7 +129,8 @@ func TestApprovalInputHoldsNoSecret(t *testing.T) {
 
 // Go-must 11 and D3 of the review: the secrets of a request are sealed at rest, as every Secret is: the column holds neither the digest
 // nor JSON, and opens with the key at the request's own address to the digests. D2: a request that hides a member but holds no secrets entry
-// for it (its secrets put to NULL by SQL) is refused at the run, 409, whatever value the run gives.
+// for it (its secrets sealed with no entry for the member, or put to NULL, by SQL) is refused at the run, 409, with the right value too.
+// A wrong value is a 409 as before: TestApprovalInputHoldsNoSecret.
 // Law: Sealed.dump_opens_nothing
 // Law: Sealed.no_kek_fails_closed
 func TestApprovalSecretsAreSealed(t *testing.T) {
@@ -151,12 +152,21 @@ func TestApprovalSecretsAreSealed(t *testing.T) {
 	if p, _, err := testKeys.Open(model.ResApprovalRequest, "secrets", r, raw); err != nil || !jsonEq(json.RawMessage(p), `{"pin":"`+digest+`"}`) {
 		t.Errorf("the secrets open to %s %v", p, err)
 	}
-	f.rawDo(func(tx pgx.Tx) error {
-		_, err := tx.Exec(f.t.Context(), `UPDATE approval_requests SET secrets = NULL WHERE id = $1`, r)
-		return err
-	})
-	code, b = f.do(apBob, "PATCH", "/pin_vaults/"+l, `{"pin":"`+pin+`"}`, "If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/pin_vaults/"+l)["version"]), "Approval-Request", r)
-	mustHave(t, "a run of a request that lost its secrets", code, b, 409, "approval_refused")
+	noEntry, err := testKeys.SealValue(model.ResApprovalRequest, "secrets", r, map[string]any{}) // sealed at its own address, with no entry for pin
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		v    any
+	}{{"a sealed secrets with no entry for the member", noEntry}, {"a NULL secrets", nil}} {
+		f.rawDo(func(tx pgx.Tx) error {
+			_, err := tx.Exec(f.t.Context(), `UPDATE approval_requests SET secrets = $2 WHERE id = $1`, r, c.v)
+			return err
+		})
+		code, b = f.do(apBob, "PATCH", "/pin_vaults/"+l, `{"pin":"`+pin+`"}`, "If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/pin_vaults/"+l)["version"]), "Approval-Request", r)
+		mustHave(t, "a run of a request with "+c.name, code, b, 409, "approval_refused")
+	}
 }
 
 // Law: ApprovalRequest.never_widens. The citation a write verified binds for that write's resource and principal alone: a question a Hook

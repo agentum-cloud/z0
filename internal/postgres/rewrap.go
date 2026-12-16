@@ -24,7 +24,9 @@ const rewrapBatch = 100
 // moves no version, writes no outbox row, and leaves no audit row (the audit trigger leaves a Secret out). A value that opens under no key given
 // (another key, or a seal moved from another address) is counted in unopened, by its address, and left as it is. A batch is one SERIALIZABLE
 // transaction, run again on 40001 (Run). It is safe to run again, and while the app serves.
-// Law: Sealed.rewrap_vs_rotate, Sealed.rewrap_complete, Sealed.rewrap_same_plain
+// Law: Sealed.rewrap_vs_rotate
+// Law: Sealed.rewrap_complete
+// Law: Sealed.rewrap_same_plain
 func (s *Store) Rewrap(ctx context.Context) (resealed int, unopened []string, err error) {
 	if s.Keys == nil {
 		return 0, nil, model.ErrNoKEK
