@@ -187,29 +187,37 @@ func TestADeadInstancesClaimIsReleased(t *testing.T) {
 	}
 }
 
-// Must 10: claimSQL is the one statement of the store that writes claimed_until other than to NULL (so every future lease is fenced by a live
-// instance; an extend of a lease, if one is built, carries the same fence).
+// Must 10: claimSQL is the one statement of the repository that writes claimed_until other than to NULL (so every future lease is fenced by a
+// live instance; an extend of a lease, if one is built, carries the same fence). Every non-test Go file from the repository's root is read: the
+// root package, internal, the contribs and the examples.
 func TestOnlyTheClaimWritesAFutureLease(t *testing.T) {
 	t.Parallel()
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	set := regexp.MustCompile(`claimed_until\s*=\s*([^\s,)]+)`)
 	var future []string
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
+	n := 0
+	err := filepath.WalkDir(filepath.Join("..", ".."), func(f string, d os.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules"):
+			return filepath.SkipDir
+		case d.IsDir() || !strings.HasSuffix(f, ".go") || strings.HasSuffix(f, "_test.go"):
+			return nil
 		}
 		b, err := os.ReadFile(f)
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
+		n++
 		for _, m := range set.FindAllStringSubmatch(string(b), -1) {
 			if m[1] != "NULL" {
 				future = append(future, f+": "+m[0])
 			}
 		}
+		return nil
+	})
+	if err != nil || n < 100 {
+		t.Fatalf("read %d Go files from the root (%v): the walk missed the repository", n, err)
 	}
 	if len(future) != 1 || !strings.Contains(postgres.ClaimSQLForTest(), "claimed_until = $2") || !strings.Contains(postgres.ClaimSQLForTest(), "beat_at >= now()") {
 		t.Errorf("the statements that write claimed_until other than NULL: %v, want the one of claimSQL, fenced", future)
