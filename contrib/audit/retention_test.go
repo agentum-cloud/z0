@@ -71,7 +71,7 @@ func TestEraseScrubsTheTrail(t *testing.T) {
 			}
 		}
 	}
-	if !changed(rs[0].Changes["title"]) || !changed(rs[0].Changes["body"]) || !changed(rs[0].Changes["pin"]) || !changed(rs[1].Changes["title"]) {
+	if _, pin := rs[0].Changes["pin"]; !changed(rs[0].Changes["title"]) || !changed(rs[0].Changes["body"]) || pin || !changed(rs[1].Changes["title"]) { // a Secret is never in the trail
 		t.Errorf("the names are not kept: %+v", rs[:2])
 	}
 	if strings.Contains(strings.Join(allChanges(rs), " "), "gone") || strings.Contains(strings.Join(allChanges(rs), " "), "b-one") {

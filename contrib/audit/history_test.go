@@ -133,16 +133,16 @@ func TestOnlyDecisionAndFlowOfCoreAreAudited(t *testing.T) {
 			t.Errorf("no trigger on %s", table)
 			continue
 		}
-		var user map[string]bool
+		var user []string
 		if err := json.Unmarshal([]byte(f), &user); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := user["active_version_id"]; !ok || user["id"] || len(user) < 4 {
+		if !slices.Contains(user, "active_version_id") || len(user) < 4 {
 			t.Errorf("%s keeps %s: want its user fields, active_version_id among them", table, f)
 		}
-		for name, secret := range user {
-			if secret || slices.Contains([]string{"id", "version", "created_at", "updated_at", "created_by", "created_kind", "created_via", "updated_by", "deleted_at", "deleted_by"}, name) {
-				t.Errorf("%s keeps %s (secret %v)", table, name, secret)
+		for _, name := range user {
+			if slices.Contains([]string{"id", "version", "created_at", "updated_at", "created_by", "created_kind", "created_via", "updated_by", "deleted_at", "deleted_by"}, name) {
+				t.Errorf("%s keeps %s", table, name)
 			}
 		}
 	}
