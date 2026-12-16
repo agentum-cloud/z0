@@ -329,3 +329,38 @@ func TestCloseLeavesTheRegistry(t *testing.T) {
 		t.Errorf("a heartbeat or the leave that succeeded wrote on stderr:\n%s", s)
 	}
 }
+
+// W6-OR must 4 on a start that fails after its first heartbeat (here the backfill of the folded text, which a trigger refuses): the start stops
+// the heartbeat and leaves the registry as Close does, so a process that never served leaves no entry that keeps its handlers' rows for B.
+func TestAStartThatFailsAfterItsFirstHeartbeatLeaves(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
+	tune := tuneOf(t)
+	tune.instanceBeat.Set(5 * time.Millisecond)
+	schemas := []Interface{Mug{}}
+	opts := append([]Option{hearAll(), withTuning(tune)}, allowAllSeed(schemas)...)
+	c := newConfig(append([]Option{pgStore(t, schemas, opts...)}, opts...))
+	if _, err := c.pool.Exec(t.Context(), `INSERT INTO mugs (id, version, created_at, updated_at, name, rank) VALUES (gen_random_uuid(), 1, now(), now(), 'old', 1);
+		CREATE FUNCTION no_fold() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no fold'; END $$;
+		CREATE TRIGGER no_fold BEFORE UPDATE ON mugs FOR EACH ROW EXECUTE FUNCTION no_fold()`); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := c.resources(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr syncBuffer
+	if a, err := newApp(t.Context(), rs, os.Getenv, &stderr, c); err == nil || !strings.Contains(err.Error(), "folded text") {
+		if a != nil {
+			a.Close()
+		}
+		t.Fatalf("a start whose backfill the trigger refuses: %v, want its error", err)
+	}
+	if got := entries(t, c.pool); len(got) != 0 {
+		t.Fatalf("the registry after the failed start: %v, want no entry", got)
+	}
+	time.Sleep(50 * time.Millisecond) // ten periods of the heartbeat
+	if got := entries(t, c.pool); len(got) != 0 {
+		t.Fatalf("a heartbeat after the failed start put back %v", got)
+	}
+}
