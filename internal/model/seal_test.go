@@ -32,6 +32,7 @@ func keysOf(t *testing.T, cur []byte, prev ...[]byte) *Keys {
 // with its own address alone.
 // Law: Sealed.enc_inj
 func TestSealFormAndAddress(t *testing.T) {
+	t.Parallel()
 	k := keysOf(t, kekA)
 	a, err := k.Seal("vault", "pin", sealID, []byte("1234"))
 	if err != nil {
@@ -59,6 +60,7 @@ func TestSealFormAndAddress(t *testing.T) {
 // with no separator, makes these pairs collide.
 // Law: Sealed.enc_inj
 func TestAADSeparatesAddresses(t *testing.T) {
+	t.Parallel()
 	pairs := [][2][3]string{
 		{{"ab", "c", sealID}, {"a", "bc", sealID}},
 		{{"a", "b_c", sealID}, {"a_b", "c", sealID}},
@@ -79,6 +81,7 @@ func TestAADSeparatesAddresses(t *testing.T) {
 // A previous key opens and the current key seals; a key that is neither opens nothing, whatever AAD it tries; no key seals nothing.
 // Law: Sealed.old_kek_opens_nothing
 func TestSealKeys(t *testing.T) {
+	t.Parallel()
 	old := keysOf(t, kekA)
 	s, _ := old.Seal("vault", "pin", sealID, []byte("x"))
 	rotated := keysOf(t, kekB, kekA)
@@ -111,6 +114,7 @@ func TestSealKeys(t *testing.T) {
 // A Record value goes through the seal as it is: a string, a number with its digits, a JSON document.
 // Law: Sealed.rewrap_same_plain
 func TestSealValueRoundTrip(t *testing.T) {
+	t.Parallel()
 	k := keysOf(t, kekA)
 	for _, v := range []any{"pin", json.Number("12345678901234567890.5"), true, map[string]any{"a": []any{json.Number("1"), "b"}}} {
 		s, err := k.SealValue("vault", "pin", sealID, v)
@@ -132,6 +136,7 @@ func TestSealValueRoundTrip(t *testing.T) {
 // Only a Secret field that is no Digest and no previous digest is sealed; its column is text whatever its type, and no index may name it.
 // Law: Sealed.dump_opens_nothing
 func TestSealedFieldsAndTheirIndexes(t *testing.T) {
+	t.Parallel()
 	sealed := Field{Name: "doc", Type: JSON, Secret: true, Optional: true}
 	digest := Field{Name: "digest", Type: String, Secret: true, Digest: true, DigestPrefix: "k_", Unique: true, Optional: true, MaxLength: DigestLen}
 	if !sealed.Sealed() || digest.Sealed() || (Field{Name: "p", Type: String, Secret: true, PreviousOf: "digest"}).Sealed() {
