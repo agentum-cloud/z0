@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	_ "embed"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"net"
@@ -85,7 +86,16 @@ func main() {
 	z0.Run(schemas, append(append([]z0.Option{id.Plugin()}, tables...),
 		z0.WithPool(pool),
 		z0.WithAuth(resource, id.Verify, id.Issuer()),
+		kek(),
 	)...)
+}
+
+// kek is the key encryption key of the app, 64 hex digits in APP_KEK: the private signing keys and the codes of the mail plugin are Secret fields,
+// sealed at rest under it, so the app needs one to serve. Keep it out of git (an .env file in development, the platform's secret manager in
+// production); with none, or one that is not 32 bytes, the start is refused and names why. migrate and ddl seal nothing and need none.
+func kek() z0.Option {
+	k, _ := hex.DecodeString(os.Getenv("APP_KEK"))
+	return z0.WithKeyEncryptionKey(k)
 }
 
 // sender is the Transport of the mail plugin, where a code goes: the SMTP server at Z0_SMTP_ADDR (default 127.0.0.1:1025, the Mailpit of compose.yaml, whose inbox is

@@ -453,6 +453,8 @@ func (r Resource) checkPredicate(u Unique) (ps []*Problem) {
 	switch {
 	case !ok:
 		fault("%q is neither a field nor an edge of the resource", u.Field)
+	case f.Sealed():
+		fault("%q is Secret, so sealed at rest: no SQL of the schema may name its column (a value only compared is a Digest)", u.Field)
 	case len(u.In) == 0 && !f.Optional:
 		fault("WhereNull(%q): the field is required, so it is never null", u.Field)
 	case len(u.In) > 0 && f.Enum == nil:

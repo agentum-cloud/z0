@@ -713,7 +713,7 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 				VALUES (gen_random_uuid(), 1, now(), now(), 'identity.token.reuse_grace', $1, 'active')`, stored); err != nil {
 				t.Fatal(err)
 			}
-			app, err := z0.New(append(r.m.Resources(), Note{}, SettingRow{}),
+			app, err := identity.NewApp(append(r.m.Resources(), Note{}, SettingRow{}),
 				r.m.Plugin(), z0.WithPool(r.pool), withSettingsResource("setting_rows"), z0.WithAuth(resource, r.m.Verify, r.m.Issuer())) // the rows are in force: the first app of the database took the seed
 			if err != nil {
 				t.Fatal(err)
@@ -773,7 +773,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 		return z0.Principal{Actor: mallory, Scopes: []string{"api_keys:create", "api_keys:activate"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person, so the trigger's claim check is what refuses it
 			Claims: map[string]any{"token_kind": "access", "token_id": tokID, "auth_time": time.Now().Unix()}}, nil
 	}
-	app, err := z0.New(append(r.m.Resources(), Note{}), r.m.Plugin(), z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")) // the rows are in force: the rig's app took the seed
+	app, err := identity.NewApp(append(r.m.Resources(), Note{}), r.m.Plugin(), z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")) // the rows are in force: the rig's app took the seed
 	if err != nil {
 		t.Fatal(err)
 	}

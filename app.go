@@ -138,10 +138,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	if err := c.check(rs); err != nil {
 		return nil, err
 	}
-	if err := c.kekNeed(rs); err != nil { // not in check: ddl and migrate seal nothing, and run without the key
-		return nil, wrongSetup(err)
-	}
-	pins, err := c.pinsOf(getenv("Z0_SETTINGS")) // after check: the declarations hold; before the API, whose document marks the pinned keys
+	pins, err := c.startPins(rs, getenv) // after check: the declarations hold; before the API, whose document marks the pinned keys
 	if err != nil {
 		return nil, wrongSetup(err)
 	}

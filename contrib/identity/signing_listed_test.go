@@ -22,19 +22,18 @@ func TestAHandListedSigningKeyServesOnlyTheModulesOwnDo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := map[string]any{"alg": "RS256", "status": "active", "kid": row.kid, "public_jwk": row.jwk, "private_enc": row.sealed, "not_before": "n"}
+	old := map[string]any{"alg": "RS256", "status": "active", "kid": row.kid, "public_jwk": row.jwk, "private_enc": row.private, "not_before": "n"}
 	req := func(op z0.Op, move string, handler string) z0.Request {
 		return z0.Request{Resource: "signing_key", Op: op, Action: move, Handler: handler, Old: old}
 	}
 
-	// The module's own Do: the Hook seals the key again (the module's rewrap), through a key listed by hand.
-	rec := maps.Clone(old)
-	if err := hook(own, req(z0.OpPatch, "rewrap", moduleName), rec); err != nil || rec["private_enc"] == old["private_enc"] {
-		t.Fatalf("the module's own write through a hand-listed key: %v, sealed again: %v", err, rec["private_enc"] != old["private_enc"])
+	// The module's own Do: a key listed by hand serves the module the context carries.
+	if got := (SigningKey{}).module(own, req(z0.OpPatch, "rotate", moduleName)); got != m {
+		t.Fatalf("the module's own write through a hand-listed key serves %v", got)
 	}
-	// an empty patch is no rewrap, even the module's own: the action is
+	// an empty patch is refused, even the module's own: a key changes by its life alone
 	if err := hook(own, req(z0.OpPatch, "", moduleName), maps.Clone(old)); err == nil {
-		t.Error("an empty patch of the module sealed the key again")
+		t.Error("an empty patch of the module was taken")
 	}
 
 	for name, c := range map[string]struct {

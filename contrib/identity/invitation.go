@@ -59,7 +59,7 @@ func (Invitation) Fields() []z0.Field {
 		z0.Enum("state").Values(invitePending, inviteAccepted, inviteExpired, inviteRevoked).Default(invitePending).Filter().Strict().Comment("pending until accepted, revoked or expired; each of those is final."),
 		z0.Time("expires_at").HookSet().Comment("The create's instant plus identity.invite.ttl; the accept refuses a token at or after it."),
 		z0.Time("sent_at").Optional().Immutable().Comment("When the mail was queued: set by the action send, once."),
-		z0.String("token_hash").MaxLen(64).Optional().Secret().HookSet().Comment("The SHA-256 of the token, in hex: set by send, null once the invitation is no longer pending. Never in an answer."),
+		z0.String("token_hash").Digest("").HookSet().Comment("The SHA-256 of the token, in hex: set by send, null once the invitation is no longer pending; the accept looks it up. Never in an answer."),
 	}
 }
 

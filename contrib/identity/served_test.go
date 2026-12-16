@@ -44,7 +44,7 @@ func operatorReady(pool *pgxpool.Pool) {
 func operatorOnly(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	_, self := z0.WithPlugin(z0.Plugin{Name: moduleName}) // the seed's rows name the handler, and a row naming none registered is refused
-	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{}, OAuthGrant{}}, z0.WithPool(pool), self,
+	app, err := NewApp([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{}, OAuthGrant{}}, z0.WithPool(pool), self,
 		z0.WithSeed([]byte(`[`+ShippedEntry("user")+`,`+ShippedEntry("oauth_client")+`]`)))
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func servedWith(m *Module, opts ...z0.Option) http.Handler {
 	var err error
 	for range 5 { // goroutines that race to make the app of one database lose the first start's writes (the seed, the key) with 40001 until the winner commits
 		all := append([]z0.Option{m.Plugin()}, append(slices.Clone(opts), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
-		if app, err = z0.New(m.Resources(), all...); !errors.Is(err, z0.ErrContention) {
+		if app, err = NewApp(m.Resources(), all...); !errors.Is(err, z0.ErrContention) {
 			break
 		}
 	}
@@ -114,9 +114,9 @@ var (
 	personWritesGrant = ShippedRow("oauth_grant", "identity-writes-grant")
 )
 
-// moduleKeysActions are the actions the module makes on signing_key: the add of the next key, the rotate, the retire the rotate queues and the
-// rewrap (the shipped row module-signs).
-const moduleKeysActions = `"create","rotate","retire","rewrap"`
+// moduleKeysActions are what the module does on signing_key: the add of the next key, the rotate, the retire the rotate queues and the get of
+// its private keys through core (the shipped row module-signs).
+const moduleKeysActions = `"create","rotate","retire","get"`
 
 // openRegistrationRow is the row an operator writes to open dynamic registration: a visitor (nobody signed in) creates a client.
 const openRegistrationRow = `{"key":"visitors-register","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`

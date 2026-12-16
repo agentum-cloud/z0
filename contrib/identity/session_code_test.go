@@ -23,7 +23,7 @@ func TestCodeRedeemAsked(t *testing.T) {
 	signed(t, m, "ann@example.com", goodPassword, true)
 	table := sessionSeedOf(`{"key":"login-required","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}}`)
 	verify := noTokens
-	app, err := z0.New(m.Resources(), append(m.optionsWithStart(), z0.WithSeed([]byte(table)), z0.WithSeed([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
+	app, err := NewApp(m.Resources(), append(m.optionsWithStart(), z0.WithSeed([]byte(table)), z0.WithSeed([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

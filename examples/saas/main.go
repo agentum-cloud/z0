@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -59,7 +60,15 @@ func main() {
 		log.Fatal(err)
 	}
 	defer id.Close()
-	z0.Run(schemas(), append(append([]z0.Option{id.Plugin()}, opts...), z0.WithPool(pool), z0.WithAuth(resource, id.Verify, id.Issuer()))...)
+	z0.Run(schemas(), append(append([]z0.Option{id.Plugin()}, opts...), z0.WithPool(pool), z0.WithAuth(resource, id.Verify, id.Issuer()), kek())...)
+}
+
+// kek is the key encryption key of the app, 64 hex digits in APP_KEK: the private signing keys and the codes of the mail plugin are Secret fields,
+// sealed at rest under it, so the app needs one to serve. Keep it out of git (an .env file in development, the platform's secret manager in
+// production); with none, or one that is not 32 bytes, the start is refused and names why. migrate and ddl seal nothing and need none.
+func kek() z0.Option {
+	k, _ := hex.DecodeString(os.Getenv("APP_KEK"))
+	return z0.WithKeyEncryptionKey(k)
 }
 
 // inviteMail is the handler that mails an invite (gap 1: z0 has no mail of its own). It reads the invite as the person who made it, through the

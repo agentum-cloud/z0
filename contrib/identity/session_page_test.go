@@ -38,7 +38,7 @@ func TestSessionDenyRowRefusesThePage(t *testing.T) {
 	}
 	table := sessionSeedOf(deny(x), deny(z))
 	verify := noTokens
-	app, err := z0.New(m.Resources(), append(m.optionsWithStart(), z0.WithSeed([]byte(table)), z0.WithSeed([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
+	app, err := NewApp(m.Resources(), append(m.optionsWithStart(), z0.WithSeed([]byte(table)), z0.WithSeed([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

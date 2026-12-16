@@ -170,7 +170,9 @@ func TestInviteAcceptMakesAVerifiedUserOnce(t *testing.T) {
 }
 
 // Law: Invite.token_ni. The clear token is in the Transport's message and nowhere else: no column of any table, once the mail is delivered (and
-// its code wiped), and the digest only in invitations.token_hash; no read of the API shows either.
+// its code wiped), and the digest only in invitations.token_hash (a Digest the Hook sets: stored as written, so the accept finds it by = $1); no
+// read of the API shows either.
+// Law: Sealed.dump_opens_nothing
 func TestInviteTokenLivesOnlyInTheMailCode(t *testing.T) {
 	t.Parallel()
 	r := newInviteRig(t, true)

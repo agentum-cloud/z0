@@ -38,6 +38,9 @@ const (
 	CoreOwner = "z0:core"
 )
 
+// DigestPattern is the Pattern of a Digest the Hook sets (Field.HookDigest): lowercase hex of 32 bytes, as DigestHex makes it.
+const DigestPattern = "[0-9a-f]{64}"
+
 // DigestPrefix is what a prefix of a Digest field must match.
 var DigestPrefix = regexp.MustCompile(`^[A-Za-z0-9_]{0,16}$`)
 

@@ -98,6 +98,11 @@ type Field struct {
 	// has none): the builder sets them, and a record that is a Digest field's with any other of these is refused when the schema is made.
 	Digest       bool
 	DigestPrefix string
+	// HookDigest means the module's Hook (or its own SQL) sets the value: the lowercase hex SHA-256 of a value it made itself, which it
+	// looks up by SQL (z0.String(name).Digest("").HookSet()). It is Secret (cut at every exit), HookSet, Optional, MaxLen 64 with the
+	// Pattern DigestPattern, never Unique, and stored as written: never sealed, so an index (Fields) may hold it. z0 neither makes nor
+	// shows its value: it has no activate, hint or previous digest.
+	HookDigest bool
 	// Hint, on a String field, names the Digest field whose value's first MaxLength characters (at most MaxHint) z0 puts here when it makes the
 	// value. It is Optional (NULL while the record is pending), is never written by a client, and is no Secret.
 	Hint string
@@ -446,6 +451,17 @@ func (f Field) digestFault() error {
 			return fmt.Errorf("a hint field is a plain String of the first characters of a Digest value: not Secret, Unique, Enum, Pattern, Generated or HookSet, and with no Default")
 		case !f.Optional || f.MaxLength < 1 || f.MaxLength > MaxHint:
 			return fmt.Errorf("a hint field is Optional (NULL while the record is pending) and its length is 1 to %d characters", MaxHint)
+		}
+		return nil
+	}
+	if f.HookDigest {
+		switch {
+		case f.Digest || f.DigestPrefix != "":
+			return fmt.Errorf("a Digest the Hook sets has no prefix: the module makes the value, z0 neither makes nor shows it")
+		case f.Type != String || !f.Secret || !f.HookSet || !f.Optional || f.Unique || f.MaxLength != DigestLen || f.Pattern != DigestPattern:
+			return fmt.Errorf("a Digest the Hook sets is a Secret, HookSet, Optional String of MaxLen(%d) and the Pattern %s, never Unique: z0.String(name).Digest(\"\").HookSet() sets them", DigestLen, DigestPattern)
+		case f.Filter || f.Sort || f.Default != nil || f.Enum != nil || f.Immutable || f.Generated || f.MinLength != 0:
+			return fmt.Errorf("a Digest the Hook sets cannot be Filter, Sort, Immutable or Generated, or have a Default, an Enum or a MinLen")
 		}
 		return nil
 	}

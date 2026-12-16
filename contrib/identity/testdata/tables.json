@@ -31,7 +31,7 @@
     {"key": "module-ends-cut-grants", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "delete"}, {"field": "$input.user_cut", "eq": 1}]}, "then": {"effect": "allow"}}
   ]}},
   {"name": "signing_key", "resource": "signing_key", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
-    {"key": "module-signs", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "in": ["create", "rotate", "retire", "rewrap"]}]}, "then": {"effect": "allow"}}
+    {"key": "module-signs", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "in": ["create", "rotate", "retire", "get"]}]}, "then": {"effect": "allow"}}
   ]}},
   {"name": "oauth_client", "resource": "oauth_client", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
     {"key": "module-deletes-clients", "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "delete"}]}, "then": {"effect": "allow"}},

@@ -15,8 +15,9 @@ import (
 // writes the cache itself, by SQL (a cache row is no record anybody edits: the fetch, the refresh and the prune are the only writers), and the API
 // reads it and ends one: the delete is an eviction. An evicted row is no longer served, so the next /authorize fetches the document again; the row
 // stays, soft-deleted, as the record of the last redirect addresses and scopes the consents were given to, which a document that returns is compared
-// with like any refetch (a changed document ends the consents). The prune deletes a row nothing stands on. The requester (the key of the address that
-// caused the fetch) is a Secret: no answer, event or audit row holds it. Who reads and who evicts is for the rows of the policy.
+// with like any refetch (a changed document ends the consents). The prune deletes a row nothing stands on. The requester (the digest of the key of the
+// address that caused the fetch, keyOf) is a Digest the module sets: no answer, event or audit row holds it, and no address is stored in clear. Who reads
+// and who evicts is for the rows of the policy.
 type ClientMetadata struct{ z0.Schema }
 
 // Plural: the resource is the cache of many documents, and "metadata" has no plural.
@@ -35,7 +36,7 @@ func (ClientMetadata) Fields() []z0.Field {
 		z0.Time("expires_at").Comment("When the cache ends the use without a fetch."),
 		z0.Time("stale_until").Comment("When the row stops being served at all (a document that cannot be fetched is used until then)."),
 		z0.Time("failed_at").Optional().Comment("When the last fetch failed for a reason of the server of the document; none when it succeeded."),
-		z0.String("requester").MaxLen(100).Secret().Comment("The key of the address (an IPv4 address, an IPv6 /64) whose request caused the fetch: the limit on the rows one address may have."),
+		z0.String("requester").Digest("").HookSet().Comment("The SHA-256, in hex, of the key of the address (an IPv4 address, an IPv6 /64) whose request caused the fetch: the limit on the rows one address may have. No address is stored in clear."),
 	}
 }
 

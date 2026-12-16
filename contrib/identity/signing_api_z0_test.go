@@ -232,48 +232,57 @@ func TestAKeyIsOnlyAddedAndRotated(t *testing.T) {
 	}
 }
 
-// The rewrap is the module's alone (z0.Handler.Only): under rows that allow every write of a key, a person's POST .../rewrap is 403 and an
-// empty PATCH is refused, and the sealed key stays as it was.
-func TestRewrapIsAnOnlyAction(t *testing.T) {
+// Go-must 12: the private key of a signing key is a Secret field, sealed by core. Its column holds core's seal (it opens with the app's key encryption
+// key at its own record, and it is no DER), no person reads it through the API even under rows that allow every read (a get, a list), the module
+// signs with a key it reads back through core alone (its memory dropped), and the same seal moved to another key's record refuses that read.
+// Law: Sealed.dump_opens_nothing
+// Law: Sealed.moved_row_refused
+func TestThePrivateKeyIsSealedByCoreAndNoPersonReadsIt(t *testing.T) {
 	t.Parallel()
 	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil, newKEK())
 	narrow(t, r.srv.URL, tableOf("signing_key", "", allowAllRow))
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	var id, sealed string
-	if err := r.pool.QueryRow(context.Background(), `SELECT id::text, private_enc FROM signing_keys WHERE status = 'active'`).Scan(&id, &sealed); err != nil {
+	var id, kid, stored string
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text, kid, private_enc FROM signing_keys WHERE status = 'active'`).Scan(&id, &kid, &stored); err != nil {
 		t.Fatal(err)
 	}
-	_, _, h := r.do(t, "GET", "/signing_keys/"+id, acc, "")
-	if c, out, _ := r.do(t, "POST", "/signing_keys/"+id+"/rewrap", acc, `{}`, "If-Match", h.Get("ETag")); c != 403 {
-		t.Errorf("a person's rewrap: %d %v, want 403", c, out)
+	der, err := identity.OpenAsCore("signing_key", "private_enc", id, stored)
+	if err != nil {
+		t.Fatalf("the column is not core's seal at its record: %v", err)
 	}
-	if c, out, _ := r.do(t, "PATCH", "/signing_keys/"+id, acc, `{}`, "If-Match", h.Get("ETag")); c < 400 {
-		t.Errorf("an empty patch: %d %v, want a refusal", c, out)
+	if b, _ := base64.StdEncoding.DecodeString(der.(string)); len(b) < 64 || strings.Contains(stored, der.(string)[:24]) {
+		t.Fatalf("the column holds the private key in the clear, or the seal holds no key")
 	}
-	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE id = '`+id+`' AND private_enc = '`+sealed+`'`); n != 1 {
-		t.Error("the key was sealed again")
+	if _, err := identity.OpenAsCore("signing_key", "private_enc", "00000000-0000-4000-8000-000000000001", stored); err == nil {
+		t.Error("the seal opens at another record")
 	}
-}
-
-// The Hook of an Only action runs before the Only refusal, so the rewrap case keeps its own guard (S2): a person's POST .../rewrap of a key
-// whose sealed private key does not open is 403, never the open's error, and the Hook did not open the key.
-func TestAPersonsRewrapIsRefusedBeforeTheKeyIsOpened(t *testing.T) {
-	t.Parallel()
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil, newKEK())
-	narrow(t, r.srv.URL, tableOf("signing_key", "", allowAllRow))
-	_, tk := r.user(t, "ann@example.com")
-	acc := s(tk, "access_token")
-	var id string
-	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM signing_keys WHERE status = 'active'`).Scan(&id); err != nil {
-		t.Fatal(err)
+	c, one, _ := r.do(t, "GET", "/signing_keys/"+id, acc, "")
+	if _, has := one["private_enc"]; c != 200 || has || one["kid"] != kid {
+		t.Errorf("a person's get: %d %v", c, one)
 	}
-	_, _, h := r.do(t, "GET", "/signing_keys/"+id, acc, "")
-	r.exec(t, `ALTER TABLE signing_keys DISABLE TRIGGER USER`)
-	r.exec(t, `UPDATE signing_keys SET private_enc = 'not-sealed' WHERE id = '`+id+`'`)
-	r.exec(t, `ALTER TABLE signing_keys ENABLE TRIGGER USER`)
-	if c, out, _ := r.do(t, "POST", "/signing_keys/"+id+"/rewrap", acc, `{}`, "If-Match", h.Get("ETag")); c != 403 {
-		t.Errorf("a person's rewrap of a key that does not open: %d %v, want 403 (the Hook opened the key before the refusal)", c, out)
+	c, list, _ := r.do(t, "GET", "/signing_keys", acc, "")
+	if body, _ := json.Marshal(list); c != 200 || strings.Contains(string(body), "private_enc") || !strings.Contains(string(body), kid) {
+		t.Errorf("a person's list: %d %s", c, body)
+	}
+	r.m.ForgetKeys()
+	ctx := r.app.Context(context.Background())
+	tok, err := r.m.SignIDToken(ctx, []byte(`{"iss":"http://localhost","sub":"ann"}`))
+	if h, _ := claimsOfJWS(t, tok); err != nil || h["kid"] != kid {
+		t.Fatalf("the module does not sign with the key it reads through core: %v %v", err, h)
+	}
+	// the seal of this key copied by SQL onto another key's record opens nowhere there: the module's read through core fails, naming the record
+	c, nxt, _ := r.do(t, "POST", "/signing_keys", acc, `{"alg":"RS256"}`)
+	if c != 201 {
+		t.Fatalf("create: %d %v", c, nxt)
+	}
+	r.exec(t, `UPDATE signing_keys SET private_enc = '`+stored+`' WHERE id = '`+s(nxt, "id")+`'`)
+	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE id = '`+s(nxt, "id")+`' AND private_enc = '`+stored+`'`); n != 1 {
+		t.Fatal("the copy was not written")
+	}
+	r.m.ForgetKeys()
+	if err := r.m.OpenKeys(ctx); err == nil || !strings.Contains(err.Error(), s(nxt, "id")) {
+		t.Errorf("a moved seal was read: %v", err)
 	}
 }
 

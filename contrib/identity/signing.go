@@ -5,9 +5,6 @@ package identity
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -30,8 +27,10 @@ import (
 )
 
 // SigningKey is the resource of the keys the module signs with (the table signing_keys). The API reads its public side: kid, alg,
-// public_jwk, status, not_before and retire_at, as the rows of the policy allow; private_enc, the private key sealed with the key
-// encryption key, is a Secret and is in no answer. Two writes come through the API, each judged by the rows: a create (POST with {"alg"}
+// public_jwk, status, not_before and retire_at, as the rows of the policy allow; private_enc, the private key, is a Secret: core seals it at
+// rest with the app's key encryption key (z0.WithKeyEncryptionKey), bound to the record, and it is in no answer. The module reads it through
+// core, in a z0.Do as its own handler (the row for its get of signing_key, a Need), and never sees the key encryption key. Two writes come
+// through the API, each judged by the rows: a create (POST with {"alg"}
 // only) adds the next key, which the Hook makes and seals, and the action rotate (next to active) makes it the signing one and retires the
 // active key in the same transaction by a queued action retire, which the rows must allow too. The module also makes and rotates keys itself
 // (the scheduled rotation, [Module.addNextKey] and [Module.rotateKey]), through the same engine as the module: the app writes its rows for $request.handler = identity
@@ -50,7 +49,7 @@ func (SigningKey) Fields() []z0.Field {
 		z0.String("kid").MaxLen(64).Unique().HookSet().Immutable().Comment("The id of the key: the thumbprint of its public key."),
 		z0.String("alg").MaxLen(10).Filter().Immutable().Comment("RS256 or ES256."),
 		z0.JSON("public_jwk").HookSet().Immutable().Comment("The public key as a JWK: what the JWKS lists."),
-		z0.String("private_enc").MaxLen(4000).Secret().HookSet().Comment("The private key, sealed with the key encryption key; never in an answer."),
+		z0.String("private_enc").MaxLen(4000).Secret().HookSet().Comment("The private key (its DER, in base64), sealed at rest by core with the key encryption key of the app; never in an answer."),
 		z0.Enum("status").Values("next", "active", "retired").Default("next").Strict().Filter().Comment("next: published and not signing; active: signing; retired: only verifies."),
 		z0.Time("not_before").HookSet().Immutable().Comment("A next key becomes active no earlier than this: the time clients and resource servers had to fetch it."),
 		z0.Time("retire_at").Optional().Comment("Of a retired key: when it leaves the JWKS."),
@@ -65,23 +64,16 @@ func (SigningKey) Indexes() []z0.Index {
 	return []z0.Index{z0.Unique("alg", "status").WhereIn("status", "active", "next").Deferred()}
 }
 
-// Actions: rotate makes the next key the signing one; retire is the step rotate queues for the active key, and no request makes it alone;
-// rewrap seals the private key again under the current key encryption key, the module's alone (signingOnly). It has no Input: the one
-// member it changes is private_enc, which is HookSet, so no body writes it and the Hook re-seals it; a HookSet change is no edit of the
-// request, so the engine asks the rows for the rewrap alone, not for a patch beside it. As an Input, private_enc would be an Only Input,
-// which a person's create could not set, and the create's Hook seals it.
+// Actions: rotate makes the next key the signing one; retire is the step rotate queues for the active key, and no request makes it alone. A
+// change of the key encryption key is core's rewrap (z0's `rewrap` command), which seals private_enc again in place: no action of the module.
 func (SigningKey) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("rotate").Sets("status", "active").From("next").Comment("Make the next key the signing one; the active key is retired in the same transaction."),
 		z0.Act("retire").Sets("status", "retired").From("active").Input("retire_at").Comment("Retire the active key: only as the step of a rotate."),
-		z0.Act("rewrap").Comment("Seal the private key again under the current key encryption key: the identity handler's alone."),
 	}
 }
 
-// signingOnly are the writes of a signing key the module alone makes (z0.Handler.Only): the rewrap.
-var signingOnly = []z0.Need{{Resource: "signing_key", Op: "rewrap"}}
-
-// moduleKey is the context key under which the module gives itself to the Do of its own key writes (the start, the scheduled rotation, the rewrap), so
+// moduleKey is the context key under which the module gives itself to the Do of its own key writes and reads (the start, the scheduled rotation), so
 // that a SigningKey listed by hand (the declaration `ddl` and `migrate` need before any module exists, m == nil) can still serve the module's
 // own Do. Only the module sets it; a request of the API, a flow, MCP or another module's Hook inside a Do never carries it.
 type moduleKey struct{}
@@ -117,38 +109,9 @@ func (s SigningKey) Hook() z0.Hook {
 				return errors.New("a key is retired by the rotate that makes another one active, never by itself")
 			}
 			return keepsKey(req, rec, "retire_at")
-		case req.Action == "rewrap": // the module's alone: Only refuses any other request, but after this Hook, so the Hook refuses it first and never opens the key
-			if req.Handler != moduleName {
-				return z0.ErrAsRule // a plain 403 where the rows allow: the 403 Only gives, before the Hook opens the key
-			}
-			return s.rewrap(ctx, req, rec)
 		}
 		return errors.New("a signing key is added and rotated, nothing else: it is never edited or deleted")
 	}
-}
-
-// rewrap is the action rewrap, the module's own (kek.go: rewrap): the body is empty and the Hook seals the private key again under
-// the current key encryption key. Nothing else of the key changes, its status included.
-func (s SigningKey) rewrap(ctx context.Context, req z0.Request, rec map[string]any) error {
-	m := s.module(ctx, req)
-	if m == nil {
-		return errNoProvider
-	}
-	if err := keepsKey(req, rec, "private_enc"); err != nil {
-		return err
-	}
-	if fmt.Sprint(req.Old["status"]) != fmt.Sprint(rec["status"]) {
-		return errors.New("status: a key never changes but by its life")
-	}
-	kid, alg, sealed := fmt.Sprint(req.Old["kid"]), fmt.Sprint(req.Old["alg"]), fmt.Sprint(req.Old["private_enc"])
-	plain, err := m.open(kid, alg, sealed)
-	if err != nil {
-		return err
-	}
-	if rec["private_enc"], err = m.seal(kid, alg, plain); err != nil {
-		return err
-	}
-	return nil
 }
 
 // keepsKey refuses a write that changes anything of the key but status and the fields named in free; kid, alg, public_jwk and not_before
@@ -218,7 +181,7 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	if err := json.Unmarshal([]byte(row.jwk), &jwk); err != nil {
 		return err
 	}
-	rec["kid"], rec["public_jwk"], rec["private_enc"] = row.kid, jwk, row.sealed
+	rec["kid"], rec["public_jwk"], rec["private_enc"] = row.kid, jwk, row.private // core seals private_enc in the write
 	notBefore := time.Unix(0, 0)
 	if age > 0 {
 		notBefore = req.At.Add(age)
@@ -251,27 +214,9 @@ var (
 	ErrKeyNotPublished   = errors.New("identity: the next key has not been published long enough: clients may not have fetched it yet")
 	ErrNextKeyExists     = errors.New("identity: a next key of this algorithm already exists")
 	ErrNoSigningKey      = errors.New("identity: there is no active signing key")
-	errNoProvider        = errors.New("identity: the provider is off: set Config.Issuer and WithKeyEncryptionKey")
+	errNoProvider        = errors.New("identity: the provider is off: set Config.Issuer")
 	errUnsupportedAlgSet = errors.New("identity: WithSigningAlgorithms takes RS256 and ES256 only")
 )
-
-// WithKeyEncryptionKey is the 32-byte key that seals the private signing keys at rest (AES-256-GCM). It is required when Config.Issuer is
-// set: the module refuses to start without it, and has no default. Keep it out of the database and out of the backups of it (an
-// environment variable, a file, a secret manager).
-// To change it, give the old one to [WithPreviousKeyEncryptionKeys] and start the app: the start seals again what the old one sealed (docs/identity.md, "Changing the key encryption key").
-func WithKeyEncryptionKey(key []byte) Option {
-	return func(o *options) { o.kek = slices.Clone(key) }
-}
-
-// WithPreviousKeyEncryptionKeys are key encryption keys of 32 bytes that only open: what one of them sealed is still read, and everything
-// new is sealed with the key of [WithKeyEncryptionKey], which they need. Drop them once the start has sealed everything again (the log line "identity: rewrap at the start" says how many rows it did).
-func WithPreviousKeyEncryptionKeys(keys ...[]byte) Option {
-	return func(o *options) {
-		for _, k := range keys {
-			o.previousKEKs = append(o.previousKEKs, slices.Clone(k))
-		}
-	}
-}
 
 // WithSigningAlgorithms lists the algorithms the module signs with, the first one first (default RS256 alone, which every OpenID client
 // must accept). ES256 may be added. Each has its own active key.
@@ -298,60 +243,10 @@ func WithJWKSMaxAge(d time.Duration) Option { return func(o *options) { o.jwksAg
 // WithRetiredKeyWindow is the default of the setting identity.keys.retired_window (24 hours): how long a retired key stays in the JWKS.
 func WithRetiredKeyWindow(d time.Duration) Option { return func(o *options) { o.retiredWindow = d } }
 
-// seal and open: AES-256-GCM, a random nonce for each row, and the kid and the algorithm as additional data, so a sealed key moved to
-// another row (another kid or algorithm) does not open. The first byte is the version of the format. seal uses the current key encryption
-// key; open tries it and then the previous ones (the authentication tag tells which one sealed, so a row names no key).
-const sealV1 = 1
-
-func (m *Module) seal(kid, alg string, plain []byte) (string, error) {
-	g, err := gcm(m.opt.kek)
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, g.NonceSize(), g.NonceSize()+1+len(plain)+g.Overhead())
-	_, _ = rand.Read(nonce) // never fails (Go 1.24)
-	out := append([]byte{sealV1}, nonce...)
-	out = g.Seal(out, nonce, plain, []byte(kid+"\x00"+alg))
-	return base64.StdEncoding.EncodeToString(out), nil
-}
-
-func (m *Module) open(kid, alg, sealed string) ([]byte, error) {
-	g, err := gcm(m.opt.kek)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := base64.StdEncoding.DecodeString(sealed)
-	if err != nil || len(raw) < 1+g.NonceSize()+g.Overhead() || raw[0] != sealV1 {
-		return nil, errors.New("identity: a sealed secret is not sealed as this module seals it")
-	}
-	nonce, box, aad := raw[1:1+g.NonceSize()], raw[1+g.NonceSize():], []byte(kid+"\x00"+alg)
-	plain, err := g.Open(nil, nonce, box, aad)
-	for i := 0; err != nil && i < len(m.opt.previousKEKs); i++ {
-		if g, err = gcm(m.opt.previousKEKs[i]); err == nil {
-			plain, err = g.Open(nil, nonce, box, aad)
-		}
-	}
-	if err != nil {
-		return nil, errors.New("identity: a sealed secret does not open with any key encryption key given (wrong key, or the row was moved)")
-	}
-	return plain, nil
-}
-
-func gcm(key []byte) (cipher.AEAD, error) {
-	if len(key) != 32 {
-		return nil, errNoProvider
-	}
-	b, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(b)
-}
-
 func (m *Module) algs() []string { return m.opt.algs }
 
-// insertKey writes a new key row in tx. The private key is sealed before the transaction (it can run many times).
-type keyRow struct{ kid, alg, jwk, sealed, status string }
+// keyRow is a new key: its kid, its algorithm, its public JWK and its private key (the DER in base64, which core seals in the write).
+type keyRow struct{ kid, alg, jwk, private, status string }
 
 // drawKey, when a test stores a function in it, draws the private keys of the module over pool in place of jose.Generate (the tests draw one
 // key per run for every database's first, and count the draws through it). Atomic: the requests of a module another test started go on drawing.
@@ -378,16 +273,18 @@ func (m *Module) newRow(alg, status string) (keyRow, error) {
 	if err != nil {
 		return keyRow{}, err
 	}
-	sealed, err := m.seal(p.KID, alg, der)
-	if err != nil {
-		return keyRow{}, err
-	}
-	return keyRow{p.KID, alg, string(jwk), sealed, status}, nil
+	m.opened.Store(p.KID, p) // the key this instance drew signs without a read: a kid that is never committed is never looked up
+	return keyRow{p.KID, alg, string(jwk), base64.StdEncoding.EncodeToString(der), status}, nil
 }
 
-// start is the Plugin.Start of the module: the first key of each algorithm that has no active one, then the rewrap under the current key encryption key. The app has checked the rows of the
-// module before it runs, on every start (a restart under rows that refuse the module fails there, naming them).
+// start is the Plugin.Start of the module: the keys that exist are opened first (with another key encryption key the start fails, and nothing
+// is written), then the first key of each algorithm that has no active one, then the rewrap of the second factors under the current key
+// encryption key of the module. The app has checked the rows of the module before it runs, on every start (a restart under rows that refuse
+// the module fails there, naming them).
 func (m *Module) start(ctx context.Context) error {
+	if err := m.openKeys(ctx); err != nil {
+		return err
+	}
 	for _, alg := range m.algs() {
 		if err := m.firstKey(ctx, alg); err != nil {
 			return fmt.Errorf("identity: the first signing key: %w", err)
@@ -615,46 +512,56 @@ func notPublished(err error) bool {
 	return ok && pe.Code == "P0001" && pe.Message == ErrKeyNotPublished.Error()
 }
 
-// private opens the sealed private key kid of alg with the key encryption key and parses it.
-func (m *Module) private(kid, alg, sealed string) (*jose.Private, error) {
-	der, err := m.open(kid, alg, sealed)
-	if err != nil {
-		return nil, err
-	}
-	return jose.ParsePrivate(der, alg, kid)
-}
-
-// openKeys opens every active and next key with the key encryption key, and keeps them for Sign. A key that does not open (another key
-// encryption key, a row moved to another kid) refuses the start: a module that went on would seal the next key under a key the others
-// cannot open, and the first rotation would leave every signer without a key.
-func (m *Module) openKeys(ctx context.Context) error {
-	type row struct{ kid, alg, sealed string }
-	var rows []row
-	err := m.serializable(ctx, true, func(tx pgx.Tx) error {
-		rows = rows[:0]
-		rs, err := tx.Query(ctx, `SELECT kid, alg, private_enc FROM signing_keys WHERE status IN ('active', 'next') AND deleted_at IS NULL`)
-		if err != nil {
-			return err
-		}
-		defer rs.Close()
-		for rs.Next() {
-			var r row
-			if err := rs.Scan(&r.kid, &r.alg, &r.sealed); err != nil {
+// readKeys reads the signing keys of status (active or next; of alg alone when alg is not "") through core, in a z0.Do as the module's own
+// handler: the store opens private_enc with the app's key encryption key, so the module gets the private key and never the key encryption key.
+// The app's rows admit the module's get of signing_key (a Need: the start refuses without the row). ctx is a context of the app (a request's,
+// or the start's). A value that does not open (another key encryption key, a value moved from another record) fails the read, naming the record.
+// Law: Sealed.moved_row_refused
+func (m *Module) readKeys(ctx context.Context, alg string, status ...string) ([]*jose.Private, error) {
+	var recs []map[string]any
+	err := z0.Do(m.signing(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error {
+		recs = recs[:0]
+		for _, s := range status {
+			conds := []z0.Filter{z0.Eq("status", s)}
+			if alg != "" {
+				conds = append(conds, z0.Eq("alg", alg))
+			}
+			got, err := tx.List("signing_key", 200, conds...)
+			if err != nil {
 				return err
 			}
-			rows = append(rows, r)
+			recs = append(recs, got...)
 		}
-		return rs.Err()
+		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("identity: %w", err)
+		return nil, fmt.Errorf("identity: the signing keys: %w", err)
 	}
-	for _, r := range rows {
-		p, err := m.private(r.kid, r.alg, r.sealed)
+	out := make([]*jose.Private, 0, len(recs))
+	for _, rec := range recs {
+		kid, alg, enc := fmt.Sprint(rec["kid"]), fmt.Sprint(rec["alg"]), fmt.Sprint(rec["private_enc"])
+		der, err := base64.StdEncoding.DecodeString(enc)
 		if err != nil {
-			return fmt.Errorf("identity: the key encryption key does not open signing key %s: %w", r.kid, err)
+			return nil, fmt.Errorf("identity: the private key of signing key %s is not base64", kid)
 		}
-		m.opened.Store(r.kid, p)
+		p, err := jose.ParsePrivate(der, alg, kid)
+		if err != nil {
+			return nil, fmt.Errorf("identity: signing key %s: %w", kid, err)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// openKeys opens every active and next key and keeps them for Sign. A key that does not open (another key encryption key, a value moved to
+// another record) refuses the start: a module that went on would leave the first rotation without a key that signs.
+func (m *Module) openKeys(ctx context.Context) error {
+	keys, err := m.readKeys(ctx, "", "active", "next")
+	if err != nil {
+		return err
+	}
+	for _, p := range keys {
+		m.opened.Store(p.KID, p)
 	}
 	return nil
 }

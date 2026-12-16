@@ -25,7 +25,7 @@ func reuseApp(t *testing.T, rows func(second cfx) string) (m *Module, pool *pgxp
 	first, second = newClient(t, pool, nil), newClient(t, pool, nil)
 	table := sessionSeedOf(rows(second))
 	verify := noTokens
-	app, err := z0.New(m.Resources(), append(m.optionsWithStart(), z0.WithSeed([]byte(table)), z0.WithSeed([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
+	app, err := NewApp(m.Resources(), append(m.optionsWithStart(), z0.WithSeed([]byte(table)), z0.WithSeed([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

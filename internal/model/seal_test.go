@@ -146,13 +146,57 @@ func TestSealedFieldsAndTheirIndexes(t *testing.T) {
 		t.Fatalf("the column of a sealed JSON field is %s, want text", columnType(sealed))
 	}
 	pin := Field{Name: "pin", Type: String, Secret: true}
+	optPin := Field{Name: "pin", Type: String, Secret: true, Optional: true}
 	for _, r := range []Resource{
 		{Name: "vault", Plural: "vaults", Fields: []Field{{Name: "n", Type: String}, pin}, Plain: [][]string{{"pin"}}},
 		{Name: "vault", Plural: "vaults", Fields: []Field{{Name: "n", Type: String}, pin}, Plain: [][]string{{"n", "pin"}}},
 		{Name: "vault", Plural: "vaults", Fields: []Field{{Name: "n", Type: String}, pin}, Uniques: []Unique{{Names: []string{"n", "pin"}}}},
+		{Name: "vault", Plural: "vaults", Fields: []Field{{Name: "n", Type: String}, optPin}, Uniques: []Unique{{Names: []string{"n"}, Field: "pin"}}}, // WhereNull: SQL names the column
 	} {
 		if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "sealed at rest") {
-			t.Errorf("an index on a Secret is taken: %v", err)
+			t.Errorf("an index or a predicate on a Secret is taken: %v", err)
+		}
+	}
+	for name, f := range map[string]Field{
+		"unique":  {Name: "pin", Type: String, Secret: true, Unique: true},
+		"an edge": {Name: "pin_id", Type: Ref, Target: "vault", Secret: true},
+	} {
+		if err := f.validateRules(); err == nil {
+			t.Errorf("a Secret that is %s is taken", name)
+		}
+	}
+}
+
+// Go-must 3: a Digest the Hook sets (HookDigest) is no sealed field: stored as written, a plain index may hold it; it is still cut as a Secret is.
+// One with a prefix, Unique, required, or without its Pattern or length is refused.
+// Law: Sealed.dump_opens_nothing
+func TestADigestTheHookSetsIsNotSealed(t *testing.T) {
+	t.Parallel()
+	d := Field{Name: "token_hash", Type: String, Secret: true, HookSet: true, Optional: true, HookDigest: true, MaxLength: DigestLen, Pattern: DigestPattern}
+	if d.Sealed() || columnType(d) == "" || d.validateRules() != nil {
+		t.Fatalf("a Digest the Hook sets is sealed, or refused: %v", d.validateRules())
+	}
+	r := Resource{Name: "invite", Plural: "invites", Fields: []Field{{Name: "n", Type: String}, d}, Plain: [][]string{{"token_hash"}}}
+	if err := r.Validate(); err != nil {
+		t.Fatalf("an index on a Digest the Hook sets is refused: %v", err)
+	}
+	if got := Hide(r, Record{"n": "a", "token_hash": DigestHex("x")}); got["token_hash"] != nil {
+		t.Error("a Digest the Hook sets is in an answer")
+	}
+	for name, edit := range map[string]func(*Field){
+		"a prefix":     func(f *Field) { f.DigestPrefix = "k_" },
+		"unique":       func(f *Field) { f.Unique = true },
+		"required":     func(f *Field) { f.Optional = false },
+		"no pattern":   func(f *Field) { f.Pattern = "" },
+		"longer":       func(f *Field) { f.MaxLength = 100 },
+		"not HookSet":  func(f *Field) { f.HookSet = false },
+		"not a Secret": func(f *Field) { f.Secret = false },
+		"filter":       func(f *Field) { f.Filter = true },
+	} {
+		f := d
+		edit(&f)
+		if f.validateRules() == nil {
+			t.Errorf("a Digest the Hook sets with %s is taken", name)
 		}
 	}
 }

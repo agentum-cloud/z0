@@ -202,7 +202,7 @@ func TestConsentAskedWithTheMergedRecord(t *testing.T) {
 func servedWithRows(t *testing.T, m *Module, res string, rows ...string) http.Handler {
 	t.Helper()
 	verify := noTokens
-	app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"), shippedFor(m, map[string][]func([]Row) []Row{res: {Rows(rows...)}}))
+	app, err := NewApp(m.Resources(), m.Plugin(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"), shippedFor(m, map[string][]func([]Row) []Row{res: {Rows(rows...)}}))
 	if err != nil {
 		t.Fatal(err)
 	}

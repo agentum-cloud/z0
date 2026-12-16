@@ -23,8 +23,12 @@ docker compose -p z0-identity-example up -d --wait       # PostgreSQL 18 on 127.
 for f in z0/migrations/*.sql; do                          # apply the migrations in the order of their names
   docker compose -p z0-identity-example exec -T db psql -U z0 -d z0 -v ON_ERROR_STOP=1 -q -1 < "$f"
 done
+export APP_KEK=$(openssl rand -hex 32)                     # the key encryption key: keep it (an .env file out of git); a new one opens nothing sealed before
 DATABASE_URL=postgres://z0:z0@127.0.0.1:5480/z0 go run .   # serves on http://localhost:8080; the mail goes to Mailpit
 ```
+
+The app's key encryption key is `APP_KEK`, 64 hex digits (`z0.WithKeyEncryptionKey`): the codes the mail plugin keeps and the private signing keys are
+Secret fields, sealed at rest under it, and the app does not serve without one.
 
 Everything below is typed in a second terminal. The app asks for `Z0_RESOURCE` (default `http://localhost:8080`): the address clients use, which is the
 audience of the tokens.

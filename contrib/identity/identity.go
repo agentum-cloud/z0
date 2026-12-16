@@ -231,9 +231,6 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if len(opt.previousKEKs) > 0 && (!isKEK(opt.kek) || slices.ContainsFunc(opt.previousKEKs, notKEK)) {
 		return nil, errors.New("identity: WithPreviousKeyEncryptionKeys needs WithKeyEncryptionKey, and every key is 32 bytes")
 	}
-	if cfg.Issuer != "" && !isKEK(opt.kek) {
-		return nil, errors.New("identity: Config.Issuer needs WithKeyEncryptionKey, 32 random bytes kept outside the database: the module has no default key")
-	}
 	if cfg.Issuer != "" {
 		var keys, prov, clientTrigger bool
 		if err := pool.QueryRow(ctx, `SELECT
@@ -277,14 +274,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if err != nil {
 		return nil, err
 	}
-	m.dummy = dummy
-	if m.provider() {
-		// The keys that exist are opened BEFORE a new one is made (by the start of the app, which runs after the rows check: [Module.Plugin]):
-		// with another key encryption key New refuses and nothing is written.
-		if err := m.openKeys(ctx); err != nil {
-			return nil, err
-		}
-	}
+	m.dummy = dummy // the signing keys that exist are opened by the start of the app (start), before a new one is made: through core, which holds the key encryption key
 	pctx, stop := context.WithCancel(context.Background())
 	m.stop, m.done = stop, make(chan struct{})
 	go func() { defer close(m.done); m.thr.prune(pctx, time.Minute) }()
@@ -332,7 +322,7 @@ func (m *Module) needs() []z0.Need {
 		{Resource: "signing_key", Op: z0.OpCreate},  // the scheduled rotation's next key
 		{Resource: "signing_key", Op: "rotate"},     // the scheduled rotation
 		{Resource: "signing_key", Op: "retire"},     // the retire of the active key that the Hook of a rotate queues
-		{Resource: "signing_key", Op: "rewrap"},     // the rewrap of the start: the sealed key sealed again under the current key encryption key (signingOnly)
+		{Resource: "signing_key", Op: z0.OpGet},     // the read of the private keys through core (readKeys), which opens private_enc: the module's handler alone
 	}...)
 }
 
@@ -352,7 +342,7 @@ func (m *Module) Plugin() z0.Option { return m.plug }
 func (m *Module) plugin() z0.Plugin {
 	only := slices.Concat(userOnly, inviteOnly, linkOnly)
 	if m.provider() {
-		only = slices.Concat(only, signingOnly, grantOnly)
+		only = slices.Concat(only, grantOnly)
 	}
 	p := z0.Plugin{
 		Name:    moduleName,

@@ -23,7 +23,7 @@ import (
 // of the next key, then the move rotate), after the app checked the rows of the module, on every start.
 
 // firstKeys gives m the first key of each algorithm without an app, as the start of an app does: the rig of the tests that sign with no app (a raw
-// insert of an active key). A key that exists is left alone.
+// insert of an active key, its private key sealed as core seals it under AppKEK). A key that exists is left alone.
 func firstKeys(t *testing.T, m *Module) {
 	t.Helper()
 	if !m.provider() {
@@ -42,14 +42,19 @@ func firstKeys(t *testing.T, m *Module) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		id := newUUID()
+		sealed, err := SealAsCore("signing_key", "private_enc", id, row.private)
+		if err != nil {
+			t.Fatal(err)
+		}
 		exec(t, m.pool, `INSERT INTO signing_keys (id, version, created_at, updated_at, kid, alg, public_jwk, private_enc, status, not_before)
-			VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, 'active', now())`, row.kid, row.alg, row.jwk, row.sealed)
+			VALUES ($5, 1, now(), now(), $1, $2, $3::jsonb, $4, 'active', now())`, row.kid, row.alg, row.jwk, sealed, id)
 	}
 }
 
 // startApp is m in an app over its pool that is not stored: the start of the app, as a replica makes it.
 func startApp(m *Module, opts ...z0.Option) (*z0.App, error) {
-	return z0.New(m.Resources(), append([]z0.Option{m.Plugin()}, append(opts, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, noTokens, "https://idp.example"))...)...)
+	return NewApp(m.Resources(), append([]z0.Option{m.Plugin()}, append(opts, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, noTokens, "https://idp.example"))...)...)
 }
 
 // keyHeard is heard of signing_key.
@@ -64,7 +69,7 @@ func rowsInForce(t *testing.T, pool *pgxpool.Pool, k []byte) {
 		t.Fatal(err)
 	}
 	verify := noTokens
-	app, err := z0.New(m.Resources(), append(m.options(), z0.WithSeed([]byte(sessionSeed)), z0.WithSeed([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...) // no start: no first key
+	app, err := NewApp(m.Resources(), append(m.options(), z0.WithSeed([]byte(sessionSeed)), z0.WithSeed([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...) // no start: no first key
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +181,7 @@ func TestARestartUnderDenyAllRowsFailsNamingThem(t *testing.T) {
 	if err == nil {
 		t.Fatal("a restart under rows that deny the module started")
 	}
-	for _, op := range []string{"create", "rotate", "retire", "rewrap"} {
+	for _, op := range []string{"create", "rotate", "retire", "get"} {
 		if !strings.Contains(err.Error(), "table of signing_key admits it to "+op) {
 			t.Errorf("the refusal does not name %s: %v", op, err)
 		}
@@ -384,7 +389,7 @@ func TestTheStartRotatesTheNextKeyAReplicaLeft(t *testing.T) {
 	}
 	t.Cleanup(left.Close)
 	verify := noTokens
-	noStart, err := z0.New(left.Resources(), append(left.options(), z0.WithPool(pool), z0.WithAuth(left.cfg.Resource, verify, "https://idp.example"))...) // no start: the replica stopped
+	noStart, err := NewApp(left.Resources(), append(left.options(), z0.WithPool(pool), z0.WithAuth(left.cfg.Resource, verify, "https://idp.example"))...) // no start: the replica stopped
 	if err != nil {
 		t.Fatal(err)
 	}

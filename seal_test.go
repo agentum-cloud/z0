@@ -34,9 +34,74 @@ type Tin struct{ Schema }
 
 func (Tin) Fields() []Field { return []Field{String("pin").Secret().Optional()} }
 
+// Invite holds a Digest its Hook sets: the hex SHA-256 of its name, or a value that is no digest for the name "bad".
+type Invite struct{ Schema }
+
+func (Invite) Fields() []Field {
+	return []Field{String("name"), String("token_hash").Digest("").HookSet()}
+}
+
+func (Invite) Indexes() []Index { return []Index{Fields("token_hash")} }
+
+func (Invite) Hook() Hook {
+	return func(_ context.Context, req Request, rec map[string]any) error {
+		if req.Op == OpCreate {
+			n, _ := rec["name"].(string)
+			rec["token_hash"] = model.DigestHex(n)
+			if n == "bad" {
+				rec["token_hash"] = "NOT-A-DIGEST"
+			}
+		}
+		return nil
+	}
+}
+
 func init() {
 	rowsOf[reflect.TypeOf(Kist{})] = "[" + allowRow + "]"
 	rowsOf[reflect.TypeOf(Tin{})] = "[" + allowRow + "]"
+	rowsOf[reflect.TypeOf(Invite{})] = "[" + allowRow + "]"
+}
+
+// Go-must 3: a Digest the Hook sets is no sealed Secret: the app runs it with no key encryption key, its column holds the digest as the Hook wrote
+// it, indexed, and SQL finds the record by it (= $1); it is cut at every exit as a Secret is (the create's answer, a get, a list), a body that names
+// it is refused, and a Hook value that is no lowercase hex SHA-256 refuses the write. The schema's refusals are TestSealedFieldsAndTheirIndexes.
+// Law: Sealed.dump_opens_nothing
+func TestADigestTheHookSetsIsStoredAsWrittenAndHidden(t *testing.T) {
+	t.Parallel()
+	a, ts := postgresApp(t, []Interface{Invite{}}, withoutKEK(), asAnn)
+	digest := model.DigestHex("door")
+	c, _, b := hdo(t, "POST", ts.URL+"/invites", `{"name":"door"}`)
+	if c != 201 || strings.Contains(b, "token_hash") || strings.Contains(b, digest) {
+		t.Fatalf("the create: %d %s", c, b)
+	}
+	id := idOf(t, b)
+	var stored, found string
+	var indexed bool
+	if err := a.store.(*postgres.Store).DoRaw(t.Context(), postgres.RunOptions{}, func(raw pgx.Tx, _ model.Tx) error {
+		if err := raw.QueryRow(t.Context(), `SELECT token_hash FROM invites WHERE id = $1`, id).Scan(&stored); err != nil {
+			return err
+		}
+		if err := raw.QueryRow(t.Context(), `SELECT id::text FROM invites WHERE token_hash = $1`, digest).Scan(&found); err != nil {
+			return err
+		}
+		return raw.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE tablename = 'invites' AND indexdef LIKE '%(token_hash)%')`).Scan(&indexed)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if stored != digest || found != id || !indexed {
+		t.Fatalf("the column holds %q (want %q), the lookup finds %q, indexed %v", stored, digest, found, indexed)
+	}
+	for _, path := range []string{"/invites/" + id, "/invites"} {
+		if c, _, b := hdo(t, "GET", ts.URL+path, ""); c != 200 || strings.Contains(b, "token_hash") || strings.Contains(b, digest) {
+			t.Errorf("GET %s: %d %s", path, c, b)
+		}
+	}
+	if c, _, b := hdo(t, "POST", ts.URL+"/invites", `{"name":"x","token_hash":"`+digest+`"}`); c != 400 {
+		t.Errorf("a body that names the digest: %d %s", c, b)
+	}
+	if c, _, b := hdo(t, "POST", ts.URL+"/invites", `{"name":"bad"}`); c/100 == 2 || strings.Contains(b, "NOT-A-DIGEST") {
+		t.Errorf("a Hook value that is no digest: %d %s", c, b)
+	}
 }
 
 // kekB is a second key encryption key: a rotation from testKEK to it.

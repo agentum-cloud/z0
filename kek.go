@@ -70,6 +70,15 @@ func (c config) kekNeed(rs []model.Resource) error {
 	return nil
 }
 
+// startPins is the pins of Z0_SETTINGS, after the key encryption key the resources need (kekNeed): both are faults of a start that serves, not of
+// the declarations, so ddl and migrate, which seal nothing, run without the key.
+func (c config) startPins(rs []model.Resource, getenv func(string) string) (pinSet, error) {
+	if err := c.kekNeed(rs); err != nil {
+		return nil, err
+	}
+	return c.pinsOf(getenv("Z0_SETTINGS"))
+}
+
 // Rewrap seals again, under the current key of [WithKeyEncryptionKey], every Secret value that one of its previous keys sealed: every field of
 // every resource the app runs (a plugin's and core's own), every record, deleted ones included. Each value is opened and sealed again at its
 // own address; the update sets that column alone and only where it still holds what was read, so it moves no version, writes no event and no

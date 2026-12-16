@@ -4,7 +4,13 @@
 package identity
 
 import (
+	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +27,64 @@ import (
 
 // The helpers of the internal tests, for the external ones.
 var NewDB = newDB
+
+// AppKEK is the key encryption key of the apps the tests build (z0.WithKeyEncryptionKey): a provider's signing_key.private_enc and the mail
+// plugin's code are Secret fields, sealed at rest by core, so such an app needs one to start.
+var AppKEK = bytes.Repeat([]byte{0x5a}, 32)
+
+// NewApp is z0.New with AppKEK: every app of the tests is built by it.
+func NewApp(schemas []z0.Interface, opts ...z0.Option) (*z0.App, error) {
+	return z0.New(schemas, append(slices.Clip(opts), z0.WithKeyEncryptionKey(AppKEK))...)
+}
+
+// coreAEAD is AES-256-GCM under AppKEK, as core seals and opens a Secret value (docs/schema.md, "Secret").
+func coreAEAD() cipher.AEAD {
+	b, err := aes.NewCipher(AppKEK)
+	if err != nil {
+		panic(err)
+	}
+	g, err := cipher.NewGCM(b)
+	if err != nil {
+		panic(err)
+	}
+	return g
+}
+
+// SealAsCore is the stored form core gives the Secret value v at the address resource, field and id under AppKEK (docs/schema.md, "Secret"): the
+// base64 of the version byte 1, a fresh 12-byte nonce and the AES-256-GCM box of the JSON of v, with resource NUL field NUL id as the additional
+// data. The rig that puts a signing key in by SQL, with no app, writes it so: the app's start then opens it as core opens its own.
+func SealAsCore(resource, field, id string, v any) (string, error) {
+	plain, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	g := coreAEAD()
+	out := make([]byte, 1+g.NonceSize())
+	out[0] = 1
+	_, _ = rand.Read(out[1:])
+	return base64.StdEncoding.EncodeToString(g.Seal(out, out[1:], plain, []byte(resource+"\x00"+field+"\x00"+id))), nil
+}
+
+// OpenAsCore is the value core reads from the stored form at the address under AppKEK: the way back of SealAsCore, a test's look at a column.
+func OpenAsCore(resource, field, id, stored string) (any, error) {
+	raw, err := base64.StdEncoding.DecodeString(stored)
+	g := coreAEAD()
+	if err != nil || len(raw) < 1+g.NonceSize()+g.Overhead() || raw[0] != 1 {
+		return nil, errors.New("not a seal of core")
+	}
+	plain, err := g.Open(nil, raw[1:1+g.NonceSize()], raw[1+g.NonceSize():], []byte(resource+"\x00"+field+"\x00"+id))
+	if err != nil {
+		return nil, err
+	}
+	var v any
+	return v, json.Unmarshal(plain, &v)
+}
+
+// ForgetKeys drops the private keys the module holds in memory, as a replica that has not signed yet: its next signature reads its key through core.
+func (m *Module) ForgetKeys() { m.opened.Clear() }
+
+// OpenKeys is the read of the active and next keys the start makes, through core; ctx is the app's.
+func (m *Module) OpenKeys(ctx context.Context) error { return m.openKeys(ctx) }
 
 // WithHandler and Heard are the doubles of a handler, for the external tests: one set.
 var WithHandler, Heard = withHandler, heard

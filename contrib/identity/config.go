@@ -37,8 +37,9 @@ type Config struct {
 	TrustedProxies []netip.Prefix
 	// Issuer turns the provider on: the address of this authorization server (RFC 8414), an https URL with no query, fragment or trailing
 	// slash, a path allowed (https://id.example.com, https://example.com/auth; http only for localhost). With it the module keeps signing keys,
-	// serves /.well-known/jwks.json and the RFC 8414 document, and refuses to start without [WithKeyEncryptionKey]. Empty (the default): none
-	// of that, and [Module.Issuer] is Resource + Prefix.
+	// serves /.well-known/jwks.json and the RFC 8414 document; their private keys are a Secret field sealed by core, so the app needs its key
+	// encryption key (z0.WithKeyEncryptionKey) and refuses to start without one. Empty (the default): none of that, and [Module.Issuer] is
+	// Resource + Prefix.
 	Issuer string
 }
 

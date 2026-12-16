@@ -45,13 +45,17 @@ func (r *docRig) rowID(t *testing.T) string {
 
 func asPerson(uid string) z0.Authority { return z0.As(z0.Principal{Actor: uid, Kind: z0.KindPerson}) }
 
-// Go test: a delete evicts: the answer shows no requester (a Secret), the row stays soft-deleted, and the next /authorize fetches the document again
-// and brings the row back as the one row of the address (not a second one).
+// Go test: a delete evicts: the answer shows no requester (a Digest the module sets: the hex SHA-256 of the key of the address, no address in clear),
+// the row stays soft-deleted, and the next /authorize fetches the document again and brings the row back as the one row of the address (not a second one).
+// Law: Sealed.dump_opens_nothing
 func TestAnEvictedDocumentIsFetchedAgainAndTheRowComesBack(t *testing.T) {
 	t.Parallel()
 	r, uid, _ := evictRig(t, evictorRow)
 	if r.hits.Load() != 1 || r.cached(t) != 1 {
 		t.Fatalf("after the first use: %d fetches, %d rows", r.hits.Load(), r.cached(t))
+	}
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND requester ~ '^[0-9a-f]{64}$' AND requester NOT LIKE '%192.0.2%'", r.id); n != 1 {
+		t.Errorf("the requester is not the digest of the key of the address: %d rows", n)
 	}
 	var answer map[string]any
 	err := z0.Do(appCtx(r.m), asPerson(uid), func(tx z0.Tx) (e error) {

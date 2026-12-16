@@ -4,10 +4,8 @@
 package identity
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -56,7 +54,7 @@ func kek(t *testing.T) []byte {
 	return k
 }
 
-// provider starts the module with the provider on, over pool, with a key encryption key of its own unless opts bring one.
+// provider starts the module with the provider on, over pool, with a key encryption key of its own (the second factors') unless opts bring one.
 func provider(t *testing.T, pool *pgxpool.Pool, issuer string, opts ...Option) *Module {
 	t.Helper()
 	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: issuer}, append([]Option{WithKeyEncryptionKey(kek(t))}, opts...)...)
@@ -88,21 +86,30 @@ func keysWhere(t *testing.T, pool *pgxpool.Pool, where string) (n int) {
 	return n
 }
 
+// The private signing keys are sealed by core with the app's key encryption key: the module needs none of its own for them, and the app of a
+// provider refuses to start without the app's, naming the field, and writes no key.
+// Law: Sealed.no_kek_fails_closed
 func TestProviderRefusesToStartWithoutAKeyEncryptionKey(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
-	for name, opts := range map[string][]Option{"none": nil, "short": {WithKeyEncryptionKey(make([]byte, 16))}} {
-		if _, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, opts...); err == nil || !strings.Contains(err.Error(), "WithKeyEncryptionKey") {
-			t.Errorf("%s: started, or the wrong error: %v", name, err)
+	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"})
+	if err != nil {
+		t.Fatalf("the module with no key encryption key of its own: %v", err)
+	}
+	t.Cleanup(m.Close)
+	if app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(pool), shippedFor(m, nil)); err == nil || !strings.Contains(err.Error(), "private_enc") || !strings.Contains(err.Error(), "WithKeyEncryptionKey") {
+		if app != nil {
+			app.Close()
 		}
+		t.Errorf("the app of a provider with no key encryption key: %v", err)
 	}
 	if n := keysWhere(t, pool, "true"); n != 0 {
 		t.Errorf("a refused start left %d keys", n)
 	}
 	// without an issuer there is no provider: no key is made, and the module starts as before
-	m := newModule(t, pool, nil)
-	if n := keysWhere(t, pool, "true"); n != 0 || len(publicRoutes(m)) != 10 {
-		t.Errorf("provider off: %d keys, %d public routes", n, len(publicRoutes(m)))
+	off := newModule(t, pool, nil)
+	if n := keysWhere(t, pool, "true"); n != 0 || len(publicRoutes(off)) != 10 {
+		t.Errorf("provider off: %d keys, %d public routes", n, len(publicRoutes(off)))
 	}
 }
 
@@ -122,55 +129,11 @@ func TestIssuerIsCheckedAtStart(t *testing.T) {
 
 // The two replicas, twenty replicas and slow deadlocks of the start: signing_start_test.go.
 
-func TestThePrivateKeyIsSealedAndBoundToItsKidAndKey(t *testing.T) {
+// A key row cannot be edited into another kid, and never goes back; its seal is core's (TestThePrivateKeyIsSealedByCoreAndNoPersonReadsIt).
+func TestAKeyRowIsNeverEditedIntoAnother(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
-	m := provider(t, pool, "https://id.example.com")
-	var kid, alg, sealed, jwk string
-	if err := pool.QueryRow(context.Background(), `SELECT kid, alg, private_enc, public_jwk::text FROM signing_keys`).Scan(&kid, &alg, &sealed, &jwk); err != nil {
-		t.Fatal(err)
-	}
-	der, err := m.open(kid, alg, sealed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := base64.StdEncoding.DecodeString(sealed)
-	if bytes.Contains(raw, der[:32]) || strings.Contains(sealed, base64.StdEncoding.EncodeToString(der[:24])) {
-		t.Error("the private key is in the row in the clear")
-	}
-	if _, err := jose.ParsePrivate(der, alg, kid); err != nil {
-		t.Fatal(err)
-	}
-	for name, f := range map[string]func() error{
-		"another kid": func() error { _, err := m.open("other", alg, sealed); return err },
-		"another alg": func() error { _, err := m.open(kid, "ES256", sealed); return err },
-		"tampered": func() error {
-			b := []byte(raw)
-			b[len(b)-1] ^= 1
-			_, err := m.open(kid, alg, base64.StdEncoding.EncodeToString(b))
-			return err
-		},
-		"truncated":   func() error { _, err := m.open(kid, alg, sealed[:20]); return err },
-		"another key": func() error { o := &Module{opt: options{kek: kek(t)}}; _, err := o.open(kid, alg, sealed); return err },
-		"not sealed":  func() error { _, err := m.open(kid, alg, "AAAA"); return err },
-		"wrong format": func() error {
-			b := []byte(raw)
-			b[0] = 2
-			_, err := m.open(kid, alg, base64.StdEncoding.EncodeToString(b))
-			return err
-		},
-	} {
-		if f() == nil {
-			t.Errorf("%s: the sealed key opened", name)
-		}
-	}
-	// a nonce for each row: two seals of one plaintext differ
-	a, _ := m.seal(kid, alg, der)
-	b, _ := m.seal(kid, alg, der)
-	if a == b {
-		t.Error("the nonce repeats")
-	}
-	// the row cannot be edited into another kid, and never goes back
+	provider(t, pool, "https://id.example.com")
 	for _, sql := range []string{`UPDATE signing_keys SET kid = 'x'`, `UPDATE signing_keys SET private_enc = 'x', kid = 'y'`, `UPDATE signing_keys SET private_enc = 'x', public_jwk = '{}'`, `UPDATE signing_keys SET status = 'next'`, `UPDATE signing_keys SET status = 'retired'`} {
 		if _, err := pool.Exec(context.Background(), sql); err == nil {
 			t.Errorf("%s was accepted", sql)
@@ -459,36 +422,44 @@ func TestTheStartRefusesADatabaseWithoutTheNotBeforeTrigger(t *testing.T) {
 	}
 }
 
+// An app whose key encryption key is another one than the one that sealed the keys refuses its start (the module's start reads the keys through
+// core first, which opens none) and writes no key, not even one of a second algorithm; the right key still starts it.
+// Law: Sealed.dump_opens_nothing
 func TestAWrongKeyEncryptionKeyRefusesTheStartAndWritesNoKey(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
-	right := kek(t)
-	first := provider(t, pool, "https://id.example.com", WithKeyEncryptionKey(right))
+	first := provider(t, pool, "https://id.example.com")
 	if _, err := first.AddNextKey(appCtx(first), "RS256"); err != nil {
 		t.Fatal(err)
 	}
 	before := keysWhere(t, pool, "true")
-	_, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(kek(t)))
-	if err == nil || !strings.Contains(err.Error(), "does not open signing key") {
-		t.Fatalf("a module with another key encryption key started: %v", err)
+	start := func(k []byte, opts ...Option) error {
+		m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, opts...)
+		if err != nil {
+			return err
+		}
+		defer m.Close()
+		app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithKeyEncryptionKey(k), z0.WithAuth(m.cfg.Resource, noTokens, "https://idp.example"))
+		if err == nil {
+			app.Close()
+		}
+		return err
+	}
+	if err := start(kek(t)); err == nil || !strings.Contains(err.Error(), "does not open") {
+		t.Fatalf("an app with another key encryption key started: %v", err)
 	}
 	if n := keysWhere(t, pool, "true"); n != before {
 		t.Errorf("%d rows, were %d", n, before)
 	}
-	// a refused start makes no key of a second algorithm either, and the right key still starts the module
-	if _, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(kek(t)), WithSigningAlgorithms("RS256", "ES256")); err == nil {
+	if err := start(kek(t), WithSigningAlgorithms("RS256", "ES256")); err == nil {
 		t.Fatal("started with another key")
 	}
 	if n := keysWhere(t, pool, "alg = 'ES256'"); n != 0 {
 		t.Errorf("a refused start made %d ES256 keys", n)
 	}
-	// the right key still starts the app, after the refused starts, and nothing it made is sealed under another key
-	again, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(right))
-	if err != nil {
-		t.Fatalf("the right key cannot start the module after a refused start: %v", err)
+	if err := start(AppKEK); err != nil {
+		t.Fatalf("the right key cannot start the app after a refused start: %v", err)
 	}
-	again.Close()
-	// the module that holds the right key still signs
 	if _, err := first.Sign(context.Background(), []byte(`{}`), "at+jwt"); err != nil {
 		t.Error(err)
 	}

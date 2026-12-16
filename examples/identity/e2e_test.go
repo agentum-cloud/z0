@@ -124,7 +124,7 @@ func startApp(t *testing.T, extra ...string) (base string, mail *mailbox, logs *
 	_ = l.Close()
 	base = "http://" + addr
 	app := exec.Command(bin)
-	app.Env = append(os.Environ(), "DATABASE_URL="+dbURL, "Z0_LISTEN="+addr, "Z0_RESOURCE="+base)
+	app.Env = append(os.Environ(), "DATABASE_URL="+dbURL, "Z0_LISTEN="+addr, "Z0_RESOURCE="+base, "APP_KEK="+strings.Repeat("5a", 32))
 	app.Env = append(app.Env, extra...)
 	stdout, _ := app.StdoutPipe()
 	logs = &logbuf{}

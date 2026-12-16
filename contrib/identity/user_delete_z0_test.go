@@ -33,7 +33,7 @@ func startWith(t *testing.T, userEdit ...func([]identity.Row) []identity.Row) er
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	app, err := z0.New(m.Resources(), append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()),
+	app, err := identity.NewApp(m.Resources(), append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()),
 		z0.WithSeed([]byte(identity.ShippedSeed(m, nil, map[string][]func([]identity.Row) []identity.Row{"user": userEdit}))))...)
 	if err == nil {
 		app.Close()

@@ -190,7 +190,7 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 	if sp.resources != nil {
 		resources = sp.resources(resources)
 	}
-	a, err := z0.New(append(resources, schemas...), all...)
+	a, err := identity.NewApp(append(resources, schemas...), all...)
 	if err != nil {
 		t.Fatal(err)
 	}

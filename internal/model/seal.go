@@ -17,8 +17,8 @@ import (
 // A Secret field is sealed at rest (Calvin, 2026-12-16): its column holds the seal of the value, never the value. The seal is AES-256-GCM under
 // the current key encryption key (KEK) of the app, a fresh random 96-bit nonce for each seal, and as additional data the address of the value:
 // the resource, the field and the record id. The column holds the text base64(version, nonce, sealed box). The store seals in the write and
-// opens in the read, inside core: a Hook and the module's code see the plain text, an answer never does (Hide). A Digest field and the previous
-// digest of one are cut as a Secret is but not sealed: they are compared, never read back, and SQL looks them up.
+// opens in the read, inside core: a Hook and the module's code see the plain text, an answer never does (Hide). A Digest field (z0's, or one
+// the Hook sets) and the previous digest of one are cut as a Secret is but not sealed: they are compared, never read back, and SQL looks them up.
 
 // KEKLen is the length of a key encryption key: AES-256.
 const KEKLen = 32
@@ -142,9 +142,10 @@ func (k *Keys) OpenValue(resource, field, id, stored string) (any, error) {
 	return v, nil
 }
 
-// Sealed says the field's column holds the seal of its value: a Secret field that is no Digest and no previous digest of one (those are cut as a
-// Secret is, stored as their digest, and looked up by SQL).
-func (f Field) Sealed() bool { return f.Secret && !f.Digest && f.PreviousOf == "" }
+// Sealed says the field's column holds the seal of its value: a Secret field that is no Digest (z0's or the Hook's) and no previous digest of one
+// (those are cut as a Secret is, stored as their digest, and looked up by SQL).
+// Law: Sealed.dump_opens_nothing
+func (f Field) Sealed() bool { return f.Secret && !f.Digest && !f.HookDigest && f.PreviousOf == "" }
 
 // SealedFields are the fields of r whose columns hold seals.
 func (r Resource) SealedFields() []Field {

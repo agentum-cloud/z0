@@ -478,7 +478,7 @@
                   "create",
                   "rotate",
                   "retire",
-                  "rewrap"
+                  "get"
                 ]
               }
             ]

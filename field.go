@@ -90,7 +90,11 @@ func (b *FieldBuilder) build() (model.Field, pos, error) {
 	case b.f.NotEdge && b.f.Comment == "":
 		return b.f, b.pos, errors.New("NotEdge needs a Comment that says what the value is, since its name ends like an edge's")
 	}
-	return b.f, b.pos, nil
+	f := b.f
+	if f.Digest && f.HookSet { // a Digest the Hook sets: the module makes the value and stores its digest, which z0 neither makes nor shows
+		f.Digest, f.HookDigest, f.Unique, f.Pattern = false, true, false, model.DigestPattern
+	}
+	return f, b.pos, nil
 }
 
 // newField is called by a builder that the user called, so the user is two frames up.
@@ -290,6 +294,13 @@ func (b *FieldBuilder) HookSet() *FieldBuilder { b.f.HookSet = true; return b }
 // is Secret, Unique, Optional (a pending record has no digest) and MaxLen 64; it cannot be Filter, Sort, Immutable, Generated or
 // HookSet or have a Default, an Enum or a MinLen; the prefix is up to 16 letters, digits and _; a resource has one Digest field. A
 // body that names it is 400 generated. Experimental.
+//
+// Digest("").HookSet() is a digest the module makes itself: its Hook (or its own SQL) sets the field to the lowercase hex SHA-256 of a
+// value it drew (64 characters, the Pattern [0-9a-f]{64}), and looks it up by SQL (WHERE col = $1). It is hidden as a Secret is, stored as
+// written (never sealed, so [Fields] may index it), Optional and not Unique; z0 neither makes nor shows its value, so it has no activate,
+// no hint and no previous digest, and a resource may have several. Use it for a value only compared, such as the digest of a token the
+// module mailed. Experimental.
+// Law: Sealed.dump_opens_nothing
 func (b *FieldBuilder) Digest(prefix string) *FieldBuilder {
 	if b.f.Type != model.String || b.enum {
 		b.err = errors.New("a Digest field is a String")

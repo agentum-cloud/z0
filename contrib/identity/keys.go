@@ -49,7 +49,7 @@ func (APIKey) Fields() []z0.Field {
 		z0.Enum("kind").Values(kindAgent, kindService).Optional().Immutable().Comment("What holds the key, declared at its mint: agent or service; none for a key made before the kind existed."),
 		z0.Enum("status").Values(statusPending, statusActive).Default(statusPending).Strict().Comment("pending: made, not yet activated by a person, no key exists; active: the key works. Moves by activate alone."),
 		z0.String("digest").Digest(prefixKey).Comment("The SHA-256 of the key, in hex: the key itself is shown once and kept nowhere."),
-		z0.String("minted_by_token").Secret().HookSet().Comment("The minter's access token at the mint, which a trigger finds live or refuses the key: always empty here."),
+		z0.String("minted_by_token").HookSet().Comment("The id of the minter's access token row at the mint, which a trigger finds live or refuses the key, then empties: always empty here. An id is no credential (a token is found by the digest of its value), so the field is no Secret."),
 	}
 }
 

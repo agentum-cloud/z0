@@ -73,7 +73,7 @@ func (d *deployRig) start(t *testing.T, owners string) (*tokRig, error) {
 
 // launch starts an app on the database of d with the Z0_OWNER now set; safe to call from several goroutines.
 func (d *deployRig) launch(t *testing.T) (*tokRig, error) {
-	app, err := z0.New(append(d.m.Resources(), Note{}), append(append([]z0.Option{d.m.Plugin()}, z0.WithPool(d.pool), z0.WithAuth(resource, withOwner(d.m.Verify), d.m.Issuer())), d.options()...)...)
+	app, err := identity.NewApp(append(d.m.Resources(), Note{}), append(append([]z0.Option{d.m.Plugin()}, z0.WithPool(d.pool), z0.WithAuth(resource, withOwner(d.m.Verify), d.m.Issuer())), d.options()...)...)
 	if err != nil {
 		return nil, err
 	}

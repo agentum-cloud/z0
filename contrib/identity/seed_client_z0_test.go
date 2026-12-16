@@ -37,7 +37,7 @@ func startSeeded(t *testing.T, pool *pgxpool.Pool, kek identity.Option, entries 
 	}
 	t.Cleanup(m.Close)
 	seed := identity.ShippedSeed(m, nil, map[string][]func([]identity.Row) []identity.Row{"oauth_client": clientEdit}, entries...)
-	app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithSeed([]byte(seed)))
+	app, err := identity.NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithSeed([]byte(seed)))
 	if err == nil {
 		app.Close()
 	}

@@ -35,6 +35,7 @@ func TestMain(m *testing.M) {
 // The deploy declares the owners of the decision tables by Z0_OWNER, as every app does.
 func init() {
 	_ = os.Setenv("Z0_OWNER", "owner@example.com") // the environment of the deploy, set once before any test runs; identity names owners by address
+	_ = os.Setenv("APP_KEK", "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a")
 }
 
 // postgres makes a database of its own on the PostgreSQL of Z0_TEST_PG from the DDL the app prints and the files of the identity module, and returns a
@@ -104,7 +105,7 @@ func start(t *testing.T, seed []byte) error {
 	defer id.Close()
 	auditPlugin := audit.Plugin()
 	_, mailPlugin := mail.New(sender)
-	app, err := z0.New(schemas(), id.Plugin(), auditPlugin, mailPlugin, z0.WithPool(pool), z0.WithSeed(seed))
+	app, err := z0.New(schemas(), id.Plugin(), auditPlugin, mailPlugin, z0.WithPool(pool), z0.WithSeed(seed), kek())
 	if err == nil {
 		app.Close()
 	}

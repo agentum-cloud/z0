@@ -277,9 +277,9 @@ func (m *Module) signWith(ctx context.Context, alg string, claims []byte, typ st
 	if !slices.Contains(m.algs(), alg) {
 		return "", ErrNoSigningKey
 	}
-	var kid, sealed string
+	var kid string // the kid alone by SQL: the private key is read through core (readKeys), never by SQL
 	err := m.serializable(ctx, true, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT kid, private_enc FROM signing_keys WHERE alg = $1 AND status = 'active' AND deleted_at IS NULL`, alg).Scan(&kid, &sealed)
+		return tx.QueryRow(ctx, `SELECT kid FROM signing_keys WHERE alg = $1 AND status = 'active' AND deleted_at IS NULL`, alg).Scan(&kid)
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -288,13 +288,17 @@ func (m *Module) signWith(ctx context.Context, alg string, claims []byte, typ st
 		return "", err
 	}
 	p, ok := m.opened.Load(kid)
-	if !ok {
-		priv, err := m.private(kid, alg, sealed)
+	if !ok { // a key another instance made: opened once, through core
+		keys, err := m.readKeys(ctx, alg, "active")
 		if err != nil {
 			return "", err
 		}
-		p = priv
-		m.opened.Store(kid, p)
+		for _, k := range keys {
+			m.opened.Store(k.KID, k)
+		}
+		if p, ok = m.opened.Load(kid); !ok {
+			return "", ErrNoSigningKey // rotated between the two reads: the next call signs with the new one
+		}
 	}
 	return p.(*jose.Private).Sign(claims, typ)
 }

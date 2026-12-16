@@ -548,11 +548,15 @@ func TestTheIDTokenHint_Spec_OIDC_Core_3_1_2_1_RFC8725(t *testing.T) {
 // signingKeyForTest returns the active private key of the module, for a test that forges what it signs.
 func (m *Module) signingKeyForTest(t *testing.T) (*jose.Private, string) {
 	t.Helper()
-	var kid, sealed, alg string
-	if err := m.pool.QueryRow(context.Background(), `SELECT kid, alg, private_enc FROM signing_keys WHERE status = 'active' AND alg = 'RS256'`).Scan(&kid, &alg, &sealed); err != nil {
+	var id, kid, sealed, alg string
+	if err := m.pool.QueryRow(context.Background(), `SELECT id::text, kid, alg, private_enc FROM signing_keys WHERE status = 'active' AND alg = 'RS256'`).Scan(&id, &kid, &alg, &sealed); err != nil {
 		t.Fatal(err)
 	}
-	der, err := m.open(kid, alg, sealed)
+	enc, err := OpenAsCore("signing_key", "private_enc", id, sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := base64.StdEncoding.DecodeString(enc.(string))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -566,7 +570,7 @@ func (m *Module) signingKeyForTest(t *testing.T) (*jose.Private, string) {
 // userinfoApp is a z0 app with the module's options and verifier: /userinfo goes through the real pipeline (token, audience).
 func userinfoApp(t *testing.T, m *Module, pool *pgxpool.Pool) http.Handler {
 	t.Helper()
-	app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth("https://api.example.com", m.Verify, m.Issuer()), shippedFor(m, nil))
+	app, err := NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth("https://api.example.com", m.Verify, m.Issuer()), shippedFor(m, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

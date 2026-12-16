@@ -3,19 +3,17 @@
 
 package identity
 
-// The change of the key encryption key: both keys open, only the current one seals, Rewrap re-seals every sealed row.
+// The change of the module's key encryption key (the second factors'): both keys open, only the current one seals, Rewrap re-seals every sealed row.
 
 import (
 	"context"
 	"crypto/rand"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
-	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -69,27 +67,18 @@ func totpWorks(t *testing.T, m *Module, id string, secret []byte) bool {
 	return ok
 }
 
-func signs(t *testing.T, m *Module) {
-	t.Helper()
-	m.opened.Clear() // as a replica that has not signed yet
-	if _, err := m.Sign(context.Background(), []byte(`{}`), "at+jwt"); err != nil {
-		t.Fatalf("sign: %v", err)
-	}
-}
-
-// everyRowOpensUnder fails unless every sealed row, of both tables, opens under k alone.
-func everyRowOpensUnder(t *testing.T, pool *pgxpool.Pool, k []byte) {
+// everyFactorOpensUnder fails unless every sealed second factor opens under k alone.
+func everyFactorOpensUnder(t *testing.T, pool *pgxpool.Pool, k []byte) {
 	t.Helper()
 	m := &Module{opt: options{kek: k}}
-	rows, err := pool.Query(context.Background(), `SELECT kid, alg, private_enc FROM signing_keys WHERE deleted_at IS NULL
-		UNION ALL SELECT user_id::text, 'totp', sealed FROM identity.mfa`)
+	rows, err := pool.Query(context.Background(), `SELECT user_id::text, sealed FROM identity.mfa`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var a, b, sealed string
-	if _, err := pgx.ForEachRow(rows, []any{&a, &b, &sealed}, func() error {
-		if _, err := m.open(a, b, sealed); err != nil {
-			t.Errorf("%s %s does not open under the new key alone", a, b)
+	var id, sealed string
+	if _, err := pgx.ForEachRow(rows, []any{&id, &sealed}, func() error {
+		if _, err := m.open(id, "totp", sealed); err != nil {
+			t.Errorf("the factor of %s does not open under the new key alone", id)
 		}
 		return nil
 	}); err != nil {
@@ -97,72 +86,32 @@ func everyRowOpensUnder(t *testing.T, pool *pgxpool.Pool, k []byte) {
 	}
 }
 
-// The switch from one key encryption key to another, on a database with a retired, a deleted, an active and a next signing key and a second
-// factor: a module with both keys signs and judges codes before the rewrap and after it, and afterwards the new key alone does.
+// The switch from one key encryption key of the module to another, with a second factor: the start of a module with both keys seals it again,
+// the codes are judged before and after, and afterwards the new key alone does. The signing keys are core's (private_enc is a Secret field):
+// the module's key never seals one, and core's rewrap is tested with core (TestRewrapAfterARotation).
 func TestRewrapMovesEveryRowToTheNewKey(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	pool := newDB(t, nil)
 	older, newer := kek(t), kek(t)
 	first := provider(t, pool, kekIssuer, WithKeyEncryptionKey(older), WithJWKSMaxAge(0))
-	for range 2 { // retired, then active
-		if _, err := first.AddNextKey(appCtx(first), "RS256"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := first.Rotate(appCtx(first), "RS256"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := first.AddNextKey(appCtx(first), "RS256"); err != nil {
-		t.Fatal(err)
-	}
-	exec(t, pool, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET deleted_at = now() WHERE kid = (SELECT kid FROM signing_keys WHERE status = 'retired' LIMIT 1); ALTER TABLE signing_keys ENABLE TRIGGER USER`)
 	id, secret := factor(t, first, "a@example.com")
-
-	touched := func() (v string) { // everything of a signing key row but the sealed value and its version
-		t.Helper()
-		if err := pool.QueryRow(ctx, `SELECT string_agg(concat_ws(' ', id, kid, alg, status, public_jwk::text, not_before, retire_at, deleted_at), ',' ORDER BY id) FROM signing_keys`).Scan(&v); err != nil {
-			t.Fatal(err)
-		}
-		return v
-	}
-	versions := func() (v int) {
-		t.Helper()
-		if err := pool.QueryRow(ctx, `SELECT sum(version) FROM signing_keys WHERE deleted_at IS NULL`).Scan(&v); err != nil {
-			t.Fatal(err)
-		}
-		return v
-	}
-	before, was := touched(), versions()
-	// the start of the module rewraps first: the keys go through the engine (a version for each, the deleted one is left alone), the factor is
-	// the module's private table
+	keys := text(t, pool, `SELECT string_agg(concat_ws(' ', id, version, private_enc), ',' ORDER BY id) FROM signing_keys`)
 	both := provider(t, pool, kekIssuer, WithKeyEncryptionKey(newer), WithPreviousKeyEncryptionKeys(kek(t), older))
-	signs(t, both)
+	appCtx(both) // the start of its app rewraps the factors
 	if !totpWorks(t, both, id, secret) {
 		t.Fatal("a code is refused after the start")
 	}
 	if n, unopened, err := both.Rewrap(appCtx(both)); err != nil || n != 0 || len(unopened) != 0 {
 		t.Fatalf("the start left rows to rewrap: %d %v %v", n, unopened, err)
 	}
-	if after := touched(); after != before {
-		t.Errorf("the rewrap changed more than the sealed value:\n%s\n%s", before, after)
+	if now := text(t, pool, `SELECT string_agg(concat_ws(' ', id, version, private_enc), ',' ORDER BY id) FROM signing_keys`); now != keys {
+		t.Errorf("the module's rewrap wrote a signing key:\n%s\n%s", keys, now)
 	}
-	if now := versions(); now != was+3 { // a version for each of the three keys that are not deleted
-		t.Errorf("the versions of the keys: %d, want %d", now, was+3)
-	}
-	everyRowOpensUnder(t, pool, newer)
-	signs(t, both)
-	if !totpWorks(t, both, id, secret) {
-		t.Error("a code is refused after the rewrap")
-	}
-	// the same plaintext: the new key alone signs and judges
+	everyFactorOpensUnder(t, pool, newer)
+	// the same plaintext: the new key alone judges
 	alone := provider(t, pool, kekIssuer, WithKeyEncryptionKey(newer))
-	signs(t, alone)
 	if !totpWorks(t, alone, id, secret) {
 		t.Error("a code is refused under the new key alone")
-	}
-	if _, err := New(ctx, pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: kekIssuer}, WithKeyEncryptionKey(older)); err == nil {
-		t.Error("the old key alone still starts the module")
 	}
 	// again: nothing left
 	if n, unopened, err := alone.Rewrap(appCtx(alone)); err != nil || n != 0 || len(unopened) != 0 {
@@ -191,7 +140,7 @@ func TestRewrapReportsWhatNoKeyOpensAndLeavesIt(t *testing.T) {
 	want := []string{"identity.mfa user " + moved, "identity.mfa user " + lost}
 	slices.Sort(want)
 	slices.Sort(unopened)
-	if err != nil || n != 0 || !slices.Equal(unopened, want) { // the start rewrapped the signing key and the good factor, the two that open
+	if err != nil || n != 0 || !slices.Equal(unopened, want) { // the start rewrapped the good factor, the one that opens
 		t.Fatalf("rewrap: %d %v %v, want %v", n, unopened, err, want)
 	}
 	if sealedOf(t, pool, moved) != wasMoved || sealedOf(t, pool, lost) != wasLost {
@@ -199,14 +148,12 @@ func TestRewrapReportsWhatNoKeyOpensAndLeavesIt(t *testing.T) {
 	}
 }
 
-// More rows than a batch, in an application without the provider (no table signing_keys).
+// More rows than a batch.
 func TestRewrapGoesThroughEveryBatch(t *testing.T) {
 	t.Parallel()
-	pgtest.Own(t) // the test drops a table
 	ctx := context.Background()
 	pool := newDB(t, nil)
 	older, newer := kek(t), kek(t)
-	exec(t, pool, `DROP TABLE signing_keys CASCADE`)
 	exec(t, pool, `INSERT INTO users (id, version, created_at, updated_at, email, email_key)
 		SELECT gen_random_uuid(), 1, now(), now(), 'u' || g || '@example.com', 'u' || g || '@example.com' FROM generate_series(1, $1::int) g`, 2*rewrapBatch+3)
 	m := &Module{pool: pool, opt: options{kek: older}}
@@ -304,31 +251,4 @@ func TestRewrapDoesNotOverwriteARowChangedUnderIt(t *testing.T) {
 	if sealedOf(t, pool, id) != changed {
 		t.Error("the rewrap overwrote the factor enrolled under it")
 	}
-}
-
-// A rotation between the read and the write of a rewrap: both land, the status of the rotation and the seal of the rewrap.
-func TestRewrapRacingARotationLosesNeither(t *testing.T) {
-	t.Parallel()
-	older, newer := kek(t), kek(t)
-	tr := &before{sql: "UPDATE", has: "signing_keys"}
-	pool := newDB(t, tr)
-	old := provider(t, pool, kekIssuer, WithKeyEncryptionKey(older), WithJWKSMaxAge(0))
-	both := provider(t, pool, kekIssuer, WithKeyEncryptionKey(newer), WithPreviousKeyEncryptionKeys(older), WithJWKSMaxAge(0)) // its start rewrapped the active key
-	next, err := old.AddNextKey(appCtx(old), "RS256")                                                                          // sealed with the old key, after that start: the one row left to rewrap
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rotated error
-	tr.f = func() { _, rotated = both.Rotate(appCtx(both), "RS256") }
-	tr.on.Store(true)
-	n, unopened, err := both.Rewrap(appCtx(both))
-	if err != nil || rotated != nil || n > 1 || len(unopened) != 0 || tr.on.Load() { // the rewrap writes the one row, or finds it sealed again by the rotate
-		t.Fatalf("rewrap: %d %v %v; rotate: %v (ran: %v)", n, unopened, err, rotated, !tr.on.Load())
-	}
-	got := text(t, pool, `SELECT string_agg(status || ':' || (kid = $1)::text, ' ' ORDER BY status) FROM signing_keys`, next)
-	if want := fmt.Sprintf("%s %s", "active:true", "retired:false"); got != want {
-		t.Errorf("keys %q, want %q", got, want)
-	}
-	everyRowOpensUnder(t, pool, newer)
-	signs(t, both)
 }
