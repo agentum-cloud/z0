@@ -443,6 +443,7 @@ func TestACascadeEndsWithItsRequestsContextAndWritesNothing(t *testing.T) {
 // pendingOf claims every outbox row of the handler h and answers how many there were.
 func pendingOf(t *testing.T, s model.Store) (n int) {
 	t.Helper()
+	testdb.Runs(t, s, "h") // the claims below are fenced by a live instance that runs h
 	for {
 		ok := false
 		if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
