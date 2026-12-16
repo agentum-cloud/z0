@@ -179,6 +179,7 @@ func TestServeOnADatabaseWithoutTheOutboxTableRefusesWhenAHandlerIsRegistered(t 
 // W6-OR must 1: the registry of the instances is core's beside the outbox, and the start check refuses a database without it.
 func TestServeOnADatabaseWithoutTheRegistryOfTheInstancesRefuses(t *testing.T) {
 	t.Parallel()
+	pgtest.Own(t) // the test drops a table
 	u := applied(t)
 	var o, e syncBuffer
 	exec(t, u, "DROP TABLE z0_outbox_instances")

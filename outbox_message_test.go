@@ -17,6 +17,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // obFix is an app of core's tables open to every request but the table of outbox_message, which a test gives, over a database it can write.
@@ -222,6 +223,7 @@ func hearAll() Option {
 // answers the app, its config, the pool and what the app wrote on stderr. tune is the test seams of the app (its heartbeat).
 func regApp(t *testing.T, tune *tuning) (*App, config, *pgxpool.Pool, *syncBuffer) {
 	t.Helper()
+	pgtest.Own(t) // the test adds a trigger
 	opts := append([]Option{WithAuth(authRes, apVerify, "https://idp.example.com"), hearAll(), withTuning(tune)}, seedTables(append(openTables(), table{outboxMessage{}, allowAll()})...)...)
 	schemas := []Interface{Bare{}}
 	c := newConfig(append([]Option{pgStore(t, schemas, opts...)}, opts...))
