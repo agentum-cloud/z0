@@ -180,15 +180,7 @@ func TestARefusedCallIsNeverKept(t *testing.T) {
 		if code, m := w.call("POST", "/flow_versions", stale); code != 422 || !strings.Contains(toJSON(m), "bad_code") {
 			t.Errorf("a save that expects stale_record: %d %v", code, m)
 		}
-	})
-	row := map[string]any{"status": fl.StepFailed, "outcome": map[string]any{"no": map[string]any{"status": 403, "code": fl.CallNotAllowed}}}
-	if out, kept := fl.Kept(fl.Step{Expect: []string{fl.CallNotAllowed}}, row); kept {
-		t.Errorf("a refused call is kept: %v", out)
-	}
-	row["outcome"] = map[string]any{"no": map[string]any{"status": 409, "code": "unique_conflict"}}
-	if _, kept := fl.Kept(fl.Step{Expect: []string{"unique_conflict"}}, row); !kept {
-		t.Error("an expected refusal of a sent call is not kept")
-	}
+	}) // a row of such a call is never kept: internal/flow TestARefusedCallIsNeverKept
 }
 
 // TestNoClientWritesWhyOrNode: a patch or a move that writes node or why is refused; the engine's rows are the only writer.

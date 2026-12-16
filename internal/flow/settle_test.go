@@ -563,3 +563,16 @@ func TestTheBoundsOfADue(t *testing.T) {
 		}
 	}
 }
+
+// TestARefusedCallIsNeverKept: a row of a call the rules refused before it was sent is never kept, whatever `expect` lists, so neither a flow nor a
+// settle's reading walks past it; an expected refusal of a sent call is kept as its code.
+func TestARefusedCallIsNeverKept(t *testing.T) {
+	row := map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"status": 403, "code": CallNotAllowed}}}
+	if out, kept := Kept(Step{Expect: []string{CallNotAllowed}}, row); kept {
+		t.Errorf("a refused call is kept: %v", out)
+	}
+	row["outcome"] = map[string]any{"no": map[string]any{"status": 409, "code": "unique_conflict"}}
+	if out, kept := Kept(Step{Expect: []string{"unique_conflict"}}, row); !kept || out["code"] != "unique_conflict" {
+		t.Errorf("an expected refusal of a sent call: %v %v", out, kept)
+	}
+}
