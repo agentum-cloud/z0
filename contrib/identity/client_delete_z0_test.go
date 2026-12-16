@@ -250,11 +250,17 @@ func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *tes
 // 18.7 (SetWrite, no cap of writes): the grants of a client are the set of its cascade, so the delete of a client ends every one of them whatever their
 // number, the old cap of a thousand writes and past it: 999, 1000 and 1001 live grants all go with the client, in its one transaction. The rig makes
 // two grants already.
+//
+// Serial, and the subtests one after another: the delete reads and writes what the rig's own transactions just read and wrote (the policy tables,
+// the grants, the tokens). Under the load of a gate, PostgreSQL's snapshot xmin is held back by the transactions of other databases, so those
+// committed rig transactions still count as concurrent and, summarized once the cluster holds too many, end the delete with a 40001 ("identification
+// as a pivot, with conflict out to old committed transaction"): a false positive of SSI, which z0 answers by running the write again. Three such
+// deletes in parallel with the package made each first try last 5 to 12 s, past the 2 s budget, and the one 40001 was final (ErrTimeout).
+//
+//testhygiene:serial one delete of a thousand grants at a time: its first try must fit RetryBudget, so that a false 40001 is run again
 func TestAClientWithExactlyTheCapOfGrantsIsRefusedWithTheReferencedError(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct{ more, live int }{{997, 999}, {998, 1000}, {999, 1001}} {
 		t.Run(fmt.Sprint(tc.live), func(t *testing.T) {
-			t.Parallel()
 			m, pool, c, ann := deleteRig(t, personEndsAnyGrant)
 			manyGrants(t, pool, ann, c.id, tc.more)
 			if err := deleteClientAsPerson(t, m, ann, c.id); err != nil {

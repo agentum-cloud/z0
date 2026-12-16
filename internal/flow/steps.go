@@ -351,7 +351,10 @@ func endedAtCreate(rec map[string]any) bool {
 	return false
 }
 
-// delayOver refuses the end of a delay step before its time by the database's clock: the instant the step was made, plus the delay.
+// delayOver refuses the end of a delay step before its time by the database's clock (the instant the step was made, plus the delay), and while its
+// run, as this transaction reads it, is not running: a timer that read the run running before a pause committed ends nothing (a paused run settles
+// nothing; it ends at resume). The answer of a call is no delay and is recorded whatever the run's state.
+// Law: FlowMoves2.paused_sends_nothing
 func delayOver(ctx context.Context, req model.Request) error {
 	rd := model.ReaderFrom(ctx)
 	run, ok, err := rd.Get(ResRun, versionlife.Str(req.Old, "flow_run_id"))
@@ -369,6 +372,9 @@ func delayOver(ctx context.Context, req model.Request) error {
 	for _, s := range steps {
 		if s.ID != versionlife.Str(req.Old, "node") || s.Delay == 0 {
 			continue
+		}
+		if versionlife.Str(run, "status") != RunRunning {
+			return model.FieldError{Field: "/status", Code: "not_running", Detail: "a delay ends for a run that is running"}
 		}
 		if made, ok := req.Old["created_at"].(time.Time); ok && req.At.Before(made.Add(s.Delay)) {
 			return model.FieldError{Field: "/status", Code: "not_due", Detail: "the delay is not over"}

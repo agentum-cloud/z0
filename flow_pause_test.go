@@ -438,18 +438,34 @@ func pauseKeepsDeadline(t *testing.T, kind string) {
 	})
 }
 
-// TestResumeDueDelay: the delay of a run that came due while it was paused ends at resume (its timer is the instant of its row), and nothing was sent
-// while paused.
+// TestResumeDueDelay (FlowMoves2 `paused_sends_nothing`): the delay of a run that came due while it was paused ends at resume (its timer is the instant
+// of its row), and nothing was sent while paused. The pause commits after the driver read the run running and before its write of the end of the delay
+// (the tap holds that write until the pause is in): the write meets the paused run and ends nothing. Mutant: the run's status check of delayOver
+// (internal/flow/steps.go) removed ends the delay while paused.
 func TestResumeDueDelay(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
+		at, release := make(chan struct{}), make(chan struct{})
+		var held sync.Once
+		tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
+			if r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, "/flow_steps/") { // the first is the end of the delay: the driver read the run running
+				held.Do(func() { close(at); <-release })
+			}
+			next.ServeHTTP(wr, r)
+		})
 		w := newFlowWorld(t, mk)
+		free := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(free) // before the app stops: a test that fails early never leaves the driver held
 		fid, vid := w.flow("slow", defOf(delayed, mkStep))
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
-		eventually(t, "the delay starts", func() bool { return len(w.stepRows(run, "wait")) == 1 })
+		select {
+		case <-at:
+		case <-time.After(pgtest.Patience):
+			t.Fatal("the driver did not come to the end of the delay")
+		}
 		w.mustMove(run, "pause")
-		waitUntil(t, time.Now().Add(time.Second)) // the delay of 1s has ended
+		free()
 		w.quiet()
 		if w.run(run)["status"] != fl.RunPaused || w.effects() != 0 || w.stepRows(run, "wait")[0]["status"] != fl.StepActive || len(w.stepRows(run, "mk")) != 0 {
 			t.Fatalf("a paused run went on: %v %v", w.run(run)["status"], w.steps(run))

@@ -179,7 +179,11 @@ func TestCompensateEmptyPlanIsIncident(t *testing.T) {
 		fid, vid := w.flow("empty", defOf(reserve("a", 1)))
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
-		eventually(t, "the step is sent and unknown", func() bool { rows := w.stepRows(run, "a"); return len(rows) == 1 && rows[0]["outcome"] == nil })
+		// the send recorded, not the row alone: a row is made active and never sent, and an unsent active row is a target that compensate takes (undoTargets)
+		eventually(t, "the step is sent and unknown", func() bool {
+			rows := w.stepRows(run, "a")
+			return len(rows) == 1 && rows[0]["outcome"] == nil && rows[0][fl.SentAtKey] != nil
+		})
 		if code := w.move(run, "compensate"); code != 422 { // a step sent with no answer refuses the move first (FlowSettle Go-must 9)
 			t.Fatalf("compensate: %d", code)
 		}
