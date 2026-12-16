@@ -46,6 +46,31 @@ var asAnn = WithMiddleware(func(next http.Handler) http.Handler {
 	})
 })
 
+// TestASettlerFitsTheStepRow: the step row records who settled it as the run records who started it: settled_by is as wide as started_by (an
+// actor id; an OpenID subject is at most 255 characters), and settled_kind, 40 characters in the OpenAPI document, holds every kind of principal.
+func TestASettlerFitsTheStepRow(t *testing.T) {
+	t.Parallel()
+	width := func(fs []Field, name string) int {
+		t.Helper()
+		for _, f := range fs {
+			if m, _, err := f.build(); err == nil && m.Name == name {
+				return m.MaxLength
+			}
+		}
+		t.Fatalf("no field %s", name)
+		return 0
+	}
+	by, started, kind := width(flowStep{}.Fields(), fl.SettledByKey), width(flowRun{}.Fields(), "started_by"), width(flowStep{}.Fields(), fl.SettledKindKey)
+	if by != started || by != 255 || kind != 40 {
+		t.Errorf("settled_by %d, started_by %d, settled_kind %d; want 255, 255, 40", by, started, kind)
+	}
+	for _, k := range []model.Kind{model.KindPerson, model.KindAgent, model.KindService} {
+		if len(k) > kind {
+			t.Errorf("the kind %s does not fit settled_kind", k)
+		}
+	}
+}
+
 // TestFlowResourcesClosed: the seven flow resources are core's, and with no table in force every road to them is 403, whichever the method.
 func TestFlowResourcesClosed(t *testing.T) {
 	t.Parallel()

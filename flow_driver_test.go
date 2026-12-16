@@ -557,6 +557,26 @@ func TestAHooksWriteInAStepIsJudgedAsTheFlow(t *testing.T) {
 	})
 }
 
+// TestTheSendClockDefaults: with no seam set, W is 23 hours and one send's deadline 30 seconds (docs/flow.md, "Retry and terminate"), so L, from which an
+// unknown outcome may be settled, is a minute; each seam set changes its own, and Set(0) gives the default back.
+func TestTheSendClockDefaults(t *testing.T) {
+	t.Parallel()
+	var none *tuning
+	if got := none.sending(); got != (fl.Sending{Window: 23 * time.Hour, Deadline: 30 * time.Second}) || got.Landing() != time.Minute {
+		t.Errorf("the defaults %+v, L %v", got, got.Landing())
+	}
+	tu := new(tuning)
+	tu.flowKeyWindow.Set(time.Hour)
+	tu.flowSendDeadline.Set(time.Second)
+	if got := tu.sending(); got != (fl.Sending{Window: time.Hour, Deadline: time.Second}) {
+		t.Errorf("the seams set: %+v", got)
+	}
+	tu.flowSendDeadline.Set(0)
+	if got := tu.sending(); got.Deadline != 30*time.Second {
+		t.Errorf("Set(0): %+v", got)
+	}
+}
+
 // TestTheKeyWindowEndsInOutcomeUnknown: a send whose answer never comes is sent again under the same key only while now + L < its first send + the
 // window the receiving app remembers the key (flowKeyWindow, shortened here; L twice the deadline of a send), by the database's clock; past it the step
 // is failed `outcome_unknown` and the run is an incident: a person decides. Every send is stamped on the row.

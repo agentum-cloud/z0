@@ -75,11 +75,13 @@ func TestAHooksClockIsItsTransactionsWhileItRuns(t *testing.T) {
 	if err != nil || inside == nil {
 		t.Errorf("a transaction with no clock: the write %v, the hook's clock %v", err, inside)
 	}
+	var after error
 	err = testdb.NewStore(t, rs...).Do(t.Context(), func(tx model.Tx) error {
 		_, err := engine.OpCreate(t.Context(), tx, rs[0], model.Record{}, model.Stamp{})
+		_, after = model.NowFrom(kept) // the transaction is still open: only the end of the hook call closes the clock
 		return err
 	})
-	if _, after := model.NowFrom(kept); err != nil || inside != nil || after == nil {
+	if err != nil || inside != nil || after == nil {
 		t.Errorf("the write %v, the clock inside %v, after the hook %v", err, inside, after)
 	}
 }
