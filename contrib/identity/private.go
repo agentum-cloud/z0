@@ -35,7 +35,11 @@ func digestField(name string) *z0.FieldBuilder {
 type Token struct {
 	z0.Schema
 	provider bool // the edges of a client's token: grant and oauth_client, resources of the provider alone
+	scopeLen int  // the length of the declared scopes joined by spaces: a login stores all of them, so the bound of `scopes` is never below it
 }
+
+// listMax is the stated bound of a stored list of scopes: 4000, or the length of the whole declared list when that is more (a login stores it all).
+func listMax(scopeLen int) int { return max(4000, scopeLen) }
 
 func (Token) Private() bool  { return true }
 func (Token) Plural() string { return "token" }
@@ -45,12 +49,12 @@ func (Token) Comment() string {
 
 // Fields of a token. family is the family a rotation keeps (a login's is the id of its session record, the sid of its ID tokens); scopes,
 // audience and amr are lists separated by spaces.
-func (Token) Fields() []z0.Field {
+func (t Token) Fields() []z0.Field {
 	return []z0.Field{
 		digestField("digest").Unique(),
 		z0.Enum("kind").Values("access", "refresh", "code", "browser", "mfa", "enrol"),
 		z0.String("family").MaxLen(36).Filter(),
-		z0.String("scopes").MaxLen(4000),
+		z0.String("scopes").MaxLen(listMax(t.scopeLen)),
 		z0.String("audience").MaxLen(4000),
 		z0.Time("auth_time"),
 		z0.String("amr").MaxLen(255),
@@ -168,16 +172,19 @@ func (ProofUsed) Fields() []z0.Field {
 func (ProofUsed) Indexes() []z0.Index { return []z0.Index{z0.Fields("expires_at")} }
 
 // AuthRequest is an authorization request of the provider, kept between /authorize, the login and the consent (the table auth_request).
-type AuthRequest struct{ z0.Schema }
+type AuthRequest struct {
+	z0.Schema
+	scopeLen int // as Token's
+}
 
 func (AuthRequest) Private() bool  { return true }
 func (AuthRequest) Plural() string { return "auth_request" }
-func (AuthRequest) Fields() []z0.Field {
+func (a AuthRequest) Fields() []z0.Field {
 	return []z0.Field{
 		digestField("digest").Unique(),
 		z0.String("client_id").MaxLen(2000).NotEdge().Comment("The client of the request, by its public identifier."),
 		z0.String("redirect_uri").MaxLen(2000),
-		z0.String("scopes").MaxLen(4000),
+		z0.String("scopes").MaxLen(listMax(a.scopeLen)),
 		z0.String("audience").MaxLen(4000),
 		z0.String("code_challenge").MaxLen(128).Optional(),
 		z0.String("state").MaxLen(maxOpaque).Optional(),
@@ -222,9 +229,10 @@ func (SigningHorizon) Fields() []z0.Field {
 
 // privateSchemas are the Private resources of the module: the provider's three only with it.
 func (m *Module) privateSchemas() []z0.Interface {
-	out := []z0.Interface{Token{provider: m.provider()}, OTP{}, MFA{}, Recovery{}, Password{}, Attempt{}, ProofUsed{}}
+	n := len(strings.Join(m.declaredScopes(), " "))
+	out := []z0.Interface{Token{provider: m.provider(), scopeLen: n}, OTP{}, MFA{}, Recovery{}, Password{}, Attempt{}, ProofUsed{}}
 	if m.provider() {
-		out = append(out, AuthRequest{}, Registration{}, SigningHorizon{})
+		out = append(out, AuthRequest{scopeLen: n}, Registration{}, SigningHorizon{})
 	}
 	return out
 }

@@ -133,6 +133,41 @@ func TestARefreshTokenEndsByItsFamilysAbsoluteLifetime(t *testing.T) {
 	}
 }
 
+// Go-must 8, the module's half (Tokens.erase_window_keeps_reuse): a refresh token that was used (a rotation ended it) and whose erase window
+// (erase_after@token, counted from its use) has passed, but whose expires_at is still ahead, is still read by its digest, and its replay revokes
+// the whole family. The other half, that core's retention pass keeps such a row until its expires_at, is TestAPrivateRowIsKeptUntilItsExpiresAt in
+// the root: the pass is run there (a module's test cannot call it: its interval is a seam of the root's tests), so the window is passed here by
+// the age of the row.
+// Law: Tokens.erase_window_keeps_reuse
+func TestAUsedRefreshTokenRevokesItsFamilyAfterItsEraseWindow(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	_, tk := r.user(t, "ann@example.com")
+	used := s(tk, "refresh_token")
+	next := r.rotate(t, used)
+	if next == nil {
+		t.Fatal("the rotation was refused")
+	}
+	digest := z0.DigestOf(used)
+	r.sql(t, `UPDATE token SET used_at = now() - interval '30 days', deleted_at = now() - interval '30 days' WHERE digest = $1 AND expires_at > now()`, digest) // past any erase window, still unexpired
+	if n := r.count(t, `SELECT count(*) FROM token WHERE digest = '`+digest+`' AND expires_at > now() AND deleted_at < now() - interval '9 days'`); n != 1 {
+		t.Fatalf("the used row is not past an erase window and ahead of its expiry (%d rows)", n)
+	}
+	live := `SELECT count(*) FROM token WHERE family = (SELECT family FROM token WHERE digest = '` + digest + `') AND deleted_at IS NULL`
+	if r.count(t, live) < 2 {
+		t.Fatalf("the family is not live before the replay: %d rows", r.count(t, live))
+	}
+	if r.rotate(t, used) != nil {
+		t.Error("the replay of a used refresh token rotated")
+	}
+	if n := r.count(t, live); n != 0 {
+		t.Errorf("%d rows of the family live after the replay: it revokes the family", n)
+	}
+	if !r.endedAt(t, s(next, "refresh_token")) || !r.endedAt(t, s(next, "access_token")) {
+		t.Error("the rotated pair was not ended by the replay")
+	}
+}
+
 // TokenPointer names a token: no edge may target a Private resource.
 type TokenPointer struct{ z0.Schema }
 
@@ -155,9 +190,12 @@ func TestAnEdgeToATokenIsRefused(t *testing.T) {
 	}
 }
 
-// Go-must 10: the cascade of a user's delete into its tokens is one judgement and one statement: a user with 5,000 live tokens is deleted in one
-// request, every token ended in its commit with no outbox row of a token; a version of the table of token that refuses the delete makes the
-// user's delete 409 with nothing written.
+// requestBudget is the time a write of a request gets (core's retry budget, 2 s: internal/postgres.RetryBudget).
+const requestBudget = 2 * time.Second
+
+// Go-must 10: the cascade of a user's delete into its tokens is one judgement and one statement: a user with 36,000 live tokens (the law's number) is
+// deleted in one request within the request budget, every token ended in its commit with no outbox row of a token; a version of the table of token
+// that refuses the delete makes the user's delete 409 with nothing written.
 // Law: SetWrite.const_set_once
 func TestAUsersDeleteEndsItsTokensInOneStatement(t *testing.T) {
 	t.Parallel()
@@ -166,7 +204,7 @@ func TestAUsersDeleteEndsItsTokensInOneStatement(t *testing.T) {
 		l := w.l
 		l.r.sql(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at)
 			SELECT encode(sha256(('bulk' || g)::bytea), 'hex'), 'access', gen_random_uuid()::text, $1::uuid, '', '', now(), 'pwd', now() + interval '1 day'
-			FROM generate_series(1, 5000) g`, l.ann)
+			FROM generate_series(1, 36000) g`, l.ann)
 		live := func() int {
 			return l.r.count(t, `SELECT count(*) FROM token WHERE actor_id = '`+l.ann+`' AND deleted_at IS NULL`)
 		}
@@ -174,12 +212,16 @@ func TestAUsersDeleteEndsItsTokensInOneStatement(t *testing.T) {
 		if refused {
 			setTable(t, l.r.srv.URL, "token", rowsTable("", `{"key":"keep","when":{"field":"$request.action","eq":"delete"},"then":{"effect":"deny"}}`))
 		}
+		start := time.Now()
 		c := l.del(t, l.bobTok, "/users/"+l.ann)
+		took := time.Since(start)
 		switch {
 		case refused && (c != http.StatusConflict || live() != before):
 			t.Errorf("under a row that refuses the delete of a token: %d, %d live of %d", c, live(), before)
 		case !refused && (c != http.StatusNoContent || live() != 0):
 			t.Errorf("the delete of a user of %d tokens: %d, %d live", before, c, live())
+		case !refused && took > requestBudget:
+			t.Errorf("the delete of a user of %d tokens took %v, the request budget is %v", before, took, requestBudget)
 		}
 		if n := l.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'token'`); n != 0 {
 			t.Errorf("%d outbox rows of a token", n)
@@ -226,14 +268,20 @@ func TestTheKeysOfTheModulesTablesHold(t *testing.T) {
 	}
 }
 
-// Go-must 12 (ruling 3, c): the start compares the database with the module's SQL file: a dropped trigger of identity.sql, a disabled one and an
-// edited function each refuse the start of the app, naming it.
+// Go-must 12 (ruling 3, c): the start compares the database with the module's SQL file: a dropped trigger of identity.sql, a disabled one, one
+// that fires for replicas only, one made again with other events, and an edited function (its body, its attributes) each refuse the start of the
+// app, naming it. The re-made api_keys_minter_check is the only ceiling on a key's scopes and audience (18.8-P1b M1).
 func TestADroppedOrEditedRuleOfTheModuleRefusesTheStart(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the test changes the schema
 	for edit, name := range map[string]string{
-		`DROP TRIGGER users_cut_tokens ON users`:                                                                         "users_cut_tokens",
-		`ALTER TABLE token DISABLE TRIGGER token_session_settle`:                                                         "token_session_settle",
+		`DROP TRIGGER users_cut_tokens ON users`:                            "users_cut_tokens",
+		`ALTER TABLE token DISABLE TRIGGER token_session_settle`:            "token_session_settle",
+		`ALTER TABLE api_keys ENABLE REPLICA TRIGGER api_keys_minter_check`: "api_keys_minter_check",
+		`CREATE OR REPLACE TRIGGER api_keys_minter_check BEFORE DELETE ON public.api_keys FOR EACH ROW EXECUTE FUNCTION identity.key_minter_check()`:                             "api_keys_minter_check",
+		`DROP TRIGGER users_marks ON users; CREATE TRIGGER users_marks AFTER UPDATE OF sessions_valid_after ON public.users FOR EACH ROW EXECUTE FUNCTION identity.mark_floor()`: "users_marks",
+		`ALTER FUNCTION identity.can_act(uuid) SECURITY DEFINER`:                                                         "identity.can_act",
+		`ALTER FUNCTION identity.can_act(uuid) SET search_path = pg_catalog`:                                             "identity.can_act",
 		`CREATE OR REPLACE FUNCTION identity.can_act(uid uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT true $$`: "identity.can_act",
 	} {
 		pool := identity.NewDB(t, nil)
