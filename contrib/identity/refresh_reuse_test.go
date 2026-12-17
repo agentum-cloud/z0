@@ -33,13 +33,13 @@ func refreshAs(t *testing.T, m *Module, c *cfx, rt string) (int, map[string]any)
 // spentAgo says the token rt was used the given interval ago ("1 second").
 func spentAgo(t *testing.T, pool *pgxpool.Pool, rt, ago string) {
 	t.Helper()
-	exec(t, pool, `UPDATE identity.token SET used_at = now() - $2::interval WHERE digest = $1`, digestOf(rt), ago)
+	exec(t, pool, `UPDATE token SET used_at = now() - $2::interval WHERE digest = $1`, digestOf(rt), ago)
 }
 
-// liveOf is how many access and refresh tokens of the family of rt are not revoked.
+// liveOf is how many access and refresh tokens of the family of rt are not ended.
 func liveOf(t *testing.T, pool *pgxpool.Pool, rt string) int {
 	t.Helper()
-	return countWhere(t, pool, "identity.token", `kind IN ('access', 'refresh') AND revoked_at IS NULL AND family = (SELECT family FROM identity.token WHERE digest = $1)`, digestOf(rt))
+	return countWhere(t, pool, "token", `kind IN ('access', 'refresh') AND deleted_at IS NULL AND family = (SELECT family FROM token WHERE digest = $1)`, digestOf(rt))
 }
 
 func wantRefused(t *testing.T, what string, st int, out map[string]any) {
@@ -215,7 +215,7 @@ func TestAGraceIsNotBorrowedByAnotherPresenter(t *testing.T) {
 	spentAgo(t, pool, l1, "1 second")
 	st, out2 = refreshAs(t, m, &conf, l1)
 	wantRefused(t, "a login's spent token presented by a client", st, out2)
-	if n := liveOf(t, pool, l1); n != 4 { // the login's pair and its successor's
+	if n := liveOf(t, pool, l1); n != 3 { // the login's access token and its successor's pair (the spent refresh token ended at its use)
 		t.Errorf("a client ended a login family: %d live", n)
 	}
 }

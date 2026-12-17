@@ -31,7 +31,7 @@ func matchOffboard(_ context.Context, r z0.Request) []string {
 // from the event's action, so a repeated, late or reordered delivery removes only what is dead at that moment and a newer code stays.
 func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error {
 	return z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
-		_, err := dtx.SQL().Exec(ctx, `DELETE FROM identity.otp WHERE user_id = $1 AND used_at IS NULL AND created_at <= identity.cut('S', $1::uuid)`, e.RecordID)
+		_, err := dtx.SQL().Exec(ctx, `DELETE FROM otp WHERE user_id = $1 AND used_at IS NULL AND created_at <= identity.cut('S', $1::uuid)`, e.RecordID)
 		return err
 	})
 }
@@ -103,18 +103,18 @@ func (m *Module) factorReset(w http.ResponseWriter, r *http.Request) {
 
 // resetFactor is the whole factor reset of the user id in dtx, the transaction of the action: the action (the Hook raises factors_reset_at above
 // every row of the user), then the factor and its recovery codes deleted, then the user's keys, grants and links ([Module.cutRows]). The user row is
-// written first: the triggers of identity.mfa and identity.recovery write it too, so every writer of a user's factor takes it first (lockUser). It
+// written first: the triggers of mfa and recovery write it too, so every writer of a user's factor takes it first (lockUser). It
 // says whether the user had a factor (an enrolment or a confirmed one): the person is told then.
 // Law: Offboard.cut_is_set_delete, Offboard.cut_all_or_nothing
 func (m *Module) resetFactor(dtx z0.Tx, id string) (had bool, err error) {
 	if err = actUser(dtx, id, "factor_reset", nil); err != nil {
 		return false, err
 	}
-	tag, err := dtx.SQL().Exec(dtx.Context(), `DELETE FROM identity.mfa WHERE user_id = $1`, id)
+	tag, err := dtx.SQL().Exec(dtx.Context(), `DELETE FROM mfa WHERE user_id = $1`, id)
 	if err != nil {
 		return false, err
 	}
-	if _, err = dtx.SQL().Exec(dtx.Context(), `DELETE FROM identity.recovery WHERE user_id = $1`, id); err != nil {
+	if _, err = dtx.SQL().Exec(dtx.Context(), `DELETE FROM recovery WHERE user_id = $1`, id); err != nil {
 		return false, err
 	}
 	return tag.RowsAffected() > 0, m.cutRows(dtx, id)

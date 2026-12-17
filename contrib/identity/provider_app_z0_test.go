@@ -16,7 +16,7 @@ import (
 // providerApp starts a z0 app with the provider on, and returns a getter that goes through the app's real server.
 func providerApp(t *testing.T, issuer string) (m *identity.Module, get func(path string) (int, string, http.Header)) {
 	t.Helper()
-	r := buildRig(t, rigSpec{bare: true, edit: func(c *identity.Config) { c.Issuer = issuer }, opts: []identity.Option{newKEK()}})
+	r := buildRig(t, rigSpec{bare: true, edit: func(c *identity.Config) { c.Issuer = issuer }})
 	return r.m, func(path string) (int, string, http.Header) {
 		req, _ := http.NewRequest("GET", r.srv.URL, nil)
 		req.URL.Opaque = path // sent as it is: no cleaning of a dot-dot by the client

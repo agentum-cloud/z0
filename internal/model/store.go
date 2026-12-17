@@ -94,10 +94,12 @@ var (
 
 // DatabaseRefusal is a write the database refused by a rule of the app: a CHECK constraint (SQLSTATE 23514) or a RAISE EXCEPTION of
 // a trigger or function (P0001). Msg is the name of the constraint or the text the author raised, never PostgreSQL's Detail or
-// Where, which hold the row; the API answers 422. Err is the database's error, so the retry rule of a write still sees its code.
+// Where, which hold the row; the API answers 422. Err is the database's error, so the retry rule of a write still sees its code. Code is the
+// SQLSTATE of a plugin's rule (the class Z0, z0.Plugin.SQL), "" for the app's own: the stable name of the rule that refused.
 type DatabaseRefusal struct {
-	Msg string
-	Err error
+	Msg  string
+	Code string
+	Err  error
 }
 
 func (e *DatabaseRefusal) Error() string { return "z0: the database refused the write: " + e.Msg }

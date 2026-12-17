@@ -6,12 +6,11 @@ package identity
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -31,17 +30,17 @@ func factorOf(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, confirmed
 	t.Helper()
 	secret = make([]byte, totpBytes)
 	_, _ = rand.Read(secret)
-	sealed, err := m.seal(uid, "totp", secret)
+	id := newUUID()
+	sealed, err := SealAsCore("mfa", "secret", id, base64.StdEncoding.EncodeToString(secret)) // as Tx.Seal seals it at the row's address
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec(t, pool, `INSERT INTO identity.mfa (user_id, sealed) VALUES ($1, $2)`, uid, sealed)
+	exec(t, pool, `INSERT INTO mfa (id, user_id, secret) VALUES ($1, $2, $3)`, id, uid, sealed)
 	if confirmed { // the one copy of "a factor is on" (F11)
 		exec(t, pool, `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`, uid)
 	}
 	for _, c := range recovery {
-		d := sha256.Sum256([]byte(c))
-		exec(t, pool, `INSERT INTO identity.recovery (user_id, digest) VALUES ($1, $2)`, uid, d[:])
+		exec(t, pool, `INSERT INTO recovery (user_id, digest) VALUES ($1, $2)`, uid, z0.DigestOf(c))
 	}
 	return secret
 }
@@ -70,13 +69,13 @@ func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 		a := newAgent(t, m)
 		v, chal := pkce()
 		id := reqID(a.do("GET", authz(c, chal, "scope", "openid email"), nil))
-		before := countWhere(t, pool, "identity.token", `kind = 'browser'`)
+		before := countWhere(t, pool, "token", `kind = 'browser'`)
 		w := a.login(id, "ann@example.com", goodPassword)
 		ch := field.FindStringSubmatch(w.Body.String())
 		if w.Code != 200 || ch == nil || a.cookies[cookieSession] != "" || !strings.Contains(w.Body.String(), `id="code"`) {
 			t.Fatalf("the password at the page: %d %s %v", w.Code, w.Body.String(), a.cookies)
 		}
-		if n := countWhere(t, pool, "identity.token", `kind = 'browser'`); n != before {
+		if n := countWhere(t, pool, "token", `kind = 'browser'`); n != before {
 			t.Fatalf("a password alone made a browser session: %d, were %d", n, before)
 		}
 		form := func(code, csrf string) url.Values {
@@ -91,8 +90,8 @@ func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 		if w = a.do("POST", "/mfa", form(code, a.cookies[cookieCSRF])); w.Code != 303 || a.cookies[cookieSession] == "" {
 			t.Fatalf("the second step: %d %s", w.Code, w.Body.String())
 		}
-		var amr []string
-		if err := pool.QueryRow(context.Background(), `SELECT amr FROM identity.token WHERE digest = $1 AND kind = 'browser'`, digestOf(a.cookies[cookieSession])).Scan(&amr); err != nil || strings.Join(amr, " ") != "pwd otp mfa" {
+		var amr string
+		if err := pool.QueryRow(context.Background(), `SELECT amr FROM token WHERE digest = $1 AND kind = 'browser'`, digestOf(a.cookies[cookieSession])).Scan(&amr); err != nil || amr != "pwd otp mfa" {
 			t.Fatalf("the session's amr: %v %v", amr, err)
 		}
 		if w = a.do("GET", w.Header().Get("Location"), nil); w.Code == 200 {
@@ -274,7 +273,7 @@ func TestMFASecondStepAtOnce(t *testing.T) {
 		wg.Wait()
 		return won.Load()
 	}
-	access := func() int { return countWhere(t, pool, "identity.token", `kind = 'access'`) }
+	access := func() int { return countWhere(t, pool, "token", `kind = 'access'`) }
 
 	chs, code := pendingFor(t, m, uid, 100), totpNow(t, pool, secret)
 	if won := logins(len(chs), func(i int) map[string]string { return map[string]string{"challenge": chs[i], "code": code} }); won != 1 || access() != 1 {
@@ -286,7 +285,7 @@ func TestMFASecondStepAtOnce(t *testing.T) {
 	}); won != 1 || access() != 2 {
 		t.Fatalf("one challenge, ten codes: %d logins, %d access tokens", won, access())
 	}
-	if n := countWhere(t, pool, "identity.recovery", `used_at IS NOT NULL`); n != 1 {
+	if n := countWhere(t, pool, "recovery", `used_at IS NOT NULL`); n != 1 {
 		t.Fatalf("%d codes spent by one login", n)
 	}
 }
@@ -328,21 +327,5 @@ func TestMFAConfirmAgainstLogins(t *testing.T) {
 	var step pendingLogin
 	if p, err := m.loginPair(appCtx(m), uid, "pwd"); !errors.As(err, &step) || p.access != "" {
 		t.Fatal(p, err)
-	}
-}
-
-// The M1 migration rewrites the amr of a login by a mail code made before it ({otp}, which a rule reads as a second factor) and no other.
-func TestMFAMigrationRewritesOldOTPAmr(t *testing.T) {
-	t.Parallel()
-	m, pool, _ := pm(t)
-	uid, _ := loginAs(t, m, "ann@example.com")
-	exec(t, pool, `UPDATE identity.token SET amr = CASE kind WHEN 'access' THEN '{otp}'::text[] ELSE '{pwd,otp,mfa}' END WHERE actor = $1`, uid)
-	sql, err := os.ReadFile("migrations/20261208000001_identity_mfa_validate.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(t, pool, string(sql))
-	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE actor = $1 AND (kind = 'access' AND amr = '{email}' OR kind = 'refresh' AND amr = '{pwd,otp,mfa}')`, uid); n != 2 {
-		t.Fatalf("rows with the wanted amr: %d, want 2", n)
 	}
 }

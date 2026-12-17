@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
@@ -26,7 +27,7 @@ type mfaRig struct {
 func enrolledUser(t *testing.T) *mfaRig {
 	t.Helper()
 	mails := make(inbox, 20)
-	r := &mfaRig{tokRig: newMailRig(t, mails.send, newKEK()), mails: mails, email: "ann@example.com", pw: "correct horse battery"}
+	r := &mfaRig{tokRig: newMailRig(t, mails.send), mails: mails, email: "ann@example.com", pw: "correct horse battery"}
 	id, tk := r.user(t, r.email)
 	<-mails // the mail of the signup
 	r.id, r.login = id, s(tk, "access_token")
@@ -34,13 +35,13 @@ func enrolledUser(t *testing.T) *mfaRig {
 	if m := mails.next(t); m.Purpose != identity.PurposeFactorAdded || m.To != r.email || m.Code != "" {
 		t.Fatalf("the notice of the confirm: %q to %q", m.Purpose, m.To)
 	}
-	r.sql(t, `UPDATE identity.mfa SET last_step = 0`)
+	r.sql(t, `UPDATE mfa SET last_step = 0`)
 	return r
 }
 
 // pairs counts the access and refresh rows: what a login adds.
 func (r *mfaRig) pairs(t *testing.T) int {
-	return r.count(t, `SELECT count(*) FROM identity.token WHERE kind IN ('access', 'refresh', 'browser', 'code')`)
+	return r.count(t, `SELECT count(*) FROM token WHERE kind IN ('access', 'refresh', 'browser', 'code')`)
 }
 
 // asked checks that an answer asks for the second factor and carries no token, and returns the challenge.
@@ -55,7 +56,7 @@ func asked(t *testing.T, status int, out map[string]any) string {
 
 func (r *mfaRig) password(t *testing.T) string {
 	t.Helper()
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	c, out := r.tokRig.login(t, r.email, r.pw)
 	return asked(t, c, out)
 }
@@ -63,7 +64,7 @@ func (r *mfaRig) password(t *testing.T) string {
 // byMail asks a code of a mail and proves it.
 func (r *mfaRig) byMail(t *testing.T, purpose, extra string) (int, map[string]any) {
 	t.Helper()
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	c, out, _ := r.do(t, "POST", "/auth/otp", "", `{"email":"`+r.email+`","purpose":"`+purpose+`"}`)
 	if c != 202 {
 		t.Fatal(c, out)
@@ -87,11 +88,11 @@ func (r *mfaRig) second(t *testing.T, challenge, member, value string, status in
 
 func (r *mfaRig) amr(t *testing.T, token string) string {
 	t.Helper()
-	var a []string
-	if err := r.pool.QueryRow(context.Background(), `SELECT amr FROM identity.token WHERE digest = sha256(convert_to($1, 'UTF8'))`, token).Scan(&a); err != nil {
+	var a string
+	if err := r.pool.QueryRow(context.Background(), `SELECT amr FROM token WHERE digest = $1`, z0.DigestOf(token)).Scan(&a); err != nil {
 		t.Fatal(err)
 	}
-	return strings.Join(a, " ")
+	return a
 }
 
 // midStep waits until the database's time step has enough left for a few requests.
@@ -133,13 +134,13 @@ func TestMFAEveryAPILoginPathAsksTheSecondStep(t *testing.T) {
 	// a reset revokes everything, keeps the factor and still asks it; an older challenge is dead
 	older := r.password(t)
 	var factor string
-	row := `SELECT sealed || (SELECT u.mfa_confirmed_at::text FROM users u WHERE u.id = user_id) || (SELECT count(*) FROM identity.recovery)::text FROM identity.mfa`
+	row := `SELECT secret || (SELECT u.mfa_confirmed_at::text FROM users u WHERE u.id = user_id) || (SELECT count(*) FROM recovery)::text FROM mfa`
 	if err := r.pool.QueryRow(context.Background(), row).Scan(&factor); err != nil {
 		t.Fatal(err)
 	}
 	c, out = r.byMail(t, "reset", `,"password":"a brand new password"`)
 	ch = asked(t, c, out)
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE kind IN ('access', 'refresh') AND revoked_at IS NULL`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM token WHERE kind IN ('access', 'refresh') AND deleted_at IS NULL`); n != 0 {
 		t.Errorf("reset: %d live tokens before the second step", n)
 	}
 	var after string
@@ -165,7 +166,7 @@ func TestMFAEveryAPILoginPathAsksTheSecondStep(t *testing.T) {
 	if c != 200 || r.amr(t, s(out, "access_token")) != "email" {
 		t.Errorf("a verify of an address with a factor of before: %d %v", c, out)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.mfa`) + r.count(t, `SELECT count(*) FROM identity.recovery`) + r.count(t, `SELECT count(*) FROM users WHERE mfa_confirmed_at IS NOT NULL`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM mfa WHERE deleted_at IS NULL`) + r.count(t, `SELECT count(*) FROM recovery WHERE deleted_at IS NULL`) + r.count(t, `SELECT count(*) FROM users WHERE mfa_confirmed_at IS NOT NULL`); n != 0 {
 		t.Errorf("%d rows of the factor of before are left after the verify", n)
 	}
 }
@@ -203,7 +204,7 @@ func TestMFAPendingRowAndOneRefusal(t *testing.T) {
 		answer(worn, wrong)
 	}
 	expired := r.password(t)
-	r.sql(t, `UPDATE identity.token SET expires_at = now() WHERE digest = sha256(convert_to($1, 'UTF8'))`, expired)
+	r.sql(t, `UPDATE token SET expires_at = now() WHERE digest = $1`, z0.DigestOf(expired))
 	for name, got := range map[string]string{
 		"used":    answer(used, r.codes[1]),
 		"worn":    answer(worn, r.codes[1]),
@@ -215,7 +216,7 @@ func TestMFAPendingRowAndOneRefusal(t *testing.T) {
 			t.Errorf("%s: %q, a wrong code: %q", name, got, first)
 		}
 	}
-	if n := r.count(t, `SELECT max(attempts) FROM identity.token WHERE kind = 'mfa'`); n != 5 {
+	if n := r.count(t, `SELECT max(attempts) FROM token WHERE kind = 'mfa'`); n != 5 {
 		t.Errorf("attempts %d", n)
 	}
 
@@ -225,7 +226,7 @@ func TestMFAPendingRowAndOneRefusal(t *testing.T) {
 	_, codes := r.confirmed(t, s(tk, "access_token"))
 	mine := r.password(t)
 	answer(mine, codes[0])
-	if n := r.count(t, `SELECT count(*) FROM identity.recovery WHERE used_at IS NOT NULL AND user_id = '`+bob+`'`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM recovery WHERE used_at IS NOT NULL AND user_id = '`+bob+`'`); n != 0 {
 		t.Errorf("%d codes of another user spent", n)
 	}
 	r.sql(t, `UPDATE users SET disabled_at = now() WHERE id = $1`, r.id)
@@ -245,7 +246,7 @@ func TestMFAThrottleByAccount(t *testing.T) {
 	for range 20 {
 		chs = append(chs, r.password(t))
 	}
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	body := func(ch, code string) string { return `{"challenge":"` + ch + `","recovery_code":"` + code + `"}` }
 	var wg sync.WaitGroup
 	got := make([]int, len(chs))
@@ -253,11 +254,11 @@ func TestMFAThrottleByAccount(t *testing.T) {
 		wg.Go(func() { got[i], _, _ = r.do(t, "POST", "/auth/login/mfa", "", body(ch, strings.Repeat("A", 26))) })
 	}
 	wg.Wait()
-	judged := r.count(t, `SELECT coalesce(sum(attempts), 0) FROM identity.token WHERE kind = 'mfa'`)
+	judged := r.count(t, `SELECT coalesce(sum(attempts), 0) FROM token WHERE kind = 'mfa'`)
 	if judged > 5 || !slices.Contains(got, 429) {
 		t.Fatalf("%d judged, %v", judged, got)
 	}
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	for i := range 5 {
 		if c, out, _ := r.do(t, "POST", "/auth/login/mfa", "", body(chs[i], strings.Repeat("A", 26))); c != 401 {
 			t.Fatal(c, out)

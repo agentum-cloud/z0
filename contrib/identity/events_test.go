@@ -55,7 +55,7 @@ func TestSecurityEventsAreLogged_Spec_ASVS_16_3(t *testing.T) {
 	if c := refresh(); c != 200 {
 		t.Fatal(c)
 	}
-	exec(t, pool, `UPDATE identity.token SET used_at = used_at - interval '1 hour' WHERE used_at IS NOT NULL`)
+	exec(t, pool, `UPDATE token SET used_at = used_at - interval '1 hour' WHERE used_at IS NOT NULL`)
 	if c := refresh(); c != 400 {
 		t.Fatal(c)
 	}
@@ -113,7 +113,7 @@ func TestEveryOtherSecurityEventIsLogged_Spec_ASVS_16_3(t *testing.T) {
 	}
 	// mfa_locked: the failure that reaches the cap
 	factorOf(t, m, pool, uid, true)
-	exec(t, pool, `UPDATE identity.mfa SET failures = 9`)
+	exec(t, pool, `UPDATE mfa SET failures = 9`)
 	b := newAgent(t, m)
 	_, chal = pkce()
 	id := reqID(b.do("GET", authz(c, chal), nil))

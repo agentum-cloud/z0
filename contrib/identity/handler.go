@@ -293,9 +293,6 @@ func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr str
 		m.event(r, "login", "denied", "user", userID, "amr", amr)
 		problem(w, http.StatusForbidden, "password_login_required", "the rules of this application need a second factor: log in with the password", 0)
 		return
-	case errors.Is(err, errNoMFA):
-		mfaUnavailable(w, userID)
-		return
 	case errors.Is(err, errUnverified): // the rows want a factor, and a factor is enrolled only on a verified address
 		m.event(r, "login", "denied", "user", userID, "amr", amr)
 		problem(w, verifiedRequired.status, verifiedRequired.code, unverifiedDetail, 0)
@@ -320,7 +317,7 @@ func (m *Module) rehash(ctx context.Context, id, old, password string) {
 	fresh, err := m.hash.make(ctx, password)
 	if err == nil {
 		err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-			_, e := tx.Exec(ctx, `UPDATE identity.password SET hash = $1, changed_at = now() WHERE user_id = $2 AND hash = $3`, fresh, id, old)
+			_, e := tx.Exec(ctx, `UPDATE password SET hash = $1, changed_at = now() WHERE user_id = $2 AND hash = $3`, fresh, id, old)
 			return e
 		})
 	}

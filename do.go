@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -243,8 +244,68 @@ func (t Tx) Context() context.Context { return t.ctx }
 
 // SQL is the pgx transaction, for the module's own tables. A declared resource's table is not written through it (the engine would not
 // judge it): use the writes of the Tx. A Private resource's table is the exception: it has no write of the Tx, and its module writes it here
-// (an insert reads, in its own statement, that the parent it names is live: docs/schema.md, "Private resources").
+// (an insert reads, in its own statement, that the parent it names is live: docs/schema.md, "Private resources"), and the value of its Secret
+// field goes through [Tx.Seal] and [Tx.Open].
 func (t Tx) SQL() pgx.Tx { return t.raw }
+
+// Seal is the stored form of value at the address of a value: the Secret String field of the record id of resource, a Private resource the
+// Do's code owns, for that code's own SQL to write (Experimental). It is the store's own seal of the value, the one a write of the engine
+// stores: AES-256-GCM under the current key of [WithKeyEncryptionKey], a fresh nonce, the resource, the field and the id as its additional
+// data, so the value opens at that address alone and [App.Rewrap] seals it again as any Secret. Only a Do as the handler ([AsHandler],
+// [AsHandlerFor]) of the plugin that declares resource in its Schemas seals: any other Do, a resource that is not Private and a field that is
+// not a Secret are an error, and so is an app with no key.
+// Law: Sealed.dump_opens_nothing
+func (t Tx) Seal(resource, field, id, value string) (string, error) {
+	keys, err := t.sealer(resource, field)
+	if err != nil {
+		return "", err
+	}
+	return keys.SealValue(resource, field, model.CanonicalID(id), value)
+}
+
+// Open is the value of stored, a seal read by the Do's own SQL at the address of the Secret String field of the record id of resource, under
+// the rules of [Tx.Seal] (Experimental): a value moved from another record or field, or sealed under a key the app was not given, does not
+// open and is an error that names the address, never the value. Opening never fails the Do.
+// Law: Sealed.moved_row_refused
+func (t Tx) Open(resource, field, id, stored string) (string, error) {
+	keys, err := t.sealer(resource, field)
+	if err != nil {
+		return "", err
+	}
+	v, err := keys.OpenValue(resource, field, model.CanonicalID(id), stored)
+	if err != nil {
+		return "", err
+	}
+	s, ok := v.(string)
+	if !ok {
+		return "", &model.SealError{Resource: resource, Field: field, ID: id}
+	}
+	return s, nil
+}
+
+// sealer is the keys of the app for a seal or an open of field of resource by this Do, or why it may not: the field is a sealed Secret of a
+// Private resource and the Do is the handler of a plugin that declares it (model.Resource.Owners).
+func (t Tx) sealer(resource, field string) (*model.Keys, error) {
+	r, ok := t.peers[resource]
+	h := model.InternalFrom(t.ctx)
+	switch f, has := r.Field(field); {
+	case !ok || !r.Private:
+		return nil, fmt.Errorf("z0: Tx.Seal and Tx.Open are for a Private resource, and %q is none of the app", resource)
+	case !has || !f.Sealed() || f.Type != model.String:
+		return nil, fmt.Errorf("z0: %q has no Secret String field %q", resource, field)
+	case h == "" || !slices.Contains(r.Owners, h):
+		return nil, fmt.Errorf("z0: only a Do as the handler of the plugin that declares %q seals or opens its Secrets", resource)
+	}
+	a, _ := t.ctx.Value(appKey{}).(*App)
+	if a == nil {
+		return nil, errors.New("z0: Tx.Seal and Tx.Open need the context of an app")
+	}
+	keys := a.store.(*postgres.Store).Keys
+	if keys == nil {
+		return nil, model.ErrNoKEK
+	}
+	return keys, nil
+}
 
 // Get reads a live record of any resource, raw, as [ReaderFrom] does in a Hook. An error of the read fails the Do. A Secret field holds its
 // value only when the Do is the code that owns the resource: a Do as the handler ([AsHandler], [AsHandlerFor]) of the plugin that declares it

@@ -56,7 +56,7 @@ func ccAsk(t *testing.T, m *Module, c cfx, extra url.Values) (int, map[string]an
 }
 
 func accessRows(t *testing.T, m *Module, c cfx) int {
-	return countWhere(t, m.pool, "identity.token", "client_id = $1", c.id)
+	return countWhere(t, m.pool, "token", "client_id = $1", c.id)
 }
 
 func TestClientCredentialsIssuesOneAccessToken_Spec_RFC6749_4_4(t *testing.T) {
@@ -81,7 +81,7 @@ func TestClientCredentialsIssuesOneAccessToken_Spec_RFC6749_4_4(t *testing.T) {
 			t.Errorf("an answer that can be cached: %v", w.Header())
 		}
 		// one access row, no refresh row, no grant row
-		if n := accessRows(t, m, c); n != 1 || countWhere(t, pool, "identity.token", "client_id = $1 AND kind = 'access' AND grant_id IS NULL", c.id) != 1 || countWhere(t, pool, "oauth_grants", "client_id = $1", c.id) != 0 {
+		if n := accessRows(t, m, c); n != 1 || countWhere(t, pool, "token", "client_id = $1 AND kind = 'access' AND grant_id IS NULL", c.id) != 1 || countWhere(t, pool, "oauth_grants", "client_id = $1", c.id) != 0 {
 			t.Errorf("rows: %d", n)
 		}
 		p, err := m.Verify(context.Background(), tok)
@@ -202,7 +202,19 @@ func TestClientCredentialsScopeAndResource_Spec_RFC8707_2(t *testing.T) {
 		t.Error("the token of a disabled actor lives")
 	}
 	exec(t, pool, `UPDATE users SET disabled_at = NULL WHERE id = $1::uuid`, actor)
-	exec(t, pool, `UPDATE oauth_clients SET deleted_at = now() WHERE client_id = $1`, c.id)
+	var row string // the client's delete through the engine: its cascade ends the tokens that name its row (token.oauth_client)
+	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_clients WHERE client_id = $1`, c.id).Scan(&row); err != nil {
+		t.Fatal(err)
+	}
+	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) error {
+		if _, e := tx.SQL().Exec(tx.Context(), `UPDATE oauth_client_secrets SET deleted_at = now() WHERE oauth_client_id = $1`, row); e != nil { // the secret first: its edge is no Cascade
+			return e
+		}
+		_, e := tx.Delete("oauth_client", row)
+		return e
+	}); err != nil {
+		t.Fatalf("the client's delete: %v", err)
+	}
 	if _, err := m.Verify(context.Background(), tok); err == nil || !inactive(about(t, m, api, tok)) {
 		t.Error("the token of a deleted client lives")
 	}

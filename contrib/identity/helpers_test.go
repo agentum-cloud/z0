@@ -11,9 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -115,36 +113,16 @@ func adminURL() string {
 	return "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
 }
 
-// newDB lends a database of pgtest's pool with the table users, the schema identity and the statements extra (the tables of a test's
-// app), and returns a pool on it.
+// newDB lends a database of pgtest's pool with the tables of the widest app of the tests and the module's SQL file (testdata/schema.sql: what
+// `ddl` prints for a provider with the mail plugin, the module's identity.sql last) and the statements extra (the tables of a test's app), and
+// returns a pool on it.
 func newDB(t *testing.T, tr pgx.QueryTracer, extra ...string) *pgxpool.Pool {
 	t.Helper()
-	return newDBAt(t, tr, "testdata/schema.sql", "", extra...)
-}
-
-// newDBAt is newDB with the schema file given and the migrations applied up to the file named last (inclusive; "" is all of them): a
-// database as an earlier release left it, for the tests of an upgrade (testdata/schema_before_digest.sql is the shape before the key digest
-// column).
-func newDBAt(t *testing.T, tr pgx.QueryTracer, schemaFile, last string, extra ...string) *pgxpool.Pool {
-	t.Helper()
-	schema, err := os.ReadFile(schemaFile) // what "z0 ddl" prints for User and APIKey
+	schema, err := os.ReadFile("testdata/schema.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sqls := []string{string(schema)}
-	files, _ := filepath.Glob("migrations/*.sql")
-	sort.Strings(files)
-	for _, f := range files {
-		if last != "" && filepath.Base(f) > last {
-			break
-		}
-		mig, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		sqls = append(sqls, string(mig))
-	}
-	cfg, err := pgxpool.ParseConfig(pgtest.FromDDL(t, append(sqls, extra...)...)) // the module's tests share the template of a list
+	cfg, err := pgxpool.ParseConfig(pgtest.FromDDL(t, append([]string{string(schema)}, extra...)...)) // the module's tests share the template of a list
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +164,7 @@ func warm(t *testing.T, m *Module) {
 	if m.cfg.SignupOpen {
 		post(m, "/auth/signup", "192.0.2.254:1", cr(warmed, goodPassword))
 	}
-	for _, q := range []string{`DELETE FROM identity.attempt WHERE $1::text <> ''`, `DELETE FROM identity.otp WHERE email = $1`, `DELETE FROM identity.password WHERE user_id IN (SELECT id FROM users WHERE email_key = $1)`, `DELETE FROM users WHERE email_key = $1`} {
+	for _, q := range []string{`DELETE FROM attempt WHERE $1::text <> ''`, `DELETE FROM otp WHERE email = $1`, `DELETE FROM password WHERE user_id IN (SELECT id FROM users WHERE email_key = $1)`, `DELETE FROM users WHERE email_key = $1`} {
 		if _, err := m.pool.Exec(context.Background(), q, warmed); err != nil {
 			t.Fatal(err)
 		}
@@ -271,7 +249,7 @@ WITH u AS (
   ON CONFLICT DO NOTHING
   RETURNING id)
 , p AS (
-  INSERT INTO identity.password (user_id, hash, changed_at) SELECT id, $3, now() FROM u WHERE $3 <> '' RETURNING 1)
+  INSERT INTO password (user_id, hash, changed_at) SELECT id, $3, now() FROM u WHERE $3 <> '' RETURNING 1)
 SELECT id FROM u`
 
 // insertSigned runs insertSignedSQL in a SERIALIZABLE transaction: made is false for a taken key.

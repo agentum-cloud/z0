@@ -109,7 +109,7 @@ func TestOTPTTLIsASetting(t *testing.T) {
 		return out["expires_in"] == float64(120)
 	})
 	var secs float64
-	if err := r.pool.QueryRow(context.Background(), `SELECT extract(epoch FROM expires_at - now()) FROM identity.otp ORDER BY created_at DESC LIMIT 1`).Scan(&secs); err != nil || secs > 121 || secs < 100 {
+	if err := r.pool.QueryRow(context.Background(), `SELECT extract(epoch FROM expires_at - now()) FROM otp ORDER BY created_at DESC LIMIT 1`).Scan(&secs); err != nil || secs > 121 || secs < 100 {
 		t.Errorf("the row ends in %v s: %v", secs, err)
 	}
 }

@@ -9,8 +9,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -40,8 +38,8 @@ func init() {
 	}
 }
 
-// postgres makes a database of its own on the PostgreSQL of Z0_TEST_PG from the DDL the app prints and the files of the identity module, and returns a
-// pool on it. The test fails when no PostgreSQL answers.
+// postgres makes a database of its own on the PostgreSQL of Z0_TEST_PG from the DDL the app prints (the identity module's tables and SQL file
+// in it), and returns a pool on it. The test fails when no PostgreSQL answers.
 func postgres(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "ddl")
@@ -51,15 +49,6 @@ func postgres(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("ddl: %v", err)
 	}
 	sqls := []string{string(ddl)}
-	files, _ := filepath.Glob("../../contrib/identity/migrations/*.sql") // the module's files come after the tables, in their order
-	slices.Sort(files)
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		sqls = append(sqls, string(b))
-	}
 	if os.Getenv("SAAS_AUTOEXPLAIN") != "" {
 		pgtest.Own(t) // the settings below are the database's: a copy of the test's own
 	}

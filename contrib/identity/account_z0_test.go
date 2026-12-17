@@ -45,7 +45,7 @@ func (i inbox) none(t *testing.T, why string) {
 // stale makes every token of the user look like a login of an hour ago.
 func (r *tokRig) stale(t *testing.T, id string) {
 	t.Helper()
-	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now() - interval '1 hour' WHERE actor = $1`, id); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `UPDATE token SET auth_time = now() - interval '1 hour' WHERE actor_id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -220,8 +220,8 @@ func TestVerifyLockTellsNothing(t *testing.T) {
 		"used":            `used_at = now()`,
 		"expired":         `expires_at = now() - interval '1 second'`,
 	} {
-		exec(`UPDATE identity.otp SET attempts = 0, used_at = NULL, expires_at = now() + interval '1 hour' WHERE purpose = 'reset'`)
-		exec(`UPDATE identity.otp SET ` + set + ` WHERE purpose = 'reset'`)
+		exec(`UPDATE otp SET attempts = 0, used_at = NULL, expires_at = now() + interval '1 hour' WHERE purpose = 'reset'`)
+		exec(`UPDATE otp SET ` + set + ` WHERE purpose = 'reset'`)
 		atOnce(what, reset, "eve@example.com", "reset")
 	}
 
@@ -235,7 +235,7 @@ func TestVerifyLockTellsNothing(t *testing.T) {
 		}
 	}
 
-	exec(`UPDATE identity.token SET revoked_at = now() WHERE actor = $1`, id)
+	exec(`UPDATE token SET deleted_at = now() WHERE actor_id = $1`, id)
 	atOnce("a change of a revoked session", free, "new@example.com", "change")
 }
 
@@ -248,7 +248,7 @@ func TestPasswordChangeFreshAndNoPassword(t *testing.T) {
 	if c, out, _ := r.do(t, "POST", "/auth/password", access, `{"new":"first new password"}`); c != 204 {
 		t.Fatalf("fresh, no current: %d %v", c, out)
 	}
-	if _, err := r.pool.Exec(context.Background(), `DELETE FROM identity.password WHERE user_id = $1`, id); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `DELETE FROM password WHERE user_id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
 	if c, out, _ := r.do(t, "POST", "/auth/password", access, `{"current":"first new password","new":"second new password"}`); c != 403 {
@@ -315,7 +315,7 @@ func TestEmailChangeStarts(t *testing.T) {
 		t.Errorf("taken: %d %v, free: %v", c2, taken, free)
 	}
 	var withUser, noUser int
-	_ = r.pool.QueryRow(context.Background(), `SELECT count(*) FILTER (WHERE user_id = $1), count(*) FILTER (WHERE user_id IS NULL) FROM identity.otp WHERE purpose = 'change'`, id).Scan(&withUser, &noUser)
+	_ = r.pool.QueryRow(context.Background(), `SELECT count(*) FILTER (WHERE user_id = $1), count(*) FILTER (WHERE user_id IS NULL) FROM otp WHERE purpose = 'change'`, id).Scan(&withUser, &noUser)
 	if withUser != 1 || noUser != 1 {
 		t.Errorf("rows for the user %d, with no user %d", withUser, noUser)
 	}
@@ -376,17 +376,17 @@ func TestPasswordChangeEndsOpenChallenges(t *testing.T) {
 		t.Fatal(c)
 	}
 	var fam, tokFam string
-	if err := r.pool.QueryRow(context.Background(), `SELECT o.family::text, t.family::text FROM identity.otp o, identity.token t
-		WHERE o.purpose = 'change' AND o.user_id = $1 AND t.actor = $1 AND t.kind = 'access'`, id).Scan(&fam, &tokFam); err != nil || fam != tokFam {
+	if err := r.pool.QueryRow(context.Background(), `SELECT o.family, t.family FROM otp o, token t
+		WHERE o.purpose = 'change' AND o.user_id = $1 AND t.actor_id = $1 AND t.kind = 'access'`, id).Scan(&fam, &tokFam); err != nil || fam != tokFam {
 		t.Errorf("the family of a change: %q, the session's %q: %v", fam, tokFam, err)
 	}
-	if r.count(t, `SELECT count(*) FROM identity.otp WHERE used_at IS NULL AND user_id IS NOT NULL`) != 3 {
+	if r.count(t, `SELECT count(*) FROM otp WHERE used_at IS NULL AND user_id IS NOT NULL`) != 3 {
 		t.Fatal("expected the signup, reset and change challenges")
 	}
 	if c, out, _ := r.do(t, "POST", "/auth/password", access, `{"new":"a brand new password"}`); c != 204 {
 		t.Fatal(c, out)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE used_at IS NULL AND user_id IS NOT NULL`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE used_at IS NULL AND user_id IS NOT NULL`); n != 0 {
 		t.Errorf("%d open challenges after a change of password", n)
 	}
 }

@@ -34,9 +34,9 @@ esac
 exit 0
 `
 
-// preflightCall is the one call of go that bin/check's preflight makes in the root, as stubLog logs it (-v makes the stubs print the seven
+// preflightCall is the one call of go that bin/check's preflight makes in the root, as stubLog logs it (-v makes the stubs print the eight
 // passes the preflight counts).
-const preflightCall = "go . test -count=1 -v -run ^(TestLayers|TestStabilityIsComplete|TestTheGoAPIGolden|TestOpenAPIGolden|TestDDLGolden|TestEntryDDLGolden|TestTheJoinDDLGolden)$ . ./internal/repo ./internal/rest"
+const preflightCall = "go . test -count=1 -v -run ^(TestLayers|TestStabilityIsComplete|TestTheGoAPIGolden|TestOpenAPIGolden|TestDDLGolden|TestEntryDDLGolden|TestTheJoinDDLGolden|TestTheExampleMigrationsHoldTheModulesSQL)$ . ./internal/repo ./internal/rest"
 
 // gateModules are the nested modules of the tree that bin/check vets, lints or tests.
 const gateModules = "internal/z0vet contrib/identity contrib/settings contrib/audit contrib/mail contrib/storage-s3 contrib/ui examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/pos-mcp examples/refund examples/memberships examples/relations examples/saas examples/settings-approval"
@@ -206,8 +206,6 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 	for _, tool := range []string{"licenses", "scan"} {
 		put(dir, "bin/"+tool, stubLog)
 	}
-	put(dir, "contrib/identity/migrations/001_identity_x.sql", "select 1;\n")
-	put(dir, "examples/identity/z0/migrations/20260101_identity_x.sql", "select 1;\n")
 	for _, m := range strings.Fields(gateModules) {
 		put(dir, m+"/go.mod", "module m\n")
 	}
@@ -285,8 +283,6 @@ func TestFullGateFailsWhenTheTestOfAModuleFails(t *testing.T) {
 			put(dir, "bin/check", string(script), 0o755)
 			put(dir, "bin/licenses", "#!/bin/sh\n", 0o755)
 			put(dir, "bin/scan", "#!/bin/sh\n", 0o755)
-			put(dir, "contrib/identity/migrations/001_identity_x.sql", "select 1;\n", 0o644)
-			put(dir, "examples/identity/z0/migrations/20260101_identity_x.sql", "select 1;\n", 0o644)
 			for _, m := range strings.Fields(gateModules) {
 				put(dir, m+"/go.mod", "module m\n", 0o644)
 			}
@@ -383,7 +379,7 @@ func TestCompileBuildsEveryModuleAndRunsNothing(t *testing.T) {
 // TestARedPreflightStartsNoHeavyTest runs the real bin/check in every mode that has the preflight (the full gate, --preflight) in a scratch
 // tree where the root test fails: the only go test that
 // ran is the preflight, the output stops there, and no later step (deadcode, the tests, a module) started. The same for a preflight
-// that passes six tests of seven (a renamed test drops out of go test -run silently). A green preflight runs once and the gate goes on.
+// that passes seven tests of eight (a renamed test drops out of go test -run silently). A green preflight runs once and the gate goes on.
 func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 	t.Parallel()
 	if _, err := exec.LookPath("sh"); err != nil {
@@ -402,7 +398,7 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 	}{
 		{"full gate", nil, nil, true, "FAIL"},
 		{"preflight", []string{"--preflight"}, nil, true, "FAIL"},
-		{"six of seven", nil, []string{"SKIP=TestOpenAPIGolden"}, false, "preflight: cheap tests not passed: TestOpenAPIGolden (renamed or removed"},
+		{"seven of eight", nil, []string{"SKIP=TestOpenAPIGolden"}, false, "preflight: cheap tests not passed: TestOpenAPIGolden (renamed or removed"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir, stubs := t.TempDir(), t.TempDir()
@@ -418,8 +414,6 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 			put(dir, "bin/check", string(script), 0o755)
 			put(dir, "bin/licenses", "#!/bin/sh\n", 0o755)
 			put(dir, "bin/scan", "#!/bin/sh\necho ran >>\"$LOG.scan\"\n", 0o755)
-			put(dir, "contrib/identity/migrations/001_identity_x.sql", "select 1;\n", 0o644)
-			put(dir, "examples/identity/z0/migrations/20260101_identity_x.sql", "select 1;\n", 0o644)
 			for _, m := range strings.Fields(gateModules) {
 				put(dir, m+"/go.mod", "module m\n", 0o644)
 			}
@@ -457,9 +451,7 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 	}
 	t.Run("green", func(t *testing.T) {
 		dir, stubs := t.TempDir(), t.TempDir()
-		// the preflight compares the copies of identity's migrations in examples/identity: one module file and its copy
-		for base, files := range map[string]map[string]string{dir: {"bin/check": string(script), "internal/z0vet/go.mod": "module m\n",
-			"contrib/identity/migrations/001_identity_x.sql": "select 1;\n", "examples/identity/z0/migrations/20260101_identity_x.sql": "select 1;\n"}, stubs: {"go": stubGo}} {
+		for base, files := range map[string]map[string]string{dir: {"bin/check": string(script), "internal/z0vet/go.mod": "module m\n"}, stubs: {"go": stubGo}} {
 			for name, body := range files {
 				p := filepath.Join(base, name)
 				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -474,8 +466,8 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 		cmd.Dir = dir
 		cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "LOG=" + filepath.Join(dir, "log"), "BREAK=none"}
 		out, err := cmd.CombinedOutput()
-		if err != nil || !strings.Contains(string(out), "bin/check --preflight: ok (7 cheap tests") {
-			t.Fatalf("--preflight with seven passes: err=%v\n%s", err, out)
+		if err != nil || !strings.Contains(string(out), "bin/check --preflight: ok (8 cheap tests") {
+			t.Fatalf("--preflight with eight passes: err=%v\n%s", err, out)
 		}
 		if args, _ := os.ReadFile(filepath.Join(dir, "log.args")); strings.Count(string(args), "\n") != 1 {
 			t.Errorf("--preflight ran more than one go test:\n%s", args)

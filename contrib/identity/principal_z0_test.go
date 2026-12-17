@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"io/fs"
 	"net/http"
 	"strings"
 	"sync"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
-	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // rotate presents a refresh token at /auth/token and returns the new pair, nil when it was refused.
@@ -36,39 +34,6 @@ func (r *tokRig) exec(t *testing.T, q string, args ...any) {
 	}
 }
 
-// The migration of the token row on a database that holds live tokens: the access and the refresh token verify and rotate as before,
-// as a person's, and a key is untouched.
-func TestTheTokenPrincipalMigrationKeepsLiveTokensAndKeys(t *testing.T) {
-	t.Parallel()
-	pgtest.Own(t) // the test puts an older schema back
-	r := newTokRig(t)
-	ctx := context.Background()
-	_, tk := r.user(t, "mig@example.com")
-	acc, ref := s(tk, "access_token"), s(tk, "refresh_token")
-	key := s(r.mint(t, acc, mintBodyOf("agent"), 201), "key")
-	revertTokenPrincipal(t, r.pool)
-	for _, f := range []string{"20261203000000_identity_token_principal.sql", "20261203000001_identity_token_validate.sql", "20261203000002_identity_token_expires_index.sql"} {
-		sql, err := fs.ReadFile(identity.Migrations(), f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.exec(t, string(sql))
-	}
-	if p, err := r.m.Verify(ctx, acc); err != nil || p.Kind != z0.KindPerson || p.Via != "" || p.Actor == "" {
-		t.Fatalf("the access token after the migration: %+v %v", p, err)
-	}
-	if p, err := r.m.Verify(ctx, key); err != nil || p.Kind != z0.KindAgent || p.Via == "" {
-		t.Fatalf("the key after the migration: %+v %v", p, err)
-	}
-	next := r.rotate(t, ref)
-	if next == nil {
-		t.Fatal("the refresh token no longer rotates")
-	}
-	if p, err := r.m.Verify(ctx, s(next, "access_token")); err != nil || p.Kind != z0.KindPerson {
-		t.Fatalf("the rotated access token: %+v %v", p, err)
-	}
-}
-
 // A login writes the kind person and no via, client or grant; the Principal reads both from the row; a refresh passes them on (a family hung on a grant is judged again by the client and the grant: see the provider tests).
 func TestAnAccessTokenIsForTheKindItsRowStores(t *testing.T) {
 	t.Parallel()
@@ -76,11 +41,11 @@ func TestAnAccessTokenIsForTheKindItsRowStores(t *testing.T) {
 	ctx := context.Background()
 	_, tk := r.user(t, "kind@example.com")
 	acc, ref := s(tk, "access_token"), s(tk, "refresh_token")
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE principal_kind = 'person' AND via IS NULL AND client_id IS NULL AND grant_id IS NULL`); n != 2 {
+	if n := r.count(t, `SELECT count(*) FROM token WHERE principal_kind = 'person' AND via IS NULL AND client_id IS NULL AND grant_id IS NULL`); n != 2 {
 		t.Fatalf("a login wrote %d rows of a person with nothing else, want 2", n)
 	}
-	r.exec(t, `UPDATE identity.token SET principal_kind = 'agent', via = 'client-1'
-		WHERE family = (SELECT family FROM identity.token LIMIT 1)`)
+	r.exec(t, `UPDATE token SET principal_kind = 'agent', via = 'client-1'
+		WHERE family = (SELECT family FROM token LIMIT 1)`)
 	if p, err := r.m.Verify(ctx, acc); err != nil || p.Kind != z0.KindAgent || p.Via != "client-1" {
 		t.Fatalf("an agent's token: %+v %v", p, err)
 	}
@@ -91,10 +56,10 @@ func TestAnAccessTokenIsForTheKindItsRowStores(t *testing.T) {
 	if p, err := r.m.Verify(ctx, s(next, "access_token")); err != nil || p.Kind != z0.KindAgent || p.Via != "client-1" {
 		t.Fatalf("the rotated token lost who it is for: %+v %v", p, err)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE principal_kind = 'agent' AND via = 'client-1' AND client_id IS NULL AND grant_id IS NULL`); n != 4 {
+	if n := r.count(t, `SELECT count(*) FROM token WHERE principal_kind = 'agent' AND via = 'client-1' AND client_id IS NULL AND grant_id IS NULL`); n != 4 {
 		t.Errorf("%d rows carry the kind, via, client and grant, want the two of the login and the two of the rotation", n)
 	}
-	r.exec(t, `UPDATE identity.token SET principal_kind = 'service'`)
+	r.exec(t, `UPDATE token SET principal_kind = 'service'`)
 	if p, err := r.m.Verify(ctx, acc); err != nil || p.Kind != z0.KindService {
 		t.Fatalf("a service's token: %+v %v", p, err)
 	}
@@ -107,7 +72,7 @@ func TestAnAccessTokenOfAnUnknownKindIsRefused(t *testing.T) {
 	_, tk := r.user(t, "bad@example.com")
 	acc := s(tk, "access_token")
 	for _, k := range []string{"system", "", "root", "Person", "person "} {
-		r.exec(t, `UPDATE identity.token SET principal_kind = $1`, k)
+		r.exec(t, `UPDATE token SET principal_kind = $1`, k)
 		if _, err := r.m.Verify(context.Background(), acc); !errors.Is(err, z0.ErrInvalidToken) {
 			t.Errorf("kind %q: %v, want invalid token", k, err)
 		}
@@ -117,8 +82,8 @@ func TestAnAccessTokenOfAnUnknownKindIsRefused(t *testing.T) {
 	}
 }
 
-// Prune deletes expired tokens only: a live family keeps its live pair and, until they expire, its used refresh tokens (their reuse is still
-// seen), and an old rotation that has expired goes although its family lives. Nothing alive is ever deleted.
+// Prune ends (soft-deletes) expired tokens only and removes none: a live family keeps its live pair and its used refresh tokens (their reuse is
+// still seen), and an old rotation that has expired is ended although its family lives. Nothing alive is ever ended.
 func TestPruneDeletesExpiredTokensAndNothingAlive(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t, identity.WithReuseGrace(0))
@@ -133,16 +98,22 @@ func TestPruneDeletesExpiredTokensAndNothingAlive(t *testing.T) {
 	if n, err := r.m.Prune(ctx); err != nil || n != 0 {
 		t.Fatalf("a prune of live tokens deleted %d (%v)", n, err)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.token`); n != 6 {
+	if n := r.count(t, `SELECT count(*) FROM token`); n != 6 {
 		t.Fatalf("%d rows, want 6", n)
 	}
-	// the first pair expires (its refresh token was used): it goes, and the live ones stay
-	r.exec(t, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE digest IN (SELECT digest FROM identity.token ORDER BY created_at LIMIT 2)`)
-	if n, err := r.m.Prune(ctx); err != nil || n != 2 {
-		t.Fatalf("pruned %d (%v), want the 2 expired rows", n, err)
+	if n := r.count(t, `SELECT count(*) FROM token WHERE deleted_at IS NULL`); n != 4 {
+		t.Fatalf("%d live rows, want the three access tokens and the last refresh token", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.token`); n != 4 {
-		t.Fatalf("%d rows, want 4: the live family kept every old rotation or lost a live row", n)
+	// the first pair expires (its refresh token was used, so ended already): its access token is ended, and the live ones stay
+	r.exec(t, `UPDATE token SET expires_at = now() - interval '1 second' WHERE digest IN (SELECT digest FROM token ORDER BY created_at LIMIT 2)`)
+	if n, err := r.m.Prune(ctx); err != nil || n != 1 {
+		t.Fatalf("pruned %d (%v), want the 1 expired live row", n, err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM token`); n != 6 {
+		t.Fatalf("%d rows, want 6: the prune removes no row", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM token WHERE deleted_at IS NULL`); n != 3 {
+		t.Fatalf("%d live rows, want 3: the prune ended a live row or none", n)
 	}
 	if _, err := r.m.Verify(ctx, s(third, "access_token")); err != nil {
 		t.Fatalf("a live access token was pruned: %v", err)
@@ -164,8 +135,8 @@ func TestPruneRacingRotationsDeletesNoLiveToken(t *testing.T) {
 	ctx := context.Background()
 	_, tk := r.user(t, "race@example.com")
 	// dead rows to give the prune something to do all along
-	r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at)
-		SELECT sha256(g::text::bytea), gen_random_uuid(), 'access', gen_random_uuid(), (SELECT id FROM users LIMIT 1), '{}', '{}', now(), '{}', now() - interval '1 second'
+	r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at)
+		SELECT encode(sha256(('dead' || g)::bytea), 'hex'), 'access', gen_random_uuid()::text, (SELECT id FROM users LIMIT 1), '', '', now(), '', now() - interval '1 second'
 		FROM generate_series(1, 300) g`)
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -198,8 +169,9 @@ func TestPruneRacingRotationsDeletesNoLiveToken(t *testing.T) {
 	if n, err := r.m.Prune(ctx); err != nil || n < 0 {
 		t.Fatal(n, err)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE expires_at > now()`); n != 2*(rotations+1) {
-		t.Errorf("%d live rows, want %d: a live token was deleted", n, 2*(rotations+1))
+	// a row the prune ended has no used_at; one a rotation ended has it
+	if n := r.count(t, `SELECT count(*) FROM token WHERE expires_at > now() AND (deleted_at IS NULL OR used_at IS NOT NULL)`); n != 2*(rotations+1) {
+		t.Errorf("%d unexpired rows not ended by the prune, want %d: a live token was ended", n, 2*(rotations+1))
 	}
 	if _, err := r.m.Verify(ctx, s(cur, "access_token")); err != nil {
 		t.Errorf("the newest access token: %v", err)
@@ -235,7 +207,7 @@ func TestTheLifetimesAreSettingsWithTheOptionsAsDefaults(t *testing.T) {
 	}
 	// the options still decide what no row overrides: the refresh token's idle life is 48 hours
 	var idle float64
-	if err := pool.QueryRow(ctx, `SELECT extract(epoch FROM expires_at - created_at) FROM identity.token WHERE kind = 'refresh'`).Scan(&idle); err != nil || idle < 47*3600 || idle > 48*3600+60 {
+	if err := pool.QueryRow(ctx, `SELECT extract(epoch FROM expires_at - created_at) FROM token WHERE kind = 'refresh'`).Scan(&idle); err != nil || idle < 47*3600 || idle > 48*3600+60 {
 		t.Fatalf("the refresh life is %v s (%v), want the 48 hours of the option", idle, err)
 	}
 }

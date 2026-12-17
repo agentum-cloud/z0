@@ -78,6 +78,9 @@ func (a *App) carry(ctx context.Context) context.Context {
 func New(schemas []Interface, opts ...Option) (*App, error) {
 	c := newConfig(opts)
 	rs, err := c.resources(schemas)
+	if err == nil {
+		err = c.bindSQL(schemas)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -642,7 +645,7 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		closePool()
 		return nil, nil, fmt.Errorf("the database does not answer: %w", err)
 	}
-	if err := checkSchema(cctx, pool, rs, c.extra(rs), mode == "warn", stderr); err != nil {
+	if err := checkSchema(cctx, pool, rs, c.extra(rs), c.sql, mode == "warn", stderr); err != nil {
 		closePool()
 		return nil, nil, err
 	}
@@ -713,14 +716,20 @@ func leave(s *postgres.Store, stderr io.Writer) {
 	}
 }
 
-// checkSchema reads the database and compares it to the declarations. What would make a request fail is an error, unless warn says to go on; the rest is a line on stderr.
-func checkSchema(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra []model.Table, warn bool, stderr io.Writer) error {
+// checkSchema reads the database and compares it to the declarations and to the plugins' SQL files (sqls). What would make a request fail is an
+// error, unless warn says to go on; the rest is a line on stderr.
+func checkSchema(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra []model.Table, sqls []migrate.Raw, warn bool, stderr io.Writer) error {
 	db := stdlib.OpenDBFromPool(pool) // closing db releases its connections; the pool stays open
 	defer func() { _ = db.Close() }()
 	ds, err := migrate.Drift(ctx, db, rs, extra...)
 	if err != nil {
 		return fmt.Errorf("the database cannot be checked: %w", err)
 	}
+	sd, err := migrate.SQLDrift(ctx, db, sqls)
+	if err != nil {
+		return fmt.Errorf("the database cannot be checked: %w", err)
+	}
+	ds = append(ds, sd...)
 	var blocking []string
 	for _, d := range ds {
 		if d.Kind.Blocking() && (!warn || d.Kind.Unwaivable()) {

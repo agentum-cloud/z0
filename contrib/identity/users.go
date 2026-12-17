@@ -18,7 +18,8 @@ import (
 
 // User is the resource of the people who log in: the table public.users. Its create and its actions proof, change, confirm_factor and remove_factor
 // (and the person's own and the administrator's factor_reset, [userOnly]) are made by the identity module alone (z0.Handler.Only): the engine refuses them to every other request
-// whatever the rows say, so the API cannot make a user, verify an address, change it or confirm a factor. The password hash is not a column of it: it lives in identity.password.
+// whatever the rows say, so the API cannot make a user, verify an address, change it or confirm a factor. The password hash is not a column of it: it lives in the
+// Private table password.
 //
 // To add fields, embed it in a type of your own named User (the table is users): the type holds z0.Schema and identity.User,
 // and its Fields method returns the fields of identity.User{} and yours (a type that declares its own Actions returns identity.User{}.Actions()
@@ -86,7 +87,7 @@ var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: 
 	{Resource: "user", Op: "enrol_factor"}, {Resource: "user", Op: "regenerate_recovery"}, {Resource: "user", Op: "start_link"}, {Resource: "user", Op: "link"},
 	{Resource: "user", Op: "factor_reset"}}, userConfirms...)
 
-// The predicates of the module are SQL functions of migrations/20270103000000_identity_predicates.sql, one each, which every statement calls (Law:
+// The predicates of the module are SQL functions of identity.sql (the module's one SQL file, [SQL]), one each, which every statement calls (Law:
 // IdentityPredicates.cut_spellings): identity.cut(k, user) is the instant at or below which a row of kind k of the user is dead ('S' a login row: a token,
 // a browser session, a pending step, an open code; 'K' a key, a grant or a link: a disable is not in it, a key and a grant are refused while the user
 // is disabled and work again after an enable; 'F' a second factor), identity.can_act(user), identity.session_live(token, idle),
@@ -398,7 +399,7 @@ func (m *Module) account(ctx context.Context, key string) (a Account, hash strin
 	err = m.serializable(ctx, true, func(tx pgx.Tx) error {
 		a, hash, ok = Account{}, "", false
 		e := tx.QueryRow(ctx, `SELECT u.id, u.email, u.email_key, u.email_verified_at, u.disabled_at, identity.can_act(u.id), coalesce(p.hash, '')
-			FROM users u LEFT JOIN identity.password p ON p.user_id = u.id
+			FROM users u LEFT JOIN password p ON p.user_id = u.id AND p.deleted_at IS NULL
 			WHERE u.email_key = $1 AND u.deleted_at IS NULL`, key).
 			Scan(&a.ID, &a.Email, &a.EmailKey, &a.EmailVerifiedAt, &a.DisabledAt, &a.canAct, &hash)
 		if errors.Is(e, pgx.ErrNoRows) {
@@ -439,7 +440,7 @@ func (m *Module) markVerified(dtx z0.Tx, userID string, signup bool) error {
 // writer, who holds what the proof writes next, deletes that code: a deadlock, found only after deadlock_timeout, which spends half
 // the retry budget (409 contention under load).
 func deleteOpenCodes(ctx context.Context, tx pgx.Tx, userID string) error {
-	_, err := tx.Exec(ctx, `DELETE FROM identity.otp WHERE user_id = $1 AND used_at IS NULL`, userID)
+	_, err := tx.Exec(ctx, `DELETE FROM otp WHERE user_id = $1 AND used_at IS NULL`, userID)
 	return err
 }
 

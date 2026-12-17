@@ -17,7 +17,7 @@ import (
 const (
 	onlyGetsRow    = `{"key":"gets","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}}` // says nothing of create: the question is undetermined
 	negativeAgeRow = `{"key":"negative-age","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$request.auth_age","lt":0}]},"then":{"effect":"deny"}}`
-	liveTokensSQL  = `SELECT count(*) FROM identity.token WHERE kind IN ('access','refresh') AND revoked_at IS NULL`
+	liveTokensSQL  = `SELECT count(*) FROM token WHERE kind IN ('access','refresh') AND deleted_at IS NULL`
 )
 
 // refresh presents a refresh token at /auth/token: the status and the answer.
@@ -38,7 +38,7 @@ func TestRefreshAskedAtFamilyAge(t *testing.T) {
 	if c != 200 {
 		t.Fatalf("a refresh of a fresh login: %d %v", c, out)
 	}
-	r.sql(t, `UPDATE identity.token SET auth_time = now() - interval '5000 seconds'`)
+	r.sql(t, `UPDATE token SET auth_time = now() - interval '5000 seconds'`)
 	if c, out := r.refresh(t, s(out, "refresh_token")); c != 400 || s(out, "error") != "invalid_grant" {
 		t.Errorf("a refresh at +5000 s: %d %v", c, out)
 	}
@@ -96,9 +96,9 @@ func TestRefreshKeepsAuthTime(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
-	r.sql(t, `UPDATE identity.token SET auth_time = now() - interval '100 seconds'`)
+	r.sql(t, `UPDATE token SET auth_time = now() - interval '100 seconds'`)
 	var want int64
-	if err := r.pool.QueryRow(t.Context(), `SELECT floor(extract(epoch FROM auth_time))::bigint FROM identity.token LIMIT 1`).Scan(&want); err != nil { // floor: Unix() truncates, ::bigint alone rounds
+	if err := r.pool.QueryRow(t.Context(), `SELECT floor(extract(epoch FROM auth_time))::bigint FROM token LIMIT 1`).Scan(&want); err != nil { // floor: Unix() truncates, ::bigint alone rounds
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
@@ -118,7 +118,7 @@ func TestRefreshKeepsAuthTime(t *testing.T) {
 	if at, _ := got.Claims["auth_time"].(int64); at != want {
 		t.Errorf("the question saw auth_time %v, the login's is %d", got.Claims["auth_time"], want)
 	}
-	if n := r.count(t, `SELECT count(DISTINCT auth_time) FROM identity.token WHERE kind IN ('access','refresh')`); n != 1 {
+	if n := r.count(t, `SELECT count(DISTINCT auth_time) FROM token WHERE kind IN ('access','refresh')`); n != 1 {
 		t.Errorf("%d different auth_time values after the refresh", n)
 	}
 }
@@ -129,7 +129,7 @@ func TestRefreshAgeNeverNegative(t *testing.T) {
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	r.setSession(t, negativeAgeRow, issueRow)
-	r.sql(t, `UPDATE identity.token SET auth_time = now() + interval '1 hour'`)
+	r.sql(t, `UPDATE token SET auth_time = now() + interval '1 hour'`)
 	var mu sync.Mutex
 	var req z0.Request
 	var who z0.Principal

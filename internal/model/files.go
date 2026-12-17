@@ -39,7 +39,7 @@ var FilesTable = Table{
 	},
 	PrimaryKey: []string{"id"},
 	Indexes:    []Index{{Name: "z0_files_state_created_at_idx", Columns: []string{"state", "created_at"}}},
-	Checks:     []string{"(state = ANY (ARRAY['pending'::text, 'stored'::text, 'doomed'::text]))"},
+	Checks:     []Check{{"z0_files_check", "(state = ANY (ARRAY['pending'::text, 'stored'::text, 'doomed'::text]))"}},
 }
 
 // FileChunksTable holds the bytes of the PostgreSQL storage, one row per chunk of ChunkSize. A chunk never outlives its file row.

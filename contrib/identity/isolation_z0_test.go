@@ -17,9 +17,9 @@ func TestAnOAuthClientTokenIsRefusedOnEveryAccountRoute(t *testing.T) {
 	uid, tk := r.user(t, "iso@example.com")
 	login := s(tk, "access_token")
 	clientTok := "z0at_" + strings.Repeat("Q", 43)
-	r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id)
-		SELECT sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'access', gen_random_uuid(), actor, scopes, audience, now(), amr, now() + interval '1 hour', 'person', 'client-1', 'client-1', NULL
-		FROM identity.token WHERE kind = 'access' AND client_id IS NULL LIMIT 1`, clientTok)
+	r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id)
+		SELECT encode(sha256(convert_to($1, 'UTF8')), 'hex'), 'access', gen_random_uuid()::text, actor_id, scopes, audience, now(), amr, now() + interval '1 hour', 'person', 'client-1', 'client-1'
+		FROM token WHERE kind = 'access' AND client_id IS NULL LIMIT 1`, clientTok)
 	if p, err := r.m.Verify(context.Background(), clientTok); err != nil || p.Claims["client_id"] != "client-1" {
 		t.Fatalf("the client token does not verify: %+v %v", p, err)
 	}
@@ -41,7 +41,7 @@ func TestAnOAuthClientTokenIsRefusedOnEveryAccountRoute(t *testing.T) {
 	if c, b, _ := r.do(t, "DELETE", "/sessions/"+r.family(t, login), clientTok, "", "If-Match", `"x"`); c != 403 && c != 404 {
 		t.Errorf("DELETE /sessions/{id} with a client's token: %d %v", c, b)
 	}
-	if r.count(t, `SELECT count(*) FROM identity.token WHERE family = '`+r.family(t, login)+`' AND revoked_at IS NULL`) == 0 {
+	if r.count(t, `SELECT count(*) FROM token WHERE family = '`+r.family(t, login)+`' AND deleted_at IS NULL`) == 0 {
 		t.Errorf("a client's token ended the login's family")
 	}
 	// the cookie names no one at the API

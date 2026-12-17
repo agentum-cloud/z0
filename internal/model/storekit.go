@@ -4,9 +4,11 @@
 package model
 
 import (
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -62,12 +64,15 @@ type Table struct {
 	Indexes    []Index
 	// ForeignKeys is set by Tables, which knows the table that a Ref field names.
 	ForeignKeys []ForeignKey
-	// Checks are CHECK constraints, each as PostgreSQL prints the expression (so a drift check compares equal); the name is the table's, a dash and the index.
-	Checks []string
+	// Checks are the CHECK constraints of the table.
+	Checks []Check
 	// Defaults is the DEFAULT of a column by its name, as PostgreSQL prints it (gen_random_uuid()): the one native way to fill a column of the
 	// rows that are there when it is added, and of an insert that does not name it (a statement of the store leaves such a column out).
 	Defaults map[string]string
 }
+
+// Check is one CHECK constraint: its name and its expression as PostgreSQL prints it (so a drift check compares equal).
+type Check struct{ Name, Expr string }
 
 // ForeignKey says that Column holds the id of a row of RefTable. It is the second line of defence: the engine checks a
 // reference first and answers a client; a violation of the key means the law was broken.
@@ -146,17 +151,24 @@ func columnType(f Field) string {
 // API allows: the default order, the built-in updated_at sort, and what each
 // field declares; they skip deleted rows, but for the full index of each self edge. The name of an index is the table and
 // its columns and "_idx", or for a unique index the table, the field and "_key"
-// (as PostgreSQL would name them), cut and hashed to 63 bytes.
+// (as PostgreSQL would name them), cut and hashed to 63 bytes. The table of a Private resource has privateRules too, and its uniques hold
+// every row.
 //
 // ponytail: a list with include_deleted does not use these indexes; add partial indexes for it when such a list is slow in a service.
 func (r Resource) Table() Table {
 	t := Table{Name: r.Plural, Columns: r.Columns(), PrimaryKey: []string{"id"}}
 	for _, u := range r.UniqueIndexes() {
-		ix := Index{Name: u.Name, Columns: u.Columns, Unique: true, Live: true, Exclude: u.Deferred}
-		if u.Where != "" { // the predicate of the tuple, then the live one, as PostgreSQL prints the two
+		ix := Index{Name: u.Name, Columns: u.Columns, Unique: true, Live: !r.Private, Exclude: u.Deferred}
+		switch {
+		case u.Where != "" && r.Private:
+			ix.Where = u.Where
+		case u.Where != "": // the predicate of the tuple, then the live one, as PostgreSQL prints the two
 			ix.Live, ix.Where = false, "("+u.Where+" AND ("+LiveSQL+"))"
 		}
 		t.Indexes = append(t.Indexes, ix)
+	}
+	if r.Private {
+		t.Defaults, t.Checks = r.privateRules()
 	}
 	index := func(cols ...string) {
 		t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + strings.Join(cols, "_") + "_idx"), Columns: cols, Live: true})
@@ -197,6 +209,38 @@ func (r Resource) Table() Table {
 		}
 	}
 	return t
+}
+
+// privateRules are what the table of a Private resource holds in the database, since its module's SQL writes it and no engine write checks
+// a row of it: the defaults of the system columns (a fresh UUID v4 id, version 1, created_at and updated_at now()) and of each field with a
+// constant Default, and a CHECK for each field with a Pattern (anchored, as the engine's) or an Enum. Its uniques hold every row, a deleted one
+// included (Table): the module reads its deleted rows by them (a revoked token is still found by its digest), and none comes back.
+func (r Resource) privateRules() (map[string]string, []Check) {
+	defaults := map[string]string{"id": "gen_random_uuid()", "version": "1", "created_at": "now()", "updated_at": "now()"}
+	lit := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") + "'::text" }
+	var checks []Check
+	for _, f := range r.Fields {
+		switch d := DefaultValue(f).(type) {
+		case string:
+			defaults[f.Name] = lit(d)
+		case bool:
+			defaults[f.Name] = strconv.FormatBool(d)
+		case json.Number:
+			defaults[f.Name] = string(d)
+		}
+		name := indexName(r.Plural + "_" + f.Name + "_check")
+		switch {
+		case f.Pattern != "":
+			checks = append(checks, Check{name, "(" + f.Name + " ~ " + lit(AnchoredPattern(f.Pattern)) + ")"})
+		case f.Enum != nil:
+			vs := make([]string, len(f.Enum))
+			for i, v := range f.Enum {
+				vs[i] = lit(v)
+			}
+			checks = append(checks, Check{name, "(" + f.Name + " = ANY (ARRAY[" + strings.Join(vs, ", ") + "]))"})
+		}
+	}
+	return defaults, checks
 }
 
 // JoinPair is the child and the parent field of a unique pair u of two edges to one resource: a join resource.

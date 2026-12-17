@@ -57,11 +57,11 @@ func TestMCPCallersAreThrottledOnTheirOwnAddress(t *testing.T) {
 		_ = cs.Close()
 	}
 	for _, addr := range []string{"198.51.100.7", "198.51.100.8"} {
-		if n := r.count(t, `SELECT count(*) FROM identity.attempt WHERE key = '`+addrKey(addr)+`'`); n != 1 {
+		if n := r.count(t, `SELECT count(*) FROM attempt WHERE key = '`+addrKey(addr)+`'`); n != 1 {
 			t.Errorf("the address %s has %d attempts of change_password, want 1", addr, n)
 		}
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.attempt WHERE key = '`+addrKey("unknown")+`'`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM attempt WHERE key = '`+addrKey("unknown")+`'`); n != 0 {
 		t.Errorf("%d attempts of change_password share the key of no address", n)
 	}
 }

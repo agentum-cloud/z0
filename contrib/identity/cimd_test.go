@@ -647,12 +647,12 @@ func TestTheDocumentLimitCountsLiveRowsAndPruneKeepsWhatAGrantStandsOn(t *testin
 			t.Errorf("%s: %d rows", what, n)
 		}
 	}
-	exec(t, r.pool, `UPDATE identity.token SET revoked_at = now() WHERE client_id = $1`, r.id)
+	exec(t, r.pool, `UPDATE token SET deleted_at = now() WHERE client_id = $1`, r.id)
 	prune(1, "a live grant, no live token") // the grant stands on the row
 	exec(t, r.pool, `UPDATE oauth_grants SET revoked_at = now() WHERE client_id = $1`, r.id)
-	exec(t, r.pool, `UPDATE identity.token SET revoked_at = NULL WHERE client_id = $1`, r.id)
+	exec(t, r.pool, `UPDATE token SET deleted_at = NULL WHERE client_id = $1`, r.id)
 	prune(1, "a live token, no live grant")
-	exec(t, r.pool, `UPDATE identity.token SET revoked_at = now() WHERE client_id = $1`, r.id)
+	exec(t, r.pool, `UPDATE token SET deleted_at = now() WHERE client_id = $1`, r.id)
 	prune(0, "no consent stands")
 	if n := countWhere(t, r.pool, "client_metadata", "url = $1", other); n != 1 {
 		t.Error("a live row was pruned")
@@ -931,7 +931,7 @@ func TestADocumentThatGoesBadWhileTheUserIsOnTheConsentPageGetsNoGrant_Spec_CIMD
 	if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
 		t.Errorf("the submit: %d %q", w.Code, w.Header().Get("Location"))
 	}
-	if g, tk := countWhere(t, r.pool, "oauth_grants", "client_id = $1", r.id), countWhere(t, r.pool, "identity.token", "client_id = $1", r.id); g != 0 || tk != 0 {
+	if g, tk := countWhere(t, r.pool, "oauth_grants", "client_id = $1", r.id), countWhere(t, r.pool, "token", "client_id = $1 AND deleted_at IS NULL", r.id); g != 0 || tk != 0 {
 		t.Errorf("%d grants and %d tokens of a document that is no longer served", g, tk)
 	}
 }

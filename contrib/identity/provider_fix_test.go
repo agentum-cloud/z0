@@ -52,18 +52,18 @@ func TestClientAuthenticationCountsFailuresByAddressNeverByClientAlone_Spec_RFC6
 	secret := "a secret with a space+plus%"
 	x := newClient(t, pool, func(o *cOpts) { o.method, o.secret = authBasic, secret })
 	rows := func(table string) int { return countWhere(t, pool, table, "true") }
-	before := map[string]int{"identity.token": rows("identity.token"), "oauth_grants": rows("oauth_grants"), "identity.auth_request": rows("identity.auth_request")}
-	attempts := rows("identity.attempt")
+	before := map[string]int{"token": rows("token"), "oauth_grants": rows("oauth_grants"), "auth_request": rows("auth_request")}
+	attempts := rows("attempt")
 	if st, _ := tokenFrom(m, "198.51.100.1:1", x.id, secret); st != http.StatusBadRequest {
 		t.Fatalf("the right secret: %d", st)
 	}
-	if rows("identity.attempt") != attempts {
+	if rows("attempt") != attempts {
 		t.Error("a success wrote a throttle row")
 	}
 	if st, _ := tokenFrom(m, "198.51.100.1:1", x.id, "wrong"); st != http.StatusUnauthorized {
 		t.Fatalf("a wrong secret: %d", st)
 	}
-	if got := rows("identity.attempt"); got != attempts+2 { // the pair and the address
+	if got := rows("attempt"); got != attempts+2 { // the pair and the address
 		t.Errorf("a failure wrote %d throttle rows, want 2", got-attempts)
 	}
 	for table, n := range before {
@@ -303,7 +303,7 @@ func TestLogoutEndsTheBrowserSessionAndTheConsentPageSaysHowLongItLasts_Spec_ASV
 	if _, has := a.cookies[cookieSession]; has {
 		t.Error("the cookie was not cleared")
 	}
-	if n := countWhere(t, pool, "identity.token", "kind = 'browser' AND revoked_at IS NULL"); n != 0 {
+	if n := countWhere(t, pool, "token", "kind = 'browser' AND deleted_at IS NULL"); n != 0 {
 		t.Errorf("%d browser sessions are still live", n)
 	}
 	if loc := a.do("GET", authz(c, chal), nil).Header().Get("Location"); !strings.HasPrefix(loc, "/login") {
@@ -334,22 +334,22 @@ func TestAuthorizeStoresBoundedRowsThatPruneDeletesAndRateLimitsAnAddress_Spec_R
 		}
 	}
 	var size int
-	if err := pool.QueryRow(context.Background(), `SELECT sum(pg_column_size(t.*)) FROM identity.auth_request t`).Scan(&size); err != nil || size > 20*4096 {
+	if err := pool.QueryRow(context.Background(), `SELECT sum(pg_column_size(t.*)) FROM auth_request t`).Scan(&size); err != nil || size > 20*4096 {
 		t.Errorf("20 requests are %d bytes (%v)", size, err)
 	}
-	exec(t, pool, `UPDATE identity.auth_request SET expires_at = now() - interval '1 second'`)
+	exec(t, pool, `UPDATE auth_request SET expires_at = now() - interval '1 second'`)
 	if n, err := m.Prune(appCtx(m)); err != nil || n < 20 {
 		t.Errorf("Prune: %d %v", n, err)
 	}
-	if n := countWhere(t, pool, "identity.auth_request", "true"); n != 0 {
+	if n := countWhere(t, pool, "auth_request", "true"); n != 0 {
 		t.Errorf("%d expired requests stay after Prune", n)
 	}
 	// too long: a page, no row
-	before := countWhere(t, pool, "identity.auth_request", "true")
+	before := countWhere(t, pool, "auth_request", "true")
 	if w := get(m, authz(c, chal, "x", strings.Repeat("p", 4096))); w.Code != http.StatusRequestURITooLong {
 		t.Errorf("a query over 4 KiB: %d", w.Code)
 	}
-	if countWhere(t, pool, "identity.auth_request", "true") != before {
+	if countWhere(t, pool, "auth_request", "true") != before {
 		t.Error("an over-long request stored a row")
 	}
 }
@@ -387,7 +387,7 @@ func TestStateAndNonceAreAtMost512Bytes(t *testing.T) {
 	c := newClient(t, pool, nil)
 	a := signedIn(t, m, c, "ann@example.com")
 	_, chal := pkce()
-	n := countWhere(t, pool, "identity.auth_request", "true")
+	n := countWhere(t, pool, "auth_request", "true")
 	for _, k := range []string{"state", "nonce"} {
 		q := authz(c, chal, k, strings.Repeat("s", 513))
 		if w := get(m, q); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || !strings.Contains(w.Body.String(), "(invalid_request)") || !strings.Contains(w.Body.String(), "512") {
@@ -397,7 +397,7 @@ func TestStateAndNonceAreAtMost512Bytes(t *testing.T) {
 			t.Errorf("%s of 513 bytes, signed in: %d %v", k, w.Code, w.Header().Get("Location"))
 		}
 	}
-	if countWhere(t, pool, "identity.auth_request", "true") != n {
+	if countWhere(t, pool, "auth_request", "true") != n {
 		t.Error("a refused request stored a row")
 	}
 	if loc := a.do("GET", authz(c, chal, "state", strings.Repeat("s", 512)), nil).Header().Get("Location"); strings.Contains(loc, "error=") {
@@ -433,7 +433,7 @@ func TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone(t 
 	}
 	// a request that expired is not read, shown or answered
 	id = fresh()
-	exec(t, pool, `UPDATE identity.auth_request SET expires_at = now() - interval '1 second' WHERE digest = $1`, digestOf(id))
+	exec(t, pool, `UPDATE auth_request SET expires_at = now() - interval '1 second' WHERE digest = $1`, digestOf(id))
 	if _, found, _ := m.peekRequest(ctx, id); found {
 		t.Error("an expired request was read")
 	}
@@ -453,7 +453,7 @@ func TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone(t 
 	// a browser session that was ended in between: no code
 	id = fresh()
 	bs := a.bs()
-	exec(t, pool, `UPDATE identity.token SET revoked_at = now() WHERE kind = 'browser'`)
+	exec(t, pool, `UPDATE token SET deleted_at = now() WHERE kind = 'browser'`)
 	if _, err := m.issueCode(ctx, id, bs); !errors.Is(err, errRequestGone) {
 		t.Errorf("a code for a session that ended: %v", err)
 	}
@@ -512,7 +512,7 @@ func TestDeletingAClientRevokesItsGrantsAndTokens_Spec_RFC7009_RFC6749_6(t *test
 	if n := countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", c.id); n != 0 {
 		t.Errorf("%d grants of a deleted client are live", n)
 	}
-	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != 0 {
+	if n := countWhere(t, pool, "token", "client_id = $1 AND deleted_at IS NULL", c.id); n != 0 {
 		t.Errorf("%d tokens of a deleted client are live", n)
 	}
 	st, body, _ := newAgent(t, m).token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s2(out["refresh_token"])}, "client_id": {c.id}})
@@ -528,55 +528,20 @@ func TestDeletingAClientRevokesItsGrantsAndTokens_Spec_RFC7009_RFC6749_6(t *test
 	}
 }
 
-// A soft delete of the row by SQL (not the engine's delete) revokes the tokens of the client in its own transaction and leaves the grants: they end in the
-// Hook of the engine's delete, one write each. A grant that stays is no consent of a client that is gone: the client is not found.
-func TestARawSoftDeleteOfAClientRevokesItsTokensAndLeavesTheGrants_Spec_RFC7009_RFC6749_6(t *testing.T) {
-	t.Parallel()
-	m, pool, _ := pm(t)
-	signed(t, m, "ann@example.com", goodPassword, true)
-	c := newClient(t, pool, nil)
-	out := issued(t, m, c, "ann@example.com", "scope", "notes:read offline_access")
-	exec(t, pool, `UPDATE oauth_clients SET deleted_at = now() WHERE client_id = $1`, c.id)
-	if _, err := m.Verify(context.Background(), s2(out["access_token"])); err == nil {
-		t.Error("the access token of a deleted client is still valid")
-	}
-	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != 0 {
-		t.Errorf("%d tokens of a deleted client are live", n)
-	}
-	if n := countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", c.id); n != 1 {
-		t.Errorf("the trigger no longer ends grants: %d live, want 1", n)
-	}
-	if st, body, _ := newAgent(t, m).token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s2(out["refresh_token"])}, "client_id": {c.id}}); st != http.StatusUnauthorized || body["error"] != "invalid_client" {
-		t.Errorf("refresh of a deleted client: %d %v", st, body)
-	}
-}
-
-// A hard DELETE of the row (SQL, or a purge) revokes the tokens of the client the same way, its grants having gone before it (the edge is a foreign key):
-// nothing is issued on a client that is gone.
-func TestAHardDeleteOfAClientRevokesItsGrantsAndTokens_Spec_RFC7009_RFC6749_6(t *testing.T) {
+// A hard DELETE of the row by SQL is refused while a token or a grant names it (the edges are foreign keys; the tokens end with the client only by
+// the engine's delete, its cascade: client_delete_z0_test.go), so a client is never gone under a live token of its own.
+func TestAHardDeleteOfAClientWithTokensIsRefused_Spec_RFC7009_RFC6749_6(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
 	out := issued(t, m, c, "ann@example.com", "scope", "notes:read offline_access")
 	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `DELETE FROM oauth_clients WHERE client_id = $1`, c.id); err == nil {
+		t.Error("a hard delete of a client its tokens name went through")
+	}
 	if _, err := m.Verify(ctx, s2(out["access_token"])); err != nil {
-		t.Fatalf("before: %v", err)
-	}
-	exec(t, pool, `DELETE FROM oauth_grants WHERE client_id = $1`, c.id) // the grants name the row (the edge, a foreign key): they go before the row does
-	exec(t, pool, `DELETE FROM oauth_clients WHERE client_id = $1`, c.id)
-	if _, err := m.Verify(ctx, s2(out["access_token"])); err == nil {
-		t.Error("the access token of a client that was deleted from the table is still valid")
-	}
-	_, chal := pkce()
-	if w := get(m, authz(c, chal)); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
-		t.Errorf("the authorization endpoint knows a removed client: %d %v", w.Code, w.Header().Get("Location"))
-	}
-	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != 0 {
-		t.Errorf("%d tokens of a removed client are live", n)
-	}
-	if st, body, _ := newAgent(t, m).token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {s2(out["refresh_token"])}, "client_id": {c.id}}); st != http.StatusUnauthorized {
-		t.Errorf("refresh of a removed client: %d %v", st, body)
+		t.Errorf("the refused delete ended the token: %v", err)
 	}
 }
 

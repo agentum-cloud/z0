@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -429,7 +428,7 @@ func TestACodeIsOfOneClientAndDiesWithTheGrantAndTheUser_Spec_RFC6749_4_1_3(t *t
 			}
 		},
 		"expired": func(string) {
-			exec(t, pool, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE kind = 'code'`)
+			exec(t, pool, `UPDATE token SET expires_at = now() - interval '1 second' WHERE kind = 'code'`)
 		},
 		"grant revoked": func(string) {
 			if found, err := m.RevokeGrant(appCtx(m), uid, c.id); err != nil || !found {
@@ -452,7 +451,7 @@ func TestACodeIsOfOneClientAndDiesWithTheGrantAndTheUser_Spec_RFC6749_4_1_3(t *t
 			}
 		}
 		exec(t, pool, `UPDATE users SET disabled_at = NULL WHERE id = $1`, uid)
-		exec(t, pool, `UPDATE identity.token SET revoked_at = now() WHERE kind IN ('code', 'access', 'refresh')`)
+		exec(t, pool, `UPDATE token SET deleted_at = now() WHERE kind IN ('code', 'access', 'refresh')`)
 		exec(t, pool, `UPDATE oauth_grants SET deleted_at = now()`)
 	}
 }
@@ -480,10 +479,10 @@ func TestParallelRedemptionOfOneCodeLeavesAtMostOneFamily(t *testing.T) {
 	if ok.Load() > 1 {
 		t.Errorf("%d redemptions of one code", ok.Load())
 	}
-	if n := countWhere(t, pool, "identity.token", "kind = 'access' AND client_id = $1", c.id); n > 1 {
+	if n := countWhere(t, pool, "token", "kind = 'access' AND client_id = $1", c.id); n > 1 {
 		t.Errorf("%d families from one code", n)
 	}
-	if n := countWhere(t, pool, "identity.token", "kind IN ('access', 'refresh') AND client_id = $1 AND revoked_at IS NULL AND family IN (SELECT family FROM identity.token WHERE kind = 'code' AND used_at IS NOT NULL)", c.id); n > 2 {
+	if n := countWhere(t, pool, "token", "kind IN ('access', 'refresh') AND client_id = $1 AND deleted_at IS NULL AND family IN (SELECT family FROM token WHERE kind = 'code' AND used_at IS NOT NULL)", c.id); n > 2 {
 		t.Errorf("%d live tokens", n)
 	}
 }
@@ -500,7 +499,7 @@ func TestClientAuthentication_Spec_RFC6749_2_3_and_3_2_1(t *testing.T) {
 	v, chal := pkce()
 	bh := func(id, s string) string { return "Basic " + base64.StdEncoding.EncodeToString([]byte(id+":"+s)) }
 	code, _ := a.code(basic, "ann@example.com", chal)
-	before := countWhere(t, pool, "identity.token", "true")
+	before := countWhere(t, pool, "token", "true")
 	f := exchange(code, v, basic)
 	f.Del("client_id")
 	for name, try := range map[string]func() (int, map[string]any, *httptest.ResponseRecorder){
@@ -531,7 +530,7 @@ func TestClientAuthentication_Spec_RFC6749_2_3_and_3_2_1(t *testing.T) {
 			t.Errorf("%s: no WWW-Authenticate for a failed Basic", name)
 		}
 	}
-	if after := countWhere(t, pool, "identity.token", "true"); after != before || countWhere(t, pool, "identity.token", "kind = 'code' AND used_at IS NOT NULL") != 0 {
+	if after := countWhere(t, pool, "token", "true"); after != before || countWhere(t, pool, "token", "kind = 'code' AND used_at IS NOT NULL") != 0 {
 		t.Errorf("a failed authentication wrote: %d rows before, %d after", before, after)
 	}
 	if st, out, _ := a.token(f, "Authorization", bh(basic.id, secret)); st != 200 {
@@ -605,13 +604,13 @@ func TestConsentIsAskedForEveryGrantAndAClientNameIsEscaped(t *testing.T) {
 		t.Fatalf("a refused consent wrote %d grants", n)
 	}
 	// a session of the kind the policy does not name: no grant, the question was asked
-	exec(t, pool, `UPDATE identity.token SET principal_kind = 'agent' WHERE kind = 'browser'`)
+	exec(t, pool, `UPDATE token SET principal_kind = 'agent' WHERE kind = 'browser'`)
 	before := asked.n.Load()
 	a.do("GET", "/consent?request="+url.QueryEscape(id), nil) // the page of the session as it is now, with its kind
 	if c := post(a.consentForm(id, "approve")); c != 403 || countWhere(t, pool, "oauth_grants", "true") != 0 || asked.n.Load() == before {
 		t.Errorf("an agent session consented: %d", c)
 	}
-	exec(t, pool, `UPDATE identity.token SET principal_kind = 'person' WHERE kind = 'browser'`)
+	exec(t, pool, `UPDATE token SET principal_kind = 'person' WHERE kind = 'browser'`)
 	// deny redirects an error with the state; approve gives the grant of the user for the client
 	w = a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"deny"}})
 	if loc := w.Header().Get("Location"); !strings.Contains(loc, "error=access_denied") || !strings.Contains(loc, "state=st-1") || !strings.Contains(loc, "iss=") {
@@ -639,13 +638,13 @@ func TestATrustedClientSkipsThePageNeverTheQuestion(t *testing.T) {
 	if w = a.login(reqID(w), "ann@example.com", goodPassword); w.Code != 303 {
 		t.Fatalf("login %d", w.Code)
 	}
-	exec(t, pool, `UPDATE identity.token SET principal_kind = 'service' WHERE kind = 'browser'`)
+	exec(t, pool, `UPDATE token SET principal_kind = 'service' WHERE kind = 'browser'`)
 	w = a.do("GET", w.Header().Get("Location"), nil)
-	if w.Code != 403 || strings.Contains(w.Header().Get("Location"), "code=") || countWhere(t, pool, "oauth_grants", "true") != 0 || countWhere(t, pool, "identity.token", "kind = 'code'") != 0 {
+	if w.Code != 403 || strings.Contains(w.Header().Get("Location"), "code=") || countWhere(t, pool, "oauth_grants", "true") != 0 || countWhere(t, pool, "token", "kind = 'code'") != 0 {
 		t.Errorf("a trusted client got through a refused session: %d %v", w.Code, w.Header())
 	}
 	// allowed: no page, a code, one question (the write's own row)
-	exec(t, pool, `UPDATE identity.token SET principal_kind = 'person' WHERE kind = 'browser'`)
+	exec(t, pool, `UPDATE token SET principal_kind = 'person' WHERE kind = 'browser'`)
 	before := asked.n.Load()
 	code, w := a.code(trusted, "ann@example.com", chal)
 	if code == "" || asked.n.Load() != before+1 || countWhere(t, pool, "oauth_grants", "true") != 1 {
@@ -674,11 +673,11 @@ func TestTheBrowserSession_Cookie_Fixation_AndTheCSRFOfTheLogin(t *testing.T) {
 	if w := a.do("POST", "/login", f); w.Code != 400 {
 		t.Errorf("login without a csrf token %d", w.Code)
 	}
-	if n := countWhere(t, pool, "identity.token", "kind = 'browser'"); n != 0 {
+	if n := countWhere(t, pool, "token", "kind = 'browser'"); n != 0 {
 		t.Fatalf("%d sessions made by refused logins", n)
 	}
 	// the page of an unknown request, and a wrong password, make no session
-	if w := a.login(id, "ann@example.com", "wrong password here"); w.Code != 401 || countWhere(t, pool, "identity.token", "kind = 'browser'") != 0 {
+	if w := a.login(id, "ann@example.com", "wrong password here"); w.Code != 401 || countWhere(t, pool, "token", "kind = 'browser'") != 0 {
 		t.Errorf("wrong password %d", w.Code)
 	}
 	w = a.login(id, "ann@example.com", goodPassword)
@@ -691,8 +690,8 @@ func TestTheBrowserSession_Cookie_Fixation_AndTheCSRFOfTheLogin(t *testing.T) {
 	if ck == nil || ck.Value == planted || !ck.Secure || !ck.HttpOnly || ck.SameSite != http.SameSiteLaxMode || ck.Path != "/" || ck.Domain != "" || ck.MaxAge <= 0 {
 		t.Fatalf("session cookie %+v", ck)
 	}
-	var stored []byte
-	if err := pool.QueryRow(context.Background(), `SELECT digest FROM identity.token WHERE kind = 'browser'`).Scan(&stored); err != nil || hex.EncodeToString(stored) != hex.EncodeToString(digestOf(ck.Value)) {
+	var stored string
+	if err := pool.QueryRow(context.Background(), `SELECT digest FROM token WHERE kind = 'browser'`).Scan(&stored); err != nil || stored != digestOf(ck.Value) {
 		t.Errorf("the row is not the digest of the cookie: %v", err)
 	}
 	if _, err := m.Verify(context.Background(), ck.Value); err == nil {
@@ -700,11 +699,11 @@ func TestTheBrowserSession_Cookie_Fixation_AndTheCSRFOfTheLogin(t *testing.T) {
 	}
 	// a second login rotates: the old row is revoked
 	a.login(id, "ann@example.com", goodPassword)
-	if n := countWhere(t, pool, "identity.token", "kind = 'browser' AND revoked_at IS NULL"); n != 1 {
+	if n := countWhere(t, pool, "token", "kind = 'browser' AND deleted_at IS NULL"); n != 1 {
 		t.Errorf("%d live browser sessions after two logins", n)
 	}
 	// idle and absolute lifetimes end the session
-	exec(t, pool, `UPDATE identity.token SET used_at = now() - interval '30 days' WHERE kind = 'browser'`)
+	exec(t, pool, `UPDATE token SET used_at = now() - interval '30 days' WHERE kind = 'browser'`)
 	if w := a.do("GET", authz(c, chal), nil); !strings.HasPrefix(w.Header().Get("Location"), "/login") {
 		t.Errorf("an idle session was accepted: %v", w.Header().Get("Location"))
 	}
@@ -750,16 +749,29 @@ func TestAllowsAreRead_TheHookFillsTheClient(t *testing.T) {
 // seedFamily makes a grant and a live family of a client for a user, as a code redemption would.
 func seedFamily(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, c cfx) (refresh, gid string) {
 	t.Helper()
-	if err := m.writeGrant(appCtx(m), bsession{actor: uid, kind: z0.KindPerson}, client{id: c.id, ceiling: "person", scopes: []string{"notes:read", "notes:write", "offline_access"}}, []string{"notes:read", "notes:write", "offline_access"}, []string{apiRes}); err != nil {
+	again := func(f func() error) error { // a write that lost the budget to the load of the parallel run is asked again, as a client would
+		err := f()
+		for try := 0; try < 5 && errors.Is(err, z0.ErrContention); try++ {
+			err = f()
+		}
+		return err
+	}
+	if err := again(func() error {
+		return m.writeGrant(appCtx(m), bsession{actor: uid, kind: z0.KindPerson}, client{id: c.id, ceiling: "person", scopes: []string{"notes:read", "notes:write", "offline_access"}}, []string{"notes:read", "notes:write", "offline_access"}, []string{apiRes})
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE actor_id = $1 AND client_id = $2 AND revoked_at IS NULL`, uid, c.id).Scan(&gid); err != nil {
 		t.Fatal(err)
 	}
+	var row string // the client's row, which the family names (P1b Go-must 4)
+	_ = pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_clients WHERE client_id = $1`, c.id).Scan(&row)
 	fam := newUUID()
-	g := grant{family: fam, actor: uid, scopes: []string{"notes:read", "notes:write", "offline_access"}, aud: []string{apiRes}, amr: []string{"pwd"}, kind: "person", via: c.id, client: c.id, grantID: gid}
+	g := grant{family: fam, actor: uid, scopes: []string{"notes:read", "notes:write", "offline_access"}, aud: []string{apiRes}, amr: []string{"pwd"}, kind: "person", via: c.id, client: c.id, grantID: gid, clientRow: row}
 	var p pair
-	if err := m.serializable(context.Background(), false, func(tx pgx.Tx) (e error) { p, e = m.insertPair(context.Background(), tx, g, g.aud); return e }); err != nil {
+	if err := again(func() error {
+		return m.serializable(context.Background(), false, func(tx pgx.Tx) (e error) { p, e = m.insertPair(context.Background(), tx, g, g.aud); return e })
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return p.refresh, gid
@@ -850,13 +862,13 @@ func TestARefreshIsJudgedAgainByTheClientAndTheGrant_Spec_RFC6749_6_RFC9700_4_14
 		rt, gid := seedFamily(t, m, pool, uid, c)
 		tc.change(c, gid)
 		if name == "client deleted" { // below the endpoint: the rotation itself refuses, and ends the family
-			if _, refused, err := m.rotate(ctx, rt, "", c.id, nil, false); err != nil || refused != "invalid_grant" || countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id) != 0 {
+			if _, refused, err := m.rotate(ctx, rt, "", c.id, nil, false); err != nil || refused != "invalid_grant" || countWhere(t, pool, "token", "client_id = $1 AND deleted_at IS NULL", c.id) != 0 {
 				t.Errorf("client deleted, rotate: %q %v", refused, err)
 			}
 		}
 		st, out := refresh(c, rt)
 		tc.check(st, out)
-		if st == 400 && out["error"] == "invalid_grant" && countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL AND kind IN ('access', 'refresh')", c.id) != 0 {
+		if st == 400 && out["error"] == "invalid_grant" && countWhere(t, pool, "token", "client_id = $1 AND deleted_at IS NULL AND kind IN ('access', 'refresh')", c.id) != 0 {
 			t.Errorf("%s: the family of a refused refresh is still live", name)
 		}
 	}
@@ -920,7 +932,7 @@ func TestARevokeRacingARefreshLeavesNothingLive(t *testing.T) {
 			}
 		}()
 		wg.Wait()
-		if n := countWhere(t, pool, "identity.token", "grant_id = $1::uuid AND revoked_at IS NULL", gid); n != 0 {
+		if n := countWhere(t, pool, "token", "grant_id = $1::uuid AND deleted_at IS NULL", gid); n != 0 {
 			t.Fatalf("round %d: %d live rows after the revoke and the refresh", i, n)
 		}
 	}
@@ -939,13 +951,13 @@ func TestRevokeOthersKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *testin
 	mine, _ := m.loginPair(appCtx(m), uid, "pwd")
 	_ = login
 	famOf := func(tok string) (f string) {
-		_ = pool.QueryRow(ctx, `SELECT family::text FROM identity.token WHERE digest = $1`, digestOf(tok)).Scan(&f)
+		_ = pool.QueryRow(ctx, `SELECT family FROM token WHERE digest = $1`, digestOf(tok)).Scan(&f)
 		return f
 	}
 	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := revokeOthers(ctx, tx, uid, famOf(mine.access), m.idle(ctx)); return e }); err != nil {
 		t.Fatal(err)
 	}
-	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != 2 {
+	if n := countWhere(t, pool, "token", "client_id = $1 AND deleted_at IS NULL", c.id); n != 2 {
 		t.Errorf("a password change left %d of the client's rows live", n)
 	}
 	if _, err := m.Verify(ctx, login.access); err == nil {
@@ -957,7 +969,7 @@ func TestRevokeOthersKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *testin
 		t.Fatal("no code")
 	}
 	resetOf(t, m, uid)
-	if n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND revoked_at IS NULL", uid); n != 0 {
+	if n := countWhere(t, pool, "token", "actor_id = $1::uuid AND deleted_at IS NULL", uid); n != 0 {
 		t.Errorf("a reset left %d rows live", n)
 	}
 	// a reset is a credential change: the grants older than its stamp are dead at its commit (every reader refuses them) and deleted after it

@@ -33,7 +33,7 @@ func logoutRig(t *testing.T, edit func(*cOpts)) (*Module, *pgxpool.Pool, cfx, *a
 
 func sessions(t *testing.T, pool *pgxpool.Pool) int {
 	t.Helper()
-	return countWhere(t, pool, "identity.token", "kind = 'browser' AND revoked_at IS NULL")
+	return countWhere(t, pool, "token", "kind = 'browser' AND deleted_at IS NULL")
 }
 
 func end(a *agent, kv ...string) *httptest.ResponseRecorder {
@@ -165,9 +165,9 @@ func TestAHintOfAnotherSessionOfTheSameSecondAsks_Spec_OIDC_RPI_2_4(t *testing.T
 	t.Parallel()
 	m, pool, c, a, idt := logoutRig(t, nil)
 	a2 := signedInFor(t, m, c, "ann@example.com")
-	exec(t, pool, `UPDATE identity.token t SET auth_time = date_trunc('second', f.auth_time)
+	exec(t, pool, `UPDATE token t SET auth_time = date_trunc('second', f.auth_time)
 		+ CASE WHEN f.auth_time - date_trunc('second', f.auth_time) < interval '0.5 second' THEN interval '0.9 second' ELSE interval '0.1 second' END
-		FROM (SELECT id, auth_time FROM identity.token WHERE kind = 'browser' ORDER BY created_at LIMIT 1) f WHERE t.kind = 'browser' AND t.id <> f.id`)
+		FROM (SELECT id, auth_time FROM token WHERE kind = 'browser' ORDER BY created_at LIMIT 1) f WHERE t.kind = 'browser' AND t.id <> f.id`)
 	if w := end(a2, "id_token_hint", idt); !asks(w) || sessions(t, pool) != 2 {
 		t.Fatalf("the other session: %d sessions %d", w.Code, sessions(t, pool))
 	}
@@ -204,7 +204,7 @@ func TestAClientAnybodyMayRegisterIsFollowedOnlyForItsOwnUser_Spec_RFC9700_4_11_
 	if w := end(a2, kv(earlier)...); !asks(w) || !named(w) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	exec(t, pool, `UPDATE identity.token SET revoked_at = now() WHERE kind = 'browser' AND revoked_at IS NULL`)
+	exec(t, pool, `UPDATE token SET deleted_at = now() WHERE kind = 'browser' AND deleted_at IS NULL`)
 	if w := answer(a2, "yes", kv(earlier)...); !signedOut(w) {
 		t.Errorf("a visitor on the answer: %d %v", w.Code, w.Header())
 	}

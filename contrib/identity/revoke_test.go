@@ -82,7 +82,7 @@ func live(t *testing.T, m *Module, access string) bool {
 func canRefresh(t *testing.T, m *Module, _ cfx, refresh string) bool {
 	t.Helper()
 	var n int
-	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.token WHERE digest = $1 AND revoked_at IS NULL AND expires_at > now()`, digestOf(refresh)).Scan(&n); err != nil {
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM token WHERE digest = $1 AND deleted_at IS NULL AND expires_at > now()`, digestOf(refresh)).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n == 1
@@ -189,7 +189,7 @@ func TestRevokeARefreshTokenEndsItsFamilyAnAccessTokenOnlyItself_Spec_RFC7009_2_
 	m, pool, a, _, _ := twoClients(t)
 	acc1, ref1 := issuedTo(t, m, a, "ann@example.com")
 	acc2, ref2 := issuedTo(t, m, a, "ann@example.com") // a second family under the same grant
-	if n := countWhere(t, pool, "identity.token", "kind = 'access' AND client_id = $1", a.id); n != 2 {
+	if n := countWhere(t, pool, "token", "kind = 'access' AND client_id = $1", a.id); n != 2 {
 		t.Fatalf("%d access tokens", n)
 	}
 	// an access token: that token only, its refresh token and its sibling live; a hint that names the other kind does not matter
@@ -211,7 +211,7 @@ func TestRevokeARefreshTokenEndsItsFamilyAnAccessTokenOnlyItself_Spec_RFC7009_2_
 	if live(t, m, acc2) || live(t, m, acc3) || canRefresh(t, m, a, ref3) || canRefresh(t, m, a, ref2) {
 		t.Error("the family of a revoked refresh token is not dead")
 	}
-	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL AND kind IN ('access','refresh') AND expires_at > now()", a.id); n == 0 {
+	if n := countWhere(t, pool, "token", "client_id = $1 AND deleted_at IS NULL AND kind IN ('access','refresh') AND expires_at > now()", a.id); n == 0 {
 		t.Error("the other family of the grant died with it: one device's logout is every device's")
 	}
 }
@@ -421,7 +421,7 @@ func TestARevokeByTheClientRacingARefreshLeavesNothingLive_Spec_RFC7009_2_1_RFC9
 			revokeAt(m, url.Values{"token": {ref}, "client_id": {a.id}})
 		}()
 		wg.Wait()
-		if n := countWhere(t, pool, "identity.token", `family = (SELECT family FROM identity.token WHERE digest = $1) AND revoked_at IS NULL`, digestOf(ref)); n != 0 {
+		if n := countWhere(t, pool, "token", `family = (SELECT family FROM token WHERE digest = $1) AND deleted_at IS NULL`, digestOf(ref)); n != 0 {
 			t.Fatalf("round %d: %d tokens of the family live after the revoke", i, n)
 		}
 	}
@@ -438,7 +438,7 @@ func TestAKeyIsNotRevokedByAClient_Spec_RFC7009_2_1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = pool.QueryRow(ctx, `SELECT id::text FROM identity.token WHERE digest = $1`, digestOf(lp.access)).Scan(&tokenID)
+	_ = pool.QueryRow(ctx, `SELECT id::text FROM token WHERE digest = $1`, digestOf(lp.access)).Scan(&tokenID)
 	k, err := m.mintKey(ctx, tokenID, uid, mintBody{Name: "k", Scopes: []string{"notes:read"}, Audience: m.audiences()[:1], Kind: "service"})
 	if err != nil {
 		t.Fatalf("the key: %v", err)
@@ -471,7 +471,7 @@ func TestAGrantIsEndedByItsOwnerOnly(t *testing.T) {
 	if found, err := m.RevokeGrant(ctx, ann, ""); found || err != nil {
 		t.Errorf("RevokeGrant with no client: %v %v", found, err)
 	}
-	if found, err := personWithdraw(ctx, m, ann, gid); !found || err != nil || countWhere(t, pool, "identity.token", "grant_id = $1::uuid AND revoked_at IS NULL", gid) != 0 {
+	if found, err := personWithdraw(ctx, m, ann, gid); !found || err != nil || countWhere(t, pool, "token", "grant_id = $1::uuid AND deleted_at IS NULL", gid) != 0 {
 		t.Errorf("the owner: %v %v", found, err)
 	}
 	// RevokeGrant finds the grant by its client
@@ -610,7 +610,7 @@ func TestAccountRevokeLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *t
 	}
 	var gid, ann string
 	_ = pool.QueryRow(context.Background(), `SELECT id::text, actor_id::text FROM oauth_grants WHERE client_id = $1`, a.id).Scan(&gid, &ann)
-	if n := countWhere(t, pool, "identity.token", "grant_id = $1::uuid AND revoked_at IS NULL", gid); n == 0 {
+	if n := countWhere(t, pool, "token", "grant_id = $1::uuid AND deleted_at IS NULL", gid); n == 0 {
 		t.Fatal("the grant has no live token to end")
 	}
 	ag.do("GET", "/account", nil)
@@ -626,7 +626,7 @@ func TestAccountRevokeLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *t
 	if n := countWhere(t, pool, "z0_outbox", "resource = 'oauth_grant' AND op = 'create' AND record_id::text = $1 AND actor::text = $2", gid, ann); n != 1 { // the consent that made the grant
 		t.Errorf("%d outbox rows of the consent, want 1", n)
 	}
-	if n := countWhere(t, pool, "identity.token", "grant_id = $1::uuid AND revoked_at IS NULL", gid); n != 0 {
+	if n := countWhere(t, pool, "token", "grant_id = $1::uuid AND deleted_at IS NULL", gid); n != 0 {
 		t.Errorf("%d tokens of the ended grant live", n)
 	}
 	if n := countWhere(t, pool, "z0_outbox o JOIN oauth_grants g ON g.id = o.record_id", "o.op = 'delete' AND o.version = g.version AND g.revoked_at IS NOT NULL AND g.deleted_at IS NOT NULL"); n != 1 {
@@ -652,7 +652,7 @@ func TestAGrantEndedWhileACodeIsInFlightIssuesNothing_Spec_v21_4_3_1(t *testing.
 	if st, out, _ := ag.token(exchange(code, v, a)); st != 400 || out["error"] != "invalid_grant" {
 		t.Errorf("the redemption: %d %v", st, out)
 	}
-	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL AND kind IN ('access', 'refresh')", a.id); n != 0 {
+	if n := countWhere(t, pool, "token", "client_id = $1 AND deleted_at IS NULL AND kind IN ('access', 'refresh')", a.id); n != 0 {
 		t.Errorf("%d tokens live after the grant ended", n)
 	}
 }
@@ -717,7 +717,7 @@ func TestEndGrantsEndsTheTokensOfEveryGrantItMatches(t *testing.T) {
 // browserFamily returns the family and the user of the only browser session.
 func browserFamily(t *testing.T, pool *pgxpool.Pool) (family, user string) {
 	t.Helper()
-	if err := pool.QueryRow(context.Background(), `SELECT family::text, actor::text FROM identity.token WHERE kind = 'browser'`).Scan(&family, &user); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT family, actor_id::text FROM token WHERE kind = 'browser'`).Scan(&family, &user); err != nil {
 		t.Fatal(err)
 	}
 	return family, user
@@ -731,7 +731,7 @@ func TestTheKindOfABrowserSessionIsLeftToThePolicy(t *testing.T) {
 	rec := &recording{say: true}
 	m.grantsBy(rec)
 	ag := signedIn(t, m, a, "ann@example.com")
-	exec(t, pool, `UPDATE identity.token SET principal_kind = 'agent' WHERE kind = 'browser'`)
+	exec(t, pool, `UPDATE token SET principal_kind = 'agent' WHERE kind = 'browser'`)
 	if w := ag.do("GET", "/account", nil); w.Code != 200 {
 		t.Fatalf("an agent whose rows say yes: %d", w.Code)
 	}

@@ -44,8 +44,8 @@ func recoveryCodes(out map[string]any) (codes []string) {
 func (r *tokRig) factorState(t *testing.T) string {
 	t.Helper()
 	var st string
-	if err := r.pool.QueryRow(context.Background(), `SELECT coalesce((SELECT sealed || created_at::text || coalesce((SELECT u.mfa_confirmed_at::text FROM users u WHERE u.id = user_id), '') || failures::text FROM identity.mfa), '')
-		|| '|' || coalesce((SELECT string_agg(encode(digest, 'hex') || coalesce(used_at::text, ''), ',' ORDER BY digest) FROM identity.recovery), '')`).Scan(&st); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT coalesce((SELECT secret || created_at::text || coalesce((SELECT u.mfa_confirmed_at::text FROM users u WHERE u.id = user_id), '') || failures::text FROM mfa), '')
+		|| '|' || coalesce((SELECT string_agg(digest || coalesce(used_at::text, ''), ',' ORDER BY digest) FROM recovery), '')`).Scan(&st); err != nil {
 		t.Fatal(err)
 	}
 	return st
@@ -95,7 +95,7 @@ func TestOnlyAPersonSeesTheSecretOrTheCodes(t *testing.T) {
 		}
 	}
 	// the control: the person's own login is not refused, so the refusals above are about the caller
-	r.sql(t, `UPDATE identity.token SET amr = '{pwd,otp,mfa}' WHERE kind = 'access' AND client_id IS NULL`)
+	r.sql(t, `UPDATE token SET amr = 'pwd otp mfa' WHERE kind = 'access' AND client_id IS NULL`)
 	if c, out, _ := r.do(t, "POST", poPath(id, "regenerate_recovery"), tok, `{}`); c != 200 || len(recoveryCodes(out)) != 10 {
 		t.Fatalf("the person's own regenerate: %d %v", c, out)
 	}
@@ -116,7 +116,7 @@ func TestTheSecretIsInNoTrace(t *testing.T) {
 	var seen strings.Builder
 	step := func(method, path, body string, want int) map[string]any {
 		t.Helper()
-		r.sql(t, `DELETE FROM identity.attempt`)
+		r.sql(t, `DELETE FROM attempt`)
 		c, out, h := r.do(t, method, path, tok, body)
 		if c != want {
 			t.Fatalf("%s %s: %d %v, want %d", method, path, c, out, want)
@@ -156,7 +156,7 @@ func TestTheSecretIsInNoTrace(t *testing.T) {
 }
 
 // 18.35 L4 (M15): the security event of a confirm says "refused" only when a wrong code's count was committed. A confirm whose transaction fails
-// after the code check (a trigger of identity.mfa raises) is a 503 and writes no "refused" event; a wrong code still writes one, and the same code
+// after the code check (a trigger of mfa raises) is a 503 and writes no "refused" event; a wrong code still writes one, and the same code
 // goes through once the fault is gone. Not parallel: it reads the default logger.
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
@@ -174,12 +174,12 @@ func TestAConfirmWhoseTransactionFailsWritesNoRefusedEvent(t *testing.T) {
 		t.Fatalf("a wrong code wrote %d refused events, want 1: %s", n, logs)
 	}
 	r.sql(t, `CREATE FUNCTION zz_boom() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'boom'; END $$;
-		CREATE TRIGGER zz_mfa BEFORE UPDATE ON identity.mfa FOR EACH ROW EXECUTE FUNCTION zz_boom()`)
+		CREATE TRIGGER zz_mfa BEFORE UPDATE ON mfa FOR EACH ROW EXECUTE FUNCTION zz_boom()`)
 	r.call(t, "POST", poPath(id, "confirm_factor"), tok, `{"code":"`+r.code(t, secret, 0)+`"}`, 503, "")
 	if n := strings.Count(logs.String(), refused); n != 1 {
 		t.Errorf("a confirm whose transaction failed wrote a refused event: %d in all\n%s", n, logs)
 	}
-	r.sql(t, `DROP TRIGGER zz_mfa ON identity.mfa`)
+	r.sql(t, `DROP TRIGGER zz_mfa ON mfa`)
 	r.call(t, "POST", poPath(id, "confirm_factor"), tok, `{"code":"`+r.code(t, secret, 0)+`"}`, 200, "")
 }
 
@@ -193,7 +193,7 @@ func TestTwoEnrolsDrawTwoSecrets(t *testing.T) {
 	if bytes.Equal(first, second) {
 		t.Fatal("two enrolments drew the same secret")
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.mfa`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM mfa`); n != 1 {
 		t.Fatalf("%d factor rows, want the one the second enrolment replaced", n)
 	}
 	r.call(t, "POST", poPath(id, "confirm_factor"), tok, `{"code":"`+r.code(t, first, 0)+`"}`, 403, "invalid_code")
@@ -231,7 +231,7 @@ func TestRecoveryLeftFollowsConfirmUseRegenerateAndRemove(t *testing.T) {
 	if !r.judge(t, id, "", codes[0]) || left() != 9 {
 		t.Fatalf("after a recovery code was used: recovery_left %d, want 9", left())
 	}
-	r.sql(t, `UPDATE identity.token SET amr = '{pwd,otp,mfa}'`)
+	r.sql(t, `UPDATE token SET amr = 'pwd otp mfa'`)
 	fresh := recoveryCodes(r.call(t, "POST", poPath(id, "regenerate_recovery"), tok, `{}`, 200, ""))
 	if len(fresh) != 10 || left() != 10 || r.judge(t, id, "", codes[1]) || !r.judge(t, id, "", fresh[0]) || left() != 9 {
 		t.Fatalf("after a regenerate: %d new codes, recovery_left %d (the old code worked: %v)", len(fresh), left(), codes[1])
@@ -240,7 +240,7 @@ func TestRecoveryLeftFollowsConfirmUseRegenerateAndRemove(t *testing.T) {
 	if out := user(); left() != 0 || s(out, "mfa_confirmed_at") != "" || out["recovery_left"] != nil {
 		t.Fatalf("after the remove: %v", out)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.recovery`) + r.count(t, `SELECT count(*) FROM identity.mfa`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM recovery`) + r.count(t, `SELECT count(*) FROM mfa`); n != 0 {
 		t.Fatalf("the remove left %d rows of the factor", n)
 	}
 }

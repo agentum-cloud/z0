@@ -158,7 +158,7 @@ type onOtpLock struct {
 }
 
 func (o *onOtpLock) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
-	if strings.Contains(d.SQL, "FOR NO KEY UPDATE") && strings.Contains(d.SQL, "identity.otp") {
+	if strings.Contains(d.SQL, "FOR NO KEY UPDATE") && strings.Contains(d.SQL, "FROM otp") {
 		if f, _ := o.fn.Load().(func()); f != nil {
 			o.once.Do(f)
 		}
@@ -570,8 +570,7 @@ func TestNoWriteThroughTheApiSetsTheStamp(t *testing.T) {
 
 func jsonOfAny(v any) string { b, _ := json.Marshal(v); return string(b) }
 
-// A database without the column of the stamp is refused naming the file to apply. (The module needs no row of its own for a user: its writes are the
-// person's.)
+// A database without the column of the stamp is refused at the start of the app, naming the column: core's check of the declarations.
 func TestTheStartNeedsTheStampColumn(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the test drops a column
@@ -579,7 +578,16 @@ func TestTheStartNeedsTheStampColumn(t *testing.T) {
 	if _, err := pool.Exec(context.Background(), `ALTER TABLE users DROP COLUMN credentials_changed_at`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource}); err == nil || !strings.Contains(err.Error(), "20261222000000_identity_user_credentials_changed_at.sql") {
-		t.Errorf("New on a database without the column: %v", err)
+	m, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	app, err := identity.NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(identity.ShippedSeed(m, nil, nil))))
+	if err == nil {
+		app.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "credentials_changed_at") {
+		t.Errorf("the start on a database without the column: %v", err)
 	}
 }

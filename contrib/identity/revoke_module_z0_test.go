@@ -5,7 +5,6 @@ package identity_test
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"log/slog"
 	"strings"
@@ -172,11 +171,9 @@ func TestTheModuleRowEndsNoGrantForAMarkedUnknownOrVisitor(t *testing.T) {
 // The start of the app refuses to run when no row of the table of oauth_grant admits the module, and names the module, the resource and the operation.
 func TestAProviderAppWithNoRowForTheModuleDoesNotStart(t *testing.T) {
 	t.Parallel()
-	kek := make([]byte, 32)
-	_, _ = rand.Read(kek)
 	pool := identity.NewDB(t, nil)
 	m, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost"},
-		identity.WithScopes("notes:read", "notes:write"), identity.WithKeyEncryptionKey(kek))
+		identity.WithScopes("notes:read", "notes:write"))
 	if err != nil {
 		t.Fatal(err)
 	}

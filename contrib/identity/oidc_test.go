@@ -220,7 +220,7 @@ func TestTheAlgorithmOfAClientAndNeverNoneOrHMAC_Spec_OIDC_Reg_2_6_RFC8725_3_2(t
 		}
 	}
 	// a configuration without RS256 does not start (Discovery 3: RS256 MUST be included)
-	if _, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(kek(t)), WithSigningAlgorithms("ES256")); err == nil || !strings.Contains(err.Error(), "RS256") {
+	if _, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithSigningAlgorithms("ES256")); err == nil || !strings.Contains(err.Error(), "RS256") {
 		t.Errorf("an ES256-only configuration: %v", err)
 	}
 }
@@ -311,7 +311,7 @@ func TestPromptAndMaxAge_Spec_OIDC_Core_3_1_2_1(t *testing.T) {
 		}
 	}
 	// max_age: a login older than it is asked again (the session is made old), a younger one is not; 0 is prompt=login; no number is a request error
-	exec(t, pool, `UPDATE identity.token SET auth_time = now() - interval '100 seconds' WHERE kind = 'browser'`)
+	exec(t, pool, `UPDATE token SET auth_time = now() - interval '100 seconds' WHERE kind = 'browser'`)
 	for _, tc := range []struct {
 		age   string
 		login bool
@@ -401,7 +401,7 @@ func TestAnAccessTokenOfALoginIsNotForUserinfo_Spec_OIDC_Core_5_3_5(t *testing.T
 	}
 	// the premise: the login's row holds openid (the mint's ceiling); the Principal of a login names no scope
 	var n int
-	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.token WHERE actor = $1 AND 'openid' = ANY(scopes)`, uid).Scan(&n); err != nil || n == 0 {
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM token WHERE actor_id = $1 AND 'openid' = ANY(string_to_array(scopes, ' '))`, uid).Scan(&n); err != nil || n == 0 {
 		t.Fatalf("the premise: %d %v", n, err)
 	}
 	if p, err := m.Verify(context.Background(), login.access); err != nil || len(p.Scopes) != 0 {
@@ -632,7 +632,7 @@ func TestUserinfo_Spec_OIDC_Core_5_3(t *testing.T) {
 			t.Errorf("%s: %d %v", name, w.Code, w.Header())
 		}
 	}
-	exec(t, pool, `UPDATE identity.token SET revoked_at = now() WHERE digest = $1`, digestOf(tok))
+	exec(t, pool, `UPDATE token SET deleted_at = now() WHERE digest = $1`, digestOf(tok))
 	if w := callUserinfo(h, "GET", tok, ""); w.Code != 401 {
 		t.Errorf("a revoked token: %d", w.Code)
 	}
@@ -810,7 +810,7 @@ func TestAForcedLoginEndsInACodeWithTheNewAuthTime_Spec_OIDC_Core_3_1_2_1(t *tes
 	c := oidcClient(t, pool, func(o *cOpts) { o.trusted = true })
 	for _, extra := range [][]string{{"prompt", "login"}, {"max_age", "0"}, {"max_age", "50"}, {"prompt", "select_account"}} {
 		b := signedInFor(t, m, c, "ann@example.com")
-		exec(t, pool, `UPDATE identity.token SET auth_time = now() - interval '100 seconds' WHERE kind = 'browser'`)
+		exec(t, pool, `UPDATE token SET auth_time = now() - interval '100 seconds' WHERE kind = 'browser'`)
 		start := time.Now().Add(-5 * time.Second).Unix()
 		v, chal := pkce()
 		w := b.do("GET", authz(c, chal, append([]string{"scope", "openid"}, extra...)...), nil)
@@ -856,11 +856,11 @@ func TestOpenIDParametersOfAClientWithoutTheScopeAreStillRead_Spec_OIDC_Core_3_1
 	if w := b.do("GET", authz(c, chal, append(scope, "prompt", "login")...), nil); !strings.HasPrefix(w.Header().Get("Location"), "/login") {
 		t.Errorf("prompt=login: %d %v", w.Code, w.Header())
 	}
-	exec(t, pool, `UPDATE identity.token SET auth_time = now() - interval '100 seconds' WHERE kind = 'browser'`)
+	exec(t, pool, `UPDATE token SET auth_time = now() - interval '100 seconds' WHERE kind = 'browser'`)
 	if w := b.do("GET", authz(c, chal, append(scope, "max_age", "10")...), nil); !strings.HasPrefix(w.Header().Get("Location"), "/login") {
 		t.Errorf("max_age: %d %v", w.Code, w.Header())
 	}
-	exec(t, pool, `UPDATE identity.token SET auth_time = now() WHERE kind = 'browser'`)
+	exec(t, pool, `UPDATE token SET auth_time = now() WHERE kind = 'browser'`)
 	if w := b.do("GET", authz(c, chal, append(scope, "id_token_hint", hintFor(t, m, bobID, c.id, jwtTyp))...), nil); !strings.HasPrefix(w.Header().Get("Location"), "/login") {
 		t.Errorf("the hint of another user: %d %v", w.Code, w.Header())
 	}
@@ -966,9 +966,9 @@ func TestAuthTimeIsTheLoginsNotTheRedemptions_Spec_OIDC_Core_2(t *testing.T) {
 	if code == "" {
 		t.Fatal("no code")
 	}
-	exec(t, pool, `UPDATE identity.token SET auth_time = auth_time - interval '1 hour' WHERE kind = 'code'`)
+	exec(t, pool, `UPDATE token SET auth_time = auth_time - interval '1 hour' WHERE kind = 'code'`)
 	var want int64
-	if err := pool.QueryRow(context.Background(), `SELECT floor(extract(epoch FROM auth_time))::bigint FROM identity.token WHERE kind = 'code'`).Scan(&want); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT floor(extract(epoch FROM auth_time))::bigint FROM token WHERE kind = 'code'`).Scan(&want); err != nil {
 		t.Fatal(err)
 	}
 	st, out, _ := a.token(exchange(code, v, c))
@@ -995,7 +995,7 @@ func TestASigningFailureAfterTheCommitRevokesTheFamily(t *testing.T) {
 	}
 	exec(t, pool, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET deleted_at = now() WHERE alg = 'RS256' AND status = 'active'; ALTER TABLE signing_keys ENABLE TRIGGER USER`)
 	st, out, _ := a.token(exchange(code, v, c))
-	if live := countWhere(t, pool, "identity.token", "kind <> 'browser' AND kind <> 'code' AND revoked_at IS NULL"); st != 503 || live != 0 {
+	if live := countWhere(t, pool, "token", "kind <> 'browser' AND kind <> 'code' AND deleted_at IS NULL"); st != 503 || live != 0 {
 		t.Errorf("status %d %v, %d live tokens of the family", st, out, live)
 	}
 }
@@ -1037,7 +1037,7 @@ func TestPromptNoneNeverGetsTheLoginPage_Spec_OIDC_Core_3_1_2_1(t *testing.T) {
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := oidcClient(t, pool, func(o *cOpts) { o.trusted = true })
 	b := signedInFor(t, m, c, "ann@example.com") // a session and the grant
-	exec(t, pool, `UPDATE identity.token SET auth_time = now() - interval '20 seconds' WHERE kind = 'browser'`)
+	exec(t, pool, `UPDATE token SET auth_time = now() - interval '20 seconds' WHERE kind = 'browser'`)
 	_, chal := pkce()
 	ten, wide, zero := int64(10), 1000.0, 0.0
 	store := func(maxAge *int64, window *float64) string {

@@ -7,7 +7,6 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 
@@ -82,7 +81,7 @@ func scopeStaysWithItsResource(t *testing.T, apiScope, mcpScope string, askMCP b
 	if !strings.HasPrefix(w.Header().Get("Location"), "/consent") {
 		t.Fatalf("step 3 got no consent page, but %d %s: a scope of another resource covered it", w.Code, w.Header().Get("Location"))
 	}
-	if n := countWhere(t, pool, "identity.token", "kind = 'code' AND actor = $1::uuid", uid); n != 2 {
+	if n := countWhere(t, pool, "token", "kind = 'code' AND actor_id = $1::uuid", uid); n != 2 {
 		t.Errorf("%d codes before the approval, want the 2 of steps 1 and 2", n)
 	}
 	w = a.consent(reqID(w), "approve")
@@ -244,59 +243,6 @@ func TestGrantPerResourceIndex(t *testing.T) {
 	}
 }
 
-// The migration: a grant of one resource stays live, a grant of several is revoked with every token hung on it (the trigger of the
-// grant), and the unique index of the pair is replaced by the one of the resource.
-func TestGrantMigrationSplitsNothing(t *testing.T) {
-	t.Parallel()
-	pgtest.Own(t) // the test puts the schema as it was back
-	m, pool, _ := pm(t)
-	uid := signed(t, m, "ann@example.com", goodPassword, true)
-	ctx := context.Background()
-	// the schema as it was: the one live grant of a pair (on the column's name today, actor_id: the files 20261219000001 and 20261204000002 name the old
-	// one and ran before the edges file renamed it, so the index of the resource is made here, as that file makes it)
-	exec(t, pool, `DROP INDEX oauth_grants_actor_id_client_id_audience_key`)
-	exec(t, pool, `CREATE UNIQUE INDEX oauth_grants_one_live ON oauth_grants (actor_id, client_id) WHERE revoked_at IS NULL AND deleted_at IS NULL`)
-	var one, many string
-	for aud, id := range map[string]*string{"https://a.example": &one, "https://a.example https://a.example/mcp": &many} {
-		if err := pool.QueryRow(ctx, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
-			VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, 'notes:read', $3, 'person') RETURNING id::text`, uid, "c-"+aud[len(aud)-3:], aud).Scan(id); err != nil {
-			t.Fatal(err)
-		}
-		exec(t, pool, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id)
-			VALUES (sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), 'access', gen_random_uuid(), $1::uuid, '{}', '{}', now(), '{pwd}', now() + interval '1 hour', 'person', 'x', $2::uuid)`, uid, *id)
-	}
-	for _, f := range []string{"20261219000000_identity_grant_per_resource_data.sql", "20261219000002_identity_oauth_grants_resource_drop.sql"} {
-		b, err := os.ReadFile("migrations/" + f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		exec(t, pool, string(b))
-	}
-	exec(t, pool, `CREATE UNIQUE INDEX oauth_grants_actor_id_client_id_audience_key ON oauth_grants (actor_id, client_id, audience) WHERE revoked_at IS NULL AND deleted_at IS NULL`)
-	live := func(id string) (n int) {
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM oauth_grants WHERE id = $1::uuid AND revoked_at IS NULL`, id).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	tokens := func(id string) (n int) {
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM identity.token WHERE grant_id = $1::uuid AND revoked_at IS NULL`, id).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	if live(one) != 1 || tokens(one) != 1 {
-		t.Errorf("the grant of one resource: live %d, tokens %d, want both kept", live(one), tokens(one))
-	}
-	if live(many) != 0 || tokens(many) != 0 {
-		t.Errorf("the grant of two resources: live %d, tokens %d, want both ended", live(many), tokens(many))
-	}
-	var idx int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_index WHERE indexrelid IN (to_regclass('oauth_grants_one_live'), to_regclass('oauth_grants_actor_id_client_id_audience_key')) AND indisvalid`).Scan(&idx); err != nil || idx != 1 {
-		t.Errorf("%d of the two indexes are there, want only the new one (%v)", idx, err)
-	}
-}
-
 // RevokeGrant ends the grants of the person for the client, every resource's, with their tokens; another client's stays.
 func TestRevokeGrantEndsEveryResource(t *testing.T) {
 	t.Parallel()
@@ -327,7 +273,7 @@ func TestRevokeGrantEndsEveryResource(t *testing.T) {
 	if got := grants(t, pool, uid); len(got) != 1 || !strings.HasPrefix(got[0], other.id+" ") {
 		t.Errorf("after the revoke: %q, want the other client's grant alone", got)
 	}
-	if n := countWhere(t, pool, "identity.token", "kind = 'code' AND client_id = $1 AND revoked_at IS NULL", c.id); n != 0 {
+	if n := countWhere(t, pool, "token", "kind = 'code' AND client_id = $1 AND deleted_at IS NULL", c.id); n != 0 {
 		t.Errorf("%d live codes of the revoked client", n)
 	}
 }
@@ -360,7 +306,7 @@ func TestUnconsentOfAnOlderGrantIdRevokesTheKeysRow(t *testing.T) {
 	if got := grants(t, pool, uid); len(got) != 0 {
 		t.Errorf("the row of the key lives: %q", got)
 	}
-	if n := countWhere(t, pool, "identity.token", "kind = 'code' AND revoked_at IS NULL"); n != 0 {
+	if n := countWhere(t, pool, "token", "kind = 'code' AND deleted_at IS NULL"); n != 0 {
 		t.Errorf("%d codes of the grant live", n)
 	}
 }

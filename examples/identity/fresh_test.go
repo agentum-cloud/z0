@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -20,7 +19,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
 // pgURL makes a database of its own and returns the address of it (the test fails when no PostgreSQL answers).
@@ -53,9 +54,9 @@ func pgURL(t *testing.T, prefix string) string {
 	return u.String()
 }
 
-// startsOn applies the files of dir, in order, to a database of its own and starts the module on it with an Issuer: the probe of New
-// finds the key constraint, and the signing key is made.
-func startsOn(t *testing.T, files []string) {
+// startOn applies files, in order, to a database of its own and starts the example's app on it (the module, its plugin, the mail plugin, the
+// seed); edit runs between the two. It returns the error of the start.
+func startOn(t *testing.T, files []string, edit string) error {
 	t.Helper()
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, pgURL(t, "z0_idfresh_"))
@@ -72,25 +73,26 @@ func startsOn(t *testing.T, files []string) {
 			t.Fatalf("%s: %v", filepath.Base(f), err)
 		}
 	}
-	if n := keyConstraints(t, pool); n != 1 {
-		t.Errorf("%d equal constraints on signing_keys, want 1", n)
+	if edit != "" {
+		if _, err := pool.Exec(ctx, edit); err != nil {
+			t.Fatal(err)
+		}
 	}
-	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: "http://localhost:8080", Issuer: "http://localhost:8080"}, identity.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
+	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: "http://localhost:8080", SignupOpen: true})
 	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	m.Close()
-}
-
-func keyConstraints(t *testing.T, pool *pgxpool.Pool) (n int) {
-	t.Helper()
-	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.signing_keys'::regclass AND contype = 'x'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	return n
+	t.Cleanup(m.Close)
+	_, mailPlugin := mail.New(sender)
+	app, err := z0.New(resources(), m.Plugin(), mailPlugin, z0.WithSeed(seed), z0.WithPool(pool), z0.WithAuth("http://localhost:8080", m.Verify, m.Issuer()),
+		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
+	if err == nil {
+		app.Close()
+	}
+	return err
 }
 
-// runZ0 runs this example's own command (migrate diff, hash) with a scratch database for the replay.
+// runZ0 runs this example's own command (migrate diff) with a scratch database for the replay.
 func runZ0(t *testing.T, dev string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("go", append([]string{"run", "."}, args...)...)
@@ -102,11 +104,10 @@ func runZ0(t *testing.T, dev string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// TestAFreshAppKeepsOneKeyConstraintAndStarts: an app that runs `migrate diff` today gets the declared constraint signing_keys_alg_status_key in
-// its own first file; the module's files then follow it. They leave ONE equal constraint (not the declared and the hand one), the next
-// `migrate diff` plans nothing (it used to plan the drop of the hand one, and New then refused to start), and New starts. A database made
-// by the example's older directory, which holds only the hand constraint signing_keys_one_live, starts too.
-func TestAFreshAppKeepsOneKeyConstraintAndStarts(t *testing.T) {
+// TestAFreshAppIsOneDiffAndStarts (Plugin.SQL, ruling 3 of 18.8-P1b): one `migrate diff` writes every table, the module's Private ones included,
+// and the module's SQL file after them, under its mark; the next diff plans nothing; the files start the app, and a database whose trigger of the
+// module was dropped, or whose function was edited, refuses the start naming it.
+func TestAFreshAppIsOneDiffAndStarts(t *testing.T) {
 	t.Parallel()
 	dev := pgURL(t, "z0_idfresh_dev_")
 	dir := filepath.Join(t.TempDir(), "migrations")
@@ -114,27 +115,27 @@ func TestAFreshAppKeepsOneKeyConstraintAndStarts(t *testing.T) {
 		t.Fatalf("the first diff: %q", got)
 	}
 	first, _ := filepath.Glob(filepath.Join(dir, "*_init.sql"))
-	if b, _ := os.ReadFile(first[0]); !strings.Contains(string(b), "signing_keys_alg_status_key") {
-		t.Fatalf("the first file declares no key constraint:\n%s", b)
-	}
-	mine, _ := filepath.Glob("../../contrib/identity/migrations/*.sql")
-	sort.Strings(mine)
-	for i, f := range mine { // the module's files come after the first one, in their order
-		b, _ := os.ReadFile(f)
-		name := fmt.Sprintf("30000101%06d_%s", i, strings.SplitN(filepath.Base(f), "_", 2)[1])
-		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
-			t.Fatal(err)
+	b, _ := os.ReadFile(first[0])
+	for _, want := range []string{`CREATE TABLE "token"`, `CREATE TABLE "mfa"`, "-- Z0:sql identity ", "CREATE OR REPLACE FUNCTION identity.can_act"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("the first file lacks %q", want)
 		}
 	}
-	runZ0(t, dev, "migrate", "hash", "-dir", dir)
 	if got := runZ0(t, dev, "migrate", "diff", "-dir", dir, "second"); got != "no changes" {
 		b, _ := os.ReadFile(got)
 		t.Errorf("the second diff plans a change: %s\n%s", got, b)
 	}
 	all, _ := filepath.Glob(filepath.Join(dir, "*.sql"))
 	sort.Strings(all)
-	t.Run("fresh", func(t *testing.T) { startsOn(t, all) })
-	old, _ := filepath.Glob("z0/migrations/*.sql")
-	sort.Strings(old)
-	t.Run("example", func(t *testing.T) { startsOn(t, old) })
+	if err := startOn(t, all, ""); err != nil {
+		t.Fatalf("the fresh files do not start the app: %v", err)
+	}
+	for edit, name := range map[string]string{
+		`DROP TRIGGER users_marks ON users`: "users_marks",
+		`CREATE OR REPLACE FUNCTION identity.can_act(uid uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT true $$`: "identity.can_act",
+	} {
+		if err := startOn(t, all, edit); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("a database after %q: the start says %v, want a refusal naming %s", edit, err, name)
+		}
+	}
 }

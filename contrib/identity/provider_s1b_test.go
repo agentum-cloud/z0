@@ -73,7 +73,7 @@ func TestARefreshTokenComesOnlyWithOfflineAccessAndTheConsentToIt_Spec_RFC9700_4
 	if _, has := out["refresh_token"]; has || out["access_token"] == nil {
 		t.Errorf("no offline_access, yet: %v", out)
 	}
-	if n := countWhere(t, pool, "identity.token", "kind = 'refresh' AND client_id = $1", c.id); n != 0 {
+	if n := countWhere(t, pool, "token", "kind = 'refresh' AND client_id = $1", c.id); n != 0 {
 		t.Errorf("%d refresh rows without offline_access", n)
 	}
 	// the earlier consent was for notes:read: offline_access is a new question
@@ -118,7 +118,7 @@ func TestPublicClientTokensLiveShorter_Spec_OAuth2_1_2_4(t *testing.T) {
 		if st != 200 {
 			t.Fatalf("token: %d %v", st, out)
 		}
-		if err := pool.QueryRow(context.Background(), `SELECT extract(epoch FROM expires_at - now()) FROM identity.token WHERE kind = 'refresh' AND client_id = $1 ORDER BY expires_at DESC LIMIT 1`, c.id).Scan(&refresh); err != nil {
+		if err := pool.QueryRow(context.Background(), `SELECT extract(epoch FROM expires_at - now()) FROM token WHERE kind = 'refresh' AND client_id = $1 ORDER BY expires_at DESC LIMIT 1`, c.id).Scan(&refresh); err != nil {
 			t.Fatal(err)
 		}
 		access, _ = out["expires_in"].(float64)

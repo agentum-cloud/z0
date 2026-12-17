@@ -24,7 +24,7 @@ func TestANarrowedLoginIsHeldToItsScopes(t *testing.T) {
 	if c, b, _ := r.do(t, "POST", "/notes", login, `{"name":"whole"}`); c != 201 {
 		t.Fatalf("the login with the whole list creates: %d %v", c, b)
 	}
-	r.exec(t, `UPDATE identity.token SET scopes = ARRAY['notes:read','notes:list'] WHERE kind = 'access' AND client_id IS NULL`)
+	r.exec(t, `UPDATE token SET scopes = 'notes:read notes:list' WHERE kind = 'access' AND client_id IS NULL`)
 	if c, b, _ := r.do(t, "POST", "/notes", login, `{"name":"narrow"}`); c != 403 || b["code"] != "insufficient_scope" || b["scope"] != "notes:create" {
 		t.Errorf("a login narrowed to notes:read and notes:list creates:%d %v", c, b)
 	}
@@ -46,9 +46,9 @@ func TestAClientTokenIsHeldToItsScopesByZ0_RESTAndMCP(t *testing.T) {
 	_, tk := r.user(t, "scope@example.com")
 	client := func(token string, scopes ...string) string {
 		tok := "z0at_" + token + strings.Repeat("Q", 43-len(token))
-		r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id)
-			SELECT sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'access', gen_random_uuid(), actor, $2::text[], ARRAY[$3, $4], now(), amr, now() + interval '1 hour', 'person', 'client-1', 'client-1', NULL
-			FROM identity.token WHERE kind = 'access' AND client_id IS NULL LIMIT 1`, tok, scopes, resource, resource+"/mcp")
+		r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id)
+			SELECT encode(sha256(convert_to($1, 'UTF8')), 'hex'), 'access', gen_random_uuid()::text, actor_id, $2, $3 || ' ' || $4, now(), amr, now() + interval '1 hour', 'person', 'client-1', 'client-1'
+			FROM token WHERE kind = 'access' AND client_id IS NULL LIMIT 1`, tok, strings.Join(scopes, " "), resource, resource+"/mcp")
 		return tok
 	}
 	lacking := client("a", "notes:read", "notes:write") // names no scope of a create

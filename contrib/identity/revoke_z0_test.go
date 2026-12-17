@@ -61,7 +61,7 @@ func newLeavingOwn(t *testing.T, send mail.Transport, opts []z0.Option) *leaving
 // newLeavingMail is newLeavingOn with a Transport.
 func newLeavingMail(t *testing.T, send mail.Transport, opts []z0.Option) *leaving {
 	t.Helper()
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, send, opts, newKEK(),
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, send, opts,
 		identity.WithScopes("notes:read", "notes:list", "notes:write", "notes:create", "users:read", "users:disable", "users:factor_reset", "api_keys:read", "api_keys:list", "api_keys:update", "api_keys:patch", "api_keys:delete"))
 	l := &leaving{r: r}
 	var tk map[string]any
@@ -112,9 +112,9 @@ func (l *leaving) grant(t *testing.T, user string) (gid, access, refresh string)
 	}
 	access, refresh = token("z0at_"), token("z0rt_")
 	for _, tk := range [][2]string{{access, "access"}, {refresh, "refresh"}} { // the family of the pair is the grant's id
-		l.r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id)
-			VALUES (sha256(convert_to($1, 'UTF8')), gen_random_uuid(), $2, $7::uuid, $3::uuid, '{notes:read,notes:list,offline_access}', ARRAY[$4, $5], now(), '{pwd}', now() + interval '30 days',
-			'person', $6, $6, $7::uuid)`, tk[0], tk[1], user, resource, rsAddr, l.client, gid)
+		l.r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id, oauth_client_id)
+			VALUES (encode(sha256(convert_to($1, 'UTF8')), 'hex'), $2, $7::text, $3::uuid, 'notes:read notes:list offline_access', $4 || ' ' || $5, now(), 'pwd', now() + interval '30 days',
+			'person', $6, $6, $7::uuid, (SELECT id FROM oauth_clients WHERE client_id = $6))`, tk[0], tk[1], user, resource, rsAddr, l.client, gid)
 	}
 	return gid, access, refresh
 }
@@ -126,16 +126,16 @@ func (l *leaving) orphan(t *testing.T, user, client string) (access string) {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	access = "z0at_" + base64.RawURLEncoding.EncodeToString(b)
-	l.r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id)
-		VALUES (sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'access', gen_random_uuid(), $2::uuid, '{notes:read,notes:list}', ARRAY[$3, $4], now(), '{}', now() + interval '1 hour',
+	l.r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id)
+		VALUES (encode(sha256(convert_to($1, 'UTF8')), 'hex'), 'access', gen_random_uuid()::text, $2::uuid, 'notes:read notes:list', $3 || ' ' || $4, now(), '', now() + interval '1 hour',
 		'person', $5, $5)`, access, user, resource, rsAddr, client)
 	return access
 }
 
-// live counts the tokens of the grant that are not revoked.
+// live counts the tokens of the grant that are not ended.
 func (l *leaving) live(t *testing.T, gid string) int {
 	t.Helper()
-	return l.r.count(t, `SELECT count(*) FROM identity.token WHERE grant_id = '`+gid+`' AND revoked_at IS NULL`)
+	return l.r.count(t, `SELECT count(*) FROM token WHERE grant_id = '`+gid+`' AND deleted_at IS NULL`)
 }
 
 // form sends a form to the app, with Basic credentials when user is not empty.
@@ -355,7 +355,7 @@ func TestShippedRowsGateTheGrantDelete(t *testing.T) {
 	gid, access, _ := l.grant(t, l.ann) // a token of the grant: issued to the client, so Via is the client
 	path := "/oauth_grants/" + gid
 	// an app that declares these scopes lets a client be consented to them: the scope check of core passes, so the rows alone must refuse
-	l.r.exec(t, `UPDATE identity.token SET scopes = '{oauth_grants:read,oauth_grants:delete}' WHERE grant_id = $1::uuid`, gid)
+	l.r.exec(t, `UPDATE token SET scopes = 'oauth_grants:read oauth_grants:delete' WHERE grant_id = $1::uuid`, gid)
 	if c, out, _ := l.r.do(t, "GET", path, access, ""); c != 200 {
 		t.Fatalf("the client token reads its person's grant: %d %v", c, out)
 	}
@@ -394,7 +394,7 @@ func TestShippedAdminRowsNeedADirectLogin(t *testing.T) {
 	grantPath := "/oauth_grants/" + gid
 	// the admin's token issued to a client, with the scopes of the four resources consented
 	_, adminClient, _ := l.grant(t, l.bob)
-	l.r.exec(t, `UPDATE identity.token SET scopes = '{api_keys:read,api_keys:delete,oauth_grants:read,oauth_grants:delete}' WHERE actor = $1::uuid AND client_id = $2`, l.bob, l.client)
+	l.r.exec(t, `UPDATE token SET scopes = 'api_keys:read api_keys:delete oauth_grants:read oauth_grants:delete' WHERE actor_id = $1::uuid AND client_id = $2`, l.bob, l.client)
 	for _, path := range []string{keyPath, grantPath} {
 		if c := l.del(t, adminClient, path); c < 400 {
 			t.Errorf("the admin's client token deletes %s: %d", path, c)
@@ -427,37 +427,39 @@ func TestShippedAdminRowsNeedADirectLogin(t *testing.T) {
 	}
 }
 
-// A token of the person and the client that names no grant (grant_id NULL: a path that did not set it) is ended with the grant, as the Go
-// statement the trigger replaced ended it by (actor, client_id); another client's, and another person's, stay.
-func TestGrantEndsTokensWithNoGrantID(t *testing.T) {
+// A grant's delete ends the tokens that name it (the cascade of the edge token.grant, IdentityWrites.grant_cascade_refines_unconsent) and no
+// other: a token of the person and the client that names no grant (a client-credentials token whose actor is the person) is the client's, ended
+// with the client's row or by revokeClientTokens, and stays; so do another client's and another person's.
+func TestAGrantsDeleteEndsTheTokensThatNameIt(t *testing.T) {
 	t.Parallel()
 	l := newLeaving(t)
 	l.rows(t, "", `"delete"`)
-	gid, _, _ := l.grant(t, l.ann)
+	gid, access, _ := l.grant(t, l.ann)
 	mine, otherClient, otherPerson := l.orphan(t, l.ann, l.client), l.orphan(t, l.ann, l.rs), l.orphan(t, l.bob, l.client)
-	for _, tk := range []string{mine, otherClient, otherPerson} {
+	for _, tk := range []string{access, mine, otherClient, otherPerson} {
 		if c, _, _ := l.r.do(t, "GET", "/notes", tk, ""); c != 200 {
-			t.Fatalf("an orphan token before: %d", c)
+			t.Fatalf("a token before: %d", c)
 		}
 	}
 	if c := l.del(t, l.bobTok, "/oauth_grants/"+gid); c != 204 {
 		t.Fatalf("delete: %d", c)
 	}
-	if c, _, _ := l.r.do(t, "GET", "/notes", mine, ""); c != 401 {
-		t.Errorf("the token with no grant_id of the ended grant: %d, want 401", c)
+	if c, _, _ := l.r.do(t, "GET", "/notes", access, ""); c != 401 || l.live(t, gid) != 0 {
+		t.Errorf("the grant's token after its delete: %d, %d live", c, l.live(t, gid))
 	}
-	for name, tk := range map[string]string{"another client's": otherClient, "another person's": otherPerson} {
+	for name, tk := range map[string]string{"the client's own": mine, "another client's": otherClient, "another person's": otherPerson} {
 		if c, _, _ := l.r.do(t, "GET", "/notes", tk, ""); c != 200 {
 			t.Errorf("%s token: %d, want 200", name, c)
 		}
 	}
 }
 
-// The tokens of a grant end by the trigger on oauth_grants alone: DELETE /oauth_grants/{id} ends the grant and the families through it, and with the
-// triggers gone it ends the grant and nothing else.
+// The tokens of a grant end by the cascade of the engine's delete alone: DELETE /oauth_grants/{id} ends the grant and the families through it,
+// and with the trigger oauth_grants_revoked gone (it only stamps revoked_at) the delete still ends them: no trigger and no Go statement of the
+// module ends a grant's tokens.
 func TestEndGrantsOneSource(t *testing.T) {
 	t.Parallel()
-	pgtest.Own(t) // the test drops triggers
+	pgtest.Own(t) // the test drops a trigger
 	l := newLeaving(t)
 	l.rows(t, "", "")
 	gid, access, refresh := l.grant(t, l.ann)
@@ -470,15 +472,12 @@ func TestEndGrantsOneSource(t *testing.T) {
 	if c, out := l.refresh(t, refresh); c != 400 || out["error"] != "invalid_grant" {
 		t.Errorf("the refresh token: %d %v", c, out)
 	}
-	for _, trg := range []string{"oauth_grants_revoked", "oauth_grants_deleted"} {
-		l.r.exec(t, `DROP TRIGGER `+trg+` ON public.oauth_grants`)
-	}
-	gid, access, _ = l.grant(t, l.ann)
+	l.r.exec(t, `DROP TRIGGER oauth_grants_revoked ON public.oauth_grants`)
+	gid, _, _ = l.grant(t, l.ann)
 	if c := l.del(t, l.annTok, "/oauth_grants/"+gid); c != 204 {
 		t.Fatalf("DELETE /oauth_grants: %d", c)
 	}
-	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND deleted_at IS NOT NULL AND revoked_at IS NULL`); n != 1 || l.live(t, gid) != 2 { // the engine's delete sets deleted_at; revoked_at is the trigger's
-		t.Errorf("with no trigger: grant deleted %d, %d live tokens (Go must not end them itself)", n, l.live(t, gid))
+	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`' AND deleted_at IS NOT NULL AND revoked_at IS NULL`); n != 1 || l.live(t, gid) != 0 {
+		t.Errorf("with no trigger: grant deleted %d, %d live tokens (the cascade ends them)", n, l.live(t, gid))
 	}
-	_ = access
 }

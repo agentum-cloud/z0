@@ -29,9 +29,9 @@ func seedClient(id, mode string) string {
 
 // startSeeded starts an app of a provider module on pool with the seed entries given, on the shipped tables whose table of oauth_client (the seed
 // table the record is judged by) is edited as given; it closes it at once and returns the error of the start.
-func startSeeded(t *testing.T, pool *pgxpool.Pool, kek identity.Option, entries []string, clientEdit ...func([]identity.Row) []identity.Row) error {
+func startSeeded(t *testing.T, pool *pgxpool.Pool, entries []string, clientEdit ...func([]identity.Row) []identity.Row) error {
 	t.Helper()
-	m, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost"}, identity.WithScopes("notes:read"), kek)
+	m, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost"}, identity.WithScopes("notes:read"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,11 +49,11 @@ func startSeeded(t *testing.T, pool *pgxpool.Pool, kek identity.Option, entries 
 func TestTheStartNeedsTheModulesGetOfOAuthClient(t *testing.T) {
 	t.Parallel()
 	entry := []string{seedClient("seed-need", "closed")}
-	err := startSeeded(t, identity.NewDB(t, nil), newKEK(), entry, identity.Drop("identity-reads-clients"))
+	err := startSeeded(t, identity.NewDB(t, nil), entry, identity.Drop("identity-reads-clients"))
 	if err == nil || !strings.Contains(err.Error(), "oauth_client") || !strings.Contains(err.Error(), "get") || !strings.Contains(err.Error(), "identity") {
 		t.Fatalf("the start with no row for the module's get of a client: %v, want a refusal naming the handler, the resource oauth_client and the get", err)
 	}
-	if err := startSeeded(t, identity.NewDB(t, nil), newKEK(), entry); err != nil {
+	if err := startSeeded(t, identity.NewDB(t, nil), entry); err != nil {
 		t.Errorf("the start with identity-reads-clients: %v", err)
 	}
 }
@@ -70,9 +70,9 @@ func clientsWhere(t *testing.T, pool *pgxpool.Pool, where string, args ...any) (
 // start does not make it again: what was changed since stands, and a client deleted since stays deleted. Law: Accounts.picked_mode_breaks.
 func TestASeededClientIsMadeAtTheFirstInstallAndNeverAgain(t *testing.T) {
 	t.Parallel()
-	pool, kek := identity.NewDB(t, nil), newKEK()
+	pool := identity.NewDB(t, nil)
 	entries := []string{seedClient("seed-closed", "closed"), seedClient("seed-invite", "invitation"), seedClient("seed-open", "open")}
-	if err := startSeeded(t, pool, kek, entries); err != nil {
+	if err := startSeeded(t, pool, entries); err != nil {
 		t.Fatal(err)
 	}
 	for _, mode := range []string{"closed", "invitation", "open"} {
@@ -83,7 +83,7 @@ func TestASeededClientIsMadeAtTheFirstInstallAndNeverAgain(t *testing.T) {
 	if _, err := pool.Exec(context.Background(), `UPDATE oauth_clients SET name = 'Renamed here' WHERE client_id = 'seed-closed'; UPDATE oauth_clients SET deleted_at = now() WHERE client_id = 'seed-open'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := startSeeded(t, pool, kek, entries); err != nil {
+	if err := startSeeded(t, pool, entries); err != nil {
 		t.Fatal(err)
 	}
 	if n := clientsWhere(t, pool, `true`); n != 3 {
@@ -112,7 +112,7 @@ func TestASeededClientTheRowsOrTheHookRefuseStopsTheInstall(t *testing.T) {
 		"a mode that is none": {seedClient("seed-badmode", "sometimes"), nil},
 	} {
 		pool := identity.NewDB(t, nil)
-		err := startSeeded(t, pool, newKEK(), []string{c.entry}, c.edit...)
+		err := startSeeded(t, pool, []string{c.entry}, c.edit...)
 		if id := strings.SplitN(strings.TrimPrefix(c.entry, `{"name":"`), `"`, 2)[0]; err == nil || !strings.Contains(err.Error(), id) {
 			t.Errorf("%s: err = %v, want the install refused naming %s", name, err, id)
 		}

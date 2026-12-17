@@ -97,7 +97,7 @@ func TestSignupSendsTheMail(t *testing.T) {
 	send := m.enqueue
 	m.enqueue = func(ctx context.Context, msg Message) {
 		if msg.Purpose == PurposeVerify { // after the commit: the row is visible from another connection
-			_ = m.pool.QueryRow(ctx, `SELECT count(*) FROM identity.otp WHERE user_id IS NOT NULL`).Scan(&seen)
+			_ = m.pool.QueryRow(ctx, `SELECT count(*) FROM otp WHERE user_id IS NOT NULL`).Scan(&seen)
 		}
 		send(ctx, msg)
 	}
@@ -125,7 +125,7 @@ func TestSignupSendsTheMail(t *testing.T) {
 		t.Errorf("message to the owner: %+v", msg2)
 	}
 	var n int
-	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.otp WHERE user_id IS NULL AND email = 'taken@example.com'`).Scan(&n); err != nil || n != 1 {
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM otp WHERE user_id IS NULL AND email = 'taken@example.com'`).Scan(&n); err != nil || n != 1 {
 		t.Errorf("a challenge for a taken address must have no user: %d %v", n, err)
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -136,7 +136,7 @@ func TestSignupSendsTheMail(t *testing.T) {
 	}
 	// the table holds digests, never the code or the challenge
 	var hits int
-	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.otp o WHERE o::text LIKE '%' || $1 || '%' OR o::text LIKE '%' || $2 || '%'`, msg.Code, ch).Scan(&hits); err != nil || hits != 0 {
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM otp o WHERE o::text LIKE '%' || $1 || '%' OR o::text LIKE '%' || $2 || '%'`, msg.Code, ch).Scan(&hits); err != nil || hits != 0 {
 		t.Errorf("plaintext in the table: %d %v", hits, err)
 	}
 }
@@ -186,7 +186,7 @@ func TestOTPDoesNotTellWhoIsKnown(t *testing.T) {
 		b.none(t, "unknown and verified addresses for "+purpose)
 	}
 	var n int
-	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.otp WHERE user_id IS NULL`).Scan(&n); err != nil || n != 4 {
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM otp WHERE user_id IS NULL`).Scan(&n); err != nil || n != 4 {
 		t.Errorf("rows with no user: %d %v, want warm-up, unknown x2 and verified x1 for verify", n, err)
 	}
 	for _, bad := range []any{otpBodyOf("known@example.com", "login"), otpBodyOf("known@example.com", ""), otpBodyOf("known@example.com", "change"), otpBodyOf("nope", "reset"), rawJSON(`{"email":"a@b.co","purpose":"reset","x":1}`)} {
@@ -228,7 +228,7 @@ func TestOTPSendThrottle(t *testing.T) {
 		t.Fatal(c, body)
 	}
 	var open, attempts int
-	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FILTER (WHERE used_at IS NULL AND expires_at > now()), max(attempts) FROM identity.otp WHERE email = 'known@example.com'`).Scan(&open, &attempts); err != nil || open != 6 || attempts != 0 {
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FILTER (WHERE used_at IS NULL AND expires_at > now()), max(attempts) FROM otp WHERE email = 'known@example.com'`).Scan(&open, &attempts); err != nil || open != 6 || attempts != 0 {
 		t.Errorf("open codes %d attempts %d %v: a later send must keep the earlier ones", open, attempts, err)
 	}
 	// 20 an hour for one email, whoever asks: addresses 10.0.0.1.. 12 more (8 attempts are counted already, the blocked ones too)
@@ -293,7 +293,7 @@ func TestMarkVerifiedClearsWhatWasSetBefore(t *testing.T) {
 		t.Fatalf("%v %v", changed, err)
 	}
 	var live, pw int
-	if err := m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM identity.token WHERE actor = $1 AND revoked_at IS NULL), (SELECT count(*) FROM identity.password WHERE user_id = $1)`, id).Scan(&live, &pw); err != nil || live != 0 || pw != 0 {
+	if err := m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM token WHERE actor_id = $1 AND deleted_at IS NULL), (SELECT count(*) FROM password WHERE user_id = $1)`, id).Scan(&live, &pw); err != nil || live != 0 || pw != 0 {
 		t.Errorf("live tokens %d, passwords %d %v", live, pw, err)
 	}
 	// a user who is verified already keeps what they have
@@ -301,7 +301,7 @@ func TestMarkVerifiedClearsWhatWasSetBefore(t *testing.T) {
 	if changed, err := m.MarkVerified(appCtx(m), id2, false); err != nil || changed {
 		t.Fatalf("%v %v", changed, err)
 	}
-	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM identity.password WHERE user_id = $1`, id2).Scan(&pw); err != nil || pw != 1 {
+	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM password WHERE user_id = $1`, id2).Scan(&pw); err != nil || pw != 1 {
 		t.Errorf("the password of a verified user: %d %v", pw, err)
 	}
 }
@@ -320,14 +320,14 @@ func TestSignupChallengeKeepsThePassword(t *testing.T) {
 		t.Fatalf("%v %v", changed, err)
 	}
 	var live, pw int
-	if err := m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM identity.token WHERE actor = $1 AND revoked_at IS NULL), (SELECT count(*) FROM identity.password WHERE user_id = $1)`, id).Scan(&live, &pw); err != nil || live != 2 || pw != 1 {
+	if err := m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM token WHERE actor_id = $1 AND deleted_at IS NULL), (SELECT count(*) FROM password WHERE user_id = $1)`, id).Scan(&live, &pw); err != nil || live != 2 || pw != 1 {
 		t.Errorf("live tokens %d, passwords %d %v", live, pw, err)
 	}
 	post(m, "/auth/signup", "192.0.2.1:1", cr("new@example.com", goodPassword))
 	post(m, "/auth/signup", "192.0.2.2:1", cr("new@example.com", goodPassword)) // taken now
 	post(m, "/auth/otp", "192.0.2.3:1", otpBodyOf("new@example.com", "verify"))
 	var n, withUser int
-	if err := m.pool.QueryRow(ctx, `SELECT count(*), count(user_id) FROM identity.otp WHERE signup`).Scan(&n, &withUser); err != nil || n != 1 || withUser != 1 {
+	if err := m.pool.QueryRow(ctx, `SELECT count(*), count(user_id) FROM otp WHERE signup`).Scan(&n, &withUser); err != nil || n != 1 || withUser != 1 {
 		t.Errorf("signup challenges %d, with a user %d %v", n, withUser, err)
 	}
 }
@@ -406,7 +406,7 @@ func TestNewChallenge(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 3000; i++ {
 		c := newChallenge(8)
-		if !codeRe.MatchString(c.code) || len(c.text) != 43 || seen[c.text] || len(c.id) != 32 || len(c.digest) != 32 {
+		if !codeRe.MatchString(c.code) || len(c.text) != 43 || seen[c.text] || len(c.id) != 64 || len(c.digest) != 64 {
 			t.Fatalf("%+v", c)
 		}
 		seen[c.text] = true
@@ -420,7 +420,7 @@ func TestProofDeletesOpenChallenges(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
 	open := func(id string) (n int) {
-		if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM identity.otp WHERE user_id = $1 AND used_at IS NULL`, id).Scan(&n); err != nil {
+		if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM otp WHERE user_id = $1 AND used_at IS NULL`, id).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -430,8 +430,8 @@ func TestProofDeletesOpenChallenges(t *testing.T) {
 		id := signed(t, m, email, goodPassword, false)
 		post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf(email, "reset"))
 		post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf(email, "verify"))
-		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, expires_at)
-			VALUES (sha256(('a' || $1::text)::bytea), sha256('b'), $1::uuid, 'x@example.com', 'change', gen_random_uuid(), now() + interval '10 minutes')`, id); err != nil {
+		if _, err := m.pool.Exec(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, family, expires_at)
+			VALUES (encode(sha256(('a' || $1::text)::bytea), 'hex'), encode(sha256('b'), 'hex'), $1::uuid, 'x@example.com', 'change', gen_random_uuid()::text, now() + interval '10 minutes')`, id); err != nil {
 			t.Fatal(err)
 		}
 		if n := open(id); n != 3 {

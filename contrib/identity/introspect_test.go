@@ -132,7 +132,7 @@ func TestIntrospectionAnswersOnlyTheResourceServerOfTheToken_Spec_RFC7662_2_2_an
 		}
 	}
 
-	exec(t, pool, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE digest = $1`, digestOf(access))
+	exec(t, pool, `UPDATE token SET expires_at = now() - interval '1 second' WHERE digest = $1`, digestOf(access))
 	if got := about(t, m, a, access); !inactive(got) {
 		t.Errorf("expired: %v", got)
 	}
@@ -148,7 +148,7 @@ func TestIntrospectionAnswersOnlyTheResourceServerOfTheToken_Spec_RFC7662_2_2_an
 	if got := about(t, m, a, access); !inactive(got) {
 		t.Errorf("a disabled user: %v", got)
 	}
-	exec(t, pool, `ALTER TABLE identity.token RENAME TO token_away`) // a database that cannot answer is never "inactive"
+	exec(t, pool, `ALTER TABLE token RENAME TO token_away`) // a database that cannot answer is never "inactive"
 	if st, out := askAt(t, m, url.Values{"token": {access}}, basic(a.id, a.secret)[1]); st != 503 || out["active"] != nil {
 		t.Errorf("no database: %d %v", st, out)
 	}
@@ -170,9 +170,9 @@ func TestIntrospectionSaysTheLoginOfAToken_Spec_RFC9470_7(t *testing.T) {
 		t.Fatalf("token %d %v", st, out)
 	}
 	refresh := out["refresh_token"].(string)
-	exec(t, pool, `UPDATE identity.token SET auth_time = auth_time - interval '1 hour' WHERE digest = $1`, digestOf(refresh)) // the login was an hour ago
+	exec(t, pool, `UPDATE token SET auth_time = auth_time - interval '1 hour' WHERE digest = $1`, digestOf(refresh)) // the login was an hour ago
 	var login int64
-	if err := pool.QueryRow(context.Background(), `SELECT floor(extract(epoch FROM auth_time))::bigint FROM identity.token WHERE digest = $1`, digestOf(refresh)).Scan(&login); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT floor(extract(epoch FROM auth_time))::bigint FROM token WHERE digest = $1`, digestOf(refresh)).Scan(&login); err != nil {
 		t.Fatal(err)
 	}
 	if st, out, _ = a.token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {c.id}}); st != 200 {
@@ -184,7 +184,7 @@ func TestIntrospectionSaysTheLoginOfAToken_Spec_RFC9470_7(t *testing.T) {
 	}
 	key, d := newToken(prefixKey)
 	exec(t, pool, `INSERT INTO api_keys (id, version, created_at, updated_at, name, actor_id, prefix, scopes, audience, kind, status, digest, minted_by_token)
-		VALUES (gen_random_uuid(), 1, now(), now(), 'k', $1, 'z0k_ffffff', 'notes:read', $2, 'agent', 'active', encode($3, 'hex'), '')`, ann, rsA, d)
+		VALUES (gen_random_uuid(), 1, now(), now(), 'k', $1, 'z0k_ffffff', 'notes:read', $2, 'agent', 'active', $3, '')`, ann, rsA, d)
 	if got := about(t, m, rsa, key); got["active"] != true || got["acr"] != nil || got["amr"] != nil || got["auth_time"] != nil {
 		t.Errorf("a key: %v", got)
 	}

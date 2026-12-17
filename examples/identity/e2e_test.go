@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -168,7 +169,7 @@ func TestE2E(t *testing.T) {
 		if action, ok := strings.CutPrefix(path, "/auth/"); ok && method == "POST" && (action == "password" || action == "email") {
 			sum := sha256.Sum256([]byte(token))
 			var id string
-			if err := db.QueryRow(ctx, `SELECT coalesce((SELECT actor::text FROM identity.token WHERE digest = $1), '00000000-0000-0000-0000-000000000000')`, sum[:]).Scan(&id); err != nil {
+			if err := db.QueryRow(ctx, `SELECT coalesce((SELECT actor_id::text FROM token WHERE digest = $1), '00000000-0000-0000-0000-000000000000')`, hex.EncodeToString(sum[:])).Scan(&id); err != nil {
 				t.Fatal(err)
 			}
 			path = "/users/" + id + "/change_" + action
@@ -377,11 +378,11 @@ func TestE2E(t *testing.T) {
 
 	// POST /password: a fresh login needs no current password, a stale one does (the test ages the tokens: 10 minutes is too long to wait)
 	// the throttle counts every login attempt, a good one too: 5 per 15 minutes for one email from one address. Start the count again.
-	if _, err := db.Exec(ctx, `DELETE FROM identity.attempt`); err != nil {
+	if _, err := db.Exec(ctx, `DELETE FROM attempt`); err != nil {
 		t.Fatal(err)
 	}
 	accB, _ := login("a second session", pw2, 200)
-	if _, err := db.Exec(ctx, `UPDATE identity.token SET auth_time = now() - interval '1 hour' WHERE actor = $1`, me); err != nil {
+	if _, err := db.Exec(ctx, `UPDATE token SET auth_time = now() - interval '1 hour' WHERE actor_id = $1`, me); err != nil {
 		t.Fatal(err)
 	}
 	c, b, hdr = do("POST", "/auth/password", acc3, "", fmt.Sprintf(`{"new":%q}`, pw3))
@@ -418,8 +419,8 @@ func TestE2E(t *testing.T) {
 	// a token is stored as its digest only
 	var n0 int
 	sum := sha256.Sum256([]byte(acc4))
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM identity.token WHERE digest = $1`, sum[:]).Scan(&n0); err != nil || n0 != 1 {
-		t.Fatalf("FAIL  the digest of a token is not in identity.token: %d %v", n0, err)
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM token WHERE digest = $1`, hex.EncodeToString(sum[:])).Scan(&n0); err != nil || n0 != 1 {
+		t.Fatalf("FAIL  the digest of a token is not in token: %d %v", n0, err)
 	}
 	n++
 	fmt.Printf("PASS  %02d a token is stored as its digest\n", n)

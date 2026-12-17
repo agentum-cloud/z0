@@ -15,7 +15,7 @@ import (
 // A rig whose rules for the grants answer as say does, and keep the kind they were asked for.
 func policyRig(t *testing.T, say *atomic.Bool, kind *atomic.Value) *tokRig {
 	t.Helper()
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil, newKEK())
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil)
 	narrow(t, r.srv.URL, tableOf("oauth_grant", "", moduleEndsGrants))
 	r.m.SpyConsent(func(who z0.Principal) { kind.Store(who.Kind) })
 	r.say = func(yes bool) { // the grants' rows: one that allows every action, or none
@@ -40,16 +40,15 @@ func TestEndingABrowserSessionByTheAPIIsAskedOfThePolicy(t *testing.T) {
 	id, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	ctx := context.Background()
-	// a browser session of the person: its tokens, and its record made as the module makes it (the id is the family)
+	// a browser session of the person: its record made as the module makes it (the id is the family), then its token, which names it
 	var fam string
-	if err := r.pool.QueryRow(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind)
-		VALUES (sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), 'browser', gen_random_uuid(), $1::uuid, '{}', '{}', now(), '{pwd}', now() + interval '1 hour', 'person')
-		RETURNING family::text`, id).Scan(&fam); err != nil {
+	if err := r.pool.QueryRow(ctx, `INSERT INTO sessions (id, version, created_at, updated_at, user_id, kind) VALUES (gen_random_uuid(), 1, now(), now(), $1, 'browser') RETURNING id::text`, id).Scan(&fam); err != nil {
 		t.Fatal(err)
 	}
-	r.exec(t, `INSERT INTO sessions (id, version, created_at, updated_at, user_id, kind) VALUES ($1, 1, now(), now(), $2, 'browser')`, fam, id)
+	r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, session_id, scopes, audience, auth_time, amr, expires_at, principal_kind)
+		VALUES (encode(sha256(gen_random_uuid()::text::bytea), 'hex'), 'browser', $2::text, $1::uuid, $2::uuid, '', '', now(), 'pwd', now() + interval '1 hour', 'person')`, id, fam)
 	liveOf := func(f string) (n int) {
-		_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM identity.token WHERE family = $1::uuid AND revoked_at IS NULL`, f).Scan(&n)
+		_ = r.pool.QueryRow(ctx, `SELECT count(*) FROM token WHERE family = $1 AND deleted_at IS NULL`, f).Scan(&n)
 		return n
 	}
 	// the rows of session: a login is issued; a delete is allowed (for a person only) or not
@@ -96,7 +95,7 @@ func TestTheKindOfTheCallerOfTheAppsRoutesIsLeftToThePolicy(t *testing.T) {
 	r := policyRig(t, &say, &kind)
 	id, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET principal_kind = 'agent' WHERE actor = $1::uuid`, id); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `UPDATE token SET principal_kind = 'agent' WHERE actor_id = $1::uuid`, id); err != nil {
 		t.Fatal(err)
 	}
 	if c, out, _ := r.do(t, "GET", "/oauth_grants", acc, ""); c != 403 { // the list is core's: the rows judge the kind of the caller, the module asks nothing

@@ -48,7 +48,7 @@ func TestSignupProofWorksOnceAndWhileFresh(t *testing.T) {
 		t.Errorf("the second use of a proof: %d %v, want 401 invalid_proof", c, out)
 	}
 	writesNothing("the second use of a proof", "again@example.com")
-	if n := r.count(t, `SELECT count(*) FROM identity.proof_used`); n != 2 {
+	if n := r.count(t, `SELECT count(*) FROM proof_used`); n != 2 {
 		t.Errorf("%d proofs kept as used, want the two that were accepted", n)
 	}
 }
@@ -57,13 +57,13 @@ func TestSignupProofWorksOnceAndWhileFresh(t *testing.T) {
 func TestPruneEndsUsedProofs(t *testing.T) {
 	t.Parallel()
 	r, _ := newDoorRig(t)
-	if _, err := r.pool.Exec(context.Background(), `INSERT INTO identity.proof_used (digest, expires_at) VALUES (sha256('ended'), now() - interval '1 hour'), (sha256('live'), now() + interval '1 hour')`); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `INSERT INTO proof_used (digest, expires_at) VALUES (encode(sha256('ended'), 'hex'), now() - interval '1 hour'), (encode(sha256('live'), 'hex'), now() + interval '1 hour')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.m.Prune(r.app.Context(context.Background())); err != nil {
 		t.Fatal(err)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.proof_used`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM proof_used`); n != 1 {
 		t.Errorf("%d digests after Prune, want the live one", n)
 	}
 }
@@ -154,7 +154,7 @@ func TestVerifyAsksTheClientAgain(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM users WHERE id = '`+id+`' AND email_verified_at IS NULL`); n != 1 || r.liveLinks(t, id) != 0 {
 		t.Errorf("the refused verify verified the address (%d unverified) or linked (%d)", n, r.liveLinks(t, id))
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE email = '`+email+`' AND (used_at IS NOT NULL OR attempts <> 0)`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND (used_at IS NOT NULL OR attempts <> 0)`); n != 0 {
 		t.Error("the refused verify spent or counted the code")
 	}
 	if c, out := r.patchClient(t, "m-late", `{"signup":"open"}`); c != 200 {

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -121,6 +122,16 @@ type Plugin struct {
 	// must not keep it for work after the start, which would get the minute too. An error stops the start: New and Run return it. Given by several plugins, in
 	// the order given. The start checks of the Needs of the handlers run first.
 	Start func(ctx context.Context) error
+	// SQL is the plugin's one SQL file (Experimental): the functions and triggers its rules need where a Hook cannot hold them (a rule that its
+	// own raw SQL, or a cascade, must obey too), made of the app's schemas (its own and every plugin's, the list the app serves). Each
+	// function is CREATE OR REPLACE FUNCTION name(...) ... AS $$body$$, one name each (no overload); each trigger is CREATE OR REPLACE TRIGGER
+	// name ... ON table ... EXECUTE FUNCTION f(). `<app> migrate diff` writes it into the app's next migration, after the tables, whenever the
+	// directory lacks it as it is now (each migration that holds it carries the mark of its digest), `migrate check` fails while one does,
+	// `<app> ddl` prints it after the tables, and the start refuses a database where a function it makes is missing, made twice or has
+	// another body (pg_proc.prosrc), or a trigger it makes is missing, disabled or calls another function, naming it; Z0_SCHEMA_CHECK=warn
+	// does not waive it. A RAISE of it names an SQLSTATE of the class Z0 of its own (USING ERRCODE = 'Z0xyy'): core answers it as a refusal
+	// of the database, 422 database_refused with its message, and a module reads the code on its own SQL's error.
+	SQL func(schemas []Interface) (string, error)
 	// Prune is the plugin's hourly job (Experimental): the loop that purges the Idempotency-Keys calls it every hour, on every instance of the
 	// app, after that purge and the pass of retention, with the context of [App.Context] (so it may call [Do]) and no deadline. It deletes what a
 	// window has made useless, the windows being the plugin's own settings; it must be safe to run on every instance at once and again, and
@@ -172,6 +183,9 @@ func WithPlugin(p Plugin) (Handler, Option) {
 		if p.Prune != nil {
 			opts = append(opts, plugPrune(p.Name, p.Prune))
 		}
+		if p.SQL != nil {
+			c.sqlOf = append(c.sqlOf, pluginSQL{p.Name, p.SQL})
+		}
 		for _, s := range p.Schemas { // a seed record of a resource is made as the plugin that declares it (WithSeed), and as no other
 			if r, _, _ := resourceOf(s); r.Name != "" {
 				if c.seedMakers == nil {
@@ -186,10 +200,18 @@ func WithPlugin(p Plugin) (Handler, Option) {
 	}
 }
 
-// resources is [resources] of the app's schemas joined with those of the plugins: the app's, then the plugins' in the order given, then core's.
-// A plugin's schema is left out when the app lists the same type, or a type of the app embeds it (identity's User that an app extends): the app's
-// type is the resource.
+// resources is [resources] of the app's schemas joined with those of the plugins (schemaList), then core's.
 func (c config) resources(app []Interface) ([]model.Resource, error) {
+	all := c.schemaList(app)
+	if len(all) > 0 && len(c.handlers) > 0 { // the outbox, and the view of it, exist only with a handler (config.extra); no schema at all is still refused by resources
+		all = append(all, outboxMessage{})
+	}
+	return resources(all)
+}
+
+// schemaList is the app's schemas joined with those of the plugins: the app's, then the plugins' in the order given. A plugin's schema is left
+// out when the app lists the same type, or a type of the app embeds it (identity's User that an app extends): the app's type is the resource.
+func (c config) schemaList(app []Interface) []Interface {
 	all := slices.Clone(app)
 	for _, s := range c.pluginSchemas {
 		if !slices.ContainsFunc(app, func(a Interface) bool {
@@ -198,10 +220,31 @@ func (c config) resources(app []Interface) ([]model.Resource, error) {
 			all = append(all, s)
 		}
 	}
-	if len(all) > 0 && len(c.handlers) > 0 { // the outbox, and the view of it, exist only with a handler (config.extra); no schema at all is still refused by resources
-		all = append(all, outboxMessage{})
+	return all
+}
+
+// pluginSQL is the Plugin.SQL of the plugin named name.
+type pluginSQL struct {
+	name string
+	of   func([]Interface) (string, error)
+}
+
+// bindSQL makes the SQL file of each plugin of the app (Plugin.SQL) of its schema list and keeps it in c.sql, for migrate, ddl and the start: a
+// file that fails, or that ParseSQL refuses, is the plugin's fault and refuses the app.
+func (c *config) bindSQL(app []Interface) error {
+	list := c.schemaList(app)
+	c.sql = nil
+	for _, p := range c.sqlOf {
+		text, err := p.of(list)
+		if err == nil {
+			_, err = migrate.ParseSQL(text)
+		}
+		if err != nil {
+			return fmt.Errorf("the SQL of the plugin %s: %w", p.name, err)
+		}
+		c.sql = append(c.sql, migrate.Raw{Name: p.name, Text: text})
 	}
-	return resources(all)
+	return nil
 }
 
 // embeds says whether struct type a has t as an embedded field, at any depth.

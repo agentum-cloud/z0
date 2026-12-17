@@ -116,11 +116,11 @@ func (o *offboard) freeze(t *testing.T) (thaw func()) {
 func (o *offboard) freezeCollect(t *testing.T) (thaw func()) {
 	t.Helper()
 	o.r.sql(t, `CREATE FUNCTION identity.freeze_gc() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the collection is frozen'; END $$`)
-	o.r.sql(t, `CREATE TRIGGER freeze_gc BEFORE DELETE ON identity.otp FOR EACH STATEMENT EXECUTE FUNCTION identity.freeze_gc()`)
+	o.r.sql(t, `CREATE TRIGGER freeze_gc BEFORE DELETE ON otp FOR EACH STATEMENT EXECUTE FUNCTION identity.freeze_gc()`)
 	var once sync.Once
 	thaw = func() {
 		once.Do(func() {
-			o.r.sql(t, `DROP TRIGGER freeze_gc ON identity.otp`)
+			o.r.sql(t, `DROP TRIGGER freeze_gc ON otp`)
 			o.r.sql(t, `DROP FUNCTION identity.freeze_gc()`)
 		})
 	}
@@ -143,7 +143,7 @@ func eventually(t *testing.T, what string, ok func() bool) {
 func (o *offboard) collected(t *testing.T) {
 	t.Helper()
 	eventually(t, "a live token of ann is left", func() bool {
-		return o.r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+o.ann+`' AND revoked_at IS NULL AND created_at <= (SELECT greatest(sessions_valid_after, factors_reset_at) FROM users WHERE id = '`+o.ann+`')`) == 0
+		return o.r.count(t, `SELECT count(*) FROM token WHERE actor_id = '`+o.ann+`' AND deleted_at IS NULL AND created_at <=(SELECT greatest(sessions_valid_after, factors_reset_at) FROM users WHERE id = '`+o.ann+`')`) == 0
 	})
 }
 
@@ -165,11 +165,11 @@ func (o *offboard) hold(t *testing.T) held {
 	key := s(o.r.mint(t, o.annTok, `{"name":"k","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key")
 	for _, kind := range []string{"browser", "mfa", "code"} {
 		// not insertToken: its rows are made a second ahead, and a mark floors above every row, so a login right after would be under it
-		o.r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at)
-			VALUES (sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), $2, gen_random_uuid(), $1::uuid, '{}', '{}', now(), '{pwd}', now() + interval '1 day')`, o.ann, kind)
+		o.r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at)
+			VALUES (encode(sha256(gen_random_uuid()::text::bytea), 'hex'), $2, gen_random_uuid()::text, $1::uuid, '', '', now(), 'pwd', now() + interval '1 day')`, o.ann, kind)
 	}
-	o.r.exec(t, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at)
-		VALUES (sha256(gen_random_uuid()::text::bytea), sha256(gen_random_uuid()::text::bytea), '`+o.ann+`', 'ann@example.com', 'reset', now() + interval '1 hour')`)
+	o.r.exec(t, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, expires_at)
+		VALUES (encode(sha256(gen_random_uuid()::text::bytea), 'hex'), encode(sha256(gen_random_uuid()::text::bytea), 'hex'), '`+o.ann+`', 'ann@example.com', 'reset', now() + interval '1 hour')`)
 	gid, grantAccess, _ := o.grant(t, o.ann)
 	h := held{refresh: s(tk, "refresh_token"), gid: gid, bearers: map[string]string{"login": s(tk, "access_token"), "key": key, "consent": grantAccess,
 		"client token": o.orphan(t, o.ann, o.client)}}
@@ -224,7 +224,7 @@ func TestAtTheCommitEveryFamilyOfItsCutIsRefused(t *testing.T) {
 					t.Errorf("after %s the %s reads the notes: %v, want %v", c.action, name, !want, want)
 				}
 			}
-			if n := o.r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+o.ann+`' AND revoked_at IS NULL AND kind = 'access'`); n == 0 {
+			if n := o.r.count(t, `SELECT count(*) FROM token WHERE actor_id = '`+o.ann+`' AND deleted_at IS NULL AND kind = 'access'`); n == 0 {
 				t.Error("the collection ran: the test proves only the garbage")
 			}
 			if c.action == "factor_reset" {
@@ -288,16 +288,16 @@ func TestTheFactorAndThePasswordSurviveDisableAndEnable(t *testing.T) {
 		}
 	}
 	o.collected(t)
-	for _, q := range []string{`SELECT count(*) FROM identity.mfa WHERE user_id = '` + o.ann + `' AND identity.factor_on(user_id)`, `SELECT count(*) FROM identity.password WHERE user_id = '` + o.ann + `'`,
+	for _, q := range []string{`SELECT count(*) FROM mfa WHERE user_id = '` + o.ann + `' AND identity.factor_on(user_id)`, `SELECT count(*) FROM password WHERE user_id = '` + o.ann + `'`,
 		`SELECT count(*) FROM users WHERE id = '` + o.ann + `' AND mfa_confirmed_at IS NOT NULL AND disabled_at IS NULL`} {
 		if n := o.r.count(t, q); n != 1 {
 			t.Errorf("%d rows, want 1: %s", n, q)
 		}
 	}
-	if n := o.r.count(t, `SELECT count(*) FROM identity.recovery WHERE user_id = '`+o.ann+`'`); n != 10 {
+	if n := o.r.count(t, `SELECT count(*) FROM recovery WHERE user_id = '`+o.ann+`'`); n != 10 {
 		t.Errorf("%d recovery codes, want 10", n)
 	}
-	o.r.sql(t, `UPDATE identity.mfa SET last_step = 0`)
+	o.r.sql(t, `UPDATE mfa SET last_step = 0`)
 	if !o.r.judge(t, o.ann, o.r.code(t, secret, 0), "") {
 		t.Error("the factor does not verify after the enable")
 	}
@@ -318,7 +318,7 @@ func TestFactorResetIsACredentialChange(t *testing.T) {
 	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
 		t.Fatalf("factor_reset: %d", c)
 	}
-	for _, q := range []string{`SELECT count(*) FROM identity.mfa WHERE user_id = '` + o.ann + `'`, `SELECT count(*) FROM identity.recovery WHERE user_id = '` + o.ann + `'`,
+	for _, q := range []string{`SELECT count(*) FROM mfa WHERE user_id = '` + o.ann + `'`, `SELECT count(*) FROM recovery WHERE user_id = '` + o.ann + `'`,
 		`SELECT count(*) FROM users WHERE id = '` + o.ann + `' AND mfa_confirmed_at IS NOT NULL`, `SELECT count(*) FROM api_keys WHERE actor_id = '` + o.ann + `' AND deleted_at IS NULL`,
 		`SELECT count(*) FROM oauth_grants WHERE actor_id = '` + o.ann + `' AND deleted_at IS NULL`} {
 		if n := o.r.count(t, q); n != 0 {
@@ -370,14 +370,14 @@ func TestAFactorAfterTheResetWorksAndTheCollectionKeepsIt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	o.r.sql(t, `UPDATE identity.mfa SET last_step = 0`)
+	o.r.sql(t, `UPDATE mfa SET last_step = 0`)
 	if !o.r.judge(t, o.ann, o.r.code(t, secret2, 0), "") {
 		t.Error("the collection removed the factor made after the reset")
 	}
 	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND mfa_confirmed_at IS NOT NULL`); n != 1 {
 		t.Errorf("mfa_confirmed_at of the newer factor was cleared: %d", n)
 	}
-	if n := o.r.count(t, `SELECT count(*) FROM identity.recovery WHERE user_id = '`+o.ann+`' AND used_at IS NULL`); n != 9 {
+	if n := o.r.count(t, `SELECT count(*) FROM recovery WHERE user_id = '`+o.ann+`' AND used_at IS NULL`); n != 9 {
 		t.Errorf("%d recovery codes left, want the 9 unspent of the new ones", n)
 	}
 }
@@ -423,7 +423,7 @@ func TestTheCollectionIsIdempotentAndKeepsALaterLogin(t *testing.T) {
 		t.Fatalf("a login after end_sessions: %d %v", c, tk)
 	}
 	fresh := s(tk, "access_token")
-	rows := func() int { return o.r.count(t, `SELECT count(*) FROM identity.token`) }
+	rows := func() int { return o.r.count(t, `SELECT count(*) FROM token WHERE deleted_at IS NULL`) }
 	before := rows()
 	for range 2 {
 		if err := o.r.m.Collect(o.r.app.Context(context.Background()), o.ann, "end_sessions"); err != nil {
@@ -433,7 +433,7 @@ func TestTheCollectionIsIdempotentAndKeepsALaterLogin(t *testing.T) {
 	if !o.works(t, fresh) {
 		t.Error("an old event ended the new session: it does not read the notes")
 	}
-	if o.r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+o.ann+`' AND revoked_at IS NULL`) == 0 {
+	if o.r.count(t, `SELECT count(*) FROM token WHERE actor_id = '`+o.ann+`' AND deleted_at IS NULL`) == 0 {
 		t.Error("an old event revoked the new session's rows")
 	}
 	if after := rows(); after != before {
@@ -449,7 +449,7 @@ func TestAUserActionIsJudgedByTheAgeAndTheMethodsOfTheLogin(t *testing.T) {
 	o.rows(t, `{"key":"admin-offboards","when":{"all":[{"field":"$request.action","in":["end_sessions","disable","enable"]},{"field":"$request.kind","eq":"person"},`+
 		`{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$request.auth_age","lte":300},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`,
 		`{"key":"admin-resets-factors","when":{"all":[{"field":"$request.action","eq":"factor_reset"},{"field":"$request.amr","has":"otp"},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`)
-	o.r.sql(t, `UPDATE identity.token SET auth_time = now() - interval '1 hour' WHERE actor = $1 AND kind = 'access'`, o.bob)
+	o.r.sql(t, `UPDATE token SET auth_time = now() - interval '1 hour' WHERE actor_id = $1 AND kind = 'access'`, o.bob)
 	if c := o.act(t, o.bobTok, o.ann, "disable"); c != 401 && c != 403 { // 401 is the step-up challenge of RFC 9470
 		t.Errorf("disable with a login an hour old: %d, want 401 or 403", c)
 	}
@@ -586,7 +586,7 @@ func TestAnEnrolmentBegunBeforeTheResetIsNotAFactor(t *testing.T) {
 	o.freeze(t)
 	secret := o.r.enroll(t, o.annTok)
 	o.r.sql(t, `UPDATE users SET factors_reset_at = now() WHERE id = $1`, o.ann)
-	if n := o.r.count(t, `SELECT count(*) FROM identity.mfa WHERE user_id = '`+o.ann+`'`); n != 1 {
+	if n := o.r.count(t, `SELECT count(*) FROM mfa WHERE user_id = '`+o.ann+`'`); n != 1 {
 		t.Fatalf("%d enrolments after the mark, want the one of before: the test would prove nothing", n)
 	}
 	c, tk := o.r.login(t, "ann@example.com", annPassword)
@@ -617,8 +617,8 @@ func TestWhatTheMarkCutPresentsIssuesNothing(t *testing.T) {
 		b := make([]byte, 32)
 		_, _ = rand.Read(b)
 		code := "z0cd_" + base64.RawURLEncoding.EncodeToString(b)
-		o.r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id, redirect_uri, code_challenge)
-			VALUES (sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'code', gen_random_uuid(), $2::uuid, '{notes:read}', ARRAY[$3, $4], now(), '{pwd}', now() + interval '1 hour', 'person', $5,
+		o.r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id, redirect_uri, code_challenge)
+			VALUES (encode(sha256(convert_to($1, 'UTF8')), 'hex'), 'code', gen_random_uuid()::text, $2::uuid, 'notes:read', $3 || ' ' || $4, now(), 'pwd', now() + interval '1 hour', 'person', $5,
 			(SELECT id FROM oauth_grants WHERE actor_id = $7::uuid LIMIT 1), 'http://127.0.0.1:8765/cb', $6)`, code, o.ann, resource, rsAddr, o.client, base64.RawURLEncoding.EncodeToString(sum[:]), o.ann)
 		return code
 	}
@@ -638,8 +638,8 @@ func TestWhatTheMarkCutPresentsIssuesNothing(t *testing.T) {
 		return s(out, "challenge")
 	}
 	second := func(challenge string) (int, map[string]any) {
-		o.r.sql(t, `DELETE FROM identity.attempt`)
-		o.r.sql(t, `UPDATE identity.mfa SET last_step = 0`) // a code is used once: the same step serves the control and the test
+		o.r.sql(t, `DELETE FROM attempt`)
+		o.r.sql(t, `UPDATE mfa SET last_step = 0`) // a code is used once: the same step serves the control and the test
 		c, out, _ := o.r.do(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+challenge+`","code":"`+o.r.code(t, secret, 0)+`"}`)
 		return c, out
 	}
@@ -692,7 +692,7 @@ func (o *offboard) unreset(t *testing.T, keys, grants int) {
 	t.Helper()
 	for q, want := range map[string]int{
 		`SELECT count(*) FROM users WHERE id = '` + o.ann + `' AND factors_reset_at IS NULL AND mfa_confirmed_at IS NOT NULL`: 1,
-		`SELECT count(*) FROM identity.recovery WHERE user_id = '` + o.ann + `'`:                                              10,
+		`SELECT count(*) FROM recovery WHERE user_id = '` + o.ann + `'`:                                                       10,
 		`SELECT count(*) FROM api_keys WHERE actor_id = '` + o.ann + `' AND deleted_at IS NULL`:                               keys,
 		`SELECT count(*) FROM oauth_grants WHERE actor_id = '` + o.ann + `' AND deleted_at IS NULL`:                           grants,
 	} {
@@ -710,7 +710,7 @@ func TestAStaleAdministratorsFactorResetIsAStepUp(t *testing.T) {
 	o := newOffboard(t)
 	o.rows(t, `{"key":"admin-resets","when":{"all":[{"field":"$request.action","eq":"factor_reset"},{"field":"$request.kind","eq":"person"},{"field":"$request.auth_age","lte":300},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`)
 	o.r.confirmed(t, o.annTok)
-	o.r.sql(t, `UPDATE identity.token SET auth_time = now() - interval '1 hour' WHERE actor = $1 AND kind = 'access'`, o.bob)
+	o.r.sql(t, `UPDATE token SET auth_time = now() - interval '1 hour' WHERE actor_id = $1 AND kind = 'access'`, o.bob)
 	c, out, h := o.r.do(t, "POST", "/users/"+o.ann+"/factor_reset", o.bobTok, `{}`)
 	if c != 401 || out["max_age"] != float64(0) || !strings.Contains(h.Get("WWW-Authenticate"), `max_age="0"`) {
 		t.Errorf("a stale administrator's factor reset: %d %v %q, want the 401 step-up with max_age 0", c, out, h.Get("WWW-Authenticate"))
@@ -735,7 +735,7 @@ func TestAnAdminRowThatNeedsMFAJudgesTheAdministratorsLogin(t *testing.T) {
 		t.Errorf("an administrator whose login has no mfa: %d, want 401 or 403", c)
 	}
 	o.unreset(t, 0, 0)
-	o.r.sql(t, `UPDATE identity.token SET amr = '{pwd,otp,mfa}' WHERE actor = $1 AND kind = 'access'`, o.bob)
+	o.r.sql(t, `UPDATE token SET amr = 'pwd otp mfa' WHERE actor_id = $1 AND kind = 'access'`, o.bob)
 	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
 		t.Errorf("an administrator whose login has mfa: %d, want 204", c)
 	}

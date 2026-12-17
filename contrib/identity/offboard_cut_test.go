@@ -54,8 +54,8 @@ func TestAMarkEndsTheCookieOfBefore(t *testing.T) {
 }
 
 // Go test 4 (Lean mark_without_floor_breaks, the mfa and otp terms of identity.issued_max): a factor confirmed, and a code opened, by a replica whose clock
-// leads (one second ahead of the mark's) are still under the mark the trigger writes: the floor reads them. Mutations: the term of identity.mfa, and the term
-// of identity.otp, dropped from issued_max (migrations/20261231000000_identity_user_marks.sql).
+// leads (one second ahead of the mark's) are still under the mark the trigger writes: the floor reads them. Mutations: the term of mfa, and the term
+// of otp, dropped from issued_max (identity.sql).
 func TestTheFloorOfAMarkIsAboveTheFactorAndTheCodeOfAClockThatLeads(t *testing.T) {
 	t.Parallel()
 	t.Run("a factor and its recovery codes, before factor_reset", func(t *testing.T) {
@@ -66,7 +66,7 @@ func TestTheFloorOfAMarkIsAboveTheFactorAndTheCodeOfAClockThatLeads(t *testing.T
 		factorOf(t, m, pool, uid, true, recovery)
 		exec(t, pool, `UPDATE users SET mfa_confirmed_at = now() + interval '1 second' WHERE id = $1`, uid)
 		live := func() (factor, codes int) {
-			return countWhere(t, pool, "users", "id = $1 AND identity.factor_on(id)", uid), countWhere(t, pool, "identity.recovery", "user_id = $1 AND used_at IS NULL AND identity.factor_on(user_id)", uid)
+			return countWhere(t, pool, "users", "id = $1 AND identity.factor_on(id)", uid), countWhere(t, pool, "recovery", "user_id = $1 AND used_at IS NULL AND identity.factor_on(user_id)", uid)
 		}
 		if f, c := live(); f != 1 || c != 1 {
 			t.Fatalf("before the reset %d factors and %d recovery codes live: the test would prove nothing", f, c)
@@ -81,10 +81,10 @@ func TestTheFloorOfAMarkIsAboveTheFactorAndTheCodeOfAClockThatLeads(t *testing.T
 		m, pool, _ := pm(t)
 		uid := signed(t, m, "ann@example.com", goodPassword, true)
 		d := idDigest(strings.Repeat("c", 43))
-		exec(t, pool, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at, created_at)
+		exec(t, pool, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, expires_at, created_at)
 			VALUES ($1, $1, $2, 'ann@example.com', 'reset', now() + interval '1 hour', now() + interval '1 second')`, d, uid)
 		judged := func() int {
-			return countWhere(t, pool, "identity.otp o", judgeable("10"), d, "ann@example.com", "reset")
+			return countWhere(t, pool, "otp o", judgeable("10"), d, "ann@example.com", "reset")
 		}
 		if judged() != 1 {
 			t.Fatal("the code is not judgeable before the mark: the test would prove nothing")

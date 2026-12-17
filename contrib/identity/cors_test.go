@@ -108,9 +108,9 @@ func TestCORSOfTokenAndRevokeIsTheClientsOwnOrigins_Spec_OAuth21_3_2(t *testing.
 	}
 	refused("no client named", "/token", spa, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"x"}})
 	refused("an unknown client", "/token", spa, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"x"}, "client_id": {"nobody"}})
-	throttles := countWhere(t, pool, "identity.attempt", "true")
+	throttles := countWhere(t, pool, "attempt", "true")
 	refused("a wrong secret from a stranger", "/token", foreign, url.Values{"grant_type": {"x"}, "client_id": {secret.id}, "client_secret": {"wrong"}})
-	if n := countWhere(t, pool, "identity.attempt", "true"); n != throttles {
+	if n := countWhere(t, pool, "attempt", "true"); n != throttles {
 		t.Errorf("a refused origin wrote %d throttle rows", n-throttles)
 	}
 	allowed := func(what, origin string, w *httptest.ResponseRecorder, status int) {
@@ -259,12 +259,12 @@ func TestCORSOfAClientKnownByItsDocument(t *testing.T) {
 	f := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"gone"}, "client_id": {r.id}}
 	refused := func(what, origin string) {
 		t.Helper()
-		hits, rows, held := r.hits.Load(), countWhere(t, r.pool, "identity.attempt", "true"), r.cached(t)
+		hits, rows, held := r.hits.Load(), countWhere(t, r.pool, "attempt", "true"), r.cached(t)
 		w := browser(h, "POST", "/token", origin, f)
 		if w.Code != 400 || len(corsHeaders(w)) != 0 || jsonOf(t, w)["error"] != "invalid_request" {
 			t.Errorf("%s: %d %v %s", what, w.Code, w.Header(), w.Body)
 		}
-		if n, rows2 := r.hits.Load()-hits, countWhere(t, r.pool, "identity.attempt", "true")-rows; n != 0 || rows2 != 0 || r.cached(t) != held {
+		if n, rows2 := r.hits.Load()-hits, countWhere(t, r.pool, "attempt", "true")-rows; n != 0 || rows2 != 0 || r.cached(t) != held {
 			t.Errorf("%s: %d fetches, %d throttle rows, %d documents", what, n, rows2, r.cached(t)-held)
 		}
 	}

@@ -36,6 +36,7 @@ func refusalStore(t *testing.T) *postgres.Store {
 		   IF NEW.n = 8 THEN RAISE EXCEPTION 'eight is broken' USING ERRCODE = 'XX000', DETAIL = NEW.pin; END IF;
 		   IF NEW.n = 10 THEN RAISE EXCEPTION 'overlap' USING ERRCODE = '23P01', DETAIL = NEW.pin; END IF;
 		   IF NEW.n = 11 THEN RAISE EXCEPTION 'no name' USING ERRCODE = '23514'; END IF;
+		   IF NEW.n = 13 THEN RAISE EXCEPTION 'a rule of a plugin' USING ERRCODE = 'Z0X01', DETAIL = NEW.pin; END IF;
 		   IF NEW.n = 5 AND nextval('tries') = 1 THEN RAISE EXCEPTION 'serialize' USING ERRCODE = '40001'; END IF;
 		   RETURN NEW; END $$`,
 		`CREATE TRIGGER rules BEFORE INSERT OR UPDATE ON accts FOR EACH ROW EXECUTE FUNCTION rules()`,
@@ -89,6 +90,28 @@ func TestADatabaseRefusalSaysTheRuleAndNeverTheRow(t *testing.T) {
 		if strings.Contains(dr.Error()+dr.Msg, pinText) || strings.Contains(dr.Error()+dr.Msg, pe.Detail) {
 			t.Errorf("n=%d: the refusal holds the row: %q", c.n, dr.Error())
 		}
+	}
+}
+
+// A RAISE of a plugin's rule with an SQLSTATE of the class Z0 (Plugin.SQL, ruling 4 of 18.8-P1b) is a DatabaseRefusal that keeps its code,
+// which the plugin reads, and its message, never its Detail; Refusal maps it on the error of a transaction the plugin ran itself (Serializable),
+// and leaves an error of contention as it is.
+func TestAZ0ClassRaiseIsARefusalWithItsCode(t *testing.T) {
+	t.Parallel()
+	store := refusalStore(t)
+	_, err := insertAcct(t, store, 1, 13)
+	dr, ok := errors.AsType[*model.DatabaseRefusal](err)
+	if !ok || dr.Code != "Z0X01" || dr.Msg != "a rule of a plugin" || strings.Contains(dr.Error(), pinText) {
+		t.Fatalf("a Z0 raise: %v, want a DatabaseRefusal of code Z0X01", err)
+	}
+	if _, ok := errors.AsType[*model.DatabaseRefusal](postgres.Refusal(&pgconn.PgError{Code: "Z0X02", Message: "m"})); !ok {
+		t.Error("Refusal does not map a Z0 error of a plugin's own transaction")
+	}
+	if err := postgres.Refusal(model.ErrContention); !errors.Is(err, model.ErrContention) {
+		t.Errorf("Refusal changed contention: %v", err)
+	}
+	if _, ok := errors.AsType[*model.DatabaseRefusal](postgres.Refusal(&pgconn.PgError{Code: "XX000"})); ok {
+		t.Error("Refusal maps another class")
 	}
 }
 

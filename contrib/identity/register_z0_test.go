@@ -56,7 +56,6 @@ func newRegistrationRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 		edit: func(c *identity.Config) {
 			c.Issuer, c.TrustedProxies = "http://localhost", []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
 		},
-		opts:   []identity.Option{newKEK()},
 		module: func(m *identity.Module) { m.SetRegistration(on, rate, maxClients) },
 	})
 	return &regRig{pool: r.pool, m: r.m, srv: r.srv, signupClient: r.signupClient}

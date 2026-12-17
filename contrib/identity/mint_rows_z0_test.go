@@ -68,9 +68,9 @@ func TestMintLimitsUnderAnAllowAllTable(t *testing.T) {
 	}
 	r.edit.Store(func(q z0.Principal) z0.Principal { return q })
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/other"]}`, 422) // an audience the token lacks: the trigger
-	_, _ = r.pool.Exec(t.Context(), `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(t.Context(), `UPDATE token SET scopes = 'notes:read api_keys:create api_keys:activate' WHERE kind = 'access'`)
 	r.mint(t, acc, keyBody("agent", "notes:write"), 422) // a wider key: the trigger
-	_, _ = r.pool.Exec(t.Context(), `UPDATE identity.token SET scopes = '{notes:read}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(t.Context(), `UPDATE token SET scopes = 'notes:read' WHERE kind = 'access'`)
 	if c, got, hdr := r.do(t, "POST", "/api_keys", acc, keyBody("agent")); c != 403 || got["code"] != "insufficient_scope" ||
 		!strings.Contains(hdr.Get("WWW-Authenticate"), `scope="api_keys:create"`) || !strings.Contains(hdr.Get("WWW-Authenticate"), "resource_metadata=") {
 		t.Errorf("no api_keys:create: %d %v %v", c, got, hdr)
@@ -84,7 +84,7 @@ func TestMintLimitsUnderAnAllowAllTable(t *testing.T) {
 // refused by that row, and the person lists their connected applications.
 func TestTheTablesOfTheREADME(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil, newKEK())
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
 	for range 100 {

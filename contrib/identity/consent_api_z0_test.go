@@ -16,7 +16,7 @@ import (
 // (z0.Handler.Only: 403 to the person's own request under allow-all). The grant stays as the consent made it.
 func TestPatchOfAGrantMemberIsImmutable(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil, newKEK())
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil)
 	narrow(t, r.srv.URL, tableOf("oauth_grant", "", allowAllRow))
 	id, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")

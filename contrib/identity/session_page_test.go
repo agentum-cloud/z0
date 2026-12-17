@@ -48,7 +48,7 @@ func TestSessionDenyRowRefusesThePage(t *testing.T) {
 		app.ServeHTTP(w, r)
 	})
 	c := newClient(t, pool, nil)
-	browsers := func() int { return countWhere(t, pool, "identity.token", `kind = 'browser'`) }
+	browsers := func() int { return countWhere(t, pool, "token", `kind = 'browser'`) }
 	start := func(email string) (a *agent, id string, code int, body string) {
 		a = newAgent(t, m)
 		a.through = through
@@ -74,7 +74,7 @@ func TestSessionDenyRowRefusesThePage(t *testing.T) {
 	if w.Code != 403 || a.cookies[cookieSession] != "" || browsers() != 1 {
 		t.Errorf("z at the second step: %d %s (%d browser sessions)", w.Code, w.Body.String(), browsers())
 	}
-	if n := countWhere(t, pool, "identity.token", `kind = 'mfa' AND used_at IS NULL AND actor = $1`, z); n != 1 {
+	if n := countWhere(t, pool, "token", `kind = 'mfa' AND used_at IS NULL AND actor_id = $1`, z); n != 1 {
 		t.Errorf("the pending row of z: %d unspent", n)
 	}
 }

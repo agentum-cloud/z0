@@ -39,19 +39,12 @@ func schemas() []z0.Interface {
 }
 
 func main() {
-	auditPlugin := audit.Plugin()
-	_, mailPlugin := mail.New(sender)
-	opts := []z0.Option{auditPlugin, mailPlugin, z0.WithSeed(seed), inviteMail(mailInvite)}
-	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
-		z0.Run(schemas(), opts...) // they read the declarations only, and identity.New needs the tables they are about to make
-		return
-	}
 	resource := os.Getenv("Z0_RESOURCE") // the address clients use: the audience of the tokens
 	if resource == "" {
 		resource = "http://localhost:8080"
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL")) // it connects at its first use: migrate and ddl never use it
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -60,7 +53,14 @@ func main() {
 		log.Fatal(err)
 	}
 	defer id.Close()
-	z0.Run(schemas(), append(append(append([]z0.Option{id.Plugin()}, opts...), z0.WithPool(pool), z0.WithAuth(resource, id.Verify, id.Issuer())), kek()...)...)
+	_, mailPlugin := mail.New(sender)
+	// the module's plugin brings its Private tables and its SQL file: migrate diff and ddl write both after the tables
+	opts := []z0.Option{id.Plugin(), audit.Plugin(), mailPlugin, z0.WithSeed(seed), inviteMail(mailInvite)}
+	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
+		z0.Run(schemas(), opts...) // they read the declarations only
+		return
+	}
+	z0.Run(schemas(), append(append(opts, z0.WithPool(pool), z0.WithAuth(resource, id.Verify, id.Issuer())), kek()...)...)
 }
 
 // kek is the key encryption key of the app, 64 hex digits in APP_KEK: the private signing keys and the codes of the mail plugin are Secret fields,

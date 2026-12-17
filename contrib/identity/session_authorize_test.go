@@ -77,10 +77,10 @@ func TestAuthorizeReuseAsked(t *testing.T) {
 		t.Errorf("the client the rows do not name: no code: %d %v", w.Code, w.Header())
 	}
 	w := ay.do("GET", authz(second, chal), nil)
-	if enrolPageOf(t, w, http.StatusOK); countWhere(t, pool, "identity.token", `kind = 'enrol' AND actor = $1`, y) != 1 {
+	if enrolPageOf(t, w, http.StatusOK); countWhere(t, pool, "token", `kind = 'enrol' AND actor_id = $1`, y) != 1 {
 		t.Errorf("no factor: %d %v", w.Code, w.Header())
 	}
-	if n := countWhere(t, pool, "identity.token", `kind = 'code' AND client_id = $1 AND actor = $2`, second.id, y); n != 0 {
+	if n := countWhere(t, pool, "token", `kind = 'code' AND client_id = $1 AND actor_id = $2`, second.id, y); n != 0 {
 		t.Errorf("%d codes for the second client after a refusal", n)
 	}
 
@@ -121,10 +121,10 @@ func TestAuthorizeReuseDenied(t *testing.T) {
 	if w.Code != http.StatusSeeOther || errorOf(w) != "access_denied" {
 		t.Errorf("a denied client: %d %v %s", w.Code, w.Header(), w.Body.String())
 	}
-	if n := countWhere(t, pool, "identity.token", `kind = 'code' AND client_id = $1`, second.id); n != 0 {
+	if n := countWhere(t, pool, "token", `kind = 'code' AND client_id = $1`, second.id); n != 0 {
 		t.Errorf("%d code rows for the denied client", n)
 	}
-	if n := countWhere(t, pool, "identity.token", `kind = 'mfa' AND actor = $1`, x); n != 0 {
+	if n := countWhere(t, pool, "token", `kind = 'mfa' AND actor_id = $1`, x); n != 0 {
 		t.Errorf("%d second-step challenges for a refusal nothing lifts", n)
 	}
 }

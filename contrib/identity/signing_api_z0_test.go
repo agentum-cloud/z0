@@ -45,7 +45,7 @@ func (k *keyRows) bind(t *testing.T, url string) {
 func keysRig(t *testing.T) (*tokRig, *keyRows, string) {
 	t.Helper()
 	rows := &keyRows{}
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil, newKEK())
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil)
 	rows.bind(t, r.srv.URL)
 	_, tk := r.user(t, "ann@example.com")
 	return r, rows, s(tk, "access_token")
@@ -142,7 +142,7 @@ func TestAnIDTokenOfEitherKeyVerifiesAcrossAnAPIRotate(t *testing.T) {
 	}
 	before := jwks()
 	r.exec(t, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET not_before = now() - interval '1 second' WHERE status = 'next';
-		UPDATE identity.signing_horizon SET horizon = NULL; ALTER TABLE signing_keys ENABLE TRIGGER USER`)
+		UPDATE signing_horizon SET horizon = NULL; ALTER TABLE signing_keys ENABLE TRIGGER USER`)
 	if c, out, _ := r.do(t, "POST", "/signing_keys/"+s(nxt, "id")+"/rotate", acc, `{}`, "If-Match", `"1"`); c != 200 {
 		t.Fatalf("rotate: %d %v", c, out)
 	}
@@ -200,7 +200,7 @@ func TestARefusedCreateDrawsNoKey(t *testing.T) {
 	if n := drawn.Load(); n != 0 {
 		t.Errorf("refused creates drew %d keys", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.signing_horizon`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM signing_horizon`); n != 0 {
 		t.Errorf("a refused create sighted the horizon")
 	}
 }
@@ -239,7 +239,7 @@ func TestAKeyIsOnlyAddedAndRotated(t *testing.T) {
 // Law: Sealed.moved_row_refused
 func TestThePrivateKeyIsSealedByCoreAndNoPersonReadsIt(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil, newKEK())
+	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil)
 	narrow(t, r.srv.URL, tableOf("signing_key", "", allowAllRow))
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")

@@ -27,7 +27,7 @@ func racingDisable(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, issu
 			if _, e := d.Exec(ctx, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid); e != nil {
 				return e
 			}
-			_, e := d.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND revoked_at IS NULL`, uid)
+			_, e := d.Exec(ctx, `UPDATE token SET deleted_at = now() WHERE actor_id = $1 AND deleted_at IS NULL`, uid)
 			return e
 		}); err != nil {
 			t.Fatal(err)
@@ -36,7 +36,7 @@ func racingDisable(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, issu
 	if err == nil {
 		t.Error("the issue committed after the disable")
 	}
-	if n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND revoked_at IS NULL", uid); n != 0 {
+	if n := countWhere(t, pool, "token", "actor_id = $1::uuid AND deleted_at IS NULL", uid); n != 0 {
 		t.Errorf("%d live tokens of a disabled user", n)
 	}
 }
@@ -68,8 +68,17 @@ func held(t *testing.T, pool *pgxpool.Pool, body func(context.Context, pgx.Tx) e
 // issuePaths are the statements that issue a credential of a user, each as an issue that races a rival.
 var issuePaths = map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) issueRun{
 	"login pair, refresh, exchange (insertPair)": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) issueRun {
+		// the pair names a live session record (Go-must 6): a login's, made before the race; the race is on the user
+		first, err := m.loginPair(appCtx(m), uid, "pwd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var session string
+		if err = pool.QueryRow(context.Background(), `SELECT session_id::text FROM token WHERE digest = $1`, z0.DigestOf(first.access)).Scan(&session); err != nil {
+			t.Fatal(err)
+		}
 		return held(t, pool, func(ctx context.Context, tx pgx.Tx) error {
-			g := grant{family: newUUID(), actor: uid, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{"pwd"}, kind: string(z0.KindPerson)}
+			g := grant{family: session, session: session, actor: uid, scopes: m.opt.scopes, aud: m.audiences(), amr: []string{"pwd"}, kind: string(z0.KindPerson)}
 			_, e := m.insertPair(ctx, tx, g, g.aud)
 			return e
 		})
@@ -133,7 +142,7 @@ func TestAnIssueRacingAMarkIsRefusedOrDead(t *testing.T) {
 						t.Fatal(err)
 					}
 				})
-				if n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND revoked_at IS NULL AND created_at > identity.cut('S', $1::uuid)", uid); n != 0 {
+				if n := countWhere(t, pool, "token", "actor_id = $1::uuid AND deleted_at IS NULL AND created_at > identity.cut('S', $1::uuid)", uid); n != 0 {
 					t.Errorf("%d tokens live above the mark (the issue: %v)", n, err)
 				}
 			})
@@ -154,7 +163,7 @@ func TestAnIssueForADisabledUserWritesNothing(t *testing.T) {
 	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(dtx z0.Tx) error { return write(dtx, uid, []string{"pwd"}) }); err == nil {
 		t.Error("a browser session for a disabled user")
 	}
-	if n := countWhere(t, pool, "identity.token", "actor = $1::uuid", uid); n != 0 {
+	if n := countWhere(t, pool, "token", "actor_id = $1::uuid", uid); n != 0 {
 		t.Errorf("%d tokens written for a disabled user", n)
 	}
 }
@@ -205,7 +214,6 @@ func TestAnEnrolForADisabledUserWritesNothing(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
 	ctx := appCtx(m) // the issue asks the rows of session: the context of the app, as the module's code has it
-	m.opt.kek = make([]byte, 32)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	exec(t, pool, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid)
 	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
@@ -215,7 +223,7 @@ func TestAnEnrolForADisabledUserWritesNothing(t *testing.T) {
 	if !errors.Is(err, errCannotAct) {
 		t.Errorf("an enrolment for a disabled user: %v", err)
 	}
-	if n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND kind = 'enrol'", uid); n != 0 {
+	if n := countWhere(t, pool, "token", "actor_id = $1::uuid AND kind = 'enrol'", uid); n != 0 {
 		t.Errorf("%d enrol rows for a disabled user", n)
 	}
 }

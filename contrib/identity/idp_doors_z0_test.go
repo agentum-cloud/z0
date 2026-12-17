@@ -22,7 +22,7 @@ import (
 func newDoorRig(t *testing.T) (*tokRig, inbox) {
 	t.Helper()
 	mails := make(inbox, 20)
-	return newCfgRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, mails.send, newKEK()), mails
+	return newCfgRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, mails.send), mails
 }
 
 // signupProof is a sign-up with the proof, through the client given ("" is the rig's open one).
@@ -39,7 +39,7 @@ func (r *tokRig) signupProof(t *testing.T, email, proof, clientID string) (int, 
 // otpRows counts the challenges of an address.
 func (r *tokRig) otpRows(t *testing.T, email string) int {
 	t.Helper()
-	return r.count(t, fmt.Sprintf(`SELECT count(*) FROM identity.otp WHERE email = '%s'`, email))
+	return r.count(t, fmt.Sprintf(`SELECT count(*) FROM otp WHERE email = '%s'`, email))
 }
 
 // Law: Accounts.link_needs_both, door_names_new_account. A sign-up with a proof through an open client answers 202 and mails the code; the right code
@@ -78,7 +78,7 @@ func TestIdPSignupLinksAtProof(t *testing.T) {
 	if !actsAs(t, lv, d.token(idpIssuer, "sub-ann", ""), id) {
 		t.Error("the linked pair does not act as the new user")
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.password WHERE user_id = '`+id+`'`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM password WHERE user_id = '`+id+`'`); n != 0 {
 		t.Errorf("a sign-up with a proof made %d password rows", n)
 	}
 	if c, out := r.login(t, email, modePassword); c == 200 {
@@ -153,7 +153,7 @@ func TestIdPSignupRefusals(t *testing.T) {
 	if m := mails.next(t); m.Purpose != "account_exists" || m.To != "bob@example.com" || m.Code != "" {
 		t.Errorf("the mail to the owner of a taken address: %+v", m)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE link_issuer IS NOT NULL AND email = 'bob@example.com'`); n != 0 || r.liveLinks(t, bob) != 0 || r.userCount(t, "bob@example.com") != 1 {
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE link_issuer IS NOT NULL AND email = 'bob@example.com'`); n != 0 || r.liveLinks(t, bob) != 0 || r.userCount(t, "bob@example.com") != 1 {
 		t.Errorf("a taken address kept a pair (%d challenges), a link (%d) or made a user", n, r.liveLinks(t, bob))
 	}
 	if actsAs(t, lv, d.token(idpIssuer, "s-bob", ""), bob) {
@@ -167,7 +167,7 @@ func TestIdPSignupRefusals(t *testing.T) {
 		t.Errorf("a pair that is linked: %d %v, want the 202 of a new address", c, out)
 	}
 	mails.none(t, "a pair that is linked")
-	if n := r.userCount(t, "dee@example.com"); n != 0 || r.count(t, `SELECT count(*) FROM identity.otp WHERE email = 'dee@example.com' AND user_id IS NULL AND link_issuer IS NULL`) != 1 {
+	if n := r.userCount(t, "dee@example.com"); n != 0 || r.count(t, `SELECT count(*) FROM otp WHERE email = 'dee@example.com' AND user_id IS NULL AND link_issuer IS NULL`) != 1 {
 		t.Errorf("a pair that is linked made %d users or no dead challenge", n)
 	}
 	if n := r.count(t, `SELECT count(*) FROM login_identities WHERE deleted_at IS NULL`); n != 1 {
@@ -255,7 +255,7 @@ func TestIdPSignupVerifyRace(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM users WHERE id = '`+id+`' AND email_verified_at IS NULL`); n != 1 {
 		t.Error("the 409 verified the address")
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE email = '`+email+`' AND (used_at IS NOT NULL OR attempts <> 0)`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND (used_at IS NOT NULL OR attempts <> 0)`); n != 0 {
 		t.Error("the 409 spent or counted the code")
 	}
 	if r.liveLinks(t, id) != 0 || !actsAs(t, lv, d.token(idpIssuer, "s-race", ""), bob) || actsAs(t, lv, d.token(idpIssuer, "s-race", ""), id) {

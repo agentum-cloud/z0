@@ -5,8 +5,8 @@
 // and the resources of contrib/identity) outside internal/postgres. A resource is written by core's engine (z0.Do with tx.Create, Update,
 // Patch, Delete: the Hook, the judge, the scope, the moves, the writers and the outbox row of the write); a module's own SQL on its
 // table skips every one of them (the api_keys, oauth_clients, oauth_grants and signing_keys of identity left no outbox row for a
-// week). A table of a module's own (identity.token, identity.password, ...) is not a resource and is not read, and neither is the table of a
-// Private resource (z0.Schema's Private): the engine writes none of its records, so its module's SQL is its one writer and is never listed.
+// week). The table of a Private resource (z0.Schema's Private: identity's token, password, mfa, ...) is not read: the engine writes none of its
+// records, so its module's SQL is its one writer and is never listed.
 //
 // A site is a constant string expression that is not a name (a literal, a concatenation, a constant declaration): it is reported where
 // it is written, once, however many functions use a constant that holds it, and however far the constant is from its use (the type
@@ -15,7 +15,8 @@
 //
 // What it does not see, each a way past it: a statement that is built at run time (fmt.Sprintf, a table name in a variable, the
 // generic SQL of internal/postgres is not read at all), a write that a trigger or a function of the database makes (the migrations are
-// SQL files; internal/repo fences the triggers on these tables, TestEveryTriggerOnADeclaredTableIsNamedWithItsPhase), and a table name that is quoted with its schema.
+// SQL files; internal/repo fences every function and trigger into a module's one SQL file, TestNoFunctionOrTriggerOutsideAModulesSQLFile), and a
+// table name that is quoted with its schema.
 //
 // A site that is not yet moved is in exceptions, "<directory>/<file>: <function>: <table>" ("(package)" for a package-level
 // declaration), with the part of the identity module that moves it and the reason; one that matches nothing is reported at the package clause, so the table

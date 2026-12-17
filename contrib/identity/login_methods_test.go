@@ -18,7 +18,7 @@ import (
 
 func amrWritten(t *testing.T, pool *pgxpool.Pool) []string {
 	t.Helper()
-	rows, err := pool.Query(context.Background(), `SELECT DISTINCT unnest(amr) FROM identity.token WHERE amr IS NOT NULL ORDER BY 1`)
+	rows, err := pool.Query(context.Background(), `SELECT DISTINCT m FROM token, unnest(string_to_array(amr, ' ')) m WHERE m <> '' ORDER BY 1`)
 	if err != nil {
 		t.Fatal(err)
 	}

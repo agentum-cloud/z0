@@ -55,18 +55,9 @@ var seed []byte
 
 func main() {
 	schemas := resources()
-	_, mailPlugin := mail.New(sender)
-	tables := []z0.Option{
-		mailPlugin,
-		z0.WithSeed(seed),
-	}
-	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
-		z0.Run(schemas, tables...) // they read the declarations only, and identity.New needs the tables they are about to make
-		return
-	}
 	resource := env("Z0_RESOURCE", "http://localhost:8080") // the address clients use: the audience of the tokens
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL")) // the primary: the login throttle counts its own commits
+	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL")) // the primary: the login throttle counts its own commits; it connects at its first use
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -83,7 +74,14 @@ func main() {
 		log.Fatal(err)
 	}
 	defer id.Close()
-	z0.Run(schemas, append(append(append([]z0.Option{id.Plugin()}, tables...),
+	_, mailPlugin := mail.New(sender)
+	// the module's plugin brings its tables (token, otp, mfa...) and its SQL file: migrate diff writes both into the next migration
+	tables := []z0.Option{id.Plugin(), mailPlugin, z0.WithSeed(seed)}
+	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
+		z0.Run(schemas, tables...) // they read the declarations only
+		return
+	}
+	z0.Run(schemas, append(append(tables,
 		z0.WithPool(pool),
 		z0.WithAuth(resource, id.Verify, id.Issuer()),
 	), kek()...)...)

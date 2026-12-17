@@ -60,7 +60,7 @@ func TestClientCredentialsAsked(t *testing.T) {
 
 func (r *regRig) count(t *testing.T) (n int) {
 	t.Helper()
-	if err := r.pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.token`).Scan(&n); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT count(*) FROM token`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n

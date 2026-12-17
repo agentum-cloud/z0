@@ -98,7 +98,7 @@ func TestVerifyBindsEverything(t *testing.T) {
 		}
 	}
 	var attempts int
-	_ = m.pool.QueryRow(ctx, `SELECT attempts FROM identity.otp WHERE id_digest = $1`, idDigest(ch)).Scan(&attempts)
+	_ = m.pool.QueryRow(ctx, `SELECT attempts FROM otp WHERE id_digest = $1`, idDigest(ch)).Scan(&attempts)
 	if attempts != 1 { // only the first wrong code was judged: the others were another address or a challenge
 		t.Errorf("judged guesses: %d", attempts)
 	}
@@ -110,7 +110,7 @@ func TestVerifyBindsEverything(t *testing.T) {
 	}
 	// expiry
 	ch3, code3 := askOTP(t, m, b, "192.0.2.2:1", "ann@example.com", "reset")
-	if _, err := m.pool.Exec(ctx, `UPDATE identity.otp SET expires_at = now() - interval '1 second' WHERE id_digest = $1`, idDigest(ch3)); err != nil {
+	if _, err := m.pool.Exec(ctx, `UPDATE otp SET expires_at = now() - interval '1 second' WHERE id_digest = $1`, idDigest(ch3)); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := prove(m, "192.0.2.23:1", ch3, "ann@example.com", "reset", code3, other); c != 401 {
@@ -195,7 +195,7 @@ func TestVerifyConcurrentGuesses(t *testing.T) {
 		close(start)
 		wg.Wait()
 		var attempts int
-		_ = m.pool.QueryRow(ctx, `SELECT attempts FROM identity.otp WHERE id_digest = $1`, idDigest(ch)).Scan(&attempts)
+		_ = m.pool.QueryRow(ctx, `SELECT attempts FROM otp WHERE id_digest = $1`, idDigest(ch)).Scan(&attempts)
 		if wins.Load() > 1 || attempts > 3 || others.Load() != 0 {
 			t.Errorf("round %d: %d successes, %d judged, %d other answers", round, wins.Load(), attempts, others.Load())
 		}
@@ -232,13 +232,13 @@ func TestVerifyEffects(t *testing.T) {
 		t.Fatalf("verify: %d %s", c, body)
 	}
 	var amr string
-	if err := m.pool.QueryRow(ctx, `SELECT amr[1] FROM identity.token WHERE kind = 'access'`).Scan(&amr); err != nil || amr != "email" {
+	if err := m.pool.QueryRow(ctx, `SELECT split_part(amr, ' ', 1) FROM token WHERE kind = 'access'`).Scan(&amr); err != nil || amr != "email" {
 		t.Errorf("amr %q %v", amr, err)
 	}
 	if c, _, _ := post(m, "/auth/login", "192.0.2.4:1", cr("new@example.com", goodPassword)); c != 200 {
 		t.Errorf("the password of the sign-up after its own proof: %d", c)
 	}
-	if err := m.pool.QueryRow(ctx, `SELECT amr[1] FROM identity.token WHERE kind = 'access' ORDER BY created_at DESC LIMIT 1`).Scan(&amr); err != nil || amr != "pwd" {
+	if err := m.pool.QueryRow(ctx, `SELECT split_part(amr, ' ', 1) FROM token WHERE kind = 'access' ORDER BY created_at DESC LIMIT 1`).Scan(&amr); err != nil || amr != "pwd" {
 		t.Errorf("amr of a password login %q %v", amr, err)
 	}
 	var uid string
@@ -247,7 +247,7 @@ func TestVerifyEffects(t *testing.T) {
 	// a verify row of a user who is verified by now: the code is right and refused
 	rows := func(purpose, email string) (string, string) { // a challenge inserted as /otp would have, for a user at any state
 		ch := newChallenge(8)
-		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at)
+		if _, err := m.pool.Exec(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, expires_at)
 			VALUES ($1, $2, $3, $4, $5, now() + interval '10 minutes')`, ch.id, ch.digest, uid, email, purpose); err != nil {
 			t.Fatal(err)
 		}
@@ -317,7 +317,7 @@ func holdPasswordRow(t *testing.T, pool *pgxpool.Pool, userID string) (release f
 	}
 	release = func() { _ = tx.Rollback(context.Background()) }
 	t.Cleanup(release)
-	if tag, err := tx.Exec(context.Background(), `SELECT FROM identity.password WHERE user_id = $1 FOR UPDATE`, userID); err != nil || tag.RowsAffected() != 1 {
+	if tag, err := tx.Exec(context.Background(), `SELECT FROM password WHERE user_id = $1 FOR UPDATE`, userID); err != nil || tag.RowsAffected() != 1 {
 		t.Fatal("hold the password row:", tag, err)
 	}
 	return release
@@ -366,7 +366,7 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 	}
 	waitForLocks(t, m.pool, 2)
 	var free int
-	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM (SELECT FROM identity.otp WHERE user_id = $1 AND used_at IS NULL FOR UPDATE SKIP LOCKED) f`, uid).Scan(&free); err != nil || free != 0 {
+	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM (SELECT FROM otp WHERE user_id = $1 AND used_at IS NULL FOR UPDATE SKIP LOCKED) f`, uid).Scan(&free); err != nil || free != 0 {
 		t.Errorf("open codes the first reset has not ended before its password: %d %v", free, err)
 	}
 	release()
@@ -376,7 +376,7 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 		t.Errorf("two resets: %v", codes)
 	}
 	var open int
-	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM identity.otp WHERE user_id = $1 AND used_at IS NULL`, uid).Scan(&open); err != nil || open != 0 {
+	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM otp WHERE user_id = $1 AND used_at IS NULL`, uid).Scan(&open); err != nil || open != 0 {
 		t.Errorf("codes of the user the winning reset left open: %d %v", open, err)
 	}
 	// changes
@@ -386,11 +386,11 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 	var chs [2]challenge
 	for i, a := range [][2]string{{id1, fam1}, {id2, fam2}} {
 		chs[i] = newChallenge(8)
-		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at)
-			VALUES (sha256($1::text::bytea), gen_random_uuid(), 'refresh', $2, $3, '{}', '{}', now(), '{pwd}', now() + interval '1 hour')`, "t"+a[0], a[1], a[0]); err != nil {
+		if _, err := m.pool.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at)
+			VALUES (encode(sha256(convert_to($1, 'UTF8')), 'hex'), 'refresh', $2, $3, '', '', now(), 'pwd', now() + interval '1 hour')`, "t"+a[0], a[1], a[0]); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, expires_at)
+		if _, err := m.pool.Exec(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, family, expires_at)
 			VALUES ($1, $2, $3, 'target@example.com', 'change', $4, now() + interval '10 minutes')`, chs[i].id, chs[i].digest, a[0], a[1]); err != nil {
 			t.Fatal(err)
 		}
@@ -449,7 +449,7 @@ func TestVerifyDeadRowNeverCompletes(t *testing.T) {
 	ctx := context.Background()
 	for i, purpose := range []string{"verify", "reset"} {
 		ch := newChallenge(8)
-		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at)
+		if _, err := m.pool.Exec(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, expires_at)
 			VALUES ($1, $2, NULL, 'ghost@example.com', $3, now() + interval '10 minutes')`, ch.id, ch.digest, purpose); err != nil {
 			t.Fatal(err)
 		}
@@ -475,7 +475,7 @@ func TestVerifyPurposesAreNeverInterchangeable(t *testing.T) {
 	ctx := context.Background()
 	uid := signed(t, m, "ann@example.com", goodPassword, false)
 	var before string
-	_ = m.pool.QueryRow(ctx, `SELECT hash FROM identity.password WHERE user_id = $1`, uid).Scan(&before)
+	_ = m.pool.QueryRow(ctx, `SELECT hash FROM password WHERE user_id = $1`, uid).Scan(&before)
 	type row struct {
 		ch   challenge
 		kind string
@@ -483,8 +483,8 @@ func TestVerifyPurposesAreNeverInterchangeable(t *testing.T) {
 	var rows []row
 	for _, kind := range []string{"verify", "reset", "change"} {
 		ch := newChallenge(8)
-		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, expires_at)
-			VALUES ($1, $2, $3, 'ann@example.com', $4, gen_random_uuid(), now() + interval '10 minutes')`, ch.id, ch.digest, uid, kind); err != nil {
+		if _, err := m.pool.Exec(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, family, expires_at)
+			VALUES ($1, $2, $3, 'ann@example.com', $4, gen_random_uuid()::text, now() + interval '10 minutes')`, ch.id, ch.digest, uid, kind); err != nil {
 			t.Fatal(err)
 		}
 		rows = append(rows, row{ch, kind})
@@ -507,8 +507,8 @@ func TestVerifyPurposesAreNeverInterchangeable(t *testing.T) {
 	}
 	var spent, attempts int
 	var after string
-	_ = m.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE used_at IS NOT NULL), coalesce(sum(attempts), 0) FROM identity.otp`).Scan(&spent, &attempts)
-	_ = m.pool.QueryRow(ctx, `SELECT hash FROM identity.password WHERE user_id = $1`, uid).Scan(&after)
+	_ = m.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE used_at IS NOT NULL), coalesce(sum(attempts), 0) FROM otp`).Scan(&spent, &attempts)
+	_ = m.pool.QueryRow(ctx, `SELECT hash FROM password WHERE user_id = $1`, uid).Scan(&after)
 	var verified bool
 	_ = m.pool.QueryRow(ctx, `SELECT email_verified_at IS NOT NULL FROM users WHERE id = $1`, uid).Scan(&verified)
 	if spent != 0 || attempts != 0 || after != before || verified {

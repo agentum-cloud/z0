@@ -58,7 +58,7 @@ func TestARowReadsTheLoginTimeTheConsentWasGivenAt(t *testing.T) {
 	if p := a.do("GET", w.Header().Get("Location"), nil); p.Code != http.StatusOK {
 		t.Fatalf("no consent page: %d %v", p.Code, p.Header())
 	}
-	exec(t, pool, `UPDATE identity.token SET auth_time = now() - interval '20 minutes' WHERE kind = 'browser' AND actor = $1::uuid`, ann) // the person sat on the page
+	exec(t, pool, `UPDATE token SET auth_time = now() - interval '20 minutes' WHERE kind = 'browser' AND actor_id = $1::uuid`, ann) // the person sat on the page
 	if w = a.do("POST", "/consent", a.consentForm(id, "approve")); w.Code != http.StatusForbidden || countWhere(t, pool, "oauth_grants", "actor_id = $1", ann) != 0 {
 		t.Errorf("the consent of a login 20 minutes old: %d, want 403 and no grant", w.Code)
 	}
@@ -71,7 +71,7 @@ func TestARowReadsTheLoginTimeTheConsentWasGivenAt(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `SELECT consent_auth_time FROM oauth_grants WHERE actor_id = $1`, bob).Scan(&first); err != nil || time.Since(first) > time.Minute {
 		t.Fatalf("the login time of the create: %v %v", first, err)
 	}
-	exec(t, pool, `UPDATE identity.token SET auth_time = now() - interval '5 minutes' WHERE kind = 'browser' AND actor = $1::uuid`, bob)
+	exec(t, pool, `UPDATE token SET auth_time = now() - interval '5 minutes' WHERE kind = 'browser' AND actor_id = $1::uuid`, bob)
 	if code, w := b.code(c, "bob@example.com", chal, "scope", "notes:read notes:write"); code == "" {
 		t.Fatalf("the widen was refused: %d %s", w.Code, w.Body)
 	}

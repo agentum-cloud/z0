@@ -24,7 +24,7 @@ var uuidV4 = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-
 // makes the user as itself.
 func TestUserAndKeyTakeNoChosenID(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, nil, newKEK())
+	r := newAppRig(t, nil, nil, nil)
 	narrow(t, r.srv.URL, tableOf("user", "", allowAllRow), tableOf("api_key", "", allowAllRow))
 	id, tk := r.user(t, "ann@example.com") // sign-up: the module's own draw
 	access := s(tk, "access_token")

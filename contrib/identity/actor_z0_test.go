@@ -21,7 +21,7 @@ func TestIdentityWriteCarriesActor(t *testing.T) {
 	if _, err := r.pool.Exec(ctx, `CREATE TABLE zz_actor (tbl text, actor text);
 		CREATE FUNCTION zz_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO zz_actor VALUES (TG_TABLE_NAME, nullif(current_setting('z0.actor', true), '')); RETURN NULL; END $$;
 		CREATE TRIGGER zz_users AFTER INSERT OR UPDATE ON users FOR EACH ROW EXECUTE FUNCTION zz_note();
-		CREATE TRIGGER zz_password AFTER INSERT OR UPDATE ON identity.password FOR EACH ROW EXECUTE FUNCTION zz_note()`); err != nil {
+		CREATE TRIGGER zz_password AFTER INSERT OR UPDATE ON password FOR EACH ROW EXECUTE FUNCTION zz_note()`); err != nil {
 		t.Fatal(err)
 	}
 	counts := func(tbl, actor string) (withActor, all int) {
@@ -37,7 +37,7 @@ func TestIdentityWriteCarriesActor(t *testing.T) {
 		t.Fatal(c, b)
 	}
 	fresh := r.userID(t, "new@example.com")
-	for _, tbl := range []string{"users", "identity.password"} {
+	for _, tbl := range []string{"users", "password"} {
 		name := tbl[strings.LastIndex(tbl, ".")+1:]
 		if n, all := counts(name, fresh); all == 0 || n != all {
 			t.Errorf("a sign-up: %d of %d rows of %s carry the new user %s", n, all, tbl, fresh)
@@ -67,9 +67,9 @@ func TestTheOverridesOfTheAccountCarryTheirActor(t *testing.T) {
 	ctx := context.Background()
 	if _, err := r.pool.Exec(ctx, `CREATE TABLE zz_actor (tbl text, actor text);
 		CREATE FUNCTION zz_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO zz_actor VALUES (TG_TABLE_NAME, nullif(current_setting('z0.actor', true), '')); RETURN NULL; END $$;
-		CREATE TRIGGER zz_password AFTER INSERT OR UPDATE ON identity.password FOR EACH ROW EXECUTE FUNCTION zz_note();
-		CREATE TRIGGER zz_otp AFTER INSERT ON identity.otp FOR EACH ROW EXECUTE FUNCTION zz_note();
-		CREATE TRIGGER zz_token AFTER UPDATE ON identity.token FOR EACH ROW EXECUTE FUNCTION zz_note()`); err != nil {
+		CREATE TRIGGER zz_password AFTER INSERT OR UPDATE ON password FOR EACH ROW EXECUTE FUNCTION zz_note();
+		CREATE TRIGGER zz_otp AFTER INSERT ON otp FOR EACH ROW EXECUTE FUNCTION zz_note();
+		CREATE TRIGGER zz_token AFTER UPDATE ON token FOR EACH ROW EXECUTE FUNCTION zz_note()`); err != nil {
 		t.Fatal(err)
 	}
 	id, first := r.user(t, "ann@example.com")

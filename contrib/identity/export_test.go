@@ -18,7 +18,6 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -105,7 +104,7 @@ func (m *Module) BrowserFor(ctx context.Context, uid string) (cookie, family str
 			cookie = c.Value
 		}
 	}
-	err = m.pool.QueryRow(ctx, `SELECT family::text FROM identity.token WHERE digest = $1`, digestOf(cookie)).Scan(&family)
+	err = m.pool.QueryRow(ctx, `SELECT family FROM token WHERE digest = $1`, digestOf(cookie)).Scan(&family)
 	return cookie, family, err
 }
 
@@ -123,14 +122,15 @@ func (m *Module) Self() z0.Handler { return m.self }
 func (m *Module) OptionsWithoutSeed() []z0.Option { return m.optionsWithStart() }
 
 // optionsWithStart is the plugin with the start and no seed of session; options has neither (a test that runs an app with no table of
-// session, or with no first key). Each registers the handler again, so the handle the module keeps is the one this option registers.
+// session, or with no first key). Each keeps the tables of the Private resources (a parent's cascade is judged by them: with none, every delete
+// of a parent that has a child is refused) and registers the handler again, so the handle the module keeps is the one this option registers.
 func (m *Module) optionsWithStart() []z0.Option { return m.variant(false, true) }
 func (m *Module) options() []z0.Option          { return m.variant(false, false) }
 
 func (m *Module) variant(seed, start bool) []z0.Option {
 	p := m.plugin()
 	if !seed {
-		p.Seed = nil
+		p.Seed = []byte("[" + privateSeed() + "]")
 	}
 	if !start {
 		p.Start = nil
@@ -377,7 +377,7 @@ func AddUser(ctx context.Context, pool *pgxpool.Pool, email, password string) (A
 		if e != nil || !made {
 			return e
 		}
-		_, e = tx.SQL().Exec(tx.Context(), `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())`, id, hash)
+		_, e = tx.SQL().Exec(tx.Context(), `INSERT INTO password (user_id, hash, changed_at) VALUES ($1, $2, now())`, id, hash)
 		return e
 	})
 	if err != nil {
@@ -451,12 +451,12 @@ func (m *Module) SetRegistration(on bool, rate, maxClients int) {
 // SetRegistrationPerAddress sets how many registered clients one address may have.
 func (m *Module) SetRegistrationPerAddress(n int) { m.reg.dcrPerAddr.Default = n }
 
-// Judge runs the judge of a second factor in a bare transaction (many tests give it a context that is no app's, where a Do is refused) and,
+// Judge runs the judge of a second factor in a Do of the module's handler (the secret opens for it alone: ctx is the app's, appCtx) and,
 // after the commit, tells a spent recovery code through the bounded mail, as the callers of secondFactor tell it in their own (NIST SP 800-63B-4 4.2).
 func (m *Module) Judge(ctx context.Context, userID, code, recovery string) (ok bool, err error) {
 	var used string
-	err = m.serializable(ctx, false, func(tx pgx.Tx) (e error) {
-		j, e := m.secondFactor(ctx, tx, userID, code, recovery)
+	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) (e error) {
+		j, e := m.secondFactor(ctx, dtx, userID, code, recovery)
 		ok, used = j.ok, j.used
 		return e
 	})
@@ -473,9 +473,6 @@ const TOTPStepSQL = totpStepSQL
 
 // Prune is the module's job of the hourly loop, run by a test on its own (the loop calls it as the plugin's Prune).
 func (m *Module) Prune(ctx context.Context) (int64, error) { return m.prune(ctx) }
-
-// Rewrap is the rewrap the start runs, run by a test on its own.
-func (m *Module) Rewrap(ctx context.Context) (int, []string, error) { return m.rewrap(ctx) }
 
 // AddNextKey is the module's own create of the next key, which the scheduled rotation makes.
 func (m *Module) AddNextKey(ctx context.Context, alg string) (string, error) {

@@ -17,7 +17,7 @@ import (
 // family is the family of the access token tok: the id of its session record.
 func (r *tokRig) family(t *testing.T, tok string) (fam string) {
 	t.Helper()
-	if err := r.pool.QueryRow(context.Background(), `SELECT family::text FROM identity.token WHERE digest = sha256($1::bytea)`, []byte(tok)).Scan(&fam); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT family FROM token WHERE digest = $1`, z0.DigestOf(tok)).Scan(&fam); err != nil {
 		t.Fatal(err)
 	}
 	return fam
@@ -83,11 +83,11 @@ func TestEachIssueMakesOneSessionRecord(t *testing.T) {
 	// a refusing row makes no record and no token
 	setTable(t, r.srv.URL, "session", rowsTable("", moduleWritesSession, `{"key":"no-person","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"deny"}}`, issueRow))
 	before := r.count(t, `SELECT count(*) FROM sessions`)
-	tokens := r.count(t, `SELECT count(*) FROM identity.token`)
+	tokens := r.count(t, `SELECT count(*) FROM token`)
 	if c, out, _ := r.do(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"correct horse battery"}`); c == 200 {
 		t.Errorf("a refusing row let a login in: %v", out)
 	}
-	if n := r.count(t, `SELECT count(*) FROM sessions`); n != before || r.count(t, `SELECT count(*) FROM identity.token`) != tokens {
+	if n := r.count(t, `SELECT count(*) FROM sessions`); n != before || r.count(t, `SELECT count(*) FROM token`) != tokens {
 		t.Errorf("a refused login made a record or a token: %d records", n)
 	}
 }
@@ -119,17 +119,21 @@ func TestOnlyIdentityMakesASession(t *testing.T) {
 	}
 }
 
-// Verify reads the token rows only; the record is never patched, replaced, restored or made by hand, and a hard delete of it ends nothing.
+// Verify reads the token rows only; the record is never patched, replaced, restored or made by hand, and a hand end of it that skips the engine
+// (its cascade into token) ends nothing. A hard delete of a record a token names is refused by the foreign key of token.session_id.
 func TestVerifyNeverReadsTheSessionRecord(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	id, tk := r.user(t, "ann@example.com")
 	a1 := s(tk, "access_token")
-	if _, err := r.pool.Exec(context.Background(), `DELETE FROM sessions`); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `DELETE FROM sessions`); err == nil {
+		t.Error("a hard delete of a record its tokens name was let through")
+	}
+	if _, err := r.pool.Exec(context.Background(), `UPDATE sessions SET deleted_at = now()`); err != nil {
 		t.Fatal(err)
 	}
 	if c, out, _ := r.do(t, "GET", "/users/"+id, a1, ""); c != 200 {
-		t.Errorf("the token after its record was removed: %d %v", c, out)
+		t.Errorf("the token after its record was ended by hand: %d %v", c, out)
 	}
 }
 
@@ -163,7 +167,7 @@ func TestASessionIsNeverPatchedOrRestored(t *testing.T) {
 	if c, out, _ := r.do(t, "POST", "/sessions/"+fam+"/restore", a1, ""); c >= 200 && c < 300 {
 		t.Errorf("a restore of an ended session: %d %v", c, out)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE family = '`+fam+`' AND revoked_at IS NULL`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM token WHERE family = '`+fam+`' AND deleted_at IS NULL`); n != 0 {
 		t.Errorf("%d live tokens of an ended session", n)
 	}
 }
@@ -180,7 +184,7 @@ func TestDeletingASessionRevokesItsFamilyInItsTransaction(t *testing.T) {
 	otherID := r.otherSession(t, a1)
 	_, third := r.do2(t, "ann@example.com")
 	thirdID := r.family(t, third)
-	// a second trigger after the migration's own fails: the delete and the revoke of the production function roll back together
+	// a trigger on the record fails: the delete and the cascade into its tokens roll back together
 	for _, q := range []string{
 		`CREATE FUNCTION identity.test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$`,
 		`CREATE TRIGGER sessions_zz_fail AFTER UPDATE OF deleted_at ON public.sessions FOR EACH ROW EXECUTE FUNCTION identity.test_fail()`,
@@ -254,7 +258,7 @@ func TestTheSessionDeleteAnswersInTheLawsOrder(t *testing.T) {
 	if c, out, _ = r.do(t, "DELETE", "/sessions/"+other, key, ""); c != 401 || s(out, "code") != "insufficient_user_authentication" {
 		t.Errorf("a key is never fresh: %d %v", c, out)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE family = '`+other+`' AND revoked_at IS NULL`); n == 0 {
+	if n := r.count(t, `SELECT count(*) FROM token WHERE family = '`+other+`' AND deleted_at IS NULL`); n == 0 {
 		t.Errorf("a refused delete ended the family")
 	}
 	// under a deny row the answer is 403, stale or fresh, before any 401
@@ -263,7 +267,7 @@ func TestTheSessionDeleteAnswersInTheLawsOrder(t *testing.T) {
 	if c, out, _ := r.do(t, "DELETE", "/sessions/"+other, a1, ""); c != 403 {
 		t.Errorf("own other session, stale, under a deny row: %d %v", c, out)
 	}
-	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now() WHERE actor = $1`, id); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `UPDATE token SET auth_time = now() WHERE actor_id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
 	if c, out, _ := r.do(t, "DELETE", "/sessions/"+other, a1, ""); c != 403 {
@@ -306,7 +310,7 @@ func TestDeleteAgainstRefreshOneWins(t *testing.T) {
 	if ref != 200 && ref != 400 {
 		t.Errorf("the refresh: %d", ref)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE family = '`+fam+`' AND revoked_at IS NULL`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM token WHERE family = '`+fam+`' AND deleted_at IS NULL`); n != 0 {
 		t.Errorf("%d live tokens of a deleted session (the refresh answered %d)", n, ref)
 	}
 }

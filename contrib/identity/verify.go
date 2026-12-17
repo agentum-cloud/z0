@@ -23,7 +23,7 @@ import (
 func judgeable(attempts string) string {
 	return `o.id_digest = $1 AND o.email = $2 AND o.purpose = $3 AND o.used_at IS NULL AND o.expires_at > now() AND o.attempts < ` + attempts + `
   AND o.created_at > identity.cut('S', ` + ownerExpr + `)
-  AND (o.purpose <> 'change' OR EXISTS (SELECT 1 FROM identity.token t WHERE t.family = o.family AND identity.session_live(t, NULL)))`
+  AND (o.purpose <> 'change' OR EXISTS (SELECT 1 FROM token t WHERE t.family = o.family AND identity.session_live(t, NULL)))`
 }
 
 // lockSQL takes the row of the user of a judgeable challenge, before anything else (see deleteOpenCodes). A guess that cannot be judged
@@ -36,10 +36,10 @@ var lockSQL = `
 SELECT FROM users WHERE id = (SELECT ` + ownerExpr + ownerFrom + `) FOR NO KEY UPDATE`
 
 // ownerExpr is the user of a challenge: its own, or, for a change whose new address is taken (no user_id), the asker's (the family's).
-const ownerExpr = `coalesce(o.user_id, (SELECT t.actor FROM identity.token t WHERE t.family = o.family LIMIT 1))`
+const ownerExpr = `coalesce(o.user_id, (SELECT t.actor_id FROM token t WHERE t.family = o.family LIMIT 1))`
 
 var ownerFrom = `
-  FROM identity.otp o WHERE ` + judgeable("$4::int")
+  FROM otp o WHERE ` + judgeable("$4::int")
 
 // errOtherPerson is a challenge that was of one user when the transaction was started as that person and is of another when it is judged.
 var errOtherPerson = errors.New("identity: the challenge is no more of the user the transaction acts as")
@@ -49,7 +49,7 @@ var errOtherPerson = errors.New("identity: the challenge is no more of the user 
 // row. It returns whether the code was right, the user the challenge is for (NULL: none, the row is dead), the sign-up flag, for a
 // change, the new address as typed and, for a sign-up, the client it went through and, with an identity proof, the pair to link.
 var judgeSQL = `
-UPDATE identity.otp o SET attempts = attempts + 1, used_at = CASE WHEN code_digest = $4 THEN now() END
+UPDATE otp o SET attempts = attempts + 1, used_at = CASE WHEN code_digest = $4 THEN now() END
 WHERE ` + judgeable("$5::int") + `
 RETURNING used_at IS NOT NULL, user_id::text, signup, address, link_issuer, link_subject, signup_client`
 
@@ -248,7 +248,7 @@ func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string
 			set["email_verified_at"] = instant(dtx)
 		}
 		if err = m.endCredentialsOf(dtx, userID, "proof", set, v == nil); err == nil {
-			_, err = tx.Exec(ctx, setPassword, userID, hash)
+			err = wrote(tx.Exec(ctx, setPassword, userID, hash))
 		}
 	case purposeChange:
 		address := key // a row of this module always has the address as typed

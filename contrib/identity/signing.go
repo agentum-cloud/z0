@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -281,9 +280,9 @@ func (m *Module) newRow(alg, status string) (keyRow, error) {
 }
 
 // start is the Plugin.Start of the module: the keys that exist are opened first (with another key encryption key the start fails, and nothing
-// is written), then the first key of each algorithm that has no active one, then the rewrap of the second factors under the current key
-// encryption key of the module. The app has checked the rows of the module before it runs, on every start (a restart under rows that refuse
-// the module fails there, naming them).
+// is written), then the first key of each algorithm that has no active one. The app has checked the rows of the module before it runs, on every
+// start (a restart under rows that refuse the module fails there, naming them). The secrets of the second factors are core's to seal again
+// (App.Rewrap): they are a Secret field of mfa.
 func (m *Module) start(ctx context.Context) error {
 	if err := m.openKeys(ctx); err != nil {
 		return err
@@ -291,13 +290,6 @@ func (m *Module) start(ctx context.Context) error {
 	for _, alg := range m.algs() {
 		if err := m.firstKey(ctx, alg); err != nil {
 			return fmt.Errorf("identity: the first signing key: %w", err)
-		}
-	}
-	if len(m.opt.previousKEKs) > 0 { // the sealed rows of an older key encryption key are sealed again under the current one, as the module
-		if n, unopened, err := m.rewrap(ctx); err != nil {
-			return fmt.Errorf("identity: rewrap at the start: %w", err)
-		} else if n > 0 || len(unopened) > 0 {
-			slog.Info("identity: rewrap at the start", "resealed", n, "unopened", unopened)
 		}
 	}
 	return nil
@@ -399,7 +391,7 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 	})
 	if notPublished(err) {
 		var at time.Time // what the trigger compares the move with: the later of the key's not_before and the horizon
-		if err := m.pool.QueryRow(ctx, `SELECT GREATEST(k.not_before, coalesce(h.horizon, k.not_before)) FROM signing_keys k LEFT JOIN identity.signing_horizon h ON true
+		if err := m.pool.QueryRow(ctx, `SELECT GREATEST(k.not_before, coalesce(h.horizon, k.not_before)) FROM signing_keys k LEFT JOIN signing_horizon h ON true
 			WHERE k.alg = $1 AND k.status = 'next' AND k.deleted_at IS NULL`, alg).Scan(&at); err != nil {
 			return err
 		}
@@ -422,14 +414,14 @@ func (m *Module) horizon(ctx context.Context, tx pgx.Tx, age time.Duration) (err
 	ms := age.Milliseconds()
 	var seen int64
 	var h *time.Time
-	switch err = tx.QueryRow(ctx, `SELECT max_age_ms, horizon FROM identity.signing_horizon`).Scan(&seen, &h); {
+	switch err = tx.QueryRow(ctx, `SELECT max_age_ms, horizon FROM signing_horizon`).Scan(&seen, &h); {
 	case err == nil && seen == ms:
 		return nil
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO identity.signing_horizon AS s (max_age_ms, horizon) VALUES ($1::bigint, now() + $1::bigint * interval '1 millisecond')
-		ON CONFLICT (id) DO UPDATE SET horizon = GREATEST(s.horizon, now() + s.max_age_ms * interval '1 millisecond'), max_age_ms = $1::bigint`, ms)
+	_, err = tx.Exec(ctx, `INSERT INTO signing_horizon AS s (singleton, max_age_ms, horizon) VALUES ('one', $1::bigint, now() + $1::bigint * interval '1 millisecond')
+		ON CONFLICT (singleton) DO UPDATE SET horizon = GREATEST(s.horizon, now() + s.max_age_ms * interval '1 millisecond'), max_age_ms = $1::bigint, version = s.version + 1, updated_at = now()`, ms)
 	return err
 }
 
@@ -509,10 +501,10 @@ func (m *Module) rotateKey(ctx context.Context, alg string) (kid string, err err
 	return kid, nil
 }
 
-// notPublished says err is the refusal of the trigger for a rotate to a key that is not published yet.
+// notPublished says err is the refusal of the trigger for a rotate to a key that is not published yet: its code.
 func notPublished(err error) bool {
-	pe, ok := errors.AsType[*pgconn.PgError](err)
-	return ok && pe.Code == "P0001" && pe.Message == ErrKeyNotPublished.Error()
+	code, _ := ruleCode(err)
+	return code == codeNotPublished
 }
 
 // readKeys reads the signing keys of status (active or next; of alg alone when alg is not "") through core, in a z0.Do as the module's own

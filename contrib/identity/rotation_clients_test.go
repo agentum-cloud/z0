@@ -13,7 +13,7 @@ import (
 func TestTheScheduleRotatesAnOldKeyOnlyWhenTheSettingIsOn(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
-	m := provider(t, pool, "https://id.example.com", WithKeyEncryptionKey(kek(t)), WithJWKSMaxAge(0))
+	m := provider(t, pool, "https://id.example.com", WithJWKSMaxAge(0))
 	ctx := appCtx(m)
 	var first string
 	if err := pool.QueryRow(ctx, `SELECT kid FROM signing_keys WHERE status = 'active'`).Scan(&first); err != nil {

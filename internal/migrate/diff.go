@@ -27,6 +27,7 @@ import (
 type Config struct {
 	Dir    string // the migration directory (Atlas format: <timestamp>_<name>.sql and atlas.sum)
 	DevURL string // a PostgreSQL URL of the development database
+	SQL    []Raw  // the plugins' SQL files: each is written after the tables when the directory lacks its digest
 }
 
 var nameRE = regexp.MustCompile(`^[a-z0-9_]+$`)
@@ -113,14 +114,26 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 		bad   *migrate.StmtExecError
 	)
 	switch {
-	case errors.Is(err, migrate.ErrNoPlan):
-		return nil, dir, nil
+	case errors.Is(err, migrate.ErrNoPlan): // no table to change: the plugins' files may still be stale
+		p = nil
 	case errors.As(err, &clean):
 		return nil, nil, fmt.Errorf("the development database holds tables of its own (%w): use an empty one, it is replayed and wiped", err)
 	case errors.As(err, &bad):
 		return nil, nil, fmt.Errorf("the migration file %s does not replay: %w", bad.File.Name(), bad.Err)
+	case err != nil:
+		return nil, nil, err
 	}
-	return p, dir, err
+	stale, err := staleSQL(dir, cfg.SQL) // after the tables: a trigger names its table, a function body of SQL its columns
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(stale) > 0 && p == nil {
+		p = &migrate.Plan{Name: name}
+	}
+	for _, r := range stale {
+		p.Changes = append(p.Changes, sqlChange(r))
+	}
+	return p, dir, nil
 }
 
 // concurrent makes the index a diff adds to a table that already exists a CREATE INDEX CONCURRENTLY, which

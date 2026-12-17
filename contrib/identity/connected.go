@@ -44,11 +44,11 @@ type app struct {
 	LastUsedAt  *time.Time // the last time a token was issued or refreshed
 }
 
-// grantsSQL picks the candidates: the live grants of the person ($1), newest first, with the use of their tokens (identity.token is the module's table).
+// grantsSQL picks the candidates: the live grants of the person ($1), newest first, with the use of their tokens (token is the module's Private table).
 // No grant at or below the person's cut is live: every cut deletes the person's grants in its own transaction ([Module.cutRows]).
 const grantsSQL = `SELECT g.id::text, g.client_id, coalesce(g.oauth_client_id::text, ''), g.audience, g.scopes, g.consent_kind, g.created_at,
 		max(greatest(t.created_at, t.used_at))
-	FROM oauth_grants g LEFT JOIN identity.token t ON t.grant_id = g.id AND t.kind IN ('access', 'refresh')
+	FROM oauth_grants g LEFT JOIN token t ON t.grant_id = g.id AND t.kind IN ('access', 'refresh')
 	WHERE g.actor_id = $1 AND g.revoked_at IS NULL AND g.deleted_at IS NULL
 	GROUP BY g.id ORDER BY g.created_at DESC LIMIT $2`
 
@@ -133,8 +133,8 @@ func (m *Module) revokeAs(ctx context.Context, actor, clientID string) (found bo
 
 // endGrants is the ONE ending of grants of the module (F12: a person's grants for a client, every grant of a client whose document changed, and,
 // through [Module.cutRows], every grant of a user at a cut): in tx, the engine's set delete of the grants conds pick, each judged by the rows of
-// oauth_grant as the authority of tx, with its Hook and its outbox row, all of them or none, whatever their number. The trigger identity.grant_ended
-// revokes every token hanging on each in the same statement (the codes included: a code in flight is refused at its redemption by the grant it reads).
+// oauth_grant as the authority of tx, with its Hook and its outbox row, all of them or none, whatever their number. The cascade of the edge token.grant
+// ends every token hanging on each in the same transaction (the codes included: a code in flight is refused at its redemption by the grant it reads).
 // With no filter it ends nothing. The engine's answers come back as they are (z0.ErrForbidden, z0.ErrNotFound): what each caller makes of them is its own.
 // Law: SetWrite.set_is_each
 func endGrants(tx z0.Tx, conds ...z0.Filter) (int, error) {
@@ -208,7 +208,7 @@ func (m *Module) accountUser(w http.ResponseWriter, r *http.Request) (bs bsessio
 		errorPage(w, http.StatusUnauthorized, "you are not signed in: sign in through an application first")
 		return bs, "", false
 	}
-	if err = m.pool.QueryRow(r.Context(), `SELECT family::text FROM identity.token WHERE digest = $1 AND kind = 'browser'`, bs.digest).Scan(&family); err != nil {
+	if err = m.pool.QueryRow(r.Context(), `SELECT family FROM token WHERE digest = $1 AND kind = 'browser'`, bs.digest).Scan(&family); err != nil {
 		busyPage(w, err)
 		return bs, "", false
 	}

@@ -25,12 +25,12 @@ const refuseProtectedKey = `{"key":"keep","when":{"all":[{"field":"$request.acti
 func pruneRig(t *testing.T, keyRows ...string) (*Module, *pgxpool.Pool) {
 	t.Helper()
 	pool := newDB(t, nil)
-	m := provider(t, pool, "https://id.example.com", WithKeyEncryptionKey(kek(t)), WithJWKSMaxAge(0))
+	m := provider(t, pool, "https://id.example.com", WithJWKSMaxAge(0))
 	m.keys.rotate = dur("identity.keys.rotate_every", "a test's period", time.Hour, 0, 3650*day)
 	servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"oauth_client": {After(openRegistrationRow)}, "api_key": {Before(keyRows...)}}), heard("heard", "api_key", "oauth_client"))
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
-	exec(t, pool, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, revoked_at)
-		VALUES (sha256('expired'::bytea), gen_random_uuid(), 'access', gen_random_uuid(), $1::uuid, '{}', '{}', now(), '{}', now() - interval '1 minute', now())`, ann)
+	exec(t, pool, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at)
+		VALUES (encode(sha256('expired'::bytea), 'hex'), 'access', gen_random_uuid()::text, $1::uuid, '', '', now(), '', now() - interval '1 minute')`, ann)
 	exec(t, pool, `INSERT INTO api_keys (id, version, created_at, updated_at, name, actor_id, prefix, scopes, audience, kind, status, digest, minted_by_token, expires_at)
 		VALUES (gen_random_uuid(), 1, now(), now(), 'protected', $1::uuid,'z0k_ffffff', 'notes:read', 'https://api.example.com', 'agent', 'active', encode(sha256('expired'::bytea), 'hex'), '', now() - interval '1 day')`, ann)
 	dynamicClient(t, m, "Unused", cb)
@@ -39,7 +39,7 @@ func pruneRig(t *testing.T, keyRows ...string) (*Module, *pgxpool.Pool) {
 	return m, pool
 }
 
-// Go test (G7 P2a): one pass of the Plugin.Prune the module gives core deletes an expired token, soft-deletes an expired key with its outbox row, deletes a
+// Go test (G7 P2a): one pass of the Plugin.Prune the module gives core ends (soft-deletes) an expired token, soft-deletes an expired key with its outbox row, deletes a
 // registered client nobody uses and rotates a due key. The loop that calls it is core's (TestAPluginsPruneRunsOnEveryTickAndItsErrorStopsNothing).
 func TestThePluginsPruneDoesEveryStepOfTheHourlyPass(t *testing.T) {
 	t.Parallel()
@@ -47,8 +47,8 @@ func TestThePluginsPruneDoesEveryStepOfTheHourlyPass(t *testing.T) {
 	if err := m.plugin().Prune(appCtx(m)); err != nil {
 		t.Fatal(err)
 	}
-	if n := countWhere(t, pool, "identity.token", "expires_at < now()"); n != 0 {
-		t.Errorf("%d expired tokens left", n)
+	if n := countWhere(t, pool, "token", "expires_at < now() AND deleted_at IS NULL"); n != 0 {
+		t.Errorf("%d expired tokens left live", n)
 	}
 	if n := countWhere(t, pool, "api_keys", "name = 'protected' AND deleted_at IS NOT NULL AND version = 2"); n != 1 {
 		t.Errorf("the expired key is not soft-deleted at a new version")
@@ -85,8 +85,8 @@ func TestARefusedKeyDeleteStopsNeitherTheOtherStepsNorTheRotation(t *testing.T) 
 	if k := countWhere(t, pool, "api_keys", "name = 'protected' AND deleted_at IS NULL"); k != 1 {
 		t.Errorf("the refused key is gone (%d live)", k)
 	}
-	if k := countWhere(t, pool, "identity.token", "expires_at < now()"); k != 0 {
-		t.Errorf("%d expired tokens left: a step before the keys did not run", k)
+	if k := countWhere(t, pool, "token", "expires_at < now() AND deleted_at IS NULL"); k != 0 {
+		t.Errorf("%d expired tokens left live: a step before the keys did not run", k)
 	}
 	if k := countWhere(t, pool, "oauth_clients", "source = 'dynamic' AND deleted_at IS NULL"); k != 0 {
 		t.Errorf("%d registered clients left: a step after the keys did not run", k)

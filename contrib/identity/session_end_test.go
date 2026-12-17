@@ -28,7 +28,7 @@ func endOf(a *agent, fam string) int {
 
 func browserFamilies(t *testing.T, m *Module, user string) []string {
 	t.Helper()
-	rows, err := m.pool.Query(context.Background(), `SELECT family::text FROM identity.token WHERE kind = 'browser' AND actor = $1 ORDER BY created_at`, user)
+	rows, err := m.pool.Query(context.Background(), `SELECT family FROM token WHERE kind = 'browser' AND actor_id = $1 ORDER BY created_at`, user)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestEndSessionAsksSession(t *testing.T) {
 	m.grantsBy(grants)
 	ag := loggedIn(t, m, through, first, "ann@example.com")
 	fam := browserFamilies(t, m, ann)[0]
-	if code := endOf(ag, fam); code != 200 || countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam) != 0 {
+	if code := endOf(ag, fam); code != 200 || countWhere(t, pool, "token", "family = $1 AND deleted_at IS NULL", fam) != 0 {
 		t.Fatalf("ending the own session: %d", code)
 	}
 	if n := countWhere(t, pool, "sessions", "id = $1::uuid AND deleted_at IS NOT NULL", fam); n != 1 {
@@ -79,7 +79,7 @@ func TestEndSessionOfAnotherPersonIsNotFound(t *testing.T) {
 			t.Errorf("ending %q: %d, want 404", id, code)
 		}
 	}
-	if countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", theirs) == 0 {
+	if countWhere(t, pool, "token", "family = $1 AND deleted_at IS NULL", theirs) == 0 {
 		t.Error("another person's session was ended")
 	}
 }
@@ -93,8 +93,8 @@ func TestEndSessionDeniedByRow(t *testing.T) {
 	m.grantsBy(&recording{say: true}) // the old question said yes: only the row of session may say no now
 	ag := loggedIn(t, m, through, first, "ann@example.com")
 	fam := browserFamilies(t, m, ann)[0]
-	if code := endOf(ag, fam); code != 403 || countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam) == 0 {
-		t.Errorf("a deny row: %d, the session lives: %v", code, countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam) > 0)
+	if code := endOf(ag, fam); code != 403 || countWhere(t, pool, "token", "family = $1 AND deleted_at IS NULL", fam) == 0 {
+		t.Errorf("a deny row: %d, the session lives: %v", code, countWhere(t, pool, "token", "family = $1 AND deleted_at IS NULL", fam) > 0)
 	}
 }
 
@@ -110,16 +110,16 @@ func TestEndSessionStaleStillRefused(t *testing.T) {
 		t.Fatalf("two browser sessions expected: %v", fams)
 	}
 	other := fams[1]
-	if _, err := pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now() - interval '11 minutes' WHERE kind = 'browser' AND family = $1::uuid`, fams[0]); err != nil {
+	if _, err := pool.Exec(context.Background(), `UPDATE token SET auth_time = now() - interval '11 minutes' WHERE kind = 'browser' AND family = $1`, fams[0]); err != nil {
 		t.Fatal(err)
 	}
-	if code := endOf(ag, other); code != 403 || countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", other) == 0 {
+	if code := endOf(ag, other); code != 403 || countWhere(t, pool, "token", "family = $1 AND deleted_at IS NULL", other) == 0 {
 		t.Fatalf("a stale login ends another session: %d", code)
 	}
-	if _, err := pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now() WHERE kind = 'browser' AND family = $1::uuid`, fams[0]); err != nil {
+	if _, err := pool.Exec(context.Background(), `UPDATE token SET auth_time = now() WHERE kind = 'browser' AND family = $1`, fams[0]); err != nil {
 		t.Fatal(err)
 	}
-	if code := endOf(ag, other); code != 303 || countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", other) != 0 {
+	if code := endOf(ag, other); code != 303 || countWhere(t, pool, "token", "family = $1 AND deleted_at IS NULL", other) != 0 {
 		t.Errorf("a fresh login ends it: %d", code)
 	}
 }

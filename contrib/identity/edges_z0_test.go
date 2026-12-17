@@ -83,8 +83,9 @@ func TestTheUserAMachineActsAsIsRestricted(t *testing.T) {
 	}
 }
 
-// A grant is soft-deleted, so the foreign key of identity.token.grant_id acts only at an erase: the delete keeps the token rows (identity.grant_ended
-// revoked them), and the erase of the deleted grant removes them with it.
+// A grant is soft-deleted: the delete keeps the token rows, ended in one statement (the edge token.grant, its Cascade). A row leaves the table only
+// by its own erase (erase_after@token, no longer than its parent's window), so the erase of the deleted grant is refused while an ended token still
+// names it, and goes once the token rows are erased.
 func TestTheTokenGrantFKActsOnlyAtErase(t *testing.T) {
 	t.Parallel()
 	l := newLeaving(t)
@@ -92,23 +93,24 @@ func TestTheTokenGrantFKActsOnlyAtErase(t *testing.T) {
 	setTable(t, l.r.srv.URL, "oauth_grant", rowsTable("", ownGrants, moduleEndsGrants, personErases))
 	gid, _, _ := l.grant(t, l.ann)
 	tokens := func(where string) int {
-		return l.r.count(t, `SELECT count(*) FROM identity.token WHERE grant_id = '`+gid+`'`+where)
+		return l.r.count(t, `SELECT count(*) FROM token WHERE grant_id = '`+gid+`'`+where)
 	}
-	if tokens("") != 2 || tokens(" AND revoked_at IS NULL") != 2 {
-		t.Fatalf("the grant's tokens before: %d, %d live, want 2 and 2", tokens(""), tokens(" AND revoked_at IS NULL"))
+	if tokens("") != 2 || tokens(" AND deleted_at IS NULL") != 2 {
+		t.Fatalf("the grant's tokens before: %d, %d live, want 2 and 2", tokens(""), tokens(" AND deleted_at IS NULL"))
 	}
 	if c := l.del(t, l.annTok, "/oauth_grants/"+gid); c != http.StatusNoContent && c != http.StatusOK {
 		t.Fatalf("the delete of the grant: %d", c)
 	}
-	if tokens("") != 2 || tokens(" AND revoked_at IS NULL") != 0 {
-		t.Errorf("after the soft delete: %d token rows, %d live, want 2 kept and none live", tokens(""), tokens(" AND revoked_at IS NULL"))
+	if tokens("") != 2 || tokens(" AND deleted_at IS NULL") != 0 {
+		t.Errorf("after the soft delete: %d token rows, %d live, want 2 kept and none live", tokens(""), tokens(" AND deleted_at IS NULL"))
 	}
+	if c, out, _ := l.r.do(t, "POST", "/oauth_grants/"+gid+"/erase", l.annTok, "", "If-Match", `"2"`); c != http.StatusConflict {
+		t.Fatalf("the erase of a deleted grant its ended tokens still name: %d %v, want 409", c, out)
+	}
+	l.r.exec(t, `DELETE FROM token WHERE grant_id = $1`, gid) // the retention pass's erase of the token rows, which comes first
 	c, out, _ := l.r.do(t, "POST", "/oauth_grants/"+gid+"/erase", l.annTok, "", "If-Match", `"2"`)
 	if c != http.StatusNoContent {
 		t.Fatalf("the erase of the deleted grant: %d %v", c, out)
-	}
-	if n := tokens(""); n != 0 {
-		t.Errorf("%d token rows after the erase of their grant, want none", n)
 	}
 	if n := l.r.count(t, `SELECT count(*) FROM oauth_grants WHERE id = '`+gid+`'`); n != 0 {
 		t.Errorf("the erased grant is still a row")

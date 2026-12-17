@@ -57,7 +57,6 @@ func newSecretRigWith(t *testing.T, extra []z0.Option, own bool, clientRows ...s
 		edit: func(c *identity.Config) {
 			c.Issuer, c.TrustedProxies = "http://localhost", []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
 		},
-		opts:   []identity.Option{newKEK()},
 		module: func(m *identity.Module) { m.SetRegistration(true, 100, 100) },
 		app:    extra,
 	}

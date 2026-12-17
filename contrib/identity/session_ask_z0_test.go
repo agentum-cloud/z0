@@ -43,7 +43,12 @@ func (r *tokRig) setSession(t *testing.T, rows ...string) {
 	setTable(t, r.srv.URL, "session", rowsTable("", append([]string{moduleWritesSession}, rows...)...))
 }
 
-func (r *tokRig) tokens(t *testing.T) int { return r.count(t, `SELECT count(*) FROM identity.token`) }
+func (r *tokRig) tokens(t *testing.T) int { return r.count(t, `SELECT count(*) FROM token`) }
+
+// pairsOf counts the rows a login issues (an enrolment challenge is none).
+func (r *tokRig) pairsOf(t *testing.T) int {
+	return r.count(t, `SELECT count(*) FROM token WHERE kind IN ('access', 'refresh', 'browser', 'code')`)
+}
 
 // With no table of session in force the module's own record of a login has no row (its Need): the app refuses to start, naming the missing one,
 // so no login is ever asked of a closed resource and nothing is written.
@@ -74,10 +79,10 @@ func TestSessionDenyRowRefusesLogin(t *testing.T) {
 	<-mails
 	r.user(t, "y@example.com")
 	<-mails
-	r.sql(t, `DELETE FROM identity.token`)
+	r.sql(t, `DELETE FROM token`)
 	r.setSession(t, denyActorRow(x), issueRow)
 	body := func(e string) string { return `{"email":"` + e + `","password":"correct horse battery"}` }
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	r.call(t, "POST", "/auth/login", "", body("x@example.com"), 403, "access_denied")
 	if n := r.tokens(t); n != 0 {
 		t.Fatalf("a refused login left %d token rows", n)
@@ -86,7 +91,7 @@ func TestSessionDenyRowRefusesLogin(t *testing.T) {
 	// a code of a mail (a reset): the password is changed, the login is refused all the same for x and given to y
 	reset := func(email string) int {
 		t.Helper()
-		r.sql(t, `DELETE FROM identity.attempt`)
+		r.sql(t, `DELETE FROM attempt`)
 		c, out, _ := r.do(t, "POST", "/auth/otp", "", `{"email":"`+email+`","purpose":"reset"}`)
 		if c != 202 {
 			t.Fatal(c, out)
@@ -108,10 +113,14 @@ func TestSessionDenyRowRefusesLogin(t *testing.T) {
 	if c := reset("y@example.com"); c != 200 {
 		t.Errorf("y at /otp/verify: %d", c)
 	}
-	// "every person needs MFA": a person with no factor gets no token; this rig has no key encryption key, so no factor can be enrolled (S07: 503)
+	// "every person needs MFA": a person with no factor gets no token but the challenge of an enrolment (S07)
 	r.setSession(t, needsMFARow, issueRow)
-	r.sql(t, `DELETE FROM identity.attempt`)
-	r.call(t, "POST", "/auth/login", "", `{"email":"y@example.com","password":"a brand new password"}`, 503, "mfa_unavailable")
+	r.sql(t, `DELETE FROM attempt`)
+	before = r.pairsOf(t)
+	r.call(t, "POST", "/auth/login", "", `{"email":"y@example.com","password":"a brand new password"}`, 401, "mfa_enrollment_required")
+	if n := r.pairsOf(t); n != before {
+		t.Errorf("a login that needs a factor issued %d tokens", n-before)
+	}
 }
 
 // A question that cannot be answered (the rows of session cannot be read: not a refusal, no "no" of the rows) is the 503 of every route that issues,
@@ -120,7 +129,7 @@ func TestSessionAskThatFailsIs503AndIssuesNothing(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	r.user(t, "ann@example.com")
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	before := r.tokens(t)
 	body := `{"email":"ann@example.com","password":"correct horse battery"}`
 	r.m.FailIssues(errors.New("the store is down"))
@@ -175,10 +184,10 @@ func TestSessionRefusedKeepsPendingRow(t *testing.T) {
 	if n := r.pairs(t); n != before {
 		t.Errorf("a refused second step left %d token rows, were %d", n, before)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE kind = 'mfa' AND used_at IS NULL AND attempts = 0`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM token WHERE kind = 'mfa' AND used_at IS NULL AND attempts = 0`); n != 1 {
 		t.Errorf("the pending row was changed: %d unspent with no attempt", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.recovery WHERE used_at IS NOT NULL`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM recovery WHERE used_at IS NOT NULL`); n != 0 {
 		t.Errorf("%d recovery codes spent by a refused login", n)
 	}
 	r.setSession(t, issueRow)
@@ -200,12 +209,12 @@ func TestSessionAtIsTxNow(t *testing.T) {
 			mu.Unlock()
 		}
 	})
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	out := r.call(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"correct horse battery"}`, 200, "")
 	mu.Lock()
 	defer mu.Unlock()
 	var same bool
-	if err := r.pool.QueryRow(context.Background(), `SELECT auth_time = $2 FROM identity.token WHERE digest = sha256(convert_to($1, 'UTF8'))`, s(out, "access_token"), req.At).Scan(&same); err != nil || !same {
+	if err := r.pool.QueryRow(context.Background(), `SELECT auth_time = $2 FROM token WHERE digest = $1`, z0.DigestOf(s(out, "access_token")), req.At).Scan(&same); err != nil || !same {
 		t.Errorf("At %v is not the auth_time of the token: %v %v", req.At, same, err)
 	}
 	if got, _ := who.Claims["auth_time"].(int64); got != req.At.Unix() {
@@ -219,7 +228,7 @@ func TestSessionAskedInsideTheIssuingTx(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	r.user(t, "ann@example.com")
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	var once sync.Once
 	inside, hold := make(chan int), make(chan struct{})
 	var release sync.Once
@@ -283,11 +292,11 @@ func TestSessionAskedAgainOnEachRetry(t *testing.T) {
 	pgtest.Own(t) // the test adds a trigger
 	r := newTokRig(t)
 	r.user(t, "ann@example.com")
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	r.sql(t, `CREATE SEQUENCE force_40001`)
 	r.sql(t, `CREATE FUNCTION force_40001() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 		IF nextval('force_40001') = 1 THEN RAISE EXCEPTION 'forced' USING ERRCODE = '40001'; END IF; RETURN NEW; END $$`)
-	r.sql(t, `CREATE TRIGGER force_40001 BEFORE INSERT ON identity.token FOR EACH ROW EXECUTE FUNCTION force_40001()`)
+	r.sql(t, `CREATE TRIGGER force_40001 BEFORE INSERT ON token FOR EACH ROW EXECUTE FUNCTION force_40001()`)
 	before := r.tokens(t)
 	var mu sync.Mutex
 	asks := 0

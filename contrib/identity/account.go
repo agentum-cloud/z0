@@ -77,8 +77,8 @@ type tokenRow struct {
 // a user who is disabled or deleted, or at or below the user's cut S.
 // Law: IdentityPredicates.reauth_boundary
 func tokenOf(ctx context.Context, tx pgx.Tx, tokenID, actor string) (t tokenRow, found bool, err error) {
-	err = tx.QueryRow(ctx, `SELECT t.family::text, identity.login_fresh(t, NULL, $2) FROM identity.token t
-		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor::text = $3 AND identity.session_live(t, NULL)`,
+	err = tx.QueryRow(ctx, `SELECT t.family, identity.login_fresh(t, NULL, $2) FROM token t
+		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor_id::text = $3 AND identity.session_live(t, NULL)`,
 		tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return tokenRow{}, false, nil
@@ -125,7 +125,7 @@ func (m *Module) reauth(w http.ResponseWriter, r *http.Request, kind string, p z
 		if e != nil || !found {
 			return e
 		}
-		return tx.QueryRow(ctx, `SELECT u.email, coalesce(w.hash, '') FROM users u LEFT JOIN identity.password w ON w.user_id = u.id WHERE u.id = $1`,
+		return tx.QueryRow(ctx, `SELECT u.email, coalesce(w.hash, '') FROM users u LEFT JOIN password w ON w.user_id = u.id AND w.deleted_at IS NULL WHERE u.id = $1`,
 			p.Actor).Scan(&c.email, &stored)
 	})
 	switch {
@@ -164,9 +164,10 @@ func (m *Module) reauth(w http.ResponseWriter, r *http.Request, kind string, p z
 	return c, true
 }
 
-// setPassword is the ONE write of a user's password ($1 the user, $2 the hash): a change and a reset.
-const setPassword = `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
-	ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`
+// setPassword is the ONE write of a user's password ($1 the user, $2 the hash): a change and a reset, only while the user can act, read in the
+// statement (P1b Go-must 6); no row written is errCannotAct (wrote).
+const setPassword = `INSERT INTO password AS w (user_id, hash, changed_at) SELECT $1, $2, now() WHERE identity.can_act($1::uuid)
+	ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now(), version = w.version + 1, updated_at = now()`
 
 // passwordBody is the body of POST /users/{id}/change_password: the route's document and the handler's read are this one declaration. The
 // floor of the Body is the least the setting identity.password.min_length can be (the running minimum is [Module.passwordOK]'s) and the
@@ -182,7 +183,7 @@ var passwordBody = z0.Body{
 // revokes the user's other sessions (the caller's family stays). The keys, the consents and the links to other providers' sign-ins made before the
 // instant are deleted in the same transaction ([Module.cutRows]; a refused delete fails the change whole): a password changed because another held
 // it must not leave that one's key or sign-in. The same transaction revokes every live token of an application of the person ([revokeClientTokens]), so they
-// end at the commit and the person consents again; the deleted grants only tidy (the trigger grant_ended). The address is told through the mail plugin: the notice is a row of `mail` in the same transaction. 204. The password is in no record, event, outbox row or error.
+// end at the commit and the person consents again; the deleted grants only tidy (their cascade into token). The address is told through the mail plugin: the notice is a row of `mail` in the same transaction. 204. The password is in no record, event, outbox row or error.
 func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownBearer(w, r)
 	if !ok {
@@ -222,7 +223,7 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 		if e = actUser(dtx, c.id, "change_password", map[string]any{"credentials_changed_at": stamp}); e != nil {
 			return nil, e
 		}
-		if _, e := tx.Exec(ctx, setPassword, c.id, hash); e != nil {
+		if e := wrote(tx.Exec(ctx, setPassword, c.id, hash)); e != nil {
 			return nil, e
 		}
 		if _, e := revokeOthers(ctx, tx, c.id, t.family, m.idle(ctx)); e != nil {
@@ -282,9 +283,11 @@ func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
 		if e := actUser(dtx, c.id, "change_email", nil); e != nil { // the rows judge it first: a refused one has written nothing
 			return nil, e
 		}
-		return nil, dtx.SQL().QueryRow(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, address, expires_at, created_at)
-			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change', $6::uuid, $7::text,
+		// the code names the asker only while the asker can act, read in the statement (P1b Go-must 6)
+		return nil, dtx.SQL().QueryRow(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, family, address, expires_at, created_at)
+			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change', $6, $7::text,
 			  now() + $5::float8 * interval '1 second', $8
+			WHERE identity.can_act($4::uuid)
 			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, ch.ttl.Seconds(), t.family, address, z0.At(ctx)).Scan(&sent)
 	}); !done {
 		return

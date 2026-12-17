@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,7 +56,7 @@ func kek(t *testing.T) []byte {
 // provider starts the module with the provider on, over pool, with a key encryption key of its own (the second factors') unless opts bring one.
 func provider(t *testing.T, pool *pgxpool.Pool, issuer string, opts ...Option) *Module {
 	t.Helper()
-	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: issuer}, append([]Option{WithKeyEncryptionKey(kek(t))}, opts...)...)
+	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: issuer}, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,38 +386,30 @@ func TestAddUserMakesAVerifiedUserWhoLogsIn(t *testing.T) {
 	}
 }
 
+// A provider's app refuses its start on a database whose keys have no deferred tuple of one live key per algorithm and status (the declared
+// exclusion of SigningKey, the unique index core's check cannot waive), naming it; a module without the provider declares no key resource.
 func TestProviderRefusesToStartOnADatabaseWithoutTheKeyTable(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the test drops a constraint
 	pool := newDB(t, nil)
-	if _, err := pool.Exec(context.Background(), `ALTER TABLE signing_keys DROP CONSTRAINT signing_keys_one_live`); err != nil {
+	if _, err := pool.Exec(context.Background(), `ALTER TABLE signing_keys DROP CONSTRAINT signing_keys_alg_status_key`); err != nil {
 		t.Fatal(err)
 	}
-	_, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(kek(t)))
-	if err == nil || !strings.Contains(err.Error(), "20261203000004_identity_signing_keys_index.sql") {
-		t.Errorf("%v", err)
-	}
-	if m := newModule(t, pool, nil); len(m.Resources()) != 5 { // user, session, api_key, invitation, login_identity
-		t.Error("a module without the provider lists the key resource")
-	}
-}
-
-// The publication wait lives only in the trigger of 20261216000000: a database whose trigger function is still the one of 20261212000000
-// (every file up to 20261215000000 applied) is refused at start, or a next key would sign at once.
-func TestTheStartRefusesADatabaseWithoutTheNotBeforeTrigger(t *testing.T) {
-	t.Parallel()
-	pgtest.Own(t) // the test puts an older function back
-	pool := newDB(t, nil)
-	old, err := fs.ReadFile(Migrations(), "20261212000000_identity_signing_key_fixed.sql")
+	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(context.Background(), string(old)); err != nil {
-		t.Fatal(err)
+	t.Cleanup(m.Close)
+	if app, err := startApp(m); err == nil || !strings.Contains(err.Error(), "signing_keys_alg_status_key") {
+		if app != nil {
+			app.Close()
+		}
+		t.Errorf("the start without the key's constraint: %v", err)
 	}
-	_, err = New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(kek(t)))
-	if err == nil || !strings.Contains(err.Error(), "20261231000000_identity_user_marks.sql") {
-		t.Errorf("%v", err)
+	for _, r := range newModule(t, pool, nil).Resources() {
+		if n := z0.ResourceName(r); n == "signing_key" || n == "signing_horizon" {
+			t.Errorf("a module without the provider lists %s", n)
+		}
 	}
 }
 

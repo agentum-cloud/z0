@@ -84,21 +84,21 @@ func TestPageForcedEnrol(t *testing.T) {
 	if rid != id {
 		t.Errorf("the page's request %q, want %q", rid, id)
 	}
-	if a.cookies[cookieSession] != "" || countWhere(t, p, "identity.token", `kind IN ('browser', 'access', 'refresh', 'code')`) != 0 {
+	if a.cookies[cookieSession] != "" || countWhere(t, p, "token", `kind IN ('browser', 'access', 'refresh', 'code')`) != 0 {
 		t.Fatalf("a login that must enrol made a session or a token: %v", a.cookies)
 	}
-	if n := countWhere(t, p, "identity.token", `kind = 'enrol' AND actor = $1 AND used_at IS NULL`, uid); n != 1 {
+	if n := countWhere(t, p, "token", `kind = 'enrol' AND actor_id = $1 AND used_at IS NULL`, uid); n != 1 {
 		t.Errorf("%d live enrol rows", n)
 	}
 	_, next := recoveryPage(t, a, a.enrol(id, ch, totpNow(t, p, secret), a.cookies[cookieCSRF]), id)
-	var amr []string
-	if err := p.QueryRow(t.Context(), `SELECT amr FROM identity.token WHERE digest = $1 AND kind = 'browser'`, digestOf(a.cookies[cookieSession])).Scan(&amr); err != nil || strings.Join(amr, " ") != "pwd otp mfa" {
+	var amr string
+	if err := p.QueryRow(t.Context(), `SELECT amr FROM token WHERE digest = $1 AND kind = 'browser'`, digestOf(a.cookies[cookieSession])).Scan(&amr); err != nil || amr != "pwd otp mfa" {
 		t.Fatalf("the session's amr: %v %v", amr, err)
 	}
-	if n := countWhere(t, p, "identity.mfa", `user_id = $1 AND identity.factor_on(user_id)`, uid); n != 1 {
+	if n := countWhere(t, p, "mfa", `user_id = $1 AND identity.factor_on(user_id)`, uid); n != 1 {
 		t.Errorf("%d confirmed factors", n)
 	}
-	if n := countWhere(t, p, "identity.token", `kind = 'enrol' AND used_at IS NULL`); n != 0 {
+	if n := countWhere(t, p, "token", `kind = 'enrol' AND used_at IS NULL`); n != 0 {
 		t.Errorf("%d live enrol rows after the code", n)
 	}
 	if w = next; w.Code != http.StatusOK {
@@ -136,7 +136,7 @@ func TestPageEnrolShowsRecoveryCodesOnce(t *testing.T) {
 	if len(slices.Compact(slices.Sorted(slices.Values(codes)))) != len(codes) {
 		t.Errorf("the codes are not distinct: %v", codes)
 	}
-	if n := countWhere(t, p, "identity.recovery", `used_at IS NULL`); n != len(codes) {
+	if n := countWhere(t, p, "recovery", `used_at IS NULL`); n != len(codes) {
 		t.Errorf("%d stored codes for %d shown", n, len(codes))
 	}
 	shows := func(w *httptest.ResponseRecorder) bool {
@@ -183,7 +183,7 @@ func TestPageEnrolWrongCode(t *testing.T) {
 		if ch2 != ch || !slices.Equal(again, secret) || !strings.Contains(w.Body.String(), `id="error"`) || a.cookies[cookieSession] != "" {
 			t.Fatalf("a wrong code: the page changed or a session was made: %d %s", w.Code, w.Body.String())
 		}
-		if n := countWhere(t, p, "identity.token", `kind = 'enrol' AND attempts = $1 AND used_at IS NULL`, i); n != 1 {
+		if n := countWhere(t, p, "token", `kind = 'enrol' AND attempts = $1 AND used_at IS NULL`, i); n != 1 {
 			t.Errorf("after %d wrong codes: %d rows with that many tries", i, n)
 		}
 	}
@@ -220,24 +220,6 @@ func TestPageEnrolSecretIsPerChallenge(t *testing.T) {
 	}
 }
 
-// With no key encryption key nobody enrols: the error page 503 at the login, no challenge, no session.
-func TestPageEnrolNoKEK(t *testing.T) {
-	t.Parallel()
-	m, p, through, _, _ := reuseApp(t, func(cfx) string { return personsNeedMFA })
-	c := oidcClient(t, p, nil)
-	signed(t, m, "ann@example.com", goodPassword, true)
-	m.opt.kek = nil
-	a := newAgent(t, m)
-	a.through = through
-	_, chal := pkce()
-	id := reqID(a.do("GET", authz(c, chal), nil))
-	w := a.login(id, "ann@example.com", goodPassword)
-	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), `id="totp_secret"`) || a.cookies[cookieSession] != "" ||
-		countWhere(t, p, "identity.token", `kind IN ('enrol', 'browser')`) != 0 {
-		t.Errorf("no key: %d %s", w.Code, w.Body.String())
-	}
-}
-
 // A browser session made before the rows asked for mfa, reused for a client they name, by a person with no factor: the enrolment page (S05 answered
 // access_denied); the first code replaces the session by one with mfa and the request goes on to its code.
 func TestAuthorizeReuseEnrol(t *testing.T) {
@@ -253,7 +235,7 @@ func TestAuthorizeReuseEnrol(t *testing.T) {
 	if a.cookies[cookieSession] == old {
 		t.Fatal("the first code did not replace the session")
 	}
-	if n := countWhere(t, p, "identity.token", `kind = 'browser' AND actor = $1 AND revoked_at IS NULL AND 'mfa' = ANY (amr)`, uid); n != 1 {
+	if n := countWhere(t, p, "token", `kind = 'browser' AND actor_id = $1 AND deleted_at IS NULL AND 'mfa' = ANY (string_to_array(amr, ' '))`, uid); n != 1 {
 		t.Errorf("%d live browser sessions with mfa", n)
 	}
 	if w = next; w.Code != http.StatusOK {
@@ -272,14 +254,14 @@ func TestAuthorizeReuseEnrolNeedsFreshLogin(t *testing.T) {
 	m, p, through, first, second := reuseApp(t, needMFAFor)
 	signed(t, m, "y@example.com", goodPassword, true)
 	a := loggedIn(t, m, through, first, "y@example.com")
-	exec(t, p, `UPDATE identity.token SET auth_time = now() - interval '11 minutes' WHERE kind = 'browser'`)
+	exec(t, p, `UPDATE token SET auth_time = now() - interval '11 minutes' WHERE kind = 'browser'`)
 	_, chal := pkce()
 	w := a.do("GET", authz(second, chal), nil)
 	loc, _ := url.Parse(w.Header().Get("Location"))
 	if w.Code != http.StatusSeeOther || loc == nil || loc.Path != loginPath || strings.Contains(w.Body.String(), `id="totp_secret"`) {
 		t.Fatalf("a stale session with no factor: want the login page, got %d %s %s", w.Code, w.Header().Get("Location"), w.Body.String())
 	}
-	if n := countWhere(t, p, "identity.token", `kind = 'enrol'`); n != 0 {
+	if n := countWhere(t, p, "token", `kind = 'enrol'`); n != 0 {
 		t.Errorf("%d enrol rows made on a stale session", n)
 	}
 	// the password is no refusal at the login (the rows name the client), so the login goes on to the consent route, which finds the session fresh
@@ -307,10 +289,10 @@ func TestPageEnrolCSRF(t *testing.T) {
 	if w := a.do("POST", "/mfa", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "challenge": {ch}, "code": {code}}); w.Code != http.StatusUnauthorized || a.cookies[cookieSession] != "" {
 		t.Errorf("the enrol challenge as a second step: %d", w.Code)
 	}
-	if n := countWhere(t, p, "identity.token", `kind = 'enrol' AND attempts = 0 AND used_at IS NULL`); n != 1 {
+	if n := countWhere(t, p, "token", `kind = 'enrol' AND attempts = 0 AND used_at IS NULL`); n != 1 {
 		t.Errorf("the challenge was touched: %d untouched rows", n)
 	}
-	if n := countWhere(t, p, "identity.mfa", `identity.factor_on(user_id)`); n != 0 {
+	if n := countWhere(t, p, "mfa", `identity.factor_on(user_id)`); n != 0 {
 		t.Errorf("%d factors confirmed", n)
 	}
 }

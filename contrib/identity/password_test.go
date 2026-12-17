@@ -116,13 +116,13 @@ func TestRehashOnLogin(t *testing.T) {
 	id := signed(t, m, "ann@example.com", goodPassword, true)
 	old := oldHash(t, m.hash, goodPassword, 8192, 1)
 	set := func(h string) {
-		if _, err := m.pool.Exec(context.Background(), `UPDATE identity.password SET hash = $1 WHERE user_id = $2`, h, id); err != nil {
+		if _, err := m.pool.Exec(context.Background(), `UPDATE password SET hash = $1 WHERE user_id = $2`, h, id); err != nil {
 			t.Fatal(err)
 		}
 	}
 	stored := func() string {
 		var s string
-		if err := m.pool.QueryRow(context.Background(), `SELECT hash FROM identity.password WHERE user_id = $1`, id).Scan(&s); err != nil {
+		if err := m.pool.QueryRow(context.Background(), `SELECT hash FROM password WHERE user_id = $1`, id).Scan(&s); err != nil {
 			t.Fatal(err)
 		}
 		return s
@@ -313,11 +313,11 @@ func TestNoHashInOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stored string
-	if err := m.pool.QueryRow(context.Background(), `SELECT hash FROM identity.password`).Scan(&stored); err != nil {
+	if err := m.pool.QueryRow(context.Background(), `SELECT hash FROM password`).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
 	old := oldHash(t, m.hash, secret, 8192, 1)
-	if _, err := m.pool.Exec(context.Background(), `UPDATE identity.password SET hash = $1`, old); err != nil {
+	if _, err := m.pool.Exec(context.Background(), `UPDATE password SET hash = $1`, old); err != nil {
 		t.Fatal(err)
 	}
 	for _, pw := range []string{secret, "wrong password!", secret} { // the first rehashes
@@ -325,12 +325,12 @@ func TestNoHashInOutput(t *testing.T) {
 		grab(c, b, h)
 	}
 	hostile := phcOf(1<<32-1, 2, 1, 16, 32)
-	if _, err := m.pool.Exec(context.Background(), `UPDATE identity.password SET hash = $1`, hostile); err != nil {
+	if _, err := m.pool.Exec(context.Background(), `UPDATE password SET hash = $1`, hostile); err != nil {
 		t.Fatal(err)
 	}
 	c, b, h = post(m, "/auth/login", "192.0.2.3:1", cr("ann@example.com", secret))
 	grab(c, b, h)
-	if _, err := m.pool.Exec(context.Background(), `UPDATE identity.password SET hash = $1`, old); err != nil {
+	if _, err := m.pool.Exec(context.Background(), `UPDATE password SET hash = $1`, old); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()

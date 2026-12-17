@@ -62,9 +62,9 @@ func keyHeard() z0.Option { return heard("keys", "signing_key") }
 
 // rowsInForce puts the rows of the app (grantSeed: the module's rows of the grants and of the keys) in force over pool and makes no key: the
 // state of a database whose first start was another app's, before replicas start together.
-func rowsInForce(t *testing.T, pool *pgxpool.Pool, k []byte) {
+func rowsInForce(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(k))
+	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func rowsInForce(t *testing.T, pool *pgxpool.Pool, k []byte) {
 func TestTheStartMakesTheFirstKeyThroughTheEngine(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
-	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(kek(t)))
+	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestTheFirstKeySignsAtOnceWithTheHostClockAhead(t *testing.T) {
 			t.Parallel()
 			pool := hostAhead(t, newDB(t, nil), lead)
 			m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"},
-				WithKeyEncryptionKey(kek(t)), WithSigningAlgorithms("ES256", "RS256"))
+				WithSigningAlgorithms("ES256", "RS256"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -218,8 +218,7 @@ func TestReplicasStartingTogetherMakeOneActiveKeyThroughTheEngine(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			pool := newDB(t, nil)
-			k := kek(t)
-			rowsInForce(t, pool, k)
+			rowsInForce(t, pool)
 			var wg sync.WaitGroup
 			errs := make(chan error, n)
 			apps := make(chan *z0.App, n)
@@ -227,7 +226,7 @@ func TestReplicasStartingTogetherMakeOneActiveKeyThroughTheEngine(t *testing.T) 
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(k))
+					m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"})
 					if err == nil {
 						t.Cleanup(m.Close)
 						var app *z0.App
@@ -274,8 +273,7 @@ func TestFirstKeyStartSurvivesSlowDeadlocks(t *testing.T) {
 	pgtest.Own(t) // the test adds a trigger
 	pool := newDB(t, nil)
 	ctx := context.Background()
-	k := kek(t)
-	rowsInForce(t, pool, k)
+	rowsInForce(t, pool)
 	for _, q := range []string{
 		`CREATE SEQUENCE slow_deadlocks`,
 		`CREATE FUNCTION slow_deadlock() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
@@ -286,7 +284,7 @@ func TestFirstKeyStartSurvivesSlowDeadlocks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m, err := New(ctx, pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(k))
+	m, err := New(ctx, pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,13 +311,12 @@ func TestFirstKeyStartSurvivesSlowDeadlocks(t *testing.T) {
 func TestAnAlgorithmAddedLaterStartsWithItsNextKeyPublishedAndUnsigned(t *testing.T) {
 	pool := newDB(t, nil)
 	ctx := context.Background()
-	k := kek(t)
-	first := provider(t, pool, "https://id.example.com", WithKeyEncryptionKey(k)) // RS256 alone, its key active
-	if w := get(first, "/.well-known/jwks.json"); w.Code != 200 {                 // the first sight of the max-age: the horizon row is written
+	first := provider(t, pool, "https://id.example.com")          // RS256 alone, its key active
+	if w := get(first, "/.well-known/jwks.json"); w.Code != 200 { // the first sight of the max-age: the horizon row is written
 		t.Fatalf("the JWKS answers %d", w.Code)
 	}
 	logs := logInto(t)
-	late, err := New(ctx, pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(k), WithSigningAlgorithms("RS256", "ES256"))
+	late, err := New(ctx, pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithSigningAlgorithms("RS256", "ES256"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,9 +378,8 @@ func TestAnAlgorithmAddedLaterStartsWithItsNextKeyPublishedAndUnsigned(t *testin
 func TestTheStartRotatesTheNextKeyAReplicaLeft(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
-	k := kek(t)
-	rowsInForce(t, pool, k)
-	left, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(k), WithJWKSMaxAge(0))
+	rowsInForce(t, pool)
+	left, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithJWKSMaxAge(0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +395,7 @@ func TestTheStartRotatesTheNextKeyAReplicaLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(10 * time.Millisecond)
-	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithKeyEncryptionKey(k), WithJWKSMaxAge(0))
+	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithJWKSMaxAge(0))
 	if err != nil {
 		t.Fatal(err)
 	}

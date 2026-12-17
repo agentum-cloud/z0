@@ -150,7 +150,7 @@ func TestEngineJudgesTheMint(t *testing.T) {
 		t.Error("a key made a key")
 	}
 	// the rows allow, and the trigger keeps its bound: no scope the minter's token lacks (a narrowed login is checked, so it names the scopes of the create)
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(ctx, `UPDATE token SET scopes = 'notes:read api_keys:create api_keys:activate' WHERE kind = 'access'`)
 	if c, out := post(acc, keyBody("agent", "notes:write")); c != 422 {
 		t.Errorf("a wider key: %d %v", c, out)
 	}
@@ -220,11 +220,11 @@ func TestEngineTheMinterChangesBetweenTheVerifyAndTheWrite(t *testing.T) {
 	k := &keyRules{}
 	r := engineRig(t, k)
 	for i, kill := range []string{
-		`UPDATE identity.token SET revoked_at = now()`,
-		`DELETE FROM identity.token WHERE kind = 'access'`, // no record of the minter
-		`UPDATE identity.token SET expires_at = now() - interval '1 second'`,
+		`UPDATE token SET deleted_at = now()`,
+		`DELETE FROM token WHERE kind = 'access'`, // no record of the minter
+		`UPDATE token SET expires_at = now() - interval '1 second'`,
 		`UPDATE users SET disabled_at = now()`,
-		`UPDATE identity.token SET scopes = '{notes:read}'`,
+		`UPDATE token SET scopes = 'notes:read'`,
 	} {
 		_, tk := r.user(t, "u"+string(rune('a'+i))+"@example.com")
 		var once sync.Once

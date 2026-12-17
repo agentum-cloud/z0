@@ -30,8 +30,11 @@ type grant struct {
 	authTime      *time.Time // nil: now, a login
 	// who the tokens are for: kind is "person" for a login; via, client and grantID are "" when none (the row stores NULL)
 	kind, via, client, grantID string
-	public                     bool     // the client has no secret: its tokens live shorter
-	narrowed                   []string // a refresh that asked for fewer scopes: the access token carries these, the new refresh token keeps scopes (RFC 6749 6)
+	// the parents the rows name besides the user: a login's session record (session, its family), a client's row (clientRow, "" for a client of a
+	// metadata document, which has none)
+	session, clientRow string
+	public             bool     // the client has no secret: its tokens live shorter
+	narrowed           []string // a refresh that asked for fewer scopes: the access token carries these, the new refresh token keeps scopes (RFC 6749 6)
 }
 
 // pair is an access and a refresh token, as the client gets them.
@@ -41,41 +44,77 @@ type pair struct {
 	scopes          []string
 }
 
-// The two issuing statements insert only for a user who can act, at an instant above the user's cut S (see errCannotAct): the answer with no row is
-// errCannotAct (see wrote).
+// The issuing statements insert only for a user who can act, at an instant above the user's cut S (see errCannotAct), and only while every parent
+// the row names is live, read in the same statement (P1b Go-must 6, Reference.raw_put_preserves): a login's session record, a client's grant and
+// its client's row. Under SERIALIZABLE an issue and a parent's delete (its cascade into token) conflict, and the one that runs again finds the
+// other's commit. The answer with no row is errCannotAct (see wrote). created_at is the instant of the request (z0.At): the one clock of the marks,
+// so a login right after a mark is above it whatever the database's clock says; expiry stays on now(). A refresh token ends at the idle limit, or,
+// at the latest, absolute after the login (auth_time is copied by every refresh): its expiry is capped by both (Tokens hexp).
 const (
-	// created_at is the instant of the request (z0.At, $13 and $14): the one clock of the marks, so a login right after a mark is above it whatever
-	// the database's clock says; expiry stays on now().
-	insAccess = `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id, created_at)
-		SELECT $1, gen_random_uuid(), 'access', $2, $3, $4, $5, COALESCE($6::timestamptz, now()), $7, now() + $8::float8 * interval '1 second',
-		  $9, NULLIF($10::text, ''), NULLIF($11::text, ''), NULLIF($12::text, '')::uuid, $13
-		WHERE identity.can_act($3::uuid) AND $13::timestamptz > identity.cut('S', $3::uuid)`
-	// The refresh token ends at the idle limit, or, at the latest, absolute after the login (auth_time is copied by every refresh).
-	insRefresh = `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, grant_id, created_at)
-		SELECT $1, gen_random_uuid(), 'refresh', $2, $3, $4, $5, COALESCE($6::timestamptz, now()), $7,
-		  LEAST(now() + $8::float8 * interval '1 second', COALESCE($6::timestamptz, now()) + $9::float8 * interval '1 second'),
-		  $10, NULLIF($11::text, ''), NULLIF($12::text, ''), NULLIF($13::text, '')::uuid, $14
-		WHERE identity.can_act($3::uuid) AND $14::timestamptz > identity.cut('S', $3::uuid)`
+	// a login's pair: $4 its session record
+	insAccess = `INSERT INTO token (digest, kind, family, actor_id, session_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, created_at)
+		SELECT $1, 'access', $2, $3, $4, $5, $6, COALESCE($7::timestamptz, now()), $8, now() + $9::float8 * interval '1 second', $10, NULLIF($11::text, ''), $12
+		WHERE identity.can_act($3::uuid) AND $12::timestamptz > identity.cut('S', $3::uuid)
+		  AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = $4::uuid AND s.deleted_at IS NULL)`
+	insRefresh = `INSERT INTO token (digest, kind, family, actor_id, session_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, created_at)
+		SELECT $1, 'refresh', $2, $3, $4, $5, $6, COALESCE($7::timestamptz, now()), $8,
+		  LEAST(now() + $9::float8 * interval '1 second', COALESCE($7::timestamptz, now()) + $10::float8 * interval '1 second'), $11, NULLIF($12::text, ''), $13
+		WHERE identity.can_act($3::uuid) AND $13::timestamptz > identity.cut('S', $3::uuid)
+		  AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = $4::uuid AND s.deleted_at IS NULL)`
+	// a client's pair (the provider's): $4 its grant and $5 its client's row, each NULL for none (client credentials have no grant, a client of a
+	// metadata document no row); $13 the client's public id
+	insClientAccess = `INSERT INTO token (digest, kind, family, actor_id, grant_id, oauth_client_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, created_at)
+		SELECT $1, 'access', $2, $3, $4, $5, $6, $7, COALESCE($8::timestamptz, now()), $9, now() + $10::float8 * interval '1 second', $11, NULLIF($12::text, ''), $13, $14
+		WHERE identity.can_act($3::uuid) AND $14::timestamptz > identity.cut('S', $3::uuid) AND ` + parentsLive
+	insClientRefresh = `INSERT INTO token (digest, kind, family, actor_id, grant_id, oauth_client_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, created_at)
+		SELECT $1, 'refresh', $2, $3, $4, $5, $6, $7, COALESCE($8::timestamptz, now()), $9,
+		  LEAST(now() + $10::float8 * interval '1 second', COALESCE($8::timestamptz, now()) + $11::float8 * interval '1 second'), $12, NULLIF($13::text, ''), $14, $15
+		WHERE identity.can_act($3::uuid) AND $15::timestamptz > identity.cut('S', $3::uuid) AND ` + parentsLive
+	// parentsLive reads the grant ($4) and the client's row ($5) a client's token names, live
+	parentsLive = `($4::uuid IS NULL OR EXISTS (SELECT 1 FROM oauth_grants g WHERE g.id = $4::uuid AND g.revoked_at IS NULL AND g.deleted_at IS NULL))
+		  AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM oauth_clients c WHERE c.id = $5::uuid AND c.deleted_at IS NULL))`
 )
 
+// endStamp is the stamp of a token's end, its soft delete: the instant, and who ended it (z0.actor of the transaction, NULL for none). A revoke, a
+// rotation's use, a logout and the prune each write it, only on a row that is live (AND deleted_at IS NULL), so a second end writes nothing; no
+// statement of the module clears it (a token is never restored).
+// Law: IdentityPredicates.cascade_is_revoke
+const endStamp = `deleted_at = now(), deleted_by = NULLIF(current_setting('z0.actor', true), '')`
+
 const (
-	// The rotation: ONE statement, so that of two that read the same token one writes. The parent is a live row (identity.session_live: not revoked
-	// or expired, its user can act, made above the user's cut S): a refresh whose parent is cut is refused, so a family never outlives a mark.
-	rotateSQL = `UPDATE identity.token t SET used_at = now()
+	// The rotation: ONE statement, so that of two that read the same token one writes. The parent is a live row (identity.session_live: not ended
+	// or expired, its user can act, made above the user's cut S): a refresh whose parent is cut is refused, so a family never outlives a mark. Its
+	// use ENDS it, in the same statement (Tokens.markUsed: used_at and deleted_at), and the new pair copies its family, session record, grant and
+	// client.
+	// Law: IdentityPredicates.rotate_ends_presented
+	rotateSQL = `UPDATE token t SET used_at = now(), ` + endStamp + `
 		WHERE t.digest = $1 AND t.kind = 'refresh' AND t.used_at IS NULL AND t.client_id IS NOT DISTINCT FROM NULLIF($2::text, '')
 		  AND identity.session_live(t, NULL)
-		RETURNING t.family::text, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr,
-		  t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), coalesce(t.grant_id::text, '')`
-	// A token that is used and still live was presented again: its family is stolen, or a client raced itself (RFC 9700 4.14.2, ASVS 5.0
-	// V10.4.5). $2 is the grace in seconds, NULL for none: only an authenticated confidential client has one (a request may be a lost answer
-	// it retries), and where there is none there is no time comparison at all, so a reuse in the same instant revokes too.
-	reuseSQL = `SELECT family::text FROM identity.token
+		RETURNING t.id::text, t.family, t.actor_id::text, t.scopes, t.audience, t.auth_time, t.amr,
+		  t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), coalesce(t.session_id::text, '')`
+	// rotateParents is what a client's rotated pair copies of its parent ($1 the id): the grant and the client's row (the provider's columns).
+	rotateParents = `SELECT coalesce(grant_id::text, ''), coalesce(oauth_client_id::text, '') FROM token WHERE id = $1`
+	// A token that is used and still unexpired was presented again: its family is stolen, or a client raced itself (RFC 9700 4.14.2, ASVS 5.0
+	// V10.4.5). The row is read by its digest WHATEVER its end mark, since its use ended it (Tokens.found; a read as the verifiers read would never
+	// see it: Tokens.use_deleted_blinds_reuse); a row ended with no use (its family revoked first) is not read. $2 is the grace in seconds, NULL
+	// for none: only an authenticated confidential client has one (a request may be a lost answer it retries), and where there is none there is
+	// no time comparison at all, so a reuse in the same instant revokes too.
+	// Law: Tokens.reuse_revokes
+	reuseSQL = `SELECT family FROM token
 		WHERE digest = $1 AND kind = 'refresh' AND used_at IS NOT NULL AND ($2::float8 IS NULL OR used_at + $2::float8 * interval '1 second' < now())
-		  AND revoked_at IS NULL AND expires_at > now() AND client_id IS NOT DISTINCT FROM NULLIF($3::text, '')`
+		  AND expires_at > now() AND client_id IS NOT DISTINCT FROM NULLIF($3::text, '')`
 	// revokeFamily is the ONE end of a family of tokens ($1): a reuse, a refused refresh, a dead grant, the revoke of a token that ends its family. The
-	// trigger identity.session_settle ends the family's session record in the same transaction.
-	revokeFamily = `UPDATE identity.token SET revoked_at = now() WHERE family = $1::uuid AND revoked_at IS NULL`
+	// trigger identity.session_settle ends the family's session record in the same transaction. A family ended already writes nothing.
+	revokeFamily = `UPDATE token SET ` + endStamp + ` WHERE family = $1 AND deleted_at IS NULL`
 )
+
+// orNull is s, or NULL for "": an optional parent of a row.
+func orNull(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
 
 // offlineConsented says the grant of a client's tokens holds offline_access: the ONE condition of a refresh token for a client. A grant holds it
 // only (a) when a consent page that named it (the words "stay connected", with the refresh lifetimes) was approved, or (b) for a client the
@@ -93,7 +132,15 @@ func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []strin
 	if g.narrowed != nil {
 		accScopes = g.narrowed
 	}
-	if err := wrote(tx.Exec(ctx, insAccess, accD, g.family, g.actor, accScopes, aud, g.authTime, g.amr, ttl.Seconds(), g.kind, g.via, g.client, g.grantID, z0.At(ctx))); err != nil {
+	at := z0.At(ctx)
+	var err error
+	if g.client == "" {
+		err = wrote(tx.Exec(ctx, insAccess, accD, g.family, g.actor, g.session, list(accScopes), list(aud), g.authTime, list(g.amr), ttl.Seconds(), g.kind, g.via, at))
+	} else {
+		err = wrote(tx.Exec(ctx, insClientAccess, accD, g.family, g.actor, orNull(g.grantID), orNull(g.clientRow), list(accScopes), list(aud), g.authTime, list(g.amr),
+			ttl.Seconds(), g.kind, g.via, g.client, at))
+	}
+	if err != nil {
 		return pair{}, err
 	}
 	// A client's token comes with a refresh token only when the grant holds offline_access (RFC 9700 4.14.2, OIDC Core 11); a login's always does.
@@ -102,8 +149,13 @@ func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []strin
 	}
 	ref, refD := newToken(prefixRefresh)
 	idle, abs := m.capped(ctx, m.refreshIdle(ctx), g.public, m.life.publicIdle), m.capped(ctx, m.refreshAbsolute(ctx), g.public, m.life.publicAbsolute)
-	if err := wrote(tx.Exec(ctx, insRefresh, refD, g.family, g.actor, g.scopes, g.aud, g.authTime, g.amr, idle.Seconds(), abs.Seconds(),
-		g.kind, g.via, g.client, g.grantID, z0.At(ctx))); err != nil {
+	if g.client == "" {
+		err = wrote(tx.Exec(ctx, insRefresh, refD, g.family, g.actor, g.session, list(g.scopes), list(g.aud), g.authTime, list(g.amr), idle.Seconds(), abs.Seconds(), g.kind, g.via, at))
+	} else {
+		err = wrote(tx.Exec(ctx, insClientRefresh, refD, g.family, g.actor, orNull(g.grantID), orNull(g.clientRow), list(g.scopes), list(g.aud), g.authTime, list(g.amr),
+			idle.Seconds(), abs.Seconds(), g.kind, g.via, g.client, at))
+	}
+	if err != nil {
 		return pair{}, err
 	}
 	return pair{acc, ref, ttl, accScopes}, nil
@@ -146,8 +198,8 @@ func (m *Module) issueLogin(dtx z0.Tx, user string, amr []string, ttl time.Durat
 	return "", enrol, err
 }
 
-// pairWriter is the write of a login that issues a pair of tokens of the family fam: the rows of session are asked first, then insertPair
-// stores the pair in *p, with every scope the module has and both audiences, then the record of the session is made (id = fam).
+// pairWriter is the write of a login that issues a pair of tokens of the family fam: the rows of session are asked first, then the record of
+// the session is made (id = fam), then insertPair stores the pair in *p, naming the record, with every scope the module has and both audiences.
 //
 // Law: SessionRecord.record_only_by_issue
 func (m *Module) pairWriter(fam string, p *pair) func(dtx z0.Tx, actor string, amr []string) error {
@@ -156,18 +208,20 @@ func (m *Module) pairWriter(fam string, p *pair) func(dtx z0.Tx, actor string, a
 		if e = m.askSession(ctx, tx, personAsk(actor, amr)); e != nil {
 			return e
 		}
-		g := grant{family: fam, actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: amr, kind: string(z0.KindPerson)}
-		if *p, e = m.insertPair(ctx, tx, g, g.aud); e != nil {
+		if e = recordSession(dtx, fam, actor, sessionLogin); e != nil {
 			return e
 		}
-		return recordSession(dtx, fam, actor, sessionLogin)
+		g := grant{family: fam, session: fam, actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: amr, kind: string(z0.KindPerson)}
+		*p, e = m.insertPair(ctx, tx, g, g.aud)
+		return e
 	}
 }
 
-// recordSession makes the record of the session of the family fam, in the transaction that issued its tokens (the trigger of the table reads
-// them). The module's own row lets it (z0.Handler.Needs), and the Hook of Session refuses any other maker.
+// recordSession makes the record of the session of the family fam, in the transaction that issues its tokens, before them: they name it
+// (token.session_id), and the trigger identity.session_settle keeps it with them (their end, their methods; at the commit). The module's own
+// row lets it (z0.Handler.Needs), and the Hook of Session refuses any other maker.
 func recordSession(dtx z0.Tx, fam, user, kind string) error {
-	//z0vet:clock the session record's auth_time: the request's instant, the one clock of the marks; the now() comparisons are of identity.token's auth_time
+	//z0vet:clock the session record's auth_time: the request's instant, the one clock of the marks; the now() comparisons are of the token rows' auth_time
 	_, err := dtx.Create("session", map[string]any{"id": fam, "user_id": user, "kind": kind, "auth_time": z0.At(dtx.Context()).UTC().Format(time.RFC3339Nano)})
 	return err
 }
@@ -202,8 +256,13 @@ func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string,
 		p, refused, reused = pair{}, "", ""
 		var g grant
 		var at time.Time
-		e := tx.QueryRow(ctx, rotateSQL, d, clientID).Scan(&g.family, &g.actor, &g.scopes, &g.aud, &at, &g.amr, &g.kind, &g.via, &g.client, &g.grantID)
+		var parent, scopes, aud, amr string
+		e := tx.QueryRow(ctx, rotateSQL, d, clientID).Scan(&parent, &g.family, &g.actor, &scopes, &aud, &at, &amr, &g.kind, &g.via, &g.client, &g.session)
+		if e == nil && g.client != "" { // a client's family: its grant and its client's row, which the pair names as the parent did
+			e = tx.QueryRow(ctx, rotateParents, parent).Scan(&g.grantID, &g.clientRow)
+		}
 		if e == nil {
+			g.scopes, g.aud, g.amr = strings.Fields(scopes), strings.Fields(aud), strings.Fields(amr)
 			g.authTime = &at // a refresh is not a login: the instant and the methods of the parent stay
 			if g.grantID != "" {
 				// A client's family is judged again, in THIS transaction, by what the client and the grant are now: the ceiling that was
@@ -252,9 +311,11 @@ func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string,
 		refused = "invalid_grant"
 		var fam string
 		switch e = tx.QueryRow(ctx, reuseSQL, d, grace, clientID).Scan(&fam); {
-		case e == nil: // the revoke commits although the answer is a refusal
-			reused = fam
-			_, e = tx.Exec(ctx, revokeFamily, fam)
+		case e == nil: // the revoke commits although the answer is a refusal; a family ended already writes nothing
+			tag, e := tx.Exec(ctx, revokeFamily, fam)
+			if tag.RowsAffected() > 0 {
+				reused = fam
+			}
 			return e
 		case errors.Is(e, pgx.ErrNoRows):
 			return nil
@@ -389,11 +450,11 @@ var errNotTheirs = errors.New("identity: the token was issued to another client"
 // client's asked by a login, a key asked by a client) changes nothing and is errNotTheirs: the token is 256 bits and only an
 // authenticated client or the holder of a login can ask, so the answer tells a guesser nothing it can use.
 func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended bool, err error) {
-	var digest any = digestOf(token)
+	digest := digestOf(token)
 	var find string // find reads (owner, what to end); revokeFamily ends it
 	switch {
 	case shaped(token, prefixRefresh), shaped(token, prefixAccess):
-		find = `SELECT client_id, kind = 'access' AND client_id IS NOT NULL, family::text FROM identity.token WHERE digest = $1`
+		find = `SELECT client_id, kind = 'access' AND client_id IS NOT NULL, family FROM token WHERE digest = $1`
 	case shaped(token, prefixKey):
 		return m.revokeKey(ctx, token, clientID)
 	default:
@@ -416,7 +477,7 @@ func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended
 		var tag pgconn.CommandTag
 		var err error
 		if one {
-			tag, err = tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE digest = $1 AND revoked_at IS NULL`, digest)
+			tag, err = tx.Exec(ctx, `UPDATE token SET `+endStamp+` WHERE digest = $1 AND deleted_at IS NULL`, digest)
 		} else {
 			tag, err = tx.Exec(ctx, revokeFamily, what)
 		}
@@ -463,17 +524,17 @@ func (m *Module) revokeKey(ctx context.Context, token, clientID string) (ended b
 // the login families (access, refresh, browser) with a row that was live (identity.session_live, idle the browser's idle limit in seconds), the pending
 // rows not counted.
 func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string, idle float64) (ended int, err error) {
-	err = tx.QueryRow(ctx, `WITH live AS (SELECT DISTINCT t.family FROM identity.token t WHERE t.actor = $1 AND t.family::text <> $2 AND t.client_id IS NULL
+	err = tx.QueryRow(ctx, `WITH live AS (SELECT DISTINCT t.family FROM token t WHERE t.actor_id = $1 AND t.family <> $2 AND t.client_id IS NULL
 			AND t.kind IN ('access', 'refresh', 'browser') AND identity.session_live(t, $3)),
-		r AS (UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND family::text <> $2 AND client_id IS NULL AND revoked_at IS NULL RETURNING 1)
+		r AS (UPDATE token SET `+endStamp+` WHERE actor_id = $1 AND family <> $2 AND client_id IS NULL AND deleted_at IS NULL RETURNING 1)
 		SELECT count(*) FROM live`, userID, familyID, idle).Scan(&ended)
 	return ended, err
 }
 
 // revokeClientTokens revokes, in tx, every live token an application holds for a user (client_id set): a password change ends the consents, and with
-// them every token an application holds, a code too (the grant delete of [Module.cutRows] and its trigger grant_ended only tidy what this already ended).
+// them every token an application holds, a code too (the grant delete of [Module.cutRows] and its cascade into token only tidy what this already ended).
 func revokeClientTokens(ctx context.Context, tx pgx.Tx, userID string) error {
-	_, err := tx.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND client_id IS NOT NULL AND revoked_at IS NULL`, userID)
+	_, err := tx.Exec(ctx, `UPDATE token SET `+endStamp+` WHERE actor_id = $1 AND client_id IS NOT NULL AND deleted_at IS NULL`, userID)
 	return err
 }
 
@@ -482,13 +543,12 @@ func revokeClientTokens(ctx context.Context, tx pgx.Tx, userID string) error {
 // try that has outlasted the budget is never run again, so a conflict with any other writer would end the whole prune.
 const pruneBudget = startupBudget
 
-// prune is the module's job, the Plugin.Prune of the app's hourly loop (core calls it on every instance, with the context of the app): it deletes
-// the tokens that have expired, found by their expiry (an index), the authorization requests that have expired (consumed or not), the digests of the proofs of a door that have ended, and deletes the keys that have expired or that a change of their owner's credentials left, the session records whose family has lapsed,
+// prune is the module's job, the Plugin.Prune of the app's hourly loop (core calls it on every instance, with the context of the app): it ends
+// (soft-deletes) the tokens that have expired, found by their expiry (an index), deletes the authorization requests that have expired (consumed or not), the digests of the proofs of a door that have ended, and deletes the keys that have expired or that a change of their owner's credentials left, the session records whose family has lapsed,
 // and the registered clients nobody uses (as the module, through the engine, see pruneKeys and pruneClients; the rows stay, soft-deleted), one
 // statement for each table of the module and one transaction for each resource, and returns how many; the
-// windows are the settings of the module, and the scheduled rotation of the signing keys runs after it (rotateDue). It never deletes a live token: a token is live until its
-// expires_at, a refresh token that was used stays until then so that its reuse is still seen, and a revoked token stays until its own
-// expiry. A provider's registered clients go through the engine, as the module
+// windows are the settings of the module, and the scheduled rotation of the signing keys runs after it (rotateDue). It never ends a live token, and no
+// token row leaves the table here: core's retention erases an ended row after erase_after@token. A provider's registered clients go through the engine, as the module
 // (z0.Do, one outbox row each, the app's row for $request.handler = identity): a row of the app that refuses the delete makes prune return the
 // error with the clients left, and the next hour tries again. The steps are independent: each runs whatever an earlier one returned (a row of the app
 // that refuses the delete of one expired key must not stop the scheduled rotation, hour after hour), and the error is the join of the steps' own, each
@@ -501,24 +561,33 @@ func (m *Module) prune(ctx context.Context) (total int64, err error) {
 			err = errors.Join(err, fmt.Errorf("%s: %w", name, e))
 		}
 	}
-	for _, s := range []struct{ name, query string }{
-		{"tokens", `DELETE FROM identity.token WHERE expires_at <= now()`},
-		{"authorization requests", `DELETE FROM identity.auth_request WHERE expires_at <= now()`},
+	// the session records first: a record whose family lapsed is deleted through the engine (its outbox row), its cascade ending its expired
+	// tokens; the tokens' own step after it ends the rest (a record that a token's end settles is ended with no outbox row)
+	step("sessions", func() (int64, error) {
+		return m.pruneLive(ctx, "sessions", "session", sessionsToPrune, m.prov.browserIdle.Get(ctx).Seconds())
+	})
+	rows := []struct{ name, query string }{
+		// a token that expired is ended (soft-deleted), never removed: it leaves the table only by core's erase after erase_after@token, so a used
+		// refresh row is kept for the reuse check until its family's end (P1b Go-must 8, Tokens.erase_window_keeps_reuse)
+		{"tokens", `UPDATE token SET ` + endStamp + ` WHERE expires_at <= now() AND deleted_at IS NULL`},
 		// a proof of a door whose end has passed is refused by its own end: its digest is no more needed
-		{"proofs", `DELETE FROM identity.proof_used WHERE expires_at <= now()`},
-		// a client metadata document past its use stays while a grant or a live token stands on it: its redirect addresses are what a document that
-		// returns is compared with
-		{"client metadata documents", deadDocuments},
-		// who registered a client that is gone
-		{"registrations", `DELETE FROM identity.registration r WHERE NOT EXISTS (SELECT 1 FROM public.oauth_clients c WHERE c.client_id = r.client_id AND c.deleted_at IS NULL)`},
-	} {
+		{"proofs", `DELETE FROM proof_used WHERE expires_at <= now()`},
+	}
+	if m.provider() {
+		rows = append(rows, []struct{ name, query string }{
+			{"authorization requests", `DELETE FROM auth_request WHERE expires_at <= now()`},
+			// a client metadata document past its use stays while a grant or a live token stands on it: its redirect addresses are what a document that
+			// returns is compared with
+			{"client metadata documents", deadDocuments},
+			// who registered a client that is gone
+			{"registrations", `DELETE FROM registration r WHERE NOT EXISTS (SELECT 1 FROM public.oauth_clients c WHERE c.client_id = r.client_id AND c.deleted_at IS NULL)`},
+		}...)
+	}
+	for _, s := range rows {
 		step(s.name, func() (int64, error) { return m.pruneRows(ctx, s.query) })
 	}
 	step("keys", func() (int64, error) { return m.pruneKeys(ctx) })
 	step("links", func() (int64, error) { return m.pruneLinks(ctx) })
-	step("sessions", func() (int64, error) {
-		return m.pruneLive(ctx, "sessions", "session", sessionsToPrune, m.prov.browserIdle.Get(ctx).Seconds())
-	})
 	if m.provider() {
 		step("grants", func() (int64, error) { return m.pruneLive(ctx, "oauth_grants", "oauth_grant", grantsToPrune) })
 	}
@@ -557,11 +626,12 @@ const linksToPrune = `created_at <= identity.cut('K', login_identities.user_id)`
 const grantsToPrune = `revoked_at IS NULL AND updated_at <= identity.cut('K', oauth_grants.actor_id)`
 
 // sessionsToPrune picks the live session records Prune deletes: every one whose family has no live row (identity.session_live, $1 the browser's idle
-// limit as the prune reads it): a family that lapsed, timed out unused or whose rows the prune of the tokens deleted. A family ended by a write has its
-// record ended in that write's transaction (identity.session_settle); one that timed out or expired with no write stays on the resource's list, refused by
-// every verifier, until this prune.
+// limit as the prune reads it): a family that lapsed, a browser session idle past its limit (round table 102, A5: then off the list) or whose rows
+// the prune of the tokens ended. A family ended by a write has its record ended in that write's transaction (identity.session_settle); one that timed
+// out or expired with no write stays on the resource's list, refused by every verifier, until this prune. A record a live token names is never
+// deleted here.
 // Law: IdentityPredicates.prune_leaves_live
-const sessionsToPrune = `NOT EXISTS (SELECT 1 FROM identity.token t WHERE t.family = sessions.id AND identity.session_live(t, $1))`
+const sessionsToPrune = `NOT EXISTS (SELECT 1 FROM token t WHERE t.session_id = sessions.id AND identity.session_live(t, $1))`
 
 // pruneLinks is pruneKeys for the links a credential change left.
 func (m *Module) pruneLinks(ctx context.Context) (int64, error) {

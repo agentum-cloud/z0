@@ -19,7 +19,7 @@ func TestTheFirstSightStartsTheHorizon(t *testing.T) {
 	if c, _, h := r.do(t, "GET", "/.well-known/jwks.json", "", ""); c != 200 || h.Get("Cache-Control") != "public, max-age=600" {
 		t.Fatalf("the JWKS: %d %q", c, h.Get("Cache-Control"))
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.signing_horizon WHERE max_age_ms = 600000 AND horizon BETWEEN now() + interval '590 seconds' AND now() + interval '601 seconds'`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM signing_horizon WHERE max_age_ms = 600000 AND horizon BETWEEN now() + interval '590 seconds' AND now() + interval '601 seconds'`); n != 1 {
 		t.Errorf("the first sight left no horizon of now plus the max-age")
 	}
 }
@@ -36,7 +36,7 @@ func TestRotateWaitsForTheHorizon(t *testing.T) {
 	if _, err := r.m.Rotate(ctx, "RS256"); !errors.Is(err, identity.ErrKeyNotPublished) {
 		t.Fatalf("rotate before the horizon: %v, want ErrKeyNotPublished", err)
 	}
-	r.exec(t, `UPDATE identity.signing_horizon SET horizon = now() - interval '1 second'`)
+	r.exec(t, `UPDATE signing_horizon SET horizon = now() - interval '1 second'`)
 	if _, err := r.m.Rotate(ctx, "RS256"); err != nil {
 		t.Fatalf("rotate after the horizon: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestRotateWaitsForTheHorizon(t *testing.T) {
 func TestAKeyMadeAfterALoweringWaitsForTheAnswersStillCached(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	r := buildRig(t, rigSpec{edit: func(c *identity.Config) { c.Issuer = "http://localhost" }, opts: []identity.Option{newKEK()}, stored: map[string]string{"identity.keys.jwks_max_age": "100000"}})
+	r := buildRig(t, rigSpec{edit: func(c *identity.Config) { c.Issuer = "http://localhost" }, stored: map[string]string{"identity.keys.jwks_max_age": "100000"}})
 	set := func(ms string) {
 		t.Helper()
 		if _, err := r.pool.Exec(ctx, `UPDATE setting_rows SET value = $1 WHERE key = 'identity.keys.jwks_max_age'`, ms); err != nil {
@@ -81,7 +81,7 @@ func TestAKeyMadeAfterALoweringWaitsForTheAnswersStillCached(t *testing.T) {
 	if _, _, h := r.do(t, "GET", "/.well-known/jwks.json", "", ""); h.Get("Cache-Control") != "public, max-age=10" {
 		t.Errorf("the JWKS announces %q, want the stored 10 s", h.Get("Cache-Control"))
 	}
-	if _, err := r.pool.Exec(ctx, `UPDATE identity.signing_horizon SET horizon = now() - interval '1 second'; ALTER TABLE signing_keys DISABLE TRIGGER USER; DELETE FROM signing_keys WHERE status = 'next'; ALTER TABLE signing_keys ENABLE TRIGGER USER`); err != nil {
+	if _, err := r.pool.Exec(ctx, `UPDATE signing_horizon SET horizon = now() - interval '1 second'; ALTER TABLE signing_keys DISABLE TRIGGER USER; DELETE FROM signing_keys WHERE status = 'next'; ALTER TABLE signing_keys ENABLE TRIGGER USER`); err != nil {
 		t.Fatal(err)
 	}
 	create()

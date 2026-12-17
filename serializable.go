@@ -57,5 +57,5 @@ func Serializable(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) er
 			opt.apply(&o)
 		}
 	}
-	return postgres.Run(ctx, pool, o, fn)
+	return postgres.Refusal(postgres.Run(ctx, pool, o, fn))
 }

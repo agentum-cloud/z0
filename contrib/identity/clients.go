@@ -375,8 +375,8 @@ func (OAuthClientSecret) Hook() z0.Hook {
 // OAuthGrant is the resource of a user's consent to a client, the table oauth_grants: the scopes and the audience the user agreed to. The
 // handler writes it (the consent page, a trusted client, a revoke) and the API writes only a delete: the create and the widen are the
 // handler's alone (z0.Handler.Only, grantOnly), and the Hook refuses every other write, a restore included. The row of oauth_grant that admits
-// the handler's create or widen for the person is the consent question. Reads and the delete are for the rows of the policy: a delete ends the grant and a trigger (identity.grant_ended)
-// revokes every token of it in the same transaction, so an admin whose row allows it ends another person's consent.
+// the handler's create or widen for the person is the consent question. Reads and the delete are for the rows of the policy: a delete ends the grant and its cascade (the edge token.grant)
+// ends every token of it in the same transaction, so an admin whose row allows it ends another person's consent.
 type OAuthGrant struct{ z0.Schema }
 
 // Indexes: one live grant for a person, a client and a resource (the audience, one address: a consent is for one resource, as a request

@@ -5,7 +5,6 @@ package identity
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -35,16 +34,17 @@ func Owns(token string) bool {
 }
 
 // newToken makes a token of a prefix and its digest.
-func newToken(prefix string) (token string, digest []byte) {
+func newToken(prefix string) (token, digest string) {
 	token = prefix + randomID(32)
 	return token, digestOf(token)
 }
 
-// digestOf is sha256 of the whole token, its prefix included, so a body under another prefix is another token.
-func digestOf(token string) []byte {
-	d := sha256.Sum256([]byte(token))
-	return d[:]
-}
+// digestOf is the stored digest of a token: the lowercase hex SHA-256 of the whole token, its prefix included, so a body under another prefix is
+// another token (z0.DigestOf, P1b Go-must 11).
+func digestOf(token string) string { return z0.DigestOf(token) }
+
+// list is a list of names as a column holds it: separated by single spaces, never NULL (an empty list is "").
+func list(names []string) string { return strings.Join(names, " ") }
 
 // shaped says token is prefix + 43 base64url characters.
 func shaped(token, prefix string) bool {
@@ -62,8 +62,8 @@ func invalidToken() error { return fmt.Errorf("identity: %w", z0.ErrInvalidToken
 // transaction of anyone is not waited for). An access token is valid iff its row is live (identity.session_live: not revoked, not expired, its user can
 // act, made above the user's cut S); a key iff it is active and unexpired, its user can act (identity.can_act) and it was made above the user's cut K.
 const (
-	selAccess = `SELECT t.id, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), t.expires_at, t.family::text
-		FROM identity.token t WHERE t.digest = $1 AND t.kind = 'access' AND identity.session_live(t, NULL)`
+	selAccess = `SELECT t.id, t.actor_id::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), t.expires_at, t.family
+		FROM token t WHERE t.digest = $1 AND t.kind = 'access' AND identity.session_live(t, NULL)`
 	// the digest of a key is the lowercase hex of the SHA-256 of the whole key, as core's Digest field stores it; a pending key has none. A key is
 	// refused while its user is disabled (identity.can_act, beside the cut: a disable is not in cut K, and ends no key) and when made at or below the
 	// last credential change or factor reset (cut K)
@@ -100,10 +100,10 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 func (m *Module) principal(ctx context.Context, token string) (z0.Principal, error) {
 	switch {
 	case shaped(token, prefixAccess):
-		var id, actor, stored, via, clientID, family string
-		var scopes, aud, amr []string
+		var id, actor, stored, via, clientID, family, scopeList, audList, amrList string
 		var authTime, expires time.Time
-		err := m.pool.QueryRow(ctx, selAccess, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &authTime, &amr, &stored, &via, &clientID, &expires, &family)
+		err := m.pool.QueryRow(ctx, selAccess, digestOf(token)).Scan(&id, &actor, &scopeList, &audList, &authTime, &amrList, &stored, &via, &clientID, &expires, &family)
+		scopes, aud, amr := strings.Fields(scopeList), strings.Fields(audList), strings.Fields(amrList)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return z0.Principal{}, invalidToken()
 		}

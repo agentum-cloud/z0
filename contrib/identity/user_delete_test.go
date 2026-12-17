@@ -52,10 +52,11 @@ func TestALoginOfADeletedUserMakesNoRecord(t *testing.T) {
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	exec(t, pool, `UPDATE users SET deleted_at = now() WHERE id = $1::uuid`, ann)
 	ctx := appCtx(m)
-	if _, err := m.loginPair(ctx, ann, amrPassword); !errors.Is(err, errCannotAct) {
-		t.Errorf("the login of a deleted user: %v, want errCannotAct", err)
+	// the record is made first (the tokens name it): check A of its edge refuses a deleted user, as the tokens' own read would
+	if _, err := m.loginPair(ctx, ann, amrPassword); !errors.Is(err, errCannotAct) && z0.Code(err) != "unknown_reference" {
+		t.Errorf("the login of a deleted user: %v, want errCannotAct or unknown_reference", err)
 	}
-	if n := countWhere(t, pool, "identity.token", "actor = $1::uuid", ann); n != 0 {
+	if n := countWhere(t, pool, "token", "actor_id = $1::uuid", ann); n != 0 {
 		t.Errorf("%d token rows for a deleted user", n)
 	}
 	if n := countWhere(t, pool, "sessions", "user_id = $1::uuid", ann); n != 0 {

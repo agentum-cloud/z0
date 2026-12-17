@@ -98,7 +98,7 @@ func (r *rig) grantID(email, clientID string) (id string) {
 }
 
 func (r *rig) liveTokensOf(clientID string) int {
-	return r.count(`SELECT count(*) FROM identity.token WHERE client_id = $1 AND revoked_at IS NULL AND kind IN ('access', 'refresh')`, clientID)
+	return r.count(`SELECT count(*) FROM token WHERE client_id = $1 AND deleted_at IS NULL AND kind IN ('access', 'refresh')`, clientID)
 }
 
 // post is a form POST of a browser with extra headers.
@@ -153,17 +153,17 @@ func TestAPersonListsAndDisconnectsTheirOwnApplications_Spec_ASVS_V10_4_9_V10_7_
 	if st, _, _ := r.rest("", "GET", "/oauth_grants"); st != 401 {
 		t.Errorf("no token: %d", st)
 	}
-	before := r.count(`SELECT count(*) FROM identity.token WHERE actor = (SELECT actor_id FROM oauth_grants WHERE id = $1::uuid) AND client_id IS NULL AND revoked_at IS NULL`, idA)
+	before := r.count(`SELECT count(*) FROM token WHERE actor_id = (SELECT actor_id FROM oauth_grants WHERE id = $1::uuid) AND client_id IS NULL AND deleted_at IS NULL`, idA)
 	if st, _ := r.end(ann, idA); st != 204 {
 		t.Fatalf("ann ends her grant: %d", st)
 	}
 	if n := r.liveTokensOf(appA); n != 1 { // bob's grant of the same client stays
 		t.Errorf("%d live tokens of the client: only bob's remain", n)
 	}
-	if n := r.count(`SELECT count(*) FROM identity.token WHERE grant_id = $1::uuid AND revoked_at IS NULL`, idA); n != 0 {
+	if n := r.count(`SELECT count(*) FROM token WHERE grant_id = $1::uuid AND deleted_at IS NULL`, idA); n != 0 {
 		t.Errorf("%d live tokens hang on the ended grant", n)
 	}
-	if after := r.count(`SELECT count(*) FROM identity.token WHERE actor = (SELECT actor_id FROM oauth_grants WHERE id = $1::uuid) AND client_id IS NULL AND revoked_at IS NULL`, idA); after != before {
+	if after := r.count(`SELECT count(*) FROM token WHERE actor_id = (SELECT actor_id FROM oauth_grants WHERE id = $1::uuid) AND client_id IS NULL AND deleted_at IS NULL`, idA); after != before {
 		t.Errorf("her own logins: %d live before, %d after", before, after)
 	}
 	if st, _ := r.end(ann, idA); st != 404 {
@@ -246,7 +246,7 @@ func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
 		bb := r.browser()
 		r.connect(bb, annMail, r.operatorClient("App C", "person", false))
 		var fams []string
-		rows, err := r.pool.Query(context.Background(), `SELECT family::text FROM identity.token WHERE kind = 'browser' AND revoked_at IS NULL AND actor = (SELECT id FROM users WHERE email = $1) ORDER BY created_at`, annMail)
+		rows, err := r.pool.Query(context.Background(), `SELECT family FROM token WHERE kind = 'browser' AND deleted_at IS NULL AND actor_id = (SELECT id FROM users WHERE email = $1) ORDER BY created_at`, annMail)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -313,18 +313,18 @@ func TestTheAccountPageListsAndEndsWhatIsTheirs_Spec_ASVS_V7_4_V10_7_3(t *testin
 		t.Errorf("bob ends ann's grant: %d", w.Code)
 	}
 	var bobSession string
-	_ = r.pool.QueryRow(context.Background(), `SELECT family::text FROM identity.token WHERE kind = 'browser' AND actor = (SELECT id FROM users WHERE email = $1)`, bobMail).Scan(&bobSession)
+	_ = r.pool.QueryRow(context.Background(), `SELECT family FROM token WHERE kind = 'browser' AND actor_id = (SELECT id FROM users WHERE email = $1)`, bobMail).Scan(&bobSession)
 	if w := ba.post("/account/end", url.Values{"id": {bobSession}, "csrf": {csrf}}); w.Code != 404 {
 		t.Errorf("ann ends bob's session: %d", w.Code)
 	}
-	if r.count(`SELECT count(*) FROM oauth_grants WHERE id = $1::uuid AND revoked_at IS NULL`, idA) != 1 || r.count(`SELECT count(*) FROM identity.token WHERE family = $1::uuid AND revoked_at IS NULL`, bobSession) != 1 {
+	if r.count(`SELECT count(*) FROM oauth_grants WHERE id = $1::uuid AND revoked_at IS NULL`, idA) != 1 || r.count(`SELECT count(*) FROM token WHERE family = $1 AND deleted_at IS NULL`, bobSession) != 1 {
 		t.Fatal("bob's request changed ann's grant or ann's request changed bob's session")
 	}
 	// ann disconnects an application: 303 back to the page
 	if w := ba.post("/account/revoke", url.Values{"id": {idA}, "csrf": {csrf}}); w.Code != 303 || w.Header().Get("Location") != "/account" {
 		t.Fatalf("revoke: %d %v", w.Code, w.Header())
 	}
-	if r.count(`SELECT count(*) FROM oauth_grants WHERE id = $1::uuid AND revoked_at IS NULL`, idA) != 0 || r.count(`SELECT count(*) FROM identity.token WHERE grant_id = $1::uuid AND revoked_at IS NULL`, idA) != 0 {
+	if r.count(`SELECT count(*) FROM oauth_grants WHERE id = $1::uuid AND revoked_at IS NULL`, idA) != 0 || r.count(`SELECT count(*) FROM token WHERE grant_id = $1::uuid AND deleted_at IS NULL`, idA) != 0 {
 		t.Error("the grant or its tokens live")
 	}
 	if page := ba.do("GET", "/account", nil).Body.String(); strings.Contains(page, "App A") || !strings.Contains(page, "App B") {
@@ -332,7 +332,7 @@ func TestTheAccountPageListsAndEndsWhatIsTheirs_Spec_ASVS_V7_4_V10_7_3(t *testin
 	}
 	// the sessions: end the other browser of ann (its cookie is dead at once), then this one (a sign-out)
 	sessions := func() (ids []string) {
-		rows, err := r.pool.Query(context.Background(), `SELECT family::text FROM identity.token WHERE kind = 'browser' AND revoked_at IS NULL AND actor = (SELECT id FROM users WHERE email = $1) ORDER BY created_at`, annMail)
+		rows, err := r.pool.Query(context.Background(), `SELECT family FROM token WHERE kind = 'browser' AND deleted_at IS NULL AND actor_id = (SELECT id FROM users WHERE email = $1) ORDER BY created_at`, annMail)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -401,7 +401,7 @@ func TestTheBrowserSessionsAreListedAndEndedByTheirPerson(t *testing.T) {
 		t.Fatalf("%d %s", st, body)
 	}
 	var bobSession string
-	_ = r.pool.QueryRow(context.Background(), `SELECT family::text FROM identity.token WHERE kind = 'browser' AND actor = (SELECT id FROM users WHERE email = $1)`, bobMail).Scan(&bobSession)
+	_ = r.pool.QueryRow(context.Background(), `SELECT family FROM token WHERE kind = 'browser' AND actor_id = (SELECT id FROM users WHERE email = $1)`, bobMail).Scan(&bobSession)
 	if st := r.endSession(ann, bobSession); st != 404 {
 		t.Errorf("another person's browser session: %d", st)
 	}
@@ -424,7 +424,7 @@ func TestTheShippedRowsGiveTheAccountPageToAPersonOnly(t *testing.T) {
 	if w := b.do("GET", "/account", nil); w.Code != 200 {
 		t.Fatalf("a person: %d", w.Code)
 	}
-	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET principal_kind = 'agent' WHERE kind = 'browser'`); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `UPDATE token SET principal_kind = 'agent' WHERE kind = 'browser'`); err != nil {
 		t.Fatal(err)
 	}
 	if w := b.do("GET", "/account", nil); w.Code != 403 || strings.Contains(w.Body.String(), "App A") {

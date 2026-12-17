@@ -569,11 +569,14 @@ func (c config) overrideFault(d routeDecl, row catalogueRow) (out []string) {
 	return out
 }
 
-// takenNames are the first path segments a module may not take: z0's own and each resource's plural.
+// takenNames are the first path segments a module may not take: z0's own and each resource's plural, a Private resource's aside (it has no
+// path: identity's table token beside its route /token).
 func takenNames(rs []model.Resource) map[string]bool {
 	taken := map[string]bool{"openapi.json": true, "mcp": true, "batch": true, "healthz": true, "_explorer": true, "catalogue.json": true}
 	for _, r := range rs {
-		taken[r.Plural] = true
+		if !r.Private {
+			taken[r.Plural] = true
+		}
 	}
 	return taken
 }

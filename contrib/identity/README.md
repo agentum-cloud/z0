@@ -19,33 +19,25 @@ z0.Run(append(schema.All, id.Resources()...), append(id.Plugin(), mailPlugin,
 
 ## Install the tables
 
-The module keeps its tables in the schema `identity` (z0 compares the schema `public` only). `identity.Migrations()` is an
-`fs.FS` with the SQL files (forty-one, from 20261129000000 to 20261230000000). Copy them into your migration directory under names that sort **after** the
-migration that creates `users` and `api_keys` and in the order of their dates (rename them when your migration is newer), then run `migrate hash`;
-`examples/identity/z0/migrations` is a directory made that way. The tables:
+The module's tables are Private resources of core (docs/schema.md, "Private resources"), in the schema `public`, named as the laws name them; its
+plugin (`id.Plugin()`) declares them, so `migrate diff` writes them with the app's tables, and its one SQL file (`identity.SQL`, the functions in the
+schema `identity` and the triggers that hold its state rules) after them. `examples/identity/z0/migrations` is a directory made that way. Every digest is
+the lowercase hex SHA-256 of what it digests (`z0.DigestOf`), held to that form by a CHECK; a list is a String of names separated by spaces.
 
 ```
-identity.password   (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE CASCADE, hash text, changed_at)
-identity.attempt    (id uuid PRIMARY KEY, key text, at timestamptz)   -- index (key, at)
-identity.token      (digest bytea PRIMARY KEY, id uuid UNIQUE, kind, family, actor uuid REFERENCES public.users ON DELETE CASCADE, scopes text[],
-                     audience text[], auth_time, amr text[], created_at, expires_at, used_at, revoked_at)   -- index (family), (actor)
-                     (the digest of a key is not here: it is the column api_keys.digest, hex SHA-256, unique among the keys not deleted)
-identity.otp        (id_digest bytea PRIMARY KEY, code_digest bytea, user_id uuid NULL REFERENCES public.users ON DELETE CASCADE, email text,
-                     purpose ('verify', 'reset', 'change'), attempts int, expires_at, used_at, signup bool, family uuid, created_at)
-                                                                                                   -- partial index (user_id) WHERE used_at IS NULL
-public.client_metadata (the resource ClientMetadata: id, url, name, redirect_uris jsonb, scopes, fetched_at, expires_at, stale_until, requester, ...)   -- the cache of the client metadata documents
-identity.registration (client_id text PRIMARY KEY, requester text)   -- the address that registered a client (the limit per address)
-identity.mfa        (user_id uuid PRIMARY KEY REFERENCES public.users ON DELETE CASCADE, sealed text, last_step bigint, created_at, failures, failed_at, locked_until, pending_until)   -- the TOTP secret, sealed; it is on when users.mfa_confirmed_at is (identity.factor_on)
-identity.recovery   (user_id uuid, digest bytea, used_at, PRIMARY KEY (user_id, digest))   -- the recovery codes, as SHA-256
+token        a token row: digest (unique), kind, family, actor_id → users, session_id → sessions, scopes, audience, auth_time, amr, expires_at, used_at,
+             principal_kind, via, client_id, (provider) grant_id → oauth_grants and oauth_client_id → oauth_clients; its end is its soft delete
+otp          a code mailed to an address: id_digest (unique), code_digest, user_id → users, email, purpose, attempts, expires_at, used_at, ...
+mfa          the second factor: user_id → users (unique), secret (a Secret: sealed by core, through Tx.Seal and Tx.Open), last_step, failures, ...
+recovery     the recovery codes: user_id → users, digest (unique with the user), used_at
+password     user_id → users (unique), hash (argon2id), changed_at
+attempt      the throttle: key, at
+proof_used   the used proofs of a door: digest (unique), expires_at
+auth_request, registration, signing_horizon   the provider's
 ```
 
-The files need the table `api_keys` as well as `users`, which z0 makes from the resource `APIKey` the way it makes `users` (`migrate diff`): put both
-of those migrations before the module's files. A database that already holds keys is the one exception: apply
-`20261220000000_identity_key_digest_column.sql` BEFORE `migrate diff` (the columns `status` and `digest` of `api_keys` it adds are the ones diff would
-add, so diff then finds nothing); diff first writes a `NOT NULL` column and a unique index that PostgreSQL refuses on the rows that exist
-(docs/identity.md, "Upgrading to the key digest column").
-
-`New` checks that the tables exist and refuses to start when they do not.
+Each edge to a parent is `Cascade()`: the delete of a user, a session record, a grant or a client ends what names it, in its own statement. The start of
+the app compares the database with the declarations and with the module's SQL file, and refuses to start on a difference, naming it.
 
 ## Users
 
@@ -68,7 +60,7 @@ refused.** Accepting them needs NFC and a decision on punycode; it is left until
 
 ## Passwords
 
-argon2id, the OWASP floor `m=19456 t=2 p=1`, 16 bytes of salt, 32 of key, as a PHC string in `identity.password.hash`. The parameters are
+argon2id, the OWASP floor `m=19456 t=2 p=1`, 16 bytes of salt, 32 of key, as a PHC string in `password.hash`. The parameters are
 constants, not options. A stored hash is read with the parameters it carries, but only inside ceilings (memory 1 GiB, time 10,
 threads 16, salt and key sizes bounded): a hostile string is refused without being computed. A good login with a hash made with other
 parameters writes a new one (compare-and-swap, in a transaction of its own). A new password has at least `identity.password.min_length` (8) **characters**, at most 1024 bytes, no composition rule, and is not one of the 3000 most common ones.
@@ -250,7 +242,7 @@ TOTP and recovery codes, asked on every path that ends in a login. A person mana
 [docs/identity.md](../../docs/identity.md#the-second-factor).
 
 There is no command: the end of a person's sessions is the admin's action `end_sessions` (with `factor_reset`, `disable` and `enable`: `POST /users/{id}/{action}`, judged by the admin's rows), and the rewrap after a change
-of the module's key encryption key (the second factors') is the rewrap the start runs (the signing keys are core's: its `rewrap` command); both, the lockout, the security events and the cryptographic inventory are in [docs/identity.md](../../docs/identity.md).
+of the app's key encryption key is core's `rewrap` command (the second factors and the signing keys are both core's Secrets); both, the lockout, the security events and the cryptographic inventory are in [docs/identity.md](../../docs/identity.md).
 
 ## The throttle
 

@@ -175,7 +175,7 @@ func TestADeployNamesTheOwnerAndStarts(t *testing.T) {
 	d := newDeploy(t, annMail, seen)
 	ann := liveID(t, d.pool, annMail)
 	if n := ownerText(t, d.pool, `SELECT count(*)::text FROM users u WHERE u.id::text = $1 AND u.email_verified_at IS NULL
-		AND NOT EXISTS (SELECT 1 FROM identity.password p WHERE p.user_id = u.id)`, ann); n != "1" {
+		AND NOT EXISTS (SELECT 1 FROM password p WHERE p.user_id = u.id)`, ann); n != "1" {
 		t.Errorf("ann is not an unverified user with no password")
 	}
 	if n := tablesNaming(t, d.pool, ann); n != d.coreTables(t) {
@@ -597,8 +597,8 @@ func TestAHandOverIsRefusedWhenTheShippedTableDeniesTheCreate(t *testing.T) {
 //
 //testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestEveryCredentialOfAnUnverifiedOwnerRefusesTheStart(t *testing.T) {
-	const token = `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at)
-		VALUES (sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), '%s', gen_random_uuid(), $1::uuid, '{}', '{}', now(), '{pwd}', now() + interval '%s')`
+	const token = `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at)
+		VALUES (encode(sha256(gen_random_uuid()::text::bytea), 'hex'), '%s', gen_random_uuid()::text, $1::uuid, '', '', now(), 'pwd', now() + interval '%s')`
 	const disabled = `UPDATE users SET email_verified_at = now(), disabled_at = now() WHERE id = $1::uuid`
 	byMail := func(string) string { return annMail }
 	cases := []struct {
@@ -622,7 +622,7 @@ func TestEveryCredentialOfAnUnverifiedOwnerRefusesTheStart(t *testing.T) {
 			d := newDeploy(t, "")
 			d.signup(t, d.mails, annMail, "the stranger's password")
 			id := liveID(t, d.pool, annMail)
-			if _, err := d.pool.Exec(context.Background(), `DELETE FROM identity.password WHERE user_id = $1::uuid`, id); err != nil {
+			if _, err := d.pool.Exec(context.Background(), `DELETE FROM password WHERE user_id = $1::uuid`, id); err != nil {
 				t.Fatal(err)
 			}
 			if c.sql != "" {

@@ -6,9 +6,8 @@ package identity_test
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base32"
+	"encoding/base64"
 	"errors"
 	"log/slog"
 	"slices"
@@ -24,16 +23,10 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-func newKEK() identity.Option {
-	k := make([]byte, 32)
-	_, _ = rand.Read(k)
-	return identity.WithKeyEncryptionKey(k)
-}
-
-// mfaUser is a user with a fresh login on a rig with a key encryption key.
+// mfaUser is a user with a fresh login on a rig (every app of the tests has core's key encryption key, AppKEK).
 func mfaUser(t *testing.T, email string) (r *tokRig, id, token string) {
 	t.Helper()
-	r = newTokRig(t, newKEK())
+	r = newTokRig(t)
 	id, tk := r.user(t, email)
 	return r, id, s(tk, "access_token")
 }
@@ -48,7 +41,7 @@ func (r *tokRig) sql(t *testing.T, q string, args ...any) {
 // call asks and checks the status and, when code is not empty, the code of the problem. The throttle is emptied first.
 func (r *tokRig) call(t *testing.T, method, path, token, body string, status int, code string) map[string]any {
 	t.Helper()
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	got, out, _ := r.do(t, method, path, token, body)
 	if got != status || code != "" && s(out, "code") != code {
 		t.Fatalf("%s %s %s: %d %v, want %d %s", method, path, body, got, out, status, code)
@@ -171,14 +164,14 @@ func TestMFAEnrollPendingUntilProven(t *testing.T) {
 	confirm(r.code(t, secret, 2), 403)
 	r.factor(t, tok, "pending", 0)
 	// a trigger cannot fire when time passes: the lapsed enrolment shows a PAST mfa_pending_until, which is not pending, and no row was rewritten for it
-	r.sql(t, `UPDATE identity.mfa SET created_at = now() - interval '11 minutes', pending_until = now() - interval '1 minute'`)
+	r.sql(t, `UPDATE mfa SET created_at = now() - interval '11 minutes', pending_until = now() - interval '1 minute'`)
 	confirm(r.code(t, secret, 0), 403)
 	out := r.call(t, "GET", "/users/"+r.tokenUser(t, tok), tok, "", 200, "")
 	if until := instant(out, "mfa_pending_until"); until.IsZero() || !until.Before(time.Now()) {
 		t.Fatalf("a lapsed enrolment shows mfa_pending_until %q, want a past instant", s(out, "mfa_pending_until"))
 	}
 	r.factor(t, tok, "none", 0)
-	r.sql(t, `UPDATE identity.mfa SET created_at = now() - interval '9 minutes', pending_until = now() + interval '1 minute'`)
+	r.sql(t, `UPDATE mfa SET created_at = now() - interval '9 minutes', pending_until = now() + interval '1 minute'`)
 	r.factor(t, tok, "pending", 0)
 	code := r.code(t, secret, 0)
 	confirm(code, 200)
@@ -195,14 +188,15 @@ func TestMFAStepOnce(t *testing.T) {
 	t.Parallel()
 	r, id, tok := mfaUser(t, "ann@example.com")
 	secret, _ := r.confirmed(t, tok)
-	r.sql(t, `UPDATE identity.mfa SET last_step = 0`)
+	r.sql(t, `UPDATE mfa SET last_step = 0`)
 	before, now := r.code(t, secret, -1), r.code(t, secret, 0)
 	if !r.judge(t, id, now, "") || r.judge(t, id, now, "") || r.judge(t, id, before, "") {
 		t.Error("a step is not accepted exactly once")
 	}
 }
 
-// The secret is 160 random bits, sealed for its user: another key or a row moved to another user verifies no code.
+// The secret is 160 random bits, sealed by core for its row (Tx.Seal: the address is mfa, secret and the row's id): a row moved to another
+// user verifies no code (Sealed.moved_row_refused), and the column holds no clear secret (Sealed.dump_opens_nothing).
 func TestMFASecretAtRest(t *testing.T) {
 	t.Parallel()
 	r, id, tok := mfaUser(t, "ann@example.com")
@@ -212,42 +206,33 @@ func TestMFASecretAtRest(t *testing.T) {
 		t.Fatalf("secrets: %x %x", first, secret)
 	}
 	var sealed string
-	if err := r.pool.QueryRow(context.Background(), `SELECT sealed FROM identity.mfa WHERE user_id = $1`, id).Scan(&sealed); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT secret FROM mfa WHERE user_id = $1`, id).Scan(&sealed); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(sealed, base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(secret)) || strings.Contains(sealed, string(secret)) || len(sealed) < 60 {
+	if strings.Contains(sealed, base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(secret)) || strings.Contains(sealed, base64.StdEncoding.EncodeToString(secret)) ||
+		strings.Contains(sealed, string(secret)) || len(sealed) < 60 {
 		t.Fatalf("the row holds %q", sealed)
 	}
 	bob, _ := r.user(t, "bob@example.com")
-	r.sql(t, `INSERT INTO identity.mfa (user_id, sealed) VALUES ($1, $2)`, bob, sealed)
+	r.sql(t, `INSERT INTO mfa (user_id, secret) VALUES ($1, $2)`, bob, sealed)
 	r.sql(t, `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`, bob)
-	r.sql(t, `UPDATE identity.mfa SET last_step = 0`)
+	r.sql(t, `UPDATE mfa SET last_step = 0`)
 	if r.judge(t, bob, r.code(t, secret, 0), "") {
 		t.Error("a row moved to another user verifies a code")
-	}
-	for name, opts := range map[string][]identity.Option{"another key": {newKEK()}, "no key": nil} {
-		m, err := identity.New(context.Background(), r.pool, identity.Config{Prefix: "/auth", Resource: resource}, opts...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer m.Close()
-		if ok, err := m.Judge(context.Background(), id, r.code(t, secret, 0), ""); ok || err != nil {
-			t.Errorf("%s: %v %v", name, ok, err)
-		}
 	}
 	if !r.judge(t, id, r.code(t, secret, 0), "") {
 		t.Error("the right key and user refuse the code")
 	}
 }
 
-// A recovery code works once, the row holds its sha256 only, a new set voids the old one, and a lost key does not stop them.
+// A recovery code works once, the row holds the hex of its sha256 only (no Secret: a digest of a code), and a new set voids the old one.
 func TestMFARecovery(t *testing.T) {
 	t.Parallel()
 	r, id, tok := mfaUser(t, "ann@example.com")
 	_, codes := r.confirmed(t, tok)
-	d := sha256.Sum256([]byte(strings.ReplaceAll(codes[0], "-", "")))
+	d := z0.DigestOf(strings.ReplaceAll(codes[0], "-", ""))
 	var n, wide int
-	if err := r.pool.QueryRow(context.Background(), `SELECT count(*) FILTER (WHERE digest = $1), count(*) FILTER (WHERE length(digest) <> 32) FROM identity.recovery`, d[:]).Scan(&n, &wide); err != nil || n != 1 || wide != 0 {
+	if err := r.pool.QueryRow(context.Background(), `SELECT count(*) FILTER (WHERE digest = $1), count(*) FILTER (WHERE length(digest) <> 64) FROM recovery`, d).Scan(&n, &wide); err != nil || n != 1 || wide != 0 {
 		t.Fatalf("stored: %d %d %v", n, wide, err)
 	}
 	if len(strings.ReplaceAll(codes[0], "-", "")) != 26 || codes[0] == codes[1] {
@@ -266,7 +251,7 @@ func TestMFARecovery(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 1000 {
 		wg.Go(func() {
-			if ok, _ := r.m.Judge(context.Background(), id, "", codes[1]); ok { // a loser may give up on contention
+			if ok, _ := r.m.Judge(r.app.Context(context.Background()), id, "", codes[1]); ok { // a loser may give up on contention
 				won.Add(1)
 			}
 		})
@@ -278,22 +263,13 @@ func TestMFARecovery(t *testing.T) {
 
 	// a new set: only from a login with the second factor
 	r.call(t, "POST", "/auth/mfa/recovery", tok, `{}`, 403, "mfa_login_required")
-	r.sql(t, `UPDATE identity.token SET amr = '{email,otp}'`)
+	r.sql(t, `UPDATE token SET amr = 'email otp'`)
 	r.call(t, "POST", "/auth/mfa/recovery", tok, `{}`, 403, "mfa_login_required")
-	r.sql(t, `UPDATE identity.token SET amr = '{pwd,otp,mfa}'`)
+	r.sql(t, `UPDATE token SET amr = 'pwd otp mfa'`)
 	out := r.call(t, "POST", "/auth/mfa/recovery", tok, `{}`, 200, "")
 	fresh, _ := out["recovery_codes"].([]any)
 	if len(fresh) != 10 || r.judge(t, id, "", codes[2]) || !r.judge(t, id, "", fresh[0].(string)) {
 		t.Fatalf("the new set: %v", out)
-	}
-
-	noKey, err := identity.New(context.Background(), r.pool, identity.Config{Prefix: "/auth", Resource: resource})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer noKey.Close()
-	if ok, err := noKey.Judge(context.Background(), id, "", fresh[1].(string)); !ok || err != nil {
-		t.Errorf("a recovery code without a key encryption key: %v %v", ok, err)
 	}
 }
 
@@ -305,7 +281,7 @@ func TestMFARemove(t *testing.T) {
 	r.call(t, "DELETE", "/auth/mfa", tok, `{}`, 400, "invalid_record")
 	r.call(t, "DELETE", "/auth/mfa", tok, `{"code":"`+r.code(t, secret, 3)+`"}`, 403, "invalid_code")
 	r.factor(t, tok, "on", 10)
-	r.sql(t, `UPDATE identity.mfa SET last_step = 0`)
+	r.sql(t, `UPDATE mfa SET last_step = 0`)
 	r.call(t, "DELETE", "/auth/mfa", tok, `{"code":"`+r.code(t, secret, 0)+`"}`, 204, "")
 	r.factor(t, tok, "none", 0)
 	_, codes := r.confirmed(t, tok)
@@ -361,7 +337,7 @@ func TestMFANoticeFailureKeepsTheChange(t *testing.T) {
 		case <-ctx.Done():
 		}
 		return errors.New("down")
-	}, newKEK())
+	})
 	_, tk := r.user(t, "ann@example.com")
 	tok := s(tk, "access_token")
 	_, codes := r.confirmed(t, tok)
@@ -383,7 +359,7 @@ func TestMFACodesAreThrottled(t *testing.T) {
 	t.Parallel()
 	r, _, tok := mfaUser(t, "ann@example.com")
 	secret := r.enroll(t, tok)
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	for range 40 {
 		if c, _, _ := r.do(t, "POST", "/auth/mfa/totp/confirm", tok, `{"code":"x"}`); c == 429 {
 			if c, _, _ := r.do(t, "POST", "/auth/mfa/totp/confirm", tok, `{"code":"`+r.code(t, secret, 0)+`"}`); c != 429 {
@@ -419,27 +395,17 @@ func TestMFAFactorByOwnLogin(t *testing.T) {
 	r.kind.Store(z0.KindAgent)
 	refused("an agent", tok, 403)
 	r.kind.Store(z0.KindPerson)
-	r.sql(t, `UPDATE identity.token SET client_id = 'app1' WHERE kind = 'access'`)
+	r.sql(t, `UPDATE token SET client_id = 'app1' WHERE kind = 'access'`)
 	refused("an application's token", tok, 403)
-	r.sql(t, `UPDATE identity.token SET client_id = NULL`)
+	r.sql(t, `UPDATE token SET client_id = NULL`)
 	r.factor(t, tok, "on", 10)
 
 	// a stale login
-	r.sql(t, `UPDATE identity.token SET auth_time = now() - interval '11 minutes', amr = '{pwd,otp,mfa}'`)
+	r.sql(t, `UPDATE token SET auth_time = now() - interval '11 minutes', amr = 'pwd otp mfa'`)
 	r.call(t, "POST", "/auth/mfa/totp", tok, `{}`, 401, "insufficient_user_authentication")
 	r.call(t, "POST", "/auth/mfa/recovery", tok, `{}`, 401, "insufficient_user_authentication")
 	r.call(t, "DELETE", "/auth/mfa", tok, `{"recovery_code":"`+codes[0]+`"}`, 401, "insufficient_user_authentication")
 	r.call(t, "POST", "/auth/mfa/totp", tok, `{"current":"not the password"}`, 403, "invalid_credentials")
 	r.call(t, "DELETE", "/auth/mfa", tok, `{"current":"correct horse battery","recovery_code":"`+codes[0]+`"}`, 204, "")
 	r.call(t, "POST", "/auth/mfa/totp", tok, `{"current":"correct horse battery"}`, 201, "")
-}
-
-// Without a key encryption key there is no enrolment.
-func TestMFAOffWithoutAKey(t *testing.T) {
-	t.Parallel()
-	r := newTokRig(t)
-	_, tk := r.user(t, "ann@example.com")
-	r.call(t, "POST", "/auth/mfa/totp", s(tk, "access_token"), `{}`, 404, "no_such_path")
-	r.call(t, "POST", "/auth/mfa/totp/confirm", s(tk, "access_token"), `{"code":"123456"}`, 404, "no_such_path")
-	r.factor(t, s(tk, "access_token"), "none", 0)
 }

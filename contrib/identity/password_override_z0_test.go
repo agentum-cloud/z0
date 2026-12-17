@@ -73,7 +73,7 @@ func (r *tokRig) holding(t *testing.T, needles ...string) (hits []string) {
 func (r *tokRig) hashOf(t *testing.T, id string) string {
 	t.Helper()
 	var h string
-	if err := r.pool.QueryRow(context.Background(), `SELECT hash FROM identity.password WHERE user_id = $1`, id).Scan(&h); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT hash FROM password WHERE user_id = $1`, id).Scan(&h); err != nil {
 		t.Fatal(err)
 	}
 	return h
@@ -96,7 +96,7 @@ func TestThePasswordsOfAChangeAreInNoTrace(t *testing.T) {
 	var seen strings.Builder
 	step := func(action, body string, want int, hdr ...string) {
 		t.Helper()
-		r.sql(t, `DELETE FROM identity.attempt`)
+		r.sql(t, `DELETE FROM attempt`)
 		c, out, h := r.do(t, "POST", poPath(id, action), access, body, hdr...)
 		fmt.Fprintf(&seen, "%v %v\n", out, h)
 		if c != want {
@@ -130,7 +130,7 @@ func TestThePasswordIsHashedOnceUnderA40001(t *testing.T) {
 	pgtest.Own(t) // the test adds a trigger
 	r := newTokRig(t)
 	id, tk := r.user(t, "ann@example.com")
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	r.sql(t, `CREATE SEQUENCE po_hits`)
 	r.sql(t, `CREATE SEQUENCE po_first`)
 	r.sql(t, `CREATE SEQUENCE po_last`)
@@ -141,7 +141,7 @@ func TestThePasswordIsHashedOnceUnderA40001(t *testing.T) {
 		  IF nextval('po_hits') = 1 THEN PERFORM setval('po_first', f); RAISE EXCEPTION 'forced' USING ERRCODE = '40001'; END IF;
 		  RETURN NEW;
 		END $$`)
-	r.sql(t, `CREATE TRIGGER po_force_40001 BEFORE INSERT ON identity.password FOR EACH ROW EXECUTE FUNCTION po_force_40001()`)
+	r.sql(t, `CREATE TRIGGER po_force_40001 BEFORE INSERT ON password FOR EACH ROW EXECUTE FUNCTION po_force_40001()`)
 	before := r.hashOf(t, id)
 	if c, out, _ := r.do(t, "POST", poPath(id, "change_password"), s(tk, "access_token"), `{"new":"a brand new password"}`); c != 204 {
 		t.Fatalf("the change under a 40001: %d %v", c, out)
@@ -176,7 +176,7 @@ func TestARefusedChangeLeavesTheHashAndTheSessions(t *testing.T) {
 	_, tk, _ := r.do(t, "POST", "/auth/login", "", login)
 	other := s(tk, "access_token")
 	hash := r.hashOf(t, id)
-	events, otps := len(r.userRows(t)), r.count(t, `SELECT count(*) FROM identity.otp`)
+	events, otps := len(r.userRows(t)), r.count(t, `SELECT count(*) FROM otp`)
 	deny := `{"key":"no-account-changes","when":{"field":"$request.action","in":["change_password","change_email"]},"then":{"effect":"deny"}}`
 	for _, c := range []struct {
 		name string
@@ -187,7 +187,7 @@ func TestARefusedChangeLeavesTheHashAndTheSessions(t *testing.T) {
 	} {
 		setTable(t, r.srv.URL, "user", rowsTable("", c.rows...))
 		for action, body := range map[string]string{"change_password": `{"current":"` + r.pw + `","new":"a brand new password"}`, "change_email": `{"email":"new@example.com","current":"` + r.pw + `"}`} {
-			r.sql(t, `DELETE FROM identity.attempt`)
+			r.sql(t, `DELETE FROM attempt`)
 			if code, out, _ := r.do(t, "POST", poPath(id, action), access, body); code != 403 || s(out, "code") != "forbidden" {
 				t.Errorf("%s, %s: %d %v", c.name, action, code, out)
 			}
@@ -201,13 +201,13 @@ func TestARefusedChangeLeavesTheHashAndTheSessions(t *testing.T) {
 		if n := len(r.userRows(t)); n != events {
 			t.Errorf("%s: %d outbox rows of users, were %d", c.name, n, events)
 		}
-		if n := r.count(t, `SELECT count(*) FROM identity.otp`); n != otps {
+		if n := r.count(t, `SELECT count(*) FROM otp`); n != otps {
 			t.Errorf("%s: a challenge was made (%d, were %d)", c.name, n, otps)
 		}
 	}
 	r.mails.none(t, "refused changes")
 	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleReadsUsers, moduleEndsOthers))
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	if code, out, _ := r.do(t, "POST", poPath(id, "change_password"), access, `{"current":"`+r.pw+`","new":"a brand new password"}`); code != 204 {
 		t.Fatalf("with the row: %d %v", code, out)
 	}
@@ -236,7 +236,7 @@ func TestAnIdempotencyKeyIsRefusedByAPasswordChange(t *testing.T) {
 	if r.hashOf(t, id) != hash {
 		t.Error("a refused request changed the hash")
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE purpose = 'change'`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE purpose = 'change'`); n != 0 {
 		t.Errorf("a refused request made %d challenges", n)
 	}
 }
@@ -248,7 +248,7 @@ func TestAPasswordChangeAgainstEndOtherSessionsOneWins(t *testing.T) {
 	r := newTokRig(t)
 	id, _ := r.user(t, "ann@example.com")
 	for round := range 6 {
-		r.sql(t, `DELETE FROM identity.attempt`)
+		r.sql(t, `DELETE FROM attempt`)
 		_, a := r.do2(t, "ann@example.com")
 		_, b := r.do2(t, "ann@example.com")
 		var codes [2]int

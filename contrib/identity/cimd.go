@@ -311,12 +311,12 @@ func (m *Module) dropDocument(ctx context.Context, id string, failure error, rev
 // deletes, by SQL: an evicted row is a row nothing stands on any more.
 const deadDocuments = `DELETE FROM client_metadata c WHERE (c.stale_until <= now() OR c.deleted_at IS NOT NULL)
 	AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.url AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
-	AND NOT EXISTS (SELECT 1 FROM identity.token t WHERE t.client_id = c.url AND t.revoked_at IS NULL AND t.expires_at > now())`
+	AND NOT EXISTS (SELECT 1 FROM token t WHERE t.client_id = c.url AND t.deleted_at IS NULL AND t.expires_at > now())`
 
 // oldestDocument deletes the live document fetched longest ago (of the requester $1 when it is not empty) that no live grant and no live token stands on.
 const oldestDocument = `DELETE FROM client_metadata WHERE url = (SELECT c.url FROM client_metadata c WHERE c.stale_until > now() AND c.deleted_at IS NULL AND ($1 = '' OR c.requester = $1)
 	AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.url AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
-	AND NOT EXISTS (SELECT 1 FROM identity.token t WHERE t.client_id = c.url AND t.revoked_at IS NULL AND t.expires_at > now())
+	AND NOT EXISTS (SELECT 1 FROM token t WHERE t.client_id = c.url AND t.deleted_at IS NULL AND t.expires_at > now())
 	ORDER BY c.fetched_at LIMIT 1 FOR UPDATE SKIP LOCKED)`
 
 // storeDocument runs, as the module itself (z0.AsHandler), the change of a client's cache row in ONE transaction: changed says whether the consents
@@ -333,8 +333,8 @@ func (m *Module) storeDocument(ctx context.Context, id string, changed func(pgx.
 			if _, err = endGrants(tx, z0.Eq("client_id", id)); err != nil {
 				return err
 			}
-			// the same statement as the trigger identity.client_deleted: a token of the client a grant did not carry (a code) ends too
-			if _, err = tx.SQL().Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE client_id = $1 AND revoked_at IS NULL`, id); err != nil {
+			// a document client has no row for an edge to cascade from: every token that carries its client_id ends here, a code a grant did not carry too
+			if _, err = tx.SQL().Exec(ctx, `UPDATE token SET `+endStamp+` WHERE client_id = $1 AND deleted_at IS NULL`, id); err != nil {
 				return err
 			}
 		}

@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	dec "github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -58,8 +59,10 @@ type config struct {
 	ownerLookup  *ownerLookup
 	ownerLookups int
 
-	pluginSchemas []Interface // WithPlugin: the schemas of the plugins, in the order given; joined to the app's by config.resources
-	pluginErrs    error       // WithPlugin: a setting key that is not under the plugin's name
+	pluginSchemas []Interface   // WithPlugin: the schemas of the plugins, in the order given; joined to the app's by config.resources
+	pluginErrs    error         // WithPlugin: a setting key that is not under the plugin's name
+	sqlOf         []pluginSQL   // Plugin.SQL, in the order given
+	sql           []migrate.Raw // the files of sqlOf, made of the app's schemas by bindSQL: migrate diff writes them, ddl prints them, the start checks them
 
 	searchFold func(string) string // WithSearchFold; nil is Unicode's
 
@@ -287,6 +290,17 @@ func WithResourceScopes(scopes ...string) Option {
 // cancel-request watcher z0 sets on its own pool, so a cancelled request closes its connection instead of keeping it.
 func WithPool(pool *pgxpool.Pool) Option { return func(c *config) { c.pool = pool } }
 
+// privateSecretFault refuses a Private resource with a sealed Secret field that no plugin declares: a value of it is sealed and opened only by the
+// raw SQL of the code that owns the resource, a Do as the plugin's handler ([Tx.Seal], [Tx.Open]), and the app's own resource has no such handler.
+func (c config) privateSecretFault(rs []model.Resource) error {
+	for _, r := range rs {
+		if fs := r.SealedFields(); r.Private && len(fs) > 0 && len(c.seedMakers[r.Name]) == 0 {
+			return fmt.Errorf("resource %q is Private with the Secret field %s: only a plugin's Private resource may have one, which the plugin's own SQL seals and opens as its handler (Tx.Seal, Tx.Open)", r.Name, fs[0].Name)
+		}
+	}
+	return nil
+}
+
 // check is every fault of the options that needs no environment and no store, in the order they are told: the one place that
 // refuses a wrong option, for every command that takes them (serve, mcp, ddl, migrate) and for [New]. A fault is a setup error (exit 2).
 func (c config) check(rs []model.Resource) error {
@@ -311,6 +325,7 @@ func (c config) check(rs []model.Resource) error {
 		},
 		c.anonErr,
 		c.kekFault,
+		func() error { return c.privateSecretFault(rs) },
 		func() error { return c.routeFault(rs) },
 		func() error { return c.pagesFault(rs) },
 		func() error { return c.docsFault(rs) },

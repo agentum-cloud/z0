@@ -107,7 +107,7 @@ func TestProofSpelledTwiceWorksOnce(t *testing.T) {
 	if st, h := r.state(t, id); st != "pending" || !h || r.userCount(t, "ec3@example.com") != 0 {
 		t.Errorf("the second spelling at an accept wrote: %s %v", st, h)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.proof_used`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM proof_used`); n != 1 {
 		t.Errorf("%d proofs kept as used, want one for the two spellings", n)
 	}
 }
@@ -134,11 +134,11 @@ func TestUsedProofIsKeptToTheEndOfEveryVerifier(t *testing.T) {
 		"a short life (iat + 1 hour + skew)": iat.Add(time.Hour + skew),
 		"a long life (exp + skew)":           iat.Add(3*time.Hour + skew),
 	} {
-		if n := r.count(t, fmt.Sprintf(`SELECT count(*) FROM identity.proof_used WHERE expires_at = to_timestamp(%d)`, end.Unix())); n < 1 {
+		if n := r.count(t, fmt.Sprintf(`SELECT count(*) FROM proof_used WHERE expires_at = to_timestamp(%d)`, end.Unix())); n < 1 {
 			t.Errorf("no record ends at %s for %s", end.UTC().Format(time.RFC3339), what)
 		}
 	}
-	if n := r.count(t, fmt.Sprintf(`SELECT count(*) FROM identity.proof_used WHERE expires_at = to_timestamp(%d)`, iat.Add(time.Hour+skew).Unix())); n != 2 {
+	if n := r.count(t, fmt.Sprintf(`SELECT count(*) FROM proof_used WHERE expires_at = to_timestamp(%d)`, iat.Add(time.Hour+skew).Unix())); n != 2 {
 		t.Errorf("%d records end at iat + 1 hour + skew, want the short life and the one with no exp", n)
 	}
 }
@@ -169,10 +169,10 @@ func TestResendAsksTheClientAgain(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM users WHERE id = '`+id+`' AND email_verified_at IS NULL`); n != 1 {
 		t.Error("the refused verify verified the address")
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE email = '`+email+`' AND purpose = 'verify' AND (used_at IS NOT NULL OR attempts <> 0)`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND purpose = 'verify' AND (used_at IS NOT NULL OR attempts <> 0)`); n != 0 {
 		t.Error("the refused verify spent or counted the code")
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE email = '`+email+`' AND link_issuer IS NOT NULL AND signup_client IS NOT NULL AND NOT signup`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND link_issuer IS NOT NULL AND signup_client IS NOT NULL AND NOT signup`); n != 0 {
 		t.Error("the code sent again carries the pair")
 	}
 	if c, out := r.patchClient(t, "m-late", `{"signup":"open"}`); c != 200 {

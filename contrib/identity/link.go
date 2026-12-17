@@ -5,11 +5,11 @@ package identity
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/agentum-cloud/z0"
@@ -61,10 +61,10 @@ func (m *Module) startLink(w http.ResponseWriter, r *http.Request) {
 		if e := actUser(dtx, c.id, "start_link", nil); e != nil { // the rows judge it first: a refused one has written nothing
 			return nil, e
 		}
-		_, e := dtx.SQL().Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, expires_at, created_at)
-			SELECT $1, $2, u.id, u.email_key, 'link', $4::uuid, now() + $5::float8 * interval '1 second', $6 FROM users u WHERE u.id = $3::uuid`,
-			ch.id, ch.digest, c.id, t.family, ch.ttl.Seconds(), z0.At(ctx))
-		return nil, e
+		// the nonce names the user, read live and able to act in the statement (P1b Go-must 6)
+		return nil, wrote(dtx.SQL().Exec(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, family, expires_at, created_at)
+			SELECT $1, $2, u.id, u.email_key, 'link', $4, now() + $5::float8 * interval '1 second', $6 FROM users u WHERE u.id = $3::uuid AND identity.can_act(u.id)`,
+			ch.id, ch.digest, c.id, t.family, ch.ttl.Seconds(), z0.At(ctx)))
 	}); !done {
 		return
 	}
@@ -74,7 +74,7 @@ func (m *Module) startLink(w http.ResponseWriter, r *http.Request) {
 
 // spendLink spends the nonce of a link ($1 its id digest, $2 the family of the caller's login, $3 the caller): one UPDATE of a challenge of purpose
 // link that is of this family and this user, unused, unexpired and made after the user's last mark. No row is a refusal.
-const spendLink = `UPDATE identity.otp SET used_at = now() WHERE id_digest = $1 AND purpose = 'link' AND family = $2::uuid AND user_id = $3::uuid
+const spendLink = `UPDATE otp SET used_at = now() WHERE id_digest = $1 AND purpose = 'link' AND family = $2 AND user_id = $3::uuid
 	AND used_at IS NULL AND expires_at > now() AND created_at > identity.cut('S', $3::uuid)`
 
 // linkDead is the one read of a link's instant against the user's cut ($1 the instant, $2 the user): true when a link made at $1 would be at or
@@ -93,7 +93,7 @@ func (m *Module) linkVerifiers() []z0.Verifier {
 type proofOf struct {
 	iss, sub, nonce, jti string
 	iat, exp             time.Time
-	digest               []byte
+	digest               string
 	until                time.Time
 }
 
@@ -102,15 +102,15 @@ var errProofUsed = errors.New("identity: the proof was used before")
 
 // proofDigest is the digest a used proof is kept under: of what the verifier vouched for (issuer, subject, token id and issue time), never of the token's
 // bytes, which can be spelled twice (an ECDSA signature (r, s) is valid as (r, n-s)), and never stored itself. Two tokens of one person issued in the same
-// second and with no jti are one proof: the second is refused, which is harmless.
-func proofDigest(pr proofOf) []byte {
-	h := sha256.New()
-	h.Write([]byte("z0.proof\x00"))
+// second and with no jti are one proof: the second is refused, which is harmless. It is z0.DigestOf of the labelled parts.
+func proofDigest(pr proofOf) string {
+	var b strings.Builder
+	b.WriteString("z0.proof\x00")
 	for _, part := range []string{pr.iss, pr.sub, pr.jti} {
-		_, _ = fmt.Fprintf(h, "%d:%s", len(part), part) // length first: no two lists of parts spell alike
+		_, _ = fmt.Fprintf(&b, "%d:%s", len(part), part) // length first: no two lists of parts spell alike
 	}
-	_, _ = fmt.Fprintf(h, "%d", pr.iat.UnixNano())
-	return h.Sum(nil)
+	_, _ = fmt.Fprintf(&b, "%d", pr.iat.UnixNano())
+	return z0.DigestOf(b.String())
 }
 
 // proofMaxAgeMax is the upper bound of identity.proof.max_age: the longest a proof's iat may lie from now.
@@ -181,7 +181,7 @@ func (m *Module) doorProof(ctx context.Context, token string) (proofOf, error) {
 // nothing spends nothing. A digest that is kept already is [errProofUsed]. Two doors that use one proof at once meet in the primary key: one is run
 // again (40001) and finds the digest.
 func spendProof(tx z0.Tx, pr proofOf) error {
-	tag, err := tx.SQL().Exec(tx.Context(), `INSERT INTO identity.proof_used (digest, expires_at) VALUES ($1, $2) ON CONFLICT DO NOTHING`, pr.digest, pr.until)
+	tag, err := tx.SQL().Exec(tx.Context(), `INSERT INTO proof_used (digest, expires_at) VALUES ($1, $2) ON CONFLICT DO NOTHING`, pr.digest, pr.until)
 	if err == nil && tag.RowsAffected() == 0 {
 		return errProofUsed
 	}

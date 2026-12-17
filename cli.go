@@ -75,6 +75,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	}
 	c := newConfig(opts)
 	rs, err := c.resources(schemas)
+	if err == nil {
+		err = c.bindSQL(schemas)
+	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return exitCode(err) // 1, and 2 when a declaration is a wrong setup (a scope name)
@@ -88,6 +91,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
+		}
+		for _, s := range c.sql { // the plugins' functions and triggers, after the tables they name
+			ddl += "\n" + s.Text
 		}
 		_, _ = io.WriteString(stdout, ddl)
 		return 0
@@ -350,6 +356,9 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 		return 0
 	}
 	rs, err := c.resources(schemas)
+	if err == nil {
+		err = c.bindSQL(schemas)
+	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -367,7 +376,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 		_, _ = fmt.Fprintln(stderr, "z0: Z0_DEV_DATABASE_URL:", err)
 		return 2
 	}
-	cfg := migrate.Config{Dir: *dir, DevURL: url}
+	cfg := migrate.Config{Dir: *dir, DevURL: url, SQL: c.sql}
 	switch sub {
 	case "diff":
 		name, err := migrate.Diff(ctx, cfg, rs, f.Arg(0), c.extra(rs)...)
@@ -445,6 +454,9 @@ func initCommand(ctx context.Context, args []string, getenv func(string) string,
 	}
 	who := strings.TrimSpace(*owner)
 	rs, err := c.resources(schemas)
+	if err == nil {
+		err = c.bindSQL(schemas)
+	}
 	if err == nil {
 		err = c.check(rs)
 	}

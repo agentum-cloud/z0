@@ -18,7 +18,7 @@ func TestANarrowedLoginLinksWithTheScopeOfTheLinkAlone(t *testing.T) {
 	r := newTokRig(t)
 	d, _ := linkWorld(r)
 	id, tk := r.user(t, "ann@example.com")
-	r.exec(t, `UPDATE identity.token SET scopes = ARRAY['users:start_link', 'users:link'] WHERE actor = $1`, id)
+	r.exec(t, `UPDATE token SET scopes = 'users:start_link users:link' WHERE actor_id = $1`, id)
 	r.linked(t, d, id, s(tk, "access_token"), "s1") // 201 and a link_id, or it fails
 	if n := r.liveLinks(t, id); n != 1 {
 		t.Errorf("%d login_identity rows after the link of a narrowed login, want 1", n)
@@ -31,7 +31,7 @@ func TestANarrowedLoginChangesThePasswordAndTheNoticeIsOneRow(t *testing.T) {
 	t.Parallel()
 	r := newMailRig(t, func(context.Context, mail.Message) error { return nil })
 	id, tk := r.user(t, "ann@example.com")
-	r.exec(t, `UPDATE identity.token SET scopes = ARRAY['users:change_password'] WHERE actor = $1`, id)
+	r.exec(t, `UPDATE token SET scopes = 'users:change_password' WHERE actor_id = $1`, id)
 	if c, out, _ := r.do(t, "POST", "/auth/password", s(tk, "access_token"), `{"current":"correct horse battery","new":"a brand new password"}`); c != 204 {
 		t.Fatalf("the change of a narrowed login: %d %v", c, out)
 	}

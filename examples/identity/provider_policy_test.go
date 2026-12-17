@@ -44,14 +44,23 @@ const (
 // kindField is the hidden field of the consent page that names the kind it shows; the form posts it back.
 var kindField = regexp.MustCompile(`name="kind" value="([^"]*)"`)
 
-// TestMain prints the DDL of the app's tables when the test binary is run as `ddl` (the way the outbox example makes its database).
+// TestMain prints the DDL of the app's tables when the test binary is run as `ddl` (the way the outbox example makes its database): the
+// app's, the provider module's (its Private tables come with its plugin) and the module's SQL file after them.
 func TestMain(m *testing.M) {
 	if os.Getenv("IDENTITY_EXAMPLE_DDL") != "" {
 		schemas, opts, err := engine("testdata/seed.json")
 		if err != nil {
 			panic(err)
 		}
-		z0.Run(schemas, opts...) // exits
+		lazy, err := pgxpool.New(context.Background(), "") // ddl reads the declarations only: the pool never connects
+		if err != nil {
+			panic(err)
+		}
+		mod, err := identity.New(context.Background(), lazy, identity.Config{Prefix: "/auth", Resource: apiAudience, Issuer: "http://localhost"})
+		if err != nil {
+			panic(err)
+		}
+		z0.Run(schemas, append([]z0.Option{mod.Plugin()}, opts...)...) // exits
 	}
 	os.Exit(m.Run())
 }
@@ -105,15 +114,8 @@ func newDatabase(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatalf("the ddl of the app: %v", err)
 	}
-	if _, err := pool.Exec(ctx, string(ddl)); err != nil {
+	if _, err := pool.Exec(ctx, string(ddl)); err != nil { // the module's SQL file is in it, after the tables
 		t.Fatalf("apply the ddl: %v", err)
-	}
-	files, _ := filepath.Glob("../../contrib/identity/migrations/*.sql") // the module's SQL, after the tables z0 makes
-	for _, f := range files {
-		sql, _ := os.ReadFile(f)
-		if _, err := pool.Exec(ctx, string(sql)); err != nil {
-			t.Fatalf("%s: %v", f, err)
-		}
 	}
 	return pool
 }
@@ -134,7 +136,6 @@ func newRig(t *testing.T, edit func(tables []any) []any) *rig {
 // newRigScopes is newRig with the scopes the provider advertises.
 func newRigScopes(t *testing.T, edit func(tables []any) []any, scopes ...string) *rig {
 	t.Helper()
-	t.Setenv("Z0_SCHEMA_CHECK", "warn") //testhygiene:ok a start-up setting read from the environment by design, no option; the partial indexes of the modules' SQL are not declarations of z0
 	pool := newDatabase(t)
 	raw, err := os.ReadFile("testdata/seed.json")
 	if err != nil {
@@ -155,8 +156,7 @@ func newRigScopes(t *testing.T, edit func(tables []any) []any, scopes ...string)
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
 	ctx := context.Background()
-	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: apiAudience, Issuer: "http://localhost"},
-		identity.WithKeyEncryptionKey(kek), identity.WithScopes(scopes...))
+	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: apiAudience, Issuer: "http://localhost"}, identity.WithScopes(scopes...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func newRigScopes(t *testing.T, edit func(tables []any) []any, scopes ...string)
 		t.Fatal(err)
 	}
 	opts := append([]z0.Option{m.Plugin()}, engineOpts...)
-	opts = append(opts, z0.WithPool(pool), z0.WithAuth(apiAudience, m.Verify, m.Issuer()), z0.WithKeyEncryptionKey(kek)) // the app's key seals the signing keys
+	opts = append(opts, z0.WithPool(pool), z0.WithAuth(apiAudience, m.Verify, m.Issuer()), z0.WithKeyEncryptionKey(kek)) // the app's key seals the signing keys and the second factors
 	app, err := z0.New(schemas, opts...)
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func newRigScopes(t *testing.T, edit func(tables []any) []any, scopes ...string)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())`, a.ID, userHash); err != nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO password (user_id, hash, changed_at) VALUES ($1, $2, now())`, a.ID, userHash); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -389,11 +389,11 @@ func (r *rig) try(email, clientID string) outcome {
 	code, shown, last := b.walk(email, clientID, challenge)
 	o := outcome{shown: shown, code: code != "", location: last.Header().Get("Location")}
 	o.grants = r.count(`SELECT count(*) FROM oauth_grants WHERE client_id = $1`, clientID)
-	o.codeRows = r.count(`SELECT count(*) FROM identity.token WHERE kind = 'code' AND client_id = $1`, clientID)
+	o.codeRows = r.count(`SELECT count(*) FROM token WHERE kind ='code' AND client_id = $1`, clientID)
 	if code != "" {
 		o.redeemStatus, _ = b.redeem(clientID, code, verifier)
-		o.accessRows = r.count(`SELECT count(*) FROM identity.token WHERE kind = 'access' AND client_id = $1`, clientID)
-		_ = r.pool.QueryRow(context.Background(), `SELECT principal_kind, coalesce(via, '') FROM identity.token WHERE kind = 'access' AND client_id = $1 LIMIT 1`, clientID).Scan(&o.tokenKind, &o.via)
+		o.accessRows = r.count(`SELECT count(*) FROM token WHERE kind ='access' AND client_id = $1`, clientID)
+		_ = r.pool.QueryRow(context.Background(), `SELECT principal_kind, coalesce(via, '') FROM token WHERE kind ='access' AND client_id = $1 LIMIT 1`, clientID).Scan(&o.tokenKind, &o.via)
 	}
 	return o
 }
@@ -445,7 +445,7 @@ func TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest(t *testing.T) 
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestARegistrantCannotOpenSignup(t *testing.T) {
 	r := newRig(t, nil)
-	if _, err := r.pool.Exec(context.Background(), `WITH p AS (UPDATE identity.password SET user_id = $1::uuid WHERE user_id = (SELECT id FROM users WHERE email = $2)) UPDATE users SET id = $1::uuid WHERE email = $2`, adminID, bobMail); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `WITH p AS (UPDATE password SET user_id = $1::uuid WHERE user_id = (SELECT id FROM users WHERE email = $2)) UPDATE users SET id = $1::uuid WHERE email = $2`, adminID, bobMail); err != nil {
 		t.Fatal(err)
 	}
 	ann, admin := r.login(annMail), r.login(bobMail)
@@ -617,7 +617,7 @@ func TestAPersonsDeleteOfTheirClientEndsEveryGrantOnlyWithTheRowThatLetsThem(t *
 	setup := func(edit func([]any) []any) (r *rig, ann, row, id string) {
 		r = newRig(t, edit)
 		if admin { // ann is the person the row names
-			if _, err := r.pool.Exec(context.Background(), `WITH p AS (UPDATE identity.password SET user_id = $1::uuid WHERE user_id = (SELECT id FROM users WHERE email = $2)) UPDATE users SET id = $1::uuid WHERE email = $2`, adminID, annMail); err != nil {
+			if _, err := r.pool.Exec(context.Background(), `WITH p AS (UPDATE password SET user_id = $1::uuid WHERE user_id = (SELECT id FROM users WHERE email = $2)) UPDATE users SET id = $1::uuid WHERE email = $2`, adminID, annMail); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -639,7 +639,7 @@ func TestAPersonsDeleteOfTheirClientEndsEveryGrantOnlyWithTheRowThatLetsThem(t *
 	live := func(r *rig, id string) (clients, grants, tokens int) {
 		return r.count(`SELECT count(*) FROM oauth_clients WHERE client_id = $1 AND deleted_at IS NULL`, id),
 			r.count(`SELECT count(*) FROM oauth_grants WHERE client_id = $1 AND deleted_at IS NULL AND revoked_at IS NULL`, id),
-			r.count(`SELECT count(*) FROM identity.token WHERE client_id = $1 AND revoked_at IS NULL`, id)
+			r.count(`SELECT count(*) FROM token WHERE client_id = $1 AND deleted_at IS NULL`, id)
 	}
 
 	withoutTheRow := func(tables []any) []any {

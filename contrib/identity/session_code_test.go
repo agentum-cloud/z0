@@ -57,17 +57,17 @@ func TestCodeRedeemAsked(t *testing.T) {
 	if st, out := redeem(fresh, fv); st != 200 || out["access_token"] == nil {
 		t.Fatalf("the code of a fresh login: %d %v", st, out)
 	}
-	before := countWhere(t, pool, "identity.token", `kind = 'access'`)
+	before := countWhere(t, pool, "token", `kind = 'access'`)
 
 	old, ov := code()
-	exec(t, pool, `UPDATE identity.token SET auth_time = now() - interval '2 hours' WHERE kind = 'code' AND used_at IS NULL`)
+	exec(t, pool, `UPDATE token SET auth_time = now() - interval '2 hours' WHERE kind = 'code' AND used_at IS NULL`)
 	if st, out := redeem(old, ov); st != 400 || out["error"] != "invalid_grant" {
 		t.Errorf("the code of a login older than the row allows: %d %v", st, out)
 	}
-	if n := countWhere(t, pool, "identity.token", `kind = 'access'`); n != before {
+	if n := countWhere(t, pool, "token", `kind = 'access'`); n != before {
 		t.Errorf("%d access tokens, were %d: a refused redemption issued", n, before)
 	}
-	if n := countWhere(t, pool, "identity.token", `kind = 'code' AND used_at IS NOT NULL AND digest = $1`, digestOf(old)); n != 1 {
+	if n := countWhere(t, pool, "token", `kind = 'code' AND used_at IS NOT NULL AND digest = $1`, digestOf(old)); n != 1 {
 		t.Errorf("the refused code is not spent: %d", n)
 	}
 	if st, out := redeem(old, ov); st != 400 || out["error"] != "invalid_grant" {

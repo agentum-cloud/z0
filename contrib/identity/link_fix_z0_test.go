@@ -98,7 +98,7 @@ func TestACallerTxIs403ForAReferenceTheRulesRefuseAndNotForAModuleBuiltBadBody(t
 	linkWorld(r)
 	id, _ := r.user(t, "ann@example.com")
 	var tokenID string
-	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM identity.token WHERE actor = $1 AND kind = 'access' AND client_id IS NULL`, id).Scan(&tokenID); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM token WHERE actor_id = $1 AND kind = 'access' AND client_id IS NULL`, id).Scan(&tokenID); err != nil {
 		t.Fatal(err)
 	}
 	answer := func(body map[string]any) int {
@@ -135,7 +135,7 @@ func TestALinkAtOrBelowTheCutIsTheStepUpAndWritesNothing(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM login_identities`); n != 0 {
 		t.Errorf("%d links written at the cut", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE purpose = 'link' AND used_at IS NULL`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE purpose = 'link' AND used_at IS NULL`); n != 1 {
 		t.Errorf("%d unspent link nonces, want 1 (the refusal spends nothing)", n)
 	}
 }

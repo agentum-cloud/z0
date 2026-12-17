@@ -76,7 +76,8 @@ func (m *Module) clientGrant(w http.ResponseWriter, r *http.Request, c client, f
 		}
 		ttl := m.accessTTL(ctx)
 		token, digest := newToken(prefixAccess)
-		if e = wrote(tx.Exec(ctx, insAccess, digest, family, cur.actor, scopes, []string{aud}, nil, []string{}, ttl.Seconds(), string(kind), "", cur.id, "", z0.At(ctx))); errors.Is(e, errCannotAct) {
+		// no grant; the client's row, read live in the statement: the token dies with its client (P1b Go-must 4)
+		if e = wrote(tx.Exec(ctx, insClientAccess, digest, family, cur.actor, nil, orNull(cur.row), list(scopes), aud, nil, "", ttl.Seconds(), string(kind), "", cur.id, z0.At(ctx))); errors.Is(e, errCannotAct) {
 			refused = "unauthorized_client" // the actor was disabled since the read above
 			return nil
 		}

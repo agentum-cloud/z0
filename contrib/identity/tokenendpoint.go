@@ -217,15 +217,17 @@ func (m *Module) refreshGrant(w http.ResponseWriter, r *http.Request, c *client,
 }
 
 // redeemSQL redeems a code by ONE statement, the binding in its WHERE: the code is live, unused, not revoked (a reset voids it), of the client
-// that authenticated, for the redirect address sent and for the challenge of S256(verifier). A request that does not match changes no row.
-const redeemSQL = `UPDATE identity.token t SET used_at = now()
+// that authenticated, for the redirect address sent and for the challenge of S256(verifier). A request that does not match changes no row. Its
+// use ends it (as a rotation's does), and the pair it issues names its grant and its client's row.
+const redeemSQL = `UPDATE token t SET used_at = now(), ` + endStamp + `
 	WHERE t.digest = $1 AND t.kind = 'code' AND t.used_at IS NULL
 	  AND t.client_id = $2 AND t.redirect_uri = $3 AND t.code_challenge IS NOT DISTINCT FROM NULLIF($4::text, '')
 	  AND identity.session_live(t, NULL)
-	RETURNING t.family::text, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.grant_id::text, ''), coalesce(t.nonce, ''), now()`
+	RETURNING t.family, t.actor_id::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.grant_id::text, ''),
+	  coalesce(t.oauth_client_id::text, ''), coalesce(t.nonce, ''), now()`
 
-// usedCodeSQL finds the family of a code that was used and is presented again with a valid binding.
-const usedCodeSQL = `SELECT family::text FROM identity.token
+// usedCodeSQL finds the family of a code that was used and is presented again with a valid binding, whatever its end mark (its use ended it).
+const usedCodeSQL = `SELECT family FROM token
 	WHERE digest = $1 AND kind = 'code' AND used_at IS NOT NULL AND client_id = $2 AND redirect_uri = $3 AND code_challenge IS NOT DISTINCT FROM NULLIF($4::text, '')`
 
 func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f url.Values) {
@@ -259,13 +261,17 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 		p, won, in, reused = pair{}, false, idInput{}, ""
 		g := grant{client: c.id}
 		var at time.Time
-		e := tx.QueryRow(ctx, redeemSQL, d, c.id, ru, chal).Scan(&g.family, &g.actor, &g.scopes, &g.aud, &at, &g.amr, &g.kind, &g.grantID, &in.nonce, &in.iat)
+		var scopes, aud, amr string
+		e := tx.QueryRow(ctx, redeemSQL, d, c.id, ru, chal).Scan(&g.family, &g.actor, &scopes, &aud, &at, &amr, &g.kind, &g.grantID, &g.clientRow, &in.nonce, &in.iat)
+		g.scopes, g.aud, g.amr = strings.Fields(scopes), strings.Fields(aud), strings.Fields(amr)
 		if errors.Is(e, pgx.ErrNoRows) {
 			var fam string // a used code presented again with a valid binding: its family was stolen or raced; the revoke commits although the answer is a refusal
 			switch e = tx.QueryRow(ctx, usedCodeSQL, d, c.id, ru, chal).Scan(&fam); {
 			case e == nil:
-				reused = fam
-				_, e = tx.Exec(ctx, revokeFamily, fam)
+				tag, e := tx.Exec(ctx, revokeFamily, fam)
+				if tag.RowsAffected() > 0 {
+					reused = fam
+				}
 				return e
 			case errors.Is(e, pgx.ErrNoRows):
 				return nil

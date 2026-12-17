@@ -59,7 +59,7 @@ func TestADenyRowMakesSignupFailLoudly(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM users`); n != users {
 		t.Errorf("%d users, was %d: a refused sign-up made one", n, users)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE purpose = 'verify'`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE purpose = 'verify'`); n != 0 {
 		t.Errorf("%d challenges after a refused sign-up, want none", n)
 	}
 }

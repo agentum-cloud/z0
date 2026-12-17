@@ -52,7 +52,7 @@ func TestARowThatDeniesTheModulesCreateFailsAndWritesNothing(t *testing.T) {
 	if _, _, err := AddClient(ctx, pool, ClientSpec{Name: "conf", RedirectURIs: []string{cb}, Scopes: []string{"a"}}); !errors.Is(err, z0.ErrForbidden) {
 		t.Errorf("AddClient under no row that lets it: %v, want z0.ErrForbidden", err)
 	}
-	if n := count(t, pool, `SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM identity.password) + (SELECT count(*) FROM oauth_clients)`); n != 0 {
+	if n := count(t, pool, `SELECT (SELECT count(*) FROM users) + (SELECT count(*) FROM password) + (SELECT count(*) FROM oauth_clients)`); n != 0 {
 		t.Errorf("a refused create wrote %d rows", n)
 	}
 }

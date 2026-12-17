@@ -6,7 +6,6 @@ package identity
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -133,7 +132,7 @@ func TestLifecycle(t *testing.T) {
 	if _, err := m.Verify(ctx, acc2); err != nil {
 		t.Errorf("the new access token: %v", err)
 	}
-	if n := count(t, pool, `SELECT count(DISTINCT family) FROM identity.token`); n != 1 {
+	if n := count(t, pool, `SELECT count(DISTINCT family) FROM token`); n != 1 {
 		t.Errorf("%d families after a rotation", n)
 	}
 	// a revoke of the access token ends the family: every token of it
@@ -151,7 +150,7 @@ func TestLifecycle(t *testing.T) {
 	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", ref); code != 400 || body["error"] != "invalid_grant" {
 		t.Errorf("the used token again: %d %v", code, body)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM identity.token`); n != 4 {
+	if n := count(t, pool, `SELECT count(*) FROM token`); n != 4 {
 		t.Errorf("a refusal wrote rows: %d", n)
 	}
 }
@@ -232,8 +231,8 @@ func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody
 	k.key = key
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor_id, prefix, scopes, audience, minted_by_family, kind, digest, status, minted_by_token)
-			SELECT gen_random_uuid(), 1, now(), now(), $1::text, $1::text, $2, $1::text::uuid, $3, $4, $5, t.family::text, $7, $8, 'active', $6::text FROM identity.token t WHERE t.id = $6::text::uuid RETURNING id::text`,
-			caller, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), tokenID, b.Kind, hex.EncodeToString(digest)).Scan(&k.id)
+			SELECT gen_random_uuid(), 1, now(), now(), $1::text, $1::text, $2, $1::text::uuid, $3, $4, $5, t.family, $7, $8, 'active', $6::text FROM token t WHERE t.id = $6::text::uuid RETURNING id::text`,
+			caller, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), tokenID, b.Kind, digest).Scan(&k.id)
 	})
 	return k, err
 }
@@ -318,10 +317,10 @@ func TestConcurrentRefresh(t *testing.T) {
 	if ok.Load() != 1 || bad.Load() != 7 {
 		t.Fatalf("%d rotations, %d refusals", ok.Load(), bad.Load())
 	}
-	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE kind = 'refresh'`); n != 2 {
+	if n := count(t, pool, `SELECT count(*) FROM token WHERE kind = 'refresh'`); n != 2 {
 		t.Errorf("%d refresh rows", n)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE revoked_at IS NULL`); n != 0 {
+	if n := count(t, pool, `SELECT count(*) FROM token WHERE deleted_at IS NULL`); n != 0 {
 		t.Errorf("%d rows of the family are live", n)
 	}
 	if _, err := m.Verify(context.Background(), str(win.Load().(map[string]any), "access_token")); err == nil {
@@ -339,22 +338,22 @@ func TestRefreshAfterRevokeWritesNothing(t *testing.T) {
 	if code, _, _ := formPost(m, "/auth/revoke", "token", str(tk, "refresh_token")); code != 200 {
 		t.Fatal(code)
 	}
-	before := count(t, pool, `SELECT count(*) FROM identity.token`)
+	before := count(t, pool, `SELECT count(*) FROM token`)
 	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token")); code != 400 || body["error"] != "invalid_grant" {
 		t.Fatalf("%d %v", code, body)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM identity.token`); n != before {
+	if n := count(t, pool, `SELECT count(*) FROM token`); n != before {
 		t.Errorf("rows %d -> %d", before, n)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE used_at IS NOT NULL`); n != 0 {
+	if n := count(t, pool, `SELECT count(*) FROM token WHERE used_at IS NOT NULL`); n != 0 {
 		t.Errorf("a revoked token was marked used")
 	}
 	// the same at the SQL: the statement of the rotation itself, run against a revoked, an expired and a used token
-	for name, set := range map[string]string{"revoked": "revoked_at = now()", "expired": "expires_at = now() - interval '1 second'", "used": "used_at = now()"} {
+	for name, set := range map[string]string{"revoked": "deleted_at = now()", "expired": "expires_at = now() - interval '1 second'", "used": "used_at = now()"} {
 		pool2 := newDB(t, nil)
 		m2 := tokModule(t, pool2)
 		_, tk := loginAs(t, m2, "ann@example.com")
-		_, _ = pool2.Exec(context.Background(), `UPDATE identity.token SET `+set+` WHERE kind = 'refresh'`)
+		_, _ = pool2.Exec(context.Background(), `UPDATE token SET `+set+` WHERE kind = 'refresh'`)
 		var n int
 		tx, _ := pool2.Begin(context.Background())
 		rows, err := tx.Query(context.Background(), rotateSQL, digestOf(str(tk, "refresh_token")), "")
@@ -379,7 +378,7 @@ func TestRefreshCarriesTheGrant(t *testing.T) {
 	m := tokModule(t, pool)
 	ctx := context.Background()
 	_, tk := loginAs(t, m, "ann@example.com")
-	_, _ = pool.Exec(ctx, `UPDATE identity.token SET auth_time = now() - interval '2 days', amr = '{pwd,otp}'`)
+	_, _ = pool.Exec(ctx, `UPDATE token SET auth_time = now() - interval '2 days', amr = 'pwd otp'`)
 	_, tk2, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token"), "resource", tokResource+"/mcp")
 	p, err := m.Verify(ctx, str(tk2, "access_token"))
 	if err != nil {
@@ -392,7 +391,7 @@ func TestRefreshCarriesTheGrant(t *testing.T) {
 	if strings.Join(p.Audience, " ") != tokResource+"/mcp" || len(p.Scopes) != 0 { // a login's Principal carries no scope names
 		t.Errorf("principal: %+v", p)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE kind = 'refresh' AND cardinality(audience) = 2 AND auth_time < now() - interval '1 day'`); n != 2 {
+	if n := count(t, pool, `SELECT count(*) FROM token WHERE kind = 'refresh' AND cardinality(string_to_array(audience, ' ')) = 2 AND auth_time < now() - interval '1 day'`); n != 2 {
 		t.Errorf("the refresh tokens must keep both audiences and the auth_time: %d", n)
 	}
 	// a resource outside the audiences: refused, and the refresh token is not used up
@@ -415,7 +414,7 @@ func TestRefreshLifetimes(t *testing.T) {
 	}
 	ttl := func(kind string) time.Duration {
 		var d float64
-		if err := pool.QueryRow(context.Background(), `SELECT max(extract(epoch FROM expires_at - now())) FROM identity.token WHERE kind = $1 AND used_at IS NULL`, kind).Scan(&d); err != nil {
+		if err := pool.QueryRow(context.Background(), `SELECT max(extract(epoch FROM expires_at - now())) FROM token WHERE kind = $1 AND used_at IS NULL`, kind).Scan(&d); err != nil {
 			t.Fatal(err)
 		}
 		return time.Duration(d * float64(time.Second))
@@ -423,7 +422,7 @@ func TestRefreshLifetimes(t *testing.T) {
 	if d := ttl("refresh"); d < 2*time.Hour-time.Minute || d > 2*time.Hour {
 		t.Errorf("idle limit: %v", d)
 	}
-	_, _ = pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now() - interval '2 hours 30 minutes'`) // 30 minutes of the 3 hours are left
+	_, _ = pool.Exec(context.Background(), `UPDATE token SET auth_time = now() - interval '2 hours 30 minutes'`) // 30 minutes of the 3 hours are left
 	formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token"))
 	if d := ttl("refresh"); d > 31*time.Minute || d < 29*time.Minute {
 		t.Errorf("the absolute limit does not cap the refresh token: %v", d)
@@ -449,7 +448,7 @@ func TestVerifierWaitsForNothingAndFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE identity.token SET expires_at = expires_at; UPDATE api_keys SET name = name`); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE token SET expires_at = expires_at; UPDATE api_keys SET name = name`); err != nil {
 		t.Fatal(err)
 	}
 	timer := time.AfterFunc(3*time.Second, func() { _ = tx.Rollback(ctx) })
@@ -586,16 +585,16 @@ func TestDisabledAndDeletedUsers(t *testing.T) {
 	_, _ = pool.Exec(ctx, `UPDATE users SET deleted_at = now() WHERE id = $1`, id) // z0's soft delete
 	_, err := m.Verify(ctx, acc)
 	refused(t, err, "a soft-deleted user")
-	for _, q := range []string{`DELETE FROM sessions WHERE user_id = $1`, `DELETE FROM api_keys WHERE actor_id = $1`} { // a record names its user by a foreign key
+	// a record names its user by a foreign key, NO ACTION: an erase takes the rows that name it first (core's retention erases them in its
+	// windows, a token's no longer than its user's)
+	for _, q := range []string{`DELETE FROM token WHERE actor_id = $1`, `DELETE FROM password WHERE user_id = $1`, `DELETE FROM otp WHERE user_id = $1`,
+		`DELETE FROM sessions WHERE user_id = $1`, `DELETE FROM api_keys WHERE actor_id = $1`} {
 		if _, err := pool.Exec(ctx, q, id); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
-	}
-	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE actor = $1`, id); n != 0 {
-		t.Errorf("%d token rows of a deleted user", n)
 	}
 	_, err = m.Verify(ctx, key)
 	refused(t, err, "a key of a hard-deleted user")
@@ -612,7 +611,7 @@ func TestRevokeAllAndOthers(t *testing.T) {
 	_, b1 := loginAs(t, m, "bob@example.com")
 	key := mintDirect(t, m, str(a1, "access_token"))
 	var uid, fam string
-	_ = pool.QueryRow(ctx, `SELECT t.actor::text, t.family::text FROM identity.token t WHERE digest = $1`, digestOf(str(a1, "access_token"))).Scan(&uid, &fam)
+	_ = pool.QueryRow(ctx, `SELECT t.actor_id::text, t.family FROM token t WHERE digest = $1`, digestOf(str(a1, "access_token"))).Scan(&uid, &fam)
 	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := revokeOthers(ctx, tx, uid, fam, m.idle(ctx)); return e }); err != nil {
 		t.Fatal(err)
 	}
@@ -635,7 +634,7 @@ func TestRevokeAllAndOthers(t *testing.T) {
 		_, err := m.Verify(ctx, tok)
 		refused(t, err, name+" after revokeAllOf")
 	}
-	if n := count(t, pool, `SELECT count(*) FROM identity.token WHERE actor = $1 AND revoked_at IS NULL`, uid); n != 0 {
+	if n := count(t, pool, `SELECT count(*) FROM token WHERE actor_id = $1 AND deleted_at IS NULL`, uid); n != 0 {
 		t.Errorf("%d live rows of the user", n)
 	}
 	if _, err := m.Verify(ctx, str(b1, "access_token")); err != nil {
@@ -715,7 +714,8 @@ func TestRevokeRoute(t *testing.T) {
 	}
 }
 
-// Prune deletes the expired tokens and keys, in batches, and nothing alive; a revoked token stays until its own expiry.
+// Prune ends (soft-deletes) the expired tokens and deletes the expired keys, and nothing alive; an ended token, revoked or expired, stays in the
+// table until core's retention erases it (P1b Go-must 8): no prune removes a row.
 func TestPruneTokens(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
@@ -725,19 +725,19 @@ func TestPruneTokens(t *testing.T) {
 	_, dead := loginAs(t, m, "bob@example.com")
 	_, revoked := loginAs(t, m, "cy@example.com")
 	formPost(m, "/auth/revoke", "token", str(revoked, "access_token"))
-	_, _ = pool.Exec(ctx, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE actor = (SELECT id FROM users WHERE email = 'bob@example.com')`)
+	_, _ = pool.Exec(ctx, `UPDATE token SET expires_at = now() - interval '1 second' WHERE actor_id = (SELECT id FROM users WHERE email = 'bob@example.com')`)
 	liveKey := mintDirect(t, m, str(live, "access_token"))
 	oldKey := mintDirect(t, m, str(live, "access_token"))
-	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() - interval '1 day' WHERE digest = $1`, hex.EncodeToString(digestOf(oldKey)))
-	// many dead rows: more than a batch
-	_, err := pool.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, revoked_at)
-		SELECT sha256(g::text::bytea), gen_random_uuid(), 'access', gen_random_uuid(), (SELECT id FROM users LIMIT 1), '{}', '{}', now(), '{}', now(), now()
+	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() - interval '1 day' WHERE digest = $1`, digestOf(oldKey))
+	// many expired rows not ended yet: one statement ends them
+	_, err := pool.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at)
+		SELECT encode(sha256(g::text::bytea), 'hex'), 'access', gen_random_uuid()::text, (SELECT id FROM users LIMIT 1), '', '', now(), '', now()
 		FROM generate_series(1, 2500) g`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := m.Prune(appCtx(m))       // the expired key is the module's delete through the engine: the context of an app
-	if err != nil || n != 2500+2+1+1 { // the expired family and the expired key, and the record of the revoked family (its family has lapsed: the mirror lowered its expiry); the revoked tokens live until they expire
+	n, err := m.Prune(appCtx(m))     // the expired key is the module's delete through the engine: the context of an app
+	if err != nil || n != 1+2500+1 { // the record of the expired family (its delete ends its tokens), the expired rows, and the expired key
 		t.Errorf("pruned %d, %v", n, err)
 	}
 	if _, err := m.Verify(ctx, str(live, "access_token")); err != nil {
@@ -768,9 +768,10 @@ func TestPruneTokens(t *testing.T) {
 	if _, err := m.Verify(ctx, str(revoked, "access_token")); err == nil {
 		t.Errorf("a revoked token verifies")
 	}
-	_, _ = pool.Exec(ctx, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE revoked_at IS NOT NULL`)
-	if n, err := m.Prune(ctx); err != nil || n != 2 {
-		t.Errorf("the revoked family once expired: %d %v", n, err)
+	// an ended row is kept, soft-deleted, until core's retention erases it (erase_after@token): the expired rows, bob's family, the revoked family
+	// and the refresh token of the live family that the check above used
+	if n := count(t, pool, `SELECT count(*) FROM token WHERE deleted_at IS NOT NULL`); n != 2500+2+2+1 {
+		t.Errorf("%d ended rows kept, want %d", n, 2500+2+2+1)
 	}
 }
 
@@ -804,7 +805,7 @@ func TestNoSecretInLogsOrOutput(t *testing.T) {
 	formPost(m2, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk2, "refresh_token"))
 	all := logs.String() + strings.Join(outputs[1:], "\n")
 	for name, tok := range map[string]string{"access": acc, "refresh": ref, "key": key, "access2": str(tk2, "access_token"), "refresh2": str(tk2, "refresh_token")} {
-		for _, form := range []string{tok, tok[5:], hex.EncodeToString(digestOf(tok)), string(digestOf(tok))} {
+		for _, form := range []string{tok, tok[5:], digestOf(tok)} {
 			if strings.Contains(all, form) {
 				t.Errorf("the %s token (or its digest) is in a log or an output", name)
 			}
@@ -821,17 +822,17 @@ func TestExpiry(t *testing.T) {
 	_, tk := loginAs(t, m, "ann@example.com")
 	acc := str(tk, "access_token")
 	k1, k2 := mintDirect(t, m, acc), mintDirect(t, m, acc)
-	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() + interval '1 day' WHERE digest = $1`, hex.EncodeToString(digestOf(k1)))
+	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() + interval '1 day' WHERE digest = $1`, digestOf(k1))
 	if _, err := m.Verify(ctx, k1); err != nil {
 		t.Errorf("a key that expires tomorrow: %v", err)
 	}
 	if _, err := m.Verify(ctx, k2); err != nil {
 		t.Errorf("a key that never expires: %v", err)
 	}
-	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() - interval '1 second' WHERE digest = $1`, hex.EncodeToString(digestOf(k1)))
+	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() - interval '1 second' WHERE digest = $1`, digestOf(k1))
 	_, err := m.Verify(ctx, k1)
 	refused(t, err, "an expired key")
-	_, _ = pool.Exec(ctx, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE kind = 'access'`)
+	_, _ = pool.Exec(ctx, `UPDATE token SET expires_at = now() - interval '1 second' WHERE kind = 'access'`)
 	_, err = m.Verify(ctx, acc)
 	refused(t, err, "an expired access token")
 }
@@ -843,7 +844,7 @@ func TestReuseOfAnExpiredTokenRevokesNothing(t *testing.T) {
 	m := tokModule(t, pool)
 	_, tk := loginAs(t, m, "ann@example.com")
 	_, tk2, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token"))
-	_, _ = pool.Exec(context.Background(), `UPDATE identity.token SET used_at = now() - interval '1 hour', expires_at = now() - interval '1 second' WHERE used_at IS NOT NULL`)
+	_, _ = pool.Exec(context.Background(), `UPDATE token SET used_at = now() - interval '1 hour', expires_at = now() - interval '1 second' WHERE used_at IS NOT NULL`)
 	if code, _, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token")); code != 400 {
 		t.Fatalf("%d", code)
 	}
@@ -859,7 +860,7 @@ func TestRefreshNeverWidens(t *testing.T) {
 	m := tokModule(t, pool)
 	ctx := context.Background()
 	_, tk := loginAs(t, m, "ann@example.com")
-	_, _ = pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read}', audience = ARRAY[$1]`, tokResource)
+	_, _ = pool.Exec(ctx, `UPDATE token SET scopes = 'notes:read', audience = $1`, tokResource)
 	code, tk2, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token"))
 	if code != 200 || tk2["scope"] != "notes:read" {
 		t.Fatalf("%d %v", code, tk2)

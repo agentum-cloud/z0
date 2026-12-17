@@ -246,18 +246,18 @@ func busyPage(w http.ResponseWriter, err error) {
 func (m *Module) storeRequest(ctx context.Context, a areq, window *float64) (id string, err error) {
 	id = randomID(32)
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		_, e := tx.Exec(ctx, `INSERT INTO identity.auth_request (digest, client_id, redirect_uri, scopes, audience, code_challenge, state, nonce, expires_at,
+		_, e := tx.Exec(ctx, `INSERT INTO auth_request (digest, client_id, redirect_uri, scopes, audience, code_challenge, state, nonce, expires_at,
 				prompt_none, reconsent, not_before, max_age, hint_sub, acr_mfa)
 			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), now() + $9::float8 * interval '1 second',
 				$10, $11, CASE WHEN $12::float8 IS NULL THEN NULL ELSE now() - $12::float8 * interval '1 second' END, $13, NULLIF($14, ''), $15)`,
-			digestOf(id), a.client, a.redirect, a.scopes, a.audience, a.challenge, a.state, a.nonce, m.prov.request.Get(ctx).Seconds(), a.none, a.reconsent, window, a.maxAge, a.hintSub, a.mfa)
+			digestOf(id), a.client, a.redirect, list(a.scopes), list(a.audience), a.challenge, a.state, a.nonce, m.prov.request.Get(ctx).Seconds(), a.none, a.reconsent, window, a.maxAge, a.hintSub, a.mfa)
 		return e
 	})
 	return id, err
 }
 
 // reqCols are the columns of a request and dest the places they are read into, for the two statements that read one.
-const reqCols = `client_id, redirect_uri, scopes, audience, coalesce(code_challenge, ''), coalesce(state, ''), coalesce(nonce, ''), prompt_none, reconsent, not_before, max_age, coalesce(hint_sub, ''), acr_mfa`
+const reqCols = `client_id, redirect_uri, string_to_array(scopes, ' '), string_to_array(audience, ' '), coalesce(code_challenge, ''), coalesce(state, ''), coalesce(nonce, ''), prompt_none, reconsent, not_before, max_age, coalesce(hint_sub, ''), acr_mfa`
 
 func (a *areq) dest() []any {
 	return []any{&a.client, &a.redirect, &a.scopes, &a.audience, &a.challenge, &a.state, &a.nonce, &a.none, &a.reconsent, &a.notBefore, &a.maxAge, &a.hintSub, &a.mfa}
@@ -268,7 +268,7 @@ func (m *Module) peekRequest(ctx context.Context, id string) (a areq, found bool
 	if !validB64(id, 43) {
 		return a, false, nil
 	}
-	err = m.pool.QueryRow(ctx, `SELECT `+reqCols+` FROM identity.auth_request WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, digestOf(id)).Scan(a.dest()...)
+	err = m.pool.QueryRow(ctx, `SELECT `+reqCols+` FROM auth_request WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, digestOf(id)).Scan(a.dest()...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, false, nil
 	}
@@ -418,8 +418,6 @@ func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a are
 	switch {
 	case errors.Is(err, errSessionRefused), errors.Is(err, errPasswordLogin): // the rows changed since askCode: nothing a factor lifts
 		m.promptError(w, r, a, c, none, true)
-	case errors.Is(err, errNoMFA):
-		mfaUnavailablePage(w, bs.actor)
 	case errors.Is(err, errUnverified):
 		errorPage(w, http.StatusForbidden, unverifiedDetail)
 	case err != nil:
@@ -485,7 +483,7 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		loc = ""
 		var a areq
-		e := tx.QueryRow(ctx, `UPDATE identity.auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()
+		e := tx.QueryRow(ctx, `UPDATE auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()
 			RETURNING `+reqCols, digestOf(id)).Scan(a.dest()...)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return errRequestGone
@@ -537,12 +535,15 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 		if e = m.askSession(ctx, tx, browserAsk(c, bs, kind)); e != nil {
 			return e
 		}
-		// can_act and the cut are a belt: browserLive above already refuses a disabled or cut user in this transaction, so no test reaches them alone
-		e = wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id,
-				redirect_uri, code_challenge, nonce, created_at)
-			SELECT $1, gen_random_uuid(), 'code', $2, $3, $4, $5, $6, $7, now() + $8::float8 * interval '1 second', $9, $10, $11::uuid, $12, NULLIF($13, ''), NULLIF($14, ''), $15
-			WHERE identity.can_act($3::uuid) AND $15::timestamptz > identity.cut('S', $3::uuid)`,
-			digest, fam, bs.actor, scopes, aud, bs.authTime, bs.amr, m.prov.code.Get(ctx).Seconds(), string(kind), c.id, gr.id, a.redirect, a.challenge, a.nonce, z0.At(ctx)))
+		// can_act and the cut are a belt: browserLive above already refuses a disabled or cut user in this transaction, so no test reaches them alone;
+		// the code names its grant ($11) and its client's row ($16, NULL for a client of a metadata document), read live in the statement
+		e = wrote(tx.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id,
+				oauth_client_id, redirect_uri, code_challenge, nonce, created_at)
+			SELECT $1, 'code', $2, $3, $4, $5, $6, $7, now() + $8::float8 * interval '1 second', $9, $10, $11, $16, $12, NULLIF($13, ''), NULLIF($14, ''), $15
+			WHERE identity.can_act($3::uuid) AND $15::timestamptz > identity.cut('S', $3::uuid)
+			  AND EXISTS (SELECT 1 FROM oauth_grants g WHERE g.id = $11::uuid AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
+			  AND ($16::uuid IS NULL OR EXISTS (SELECT 1 FROM oauth_clients c WHERE c.id = $16::uuid AND c.deleted_at IS NULL))`,
+			digest, fam, bs.actor, list(scopes), list(aud), bs.authTime, list(bs.amr), m.prov.code.Get(ctx).Seconds(), string(kind), c.id, gr.id, a.redirect, a.challenge, a.nonce, z0.At(ctx), orNull(c.row)))
 		if errors.Is(e, errCannotAct) {
 			return errRequestGone // the user is disabled or gone: the consumption rolls back, nothing is issued
 		}
@@ -728,8 +729,6 @@ func (m *Module) loginSubmit(w http.ResponseWriter, r *http.Request) {
 			m.enrolPage(w, r, id, enrol.challenge, http.StatusOK, false)
 		case errors.Is(err, errPasswordLogin): // never reached by the page (it signs in with the password); a first factor that is not one cannot enrol
 			errorPage(w, http.StatusForbidden, "the rules of this application need a second factor: sign in with your password")
-		case errors.Is(err, errNoMFA):
-			mfaUnavailablePage(w, user)
 		case errors.Is(err, errUnverified):
 			m.event(r, "login", "denied", "user", user, "amr", "pwd")
 			errorPage(w, http.StatusForbidden, unverifiedDetail)
@@ -880,7 +879,7 @@ func (m *Module) consentSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	case r.PostFormValue("decision") == "deny":
 		if err := m.serializable(r.Context(), false, func(tx pgx.Tx) error {
-			_, e := tx.Exec(r.Context(), `UPDATE identity.auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, digestOf(id))
+			_, e := tx.Exec(r.Context(), `UPDATE auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, digestOf(id))
 			return e
 		}); err != nil {
 			busyPage(w, err)

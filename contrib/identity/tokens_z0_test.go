@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -171,9 +170,8 @@ func (r *tokRig) ownRoute(t *testing.T, method, path, token string) (string, str
 // tokenUser is the user an access token is of (its actor), else the nil uuid.
 func (r *tokRig) tokenUser(t *testing.T, token string) string {
 	t.Helper()
-	d := sha256.Sum256([]byte(token))
 	var id string
-	if err := r.pool.QueryRow(context.Background(), `SELECT coalesce((SELECT actor::text FROM identity.token WHERE digest = $1), '00000000-0000-0000-0000-000000000000')`, d[:]).Scan(&id); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT coalesce((SELECT actor_id::text FROM token WHERE digest = $1), '00000000-0000-0000-0000-000000000000')`, z0.DigestOf(token)).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -479,17 +477,17 @@ func TestMintEscalation(t *testing.T) {
 	// a caller with fewer scopes and audiences than the module has
 	// (a login whose list was narrowed is held to it, so the list names api_keys:create, the scope of the create, and api_keys:activate, the one a
 	// person's create is judged by too: core's check)
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate}', audience = ARRAY[$1] WHERE kind = 'access'`, resource)
+	_, _ = r.pool.Exec(ctx, `UPDATE token SET scopes = 'notes:read api_keys:create api_keys:activate', audience = $1 WHERE kind = 'access'`, resource)
 	n := keys()
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:write"],"audience":["`+resource+`"]}`, 422)
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/mcp"]}`, 422)
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read","notes:write"],"audience":["`+resource+`"]}`, 422)
 	r.mint(t, acc, `{`+ok+`}`, 201) // a subset is fine
 	// a key copies only the scopes its minter holds exactly: notes:write does not let it mint notes:read
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:write,api_keys:create,api_keys:activate}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(ctx, `UPDATE token SET scopes = 'notes:write api_keys:create api_keys:activate' WHERE kind = 'access'`)
 	r.mint(t, acc, `{`+ok+`}`, 422)
 	// a narrowed login without api_keys:create is refused by core, before the rows and the Hook
-	_, _ = r.pool.Exec(ctx, `UPDATE identity.token SET scopes = '{notes:read}' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(ctx, `UPDATE token SET scopes = 'notes:read' WHERE kind = 'access'`)
 	c, out, hdr := r.do(t, "POST", "/api_keys", acc, oldKeyBody(`{`+ok+`}`))
 	if c != 403 || !strings.Contains(hdr.Get("WWW-Authenticate"), "insufficient_scope") || out["code"] != "insufficient_scope" {
 		t.Errorf("%d %v %v", c, out, hdr)
@@ -508,15 +506,15 @@ func TestMintReadsTheMinterInItsTransaction(t *testing.T) {
 	r := newTokRig(t)
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	var whole []string // the list of a login: the module's, which the kills below change and the reset restores
-	if err := r.pool.QueryRow(context.Background(), `SELECT scopes FROM identity.token WHERE kind = 'access'`).Scan(&whole); err != nil {
+	var whole string // the list of a login: the module's, which the kills below change and the reset restores
+	if err := r.pool.QueryRow(context.Background(), `SELECT scopes FROM token WHERE kind = 'access'`).Scan(&whole); err != nil {
 		t.Fatal(err)
 	}
 	for name, kill := range map[string]string{
-		"revoked":  `UPDATE identity.token SET revoked_at = now()`,
+		"revoked":  `UPDATE token SET deleted_at = now()`,
 		"disabled": `UPDATE users SET disabled_at = now()`,
-		"expired":  `UPDATE identity.token SET expires_at = now() - interval '1 second'`,
-		"scope":    `UPDATE identity.token SET scopes = '{notes:write}'`, // the key asks notes:read: no longer within the minter's list
+		"expired":  `UPDATE token SET expires_at = now() - interval '1 second'`,
+		"scope":    `UPDATE token SET scopes = 'notes:write'`, // the key asks notes:read: no longer within the minter's list
 	} {
 		r.hook.Store(func() { _, _ = r.pool.Exec(context.Background(), kill) })
 		c, out, _ := r.do(t, "POST", "/api_keys", acc, oldKeyBody(`{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`))
@@ -529,7 +527,7 @@ func TestMintReadsTheMinterInItsTransaction(t *testing.T) {
 		if n != 0 {
 			t.Fatalf("%s: a key was made for a token that was revoked", name)
 		}
-		_, _ = r.pool.Exec(context.Background(), `UPDATE identity.token SET revoked_at = NULL, expires_at = now() + interval '1 hour', scopes = $1`, whole)
+		_, _ = r.pool.Exec(context.Background(), `UPDATE token SET deleted_at = NULL, expires_at = now() + interval '1 hour', scopes = $1`, whole)
 		_, _ = r.pool.Exec(context.Background(), `UPDATE users SET disabled_at = NULL`)
 	}
 }
@@ -570,7 +568,7 @@ func TestKeyRecordsItsFamilyAndOutlivesIt(t *testing.T) {
 	_, tk := r.user(t, "ann@example.com")
 	key := s(r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key")
 	var fam, want string
-	if err := r.pool.QueryRow(context.Background(), `SELECT k.minted_by_family, t.family::text FROM api_keys k, identity.token t WHERE t.kind = 'access'`).Scan(&fam, &want); err != nil || fam != want {
+	if err := r.pool.QueryRow(context.Background(), `SELECT k.minted_by_family, t.family FROM api_keys k, token t WHERE t.kind = 'access'`).Scan(&fam, &want); err != nil || fam != want {
 		t.Fatalf("minted_by_family %q, family %q: %v", fam, want, err)
 	}
 	if c, _, _ := r.do(t, "POST", "/auth/revoke", "", "token="+url.QueryEscape(s(tk, "access_token"))); c != 200 {
@@ -702,7 +700,7 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 		t.Run(stored, func(t *testing.T) {
 			t.Parallel()
 			// a provider: its shipped rows have the operator's rows for the AddClient below
-			r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil, newKEK())
+			r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil)
 			ctx := context.Background()
 			if _, err := r.pool.Exec(ctx, `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
 				created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, key text NOT NULL, value text NOT NULL, status text NOT NULL);
@@ -730,9 +728,9 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 			var raw [32]byte
 			_, _ = rand.Read(raw[:])
 			rt := "z0rt_" + base64.RawURLEncoding.EncodeToString(raw[:])
-			digest := sha256.Sum256([]byte(rt))
-			if _, err := r.pool.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id)
-				VALUES ($1, gen_random_uuid(), 'refresh', gen_random_uuid(), $2, '{notes:read,offline_access}', ARRAY[$3::text], now(), '{pwd}', now() + interval '1 day', 'person', $4)`, digest[:], uid, resource, cid); err != nil {
+			if _, err := r.pool.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, oauth_client_id)
+				VALUES ($1, 'refresh', gen_random_uuid()::text, $2, 'notes:read offline_access', $3, now(), 'pwd', now() + interval '1 day', 'person', $4,
+				(SELECT id FROM oauth_clients WHERE client_id = $4))`, z0.DigestOf(rt), uid, resource, cid); err != nil {
 				t.Fatal(err)
 			}
 			form := "grant_type=refresh_token&refresh_token=" + rt + "&client_id=" + cid + "&client_secret=" + secret
@@ -740,7 +738,7 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 			if c != 200 {
 				t.Fatalf("refresh: %d %v", c, next)
 			}
-			if _, err := r.pool.Exec(ctx, `UPDATE identity.token SET used_at = now() - interval '40 seconds' WHERE used_at IS NOT NULL`); err != nil {
+			if _, err := r.pool.Exec(ctx, `UPDATE token SET used_at = now() - interval '40 seconds' WHERE used_at IS NOT NULL`); err != nil {
 				t.Fatal(err)
 			}
 			if c, out, _ := r.do(t, "POST", "/token", "", form); c != 400 {
@@ -763,7 +761,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 	ann, _ := r.user(t, "ann@example.com")
 	mallory, _ := r.user(t, "mallory@example.com") // an account that exists: the actor of a key is an edge, so a name that is no user never reaches the trigger
 	var tokID string
-	if err := r.pool.QueryRow(ctx, `SELECT id::text FROM identity.token WHERE kind = 'access' AND actor = $1::uuid`, ann).Scan(&tokID); err != nil {
+	if err := r.pool.QueryRow(ctx, `SELECT id::text FROM token WHERE kind = 'access' AND actor_id = $1::uuid`, ann).Scan(&tokID); err != nil {
 		t.Fatal(err)
 	}
 	verify := func(ctx context.Context, tok string) (z0.Principal, error) {

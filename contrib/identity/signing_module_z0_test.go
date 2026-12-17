@@ -23,7 +23,7 @@ import (
 func moduleKeysRig(t *testing.T) *tokRig {
 	t.Helper()
 	return newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, []z0.Option{identity.Heard("keys", "signing_key")},
-		newKEK(), identity.WithJWKSMaxAge(0), identity.WithRetiredKeyWindow(time.Hour))
+		identity.WithJWKSMaxAge(0), identity.WithRetiredKeyWindow(time.Hour))
 }
 
 // AddNextKey is a create of a next key and Rotate is the move rotate, each the module's own: an outbox row for each write (op, no actor, the

@@ -18,7 +18,7 @@ func TestANarrowedLoginMintsWithNoReadOfUsers(t *testing.T) {
 	r := mintRig(t, "", "")
 	ann, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate}' WHERE kind = 'access'`); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `UPDATE token SET scopes = 'notes:read api_keys:create api_keys:activate' WHERE kind = 'access'`); err != nil {
 		t.Fatal(err)
 	}
 	out := r.mint(t, acc, keyBody("agent", "notes:read"), 201)
@@ -39,7 +39,7 @@ func TestRowsThatHideTheMintersUserRefuseTheMint(t *testing.T) {
 	narrow(t, r.srv.URL, tableOf("api_key", "", allowAllRow), tableOf("note", "", allowAllRow), identity.ShippedEntry("user", identity.Drop("own-record")))
 	_, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")
-	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate,users:read}' WHERE kind = 'access'`); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `UPDATE token SET scopes = 'notes:read api_keys:create api_keys:activate users:read' WHERE kind = 'access'`); err != nil {
 		t.Fatal(err)
 	}
 	if out := r.mint(t, acc, keyBody("agent", "notes:read"), 400); out["code"] != "unknown_reference" {

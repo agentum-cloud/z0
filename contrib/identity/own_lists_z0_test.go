@@ -105,18 +105,18 @@ func TestTheEdgeOfAGrantIsImmutableAndNoReferenceStopsTheClientsDelete(t *testin
 func TestEndSessionAnswersStaleOwnAs403AndAnotherPersonsAsAbsent(t *testing.T) {
 	t.Parallel()
 	l := newLeaving(t)
+	// the record of each family (id = family) and its token, which names it: the end is core's delete of the record
 	family := func(user string) string {
 		var fam string
-		if err := l.r.pool.QueryRow(t.Context(), `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind)
-			VALUES (sha256(convert_to(gen_random_uuid()::text, 'UTF8')), gen_random_uuid(), 'access', gen_random_uuid(), $1::uuid, '{notes:read}', ARRAY[$2], now() - interval '1 hour', '{pwd}', now() + interval '1 hour', 'person') RETURNING family::text`, user, rsAddr).Scan(&fam); err != nil {
+		if err := l.r.pool.QueryRow(t.Context(), `INSERT INTO sessions (id, version, created_at, updated_at, user_id, kind) VALUES (gen_random_uuid(), 1, now(), now(), $1, 'login') RETURNING id::text`, user).Scan(&fam); err != nil {
 			t.Fatal(err)
 		}
+		l.r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, session_id, scopes, audience, auth_time, amr, expires_at, principal_kind)
+			VALUES (encode(sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'hex'), 'access', $1::text, $2::uuid, $1::uuid, 'notes:read', $3, now() - interval '1 hour', 'pwd', now() + interval '1 hour', 'person')`, fam, user, rsAddr)
 		return fam
 	}
 	own, others := family(l.ann), family(l.bob)
-	// the record of each family (id = family): the end is core's delete of it
-	l.r.exec(t, `INSERT INTO sessions (id, version, created_at, updated_at, user_id, kind) VALUES ($1, 1, now(), now(), $2, 'login'), ($3, 1, now(), now(), $4, 'login')`, own, l.ann, others, l.bob)
-	l.r.exec(t, `UPDATE identity.token SET auth_time = now() - interval '1 hour' WHERE actor = $1::uuid`, l.ann) // the login of the caller is stale
+	l.r.exec(t, `UPDATE token SET auth_time = now() - interval '1 hour' WHERE actor_id = $1::uuid`, l.ann) // the login of the caller is stale
 	status := func(id string) (int, string) {
 		var hdr []string
 		if _, _, h := l.r.do(t, "GET", "/sessions/"+id, l.annTok, ""); h.Get("ETag") != "" {
@@ -129,7 +129,7 @@ func TestEndSessionAnswersStaleOwnAs403AndAnotherPersonsAsAbsent(t *testing.T) {
 	if c, _ := status(own); c != http.StatusUnauthorized { // the step-up challenge of callerTx (staleLogin); the page says 403
 		t.Errorf("stale, own other family: %d, want 401", c)
 	}
-	if n := l.r.count(t, `SELECT count(*) FROM identity.token WHERE family = '`+own+`' AND revoked_at IS NULL`); n != 1 {
+	if n := l.r.count(t, `SELECT count(*) FROM token WHERE family = '`+own+`' AND deleted_at IS NULL`); n != 1 {
 		t.Errorf("a refused end changed the family: %d live", n)
 	}
 	c1, d1 := status(others)
@@ -137,7 +137,7 @@ func TestEndSessionAnswersStaleOwnAs403AndAnotherPersonsAsAbsent(t *testing.T) {
 	if c1 != http.StatusNotFound || c2 != http.StatusNotFound || d1 != d2 {
 		t.Errorf("stale, another person's id: %d %q; absent: %d %q; want the same 404", c1, d1, c2, d2)
 	}
-	if n := l.r.count(t, `SELECT count(*) FROM identity.token WHERE family = '`+others+`' AND revoked_at IS NULL`); n != 1 {
+	if n := l.r.count(t, `SELECT count(*) FROM token WHERE family = '`+others+`' AND deleted_at IS NULL`); n != 1 {
 		t.Errorf("another person's session changed: %d live", n)
 	}
 }

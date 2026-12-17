@@ -584,25 +584,11 @@ func TestAPrivateResourceRefusesAHookAndANamingEdge(t *testing.T) {
 	}
 }
 
-// LarderCode is Private with a sealed Secret field: core seals and opens a Secret in its own writes and reads, and the module's SQL, the one
-// writer of a Private table, can do neither.
-type LarderCode struct{ Schema }
-
-func (LarderCode) Private() bool   { return true }
-func (LarderCode) Fields() []Field { return []Field{String("code").MaxLen(40).Optional().Secret()} }
-func (LarderCode) Edges() []Edge   { return []Edge{To("larder", Larder{}).Cascade()} }
-
-// A Private resource with a sealed Secret field is refused at start (no value its module writes would open, so its parent's cascade could
-// never read it), and so is a handler's Only entry that names a Private resource (its delete is judged by the rows alone).
+// A handler's Only entry that names a Private resource is refused at start (its delete is judged by the rows alone). (A Private resource's
+// sealed Secret is its plugin's, through Tx.Seal and Tx.Open: seal_private_test.go.)
 // Law: SetWrite.privateKid_of_fieldBlind
-func TestAPrivateResourceRefusesASecretFieldAndAnOnlyClaim(t *testing.T) {
+func TestAPrivateResourceRefusesAnOnlyClaim(t *testing.T) {
 	t.Parallel()
-	_, err := resources([]Interface{Larder{}, LarderCode{}})
-	for _, want := range []string{`resource "larder_code" is Private`, "Secret field code", "its module's SQL can do neither"} {
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("a Private resource with a Secret field: %v, want %q", err, want)
-		}
-	}
 	_, o := plugHandler(Handler{Name: "keymod", Only: []Need{{"larder_key", OpDelete}}})
 	if _, err := pgNew(t, larderSchemas, append(allowTables(larderSchemas...), o)...); err == nil || !strings.Contains(err.Error(), `the Only delete of "larder_key": the resource is Private`) {
 		t.Errorf("an Only claim on a Private resource: %v", err)

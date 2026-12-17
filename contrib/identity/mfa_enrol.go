@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -21,7 +20,7 @@ import (
 
 // The forced enrolment (SET2 S07, round table 58 item 2). A person the rows of session refuse at the first factor (the password), who has
 // no confirmed factor and whom the rows would let in with one, gets no token: the login answers 401 mfa_enrollment_required with a challenge,
-// a row of identity.token of kind enrol, which lives and counts tries as the pending second step does (identity.mfa.pending_ttl and
+// a row of the table token of kind enrol, which lives and counts tries as the pending second step does (identity.mfa.pending_ttl and
 // pending_attempts). The challenge opens two public routes and nothing else: {Prefix}/login/mfa/enrol (the secret) and
 // {Prefix}/login/mfa/enrol/confirm (the first code; it answers the recovery codes and the login). Not a Bearer token, and not read by
 // /login/mfa, which reads kind mfa only. A first factor that is not the password (a code of a mail) never enrols: 403 password_login_required.
@@ -40,8 +39,6 @@ func (enrolRequired) Error() string {
 var (
 	// errPasswordLogin: the rows would let the user in with a second factor, which a login by the code of a mail can never make (SP 800-63B 5.1.3.1).
 	errPasswordLogin = errors.New("identity: a login with a second factor starts with the password")
-	// errNoMFA: the rows want a second factor and the module has no key encryption key to seal one with: nobody enrols, and nobody is let in.
-	errNoMFA = errors.New("identity: a second factor is needed and cannot be enrolled: no key encryption key")
 	// errUnverified: a second factor is enrolled only on a verified address, so the proof of an address only ever ends what someone who never
 	// proved it set ([Module.markVerified]).
 	errUnverified = errors.New("identity: a second factor needs a verified address")
@@ -67,7 +64,7 @@ var verifiedRequired = &factorNo{http.StatusForbidden, "verified_email_required"
 
 // enrolStep is asked, in the transaction that issues, when the rows of session refused a login of a user with no confirmed factor
 // (refused is that refusal). It returns the challenge it wrote, or an error: refused itself when nothing a factor adds would lift it (the rows
-// decided nothing, or deny the login with a factor too), errPasswordLogin, errUnverified, errNoMFA or the database's. The lifted question is the same with the
+// decided nothing, or deny the login with a factor too), errPasswordLogin, errUnverified or the database's. The lifted question is the same with the
 // methods `pwd otp mfa` at age 0, as askCode asks it. ttl is the life of the row, as pendingStep's.
 func (m *Module) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []string, refused error, ttl time.Duration) (challenge string, err error) {
 	if errors.Is(refused, z0.ErrUndetermined) { // never a challenge for a question no row decided (StepUp.lean undetermined_never_challenges)
@@ -80,31 +77,16 @@ func (m *Module) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []
 		return "", e
 	case !slices.Contains(amr, "pwd"):
 		return "", errPasswordLogin
-	case !isKEK(m.opt.kek):
-		return "", errNoMFA
 	}
 	if err = unverified(ctx, tx, userID); err != nil {
 		return "", err
 	}
 	tok, d := newToken(prefixEnrol)
-	err = wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
-		SELECT $1, gen_random_uuid(), 'enrol', $2, $3::uuid, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6
+	err = wrote(tx.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
+		SELECT $1, 'enrol', $2, $3, '', '', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6
 		WHERE identity.can_act($3::uuid) AND $6::timestamptz > identity.cut('S', $3::uuid)`,
-		d, newUUID(), userID, amr, ttl.Seconds(), z0.At(ctx)))
+		d, newUUID(), userID, list(amr), ttl.Seconds(), z0.At(ctx)))
 	return tok, err
-}
-
-const noKEKDetail = "a second factor is required and cannot be set up: the application has no key encryption key"
-
-// mfaUnavailable is the answer of a login that needs a second factor the module cannot enrol; mfaUnavailablePage is the one of the pages.
-func mfaUnavailable(w http.ResponseWriter, user string) {
-	slog.Error("identity: the rows of session want a second factor and there is no key encryption key to enrol one", "user", user)
-	problem(w, http.StatusServiceUnavailable, "mfa_unavailable", noKEKDetail, 0)
-}
-
-func mfaUnavailablePage(w http.ResponseWriter, user string) {
-	slog.Error("identity: the rows of session want a second factor and there is no key encryption key to enrol one", "user", user)
-	errorPage(w, http.StatusServiceUnavailable, noKEKDetail)
 }
 
 // enrolUser reads the live enrol row of challenge: the user it is for (enabled) and their address. ok is false for every refusal.
@@ -112,7 +94,7 @@ func (m *Module) enrolUser(ctx context.Context, challenge string) (userID, email
 	if !shaped(challenge, prefixEnrol) {
 		return "", "", false, nil
 	}
-	err = m.pool.QueryRow(ctx, `SELECT t.actor::text, u.email FROM identity.token t JOIN users u ON u.id = t.actor
+	err = m.pool.QueryRow(ctx, `SELECT t.actor_id::text, u.email FROM token t JOIN users u ON u.id = t.actor_id
 		WHERE t.digest = $1 AND`+liveEnrol, digestOf(challenge), m.acct.pendingAttempts.Get(ctx)).Scan(&userID, &email) // #nosec G202 -- constants only
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", false, nil
@@ -127,8 +109,8 @@ var (
 
 // enrolSecret makes the unconfirmed factor of the user the challenge is for (it replaces an older unconfirmed one) and returns its secret in
 // letters and as an otpauth link. With reuse an unconfirmed factor that is still within confirm_ttl is kept and shown again (the page shows
-// what the person scanned after a wrong code). The errors: errEnrolGone (no live challenge), errNoMFA (no key encryption key; userID is set),
-// errFactorOn, or the database's.
+// what the person scanned after a wrong code). It is a Do as the module's handler: core seals and opens the secret for it alone (Tx.Seal, Tx.Open).
+// The errors: errEnrolGone (no live challenge), errFactorOn, or the database's.
 func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) (userID, text, uri string, err error) {
 	userID, email, ok, err := m.enrolUser(ctx, challenge)
 	switch {
@@ -136,39 +118,34 @@ func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) 
 		return "", "", "", err
 	case !ok:
 		return "", "", "", errEnrolGone
-	case !isKEK(m.opt.kek):
-		return userID, "", "", errNoMFA
 	}
 	fresh := make([]byte, totpBytes)
 	_, _ = rand.Read(fresh) // never fails (Go 1.24)
-	sealed, err := m.seal(userID, "totp", fresh)
-	if err != nil {
-		return userID, "", "", err
-	}
 	d, tries, window := digestOf(challenge), m.acct.pendingAttempts.Get(ctx), m.acct.confirmTTL.Get(ctx).Seconds()
 	var live, enabled bool
 	var secret []byte
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
+		tx := dtx.SQL()
 		live, enabled, secret = false, false, fresh
-		if e := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM identity.token t WHERE t.digest = $1 AND`+liveEnrol+`)`, d, tries).Scan(&live); e != nil || !live { // #nosec G202 -- constants only
+		if e := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM token t WHERE t.digest = $1 AND`+liveEnrol+`)`, d, tries).Scan(&live); e != nil || !live { // #nosec G202 -- constants only
 			return e
 		}
 		if reuse {
-			var old string
+			var id, old string
 			// only the secret made for THIS challenge: another challenge of the user never sees it
-			switch e := tx.QueryRow(ctx, `SELECT sealed FROM identity.mfa WHERE user_id = $1 AND `+pendingSQL+` AND challenge = $3`, userID, window, d).Scan(&old); {
+			switch e := tx.QueryRow(ctx, `SELECT id::text, secret FROM mfa WHERE user_id = $1 AND `+pendingSQL+` AND challenge = $3`, userID, window, d).Scan(&id, &old); {
 			case errors.Is(e, pgx.ErrNoRows):
 			case e != nil:
 				return e
 			default:
-				if s, e := m.open(userID, "totp", old); e == nil {
+				if s, e := openSecret(dtx, id, old); e == nil {
 					secret = s
 					return nil
 				}
 			}
 		}
-		at := z0.At(ctx)
-		applied, e := pendingFactor(ctx, tx, userID, sealed, d, at, at.Add(m.acct.confirmTTL.Get(ctx)))
+		at := z0.At(dtx.Context())
+		applied, e := pendingFactor(dtx, userID, fresh, d, at, at.Add(m.acct.confirmTTL.Get(ctx)))
 		enabled = e == nil && !applied
 		return e
 	})
@@ -192,12 +169,10 @@ func (m *Module) loginEnrol(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	userID, text, uri, err := m.enrolSecret(r.Context(), asString(b["challenge"]), false)
+	_, text, uri, err := m.enrolSecret(r.Context(), asString(b["challenge"]), false)
 	switch {
 	case errors.Is(err, errEnrolGone):
 		badCode(w)
-	case errors.Is(err, errNoMFA):
-		mfaUnavailable(w, userID)
 	case errors.Is(err, errFactorOn):
 		problem(w, factorEnabled.status, factorEnabled.code, factorEnabled.detail, 0)
 	case err != nil:
@@ -240,8 +215,8 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error { // the action factor of the user is the module's confirmed fact (no row), for the person's own record
 		tx := dtx.SQL()
 		email, done = "", false
-		var amr []string
-		e := tx.QueryRow(ctx, `SELECT amr FROM identity.token t WHERE t.digest = $1 AND`+liveEnrol, d, tries).Scan(&amr) // #nosec G202 -- constants only
+		var amr string
+		e := tx.QueryRow(ctx, `SELECT amr FROM token t WHERE t.digest = $1 AND`+liveEnrol, d, tries).Scan(&amr) // #nosec G202 -- constants only
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}
@@ -249,22 +224,23 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 			return e
 		}
 		// only the factor made for THIS challenge: not another challenge's, not one of POST /mfa/totp (its challenge is NULL)
-		step, right, _, e := m.matchFactor(ctx, tx, userID, code, pendingSQL+` AND challenge = $3`, m.acct.confirmTTL.Get(ctx).Seconds(), d)
+		step, right, _, e := m.matchFactor(ctx, dtx, userID, code, pendingSQL+` AND challenge = $3`, m.acct.confirmTTL.Get(ctx).Seconds(), d)
 		if e != nil {
 			return e
 		}
 		if !right {
-			_, e = tx.Exec(ctx, `UPDATE identity.token t SET attempts = attempts + 1 WHERE t.digest = $1 AND`+liveEnrol, d, tries) // #nosec G202 -- constants only
+			_, e = tx.Exec(ctx, `UPDATE token t SET attempts = attempts + 1 WHERE t.digest = $1 AND`+liveEnrol, d, tries) // #nosec G202 -- constants only
 			return e
 		}
-		if tag, e := tx.Exec(ctx, `UPDATE identity.token t SET used_at = now() WHERE t.digest = $1 AND`+liveEnrol, d, tries); e != nil || tag.RowsAffected() != 1 { // #nosec G202 -- constants only
+		// the challenge is spent: its use ends it (as a rotation's does)
+		if tag, e := tx.Exec(ctx, `UPDATE token t SET used_at = now(), `+endStamp+` WHERE t.digest = $1 AND`+liveEnrol, d, tries); e != nil || tag.RowsAffected() != 1 { // #nosec G202 -- constants only
 			return cmp.Or(e, errSpent)
 		}
 		var found bool
 		if email, found, e = m.confirmFactor(ctx, dtx, userID, step, digests); e != nil || !found {
 			return cmp.Or(e, errSpent)
 		}
-		if e = issue(dtx, userID, joinedAMR(amr)); e != nil { // the rows may have changed since the challenge: nothing above is kept; they are asked on the Do's context, so a row reading the factor just written sees it
+		if e = issue(dtx, userID, joinedAMR(strings.Fields(amr))); e != nil { // the rows may have changed since the challenge: nothing above is kept; they are asked on the Do's context, so a row reading the factor just written sees it
 			return e
 		}
 		done = true
@@ -341,12 +317,10 @@ func (m *Module) enrolSubmit(w http.ResponseWriter, r *http.Request) {
 // enrolPage shows the page mfa_enroll for a live challenge: the secret (the one already made, when there is one), the otpauth link and the field
 // of the code. A challenge that is gone (too many wrong codes, expired) is a page that says to sign in again.
 func (m *Module) enrolPage(w http.ResponseWriter, r *http.Request, id, challenge string, status int, failed bool) {
-	userID, text, uri, err := m.enrolSecret(r.Context(), challenge, true)
+	_, text, uri, err := m.enrolSecret(r.Context(), challenge, true)
 	switch {
 	case errors.Is(err, errEnrolGone), errors.Is(err, errFactorOn):
 		errorPage(w, http.StatusUnauthorized, "this sign-in has expired, or the code was wrong too often: start again from the application")
-	case errors.Is(err, errNoMFA):
-		mfaUnavailablePage(w, userID)
 	case err != nil:
 		busyPage(w, err)
 	default:

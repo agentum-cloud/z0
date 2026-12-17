@@ -38,7 +38,7 @@ func TestAnOpenResetCodeOfBeforeTheMarkIsRefused(t *testing.T) {
 					t.Fatalf("%s: %d", a, c)
 				}
 			}
-			if n := o.r.count(t, `SELECT count(*) FROM identity.otp WHERE user_id = '`+o.ann+`' AND used_at IS NULL`); n == 0 {
+			if n := o.r.count(t, `SELECT count(*) FROM otp WHERE user_id = '`+o.ann+`' AND used_at IS NULL`); n == 0 {
 				t.Fatal("the collection ran: the test proves only the garbage")
 			}
 			if c, out := o.r.prove(t, ch, "ann@example.com", identity.PurposeReset, code, enrolNewPW); c != 401 {
@@ -61,7 +61,7 @@ func TestAnEnrolmentChallengeOfBeforeTheMarkOpensNoStep(t *testing.T) {
 	for _, mark := range []string{"sessions_valid_after", "factors_reset_at"} {
 		t.Run(mark, func(t *testing.T) {
 			t.Parallel()
-			r := forcedRig(t, true)
+			r := forcedRig(t)
 			r.midStep(t)
 			ch := r.forced(t, enrolPW)
 			secret := r.secretOf(t, ch)
@@ -69,7 +69,7 @@ func TestAnEnrolmentChallengeOfBeforeTheMarkOpensNoStep(t *testing.T) {
 			issued := r.count(t, issuedSQL)
 			r.call(t, "POST", "/auth/login/mfa/enrol", "", `{"challenge":"`+ch+`"}`, 401, "invalid_code")
 			r.confirmWith(t, ch, r.code(t, secret, 0), 401, "invalid_code")
-			if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE identity.factor_on(user_id)`); n != 0 || r.count(t, issuedSQL) != issued {
+			if n := r.count(t, `SELECT count(*) FROM mfa WHERE identity.factor_on(user_id)`); n != 0 || r.count(t, issuedSQL) != issued {
 				t.Errorf("a challenge of before the mark enrolled a factor (%d) or issued a token (%d more)", n, r.count(t, issuedSQL)-issued)
 			}
 		})
@@ -86,8 +86,8 @@ func TestTheShippedRowOfTheUserTableNeedsAFreshDirectPerson(t *testing.T) {
 	setTable(t, o.r.srv.URL, "user", strings.ReplaceAll(identity.Shipped("user"), "00000000-0000-4000-8000-0000000000ad", o.bob)) // the admin of the file is bob
 	agent := s(o.r.mint(t, o.bobTok, `{"name":"k","kind":"agent","scopes":["users:read","users:disable"],"audience":["`+resource+`"]}`, 201), "key")
 	_, clientTok, _ := o.grant(t, o.bob)
-	o.r.exec(t, `UPDATE identity.token SET scopes = '{users:read,users:disable}' WHERE actor = $1::uuid AND client_id = $2`, o.bob, o.client)
-	o.r.sql(t, `UPDATE identity.token SET auth_time = now() - interval '1 hour' WHERE actor = $1 AND kind = 'access' AND client_id IS NULL`, o.bob)
+	o.r.exec(t, `UPDATE token SET scopes = 'users:read users:disable' WHERE actor_id = $1::uuid AND client_id = $2`, o.bob, o.client)
+	o.r.sql(t, `UPDATE token SET auth_time = now() - interval '1 hour' WHERE actor_id = $1 AND kind = 'access' AND client_id IS NULL`, o.bob)
 	_, _, h := o.r.do(t, "GET", "/users/"+o.ann, o.annTok, "") // the shipped row lets the administrator read nobody: ann's own read gives the ETag the write needs
 	disable := func(tok string) int {
 		c, _, _ := o.r.do(t, "POST", "/users/"+o.ann+"/disable", tok, `{}`, "If-Match", h.Get("ETag"))

@@ -17,21 +17,17 @@ import (
 const (
 	enrolPW      = "correct horse battery"
 	enrolNewPW   = "another correct horse"
-	enrolsSQL    = `SELECT count(*) FROM identity.token WHERE kind = 'enrol'`
-	liveEnrolSQL = `SELECT count(*) FROM identity.token WHERE kind = 'enrol' AND revoked_at IS NULL AND used_at IS NULL`
-	issuedSQL    = `SELECT count(*) FROM identity.token WHERE kind IN ('access', 'refresh', 'browser', 'code')`
+	enrolsSQL    = `SELECT count(*) FROM token WHERE kind = 'enrol'`
+	liveEnrolSQL = `SELECT count(*) FROM token WHERE kind = 'enrol' AND deleted_at IS NULL AND used_at IS NULL`
+	issuedSQL    = `SELECT count(*) FROM token WHERE kind IN ('access', 'refresh', 'browser', 'code')`
 )
 
-// forcedRig is a rig with a mailbox (and a key encryption key when kek), a user with a password and a login of before the rows asked for a
-// second factor of every person, and the rows that do.
-func forcedRig(t *testing.T, kek bool) *mfaRig {
+// forcedRig is a rig with a mailbox, a user with a password and a login of before the rows asked for a second factor of every person, and the
+// rows that do.
+func forcedRig(t *testing.T) *mfaRig {
 	t.Helper()
 	mails := make(inbox, 20)
-	var opts []identity.Option
-	if kek {
-		opts = append(opts, newKEK())
-	}
-	r := &mfaRig{tokRig: newMailRig(t, mails.send, opts...), mails: mails, email: "ann@example.com", pw: enrolPW}
+	r := &mfaRig{tokRig: newMailRig(t, mails.send), mails: mails, email: "ann@example.com", pw: enrolPW}
 	id, tk := r.user(t, r.email)
 	<-mails // the mail of the signup
 	r.id, r.login = id, s(tk, "access_token")
@@ -70,12 +66,12 @@ func (r *mfaRig) confirmWith(t *testing.T, challenge, code string, status int, a
 // The login of a person with no factor, refused by the rows that would allow it with one, is a challenge and no token.
 func TestForcedEnrolNoToken(t *testing.T) {
 	t.Parallel()
-	r := forcedRig(t, true)
+	r := forcedRig(t)
 	r.forced(t, enrolPW)
 	if n := r.count(t, liveEnrolSQL); n != 1 {
 		t.Errorf("%d live enrol rows", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE kind = 'enrol' AND actor = '`+r.id+`' AND expires_at < now() + interval '301 seconds'`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM token WHERE kind = 'enrol' AND actor_id = '`+r.id+`' AND expires_at < now() + interval '301 seconds'`); n != 1 {
 		t.Errorf("the life of the challenge is not pending_ttl: %d", n)
 	}
 	// a wrong password is the same 401 as ever, and makes no challenge
@@ -90,7 +86,7 @@ func TestForcedEnrolNoToken(t *testing.T) {
 func TestEnrolChallengeOpensOnlyEnrol(t *testing.T) {
 	t.Parallel()
 	mails := make(inbox, 20)
-	r := &mfaRig{tokRig: newMailRig(t, mails.send, newKEK()), mails: mails, email: "ann@example.com", pw: enrolPW}
+	r := &mfaRig{tokRig: newMailRig(t, mails.send), mails: mails, email: "ann@example.com", pw: enrolPW}
 	r.user(t, r.email)
 	_, bk := r.user(t, "bob@example.com")
 	r.confirmed(t, s(bk, "access_token")) // bob has a factor
@@ -107,7 +103,7 @@ func TestEnrolChallengeOpensOnlyEnrol(t *testing.T) {
 	}
 	r.second(t, ch, "code", "123456", 401)
 	r.second(t, ch, "recovery_code", "AAAAA-AAAAA-AAAAA-AAAAA-AAAAA", 401)
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE kind = 'enrol' AND used_at IS NULL AND attempts = 0 AND revoked_at IS NULL`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM token WHERE kind = 'enrol' AND used_at IS NULL AND attempts = 0 AND deleted_at IS NULL`); n != 1 {
 		t.Errorf("the second step touched the enrol row: %d untouched rows", n)
 	}
 
@@ -116,7 +112,7 @@ func TestEnrolChallengeOpensOnlyEnrol(t *testing.T) {
 	mf := s(out, "challenge")
 	r.call(t, "POST", "/auth/login/mfa/enrol", "", `{"challenge":"`+mf+`"}`, 401, "invalid_code")
 	r.call(t, "POST", "/auth/login/mfa/enrol/confirm", "", `{"challenge":"`+mf+`","code":"123456"}`, 401, "invalid_code")
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE kind = 'mfa' AND used_at IS NULL AND attempts = 0`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM token WHERE kind = 'mfa' AND used_at IS NULL AND attempts = 0`); n != 1 {
 		t.Errorf("an enrolment route touched the pending second step: %d untouched rows", n)
 	}
 	// nor does an enrol challenge that is not shaped as one
@@ -127,7 +123,7 @@ func TestEnrolChallengeOpensOnlyEnrol(t *testing.T) {
 // recovery codes. The challenge is not good twice, and its code is not a second step.
 func TestEnrolConfirmLogsIn(t *testing.T) {
 	t.Parallel()
-	r := forcedRig(t, true)
+	r := forcedRig(t)
 	r.midStep(t)
 	ch := r.forced(t, enrolPW)
 	secret := r.secretOf(t, ch)
@@ -156,7 +152,7 @@ func TestEnrolConfirmLogsIn(t *testing.T) {
 // A wrong code counts a try on the challenge and spends nothing; after pending_attempts of them the challenge is dead, the right code too.
 func TestEnrolWrongCodesKillTheChallenge(t *testing.T) {
 	t.Parallel()
-	r := forcedRig(t, true)
+	r := forcedRig(t)
 	r.midStep(t)
 	ch := r.forced(t, enrolPW)
 	secret := r.secretOf(t, ch)
@@ -164,7 +160,7 @@ func TestEnrolWrongCodesKillTheChallenge(t *testing.T) {
 		r.confirmWith(t, ch, "000000", 401, "invalid_code")
 	}
 	r.confirmWith(t, ch, r.code(t, secret, 0), 401, "invalid_code")
-	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE identity.factor_on(user_id)`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM mfa WHERE identity.factor_on(user_id)`); n != 0 {
 		t.Errorf("a factor was confirmed by a dead challenge")
 	}
 	r.forced(t, enrolPW) // a new login, a new challenge
@@ -174,33 +170,22 @@ func TestEnrolWrongCodesKillTheChallenge(t *testing.T) {
 // challenge unspent) and issues nothing.
 func TestEnrolConfirmAskedAgain(t *testing.T) {
 	t.Parallel()
-	r := forcedRig(t, true)
+	r := forcedRig(t)
 	r.midStep(t)
 	ch := r.forced(t, enrolPW)
 	secret := r.secretOf(t, ch)
 	r.setSession(t, denyAllRow)
 	before := r.count(t, issuedSQL)
 	r.confirmWith(t, ch, r.code(t, secret, 0), 403, "access_denied")
-	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE identity.factor_on(user_id)`); n != 0 || r.count(t, issuedSQL) != before || r.count(t, liveEnrolSQL) != 1 {
+	if n := r.count(t, `SELECT count(*) FROM mfa WHERE identity.factor_on(user_id)`); n != 0 || r.count(t, issuedSQL) != before || r.count(t, liveEnrolSQL) != 1 {
 		t.Errorf("a refused confirm kept something: %d confirmed, %d issued, %d live challenges", n, r.count(t, issuedSQL)-before, r.count(t, liveEnrolSQL))
-	}
-}
-
-// With no key encryption key nobody can enrol: 503, logged, and no row.
-func TestEnrolNoKEK503(t *testing.T) {
-	t.Parallel()
-	r := forcedRig(t, false)
-	before := r.count(t, issuedSQL)
-	out := r.call(t, "POST", "/auth/login", "", `{"email":"`+r.email+`","password":"`+enrolPW+`"}`, 503, "mfa_unavailable")
-	if out["challenge"] != nil || out["access_token"] != nil || r.count(t, enrolsSQL) != 0 || r.count(t, issuedSQL) != before {
-		t.Errorf("no key: %v, %d enrol rows", out, r.count(t, enrolsSQL))
 	}
 }
 
 // A first factor that is a code of a mail never enrols: 403 password_login_required and no row; the reset itself is committed.
 func TestEnrolEmailPath403(t *testing.T) {
 	t.Parallel()
-	r := forcedRig(t, true)
+	r := forcedRig(t)
 	ch, code := r.ask(t, r.mails, r.email, "reset")
 	c, out := r.prove(t, ch, r.email, "reset", code, enrolNewPW)
 	if c != 403 || s(out, "code") != "password_login_required" || out["access_token"] != nil || out["challenge"] != nil {
@@ -215,7 +200,7 @@ func TestEnrolEmailPath403(t *testing.T) {
 // The run of the verdict: login (challenge), reset, a confirm on the old challenge (refused, no token), the next login a new challenge.
 func TestResetEndsEnrol(t *testing.T) {
 	t.Parallel()
-	r := forcedRig(t, true)
+	r := forcedRig(t)
 	r.midStep(t)
 	ch := r.forced(t, enrolPW)
 	secret := r.secretOf(t, ch)
@@ -240,7 +225,7 @@ func TestResetEndsEnrol(t *testing.T) {
 // A password change revokes the open enrolment challenges of the user, in its transaction.
 func TestPasswordChangeEndsEnrol(t *testing.T) {
 	t.Parallel()
-	r := forcedRig(t, true)
+	r := forcedRig(t)
 	r.midStep(t)
 	ch := r.forced(t, enrolPW)
 	secret := r.secretOf(t, ch)
@@ -256,7 +241,7 @@ func TestPasswordChangeEndsEnrol(t *testing.T) {
 // a wrong code (a try on the challenge), the factor stays unconfirmed, and no token is issued.
 func TestEnrolConfirmsOnlyItsOwnFactor(t *testing.T) {
 	t.Parallel()
-	r := forcedRig(t, true)
+	r := forcedRig(t)
 	r.midStep(t)
 	first := r.forced(t, enrolPW)
 	r.secretOf(t, first)
@@ -265,7 +250,7 @@ func TestEnrolConfirmsOnlyItsOwnFactor(t *testing.T) {
 	secret2 := r.secretOf(t, second) // the factor now held is the second challenge's
 	before := r.count(t, issuedSQL)
 	r.confirmWith(t, first, r.code(t, secret2, 0), 401, "invalid_code")
-	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE identity.factor_on(user_id)`); n != 0 || r.count(t, issuedSQL) != before {
+	if n := r.count(t, `SELECT count(*) FROM mfa WHERE identity.factor_on(user_id)`); n != 0 || r.count(t, issuedSQL) != before {
 		t.Fatalf("the first challenge confirmed the second's factor: %d confirmed, %d issued", n, r.count(t, issuedSQL)-before)
 	}
 	// a factor made by POST /mfa/totp (no challenge) is not this challenge's either
@@ -275,7 +260,7 @@ func TestEnrolConfirmsOnlyItsOwnFactor(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.confirmWith(t, second, r.code(t, apiSecret, 0), 401, "invalid_code")
-	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE identity.factor_on(user_id)`); n != 0 || r.count(t, issuedSQL) != before {
+	if n := r.count(t, `SELECT count(*) FROM mfa WHERE identity.factor_on(user_id)`); n != 0 || r.count(t, issuedSQL) != before {
 		t.Fatalf("a challenge confirmed the factor of POST /mfa/totp: %d confirmed, %d issued", n, r.count(t, issuedSQL)-before)
 	}
 	// its own factor works: a new challenge, its own secret
@@ -290,7 +275,7 @@ func TestEnrolConfirmsOnlyItsOwnFactor(t *testing.T) {
 // secret and the confirm, as TestEnrolConfirmAskedAgain does.
 func TestEnrolConfirmRowReadsFactorJustWritten(t *testing.T) {
 	t.Parallel()
-	r := forcedRig(t, true)
+	r := forcedRig(t)
 	r.midStep(t)
 	ch := r.forced(t, enrolPW)
 	secret := r.secretOf(t, ch)
@@ -306,7 +291,7 @@ func TestEnrolConfirmRowReadsFactorJustWritten(t *testing.T) {
 // A table that decides nothing about the login, and one that refuses it with a factor too, make no challenge: only a refusal a factor lifts does.
 func TestEnrolUndeterminedNoChallenge(t *testing.T) {
 	t.Parallel()
-	r := forcedRig(t, true)
+	r := forcedRig(t)
 	for name, rows := range map[string][]string{"nothing decides": {onlyGetsRow}, "denied for everyone": {denyAllRow}} {
 		r.setSession(t, rows...)
 		out := r.call(t, "POST", "/auth/login", "", `{"email":"`+r.email+`","password":"`+enrolPW+`"}`, 403, "access_denied")

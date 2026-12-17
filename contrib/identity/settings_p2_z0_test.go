@@ -13,17 +13,17 @@ import (
 // mfaStored is a stored-settings rig with a key encryption key and one user who has a confirmed factor.
 func mfaStored(t *testing.T) (r *storedRig, secret []byte) {
 	t.Helper()
-	r = newStoredRig(t, nil, nil, newKEK())
+	r = newStoredRig(t, nil, nil)
 	_, tk := r.user(t, "ann@example.com")
 	secret, _ = r.confirmed(t, s(tk, "access_token"))
-	r.sql(t, `UPDATE identity.mfa SET last_step = 0`)
+	r.sql(t, `UPDATE mfa SET last_step = 0`)
 	return r, secret
 }
 
 // password asks the first factor of the user and returns the answer, the throttle emptied first.
 func (r *storedRig) password(t *testing.T) (int, map[string]any) {
 	t.Helper()
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	c, out := r.login(t, "ann@example.com", "correct horse battery")
 	return c, out
 }
@@ -38,7 +38,7 @@ func TestMFAPendingTTLIsASetting(t *testing.T) {
 	r.set(t, "identity.mfa.pending_ttl", "120000")
 	until(t, "expires_in 120", func() bool { _, out := r.password(t); return out["expires_in"] == float64(120) })
 	var secs float64
-	if err := r.pool.QueryRow(context.Background(), `SELECT extract(epoch FROM expires_at - now()) FROM identity.token WHERE kind = 'mfa' ORDER BY expires_at LIMIT 1`).Scan(&secs); err != nil || secs > 121 || secs < 100 {
+	if err := r.pool.QueryRow(context.Background(), `SELECT extract(epoch FROM expires_at - now()) FROM token WHERE kind = 'mfa' ORDER BY expires_at LIMIT 1`).Scan(&secs); err != nil || secs > 121 || secs < 100 {
 		t.Errorf("the row ends in %v s: %v", secs, err)
 	}
 }
@@ -48,14 +48,14 @@ func TestMFAPendingAttemptsIsASetting(t *testing.T) {
 	t.Parallel()
 	r, secret := mfaStored(t)
 	second := func() int {
-		r.sql(t, `DELETE FROM identity.attempt`)
+		r.sql(t, `DELETE FROM attempt`)
 		_, out := r.password(t)
 		ch := s(out, "challenge")
-		r.sql(t, `DELETE FROM identity.attempt`)
+		r.sql(t, `DELETE FROM attempt`)
 		if c, _, _ := r.do(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+ch+`","code":"000000"}`); c != 401 {
 			t.Fatalf("a wrong code: %d", c)
 		}
-		r.sql(t, `DELETE FROM identity.attempt; UPDATE identity.mfa SET last_step = 0`)
+		r.sql(t, `DELETE FROM attempt; UPDATE mfa SET last_step = 0`)
 		c, _, _ := r.do(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+ch+`","code":"`+r.code(t, secret, 0)+`"}`)
 		return c
 	}
@@ -72,13 +72,13 @@ func TestMFAPendingAttemptsIsASetting(t *testing.T) {
 // identity.mfa.confirm_ttl: how long an unconfirmed factor waits for its code.
 func TestMFAConfirmTTLIsASetting(t *testing.T) {
 	t.Parallel()
-	r := newStoredRig(t, nil, nil, newKEK())
+	r := newStoredRig(t, nil, nil)
 	confirm := func(email string) int {
 		_, tk := r.user(t, email)
 		tok := s(tk, "access_token")
 		secret := r.enroll(t, tok)
-		r.sql(t, `UPDATE identity.mfa SET created_at = now() - interval '2 minutes' WHERE NOT identity.factor_on(user_id)`)
-		r.sql(t, `DELETE FROM identity.attempt`)
+		r.sql(t, `UPDATE mfa SET created_at = now() - interval '2 minutes' WHERE NOT identity.factor_on(user_id)`)
+		r.sql(t, `DELETE FROM attempt`)
 		c, _, _ := r.do(t, "POST", "/auth/mfa/totp/confirm", tok, `{"code":"`+r.code(t, secret, 0)+`"}`)
 		return c
 	}

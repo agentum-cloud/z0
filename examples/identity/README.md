@@ -76,15 +76,16 @@ needs a PostgreSQL where it may make and drop a database; the one of `compose.ya
 applies `z0/migrations` the way the commands above do, reads the mail from the app's stdout (`Z0_SMTP_ADDR=print`) and checks 78 steps: sign up, the code, the proof, login,
 a protected resource, a key on the API and on `/mcp` (initialize, `tools/list`, `open`), a key that lacks a scope or the audience of `/mcp`, a key that holds `api_keys:create` and still cannot make a key, refresh rotation,
 revoke, a forgotten password (a live session, its refresh token and the key die), a change of password with a stale session and with a fresh one, a change of address, a second user who sees none of the first one's notes. `TestMail` is the same sign up, verify, login and reset with the codes read from Mailpit's API (`Z0_TEST_SMTP`, default `127.0.0.1:1025`, and `Z0_TEST_MAILPIT`, default `http://127.0.0.1:8025`; `docker compose -p z0-identity-example up -d mailpit`), and checks that no code is in the app's log; it is skipped when no Mailpit answers, and `bin/check` (which sets `Z0_REQUIRE_MAIL`) fails instead. The first step that fails stops
-the run with a non-zero exit. `bin/check` runs it too (about 3 s; it fails when no PostgreSQL answers) and fails when a migration of the module copied here differs from the module's file.
+the run with a non-zero exit. `bin/check` runs it too (about 3 s; it fails when no PostgreSQL answers) and fails when the module's SQL file in the migration
+here is not the module's text of today.
 
 ## The migrations in `z0/migrations`
 
-Made by `Z0_DEV_DATABASE_URL=postgres://... go run . migrate diff init` (the tables `users`, `notes`, `api_keys`, `signing_keys`, `oauth_clients` and
-`oauth_grants`, which z0 makes from the declarations; the later ones are the same tables as new files), then the files of `identity.Migrations()` copied in under
-names that sort after the table they need (`20261130100000_identity.sql` and the files after it: the module's own are dated earlier and must come after the
-migration that creates `users` and `api_keys`), then `go run . migrate hash`. `migrate check` and `migrate lint`
-exit 1, for the module's two hand-written partial unique indexes and for no other reason ([docs/identity.md](../../docs/identity.md)). `go run . migrate ...` and `ddl` read the declarations only: `main` calls `z0.Run` for them before `identity.New`, which needs the tables.
+Made by `Z0_DEV_DATABASE_URL=postgres://... go run . migrate diff init`: every table, the app's and the module's (its Private tables `token`, `otp`,
+`mfa`, `recovery`, `password`, `attempt`, `proof_used` come with `id.Plugin()`), and after them the module's SQL file (`identity.SQL`, z0.Plugin.SQL:
+its functions and triggers, marked `-- Z0:sql identity <digest>`). A later change of the module's file is written again by the next `migrate diff`;
+`migrate check` fails while it is missing, and the start of the app refuses a database whose functions or triggers are not the file's. `go run . migrate ...`
+and `ddl` read the declarations only: `identity.New` reads nothing of the database.
 
 ## Production
 

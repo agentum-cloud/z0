@@ -36,6 +36,7 @@ const (
 	DifferenceOther     Kind = "differs"
 	Encoding            Kind = "database encoding is not UTF8"
 	TableHidden         Kind = "table is not the one the search_path finds"
+	SQLMissing          Kind = "a function or trigger of a plugin is missing or differs"
 )
 
 // Blocking says the difference makes the application unsafe to start: the
@@ -46,15 +47,16 @@ const (
 // value fails at write time). The rest only warns.
 func (k Kind) Blocking() bool {
 	switch k {
-	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnNulls, ColumnExtraRequired, UniqueMissing, Encoding, TableHidden:
+	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnNulls, ColumnExtraRequired, UniqueMissing, Encoding, TableHidden, SQLMissing:
 		return true
 	}
 	return false
 }
 
 // Unwaivable says the difference blocks the start even when the caller chose to go on: without the unique index two
-// records may share a value that the API promises is unique; a table that the search_path hides answers every request 500.
-func (k Kind) Unwaivable() bool { return k == UniqueMissing || k == TableHidden }
+// records may share a value that the API promises is unique; a table that the search_path hides answers every request 500; a rule of a
+// plugin's SQL that is missing or old is obeyed by no write.
+func (k Kind) Unwaivable() bool { return k == UniqueMissing || k == TableHidden || k == SQLMissing }
 
 // Difference is one finding of Drift. Name is the column or the index, empty
 // for a table; Text says it in words.

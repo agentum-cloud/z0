@@ -20,16 +20,16 @@ import (
 
 func (r *tokRig) failures(t *testing.T) int {
 	t.Helper()
-	return r.count(t, `SELECT failures FROM identity.mfa`)
+	return r.count(t, `SELECT failures FROM mfa`)
 }
 
 // setFailures puts the factor in the state n wrong codes leave: at the default cap of 10 the lock too, as the update that crossed it writes it.
 func (r *tokRig) setFailures(t *testing.T, n int) {
 	t.Helper()
-	r.sql(t, `UPDATE identity.mfa SET failures = $1, failed_at = now(), last_step = 0, locked_until = CASE WHEN $1 >= 10 THEN now() + interval '1 hour' END`, n)
+	r.sql(t, `UPDATE mfa SET failures = $1::bigint, failed_at = now(), last_step = 0, locked_until = CASE WHEN $1::bigint >= 10 THEN now() + interval '1 hour' END`, n)
 }
 
-// locked is whether GET /users/{id} of the token's user shows the lock of the authenticator: mfa_locked_until (kept by the trigger of identity.mfa)
+// locked is whether GET /users/{id} of the token's user shows the lock of the authenticator: mfa_locked_until (kept by the trigger of mfa)
 // is an instant still to come. An instant that has passed stays in the field (no clock moves a row), so a client compares it with its now.
 func (r *tokRig) locked(t *testing.T, token string) bool {
 	t.Helper()
@@ -44,7 +44,7 @@ func TestTheCountHalvesEachHour(t *testing.T) {
 	t.Parallel()
 	r := enrolledUser(t)
 	r.setFailures(t, 16)
-	r.sql(t, `UPDATE identity.mfa SET failed_at = now() - interval '61 minutes', locked_until = now() - interval '1 minute'`) // the lock ends an hour after failed_at
+	r.sql(t, `UPDATE mfa SET failed_at = now() - interval '61 minutes', locked_until = now() - interval '1 minute'`) // the lock ends an hour after failed_at
 	if r.locked(t, r.login) {
 		t.Fatal("an hour later: locked")
 	}
@@ -52,7 +52,7 @@ func TestTheCountHalvesEachHour(t *testing.T) {
 	if n := r.failures(t); n != 9 {
 		t.Fatalf("a wrong code on a count of 16 an hour old: %d", n)
 	}
-	r.sql(t, `UPDATE identity.mfa SET failed_at = now() - interval '121 minutes'`)
+	r.sql(t, `UPDATE mfa SET failed_at = now() - interval '121 minutes'`)
 	r.remove(t, r.login, r.code(t, r.secret, 3), 403, "invalid_code")
 	if n := r.failures(t); n != 3 { // 9 >> 2 = 2, and one more
 		t.Fatalf("a wrong code on a count of 9 two hours old: %d", n)
@@ -80,7 +80,7 @@ func TestARecoveryCodeClearsTheCount(t *testing.T) {
 	if n := r.failures(t); n != 0 {
 		t.Fatalf("after a recovery code: %d", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.mfa WHERE failed_at IS NULL`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM mfa WHERE failed_at IS NULL`); n != 1 {
 		t.Fatalf("failed_at kept after a recovery code")
 	}
 }
@@ -90,7 +90,7 @@ func TestAFutureFailedAtKeepsTheCount(t *testing.T) {
 	t.Parallel()
 	r := enrolledUser(t)
 	r.setFailures(t, 10)
-	r.sql(t, `UPDATE identity.mfa SET failed_at = now() + interval '2 hours'`)
+	r.sql(t, `UPDATE mfa SET failed_at = now() + interval '2 hours'`)
 	r.remove(t, r.login, r.code(t, r.secret, 0), 403, "factor_locked")
 	if !r.locked(t, r.login) {
 		t.Fatal("a failed_at in the future: not locked")
@@ -113,7 +113,7 @@ func TestALockThatEndedShowsAPastInstantAndRefusesNothing(t *testing.T) {
 		t.Fatal("ten wrong codes: not locked")
 	}
 	r.remove(t, r.login, r.code(t, r.secret, 0), 403, "factor_locked")
-	r.sql(t, `UPDATE identity.mfa SET failed_at = now() - interval '61 minutes', locked_until = now() - interval '1 minute'`) // the lock ends an hour after failed_at
+	r.sql(t, `UPDATE mfa SET failed_at = now() - interval '61 minutes', locked_until = now() - interval '1 minute'`) // the lock ends an hour after failed_at
 	out := r.call(t, "GET", "/users/"+r.id, r.login, "", 200, "")
 	if until := instant(out, "mfa_locked_until"); until.IsZero() || !until.Before(time.Now()) {
 		t.Fatalf("a lock that ended shows mfa_locked_until %q, want a past instant", s(out, "mfa_locked_until"))
@@ -205,7 +205,7 @@ func TestMFALockoutAtTheCap(t *testing.T) {
 	r.remove(t, r.login, right, 403, "factor_locked")
 	ch := r.password(t)
 	r.call(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+ch+`","code":"`+right+`"}`, 401, "factor_locked")
-	if n := r.count(t, `SELECT attempts FROM identity.token WHERE kind = 'mfa' AND used_at IS NULL ORDER BY created_at DESC LIMIT 1`); n != 1 {
+	if n := r.count(t, `SELECT attempts FROM token WHERE kind = 'mfa' AND used_at IS NULL ORDER BY created_at DESC LIMIT 1`); n != 1 {
 		t.Errorf("a locked code cost %d attempts of the challenge", n)
 	}
 	if !r.locked(t, r.login) {
@@ -246,7 +246,7 @@ func TestMFAUncountedRefusals(t *testing.T) {
 		t.Fatalf("an unconfirmed factor: %d counted", n)
 	}
 	r.confirmed(t, tok)
-	r.sql(t, `UPDATE identity.mfa SET sealed = $1`, base64.StdEncoding.EncodeToString(make([]byte, 60)))
+	r.sql(t, `UPDATE mfa SET secret = $1`, base64.StdEncoding.EncodeToString(make([]byte, 60)))
 	r.remove(t, tok, "000000", 403, "invalid_code")
 	if n := r.failures(t); n != 0 {
 		t.Fatalf("a factor that does not open: %d counted", n)
@@ -259,7 +259,7 @@ func TestMFAConcurrentWrongCodes(t *testing.T) {
 	r := enrolledUser(t)
 	r.setFailures(t, 7)
 	wrong := `{"code":"` + r.code(t, r.secret, 3) + `"}`
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	got := make([]string, 5)
 	var wg sync.WaitGroup
 	for i := range got {
@@ -285,7 +285,7 @@ func TestMFAConcurrentWrongCodes(t *testing.T) {
 // The cap is a live setting: a stored value changed while the module runs locks and unlocks.
 func TestMFAMaxFailuresIsALiveSetting(t *testing.T) {
 	t.Parallel()
-	r := buildRig(t, rigSpec{opts: []identity.Option{newKEK()}, stored: map[string]string{}})
+	r := buildRig(t, rigSpec{stored: map[string]string{}})
 	_, tk := r.user(t, "ann@example.com")
 	tok := s(tk, "access_token")
 	secret, _ := r.confirmed(t, tok)

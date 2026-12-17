@@ -18,11 +18,11 @@ import (
 )
 
 // The second step of a login. A first factor (a password, a code of a mail) of a user with a confirmed factor issues nothing: it makes a
-// pending row of identity.token of kind mfa, and only a code of the factor or a recovery code against that row issues the tokens or the
+// pending row of token of kind mfa, and only a code of the factor or a recovery code against that row issues the tokens or the
 // browser session.
 const (
 	prefixPending = "z0mf_"
-	// liveRow is a pending row of identity.token (alias t) that is unused, has judged fewer than $2 tries (identity.mfa.pending_attempts) and is live
+	// liveRow is a pending row of token (alias t) that is unused, has judged fewer than $2 tries (identity.mfa.pending_attempts) and is live
 	// (identity.session_live: not revoked or expired, of a user who can act, above the user's cut S).
 	liveRow     = ` t.used_at IS NULL AND t.attempts < $2 AND identity.session_live(t, NULL)`
 	livePending = ` t.kind = 'mfa' AND` + liveRow   // the second step of a login
@@ -42,9 +42,9 @@ func (pendingLogin) Error() string { return "identity: the login needs its secon
 // the life of the row: the caller reads identity.mfa.pending_ttl once, for the row and for its answer (a setting's snapshot may swap between two reads).
 func (m *Module) pendingStep(ctx context.Context, tx pgx.Tx, userID string, amr []string, ttl time.Duration) (challenge string, err error) {
 	tok, d := newToken(prefixPending)
-	tag, err := tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
-		SELECT $1, gen_random_uuid(), 'mfa', $2, $3::uuid, '{}', '{}', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6
-		WHERE identity.factor_on($3::uuid) AND identity.can_act($3::uuid) AND $6::timestamptz > identity.cut('S', $3::uuid)`, d, newUUID(), userID, amr, ttl.Seconds(), z0.At(ctx))
+	tag, err := tx.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
+		SELECT $1, 'mfa', $2, $3, '', '', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6
+		WHERE identity.factor_on($3::uuid) AND identity.can_act($3::uuid) AND $6::timestamptz > identity.cut('S', $3::uuid)`, d, newUUID(), userID, list(amr), ttl.Seconds(), z0.At(ctx))
 	if err != nil || tag.RowsAffected() == 0 {
 		return "", err
 	}
@@ -73,7 +73,7 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 	}
 	d, tries := digestOf(challenge), m.acct.pendingAttempts.Get(ctx)
 	// whose account the attempt counts against; the transaction below reads the row again
-	err = m.pool.QueryRow(ctx, `SELECT t.actor::text FROM identity.token t WHERE t.digest = $1 AND`+livePending, d, tries).Scan(&userID) // #nosec G202 -- constants only
+	err = m.pool.QueryRow(ctx, `SELECT t.actor_id::text FROM token t WHERE t.digest = $1 AND`+livePending, d, tries).Scan(&userID) // #nosec G202 -- constants only
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", loginRefused, 0, nil
 	}
@@ -98,15 +98,15 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		tx := dtx.SQL()
 		done, j = false, judged{}
-		var amr []string
-		e := tx.QueryRow(ctx, `SELECT t.amr FROM identity.token t WHERE t.digest = $1 AND`+livePending, d, tries).Scan(&amr) // #nosec G202 -- constants only
+		var amr string
+		e := tx.QueryRow(ctx, `SELECT t.amr FROM token t WHERE t.digest = $1 AND`+livePending, d, tries).Scan(&amr) // #nosec G202 -- constants only
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}
 		if e != nil {
 			return e
 		}
-		j, e = m.secondFactor(ctx, tx, userID, code, recovery)
+		j, e = m.secondFactor(ctx, dtx, userID, code, recovery)
 		if e != nil {
 			return e
 		}
@@ -114,10 +114,11 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 			return e
 		}
 		if !j.ok {
-			_, e = tx.Exec(ctx, `UPDATE identity.token t SET attempts = attempts + 1 WHERE t.digest = $1 AND`+livePending, d, tries) // #nosec G202 -- constants only
+			_, e = tx.Exec(ctx, `UPDATE token t SET attempts = attempts + 1 WHERE t.digest = $1 AND`+livePending, d, tries) // #nosec G202 -- constants only
 			return e
 		}
-		tag, e := tx.Exec(ctx, `UPDATE identity.token t SET used_at = now() WHERE t.digest = $1 AND`+livePending, d, tries) // #nosec G202 -- constants only
+		// the pending row is spent: its use ends it (as a rotation's does)
+		tag, e := tx.Exec(ctx, `UPDATE token t SET used_at = now(), `+endStamp+` WHERE t.digest = $1 AND`+livePending, d, tries) // #nosec G202 -- constants only
 		if e != nil {
 			return e
 		}
@@ -125,7 +126,7 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 			return errSpent // rolls the use of the code back
 		}
 		done = true
-		return issue(dtx, userID, joinedAMR(amr))
+		return issue(dtx, userID, joinedAMR(strings.Fields(amr)))
 	})
 	if err == nil {
 		m.lockedNotice(ctx, userID, j, locale(r)) // the count is committed: the lock never waits for its notice

@@ -433,10 +433,17 @@ token row): its module writes it with its own SQL (`Tx.SQL()` of `z0.Do`), and t
   the action `delete` (or `erase`) only, and read the principal and the request alone (`$actor.*`, `$request.*` but
   `$request.writers`): a field of the record (bare, `$record`, `$old`, `$new`), an input and a field a row gives are refused when the table
   is written. So one judgement holds for every record of it.
-- `New` refuses on it a Hook, an action, `Scopes()`, a `File` or `Digest` field, a `Secret` field that is no digest (core seals such a
-  value at rest in its own writes and opens it in its own reads; the module's SQL can do neither), a `Part` edge, `Writers`, `HighImpact`, `Unstored`,
+- `New` refuses on it a Hook, an action, `Scopes()`, a `File` or `Digest` field, a `Part` edge, `Writers`, `HighImpact`, `Unstored`,
   `Immutable` and `ReadOnly`, and refuses any edge of any resource that targets it and a handler's `Only` (so `Confirms`) entry that
   names it. It may have edges to its parents. It is NoRestore.
+- A sealed `Secret` String field is a plugin's alone: the plugin that declares the resource (in its `Schemas`) seals a value for the address of
+  a record (`Tx.Seal(resource, field, id, value)`, the stored form its SQL writes) and opens one it read (`Tx.Open`), in a `Do` as its handler
+  (`AsHandler`, `AsHandlerFor`) and with no other code: the store's own seal (AES-256-GCM under the app's key encryption key, the resource, the
+  field and the id as its additional data), so a value moved to another record opens nowhere, a dump holds no value in clear, and `App.Rewrap`
+  seals it again under a new key. An app's own Private resource with such a field is refused at `New` (no code of the app may seal it).
+- Since no engine write checks a row of it, its table holds in the database what the declaration says: the defaults of `id` (a UUID v4),
+  `version`, `created_at` and `updated_at` and of each field's constant `Default`, a CHECK for each `Pattern` (anchored) and `Enum`, and its
+  uniques over every row, a deleted one included (the module finds a row it ended by its digest; none comes back).
 - A parent's delete reaches it through a `Cascade()` edge as ONE judgement and ONE statement: when a live child names the parent, the
   child's delete is judged once, as the deleter, with the parent's delete as `Outer`; a refusal is the parent's 409 `referenced` with
   nothing written; an allow is one `UPDATE … SET deleted_at, deleted_by WHERE <edge> = $id AND deleted_at IS NULL` in the parent's
@@ -791,7 +798,17 @@ A table the file creates in `public` is a table z0 does not declare, and `migrat
 (`drop "audit" table`; the resource `audit` of [contrib/audit](audit.md) has the table `audits`, so a hand-made `audit` is no clash with it). Put it in a schema of its own, as the example below does: the comparison looks at the schema `public` only.
 (Declaring the table as a resource works too, but then z0 owns its columns.)
 
-**A module ships its tables in a schema of its own.** A package that needs tables that are not resources (no route, no OpenAPI, no MCP tool: password hashes, throttle counters) ships them as SQL files, which the application copies into its migration directory and blesses with `migrate hash`. The tables go in a schema named for the module, never in `public` under a prefix (`identity_password` in `public` is dropped by the next `migrate diff`). A foreign key to a resource is allowed:
+**A module declares its tables, and ships its rules as one SQL file.** A plugin's tables that have no route, no OpenAPI and no MCP tool (password
+hashes, tokens, throttle counters) are Private resources ("Private resources"): core writes their DDL, `migrate diff` and `check` compare them, and a
+parent's delete ends them by its cascade. The functions and triggers that hold the plugin's rules for every writer are `Plugin.SQL`, a function of the
+app's schemas that answers the text of one file (each function's body in dollar quotes, one function to a name): `migrate diff` writes it into the next
+migration, after the tables, under the mark `-- Z0:sql <plugin> <hex SHA-256 of the text>`, whenever the directory does not hold that digest last;
+`migrate check` fails while it is missing; `ddl` prints it after the tables; and the start compares the database with it, each function's body
+(`pg_proc.prosrc`) and each trigger present, enabled and calling its function, and refuses to start on any difference, naming it (no
+`Z0_SCHEMA_CHECK=warn` waives it). A RAISE of the file uses an SQLSTATE of the class `Z0` (`Z0` and three characters, one per rule): core answers it as
+a refusal of the database (422 `database_refused`, its message, never a value of the row) and keeps its code, which the plugin reads.
+
+**An app's own hand-written tables go in a schema of their own.** A table you add by a hand-written file goes in a schema named for it, never in `public` under a prefix (`identity_password` in `public` is dropped by the next `migrate diff`). A foreign key to a resource is allowed:
 
 ```sql
 CREATE SCHEMA identity;

@@ -20,7 +20,7 @@ import (
 // confirmed and the members of the module all set, so that every write below would change one.
 func guardRig(t *testing.T) (r *tokRig, id, access string) {
 	t.Helper()
-	r = newAppRig(t, nil, nil, nil, newKEK())
+	r = newAppRig(t, nil, nil, nil)
 	narrow(t, r.srv.URL, tableOf("user", "", allowAllRow))
 	id, tk := r.user(t, "ann@example.com")
 	access = s(tk, "access_token")
@@ -73,7 +73,7 @@ var factorBodies = map[string]string{
 // The Q7 stop test: the action confirm_factor stamps mfa_confirmed_at (the Hook's, from the clock of the request) and remove_factor clears it, with no input.
 func TestTheFactorActionsStampAndClearMfaConfirmedAt(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, nil, newKEK())
+	r := newAppRig(t, nil, nil, nil)
 	narrow(t, r.srv.URL, tableOf("user", "", allowAllRow))
 	id, _ := r.user(t, "ann@example.com")
 	ctx := r.app.Context(context.Background())
@@ -110,7 +110,7 @@ func TestAPersonCannotSetMfaConfirmedAt(t *testing.T) {
 // A person cannot prove their own address by the route: the action proof is the module's alone, so every row allowing it changes nothing.
 func TestAPersonCannotProveTheirOwnAddressByTheRoute(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, nil, newKEK())
+	r := newAppRig(t, nil, nil, nil)
 	narrow(t, r.srv.URL, tableOf("user", "", allowAllRow))
 	id, tk := r.user(t, "ann@example.com")
 	access := s(tk, "access_token")
@@ -270,7 +270,7 @@ func TestAChallengeOfAnotherUserWhenTheDoJudgesItIsRefused(t *testing.T) {
 	r.signup(t, r.mails, "bob@example.com", r.pw)
 	ann, bob := r.userID(t, r.email), r.userID(t, "bob@example.com")
 	swap := func() {
-		r.sql(t, `UPDATE identity.otp SET user_id = $2 WHERE user_id = $1 AND purpose = 'verify'`, ann, bob)
+		r.sql(t, `UPDATE otp SET user_id = $2 WHERE user_id = $1 AND purpose = 'verify'`, ann, bob)
 	}
 	tr.f.Store(&swap)
 	if c, out := r.prove(t, ch, r.email, "verify", code, ""); c != 401 {
@@ -279,7 +279,7 @@ func TestAChallengeOfAnotherUserWhenTheDoJudgesItIsRefused(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM users WHERE email_verified_at IS NOT NULL`); n != 0 {
 		t.Errorf("%d users verified by a challenge that was not theirs", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE used_at IS NOT NULL OR attempts <> 0`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE used_at IS NOT NULL OR attempts <> 0`); n != 0 {
 		t.Errorf("%d challenges spent or counted by a refused proof", n)
 	}
 }

@@ -18,7 +18,7 @@ import (
 // with no app (AddUser, ResetSecondFactor, `init --owner`) leaves none.
 
 // markFactor makes the action confirm_factor (on) or remove_factor of a user, in the module's Do for the person userID: the write of the user that
-// goes with the row of identity.mfa confirmed or deleted in the same transaction (the Hook of the user stamps or clears mfa_confirmed_at, the one copy
+// goes with the row of mfa confirmed or deleted in the same transaction (the Hook of the user stamps or clears mfa_confirmed_at, the one copy
 // of "a factor is on"). A removal writes nothing when no factor is on (identity.factor_on).
 func (m *Module) markFactor(ctx context.Context, dtx z0.Tx, userID string, on bool) error {
 	var have bool

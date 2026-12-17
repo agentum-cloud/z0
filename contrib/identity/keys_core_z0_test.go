@@ -64,7 +64,7 @@ func TestAStaleLoginGetsTheStepUpOnCreateAndActivateButTheRowsAreFirst(t *testin
 		}
 	}
 	setTable(t, r.srv.URL, "api_key", rowsTable("", allowAllRow)) // the control: a fresh login is judged by the rows alone
-	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now() WHERE actor = $1`, annID); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `UPDATE token SET auth_time = now() WHERE actor_id = $1`, annID); err != nil {
 		t.Fatal(err)
 	}
 	if c, out, _ := create(); c != 201 || !strings.HasPrefix(s(out, "digest"), "z0k_") {
@@ -98,12 +98,12 @@ func TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope(t *testing.T)
 		t.Errorf("an audience the token is not for: %d", c)
 	}
 	// a narrowed login (checked, so it names the scopes of the create) holds notes:list only
-	exec(`UPDATE identity.token SET scopes = '{notes:list,api_keys:create,api_keys:activate}' WHERE actor = $1 AND kind = 'access'`, annID)
+	exec(`UPDATE token SET scopes = 'notes:list api_keys:create api_keys:activate' WHERE actor_id = $1 AND kind = 'access'`, annID)
 	if c := post("notes:read", resource); c != 422 {
 		t.Errorf("a scope the token lacks: %d", c)
 	}
 	// even a token that holds identity:keys makes no key with it
-	exec(`UPDATE identity.token SET scopes = '{notes:read,api_keys:create,api_keys:activate,identity:keys}' WHERE actor = $1 AND kind = 'access'`, annID)
+	exec(`UPDATE token SET scopes = 'notes:read api_keys:create api_keys:activate identity:keys' WHERE actor_id = $1 AND kind = 'access'`, annID)
 	if c := post("notes:read identity:keys", resource); c != 422 {
 		t.Errorf("identity:keys in a key: %d", c)
 	}
@@ -221,7 +221,7 @@ func TestAnAgentsKeyStaysPendingAndOnlyAPersonsFreshActivateMakesItWork(t *testi
 	pending("a stale activate")
 	// the person's own login is narrowed to the activate: the key's scopes (notes:read, notes:list) are outside it, and the activate is still 200,
 	// for it is the key's minter whose ceiling holds (at the mint), not the activator's; the key keeps the agent's scopes
-	if _, err := r.pool.Exec(context.Background(), `UPDATE identity.token SET auth_time = now(), scopes = ARRAY['api_keys:activate'] WHERE actor = $1`, annID); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `UPDATE token SET auth_time = now(), scopes = 'api_keys:activate' WHERE actor_id = $1`, annID); err != nil {
 		t.Fatal(err)
 	}
 	c, got := activate(s(ann, "access_token"))
@@ -351,7 +351,7 @@ func TestTheScopeIdentityKeysIsInNoList(t *testing.T) {
 	if sc := s(tk, "scope"); strings.Contains(sc, "identity:keys") {
 		t.Errorf("the scope of a login: %q", sc)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE 'identity:keys' = ANY (scopes)`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM token WHERE 'identity:keys' = ANY (string_to_array(scopes, ' '))`); n != 0 {
 		t.Errorf("%d tokens hold identity:keys", n)
 	}
 	c, doc, _ := r.do(t, "GET", "/openapi.json", s(tk, "access_token"), "")

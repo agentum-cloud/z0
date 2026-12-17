@@ -20,7 +20,7 @@ import (
 // Law: IdentityPredicates.idle_raise_revives
 func TestTheIdleSettingDecidesEveryCheck(t *testing.T) {
 	t.Parallel()
-	r := newStoredRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, newKEK())
+	r := newStoredRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil)
 	uid, _ := r.user(t, "ann@example.com")
 	ctx := r.app.Context(context.Background())
 	viewer, _, err := r.m.BrowserFor(ctx, uid)
@@ -36,7 +36,7 @@ func TestTheIdleSettingDecidesEveryCheck(t *testing.T) {
 		return c, s(out, "_raw")
 	}
 	probe := func() (taken, listed bool) { // the idle session last used an hour ago: listed on the viewer's page, then taken by a page of its own
-		r.sql(t, `UPDATE identity.token SET used_at = now() - interval '1 hour' WHERE family = $1`, fam)
+		r.sql(t, `UPDATE token SET used_at = now() - interval '1 hour' WHERE family = $1`, fam)
 		c, body := page(viewer)
 		if c != 200 {
 			t.Fatalf("the viewer's account page: %d %s", c, body)
@@ -73,7 +73,7 @@ func TestEnrolFactorNeedsAVerifiedAddress(t *testing.T) {
 func TestAForcedEnrolmentOfAnUnverifiedAddressIsRefused(t *testing.T) {
 	t.Parallel()
 	mails := make(inbox, 20)
-	r := &mfaRig{tokRig: newCfgRig(t, func(c *identity.Config) { c.AllowUnverifiedLogin = true }, mails.send, newKEK()), mails: mails, email: "ann@example.com", pw: enrolPW}
+	r := &mfaRig{tokRig: newCfgRig(t, func(c *identity.Config) { c.AllowUnverifiedLogin = true }, mails.send), mails: mails, email: "ann@example.com", pw: enrolPW}
 	id, _ := r.user(t, r.email)
 	<-mails // the mail of the signup
 	r.sql(t, `UPDATE users SET email_verified_at = NULL WHERE id = $1`, id)
@@ -102,12 +102,12 @@ func TestAnInvitationKeepsOnlyAVerifiedUsersFactor(t *testing.T) {
 	}
 	factor := func(uid string) int { // whether the factor is on, its row and its unused codes
 		return r.count(t, `SELECT count(*) FROM users WHERE id = '`+uid+`' AND identity.factor_on(id) AND mfa_confirmed_at IS NOT NULL`) +
-			r.count(t, `SELECT count(*) FROM identity.mfa WHERE user_id = '`+uid+`'`) + r.count(t, `SELECT count(*) FROM identity.recovery WHERE user_id = '`+uid+`' AND used_at IS NULL`)
+			r.count(t, `SELECT count(*) FROM mfa WHERE user_id = '`+uid+`'`) + r.count(t, `SELECT count(*) FROM recovery WHERE user_id = '`+uid+`' AND used_at IS NULL`)
 	}
 	for _, uid := range []string{verified, unverified} {
-		r.sql(t, `INSERT INTO identity.mfa (user_id, sealed) VALUES ($1, 'sealed')`, uid)
+		r.sql(t, `INSERT INTO mfa (user_id, secret) VALUES ($1, 'sealed')`, uid)
 		r.sql(t, `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`, uid)
-		r.sql(t, `INSERT INTO identity.recovery (user_id, digest) VALUES ($1, sha256('a code'::bytea))`, uid)
+		r.sql(t, `INSERT INTO recovery (user_id, digest) VALUES ($1, encode(sha256('a code'::bytea), 'hex'))`, uid)
 		if n := factor(uid); n != 3 {
 			t.Fatalf("the factor of %s before the accept: %d", uid, n)
 		}

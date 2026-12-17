@@ -38,7 +38,7 @@ func TestTheTriggerGivesTheNotBeforeAndHoldsTheRotate(t *testing.T) {
 	t.Parallel()
 	r, _, _ := keysRig(t)
 	ctx := context.Background()
-	r.exec(t, `INSERT INTO identity.signing_horizon (max_age_ms, horizon) VALUES (100000, now() - interval '1 hour')`)
+	r.exec(t, `INSERT INTO signing_horizon (singleton, max_age_ms, horizon) VALUES ('one', 100000, now() - interval '1 hour')`)
 	ins := `INSERT INTO signing_keys (id, version, created_at, updated_at, kid, alg, public_jwk, private_enc, status, not_before)
 		SELECT gen_random_uuid(), 1, now(), now(), 'k-' || gen_random_uuid(), 'RS256', public_jwk, private_enc, 'next', now() - interval '1 day'
 		FROM signing_keys WHERE status = 'active'`
@@ -51,12 +51,12 @@ func TestTheTriggerGivesTheNotBeforeAndHoldsTheRotate(t *testing.T) {
 	}
 	waits("a next key inserted with a not_before of yesterday", "95 seconds", "100 seconds") // now() plus the 100 s last seen
 	r.exec(t, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET not_before = now() - interval '1 second' WHERE status = 'next';
-		ALTER TABLE signing_keys ENABLE TRIGGER USER; UPDATE identity.signing_horizon SET horizon = now() + interval '1 hour'`)
+		ALTER TABLE signing_keys ENABLE TRIGGER USER; UPDATE signing_horizon SET horizon = now() + interval '1 hour'`)
 	rotate := `UPDATE signing_keys SET status = 'retired', retire_at = now() WHERE status = 'active'; UPDATE signing_keys SET status = 'active' WHERE status = 'next'`
 	if _, err := r.pool.Exec(ctx, rotate); err == nil || !strings.Contains(err.Error(), "not been published") {
 		t.Errorf("a key made active before the horizon: %v", err)
 	}
-	r.exec(t, `DELETE FROM identity.signing_horizon; ALTER TABLE signing_keys DISABLE TRIGGER USER; DELETE FROM signing_keys WHERE status = 'next'; ALTER TABLE signing_keys ENABLE TRIGGER USER`)
+	r.exec(t, `DELETE FROM signing_horizon; ALTER TABLE signing_keys DISABLE TRIGGER USER; DELETE FROM signing_keys WHERE status = 'next'; ALTER TABLE signing_keys ENABLE TRIGGER USER`)
 	r.exec(t, strings.Replace(ins, "now() - interval '1 day'", "now() + interval '42 seconds'", 1))
 	waits("with no sight yet, the not_before the inserter proposes", "37 seconds", "42 seconds")
 	r.exec(t, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET not_before = now() + interval '1 hour' WHERE status = 'next'; ALTER TABLE signing_keys ENABLE TRIGGER USER`)
@@ -70,7 +70,7 @@ func TestTheTriggerGivesTheNotBeforeAndHoldsTheRotate(t *testing.T) {
 func TestTheTriggerTakesTheClockAtTheInsert(t *testing.T) {
 	t.Parallel()
 	r, _, _ := keysRig(t)
-	r.exec(t, `INSERT INTO identity.signing_horizon (max_age_ms, horizon) VALUES (100000, now() - interval '1 hour')`)
+	r.exec(t, `INSERT INTO signing_horizon (singleton, max_age_ms, horizon) VALUES ('one', 100000, now() - interval '1 hour')`)
 	// One implicit transaction: created_at is its start, the insert comes half a second later.
 	r.exec(t, `SELECT pg_sleep(0.5); INSERT INTO signing_keys (id, version, created_at, updated_at, kid, alg, public_jwk, private_enc, status, not_before)
 		SELECT gen_random_uuid(), 1, now(), now(), 'k-' || gen_random_uuid(), 'RS256', public_jwk, private_enc, 'next', now()

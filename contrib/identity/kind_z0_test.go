@@ -9,11 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/identity"
-	"github.com/agentum-cloud/z0/pgtest"
 )
 
 func mintBodyOf(kind string) string {
@@ -126,66 +122,6 @@ func TestVerifyKind(t *testing.T) {
 	key := s(r.mint(t, s(tk, "access_token"), mintBodyOf("service"), 201), "key")
 	if p, err = r.m.Verify(context.Background(), key); err != nil || p.Kind != z0.KindService || p.Via != "" {
 		t.Fatalf("service key: %+v %v", p, err)
-	}
-}
-
-// previousRelease puts the database back as the release before the token principal left it: the columns, the check and the index of the
-// token row are gone.
-func previousRelease(t *testing.T, pool *pgxpool.Pool) {
-	t.Helper()
-	revertTokenPrincipal(t, pool)
-}
-
-// revertTokenPrincipal undoes the migration of the token principal alone.
-func revertTokenPrincipal(t *testing.T, pool *pgxpool.Pool) {
-	t.Helper()
-	for _, q := range []string{
-		`DROP TRIGGER token_session_settle ON identity.token`, // a later file's, which reads client_id
-		`DROP INDEX identity.token_expires`,
-		`ALTER TABLE identity.token DROP COLUMN principal_kind, DROP COLUMN via, DROP COLUMN client_id, DROP COLUMN grant_id`,
-		`ALTER TABLE identity.token DROP CONSTRAINT token_kind_check, ADD CONSTRAINT token_kind_check CHECK (kind IN ('access', 'refresh'))`,
-	} {
-		if _, err := pool.Exec(context.Background(), q); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-// A database that lacks the newest migration is refused at New, with the file to apply, not at the first token.
-func TestNewNeedsTheNewestMigration(t *testing.T) {
-	t.Parallel()
-	pgtest.Own(t) // the test puts an older schema back
-	pool := identity.NewDB(t, nil)
-	previousRelease(t, pool)
-	_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource})
-	if err == nil || !strings.Contains(err.Error(), "20261231000000_identity_user_marks.sql") {
-		t.Fatalf("New: %v", err)
-	}
-	// the second factor's files alone missing, or its validate, or the acr column: refused too
-	for _, q := range []string{`ALTER TABLE identity.auth_request DROP COLUMN acr_mfa`, `DROP TABLE identity.recovery`, `ALTER TABLE identity.mfa DROP COLUMN failures`, `ALTER TABLE identity.token DROP CONSTRAINT token_kind_check, ADD CONSTRAINT token_kind_check CHECK (kind <> '') NOT VALID`, `DROP TRIGGER users_mfa_fields ON users; ALTER TABLE users DROP COLUMN mfa_confirmed_at`, `ALTER TABLE identity.mfa DROP COLUMN challenge`} {
-		pool := identity.NewDB(t, nil)
-		if _, err := pool.Exec(context.Background(), q); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource}); err == nil || !strings.Contains(err.Error(), "identity_user_marks.sql") {
-			t.Fatalf("New after %s: %v", q, err)
-		}
-	}
-}
-
-// A provider whose database lacks the consent columns of oauth_grants is refused at New, with the file to apply, not at the first consent.
-func TestNewNeedsTheGrantConsentColumns(t *testing.T) {
-	t.Parallel()
-	pgtest.Own(t) // the test drops columns
-	for _, col := range []string{"consent_amr", "consent_auth_time"} {
-		pool := identity.NewDB(t, nil)
-		if _, err := pool.Exec(context.Background(), `ALTER TABLE oauth_grants DROP COLUMN `+col); err != nil {
-			t.Fatal(err)
-		}
-		_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: "http://localhost"}, identity.WithKeyEncryptionKey(make([]byte, 32)))
-		if err == nil || !strings.Contains(err.Error(), "20261229000000_identity_grant_consent_login.sql") {
-			t.Errorf("New without %s: %v", col, err)
-		}
 	}
 }
 

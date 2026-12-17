@@ -125,9 +125,9 @@ func (w *deleteWorld) clientTokenOf(t *testing.T, user, scopes string) string {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	tok := "z0at_" + base64.RawURLEncoding.EncodeToString(b)
-	w.l.r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id)
-		VALUES (sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'access', gen_random_uuid(), $2::uuid, $3::text[], ARRAY[$4], now() - interval '1 hour', '{}', now() + interval '1 hour',
-		'person', $5, $5)`, tok, user, "{"+scopes+"}", resource, w.l.client)
+	w.l.r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id)
+		VALUES (encode(sha256(convert_to($1, 'UTF8')), 'hex'), 'access', gen_random_uuid()::text, $2::uuid, $3, $4, now() - interval '1 hour', '', now() + interval '1 hour',
+		'person', $5, $5)`, tok, user, strings.ReplaceAll(scopes, ",", " "), resource, w.l.client)
 	return tok
 }
 
@@ -240,8 +240,8 @@ func TestPruneEndsLapsedSessionRecords(t *testing.T) {
 	_, second := r.do2(t, "ann@example.com")
 	_, refreshing := r.user(t, "bob@example.com")
 	lapsed, kept, refreshed := r.family(t, s(first, "access_token")), r.family(t, second), r.family(t, s(refreshing, "access_token"))
-	r.exec(t, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE family = $1`, lapsed) // its tokens lapsed with no write: the prune ends it (a revoke ends its record at once)
-	r.exec(t, `UPDATE sessions SET expires_at = now() - interval '1 hour' WHERE id = $1`, refreshed)          // the first window of the login has passed, its refresh token is live
+	r.exec(t, `UPDATE token SET expires_at = now() - interval '1 second' WHERE family = $1`, lapsed) // its tokens lapsed with no write: the prune ends it (a revoke ends its record at once)
+	r.exec(t, `UPDATE sessions SET expires_at = now() - interval '1 hour' WHERE id = $1`, refreshed) // the first window of the login has passed, its refresh token is live
 	next := r.rotate(t, s(refreshing, "refresh_token"))
 	if next == nil {
 		t.Fatal("the refresh of a live family was refused")

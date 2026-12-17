@@ -45,7 +45,7 @@ type throttle struct{ m *Module }
 // countAttempts reads the newest limit+1 rows of a key inside the window, newest first, with the seconds each has left. The window is
 // closed: a row exactly one window old still counts.
 const countAttempts = `SELECT extract(epoch FROM at + make_interval(secs => $2) - now())::float8
-	FROM identity.attempt WHERE key = $1 AND at >= now() - make_interval(secs => $2) ORDER BY at DESC LIMIT $3`
+	FROM attempt WHERE key = $1 AND at >= now() - make_interval(secs => $2) ORDER BY at DESC LIMIT $3`
 
 // pass reports whether the attempt on the keys is admitted. When it is not, retry says when the first of the full keys admits
 // again. An error means no decision: the caller must refuse.
@@ -64,7 +64,7 @@ func (t *throttle) passIDs(ctx context.Context, ks ...keyed) (ok bool, retry tim
 	// set_config rides the INSERT as a cross join, so it costs no round trip.
 	err = t.m.serializable(ctx, false, func(tx pgx.Tx) error {
 		ids = ids[:0]
-		rows, e := tx.Query(ctx, `INSERT INTO identity.attempt (id, key, at)
+		rows, e := tx.Query(ctx, `INSERT INTO attempt (id, key, at)
 			SELECT gen_random_uuid(), k, now() FROM unnest($1::text[]) AS k, (SELECT set_config('synchronous_commit', 'on', true)) s RETURNING id::text`, keys)
 		if e != nil {
 			return e
@@ -115,7 +115,7 @@ func (t *throttle) forgive(ctx context.Context, ids []string) {
 	}
 	ctx = context.WithoutCancel(ctx)
 	if err := t.m.serializable(ctx, false, func(tx pgx.Tx) error {
-		_, e := tx.Exec(ctx, `DELETE FROM identity.attempt WHERE id = ANY($1::uuid[])`, ids)
+		_, e := tx.Exec(ctx, `DELETE FROM attempt WHERE id = ANY($1::uuid[])`, ids)
 		return e
 	}); err != nil {
 		slog.Warn("identity: a successful login's attempts were not taken back", "error", err)
@@ -152,7 +152,7 @@ func (t *throttle) prune(ctx context.Context, every time.Duration) {
 			return
 		case <-tick.C:
 			err := t.m.serializable(ctx, false, func(tx pgx.Tx) error {
-				_, e := tx.Exec(ctx, `DELETE FROM identity.attempt WHERE at < now() - interval '2 hours'`)
+				_, e := tx.Exec(ctx, `DELETE FROM attempt WHERE at < now() - interval '2 hours'`)
 				return e
 			})
 			if err != nil && ctx.Err() == nil {

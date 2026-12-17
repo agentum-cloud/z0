@@ -71,7 +71,7 @@ func TestKeyLoginRow(t *testing.T) {
 		t.Errorf("no auth_time: %d %v", code, out)
 	}
 	r.edit.Store(func(q z0.Principal) z0.Principal { return q })
-	if _, err := r.pool.Exec(t.Context(), `UPDATE identity.token SET auth_time = now() - interval '7 minutes' WHERE kind = 'access'`); err != nil {
+	if _, err := r.pool.Exec(t.Context(), `UPDATE token SET auth_time = now() - interval '7 minutes' WHERE kind = 'access'`); err != nil {
 		t.Fatal(err)
 	}
 	if code, out, _ := r.do(t, "POST", "/api_keys", acc, keyBody("agent")); code != 401 || out["row"] != "login-required" {
@@ -92,7 +92,7 @@ func TestMintStaleLoginRefusedWithNoRow(t *testing.T) {
 	acc := s(tk, "access_token")
 	r.mint(t, acc, keyBody("agent"), 201) // just logged in
 	// every token, the refresh token too: a refresh copies auth_time
-	if _, err := r.pool.Exec(t.Context(), `UPDATE identity.token SET auth_time = now() - interval '11 minutes'`); err != nil {
+	if _, err := r.pool.Exec(t.Context(), `UPDATE token SET auth_time = now() - interval '11 minutes'`); err != nil {
 		t.Fatal(err)
 	}
 	c, out, h := r.do(t, "POST", "/api_keys", acc, keyBody("agent"))

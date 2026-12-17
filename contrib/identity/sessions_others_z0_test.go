@@ -7,22 +7,36 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // insertToken adds a token of kind to the family of a token (digest of access) or, with access empty, to a new family of actor.
-// A browser token of a new family is a session, so it gets the record the module makes with it (id = family); the half-done steps get none.
+// A browser token of a new family is a session, so it gets the record the module makes with it (id = family), made first and named by the
+// token; the half-done steps get none.
 func (r *tokRig) insertToken(t *testing.T, actor, kind, access string, amr ...string) {
 	t.Helper()
-	var fam string
-	if err := r.pool.QueryRow(context.Background(), `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, created_at)
-		SELECT sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), $2, coalesce((SELECT family FROM identity.token WHERE digest = sha256($3::bytea)), gen_random_uuid()),
-		$1::uuid, '{}', '{}', now(), $4::text[], now() + interval '1 day', now() + interval '1 second' RETURNING family::text`, actor, kind, []byte(access), amr).Scan(&fam); err != nil {
-		t.Fatal(err)
+	ctx := context.Background()
+	var fam, session string
+	switch {
+	case access != "":
+		if err := r.pool.QueryRow(ctx, `SELECT family, coalesce(session_id::text, '') FROM token WHERE digest = $1`, z0.DigestOf(access)).Scan(&fam, &session); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		if err := r.pool.QueryRow(ctx, `SELECT gen_random_uuid()::text`).Scan(&fam); err != nil {
+			t.Fatal(err)
+		}
+		if kind == "browser" {
+			r.exec(t, `INSERT INTO sessions (id, version, created_at, updated_at, user_id, kind) VALUES ($1, 1, now(), now(), $2, 'browser')`, fam, actor)
+			session = fam
+		}
 	}
-	if kind == "browser" && access == "" {
-		r.exec(t, `INSERT INTO sessions (id, version, created_at, updated_at, user_id, kind) VALUES ($1, 1, now(), now(), $2, 'browser')`, fam, actor)
-	}
+	r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, session_id, scopes, audience, auth_time, amr, expires_at, created_at)
+		VALUES (encode(sha256(gen_random_uuid()::text::bytea), 'hex'), $2, $3, $1::uuid, NULLIF($4, '')::uuid, '', '', now(), $5, now() + interval '1 day', now() + interval '1 second')`,
+		actor, kind, fam, session, strings.Join(amr, " "))
 }
 
 // liveRecords counts the records of user whose family has not ended: expires_at is in the future (the trigger lowers it when the last live token
@@ -72,11 +86,11 @@ func TestEndOtherSessions(t *testing.T) {
 			t.Errorf("bob's session ended by ann: %d", c)
 		}
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+bobID+`' AND revoked_at IS NOT NULL`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM token WHERE actor_id = '`+bobID+`' AND deleted_at IS NOT NULL AND used_at IS NULL`); n != 0 {
 		t.Errorf("%d tokens of another person were revoked", n)
 	}
 	// the pending steps of a login are no session (not counted) but they are other families of the user: one function (revokeOthers) ends them too
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+id+`' AND kind IN ('mfa', 'code') AND revoked_at IS NULL`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM token WHERE actor_id = '`+id+`' AND kind IN ('mfa', 'code') AND deleted_at IS NULL`); n != 0 {
 		t.Errorf("%d pending steps of the other families stay live", n)
 	}
 	if c, _, _ := r.do(t, "GET", "/users/"+id, key, ""); c != 200 {
@@ -151,8 +165,8 @@ func TestEndOtherSessionsKeepsCurrentKeysAndGrants(t *testing.T) {
 	a1 := s(first, "access_token")
 	_, second := r.do2(t, "ann@example.com")
 	key := s(r.mint(t, a1, `{"name":"k","kind":"agent","scopes":["notes:read","users:read"],"audience":["`+resource+`"]}`, 201), "key")
-	r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, created_at, client_id)
-		VALUES (sha256(gen_random_uuid()::text::bytea), gen_random_uuid(), 'access', gen_random_uuid(), $1::uuid, '{}', '{}', now(), '{pwd}', now() + interval '1 day', now() + interval '1 second', 'app')`, id)
+	r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, created_at, client_id)
+		VALUES (encode(sha256(gen_random_uuid()::text::bytea), 'hex'), 'access', gen_random_uuid()::text, $1::uuid, '', '', now(), 'pwd', now() + interval '1 day', now() + interval '1 second', 'app')`, id)
 	if c, out, _ := r.do(t, "POST", endOthers(id), a1, ""); c != 200 || out["ended"] != float64(1) {
 		t.Fatalf("one other login: %d %v", c, out)
 	}
@@ -164,7 +178,7 @@ func TestEndOtherSessionsKeepsCurrentKeysAndGrants(t *testing.T) {
 			t.Errorf("%s ended: %d", name, c)
 		}
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.token WHERE client_id = 'app' AND revoked_at IS NULL`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM token WHERE client_id = 'app' AND deleted_at IS NULL`); n != 1 {
 		t.Errorf("the family of an application was ended: %d of 1 live", n)
 	}
 }
@@ -180,7 +194,7 @@ func TestAKeyOrAConnectorEndsNoSession(t *testing.T) {
 	_, second := r.do2(t, "ann@example.com")
 	key := s(r.mint(t, a1, `{"name":"k","kind":"agent","scopes":["notes:read","users:read"],"audience":["`+resource+`"]}`, 201), "key")
 	connector := clientToken(t, r, id, "app", "users:end_other_sessions", "users:change_password", "users:change_email")
-	hash, otps := r.hashOf(t, id), r.count(t, `SELECT count(*) FROM identity.otp`)
+	hash, otps := r.hashOf(t, id), r.count(t, `SELECT count(*) FROM otp`)
 	for _, a := range []struct{ action, body string }{
 		{"end_other_sessions", ""},
 		{"change_password", `{"new":"a brand new password"}`},
@@ -208,7 +222,7 @@ func TestAKeyOrAConnectorEndsNoSession(t *testing.T) {
 	if got := r.hashOf(t, id); got != hash {
 		t.Error("a refused change of password changed the hash")
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.otp`); n != otps {
+	if n := r.count(t, `SELECT count(*) FROM otp`); n != otps {
 		t.Errorf("a refused change of address made a challenge (%d, were %d)", n, otps)
 	}
 }

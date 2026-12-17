@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
@@ -24,9 +25,9 @@ func clientToken(t *testing.T, r *tokRig, actor, client string, scopes ...string
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	tok := "z0at_" + base64.RawURLEncoding.EncodeToString(b)
-	r.exec(t, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id)
-		VALUES (sha256(convert_to($1, 'UTF8')), gen_random_uuid(), 'access', gen_random_uuid(), $2::uuid, $3::text[], ARRAY[$4], now(), '{pwd}', now() + interval '1 hour', 'person', $5, $5)`,
-		tok, actor, scopes, resource, client)
+	r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id)
+		VALUES (encode(sha256(convert_to($1, 'UTF8')), 'hex'), 'access', gen_random_uuid()::text, $2::uuid, $3, $4, now(), 'pwd', now() + interval '1 hour', 'person', $5, $5)`,
+		tok, actor, strings.Join(scopes, " "), resource, client)
 	return tok
 }
 

@@ -484,6 +484,8 @@ type Plugin struct {
 
 	Start func(ctx context.Context) error
 
+	SQL func(schemas []Interface) (string, error)
+
 	Prune func(ctx context.Context) error
 }
 
@@ -655,6 +657,8 @@ func (t Tx) Get(resource, id string) (map[string]any, bool, error)
 
 func (t Tx) List(resource string, limit int, conds ...Filter) ([]map[string]any, error)
 
+func (t Tx) Open(resource, field, id, stored string) (string, error)
+
 func (t Tx) Patch(resource, id string, patch map[string]any) (map[string]any, error)
 
 func (t Tx) PatchWhere(resource string, patch map[string]any, conds ...Filter) (int, error)
@@ -662,6 +666,8 @@ func (t Tx) PatchWhere(resource string, patch map[string]any, conds ...Filter) (
 func (t Tx) Restore(resource, id string) (map[string]any, error)
 
 func (t Tx) SQL() pgx.Tx
+
+func (t Tx) Seal(resource, field, id, value string) (string, error)
 
 func (t Tx) Update(resource, id string, rec map[string]any) (map[string]any, error)
 

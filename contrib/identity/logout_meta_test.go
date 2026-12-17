@@ -106,7 +106,7 @@ func TestTheHintOfARetiredKeyHoldsOnlyInsideItsWindow_Spec_RFC8725_3_8(t *testin
 	exec(t, pool, `ALTER TABLE signing_keys DISABLE TRIGGER USER`)
 	exec(t, pool, `UPDATE signing_keys SET not_before = now() - interval '1 second' WHERE status = 'next'`)
 	exec(t, pool, `ALTER TABLE signing_keys ENABLE TRIGGER USER`)
-	exec(t, pool, `UPDATE identity.signing_horizon SET horizon = NULL`) // and the horizon its first sight started
+	exec(t, pool, `UPDATE signing_horizon SET horizon = NULL`) // and the horizon its first sight started
 	if _, err := m.Rotate(ctx, rs256); err != nil {
 		t.Fatal(err)
 	}

@@ -108,7 +108,7 @@ func eventRig(t *testing.T, ev *userEvents, tr pgx.QueryTracer, more ...z0.Optio
 	t.Helper()
 	mails := make(inbox, 20)
 	opts := append([]z0.Option{ev.option()}, more...)
-	return &mfaRig{tokRig: newTracedRig(t, tr, nil, mails.send, opts, newKEK()), mails: mails, email: "ann@example.com", pw: "my own password 1"}
+	return &mfaRig{tokRig: newTracedRig(t, tr, nil, mails.send, opts), mails: mails, email: "ann@example.com", pw: "my own password 1"}
 }
 
 // signedUp signs the address of the rig up and proves it by the code of the mail: the user, and the answer of the proof (a login).
@@ -236,7 +236,7 @@ func TestMFARemoveEvent(t *testing.T) {
 	id, access := r.signedUp(t)
 	r.midStep(t)
 	secret, _ := r.confirmed(t, access)
-	r.sql(t, `UPDATE identity.mfa SET last_step = 0`)
+	r.sql(t, `UPDATE mfa SET last_step = 0`)
 	before := len(r.userRows(t))
 	r.remove(t, access, r.code(t, secret, 0), 204, "")
 	r.newest(t, before, "patch", id, 5, "") // the sign-up and its proof (2), the enrol_factor (3), the confirm (4)
@@ -284,7 +284,7 @@ func TestSignupRolledBackNoEvent(t *testing.T) {
 	if c < 500 {
 		t.Fatalf("a sign-up whose event cannot be written: %d %v", c, out)
 	}
-	for _, q := range []string{`SELECT count(*) FROM users`, `SELECT count(*) FROM identity.password`, `SELECT count(*) FROM identity.otp`, `SELECT count(*) FROM z0_outbox`} {
+	for _, q := range []string{`SELECT count(*) FROM users`, `SELECT count(*) FROM password`, `SELECT count(*) FROM otp`, `SELECT count(*) FROM z0_outbox`} {
 		if n := r.count(t, q); n != 0 {
 			t.Errorf("%s: %d, want the transaction rolled back", q, n)
 		}
@@ -592,7 +592,7 @@ func TestCreateUserEvent(t *testing.T) {
 // that leaves it alone goes through); a create that carries it is refused.
 func TestMFAConfirmedAtReadOnly(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, nil, newKEK())
+	r := newAppRig(t, nil, nil, nil)
 	narrow(t, r.srv.URL, tableOf("user", "", allowAllRow))
 	id, tk := r.user(t, "ann@example.com")
 	access := s(tk, "access_token")
@@ -629,14 +629,14 @@ func TestMFAConfirmedAtReadOnly(t *testing.T) {
 // Law: IdentityPredicates.factor_column_exact
 func TestSessionRowReadsMFAConfirmedAt(t *testing.T) {
 	t.Parallel()
-	r := newAppRig(t, nil, nil, nil, newKEK())
+	r := newAppRig(t, nil, nil, nil)
 	_, tk := r.user(t, "with@example.com")
 	secret, _ := r.confirmed(t, s(tk, "access_token"))
 	r.user(t, "without@example.com")
 	input := `{"name":"factor","value":{"count":{"resource":"user","where":{"all":[{"field":"id","eq":{"ref":"$actor.id"}},{"field":"mfa_confirmed_at","ne":null}]}}}}`
 	needs := `{"key":"needs-factor","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"$input.factor","eq":0}]},"then":{"effect":"deny"}}`
 	setTable(t, r.srv.URL, "session", rowsTable(input, moduleWritesSession, needs, issueRow))
-	r.sql(t, `UPDATE identity.mfa SET last_step = 0`) // the code of the confirm is accepted again as the second step
+	r.sql(t, `UPDATE mfa SET last_step = 0`) // the code of the confirm is accepted again as the second step
 	if c, out := r.login(t, "with@example.com", "correct horse battery"); c != 401 || s(out, "challenge") == "" {
 		t.Fatalf("a user whose factor is confirmed: %d %v, want the second step", c, out)
 	} else if out := r.call(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+s(out, "challenge")+`","code":"`+r.code(t, secret, 0)+`"}`, 200, ""); s(out, "access_token") == "" {

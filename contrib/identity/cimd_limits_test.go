@@ -112,7 +112,7 @@ func TestAGrantAloneKeepsTheRowOfItsDocument_Spec_CIMD27(t *testing.T) {
 	signed(t, r.m, "ann@example.com", goodPassword, true)
 	_, chal := pkce()
 	issued(t, r.m, r.client(), "ann@example.com") // the oldest row, by a long way
-	exec(t, r.pool, `UPDATE identity.token SET revoked_at = now() WHERE client_id = $1`, r.id)
+	exec(t, r.pool, `UPDATE token SET deleted_at = now() WHERE client_id = $1`, r.id)
 	if countWhere(t, r.pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL", r.id) != 1 {
 		t.Fatal("the grant is gone")
 	}

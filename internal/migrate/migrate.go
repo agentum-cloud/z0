@@ -106,7 +106,7 @@ func table(mt model.Table) (*schema.Table, error) {
 		t.AddIndexes(i)
 	}
 	for _, c := range mt.Checks {
-		t.AddChecks(schema.NewCheck().SetName(mt.Name + "_check").SetExpr(c))
+		t.AddChecks(schema.NewCheck().SetName(c.Name).SetExpr(c.Expr))
 	}
 	return t, nil
 }

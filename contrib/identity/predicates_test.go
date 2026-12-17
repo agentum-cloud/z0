@@ -24,7 +24,7 @@ import (
 // The Go-musts of z0-laws IdentityPredicates (story 18.8 P2): each test below is one of them, against PostgreSQL.
 
 // browserOf makes a browser session of the user as a login of the pages does, and returns its cookie, digest and family.
-func browserOf(t *testing.T, m *Module, uid string, old ...string) (cookie string, digest []byte, family string) {
+func browserOf(t *testing.T, m *Module, uid string, old ...string) (cookie, digest, family string) {
 	t.Helper()
 	req := httptest.NewRequest("GET", "/", nil)
 	for _, c := range old {
@@ -42,7 +42,7 @@ func browserOf(t *testing.T, m *Module, uid string, old ...string) (cookie strin
 		}
 	}
 	digest = digestOf(cookie)
-	if err := m.pool.QueryRow(context.Background(), `SELECT family::text FROM identity.token WHERE digest = $1`, digest).Scan(&family); err != nil {
+	if err := m.pool.QueryRow(context.Background(), `SELECT family FROM token WHERE digest = $1`, digest).Scan(&family); err != nil {
 		t.Fatal(err)
 	}
 	return cookie, digest, family
@@ -75,7 +75,7 @@ func recordEnded(t *testing.T, pool *pgxpool.Pool, family string) bool {
 }
 
 // browserLiveNow is the consent's re-read of a browser session (browserLive) in a transaction of its own, with the idle limit read now.
-func browserLiveNow(t *testing.T, m *Module, digest []byte) bool {
+func browserLiveNow(t *testing.T, m *Module, digest string) bool {
 	t.Helper()
 	var live bool
 	if err := m.serializable(context.Background(), true, func(tx pgx.Tx) (e error) {
@@ -90,7 +90,7 @@ func browserLiveNow(t *testing.T, m *Module, digest []byte) bool {
 // fresh is the read of freshBrowser (the account page's end, the enrolment's step-up, the consent's max_age) at the age w.
 func fresh(t *testing.T, m *Module, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
-}, digest []byte, w time.Duration) bool {
+}, digest string, w time.Duration) bool {
 	t.Helper()
 	var ok bool
 	if err := q.QueryRow(context.Background(), freshBrowser, digest, m.idle(context.Background()), w.Seconds()).Scan(&ok); err != nil {
@@ -135,7 +135,7 @@ func TestTheCutIsOneFunction(t *testing.T) {
 	}
 	exec(t, pool, `ALTER TABLE users DISABLE TRIGGER users_cut_tokens`) // the rows stay unrevoked: the cut alone refuses them
 	exec(t, pool, `UPDATE users SET sessions_valid_after = now(), credentials_changed_at = now() WHERE id = $1`, uid)
-	atMark(t, pool, "identity.token", "actor", "sessions_valid_after", uid, 0)
+	atMark(t, pool, "token", "actor_id", "sessions_valid_after", uid, 0)
 	atMark(t, pool, "api_keys", "actor_id", "credentials_changed_at", uid, 0)
 	if verifies(str(tk, "access_token")) || verifies(key) {
 		t.Error("a row stamped exactly at the mark verifies")
@@ -146,12 +146,12 @@ func TestTheCutIsOneFunction(t *testing.T) {
 	if n := countWhere(t, pool, "api_keys", "actor_id = $1 AND deleted_at IS NULL AND "+keysToPrune, uid); n != 1 {
 		t.Errorf("the prune of the keys picks %d keys at the cut", n)
 	}
-	atMark(t, pool, "identity.token", "actor", "sessions_valid_after", uid, time.Microsecond)
+	atMark(t, pool, "token", "actor_id", "sessions_valid_after", uid, time.Microsecond)
 	atMark(t, pool, "api_keys", "actor_id", "credentials_changed_at", uid, time.Microsecond)
 	if !verifies(str(tk, "access_token")) || !verifies(key) {
 		t.Error("a row a microsecond above the mark does not verify")
 	}
-	atMark(t, pool, "identity.token", "actor", "sessions_valid_after", uid, 0)
+	atMark(t, pool, "token", "actor_id", "sessions_valid_after", uid, 0)
 	if _, err := m.prune(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func linkFor(t *testing.T, pool *pgxpool.Pool, uid string) {
 // famOf is the family of a token.
 func famOf(t *testing.T, pool *pgxpool.Pool, tok string) (f string) {
 	t.Helper()
-	if err := pool.QueryRow(context.Background(), `SELECT family::text FROM identity.token WHERE digest = $1`, digestOf(tok)).Scan(&f); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT family FROM token WHERE digest = $1`, digestOf(tok)).Scan(&f); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -222,11 +222,11 @@ func TestTheIdleLimitIsReadAtEverySite(t *testing.T) {
 		}
 		return browser, browserLiveNow(t, m, d), fresh(t, m, pool, d, reauthWindow), onPage(t, m, uid, fam)
 	}
-	exec(t, pool, `UPDATE identity.token SET used_at = now() - interval '1 hour' WHERE digest = $1`, d) // within the default limit of 2 hours
+	exec(t, pool, `UPDATE token SET used_at = now() - interval '1 hour' WHERE digest = $1`, d) // within the default limit of 2 hours
 	if b, r, f, p := sites(); !b || !r || !f || !p {
 		t.Errorf("a session used an hour ago: browser %v, re-read %v, fresh %v, listed %v", b, r, f, p)
 	}
-	exec(t, pool, `UPDATE identity.token SET used_at = now() - interval '3 hours' WHERE digest = $1`, d)
+	exec(t, pool, `UPDATE token SET used_at = now() - interval '3 hours' WHERE digest = $1`, d)
 	if b, r, f, p := sites(); b || r || f || p {
 		t.Errorf("a session unused for 3 hours: browser %v, re-read %v, fresh %v, listed %v", b, r, f, p)
 	}
@@ -246,7 +246,7 @@ func TestTheIdleLimitDecidesAtTheCheck(t *testing.T) {
 	ctx := appCtx(m)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	_, d, fam := browserOf(t, m, uid)
-	exec(t, pool, `UPDATE identity.token SET used_at = now() - interval '1 hour' WHERE digest = $1`, d)
+	exec(t, pool, `UPDATE token SET used_at = now() - interval '1 hour' WHERE digest = $1`, d)
 	live := func(idle time.Duration) (live, listed bool) {
 		if err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 			_, ok, e := browserLive(ctx, tx.SQL(), d, idle.Seconds())
@@ -283,7 +283,7 @@ func TestAUseRacingItsTimeoutWritesNothing(t *testing.T) {
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	_, d, fam := browserOf(t, m, uid)
-	exec(t, pool, `UPDATE identity.token SET used_at = now() - interval '90 seconds' WHERE digest = $1`, d)
+	exec(t, pool, `UPDATE token SET used_at = now() - interval '90 seconds' WHERE digest = $1`, d)
 	touch := func(idle time.Duration) int64 {
 		var n int64
 		if err := m.serializable(context.Background(), false, func(tx pgx.Tx) error {
@@ -295,13 +295,13 @@ func TestAUseRacingItsTimeoutWritesNothing(t *testing.T) {
 		}
 		return n
 	}
-	if n := touch(time.Minute); n != 0 || countWhere(t, pool, "identity.token", "digest = $1 AND used_at < now() - interval '1 minute'", d) != 1 {
+	if n := touch(time.Minute); n != 0 || countWhere(t, pool, "token", "digest = $1 AND used_at < now() - interval '1 minute'", d) != 1 {
 		t.Errorf("a use of a session past the limit wrote %d rows", n)
 	}
 	if n := touch(time.Hour); n != 1 {
 		t.Fatalf("a use within the limit wrote %d rows", n)
 	}
-	if n := countWhere(t, pool, "sessions s", "s.id = $1::uuid AND s.last_used_at = (SELECT used_at FROM identity.token WHERE digest = $2)", fam, d); n != 1 {
+	if n := countWhere(t, pool, "sessions s", "s.id = $1::uuid AND s.last_used_at = (SELECT used_at FROM token WHERE digest = $2)", fam, d); n != 1 {
 		t.Error("the record's last use is not its row's")
 	}
 }
@@ -324,7 +324,7 @@ func TestTheLoginIsFreshAtExactlyItsWindow(t *testing.T) {
 	for _, past := range []time.Duration{0, time.Millisecond} {
 		var access, browser bool
 		if err := m.serializable(ctx, false, func(tx pgx.Tx) error { // one transaction: now() is the instant the ages are set from
-			if _, e := tx.Exec(ctx, `UPDATE identity.token SET auth_time = now() - $2::float8 * interval '1 second' WHERE actor = $1`, uid, (reauthWindow + past).Seconds()); e != nil {
+			if _, e := tx.Exec(ctx, `UPDATE token SET auth_time = now() - $2::float8 * interval '1 second' WHERE actor_id = $1`, uid, (reauthWindow + past).Seconds()); e != nil {
 				return e
 			}
 			row, found, e := tokenOf(ctx, tx, tokenID, uid)
@@ -340,15 +340,15 @@ func TestTheLoginIsFreshAtExactlyItsWindow(t *testing.T) {
 			t.Errorf("a login %v past the window: the access token fresh %v, the browser session fresh %v, want %v", past, access, browser, want)
 		}
 	}
-	exec(t, pool, `UPDATE identity.token SET auth_time = now() WHERE actor = $1`, uid)
+	exec(t, pool, `UPDATE token SET auth_time = now() WHERE actor_id = $1`, uid)
 	if !fresh(t, m, pool, d, reauthWindow) {
 		t.Fatal("a login of now is not fresh")
 	}
-	exec(t, pool, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE digest = $1`, d)
+	exec(t, pool, `UPDATE token SET expires_at = now() - interval '1 second' WHERE digest = $1`, d)
 	if fresh(t, m, pool, d, reauthWindow) {
 		t.Error("an expired browser session is fresh")
 	}
-	exec(t, pool, `UPDATE identity.token SET expires_at = now() + interval '1 hour', revoked_at = NULL WHERE digest = $1`, d)
+	exec(t, pool, `UPDATE token SET expires_at = now() + interval '1 hour', deleted_at = NULL WHERE digest = $1`, d)
 	exec(t, pool, `UPDATE users SET deleted_at = now() WHERE id = $1`, uid)
 	if fresh(t, m, pool, d, reauthWindow) {
 		t.Error("a deleted user's browser session is fresh")
@@ -369,18 +369,22 @@ func TestAnIssueAtOrBelowTheCutWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	errUndo := errors.New("undone")
+	var session string // the live record the rows name (Go-must 6): the cut alone refuses them
+	if err := pool.QueryRow(ctx, `INSERT INTO sessions (id, version, created_at, updated_at, user_id, kind) VALUES (gen_random_uuid(), 1, now(), now(), $1, 'login') RETURNING id::text`, uid).Scan(&session); err != nil {
+		t.Fatal(err)
+	}
 	for _, at := range []struct {
 		at   time.Time
 		want int64
 	}{{mark.Add(-time.Second), 0}, {mark, 0}, {mark.Add(time.Microsecond), 1}} {
 		err := m.serializable(ctx, false, func(tx pgx.Tx) error {
 			_, d := newToken(prefixAccess)
-			a, e := tx.Exec(ctx, insAccess, d, newUUID(), uid, []string{}, []string{}, nil, []string{"pwd"}, 60.0, "person", "", "", "", at.at)
+			a, e := tx.Exec(ctx, insAccess, d, session, uid, session, "", "", nil, "pwd", 60.0, "person", "", at.at)
 			if e != nil {
 				return e
 			}
 			_, d = newToken(prefixRefresh)
-			r, e := tx.Exec(ctx, insRefresh, d, newUUID(), uid, []string{}, []string{}, nil, []string{"pwd"}, 60.0, 600.0, "person", "", "", "", at.at)
+			r, e := tx.Exec(ctx, insRefresh, d, session, uid, session, "", "", nil, "pwd", 60.0, 600.0, "person", "", at.at)
 			if e != nil {
 				return e
 			}
@@ -415,7 +419,7 @@ func TestAnIssueAtOrBelowTheCutWritesNothing(t *testing.T) {
 	if runs != 2 || !errors.Is(err, errCannotAct) {
 		t.Errorf("a login racing a mark: %d runs, %v; want one abort and a refusal", runs, err)
 	}
-	if n := countWhere(t, pool, "identity.token", "actor = $1 AND revoked_at IS NULL", bob); n != 0 || countWhere(t, pool, "sessions", "user_id = $1", bob) != 0 {
+	if n := countWhere(t, pool, "token", "actor_id = $1 AND deleted_at IS NULL", bob); n != 0 || countWhere(t, pool, "sessions", "user_id = $1", bob) != 0 {
 		t.Errorf("%d live rows or a record after the login that raced the mark", n)
 	}
 }
@@ -491,7 +495,7 @@ func TestEveryRevokeEndsTheRecordInItsTransaction(t *testing.T) {
 			if err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error { _, e := tx.Delete("user", uid); return e }); err != nil {
 				t.Fatal(err)
 			}
-			if n := countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam); n != 0 {
+			if n := countWhere(t, pool, "token", "family = $1 AND deleted_at IS NULL", fam); n != 0 {
 				t.Errorf("%d rows of the family live after the user's delete", n)
 			}
 			return fam, ""
@@ -525,17 +529,17 @@ func TestARecordFollowsItsRows(t *testing.T) {
 	if err != nil || refused != "" {
 		t.Fatal(refused, err)
 	}
-	if n := countWhere(t, pool, "sessions", "id = $1::uuid AND deleted_at IS NULL AND expires_at = (SELECT max(expires_at) FROM identity.token WHERE family = $1::uuid AND revoked_at IS NULL)", fam); n != 1 || p.refresh == "" {
+	if n := countWhere(t, pool, "sessions", "id = $1::uuid AND deleted_at IS NULL AND expires_at = (SELECT max(expires_at) FROM token WHERE session_id = $1::uuid AND deleted_at IS NULL)", fam); n != 1 || p.refresh == "" {
 		t.Error("the record's end is not the largest of its family's unrevoked rows after a refresh")
 	}
 	uid := signed(t, m, "bob@example.com", goodPassword, true)
 	_, d, bfam := browserOf(t, m, uid)
-	if _, err := pool.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
-		VALUES ($1, gen_random_uuid(), 'browser', $2, $3, '{}', '{}', now(), '{pwd}', now() + interval '1 hour', 'person', now())`, digestOf("z0bs_second"), bfam, uid); sqlState(err) != "23505" {
+	if _, err := pool.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
+		VALUES ($1, 'browser', $2, $3, '', '', now(), 'pwd', now() + interval '1 hour', 'person', now())`, digestOf("z0bs_second"), bfam, uid); sqlState(err) != "23505" {
 		t.Errorf("a second row in a browser family: %v", err)
 	}
-	exec(t, pool, `UPDATE identity.token SET used_at = now() - interval '5 minutes' WHERE digest = $1`, d)
-	if n := countWhere(t, pool, "sessions", "id = $1::uuid AND last_used_at = (SELECT used_at FROM identity.token WHERE digest = $2)", bfam, d); n != 1 {
+	exec(t, pool, `UPDATE token SET used_at = now() - interval '5 minutes' WHERE digest = $1`, d)
+	if n := countWhere(t, pool, "sessions", "id = $1::uuid AND last_used_at = (SELECT used_at FROM token WHERE digest = $2)", bfam, d); n != 1 {
 		t.Error("the browser record's last use is not its row's")
 	}
 }
@@ -549,17 +553,17 @@ func TestThePruneEndsTheDeadRecordsAndLeavesTheLive(t *testing.T) {
 	ctx := appCtx(m)
 	uid, tk := loginAs(t, m, "ann@example.com")
 	loginFam := famOf(t, pool, str(tk, "access_token"))
-	exec(t, pool, `UPDATE identity.token SET expires_at = now() - interval '1 second' WHERE family = $1 AND kind = 'access'`, loginFam) // the refresh lives on
+	exec(t, pool, `UPDATE token SET expires_at = now() - interval '1 second' WHERE family = $1 AND kind = 'access'`, loginFam) // the refresh lives on
 	_, _, liveFam := browserOf(t, m, uid)
 	idle, d, idleFam := browserOf(t, m, uid)
-	exec(t, pool, `UPDATE identity.token SET used_at = now() - interval '3 hours' WHERE digest = $1`, d)
+	exec(t, pool, `UPDATE token SET used_at = now() - interval '3 hours' WHERE digest = $1`, d)
 	if _, ok, _ := m.browser(withCookie(idle)); ok || recordEnded(t, pool, idleFam) {
 		t.Fatalf("a timed-out session: live %v, its record ended before the prune %v", ok, recordEnded(t, pool, idleFam))
 	}
 	if _, err := m.prune(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !recordEnded(t, pool, idleFam) || countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", idleFam) != 0 {
+	if !recordEnded(t, pool, idleFam) || countWhere(t, pool, "token", "family = $1 AND deleted_at IS NULL", idleFam) != 0 {
 		t.Error("the prune left the record or a row of a timed-out session")
 	}
 	for name, fam := range map[string]string{"a login whose refresh token lives": loginFam, "a browser session in use": liveFam} {
@@ -590,10 +594,11 @@ func TestARefreshRacingARevokeEndsTheFamily(t *testing.T) {
 	rotateIn := func(tx pgx.Tx, refresh string) (access string, err error) {
 		var g grant
 		var at time.Time
-		if err = tx.QueryRow(ctx, rotateSQL, digestOf(refresh), "").Scan(&g.family, &g.actor, &g.scopes, &g.aud, &at, &g.amr, &g.kind, &g.via, &g.client, &g.grantID); err != nil {
+		var id, scopes, aud, amr string
+		if err = tx.QueryRow(ctx, rotateSQL, digestOf(refresh), "").Scan(&id, &g.family, &g.actor, &scopes, &aud, &at, &amr, &g.kind, &g.via, &g.client, &g.session); err != nil {
 			return "", err
 		}
-		g.authTime = &at
+		g.scopes, g.aud, g.amr, g.authTime = strings.Fields(scopes), strings.Fields(aud), strings.Fields(amr), &at
 		p, err := m.insertPair(ctx, tx, g, g.aud)
 		return p.access, err
 	}
@@ -640,7 +645,7 @@ func TestARefreshRacingARevokeEndsTheFamily(t *testing.T) {
 				t.Errorf("refresh first %v: a token of the family verifies after both", refreshFirst)
 			}
 		}
-		if countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam) != 0 || !recordEnded(t, pool, fam) {
+		if countWhere(t, pool, "token", "family = $1 AND deleted_at IS NULL", fam) != 0 || !recordEnded(t, pool, fam) {
 			t.Errorf("refresh first %v: a live row or a live record of the family", refreshFirst)
 		}
 	}
@@ -688,7 +693,7 @@ func TestTheProofOfAnAddressEndsEveryCredential(t *testing.T) {
 		if changed, err := m.MarkVerified(ctx, uid, false); err != nil || !changed {
 			t.Fatal(changed, err)
 		}
-		if holds(uid) || countWhere(t, pool, "identity.mfa", "user_id = $1", uid)+countWhere(t, pool, "identity.recovery", "user_id = $1", uid)+countWhere(t, pool, "users", "id = $1 AND mfa_confirmed_at IS NOT NULL", uid) != 0 {
+		if holds(uid) || countWhere(t, pool, "mfa", "user_id = $1", uid)+countWhere(t, pool, "recovery", "user_id = $1", uid)+countWhere(t, pool, "users", "id = $1 AND mfa_confirmed_at IS NOT NULL", uid) != 0 {
 			t.Errorf("password %v: a credential, a factor row or a code is left after the proof", withPassword)
 		}
 		for _, j := range [][2]string{{totpNow(t, pool, secret), ""}, {"", recovery}} {
@@ -701,7 +706,7 @@ func TestTheProofOfAnAddressEndsEveryCredential(t *testing.T) {
 				t.Errorf("password %v: a token or key of before the proof verifies", withPassword)
 			}
 		}
-		exec(t, pool, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())`, uid, hashedOnce(t, m, "owner's own password"))
+		exec(t, pool, `INSERT INTO password (user_id, hash, changed_at) VALUES ($1, $2, now())`, uid, hashedOnce(t, m, "owner's own password"))
 		if p, err := m.loginPair(ctx, uid, amrPassword); err != nil || p.access == "" {
 			t.Errorf("password %v: the owner's login after the proof: %v", withPassword, err)
 		}
@@ -720,7 +725,7 @@ func TestOnlyTheFirstProofOfAnAddressEndsTheFactor(t *testing.T) {
 	recovery := strings.Repeat("R", recoveryChars)
 	reset := func(uid, email string) (int, string) { // a reset challenge of the user, as /otp makes it, proved with a new password
 		ch := newChallenge(8)
-		exec(t, pool, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, expires_at) VALUES ($1, $2, $3, $4, 'reset', now() + interval '10 minutes')`,
+		exec(t, pool, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, expires_at) VALUES ($1, $2, $3, $4, 'reset', now() + interval '10 minutes')`,
 			ch.id, ch.digest, uid, email)
 		return prove(m, "192.0.2.201:1", ch.text, email, "reset", ch.code, "the owner's new password")
 	}
@@ -729,7 +734,7 @@ func TestOnlyTheFirstProofOfAnAddressEndsTheFactor(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT identity.factor_on($1) AND mfa_confirmed_at IS NOT NULL FROM users WHERE id = $1`, uid).Scan(&on); err != nil {
 			t.Fatal(err)
 		}
-		return on, countWhere(t, pool, "identity.mfa", "user_id = $1", uid) + countWhere(t, pool, "identity.recovery", "user_id = $1 AND used_at IS NULL", uid)
+		return on, countWhere(t, pool, "mfa", "user_id = $1", uid) + countWhere(t, pool, "recovery", "user_id = $1 AND used_at IS NULL", uid)
 	}
 
 	email := "pre" + newUUID()[:8] + "@example.com"
@@ -741,7 +746,7 @@ func TestOnlyTheFirstProofOfAnAddressEndsTheFactor(t *testing.T) {
 	if on, rows := factor(pre); on || rows != 0 {
 		t.Errorf("the reset of an unverified address left the factor on %v, %d factor rows and codes", on, rows)
 	}
-	exec(t, pool, `DELETE FROM identity.attempt`)
+	exec(t, pool, `DELETE FROM attempt`)
 	if c, body, _ := post(m, "/auth/login", "192.0.2.200:1", cr(email, "the owner's new password")); c != 200 || !strings.Contains(body, "access_token") {
 		t.Errorf("the owner's login after the reset: %d %s, want no second step", c, body)
 	}
@@ -773,7 +778,7 @@ func TestAForcedEnrolmentNeedsAVerifiedAddress(t *testing.T) {
 			challenge, e = m.enrolStep(ctx, tx, uid, []string{amrPassword}, errSessionRefused, time.Minute)
 			return e
 		})
-		n := countWhere(t, pool, "identity.token", "actor = $1::uuid AND kind = 'enrol'", uid)
+		n := countWhere(t, pool, "token", "actor_id = $1::uuid AND kind = 'enrol'", uid)
 		if verified && (err != nil || challenge == "" || n != 1) || !verified && (!errors.Is(err, errUnverified) || challenge != "" || n != 0) {
 			t.Errorf("verified %v: the enrolment answered %q, %v, with %d challenges", verified, challenge, err, n)
 		}
@@ -789,14 +794,14 @@ func TestAUseThatWritesNothingIsNotLive(t *testing.T) {
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	cookie, d, _ := browserOf(t, m, uid)
-	exec(t, pool, `UPDATE identity.token SET used_at = now() - interval '90 seconds' WHERE digest = $1`, d) // live, and more than a minute old: the use writes
+	exec(t, pool, `UPDATE token SET used_at = now() - interval '90 seconds' WHERE digest = $1`, d) // live, and more than a minute old: the use writes
 	exec(t, pool, `CREATE FUNCTION test_drop_touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`)
-	exec(t, pool, `CREATE TRIGGER test_drop_touch BEFORE UPDATE ON identity.token FOR EACH ROW EXECUTE FUNCTION test_drop_touch()`)
+	exec(t, pool, `CREATE TRIGGER test_drop_touch BEFORE UPDATE ON token FOR EACH ROW EXECUTE FUNCTION test_drop_touch()`)
 	if _, ok, err := m.browser(withCookie(cookie)); ok || err != nil {
 		t.Errorf("a use whose write wrote nothing: live %v, %v", ok, err)
 	}
-	exec(t, pool, `DROP TRIGGER test_drop_touch ON identity.token`)
-	if _, ok, err := m.browser(withCookie(cookie)); !ok || err != nil || countWhere(t, pool, "identity.token", "digest = $1 AND used_at > now() - interval '1 minute'", d) != 1 {
+	exec(t, pool, `DROP TRIGGER test_drop_touch ON token`)
+	if _, ok, err := m.browser(withCookie(cookie)); !ok || err != nil || countWhere(t, pool, "token", "digest = $1 AND used_at > now() - interval '1 minute'", d) != 1 {
 		t.Errorf("a use whose write holds: live %v, %v, or its last use did not move", ok, err)
 	}
 }
@@ -879,8 +884,10 @@ func TestHoldsACredentialIsEachClassAlone(t *testing.T) {
 		give  func(uid string)
 		holds bool
 	}{
-		"nothing":             {func(string) {}, false},
-		"a password":          {func(uid string) { exec(t, pool, `INSERT INTO identity.password (user_id, hash) VALUES ($1, 'x')`, uid) }, true},
+		"nothing": {func(string) {}, false},
+		"a password": {func(uid string) {
+			exec(t, pool, `INSERT INTO password (user_id, hash, changed_at) VALUES ($1, 'x', now())`, uid)
+		}, true},
 		"a factor that is on": {func(uid string) { factorOf(t, m, pool, uid, true) }, true},
 		"a pending factor":    {func(uid string) { factorOf(t, m, pool, uid, false) }, false},
 		"a live session row": {func(uid string) {
@@ -892,7 +899,7 @@ func TestHoldsACredentialIsEachClassAlone(t *testing.T) {
 			if _, err := m.loginPair(ctx, uid, amrEmail); err != nil {
 				t.Fatal(err)
 			}
-			exec(t, pool, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1`, uid)
+			exec(t, pool, `UPDATE token SET deleted_at = now() WHERE actor_id = $1`, uid)
 		}, false},
 		"a live key":        {func(uid string) { key(uid, "1 hour") }, true},
 		"an expired key":    {func(uid string) { key(uid, "-1 second") }, false},
@@ -940,12 +947,8 @@ func TestALaggingConfirmIsRefused(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT factors_reset_at FROM users WHERE id = $1`, uid).Scan(&reset); err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := m.seal(uid, "totp", make([]byte, totpBytes))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-		_, e := pendingFactor(ctx, tx, uid, sealed, nil, reset.Add(time.Second), reset.Add(time.Hour)) // made after the reset
+	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(dtx z0.Tx) error {
+		_, e := pendingFactor(dtx, uid, make([]byte, totpBytes), "", reset.Add(time.Second), reset.Add(time.Hour)) // made after the reset
 		return e
 	}); err != nil {
 		t.Fatal(err)
@@ -957,7 +960,7 @@ func TestALaggingConfirmIsRefused(t *testing.T) {
 		}
 	}
 	exec(t, pool, confirmIn, uid, int64(1), reset.Add(2*time.Second))
-	exec(t, pool, `INSERT INTO identity.recovery (user_id, digest) VALUES ($1, sha256('x'))`, uid)
+	exec(t, pool, `INSERT INTO recovery (user_id, digest) VALUES ($1, encode(sha256('x'), 'hex'))`, uid)
 	var on, held bool
 	var left *int64
 	if err := pool.QueryRow(ctx, `SELECT identity.factor_on(id) AND mfa_confirmed_at IS NOT NULL, recovery_left, identity.holds_credential(id, 0) FROM users WHERE id = $1`, uid).Scan(&on, &left, &held); err != nil || !on || left == nil || *left != 1 || !held {

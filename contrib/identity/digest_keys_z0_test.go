@@ -51,7 +51,7 @@ func TestAMintedKeyIsStoredAsItsDigest(t *testing.T) {
 	// minted_by_token is no Secret: it holds the id of the minter's token row only in the write, and the trigger empties it, so no answer, row
 	// or event holds the id (an id is no credential either: a token is found by the digest of its value)
 	var tokenID string
-	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM identity.token WHERE digest = $1`, sha256Of(acc)).Scan(&tokenID); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM token WHERE digest = $1`, hexOf(acc)).Scan(&tokenID); err != nil {
 		t.Fatal(err)
 	}
 	if out["minted_by_token"] != "" || strings.Contains(toJSON(out), tokenID) {
@@ -64,9 +64,6 @@ func TestAMintedKeyIsStoredAsItsDigest(t *testing.T) {
 		t.Errorf("%d events hold the id of the minter's token", n)
 	}
 }
-
-// sha256Of is the SHA-256 of s, as identity.token keeps a token.
-func sha256Of(s string) []byte { d := sha256.Sum256([]byte(s)); return d[:] }
 
 // A key an app's table does not let the person activate stays pending: no key in the answer, no digest in the row, and nothing a client
 // presents authenticates it, whatever the row holds; the person's activate (once a row allows it) gives the key once, and it works.

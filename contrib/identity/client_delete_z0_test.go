@@ -92,7 +92,7 @@ func TestAClientDeleteEndsEachLiveGrantWithAnOutboxRow(t *testing.T) {
 	if n := countWhere(t, pool, "oauth_grants", clientLiveGrants, c.id); n != 2 {
 		t.Fatalf("%d live grants before, want 2", n)
 	}
-	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n == 0 {
+	if n := countWhere(t, pool, "token", "client_id = $1 AND deleted_at IS NULL", c.id); n == 0 {
 		t.Fatal("no live token before")
 	}
 	if err := deleteClientAsModule(t, m, c.id); err != nil {
@@ -107,7 +107,7 @@ func TestAClientDeleteEndsEachLiveGrantWithAnOutboxRow(t *testing.T) {
 	if n := deleteOutbox(t, pool, c.id); n != 2 {
 		t.Errorf("%d outbox rows of the grants' deletes, want 2 (one each)", n)
 	}
-	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != 0 {
+	if n := countWhere(t, pool, "token", "client_id = $1 AND deleted_at IS NULL", c.id); n != 0 {
 		t.Errorf("%d tokens of a deleted client are live", n)
 	}
 	// a restore is refused and brings nothing back
@@ -128,7 +128,7 @@ func TestAClientDeleteEndsEachLiveGrantWithAnOutboxRow(t *testing.T) {
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestAClientDeleteAGrantRowRefusesFailsLoudly(t *testing.T) {
 	m, pool, c, _ := deleteRig(t, `{"key":"keep-bobs","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"actor_id","eq":"BOB"}]},"then":{"effect":"deny"}}`)
-	live := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id)
+	live := countWhere(t, pool, "token", "client_id = $1 AND deleted_at IS NULL", c.id)
 	out := logInto(t)
 	err := deleteClientAsModule(t, m, c.id)
 	if err == nil || !strings.Contains(err.Error(), "still names this one in oauth_client_id") { // a child the rows refuse makes the delete of its parent 409 referenced (a cascade child is judged by its own rows)
@@ -140,7 +140,7 @@ func TestAClientDeleteAGrantRowRefusesFailsLoudly(t *testing.T) {
 	if n := countWhere(t, pool, "oauth_grants", clientLiveGrants, c.id); n != 2 {
 		t.Errorf("%d live grants after the refusal, want 2", n)
 	}
-	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != live {
+	if n := countWhere(t, pool, "token", "client_id = $1 AND deleted_at IS NULL", c.id); n != live {
 		t.Errorf("%d live tokens after the refusal, want %d", n, live)
 	}
 	if n := deleteOutbox(t, pool, c.id); n != 0 {
@@ -154,7 +154,7 @@ func TestAClientDeleteAGrantRowRefusesFailsLoudly(t *testing.T) {
 func TestAPersonsClientDeleteNeedsARowThatEndsEveryGrant(t *testing.T) {
 	t.Parallel()
 	m, pool, c, ann := deleteRig(t) // own-delete: a person ends their own grants only (bob's is another's)
-	live := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id)
+	live := countWhere(t, pool, "token", "client_id = $1 AND deleted_at IS NULL", c.id)
 	err := deleteClientAsPerson(t, m, ann, c.id)
 	if err == nil {
 		t.Fatal("a person's delete of a client ended the grant of another person")
@@ -165,7 +165,7 @@ func TestAPersonsClientDeleteNeedsARowThatEndsEveryGrant(t *testing.T) {
 	if n := countWhere(t, pool, "oauth_grants", clientLiveGrants, c.id); n != 2 {
 		t.Errorf("%d live grants after the refusal, want 2", n)
 	}
-	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != live {
+	if n := countWhere(t, pool, "token", "client_id = $1 AND deleted_at IS NULL", c.id); n != live {
 		t.Errorf("%d live tokens after the refusal, want %d", n, live)
 	}
 	if n := deleteOutbox(t, pool, c.id); n != 0 {
@@ -242,7 +242,7 @@ func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *tes
 	if n := deleteOutbox(t, pool, c.id); n != 1202 {
 		t.Errorf("%d outbox rows of the grants' deletes, want 1202", n)
 	}
-	if n := countWhere(t, pool, "identity.token", "client_id = $1 AND revoked_at IS NULL", c.id); n != 0 {
+	if n := countWhere(t, pool, "token", "client_id = $1 AND deleted_at IS NULL", c.id); n != 0 {
 		t.Errorf("%d tokens live after the delete", n)
 	}
 }

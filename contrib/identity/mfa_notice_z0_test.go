@@ -30,7 +30,7 @@ func TestACapReachedWithAHostileLocaleStillLocks(t *testing.T) {
 			t.Parallel()
 			r := enrolledUser(t)
 			r.setFailures(t, 9)
-			r.sql(t, `DELETE FROM identity.attempt`)
+			r.sql(t, `DELETE FROM attempt`)
 			c, out, _ := r.do(t, "DELETE", "/auth/mfa", r.login, `{"code":"`+r.code(t, r.secret, 3)+`"}`, "Accept-Language", hdr)
 			if c != 403 || s(out, "code") != "invalid_code" {
 				t.Fatalf("the wrong code that reaches the cap: %d %v", c, out)
@@ -111,6 +111,6 @@ func TestAFactorResetCleanupCommitsWhenItsNoticeFails(t *testing.T) {
 		t.Fatalf("factor_reset: %d", c)
 	}
 	eventually(t, "the factor and the recovery codes of ann are left", func() bool {
-		return o.r.count(t, `SELECT count(*) FROM identity.mfa WHERE user_id = '`+o.ann+`'`)+o.r.count(t, `SELECT count(*) FROM identity.recovery WHERE user_id = '`+o.ann+`'`) == 0
+		return o.r.count(t, `SELECT count(*) FROM mfa WHERE user_id = '`+o.ann+`'`)+o.r.count(t, `SELECT count(*) FROM recovery WHERE user_id = '`+o.ann+`'`) == 0
 	})
 }

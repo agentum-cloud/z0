@@ -6,7 +6,6 @@ package identity
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,7 +35,7 @@ const sendEmailTimes = 4
 // challenge, and of the challenge with the code, so a dump of the table yields neither. ttl is its life, as the setting said when it was made.
 type challenge struct {
 	text, code string
-	id, digest []byte
+	id, digest string
 	ttl        time.Duration
 }
 
@@ -56,14 +55,11 @@ func (m *Module) challenge(ctx context.Context) challenge {
 	return c
 }
 
-func idDigest(challenge string) []byte {
-	d := sha256.Sum256([]byte("z0.otp.id\x00" + challenge))
-	return d[:]
-}
+// idDigest and codeDigest are the stored digests of a challenge and of a challenge with its code (z0.DigestOf of a labelled text).
+func idDigest(challenge string) string { return z0.DigestOf("z0.otp.id\x00" + challenge) }
 
-func codeDigest(challenge, code string) []byte {
-	d := sha256.Sum256([]byte("z0.otp.code\x00" + challenge + "\x00" + code))
-	return d[:]
+func codeDigest(challenge, code string) string {
+	return z0.DigestOf("z0.otp.code\x00" + challenge + "\x00" + code)
 }
 
 func (c challenge) answer(w http.ResponseWriter) {
@@ -75,12 +71,14 @@ func (c challenge) answer(w http.ResponseWriter) {
 // taken key, nothing but a challenge with no user. A password row is made only when a password was given ($2 is not empty: a sign-up with an
 // identity proof has none), and the pair of the proof ($9 issuer, $10 subject, NULL for a password) and the client the sign-up went through ($11, NULL
 // without the provider) are kept with the challenge of a new user only: the pair is linked, and the client's mode asked again, when its code is verified.
-// It returns the address of the user $1 (the one a taken key's message is told to); no row when $1 is no user.
+// It returns the address of the user $1 (the one a taken key's message is told to); no row when $1 is no user. A row that names the new user reads,
+// in the same statement, that the user can act (P1b Go-must 6); a challenge of a taken key names no user and reads nothing.
 const signupSQL = `
-WITH p AS (INSERT INTO identity.password (user_id, hash, changed_at) SELECT $1::uuid, $2::text, now() WHERE $3::bool AND $2::text <> '' RETURNING 1)
-, o AS (INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, signup, link_issuer, link_subject, signup_client, expires_at, created_at)
+WITH p AS (INSERT INTO password (user_id, hash, changed_at) SELECT $1::uuid, $2::text, now() WHERE $3::bool AND $2::text <> '' AND identity.can_act($1::uuid) RETURNING 1)
+, o AS (INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, signup, link_issuer, link_subject, signup_client, expires_at, created_at)
         SELECT $4, $5, CASE WHEN $3::bool THEN $1::uuid END, $6, 'verify', $3::bool, CASE WHEN $3::bool THEN $9::text END, CASE WHEN $3::bool THEN $10::text END,
-               CASE WHEN $3::bool THEN $11::text END, now() + $7::float8 * interval '1 second', $8 RETURNING 1)
+               CASE WHEN $3::bool THEN $11::text END, now() + $7::float8 * interval '1 second', $8
+        WHERE NOT $3::bool OR identity.can_act($1::uuid) RETURNING 1)
 SELECT email FROM users WHERE id = $1::uuid`
 
 // otpSQL makes a challenge for an address, bound to the purpose: a user it is for (a live one: for a verify, an unverified one; for a
@@ -90,9 +88,9 @@ SELECT email FROM users WHERE id = $1::uuid`
 const otpSQL = `
 WITH u AS (SELECT id, email FROM users WHERE email_key = $3 AND deleted_at IS NULL AND identity.can_act(id)
            AND ($4::text = 'reset' OR email_verified_at IS NULL))
-INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, signup_client, expires_at, created_at)
+INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, signup_client, expires_at, created_at)
 SELECT $1, $2, (SELECT id FROM u), $3, $4::text,
-       CASE WHEN $4::text = 'verify' THEN (SELECT s.signup_client FROM identity.otp s WHERE s.user_id = (SELECT id FROM u) AND s.signup_client IS NOT NULL
+       CASE WHEN $4::text = 'verify' THEN (SELECT s.signup_client FROM otp s WHERE s.user_id = (SELECT id FROM u) AND s.signup_client IS NOT NULL
                                            ORDER BY s.created_at DESC LIMIT 1) END,
        now() + $5::float8 * interval '1 second', $6
 RETURNING user_id::text, (SELECT email FROM u)`

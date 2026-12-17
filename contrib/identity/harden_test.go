@@ -132,16 +132,16 @@ func TestEndingAnotherSessionFromThePageNeedsAFreshLogin_Spec_ASVS_7_5_2(t *test
 		t.Fatal(err)
 	}
 	var otherFam string
-	if err := pool.QueryRow(context.Background(), `SELECT family::text FROM identity.token WHERE digest = $1`, digestOf(other.access)).Scan(&otherFam); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT family FROM token WHERE digest = $1`, digestOf(other.access)).Scan(&otherFam); err != nil {
 		t.Fatal(err)
 	}
-	exec(t, pool, `UPDATE identity.token SET auth_time = now() - interval '11 minutes' WHERE kind = 'browser'`)
+	exec(t, pool, `UPDATE token SET auth_time = now() - interval '11 minutes' WHERE kind = 'browser'`)
 	end := func(fam string) int {
 		ag.cookies[cookieCSRF] = strings.Repeat("c", bodyLen+8)
 		return ag.do("POST", "/account/end", url.Values{"id": {fam}, "csrf": {ag.cookies[cookieCSRF]}}).Code
 	}
 	alive := func(fam string) bool {
-		return countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam) > 0
+		return countWhere(t, pool, "token", "family = $1 AND deleted_at IS NULL", fam) > 0
 	}
 	if code := end(otherFam); code != 403 || !alive(otherFam) {
 		t.Fatalf("a stale session ends another: %d, alive %v", code, alive(otherFam))
@@ -181,7 +181,7 @@ func TestANewPasswordIsCountedInCharactersAndIsNotACommonOne_Spec_ASVS_6_2(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec(t, pool, `UPDATE identity.password SET hash = $1 WHERE user_id = $2::uuid`, old, id)
+	exec(t, pool, `UPDATE password SET hash = $1 WHERE user_id = $2::uuid`, old, id)
 	if code, body, _ := post(m, "/auth/login", "192.0.2.11:1", cr("old@example.com", "password1")); code != 200 {
 		t.Errorf("login with a stored common password: %d %s", code, body)
 	}

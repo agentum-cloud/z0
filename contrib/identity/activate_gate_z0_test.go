@@ -67,12 +67,12 @@ func TestTheActivateOfAKeyHasTheGateOfTheMint(t *testing.T) {
 	as(func(q *z0.Principal) { q.Kind = z0.KindAgent })
 	refused("an agent's token", acc, 403)
 	as(func(*z0.Principal) {})
-	exec(`UPDATE identity.token SET scopes = array_remove(scopes, 'notes:read') WHERE actor = $1`, annID) // a narrowed login is checked, and it lacks api_keys:activate
+	exec(`UPDATE token SET scopes = array_to_string(array_remove(string_to_array(scopes, ' '), 'notes:read'), ' ') WHERE actor_id = $1`, annID) // a narrowed login is checked, and it lacks api_keys:activate
 	refused("a narrowed login without api_keys:activate", acc, 403)
-	exec(`UPDATE identity.token SET scopes = array_append(scopes, 'notes:read') WHERE actor = $1`, annID)
-	exec(`UPDATE identity.token SET auth_time = now() - interval '11 minutes' WHERE actor = $1`, annID)
+	exec(`UPDATE token SET scopes = scopes || ' notes:read' WHERE actor_id = $1`, annID)
+	exec(`UPDATE token SET auth_time = now() - interval '11 minutes' WHERE actor_id = $1`, annID)
 	refused("a stale login", acc, 401)
-	exec(`UPDATE identity.token SET auth_time = now() WHERE actor = $1`, annID)
+	exec(`UPDATE token SET auth_time = now() WHERE actor_id = $1`, annID)
 	// another person's token is not refused by the code: which person activates is the rows' (TestAnAgentsKeyStaysPending... runs it);
 	// the same person, a fresh login: active, the value once
 	id := ids[next]
@@ -113,7 +113,7 @@ func TestAKeyIsNotActivatedByATokenRevokedBeforeTheWriteEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = revoke.Rollback(ctx) }()
-	if _, err := revoke.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE actor = $1 AND kind = 'access'`, bobID); err != nil {
+	if _, err := revoke.Exec(ctx, `UPDATE token SET deleted_at = now() WHERE actor_id = $1 AND kind = 'access'`, bobID); err != nil {
 		t.Fatal(err)
 	}
 	type answer struct {
@@ -160,7 +160,7 @@ func TestTheTriggerOfTheMinterChecksTheActivate(t *testing.T) {
 	acc := s(tk, "access_token")
 	first, second := s(r.mint(t, acc, keyBody("agent"), 201), "id"), s(r.mint(t, acc, keyBody("agent"), 201), "id")
 	var token string
-	if err := r.pool.QueryRow(ctx, `SELECT id::text FROM identity.token WHERE actor = $1 AND kind = 'access'`, annID).Scan(&token); err != nil {
+	if err := r.pool.QueryRow(ctx, `SELECT id::text FROM token WHERE actor_id = $1 AND kind = 'access'`, annID).Scan(&token); err != nil {
 		t.Fatal(err)
 	}
 	const activate = `UPDATE api_keys SET status = 'active', digest = $3, minted_by_token = $1 WHERE id = $2`
@@ -170,7 +170,7 @@ func TestTheTriggerOfTheMinterChecksTheActivate(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+first+`' AND status = 'active' AND minted_by_token = ''`); n != 1 {
 		t.Error("the trigger left the minter's token in the key")
 	}
-	if _, err := r.pool.Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE id = $1`, token); err != nil {
+	if _, err := r.pool.Exec(ctx, `UPDATE token SET deleted_at = now() WHERE id = $1`, token); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.pool.Exec(ctx, activate, token, second, "d2"); err == nil || !strings.Contains(err.Error(), "no longer valid") {
@@ -204,7 +204,7 @@ func TestAKeyForADisabledUserIsRefusedByTheTrigger(t *testing.T) {
 	annID, tk := r.user(t, "ann@example.com")
 	pending := s(r.mint(t, s(tk, "access_token"), keyBody("agent"), 201), "id")
 	var token string
-	if err := r.pool.QueryRow(ctx, `SELECT id::text FROM identity.token WHERE actor = $1 AND kind = 'access'`, annID).Scan(&token); err != nil {
+	if err := r.pool.QueryRow(ctx, `SELECT id::text FROM token WHERE actor_id = $1 AND kind = 'access'`, annID).Scan(&token); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.pool.Exec(ctx, `UPDATE users SET disabled_at = now() WHERE id = $1`, annID); err != nil { // the token stays live: only the user is read

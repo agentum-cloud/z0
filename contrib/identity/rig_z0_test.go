@@ -59,7 +59,7 @@ type rigSpec struct {
 func TestTheRigRunsOnTheShippedRows(t *testing.T) {
 	t.Parallel()
 	send := func(context.Context, mail.Message) error { return nil }
-	r := buildRig(t, rigSpec{edit: func(c *identity.Config) { c.Issuer = "http://localhost" }, opts: []identity.Option{newKEK()}, send: send})
+	r := buildRig(t, rigSpec{edit: func(c *identity.Config) { c.Issuer = "http://localhost" }, send: send})
 	declared := map[string]bool{"mail": true} // the mail plugin's resource
 	for _, x := range r.m.Resources() {
 		declared[z0.ResourceName(x)] = true

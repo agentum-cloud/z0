@@ -21,8 +21,13 @@ import (
 type counting struct{ m *Module }
 
 func (c counting) Load() (n int) {
-	_ = c.m.pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.token WHERE kind = 'access'`).Scan(&n)
+	_ = c.m.pool.QueryRow(context.Background(), `SELECT count(*) FROM token WHERE kind = 'access'`).Scan(&n)
 	return n
+}
+
+// throttleSQL says the lowercase statement l reads or writes the throttle's table attempt (not the column attempts of another table).
+func throttleSQL(l string) bool {
+	return strings.Contains(l, "from attempt ") || strings.Contains(l, "into attempt ")
 }
 
 func newCounting(t *testing.T) (*Module, counting) {
@@ -34,7 +39,7 @@ func newCounting(t *testing.T) (*Module, counting) {
 // attempts counts the rows of a key.
 func attempts(t *testing.T, m *Module, key string) (n int) {
 	t.Helper()
-	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.attempt WHERE key = $1`, key).Scan(&n); err != nil {
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM attempt WHERE key = $1`, key).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -43,7 +48,7 @@ func attempts(t *testing.T, m *Module, key string) (n int) {
 // seed writes n attempts of a key, each age old.
 func seed(t *testing.T, m *Module, key string, n int, age time.Duration) {
 	t.Helper()
-	if _, err := m.pool.Exec(context.Background(), `INSERT INTO identity.attempt (id, key, at) SELECT gen_random_uuid(), $1, now() - make_interval(secs => $3) FROM generate_series(1, $2)`, key, n, age.Seconds()); err != nil {
+	if _, err := m.pool.Exec(context.Background(), `INSERT INTO attempt (id, key, at) SELECT gen_random_uuid(), $1, now() - make_interval(secs => $3) FROM generate_series(1, $2)`, key, n, age.Seconds()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -119,9 +124,10 @@ func TestThrottleFailsClosed(t *testing.T) {
 	pgtest.Own(t) // the test puts a view in place of a table
 	m, tok := newCounting(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
+	served(m) // the app is made over the table: its start checks the declarations, and the view below is none
 	for _, sql := range []string{
-		`ALTER TABLE identity.attempt RENAME TO attempt_real`,
-		`CREATE VIEW identity.attempt AS SELECT id, key, at FROM identity.attempt_real
+		`ALTER TABLE attempt RENAME TO attempt_real`,
+		`CREATE VIEW attempt AS SELECT id, key, at FROM attempt_real
 			WHERE 1 / (CASE WHEN current_setting('transaction_read_only') = 'on' THEN 0 ELSE 1 END) = 1`,
 	} {
 		if _, err := m.pool.Exec(context.Background(), sql); err != nil {
@@ -150,7 +156,7 @@ func TestThrottleInsertFailsClosed(t *testing.T) {
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for _, sql := range []string{
 		`CREATE FUNCTION identity.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$`,
-		`CREATE TRIGGER refuse BEFORE INSERT ON identity.attempt FOR EACH ROW EXECUTE FUNCTION identity.refuse()`,
+		`CREATE TRIGGER refuse BEFORE INSERT ON attempt FOR EACH ROW EXECUTE FUNCTION identity.refuse()`,
 	} {
 		if _, err := m.pool.Exec(context.Background(), sql); err != nil {
 			t.Fatal(err)
@@ -187,7 +193,7 @@ func TestCountWindowIsClosed(t *testing.T) {
 	defer func() { _ = tx.Rollback(ctx) }()
 	const window = 900.0
 	for _, age := range []string{"900 seconds", "900.000001 seconds", "899.999999 seconds"} {
-		if _, err := tx.Exec(ctx, `INSERT INTO identity.attempt (id, key, at) VALUES (gen_random_uuid(), $1, now() - $2::interval)`, age, age); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO attempt (id, key, at) VALUES (gen_random_uuid(), $1, now() - $2::interval)`, age, age); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -355,7 +361,7 @@ func TestSuccessIsNotCounted(t *testing.T) {
 	m := newModule(t, newDB(t, rec), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	// an old hash makes the rehash run too: the success path in full
-	if _, err := m.pool.Exec(context.Background(), `UPDATE identity.password SET hash = $1`, oldHash(t, m.hash, goodPassword, 8192, 1)); err != nil {
+	if _, err := m.pool.Exec(context.Background(), `UPDATE password SET hash = $1`, oldHash(t, m.hash, goodPassword, 8192, 1)); err != nil {
 		t.Fatal(err)
 	}
 	rec.take()
@@ -368,9 +374,9 @@ func TestSuccessIsNotCounted(t *testing.T) {
 	for i, s := range stmts {
 		l := strings.ToLower(strings.TrimSpace(s))
 		switch {
-		case strings.HasPrefix(l, "delete from identity.attempt where id = any"):
+		case strings.HasPrefix(l, "delete from attempt where id = any"):
 			seq = append(seq, "forgive")
-		case strings.Contains(l, "identity.attempt"):
+		case throttleSQL(l):
 			lastThrottle = i
 			kind := "count"
 			if strings.HasPrefix(l, "insert") {
@@ -395,13 +401,13 @@ func TestSuccessIsNotCounted(t *testing.T) {
 		t.Errorf("throttle statements = %s, want %s", got, want)
 	}
 	var left int
-	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.attempt`).Scan(&left); err != nil || left != 0 {
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM attempt`).Scan(&left); err != nil || left != 0 {
 		t.Errorf("a successful login left %d attempt rows (err %v): a success is not counted", left, err)
 	}
 	// the insert commits before the first count begins: ... insert, commit, begin read only, count
 	for i, s := range stmts {
 		l := strings.ToLower(strings.TrimSpace(s))
-		if strings.Contains(l, "identity.attempt") && !strings.HasPrefix(l, "insert") {
+		if throttleSQL(l) && !strings.HasPrefix(l, "insert") {
 			if i < 2 || !strings.Contains(strings.ToLower(stmts[i-1]), "read only") || strings.ToLower(stmts[i-2]) != "commit" {
 				t.Errorf("the first count is not in a read-only transaction of its own after the commit of the insert:\n%s", strings.Join(stmts[max(0, i-3):i+1], "\n"))
 			}
@@ -452,7 +458,7 @@ func TestPruneRunsSerializable(t *testing.T) {
 		switch {
 		case strings.HasPrefix(l, "begin"):
 			level = l
-		case strings.HasPrefix(l, "delete from identity.attempt"):
+		case strings.HasPrefix(l, "delete from attempt"):
 			deletes++
 			if !strings.Contains(level, "serializable") {
 				t.Errorf("a delete of the attempts outside SERIALIZABLE (%q): %s", level, s)

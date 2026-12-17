@@ -49,7 +49,7 @@ func TestTheStaticRefusalOfAnAnonymousBodyCountsNothing(t *testing.T) {
 				}
 			}
 		}
-		if n := r.count(t, `SELECT count(*) FROM identity.attempt`); n != 0 {
+		if n := r.count(t, `SELECT count(*) FROM attempt`); n != 0 {
 			t.Errorf("%s: a refusal of the body counted %d attempts", path, n)
 		}
 		for _, ct := range []string{"text/plain", "", "application/x-www-form-urlencoded"} {
@@ -60,9 +60,9 @@ func TestTheStaticRefusalOfAnAnonymousBodyCountsNothing(t *testing.T) {
 	}
 }
 
-// providerRig is a rig of the provider (an Issuer and a key encryption key), which mounts /token, /revoke and /introspect at the root of the host.
+// providerRig is a rig of the provider (an Issuer), which mounts /token, /revoke and /introspect at the root of the host.
 func providerRig(t *testing.T) *tokRig {
-	return newCfgRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, identity.WithKeyEncryptionKey(make([]byte, 32)))
+	return newCfgRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil)
 }
 
 // firstMember is the name of the first member of a JSON object written as {"name":"...

@@ -145,8 +145,8 @@ func TestInviteAcceptMakesAVerifiedUserOnce(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = 'new@example.com' AND email_verified_at IS NOT NULL`); n != 1 {
 		t.Errorf("verified users: %d", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.password p JOIN users u ON u.id = p.user_id WHERE u.email_key = 'new@example.com'`) +
-		r.count(t, `SELECT count(*) FROM identity.token t JOIN users u ON u.id = t.actor::uuid WHERE u.email_key = 'new@example.com'`) +
+	if n := r.count(t, `SELECT count(*) FROM password p JOIN users u ON u.id = p.user_id WHERE u.email_key = 'new@example.com'`) +
+		r.count(t, `SELECT count(*) FROM token t JOIN users u ON u.id = t.actor_id WHERE u.email_key = 'new@example.com'`) +
 		r.count(t, `SELECT count(*) FROM api_keys k JOIN users u ON u.id = k.actor_id WHERE u.email_key = 'new@example.com'`); n != 0 {
 		t.Errorf("a credential, a token or a key was made: %d", n)
 	}
@@ -318,7 +318,7 @@ func TestInviteRefusalsAreOneAnswer(t *testing.T) {
 			t.Errorf("%s is not one verified user: %d", e, n)
 		}
 	}
-	if n := r.count(t, `SELECT count(*) FROM identity.password p JOIN users u ON u.id = p.user_id WHERE u.email_key = 'unv@example.com'`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM password p JOIN users u ON u.id = p.user_id WHERE u.email_key = 'unv@example.com'`); n != 0 {
 		t.Errorf("the password of the unverified user stays: %d", n)
 	}
 	_ = idRev

@@ -23,7 +23,7 @@ func newProviderInviteRig(t *testing.T) *invRig {
 	t.Helper()
 	mails := make(inbox, 20)
 	r := &invRig{mails: mails}
-	r.tokRig = newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, mails.send, nil, newKEK())
+	r.tokRig = newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, mails.send, nil)
 	narrow(t, r.srv.URL, inviteMailTable, tableOf("oauth_client", "", allowAllRow, visitorRow))
 	_, tk := r.user(t, "admin@example.com")
 	r.admin = s(tk, "access_token")
@@ -234,7 +234,7 @@ func TestRegisteredClientHasNoMode(t *testing.T) {
 func TestSignupOpenRefusedWithIssuer(t *testing.T) {
 	t.Parallel()
 	pool := identity.NewDB(t, nil)
-	_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Issuer: "http://localhost"}, newKEK())
+	_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true, Issuer: "http://localhost"})
 	if err == nil || !strings.Contains(err.Error(), "SignupOpen") {
 		t.Errorf("New with SignupOpen and Issuer: %v, want a refusal that names SignupOpen", err)
 	}
@@ -242,7 +242,7 @@ func TestSignupOpenRefusedWithIssuer(t *testing.T) {
 		_, ok := z0.LookupSetting(r.app.Context(context.Background()), "identity.signup.open")
 		return ok
 	}
-	if provider := newCfgRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, newKEK()); listed(provider) {
+	if provider := newCfgRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil); listed(provider) {
 		t.Error("identity.signup.open is a setting of an app with the provider")
 	}
 	if plain := newTokRig(t); !listed(plain) {

@@ -297,13 +297,13 @@ func TestARegistrationDeletesTheOldestUnusedClientAndNeverOneWithAConsent(t *tes
 			t.Errorf("%s: %d live rows, want %d", id, n, want)
 		}
 	}
-	if n := countWhere(t, pool, "identity.registration", "client_id = $1", idleA); n != 1 {
+	if n := countWhere(t, pool, "registration", "client_id = $1", idleA); n != 1 {
 		t.Errorf("the record of who made the deleted client is left for the prune: %d", n)
 	}
 	if _, err := m.Prune(appCtx(m)); err != nil {
 		t.Fatal(err)
 	}
-	if n := countWhere(t, pool, "identity.registration", "client_id = $1", idleA); n != 0 {
+	if n := countWhere(t, pool, "registration", "client_id = $1", idleA); n != 0 {
 		t.Errorf("the prune left the record of a deleted client: %d", n)
 	}
 	for _, id := range []string{idleB, newest} {

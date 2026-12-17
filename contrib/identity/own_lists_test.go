@@ -149,7 +149,7 @@ func TestAHandlerRowOfSessionLetsAPersonEndTheirBrowserSession(t *testing.T) {
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	ag := loggedIn(t, m, through, first, "ann@example.com")
 	fam := browserFamilies(t, m, ann)[0]
-	if code := endOf(ag, fam); code != 200 || countWhere(t, pool, "identity.token", "family = $1::uuid AND revoked_at IS NULL", fam) != 0 {
+	if code := endOf(ag, fam); code != 200 || countWhere(t, pool, "token", "family = $1 AND deleted_at IS NULL", fam) != 0 {
 		t.Errorf("a row of the handler did not let the person end their session: %d", code)
 	}
 }

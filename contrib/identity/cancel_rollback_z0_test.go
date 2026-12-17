@@ -21,8 +21,8 @@ func TestACancelledRequestLeavesNoOpenTransactionAndNoToken(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	uid, _ := r.user(t, "ann@example.com")
-	r.sql(t, `DELETE FROM identity.attempt`)
-	tokens := func() int { return r.count(t, `SELECT count(*) FROM identity.token WHERE actor = '`+uid+`'`) } // this test's user only: the rows of other tests do not count
+	r.sql(t, `DELETE FROM attempt`)
+	tokens := func() int { return r.count(t, `SELECT count(*) FROM token WHERE actor_id = '`+uid+`'`) } // this test's user only: the rows of other tests do not count
 	before := tokens()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -74,6 +74,6 @@ func TestACancelledRequestLeavesNoOpenTransactionAndNoToken(t *testing.T) {
 	if n := tokens(); n != before {
 		t.Errorf("%d token rows after a cancelled login, were %d", n, before)
 	}
-	r.sql(t, `DELETE FROM identity.attempt`)
+	r.sql(t, `DELETE FROM attempt`)
 	r.call(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"correct horse battery"}`, 200, "")
 }
