@@ -12,6 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -258,6 +261,41 @@ func TestAMissingCheckOrDefaultOfAPrivateTableBlocksTheStart(t *testing.T) {
 	}
 	if ds := drift(privateFixture); len(ds) != 0 {
 		t.Errorf("after the undo: %v", ds)
+	}
+}
+
+// A role whose search_path reaches a function now() of its own before pg_catalog (a test that lags the clock does) is no drift: the stored default
+// is bound to pg_catalog's now(), whatever text the session prints it with. A default that really is another one still blocks, under that search_path.
+func TestADefaultIsReadUnderTheSearchPathOfPublicNotTheSessions(t *testing.T) {
+	t.Parallel()
+	db, u := scratch(t)
+	ctx := context.Background()
+	ddl, err := migrate.DDL(privateFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, ddl+`;
+		CREATE SCHEMA lag;
+		CREATE FUNCTION lag.now() RETURNS timestamptz LANGUAGE sql STABLE AS $$ SELECT pg_catalog.now() - interval '5 seconds' $$`); err != nil {
+		t.Fatalf("%v\n%s", err, ddl)
+	}
+	cfg, err := pgx.ParseConfig(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.RuntimeParams["search_path"] = `"$user", public, lag, pg_catalog`
+	lagged := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { _ = lagged.Close() })
+	ds, err := migrate.Drift(ctx, lagged, privateFixture)
+	if err != nil || len(ds) != 0 {
+		t.Fatalf("the table the DDL made differs under a search_path with a now() of its own: %v, %v", ds, err)
+	}
+	if _, err := db.ExecContext(ctx, `ALTER TABLE tally ALTER COLUMN created_at SET DEFAULT now() + interval '1 day'`); err != nil {
+		t.Fatal(err)
+	}
+	ds, err = migrate.Drift(ctx, lagged, privateFixture)
+	if err != nil || len(ds) != 1 || ds[0].Kind != migrate.PrivateRuleMissing || !ds[0].Kind.Blocking() {
+		t.Errorf("a changed default under that search_path: %v, %v, want one blocking difference", ds, err)
 	}
 }
 

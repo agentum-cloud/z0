@@ -90,7 +90,7 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 	if err != nil {
 		return nil, err
 	}
-	have, err := drv.InspectSchema(ctx, "public", &schema.InspectOptions{Tables: names})
+	have, err := inspectPublic(ctx, db, names)
 	if err != nil {
 		return nil, err
 	}
@@ -171,6 +171,27 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 		}
 	}
 	return out, nil
+}
+
+// inspectPublic reads the tables of "public" under the search_path "public" (pg_catalog implicit first): PostgreSQL prints a default
+// (pg_get_expr) with the schema of a function that the session's search_path does not reach first, so a role whose search_path has
+// a function now() of its own before pg_catalog would show every `now()` default as `pg_catalog.now()`, though the stored default
+// is bound to pg_catalog's. The text of a default is the table's, not the session's; a default that is another one still differs.
+// The SET is local to a transaction, so the connection goes back to the pool as it was (hiddenTables reads the session's own).
+func inspectPublic(ctx context.Context, db *sql.DB, names []string) (*schema.Schema, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SET LOCAL search_path = public`); err != nil {
+		return nil, err
+	}
+	drv, err := postgres.Open(tx)
+	if err != nil {
+		return nil, err
+	}
+	return drv.InspectSchema(ctx, "public", &schema.InspectOptions{Tables: names})
 }
 
 // hiddenTables finds the tables of "public" that the connection does not reach by their bare name: the store writes SQL
