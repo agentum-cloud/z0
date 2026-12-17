@@ -171,12 +171,13 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec m
 // judgement is the judgement of every child (SetWrite.privateKid_of_fieldBlind). A refusal is the parent's 409 referenced, nothing written;
 // an allow is ONE statement that soft-deletes every live child (Tx.DeleteNaming). It writes no audit announcement, no outbox row (no handler
 // holds a Private resource) and counts nothing against the caps of the chain: one statement, whatever the number of children, and no
-// cascade below a private child (it is no edge's target).
+// cascade below a private child (it is no edge's target). The read of a live child opens nothing (Answer): it asks whether one exists, and a
+// value the module's SQL wrote is never core's to open.
 // Law: SetWrite.const_set_once
 func deletePrivate(ctx context.Context, tx model.Tx, kind model.Resource, in model.Inbound, id string, by model.Stamp) error {
 	live, err := tx.List(kind.Name, model.Query{
 		Filters:   []model.Where{{Field: in.Field, Type: model.Ref, Cmp: model.Eq, Value: id}},
-		SortField: "created_at", SortType: model.Time, Limit: 1,
+		SortField: "created_at", SortType: model.Time, Limit: 1, Answer: true,
 	})
 	if err != nil || len(live) == 0 { // no child, no question (SetWrite.judge_empty_breaks)
 		return err

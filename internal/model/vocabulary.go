@@ -22,7 +22,8 @@ func (r Resource) Actions() []string {
 	return append(out, "read")
 }
 
-// FieldVocab is a field a Where of r accepts, and the comparisons it takes. Query says the list's query string takes it too.
+// FieldVocab is a field a Where of r accepts, and the comparisons it takes. Query says the list's query string takes it too (never for a
+// Private resource, which has no list).
 type FieldVocab struct {
 	Name  string   `json:"name"`
 	Kind  string   `json:"kind"`
@@ -86,7 +87,7 @@ func (r Resource) buildVocabulary() []FieldVocab {
 		if f, ok := r.Field(name); ok {
 			v.Enum = slices.Clone(f.Enum)
 		}
-		v.Query = slices.ContainsFunc(params, func(p Param) bool { return p.Field == name })
+		v.Query = !r.Private && slices.ContainsFunc(params, func(p Param) bool { return p.Field == name }) // a Private resource has no list to query
 		out = append(out, v)
 	}
 	if _, declared := r.Field(WritersName); r.Writers && !declared { // a set, read by a row in the where of an aggregate: no filter or sort takes it

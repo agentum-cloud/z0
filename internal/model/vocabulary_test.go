@@ -72,6 +72,25 @@ func TestTheVocabularyListsTheFieldsAWhereAccepts(t *testing.T) {
 	}
 }
 
+// TestAPrivateVocabularyHasNoQuery: a Private resource has no list, so the catalogue's vocabulary page marks none of its fields `query`, a
+// Filter field and the system columns included; it still lists them with their comparisons, for its rows.
+func TestAPrivateVocabularyHasNoQuery(t *testing.T) {
+	t.Parallel()
+	r := Link([]Resource{{Name: "doc_key", Plural: "doc_keys", Private: true, Fields: []Field{{Name: "label", Type: String, Filter: true}}}})[0]
+	for _, v := range r.Vocabulary() {
+		if v.Query {
+			t.Errorf("%s of a Private resource is marked query", v.Name)
+		}
+	}
+	if !slices.ContainsFunc(r.Vocabulary(), func(v FieldVocab) bool { return v.Name == "label" && len(v.Cmps) > 0 }) {
+		t.Error("the Filter field of a Private resource is not in its vocabulary")
+	}
+	r.Private = false // the control: the same resource, routed, offers its query
+	if !slices.ContainsFunc(r.buildVocabulary(), func(v FieldVocab) bool { return v.Name == "label" && v.Query }) {
+		t.Error("the control: a routed resource's Filter field is not marked query")
+	}
+}
+
 // TestTheVocabularyListsVersion: a Where and a row may compare the version of a record (an approval is bound to the version its approver
 // read), so the vocabulary, and so the catalogue and a table's save check, list it as an int with an order; a JSON field is listed with no
 // comparison.

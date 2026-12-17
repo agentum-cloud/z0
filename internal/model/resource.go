@@ -624,7 +624,8 @@ func unstoredProblems(rs []Resource) (ps []*Problem) {
 
 // privateProblems is one fault for each Private resource that declares what needs an operation or a write of the engine, or that a record
 // could name: a Hook (its delete is judged once for every row, so nothing may see one row: FieldBlind.hook), an action, a scope name, a File
-// or Digest field, Writers, a Part edge, HighImpact, Unstored, Immutable or ReadOnly; and one for each edge of any resource that targets a
+// or Digest field, a sealed Secret field (core seals it in its own writes and opens it in their reads, and its module's SQL can do neither, so
+// no value of it would open), Writers, a Part edge, HighImpact, Unstored, Immutable or ReadOnly; and one for each edge of any resource that targets a
 // Private one (no record names a private child, and none sits below it: PrivateKid.unnamed, PrivateKid.leaf). The fault names them all. A
 // Private resource may declare edges to the records it belongs to, restrict or Cascade().
 // Law: SetWrite.privateKid_of_fieldBlind
@@ -647,6 +648,7 @@ func privateProblems(rs []Resource) (ps []*Problem) {
 		for _, f := range p.Fields {
 			add(f.Type == File, "file "+f.Name)
 			add(f.Digest, "Digest field "+f.Name)
+			add(f.Sealed(), "Secret field "+f.Name+" (core seals a Secret at rest in its own writes and opens it in its reads; its module's SQL can do neither)")
 			add(f.Part, "Part edge "+EdgeName(f))
 		}
 		add(p.Writers, "Writers")

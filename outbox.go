@@ -164,13 +164,16 @@ func namedWrite(rs []model.Resource, h, member string, n Need, reads bool) error
 
 // handlerFault is why the handlers are refused, nil when none is: the one name space of the marks, so a Name that is empty, not allowed, the
 // reserved (z0_, unless z0's own code registers it) or used twice, a member out of bounds, a Func-less handler with a member only the outbox reads, a Need that names no resource
-// or no write operation, action or get.
+// or no write operation, action or get, an Only entry (so a Confirms) of a Private resource.
 func (c config) handlerFault(rs []model.Resource) error {
 	seen := map[string]bool{}
 	var errs []error
 	for _, h := range c.marks {
 		for _, n := range h.Only {
 			errs = append(errs, namedWrite(rs, h.Name, "Only", n, false))
+			if slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Name == n.Resource && r.Private }) { // and so a Confirms, which is in Only
+				errs = append(errs, fmt.Errorf("WithHandler %q: the Only %s of %q: the resource is Private, so no request writes it and its parents' cascade judges its delete by the rows alone: no handler claims it", h.Name, n.Op, n.Resource))
+			}
 		}
 		for _, n := range h.Confirms { // an action (Only's entry is checked above to name one), never a write operation, and an entry of this handler's own Only
 			switch {

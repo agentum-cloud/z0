@@ -424,15 +424,19 @@ credential stays revoked.
 A method `Private() bool` (Experimental) that returns true declares a table that a module keeps for itself (a credential's state, a
 token row): its module writes it with its own SQL (`Tx.SQL()` of `z0.Do`), and the delete of a parent it names deletes it.
 
-- It has no operation: no route (every path of it answers 404), no scope, no OpenAPI path, no link in any document, no `/batch`
+- It has no operation: no route (every path of it answers 404), no scope, no OpenAPI path, no `/batch`
   operation, no `/mcp` reach, no approval and no flow that names it (a trigger, a step or a read). `z0.Do`'s writes and reads
   (`Tx.Get`, `Tx.List`), a Hook's Reader and Writer, `z0.Allowed` and an input of a table that names it are refused.
-- Its name stays in the vocabulary of the tables, so it has a permission table, and that table judges its delete. A row of it may name
+- Its name stays in the vocabulary of the tables, so it has a permission table, and that table judges its delete. The catalogue's
+  vocabulary page (`/catalogue.json?resource=<name>`, linked from its compact view) is the one place the name appears: no other document
+  links it, and that page marks none of its fields `query`, since it has no list. A row of it may name
   the action `delete` (or `erase`) only, and read the principal and the request alone (`$actor.*`, `$request.*` but
   `$request.writers`): a field of the record (bare, `$record`, `$old`, `$new`), an input and a field a row gives are refused when the table
   is written. So one judgement holds for every record of it.
-- `New` refuses on it a Hook, an action, `Scopes()`, a `File` or `Digest` field, a `Part` edge, `Writers`, `HighImpact`, `Unstored`,
-  `Immutable` and `ReadOnly`, and refuses any edge of any resource that targets it. It may have edges to its parents. It is NoRestore.
+- `New` refuses on it a Hook, an action, `Scopes()`, a `File` or `Digest` field, a `Secret` field that is no digest (core seals such a
+  value at rest in its own writes and opens it in its own reads; the module's SQL can do neither), a `Part` edge, `Writers`, `HighImpact`, `Unstored`,
+  `Immutable` and `ReadOnly`, and refuses any edge of any resource that targets it and a handler's `Only` (so `Confirms`) entry that
+  names it. It may have edges to its parents. It is NoRestore.
 - A parent's delete reaches it through a `Cascade()` edge as ONE judgement and ONE statement: when a live child names the parent, the
   child's delete is judged once, as the deleter, with the parent's delete as `Outer`; a refusal is the parent's 409 `referenced` with
   nothing written; an allow is one `UPDATE … SET deleted_at, deleted_by WHERE <edge> = $id AND deleted_at IS NULL` in the parent's

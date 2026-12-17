@@ -248,7 +248,8 @@ func TestRegeneratingAClientSecretKeepsTheOldOneForTheWindow(t *testing.T) {
 	}
 }
 
-// 18.6 M1: a deleted secret is not restored. The Hook refuses it (422 hook_refused), so the revoked value stays closed at /token.
+// 18.6 M1: a deleted secret is not restored. The client secret is NoRestore, so it has no restore route (404 or 405), and the revoked value
+// stays closed at /token.
 func TestADeletedClientSecretIsNotRestored(t *testing.T) {
 	t.Parallel()
 	r := newSecretRig(t)
