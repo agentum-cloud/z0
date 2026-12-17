@@ -805,7 +805,9 @@ app's schemas that answers the text of one file (each function's body in dollar 
 migration, after the tables, under the mark `-- Z0:sql <plugin> <hex SHA-256 of the text>`, whenever the directory does not hold that digest last;
 `migrate check` fails while it is missing; `ddl` prints it after the tables; and the start compares the database with it, each function's body
 (`pg_proc.prosrc`) and each trigger present, enabled and calling its function, and refuses to start on any difference, naming it (no
-`Z0_SCHEMA_CHECK=warn` waives it). A RAISE of the file uses an SQLSTATE of the class `Z0` (`Z0` and three characters, one per rule): core answers it as
+`Z0_SCHEMA_CHECK=warn` waives it). The comparison makes a scratch copy of each function and trigger in the session's temporary schema (one
+transaction per object, rolled back), so the app's database role needs the `TEMPORARY` privilege on the database: a deployment that revokes it
+from `PUBLIC` must grant it back to that role, or the start refuses (each function and trigger "cannot be compared with its file"). A RAISE of the file uses an SQLSTATE of the class `Z0` (`Z0` and three characters, one per rule): core answers it as
 a refusal of the database (422 `database_refused`, its message, never a value of the row) and keeps its code, which the plugin reads.
 
 **An app's own hand-written tables go in a schema of their own.** A table you add by a hand-written file goes in a schema named for it, never in `public` under a prefix (`identity_password` in `public` is dropped by the next `migrate diff`). A foreign key to a resource is allowed:

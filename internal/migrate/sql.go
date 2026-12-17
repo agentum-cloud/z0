@@ -204,7 +204,7 @@ func staleObjects(ctx context.Context, db *sql.DB, plugin string, objs []SQLObje
 
 // defs pulls a statement's own name out of a definition PostgreSQL printed, so a scratch object and the real one read the same.
 var (
-	funcName = regexp.MustCompile(`^CREATE OR REPLACE FUNCTION [^\s(]+\(`)
+	funcName = regexp.MustCompile(`^CREATE OR REPLACE FUNCTION\s[^\s(]+\(`) // "\s" and no space after FUNCTION: this reads a definition, it is no statement the SQL fence should count
 	trigName = regexp.MustCompile(`^CREATE (CONSTRAINT )?TRIGGER \S+ (.*?) ON \S+ `)
 )
 

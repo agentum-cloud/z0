@@ -1,0 +1,145 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"fmt"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// The ratchet of round table 103, item 6. PostgreSQL keeps the SIRead locks of a committed SERIALIZABLE transaction while a transaction that
+// overlapped it is still open, in a shared table of max_connections * max_pred_locks_per_transaction targets: a request that holds many of them,
+// run by many clients at once, ends in SQLSTATE 53200 ("out of shared memory") and a 503. So what a request holds is a measured bound that may
+// only go down: a change that makes a login, a refresh or a user's delete hold more fails here, whatever the size of the server (18.8-P1b D2).
+//
+// A bound is the count of the locks of the test's database, measured by siReadOf while one SERIALIZABLE transaction of the test stays open (it
+// makes PostgreSQL keep the locks of every transaction the request commits). The tables are tiny, so the planner reads them by a scan (a lock
+// of the relation, or of its pages): the count is a proxy that is the same on every run, not the number of an app with data. When a change
+// lowers a count by half or more, lower its bound. Measured at 18.8-P1b (counts at develop bea066a8 before P1b, at 01d329a3+ after it, the same
+// on four runs of each): login 15 then 16, refresh 11 then 13, user delete 19 then 27 (the cascade into the Private children reads their rows).
+var siReadBound = map[string]int{
+	"login":       18,
+	"refresh":     15,
+	"user delete": 30,
+}
+
+// siReadOf runs request while a SERIALIZABLE transaction is open on pool, and returns the SIRead locks of the database that the request's
+// transactions left: by lock type, and in all.
+func siReadOf(t *testing.T, pool *pgxpool.Pool, request func()) (total int, by map[string]int) {
+	t.Helper()
+	ctx := context.Background()
+	// held is the SIRead locks of the database now, each as its type and its identity (a lock of a committed transaction is kept under the
+	// transaction's name): the locks of other tests' transactions end by themselves, so a count taken twice is not a difference; the set is.
+	held := func() map[string]string {
+		out := map[string]string{}
+		rows, err := pool.Query(ctx, `SELECT locktype, locktype || ' ' || coalesce(relation::text, '') || ' ' || coalesce(page::text, '') || ' ' || coalesce(tuple::text, '') || ' ' || coalesce(virtualtransaction, '') FROM pg_locks
+			WHERE mode = 'SIReadLock' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var kind, id string
+			if err := rows.Scan(&kind, &id); err != nil {
+				t.Fatal(err)
+			}
+			out[id] = kind
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	settle, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable}) // its end clears the locks of the setup's committed transactions
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := settle.Exec(ctx, `SELECT 1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := settle.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	keeper, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = keeper.Rollback(ctx) }()
+	if _, err := keeper.Exec(ctx, `SELECT 1`); err != nil { // the snapshot, which makes it overlap what runs next
+		t.Fatal(err)
+	}
+	before := held()
+	request()
+	by = map[string]int{}
+	for id, kind := range held() {
+		if _, old := before[id]; !old {
+			by[kind]++
+			total++
+		}
+	}
+	return total, by
+}
+
+func TestASessionsRequestsHoldFewSIReadLocks(t *testing.T) {
+	t.Parallel()
+	const deletesUsers = `{"key":"test-deletes-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+	cases := map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool) (request func()){
+		"login": func(t *testing.T, m *Module, _ *pgxpool.Pool) func() {
+			signed(t, m, "ann@example.com", goodPassword, true)
+			return func() {
+				if c, body, _ := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword)); c != 200 {
+					t.Errorf("the login: %d %s", c, body)
+				}
+			}
+		},
+		"refresh": func(t *testing.T, m *Module, pool *pgxpool.Pool) func() {
+			uid := signed(t, m, "ann@example.com", goodPassword, true)
+			c := confidential(t, pool)
+			rt, _ := seedFamily(t, m, pool, uid, c)
+			return func() {
+				if st, out := refreshAs(t, m, &c, rt); st != 200 {
+					t.Errorf("the refresh: %d %v", st, out)
+				}
+			}
+		},
+		"user delete": func(t *testing.T, m *Module, pool *pgxpool.Pool) func() {
+			uid := signed(t, m, "ann@example.com", goodPassword, true)
+			for i := range 2 { // two sessions, each with its record and its tokens
+				if c, body, _ := post(m, "/auth/login", fmt.Sprintf("192.0.2.%d:1", i+1), cr("ann@example.com", goodPassword)); c != 200 {
+					t.Fatalf("the login: %d %s", c, body)
+				}
+			}
+			seedFamily(t, m, pool, uid, confidential(t, pool)) // a grant and a family of a client
+			return func() {
+				err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) error { _, e := tx.Delete("user", uid); return e })
+				if err != nil {
+					t.Errorf("the delete: %v", err)
+				}
+			}
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m, pool, _ := pm(t)
+			servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"user": {After(deletesUsers)}}))
+			request := setup(t, m, pool)
+			n, by := siReadOf(t, pool, request)
+			t.Logf("SIREAD %s: %d locks %v", name, n, by)
+			bound := siReadBound[name]
+			if n > bound {
+				t.Errorf("a %s holds %d SIRead locks (%v), above its bound %d: a request that holds more ends in 53200 under load", name, n, by, bound)
+			}
+			if n*2 < bound {
+				t.Errorf("a %s holds %d SIRead locks, half its bound %d or less: lower the bound (it only goes down)", name, n, bound)
+			}
+		})
+	}
+}

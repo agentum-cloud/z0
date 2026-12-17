@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -891,12 +890,10 @@ func TestARefreshIsJudgedAgainByTheClientAndTheGrant_Spec_RFC6749_6_RFC9700_4_14
 
 func s2(v any) string { s, _ := v.(string); return s }
 
-// outOfLoad says a write gave up for want of room or time, nothing written: z0.ErrContention (the retry budget is spent) or PostgreSQL's class 53
-// (insufficient resources, as 53200 when the SSI bookkeeping is full under a parallel gate). The caller asks again.
-func outOfLoad(err error) bool {
-	var pe *pgconn.PgError
-	return errors.Is(err, z0.ErrContention) || errors.As(err, &pe) && strings.HasPrefix(pe.Code, "53")
-}
+// outOfLoad says a write gave up for want of time, nothing written: z0.ErrContention (the retry budget is spent). The caller asks again. A
+// class 53 error (53200, the SSI bookkeeping full) is no load to retry away: round table 103 made the test server's max_pred_locks_per_transaction
+// the answer, and TestSIReadLocksOfARequest keeps what a request holds.
+func outOfLoad(err error) bool { return errors.Is(err, z0.ErrContention) }
 
 // askAgain runs f, and again while it gives up out of load ([outOfLoad]: nothing written), as a client of a 503 would, at most 20 times with a short
 // pause that grows. Any other error, and the last out-of-load one, is returned: a write that failed is never taken as done.

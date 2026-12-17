@@ -275,12 +275,35 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 				}
 				delDone := make(chan error, 1)
 				go func() { delDone <- r.del() }()
+				// Exactly one case waits: the writer of an mfa row, parked after its statement, holds a lock of the user's row, and the user's
+				// delete waits for it (a lock wait seen in pg_stat_activity, not a timer); the writer commits first. In every other case the
+				// delete cannot block on the writer (late: it holds no lock yet; the others touch no row the delete writes), and ends by itself.
+				waits := !late && strings.HasPrefix(name, "mfa ")
 				var delErr error
-				waits := false // the delete waits for a lock of the writer's row (a trigger of the child touches the user's row): the writer commits first
-				select {
-				case delErr = <-delDone:
-				case <-time.After(500 * time.Millisecond):
-					waits = true
+				if waits {
+					for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+						var n int
+						if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+							t.Fatal(err)
+						}
+						if n > 0 {
+							break
+						}
+						select {
+						case delErr = <-delDone:
+							t.Fatalf("the delete of the user ended (%v) where it waits for the lock of the writer's row", delErr)
+						default:
+						}
+						if time.Now().After(deadline) {
+							t.Fatal("the delete never waited for a lock of the writer's row")
+						}
+					}
+				} else {
+					select {
+					case delErr = <-delDone:
+					case <-time.After(30 * time.Second):
+						t.Fatal("the delete of the parent did not end")
+					}
 				}
 				close(g.deleted)
 				err := <-done
