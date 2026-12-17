@@ -386,7 +386,7 @@ func (r Resource) check() (ps []*Problem) {
 	if len(moves) == 0 { // a bad move is told once: its catalogue row is not the scope's fault
 		ps = append(ps, r.checkScopes()...)
 	}
-	if _, digest := r.DigestField(); !r.ReadOnly && !r.Private && !r.Changes(OpPatch) && (len(r.Moves) > 0 || digest) { // a Private one: privateProblems // the one write of either is a patch, which Changes refuses
+	if _, digest := r.DigestField(); r.Immutable && !r.ReadOnly && (len(r.Moves) > 0 || digest) { // the one write of either is a patch, which Changes refuses (a Private one: privateProblems)
 		ps = append(ps, bad(r.Name, "", "resource %q is Immutable: a record of it is created and deleted, never changed, so it can declare no action and no Digest field (their one write is a patch)", r.Name))
 	}
 	if _, digest := r.DigestField(); r.ReadOnly && (r.Hook != nil || r.Writers || len(r.FileFields()) > 0 || digest) { // a view nothing writes: a Hook, the writers, a file and a key's value have no write to belong to

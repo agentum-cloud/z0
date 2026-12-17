@@ -457,7 +457,9 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 	}
 	t.Run("green", func(t *testing.T) {
 		dir, stubs := t.TempDir(), t.TempDir()
-		for base, files := range map[string]map[string]string{dir: {"bin/check": string(script), "internal/z0vet/go.mod": "module m\n"}, stubs: {"go": stubGo}} {
+		// the preflight compares the copies of identity's migrations in examples/identity: one module file and its copy
+		for base, files := range map[string]map[string]string{dir: {"bin/check": string(script), "internal/z0vet/go.mod": "module m\n",
+			"contrib/identity/migrations/001_identity_x.sql": "select 1;\n", "examples/identity/z0/migrations/20260101_identity_x.sql": "select 1;\n"}, stubs: {"go": stubGo}} {
 			for name, body := range files {
 				p := filepath.Join(base, name)
 				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
