@@ -233,7 +233,7 @@ is reported as drift by the check of the schema: replace the index by hand
 
 A handler that is removed or renamed leaves its rows pending and unclaimed, and the purge never deletes them: discard them as above.
 
-The runner claims, ends and purges at READ COMMITTED (the exception of the rule that a write runs at SERIALIZABLE, which only these, the two actions above and the statements of `z0_outbox_instances` have): no SERIALIZABLE transaction reads `z0_outbox`, so a runner never makes a write of the app fail with 40001. For the same reason `outbox_message` is read only in a read-only transaction (the REST get and list, the two actions, and the stamp of an approval request on a row): a read of it in a write is refused (`z0.Do`'s `Get` and `List`, a Hook's reader, a step of a flow), and a permission table whose aggregate or list names it is refused when it is saved.
+The runner claims, ends and purges at READ COMMITTED (isolation is chosen per case: these, the two actions above, the statements of `z0_outbox_instances` and the identity throttle's `attempt` rows run below SERIALIZABLE, each because no SERIALIZABLE transaction reads its table and a test keeps it so): no SERIALIZABLE transaction reads `z0_outbox`, so a runner never makes a write of the app fail with 40001. For the same reason `outbox_message` is read only in a read-only transaction (the REST get and list, the two actions, and the stamp of an approval request on a row): a read of it in a write is refused (`z0.Do`'s `Get` and `List`, a Hook's reader, a step of a flow), and a permission table whose aggregate or list names it is refused when it is saved.
 
 ## Upgrading from v0.3.0
 

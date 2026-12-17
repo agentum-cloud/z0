@@ -1,10 +1,10 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package txonly reports a database call that runs outside a transaction of z0's own. Every write is one SERIALIZABLE transaction,
-// run again on 40001 and 40P01 (z0.Serializable, internal/postgres.Run); a call on a pool or a connection (not on the pgx.Tx that
-// fn of Serializable gets) is one statement in autocommit at READ COMMITTED, so the write it makes is not serialized with the others
-// (the identity throttle wrote through the pool for a day: contrib/identity/throttle.go).
+// Package txonly reports a database call that runs outside a transaction of z0's own. A write is one SERIALIZABLE transaction, run again
+// on 40001 and 40P01 (z0.Serializable, internal/postgres.Run), unless its case is fenced and named in allowedFuncs (isolation is chosen
+// per case, Calvin 2026-12-17); a call on a pool or a connection (not on the pgx.Tx that fn of Serializable gets) is one statement in
+// autocommit at READ COMMITTED, so the write it makes is not serialized with the others.
 //
 // Reported, in code that is not a test: Exec, SendBatch and CopyFrom, and Begin, on a *pgxpool.Pool, *pgxpool.Conn or *pgx.Conn; BeginTx
 // and pgx.BeginTxFunc on one whose options are not a literal with IsoLevel Serializable (or RepeatableRead with AccessMode ReadOnly);
@@ -65,6 +65,8 @@ const (
 var allowedFuncs = map[string]string{
 	z0Module + "/internal/postgres.Run":        "the one SERIALIZABLE runner of z0 (z0.Serializable): it begins the transaction, at SERIALIZABLE or REPEATABLE READ READ ONLY by its options",
 	z0Module + "/internal/postgres.Store.View": "the read of a request: one REPEATABLE READ READ ONLY transaction, one snapshot for every read of it, a write fails in the database",
+	// a table written below SERIALIZABLE that no SERIALIZABLE transaction reads is fenced by a test, as z0_outbox is (TestNoSerializableTransactionReadsTheOutbox)
+	z0Module + "/contrib/identity.throttle.autocommit": "the writes of the throttle's table attempt (insert, forgive, prune), one statement each at READ COMMITTED: the insert reads nothing, so no read-then-write anomaly exists, and a SERIALIZABLE insert there aborted unrelated writes as pivots; fenced by TestNoSerializableTransactionReadsTheAttempts",
 }
 
 // allowedPkgs are the packages that are not the library at run time, by path, with the reason.

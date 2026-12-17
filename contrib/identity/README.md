@@ -246,13 +246,17 @@ of the app's key encryption key is core's `rewrap` command (the second factors a
 
 ## The throttle
 
-Each attempt writes one row per key to `identity.attempt` in a transaction of its own (a blind insert), and then a read-only transaction
+Each attempt writes one row per key to `identity.attempt` in a statement of its own (a blind insert, committed before anything else of the attempt), and then a read-only transaction
 counts the rows of each key in the window (`at >= now() - window`, closed); the attempt is admitted iff the count is at most the limit, so
 under any interleaving at most the limit are judged. Keys: (email, address) 5 per 15 minutes; address 50 per 15 minutes (an IPv4 address as is,
 an IPv6 cut to its /64); account 100 per hour, charged only for an attempt that passed the first two, so a stranger already refused
 cannot use up the owner's budget. A refused attempt costs no hash; a good login is counted like a bad one (the row is written before the password is known: 5 logins per 15 minutes for one email and address, a sixth is a 429), and after it the success writes and reads nothing more here. The two reads of a login (the count and the account) are `REPEATABLE READ READ ONLY`: one snapshot, taken after the insert committed, and they wait for nothing (a
 `DEFERRABLE` read would wait for every open serializable write of the whole server, and a `SERIALIZABLE` one would fill PostgreSQL's SSI conflict pool under a flood).
-Every write is `SERIALIZABLE`, retried after a serialization failure or a deadlock and once after a unique or exclusion violation. Rows older than two
+The writes of this table are the one place the module does not use `SERIALIZABLE` (every other write of the module is, retried after a serialization
+failure or a deadlock and once after a unique or exclusion violation): the insert, the delete that takes a success's rows back and the prune each run
+as one statement at `READ COMMITTED`, with `synchronous_commit` on for the insert. The insert reads nothing, so there is no read-then-write anomaly
+for `SERIALIZABLE` to rule out, and run at `SERIALIZABLE` a flood of them made PostgreSQL abort other users' writes as pivots (40001) while a long
+transaction was open. Nothing reads the table at `SERIALIZABLE` (a test keeps it so, as for `z0_outbox`). Rows older than two
 hours are deleted by a goroutine every minute; `Close` stops it.
 
 The address is `RemoteAddr`. Behind a reverse proxy set `Config.TrustedProxies`: for a request that arrives from one of them the address is

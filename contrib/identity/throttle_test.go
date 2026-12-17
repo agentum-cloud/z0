@@ -404,22 +404,30 @@ func TestSuccessIsNotCounted(t *testing.T) {
 	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM attempt`).Scan(&left); err != nil || left != 0 {
 		t.Errorf("a successful login left %d attempt rows (err %v): a success is not counted", left, err)
 	}
-	// the insert commits before the first count begins: ... insert, commit, begin read only, count
+	// the insert is one statement of its own (autocommit, READ COMMITTED: no begin before it, no commit after it) and has returned before the
+	// first count begins: ... insert, begin read only, count
 	for i, s := range stmts {
 		l := strings.ToLower(strings.TrimSpace(s))
 		if throttleSQL(l) && !strings.HasPrefix(l, "insert") {
-			if i < 2 || !strings.Contains(strings.ToLower(stmts[i-1]), "read only") || strings.ToLower(stmts[i-2]) != "commit" {
-				t.Errorf("the first count is not in a read-only transaction of its own after the commit of the insert:\n%s", strings.Join(stmts[max(0, i-3):i+1], "\n"))
+			if i < 2 || !strings.Contains(strings.ToLower(stmts[i-1]), "read only") || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(stmts[i-2])), "insert into attempt") {
+				t.Errorf("the first count is not in a read-only transaction of its own right after the insert:\n%s", strings.Join(stmts[max(0, i-3):i+1], "\n"))
 			}
 			break
 		}
 	}
-	for _, s := range stmts {
+	for i, s := range stmts {
 		l := strings.ToLower(strings.TrimSpace(s))
+		if strings.HasPrefix(l, "insert into attempt") || strings.HasPrefix(l, "delete from attempt") {
+			if i > 0 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(stmts[i-1])), "begin") {
+				t.Errorf("a write of the attempts inside a transaction block (autocommit, READ COMMITTED wanted): %s", s)
+			}
+			continue
+		}
 		if !strings.HasPrefix(l, "begin") {
 			continue
 		}
-		// a write is SERIALIZABLE; a read is one snapshot (REPEATABLE READ READ ONLY): not serializable, not deferrable
+		// a transaction of the success path that is not the throttle's blind writes: a write is SERIALIZABLE; a read is one snapshot
+		// (REPEATABLE READ READ ONLY): not serializable, not deferrable
 		readOnly := strings.Contains(l, "read only")
 		if readOnly && (!strings.Contains(l, "repeatable read") || strings.Contains(l, "deferrable") || strings.Contains(l, "serializable")) || !readOnly && !strings.Contains(l, "serializable") {
 			t.Errorf("a transaction at the wrong level: %s", s)
@@ -427,11 +435,11 @@ func TestSuccessIsNotCounted(t *testing.T) {
 	}
 }
 
-// The rows of the throttle are pruned after two hours and the newer ones stay. The prune of the attempts is a write like any other:
-// SERIALIZABLE (only the claims, ends and purges of z0_outbox run outside it), and a backlog is one statement (18.7: no batches).
+// The rows of the throttle are pruned after two hours and the newer ones stay. The prune of the attempts is one statement in autocommit at
+// READ COMMITTED (the table is fenced from SERIALIZABLE, like z0_outbox), and a backlog is one statement (18.7: no batches).
 //
 //testhygiene:serial as every test that records the statements: under load the outbox runner's claim falls into the recording
-func TestPruneRunsSerializable(t *testing.T) {
+func TestPruneRunsAtReadCommitted(t *testing.T) {
 	rec := &recorder{}
 	m := newModule(t, newDB(t, rec), nil)
 	key := keyOf("batches")
@@ -460,8 +468,8 @@ func TestPruneRunsSerializable(t *testing.T) {
 			level = l
 		case strings.HasPrefix(l, "delete from attempt"):
 			deletes++
-			if !strings.Contains(level, "serializable") {
-				t.Errorf("a delete of the attempts outside SERIALIZABLE (%q): %s", level, s)
+			if level != "" {
+				t.Errorf("a delete of the attempts inside a transaction block (%q), autocommit at READ COMMITTED wanted: %s", level, s)
 			}
 		case strings.HasPrefix(l, "commit"), strings.HasPrefix(l, "rollback"):
 			level = ""

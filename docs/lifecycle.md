@@ -52,7 +52,9 @@ See [auth.md](auth.md) "Anonymous reads: the visitor" and [policy-reference.md](
 
 ## 4. A write that does not collide
 
-Every write runs at SERIALIZABLE. When two writers cannot both succeed, PostgreSQL aborts one, and z0 runs it again on the state
+A write of a record runs at SERIALIZABLE; isolation is chosen per case, and two tables are written below it because no SERIALIZABLE
+transaction reads them: `z0_outbox` (the runner's claim, end and purge: [outbox.md](outbox.md)) and the identity throttle's `attempt` rows
+(blind inserts, [the throttle](../contrib/identity/README.md#the-throttle)), each at READ COMMITTED. When two writers cannot both succeed, PostgreSQL aborts one, and z0 runs it again on the state
 the other left, with a short pause, for a budget of 2 seconds (never past the request's deadline). Most clashes end there, and
 the client never sees them. Four answers can still reach the client:
 

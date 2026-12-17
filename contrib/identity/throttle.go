@@ -34,8 +34,8 @@ type keyed struct {
 	rule
 }
 
-// throttle limits what a stranger can try. An attempt is two transactions on the primary: a blind INSERT of one row per key,
-// committed (no read, a fresh UUID v4 id: nothing to conflict with), and then a read-only count of the rows of each key in the window
+// throttle limits what a stranger can try. An attempt is two steps on the primary: a blind INSERT of one row per key, one statement at
+// READ COMMITTED, committed (no read, a fresh UUID v4 id: nothing to conflict with, [throttle.autocommit]), and then a read-only count of the rows of each key in the window
 // `at >= now() - window` (closed: an attempt exactly one window old still counts). The attempt is admitted iff every count is at most
 // the limit; a count that fails refuses (fail closed). The caller verifies a password only after an admission, so at most the limit
 // are verified under any interleaving: the k-th row to commit is counted by every count that starts after it, its own included. The
@@ -61,18 +61,14 @@ func (t *throttle) passIDs(ctx context.Context, ks ...keyed) (ok bool, retry tim
 		keys[i] = k.key
 	}
 	// synchronous_commit is on for these rows: with it off a crash can drop acknowledged attempts and grant the limit again. The
-	// set_config rides the INSERT as a cross join, so it costs no round trip.
-	err = t.m.serializable(ctx, false, func(tx pgx.Tx) error {
-		ids = ids[:0]
-		rows, e := tx.Query(ctx, `INSERT INTO attempt (id, key, at)
-			SELECT gen_random_uuid(), k, now() FROM unnest($1::text[]) AS k, (SELECT set_config('synchronous_commit', 'on', true)) s RETURNING id::text`, keys)
-		if e != nil {
-			return e
-		}
-		ids, e = pgx.CollectRows(rows, pgx.RowTo[string])
-		return e
-	})
+	// set_config rides the INSERT as a cross join, so it costs no round trip (its LOCAL effect lasts to the commit of the statement).
+	rows, err := t.autocommit(ctx, `INSERT INTO attempt (id, key, at)
+		SELECT gen_random_uuid(), k, now() FROM unnest($1::text[]) AS k, (SELECT set_config('synchronous_commit', 'on', true)) s RETURNING id::text`, keys)
 	if err != nil {
+		return false, 0, nil, err
+	}
+	// CollectRows reads to the end of the statement, which is after its COMMIT: the count below begins after the insert is committed.
+	if ids, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 		return false, 0, nil, err
 	}
 	ok = true
@@ -107,17 +103,36 @@ func (t *throttle) passIDs(ctx context.Context, ks ...keyed) (ok bool, retry tim
 	return ok, retry, ids, nil
 }
 
+// autocommit runs one statement on the pool, outside a transaction block: PostgreSQL's own implicit transaction at READ COMMITTED, one round
+// trip, committed when the statement ends. It is for the writes of the table attempt, which only the throttle touches: the insert reads
+// nothing, so no read-then-write anomaly exists to rule out (there is no SSI pivot, no 40001), and the two deletes (forgive, prune) read only
+// the rows they delete. No SERIALIZABLE transaction reads attempt (TestNoSerializableTransactionReadsTheAttempts), and the count is REPEATABLE
+// READ READ ONLY, which takes no predicate locks: the table is fenced from SERIALIZABLE the way z0_outbox is. A flood of these writes
+// aborted unrelated SERIALIZABLE writes as pivots (SQLSTATE 40001, measured 1,131 in 36 runs, 5 failed) while any long transaction was open.
+// It is in txonly's allowedFuncs for that reason. A lost answer is an error, and every caller refuses on an error.
+func (t *throttle) autocommit(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	return t.m.pool.Query(ctx, sql, args...)
+}
+
+// drop is autocommit of a DELETE: the statement runs to its end and its error, if any, is returned.
+func (t *throttle) drop(ctx context.Context, sql string, args ...any) error {
+	rows, err := t.autocommit(ctx, sql, args...)
+	if err != nil {
+		return err
+	}
+	rows.Close()
+	return rows.Err()
+}
+
 // forgive deletes the rows of an attempt that turned out to be a success: a login that proved the password is not a failure to count. A
 // failure to delete is logged and leaves the rows, which only counts the success against its owner.
 func (t *throttle) forgive(ctx context.Context, ids []string) {
 	if len(ids) == 0 {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
-	if err := t.m.serializable(ctx, false, func(tx pgx.Tx) error {
-		_, e := tx.Exec(ctx, `DELETE FROM attempt WHERE id = ANY($1::uuid[])`, ids)
-		return e
-	}); err != nil {
+	// READ COMMITTED, one statement: the rows are this attempt's own (ids it just inserted) and nothing reads them to decide a write, so no
+	// read-then-write anomaly exists; a prune that deletes one of them first leaves this statement nothing to do.
+	if err := t.drop(context.WithoutCancel(ctx), `DELETE FROM attempt WHERE id = ANY($1::uuid[])`, ids); err != nil {
 		slog.Warn("identity: a successful login's attempts were not taken back", "error", err)
 	}
 }
@@ -142,7 +157,9 @@ func keyOf(parts ...string) string {
 }
 
 // prune deletes the rows that no window counts any more (the longest is an hour; the wait is two, so a count that began before
-// the delete is not shortened). It runs every period until ctx ends, one SERIALIZABLE statement each time.
+// the delete is not shortened). It runs every period until ctx ends, one statement at READ COMMITTED each time: it deletes only rows no
+// count looks at and no SERIALIZABLE transaction reads, so there is no read-then-write anomaly to rule out, and a 40P01 against another
+// replica's prune is logged and the next tick runs it again.
 func (t *throttle) prune(ctx context.Context, every time.Duration) {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
@@ -151,10 +168,7 @@ func (t *throttle) prune(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			err := t.m.serializable(ctx, false, func(tx pgx.Tx) error {
-				_, e := tx.Exec(ctx, `DELETE FROM attempt WHERE at < now() - interval '2 hours'`)
-				return e
-			})
+			err := t.drop(ctx, `DELETE FROM attempt WHERE at < now() - interval '2 hours'`)
 			if err != nil && ctx.Err() == nil {
 				slog.Warn("identity: pruning the attempts failed", "error", err)
 			}
