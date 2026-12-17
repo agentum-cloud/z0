@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -750,13 +751,7 @@ func TestAllowsAreRead_TheHookFillsTheClient(t *testing.T) {
 // seedFamily makes a grant and a live family of a client for a user, as a code redemption would.
 func seedFamily(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, c cfx) (refresh, gid string) {
 	t.Helper()
-	again := func(f func() error) error { // a write that lost the budget to the load of the parallel run is asked again, as a client would
-		err := f()
-		for try := 0; try < 5 && errors.Is(err, z0.ErrContention); try++ {
-			err = f()
-		}
-		return err
-	}
+	again := askAgain
 	if err := again(func() error {
 		return m.writeGrant(appCtx(m), bsession{actor: uid, kind: z0.KindPerson}, client{id: c.id, ceiling: "person", scopes: []string{"notes:read", "notes:write", "offline_access"}}, []string{"notes:read", "notes:write", "offline_access"}, []string{apiRes})
 	}); err != nil {
@@ -903,6 +898,17 @@ func outOfLoad(err error) bool {
 	return errors.Is(err, z0.ErrContention) || errors.As(err, &pe) && strings.HasPrefix(pe.Code, "53")
 }
 
+// askAgain runs f, and again while it gives up out of load ([outOfLoad]: nothing written), as a client of a 503 would, at most 20 times with a short
+// pause that grows. Any other error, and the last out-of-load one, is returned: a write that failed is never taken as done.
+func askAgain(f func() error) error {
+	err := f()
+	for try := 1; try < 20 && outOfLoad(err); try++ {
+		time.Sleep(time.Duration(try) * 20 * time.Millisecond)
+		err = f()
+	}
+	return err
+}
+
 func TestARevokeRacingARefreshLeavesNothingLive(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
@@ -924,13 +930,7 @@ func TestARevokeRacingARefreshLeavesNothingLive(t *testing.T) {
 			// asked again, as the client would, and what is asserted is what a revoke that SUCCEEDED leaves. The revoke returns every
 			// failure to its caller (revokeAs: "NOT ended", the error wrapped), so a try that gave up left nothing half done: the same
 			// holds for PostgreSQL running out of SSI bookkeeping under the load (SQLSTATE 53200, class 53), which only a retry answers.
-			var err error
-			for try := 0; try < 10; try++ {
-				if _, err = m.RevokeGrant(ctx, uid, c.id); !outOfLoad(err) {
-					break
-				}
-			}
-			if err != nil {
+			if err := askAgain(func() error { _, e := m.RevokeGrant(ctx, uid, c.id); return e }); err != nil {
 				t.Error(err)
 			}
 		}()
