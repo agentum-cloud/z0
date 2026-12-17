@@ -4,6 +4,8 @@
 package flow
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,7 +13,7 @@ import (
 )
 
 // A flow names no Private resource and restores no NoRestore one: a trigger on a Private resource, a step that writes it, and a step that
-// restores a NoRestore record are refused when the definition is saved.
+// restores a NoRestore record are refused when the definition is saved, each at the name it gives; the delete of a NoRestore record is accepted.
 // Law: SetWrite.privateKid_of_fieldBlind
 // Law: Reference.deleted_stays_deleted
 func TestAFlowNamesNoPrivateResourceAndRestoresNoNoRestoreOne(t *testing.T) {
@@ -21,17 +23,22 @@ func TestAFlowNamesNoPrivateResourceAndRestoresNoNoRestoreOne(t *testing.T) {
 		{Name: "payout_key", Plural: "payout_keys", Private: true, NoRestore: true, Fields: []model.Field{{Name: "label", Type: model.String}}},
 		{Name: "payout_seal", Plural: "payout_seals", NoRestore: true, Fields: []model.Field{{Name: "label", Type: model.String}}},
 	}, nil)
-	for name, def := range map[string]string{
-		"a trigger on a Private resource": `{"trigger":{"type":"payout_key.delete"},"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":1}}]}`,
-		"a write of a Private resource":   `{"trigger":{"type":"payout.create"},"steps":[{"stepId":"a","operationId":"delete_payout_key","parameters":{"id":"$trigger.id"}}]}`,
-		"a restore of a NoRestore record": `{"trigger":{"type":"payout.create"},"steps":[{"stepId":"a","operationId":"restore_payout_seal","parameters":{"id":"$trigger.id"}}]}`,
+	// a seal made by the first step, then op on it by the second
+	def := func(trigger, op string) string {
+		return `{"trigger":{"type":"` + trigger + `"},"steps":[{"stepId":"s","operationId":"create_payout_seal","requestBody":{"label":"l"},"outputs":{"sid":"$response.body#/id"}},` +
+			`{"stepId":"a","operationId":"` + op + `","parameters":{"id":"$steps.s.sid"}}]}`
+	}
+	for name, c2 := range map[string]struct{ def, at string }{
+		"a trigger on a Private resource": {def("payout_key.delete", "delete_payout_seal"), "/trigger"},
+		"a write of a Private resource":   {def("payout.create", "delete_payout_key"), "/steps/1/operationId"},
+		"a restore of a NoRestore record": {def("payout.create", "restore_payout_seal"), "/steps/1/operationId"},
 	} {
-		if _, _, errs := validate([]byte(def), c, time.Now(), none); len(errs) == 0 {
-			t.Errorf("%s: accepted", name)
+		_, _, errs := validate([]byte(c2.def), c, time.Now(), none)
+		if !strings.Contains(fmt.Sprint(errs), c2.at) {
+			t.Errorf("%s: %v, want a fault at %s", name, errs, c2.at)
 		}
 	}
-	ok := `{"trigger":{"type":"payout.create"},"steps":[{"stepId":"a","operationId":"delete_payout_seal","parameters":{"id":"$trigger.id"}}]}`
-	if _, _, errs := validate([]byte(ok), c, time.Now(), none); len(errs) != 0 {
+	if _, _, errs := validate([]byte(def("payout.create", "delete_payout_seal")), c, time.Now(), none); len(errs) != 0 {
 		t.Errorf("the delete of a NoRestore record: %v", errs)
 	}
 }

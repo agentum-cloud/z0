@@ -96,6 +96,9 @@ func (s SigningKey) module(ctx context.Context, req z0.Request) *Module {
 	return m
 }
 
+// NoRestore: a key goes next, active, retired and never back; it has no restore to ask for.
+func (SigningKey) NoRestore() bool { return true }
+
 // Hook judges the key life of the writes that come through the API; the module's own pool runs no Hook.
 func (s SigningKey) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {

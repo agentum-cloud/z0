@@ -355,8 +355,8 @@ func (tx *pgTx) Erase(resource, id string) error {
 	return nil
 }
 
-// DeleteNaming is UPDATE t SET version = version + 1, deleted_at, deleted_by WHERE field = id AND deleted_at IS NULL: the stamps of a
-// delete, on every live record that names id, in one statement. Under SERIALIZABLE its read of the rows that name id conflicts with a raw
+// DeleteNaming is UPDATE t SET version = version + 1, deleted_at, deleted_by WHERE field = id AND the row is live (model.LiveSQL): the
+// stamps of a delete, on every live record that names id, in one statement. Under SERIALIZABLE its read of the rows that name id conflicts with a raw
 // insert that read the parent live (Reference.raw_put_preserves), so one of the two retries.
 // Law: SetWrite.const_set_once
 func (tx *pgTx) DeleteNaming(resource, field, id string, by model.Stamp) (int64, error) {

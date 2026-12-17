@@ -10,7 +10,7 @@
 #                              The tests run as jobs: the root and each module, two at a time by default (Z0_FAST_JOBS=n sets n;
 #                              Z0_FAST_JOBS=1 runs them one after the other).
 #   bin/check --preflight      only the preflight: the seven cheap tests that fail first (the layer rule, the stability pin, the Go API golden,
-#                              the OpenAPI and DDL goldens) and z0vet over the root module (the analyzers of internal/z0vet:
+#                              the OpenAPI and DDL goldens), the copies of identity's migrations in examples/identity, and z0vet over the root module (the analyzers of internal/z0vet:
 #                              layers, txonly, panicvalue, shape, parshared, testhygiene, wrote, clock, claims), a few seconds, no PostgreSQL, no queue. The full
 #                              gate runs it too, after the vet and lint and before any step that costs minutes; it runs z0vet over the modules too.
 #   bin/check --compile       does everything still compile: gofmt, then go build, go vet and a test compile (go test -run '^$': every
@@ -149,6 +149,14 @@ fi
 preflight() {
 	step "preflight (7 cheap tests)"
 	runnamed preflight "cheap tests" . internal/repo internal/rest TestLayers TestStabilityIsComplete TestTheGoAPIGolden TestOpenAPIGolden TestDDLGolden TestEntryDDLGolden TestTheJoinDDLGolden
+	# the example holds a copy of each migration of the module (the app owns its migrations): a copy that drifts from the module's file
+	# fails here, in the preflight, so every merge gate meets it (18.7 left develop's nightly red two days on a copy no gate compared)
+	step "examples/identity migrations"
+	for f in contrib/identity/migrations/*.sql; do
+		b=${f##*/}
+		cmp "$f" examples/identity/z0/migrations/*[0-9]_"${b#*_}"
+	done
+	[ "$(ls examples/identity/z0/migrations/*_identity*.sql | wc -l)" -eq "$(ls contrib/identity/migrations/*.sql | wc -l)" ] || { echo "examples/identity/z0/migrations holds a migration of the module that contrib/identity/migrations does not"; exit 1; }
 	z0vet .
 }
 # z0vet <module>...: the analyzers of this repository (internal/z0vet, a module of its own) over each module, as go vet -vettool: layers,
@@ -206,13 +214,6 @@ for m in storage-s3; do step "licenses contrib/$m"; bin/licenses -check "contrib
 # Z0_WEB=1 (the merge gate of the hub's harness sets it): then web() fails on the missing node_modules.
 if [ -d contrib/ui/web/node_modules ] || [ "${Z0_WEB:-}" = 1 ]; then web; else echo "web: skipped (no contrib/ui/web/node_modules)"; fi
 step "generate";      (cd examples/orders && go run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema)
-# the example holds a copy of each migration of the module (the app owns its migrations): a copy that drifts from the module's file fails here
-step "examples/identity migrations"
-for f in contrib/identity/migrations/*.sql; do
-	b=${f##*/}
-	cmp "$f" examples/identity/z0/migrations/*[0-9]_"${b#*_}"
-done
-[ "$(ls examples/identity/z0/migrations/*_identity*.sql | wc -l)" -eq "$(ls contrib/identity/migrations/*.sql | wc -l)" ] || { echo "examples/identity/z0/migrations holds a migration of the module that contrib/identity/migrations does not"; exit 1; }
 step "bin/scan --test"; bin/scan --test
 # vet and lint of every module, before any test
 for m in $tmods examples/oidc-keycloak; do

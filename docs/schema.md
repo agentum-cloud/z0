@@ -415,7 +415,8 @@ A method `NoRestore() bool` (Experimental) that returns true declares a resource
 no restore row for it, so there is no restore route (its path answers 404), scope, OpenAPI operation, control, `/batch` restore, `/mcp`
 tool, flow step or approval of one, and `z0.Do`'s `Tx.Restore` and a Hook's Writer refuse it with a Go error that says the resource is
 NoRestore. It is a mark of the schema, not a row: no table can reopen it. Every other operation stays. An Immutable and a Private
-resource are NoRestore too. Identity's user, session, API key, invitation, client, client secret and grant declare it: a revoked
+resource are NoRestore too. `z0.Allowed` answers no to a restore of a NoRestore resource, whatever a row says. Identity's user,
+session, API key, invitation, client, client secret, grant and signing key declare it: a revoked
 credential stays revoked.
 
 ### Private resources
@@ -435,7 +436,9 @@ token row): its module writes it with its own SQL (`Tx.SQL()` of `z0.Do`), and t
 - A parent's delete reaches it through a `Cascade()` edge as ONE judgement and ONE statement: when a live child names the parent, the
   child's delete is judged once, as the deleter, with the parent's delete as `Outer`; a refusal is the parent's 409 `referenced` with
   nothing written; an allow is one `UPDATE … SET deleted_at, deleted_by WHERE <edge> = $id AND deleted_at IS NULL` in the parent's
-  transaction, whatever the number of children (the 1,000-write cap of a cascade does not count it). With no live child, nothing is asked.
+  transaction, whatever the number of children, after the parent's own write and before its check of the records that name it. A routed
+  child of the same parent is still deleted one record at a time, with its own Hook, judgement, audit row and outbox row. With no live
+  child, nothing is asked.
 - No write of it leaves an audit row, a version of a parent or an outbox row: contrib/audit has no trigger on its table, a handler with
   empty `Resources` does not cover it, and `WithHandler` refuses one that names it. A `keep_for@<name>` setting is refused (only a parent's
   cascade deletes a record of it); `erase_after@<name>` erases its deleted records.
