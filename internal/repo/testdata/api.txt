@@ -695,6 +695,8 @@ func WithAuthority(ctx context.Context, auth Authority) context.Context
 
 func WithBasePath(path string) Option
 
+func WithIdleInTransactionTimeout(d time.Duration) Option
+
 func WithKeyEncryptionKey(current []byte, previous ...[]byte) Option
 
 func WithMiddleware(mw func(http.Handler) http.Handler) Option

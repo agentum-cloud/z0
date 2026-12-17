@@ -126,7 +126,9 @@ func (a *App) Context(ctx context.Context) context.Context { return a.carry(ctx)
 const startBudget = time.Minute
 
 // startCtx is ctx for the writes of the start (assemble, and the init command's declaration): see startBudget.
-func startCtx(ctx context.Context) context.Context { return postgres.WithBudget(ctx, startBudget) }
+func startCtx(ctx context.Context) context.Context {
+	return postgres.WithBudget(postgres.WithHousekeeping(ctx), startBudget) // and a minute of transaction, the budget of one try
+}
 
 // start runs what the options ask of the start: the declaration of owners, then the check of the rows of each handler's Needs, then the
 // WithStart functions. ctx is the app's. The declaration is the first committed step: a start refused after it keeps the row and the

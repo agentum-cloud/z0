@@ -158,6 +158,19 @@ func (m *Module) SpyConsent(f func(z0.Principal)) {
 		}
 		return next(ctx, req, who)
 	}
+	m.alsoIn()
+}
+
+// alsoIn makes the question put through a transaction (askIn, the account page's: it asks inside its read-only transaction) meet the double that
+// replaced m.allowed for the resources of the page (oauth_grant, oauth_client); any other question (an issue's, the session's) goes where it went.
+func (m *Module) alsoIn() {
+	next, double := m.askIn, m.allowed
+	m.askIn = func(ctx context.Context, tx pgx.Tx, req z0.Request, who z0.Principal) error {
+		if req.Resource == "oauth_grant" || req.Resource == "oauth_client" {
+			return double(ctx, req, who)
+		}
+		return next(ctx, tx, req, who)
+	}
 }
 
 // grantAsker is the double of the question about a person's own grants (MayManage, as the module's consent asker was).
@@ -181,6 +194,7 @@ func (m *Module) grantsBy(c grantAsker) {
 		}
 		return nil
 	}
+	m.alsoIn()
 }
 
 // SignIDToken signs claims as the module signs an ID token: the active key of the first algorithm, typ JWT.

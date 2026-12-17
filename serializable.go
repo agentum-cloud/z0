@@ -50,7 +50,7 @@ func RetryFor(d time.Duration) TxOption {
 // transaction. When ctx carries an actor (a request of the app that was authenticated), the transaction sets the setting z0.actor to its id,
 // local to the transaction, as core's writes do, for a trigger or a row-level security policy of the app; a context with no actor sets none.
 // Every run also sets, local to its transaction, idle_in_transaction_session_timeout (5 s, or [WithIdleInTransactionTimeout]) and
-// transaction_timeout (the time left to the deadline of ctx, else a minute): past the second the server ends the session and the run is
+// transaction_timeout (the time left to the deadline of ctx; a minute for the app's own background work; none for a context with neither): past the second the server ends the session and the run is
 // [ErrTimeout] with [ErrContention] (the API's 503 timeout).
 //
 // fn can run many times: it must not hash, sleep, send a message or keep a result outside itself that a run again would not reset. For a

@@ -139,7 +139,7 @@ func TestAMissIsCountedAndAHitIsNeverRefused(t *testing.T) {
 			uid := signed(t, m, "ann@example.com", goodPassword, true)
 			cl := newClient(t, pool, nil)
 			limited := false
-			for i := range 300 {
+			for i := range 1100 { // identity.token.address_rate is 1000 a window
 				st, out := c.miss(t, m, cl)
 				if st == 429 {
 					if out["error"] != "temporarily_unavailable" {
@@ -153,7 +153,7 @@ func TestAMissIsCountedAndAHitIsNeverRefused(t *testing.T) {
 				}
 			}
 			if !limited {
-				t.Fatal("300 misses from one address were never refused: they are not counted")
+				t.Fatal("1100 misses from one address were never refused: they are not counted")
 			}
 			if st, out := c.hit(t, m, pool, cl, uid); st != 200 {
 				t.Errorf("a real request from the address the misses came from: %d %v, want 200 (a hit is never refused for throttling)", st, out)
@@ -163,7 +163,7 @@ func TestAMissIsCountedAndAHitIsNeverRefused(t *testing.T) {
 	t.Run("a revoke of a token that is none", func(t *testing.T) {
 		t.Parallel()
 		m, _, _ := pm(t)
-		for i := range 300 {
+		for i := range 1100 { // identity.token.address_rate is 1000 a window
 			switch w := revokeAt(m, url.Values{"token": {bogus(prefixRefresh)}}); w.Code {
 			case 200: // RFC 7009 2.2: a token that is none is answered 200
 			case 429:
@@ -175,7 +175,7 @@ func TestAMissIsCountedAndAHitIsNeverRefused(t *testing.T) {
 				t.Fatalf("revoke %d: %d %s", i, w.Code, w.Body)
 			}
 		}
-		t.Fatal("300 revokes of tokens that are none were never refused: they are not counted")
+		t.Fatal("1100 revokes of tokens that are none were never refused: they are not counted")
 	})
 }
 
@@ -211,7 +211,7 @@ func TestAMissAndAHitOfAnotherAnswerAlike(t *testing.T) {
 
 // Rank 7: GET /account writes nothing, so it runs at REPEATABLE READ READ ONLY (one snapshot for its questions and reads, no predicate locks, it cannot
 // abort), not at SERIALIZABLE: a page any holder of a session can reload as fast as they like adds no committer to the SSI pool. The page still lists
-// the connected application with its name, which the person's rows let them read.
+// the connected application, which the person's rows let them get (its name is the test of own_lists_test.go).
 func TestTheAccountPageIsReadOnly(t *testing.T) {
 	t.Parallel()
 	tr := &txTrace{}
@@ -228,7 +228,7 @@ func TestTheAccountPageIsReadOnly(t *testing.T) {
 	tr.readOnly.Store(0)
 	for range 3 {
 		w := a.do("GET", "/account", nil)
-		if w.Code != 200 || !strings.Contains(w.Body.String(), "Notes app") {
+		if w.Code != 200 || !strings.Contains(w.Body.String(), c.id) {
 			t.Fatalf("the account page: %d %s", w.Code, w.Body)
 		}
 	}

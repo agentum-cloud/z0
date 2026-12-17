@@ -25,23 +25,30 @@ func bounds(tx pgx.Tx) (level string, idle, length float64, err error) {
 	return level, idle, length, err
 }
 
-// Anomaly ruled out: a transaction that nobody ends. The idle bound is 5 s unless told, the length is the time left to the request's deadline, else
-// the housekeeping minute; each try has its own, and the setting dies with the transaction (the next one on the connection starts clean).
+// Anomaly ruled out: a transaction that nobody ends. The idle bound is 5 s unless told, the length is the time left to the request's deadline, or the
+// housekeeping minute for the app's own background work (the shorter of the two), and none for a context that is neither (a program that gave no
+// deadline: a set of 5,000 records is as long as it is); each try has its own, and the setting dies with the transaction (the next one on the
+// connection starts clean).
 func TestRunBeginsWithItsBounds(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, Resources())
 	deadline, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	house := postgres.WithHousekeeping(context.Background())
+	houseDeadline, cancel2 := context.WithTimeout(house, 20*time.Second)
+	defer cancel2()
 	for _, c := range []struct {
 		name         string
 		ctx          context.Context
 		o            postgres.RunOptions
 		idle, length [2]float64 // the least and the most
 	}{
-		{"no deadline: the housekeeping bound", context.Background(), postgres.RunOptions{}, [2]float64{5, 5}, [2]float64{60, 60}},
+		{"no deadline, not housekeeping: no length bound", context.Background(), postgres.RunOptions{}, [2]float64{5, 5}, [2]float64{0, 0}},
+		{"housekeeping: the housekeeping minute", house, postgres.RunOptions{}, [2]float64{5, 5}, [2]float64{60, 60}},
+		{"housekeeping with a nearer deadline: the deadline", houseDeadline, postgres.RunOptions{}, [2]float64{5, 5}, [2]float64{19, 20}},
 		{"a request: the time left to its deadline", deadline, postgres.RunOptions{}, [2]float64{5, 5}, [2]float64{19, 20}},
 		{"an explicit bound beats the deadline", deadline, postgres.RunOptions{Timeout: 7 * time.Second, Idle: 2 * time.Second}, [2]float64{2, 2}, [2]float64{7, 7}},
-		{"read committed", context.Background(), postgres.RunOptions{ReadCommitted: true}, [2]float64{5, 5}, [2]float64{60, 60}},
+		{"read committed", house, postgres.RunOptions{ReadCommitted: true}, [2]float64{5, 5}, [2]float64{60, 60}},
 		{"read only", deadline, postgres.RunOptions{ReadOnly: true}, [2]float64{5, 5}, [2]float64{19, 20}},
 	} {
 		var level string

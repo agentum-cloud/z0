@@ -44,17 +44,27 @@ const RetryBudget = 2 * time.Second
 // 25P03) so that the locks and the old snapshot it holds do not stay. At 1 s a CPU-throttled pod fails by chance; at 30 s it protects little.
 const DefaultIdleInTransaction = 5 * time.Second
 
-// HousekeepingTimeout is transaction_timeout of a transaction whose context has no deadline (the start's declaration, the hourly purges and
-// prunes, the erase pass, the outbox runners): a request has its own, the time left to its deadline.
+// HousekeepingTimeout is transaction_timeout of a transaction run under [WithHousekeeping] (the start's declaration, the hourly purges and prunes,
+// the erase pass, the file sweep, the outbox runners): work no client waits for, which has no deadline of its own. A request has its own, the
+// time left to its deadline.
 const HousekeepingTimeout = time.Minute
+
+type housekeepingKey struct{}
+
+// WithHousekeeping is ctx for the work of the app that no client waits for: every [Run] under it that has no explicit RunOptions.Timeout is bound
+// to HousekeepingTimeout, or to the time left to the deadline of ctx when that is shorter. A context with neither has no transaction_timeout of
+// its own (a write of a program that gave no deadline is as long as it is, and the role's setting, if any, still holds).
+func WithHousekeeping(ctx context.Context) context.Context {
+	return context.WithValue(ctx, housekeepingKey{}, true)
+}
 
 // txTimeoutCode is SQLSTATE 25P04 (transaction_timeout): the server ended the session because the transaction ran past its bound.
 const txTimeoutCode = "25P04"
 
 // limits are the two server-side bounds of a transaction, as set_config(..., true) calls for withActor's BEGIN: the idle time inside it, and, when
-// bound is positive, its whole length; with a bound of 0 the length is the time left to the deadline of ctx (a request: it ends with its
-// client), else HousekeepingTimeout. A length of 0 would turn the timeout off, so the least is 1 ms.
-func limits(ctx context.Context, idle, bound time.Duration, withLength bool) []string {
+// withLength, its whole length: timeout when that is positive, else the time left to the deadline of ctx (a request: it ends with its client) or
+// HousekeepingTimeout under [WithHousekeeping], whichever is shorter, else none. A length of 0 would turn the timeout off, so the least is 1 ms.
+func limits(ctx context.Context, idle, timeout time.Duration, withLength bool) []string {
 	if idle <= 0 {
 		idle = DefaultIdleInTransaction
 	}
@@ -62,11 +72,19 @@ func limits(ctx context.Context, idle, bound time.Duration, withLength bool) []s
 	if !withLength {
 		return sets
 	}
-	if bound <= 0 {
-		bound = HousekeepingTimeout
-		if d, ok := ctx.Deadline(); ok {
-			bound = time.Until(d)
+	bound, bounded := timeout, timeout > 0
+	if !bounded {
+		if ctx.Value(housekeepingKey{}) != nil {
+			bound, bounded = HousekeepingTimeout, true
 		}
+		if d, ok := ctx.Deadline(); ok {
+			if left := time.Until(d); !bounded || left < bound {
+				bound, bounded = left, true
+			}
+		}
+	}
+	if !bounded {
+		return sets
 	}
 	return append(sets, fmt.Sprintf("set_config('transaction_timeout', '%dms', true)", max((bound+time.Millisecond-1)/time.Millisecond, 1)))
 }
@@ -372,8 +390,9 @@ type RunOptions struct {
 	Budget time.Duration
 	// Idle is idle_in_transaction_session_timeout of each try (local to its transaction); 0 is DefaultIdleInTransaction.
 	Idle time.Duration
-	// Timeout is transaction_timeout of each try (local to its transaction); 0 is the time left to the deadline of the context, else
-	// HousekeepingTimeout. A try that runs past it is ended by the server, and Run answers model.ErrTimeout (with model.ErrContention).
+	// Timeout is transaction_timeout of each try (local to its transaction); 0 is the time left to the deadline of the context, or
+	// HousekeepingTimeout under [WithHousekeeping] when that is shorter, else none. A try that runs past it is ended by the server, and Run
+	// answers model.ErrTimeout (with model.ErrContention).
 	Timeout time.Duration
 }
 
@@ -390,7 +409,8 @@ func WithBudget(ctx context.Context, d time.Duration) context.Context {
 // PostgreSQL's error inside; when the budget ended inside the first try, model.ErrTimeout too), once after 23505 or 23P01 (the second one is returned as PostgreSQL's own error), and never again when the
 // answer to COMMIT was lost (model.ErrOutcomeUnknown). Every BEGIN sets z0.actor from the context's actor, and the two bounds of the transaction
 // (RunOptions.Idle and RunOptions.Timeout, each try with its own: the time left to the deadline of the request, so the server ends a
-// transaction whose client is gone or stalled at the latest when the request would have ended). A try the server ends at its timeout (25P04)
+// transaction whose client is gone or stalled at the latest when the request would have ended; for the app's own background work a minute,
+// [WithHousekeeping]). A try the server ends at its timeout (25P04)
 // is model.ErrTimeout with model.ErrContention, the answer of a first try that outlasted the budget: the API's 503 timeout; at COMMIT it is
 // model.ErrOutcomeUnknown, as any lost answer to it. fn can run many times: it must not
 // hash, sleep or call out. An attempt is judged by the latest error PostgreSQL gave that is not 25P02, as seen through Exec, Query and QueryRow, whatever fn did with it: a swallowed 40001 is run again.

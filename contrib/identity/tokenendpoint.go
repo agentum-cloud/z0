@@ -190,7 +190,7 @@ func (m *Module) clientFailed(r *http.Request, id string) (*client, clientStatus
 // still (core's erase takes it only after erase_after), so a reuse is a hit and ends its family.
 const (
 	refreshRowSQL = `SELECT EXISTS (SELECT 1 FROM token WHERE digest = $1 AND kind = 'refresh')`
-	codeRowSQL    = `SELECT EXISTS (SELECT 1 FROM token WHERE digest = $1 AND kind = 'code')`
+	redeemRowSQL  = `SELECT EXISTS (SELECT 1 FROM token WHERE digest = $1 AND kind = 'code')`
 	tokenRowSQL   = `SELECT EXISTS (SELECT 1 FROM token WHERE digest = $1)` // revoke: the kind is the prefix's, any row of that digest is the token
 	keyRowSQL     = `SELECT EXISTS (SELECT 1 FROM api_keys WHERE digest = $1)`
 )
@@ -314,7 +314,7 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 	}
 	ctx := r.Context()
 	d := digestOf(code)
-	if !m.filterMiss(w, r, &c, codeRowSQL, d) {
+	if !m.filterMiss(w, r, &c, redeemRowSQL, d) {
 		return
 	}
 	var p pair

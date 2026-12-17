@@ -235,7 +235,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	for i := len(c.mw) - 1; i >= 0; i-- {
 		h = c.mw[i](h)
 	}
-	pctx, stop := context.WithCancel(context.Background())
+	pctx, stop := context.WithCancel(postgres.WithHousekeeping(context.Background())) // the purges, the prunes, the erase pass and the file sweep: a minute of transaction each
 	a := &App{timeout: requestTimeout, h: h, store: store, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{}), snap: snap, peers: peersOf(ers), tune: c.tune}
 	a.marks = make(map[string]*handlerMark, len(c.marks))
 	for _, m := range c.marks {
@@ -772,7 +772,7 @@ func startOutbox(s model.Store, api http.Handler, c config, carry func(context.C
 	if len(c.handlers) == 0 {
 		return func() {}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(postgres.WithHousekeeping(context.Background())) // the claim, the end and the purge of a runner
 	var wg sync.WaitGroup
 	for i, h := range c.handlers {
 		for k := range max(h.Runners, 1) {

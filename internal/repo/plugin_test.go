@@ -18,7 +18,7 @@ import (
 var appOptions = map[string]bool{
 	"WithPlugin": true, "WithSeed": true, "WithMiddleware": true, "WithAuth": true, "WithAnonymous": true, "WithPool": true,
 	"WithBasePath": true, "WithSearchFold": true, "WithRequestIDHeader": true, "WithResourceScopes": true, "WithKeyEncryptionKey": true,
-	"WithoutExplorer": true, "WithoutMCP": true,
+	"WithoutExplorer": true, "WithoutMCP": true, "WithIdleInTransactionTimeout": true,
 }
 
 // TestNoModuleOptionIsExported holds that the root exports no option a module could be given beside z0.WithPlugin: the twelve that a plugin

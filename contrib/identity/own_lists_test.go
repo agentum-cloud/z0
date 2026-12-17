@@ -51,6 +51,7 @@ func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *tes
 		}
 		return allowed(ctx, req, p)
 	}
+	m.alsoIn() // the page asks through its read-only transaction
 	page := a.do("GET", "/account", nil).Body.String()
 	if !strings.Contains(page, "Zebra Tool") || !strings.Contains(page, apiRes) || !strings.Contains(page, mcp) || strings.Contains(page, "00000000-0000-4000-8000-0000000000b0") {
 		t.Errorf("the page of the person with a get row for the client:\n%s", page)
@@ -61,6 +62,7 @@ func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *tes
 		}
 		return allowed(ctx, req, p)
 	}
+	m.alsoIn()
 	if page = a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, apiRes) {
 		t.Errorf("the page with no get row for the client shows its name or loses the grant:\n%s", page)
 	}
@@ -75,7 +77,7 @@ func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *tes
 	if w := a.do("GET", "/account", nil); w.Code != http.StatusOK {
 		t.Errorf("the page: %d", w.Code)
 	}
-	// GM3: a deleted client shows no name (the get of the name is without deleted records), and the name is read by the engine's get, never a SQL join.
+	// GM3: a deleted client shows no name (the get of the name is without deleted records), and the name is read by a statement of its own after the question about the get (never a SQL join with the grants: W6-ISO, the page is read-only, and the engine's Tx.Get needs a Do).
 	m.allowed = allowed
 	m.grantsBy(getGate{})
 	allowed = m.allowed
@@ -85,12 +87,13 @@ func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *tes
 		}
 		return allowed(ctx, req, p)
 	}
+	m.alsoIn()
 	exec(t, pool, `UPDATE oauth_clients SET deleted_at = now() WHERE client_id = $1`, c.id)
 	if page = a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, apiRes) {
 		t.Errorf("a deleted client shows its name, or its grant is lost:\n%s", page)
 	}
 	if strings.Contains(grantsSQL, "oauth_clients") {
-		t.Error("grantsOf joins oauth_clients in SQL: the name comes from the engine's get")
+		t.Error("grantsOf joins oauth_clients in SQL: the name comes from its own read, after the get question")
 	}
 }
 

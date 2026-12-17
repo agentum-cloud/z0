@@ -126,8 +126,9 @@ func (c *setConfigs) TraceBatchQuery(ctx context.Context, cn *pgx.Conn, d pgx.Tr
 }
 func (*setConfigs) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
 
-// An app that sets no actor pays no statement in a write; one that does pays one per transaction inside its BEGIN (no round trip of its own), again on each run of a retried write.
-// A read carries its own settings in its BEGIN (the actor rides the same statement), one statement and no round trip of its own.
+// The settings of a transaction ride its BEGIN, one statement and no round trip of its own: since W6-ISO a write carries the two bounds of every
+// transaction (idle_in_transaction_session_timeout, transaction_timeout) whoever acts, so a write with no actor is one such statement, and one that
+// has an actor adds its own settings to the same statement; a retried write pays one per run. A read carries its own settings (and the idle bound) the same way.
 func TestTheActorCostsOneStatementAndNoneWithoutAnActor(t *testing.T) {
 	t.Parallel()
 	rs := Resources()
@@ -137,34 +138,47 @@ func TestTheActorCostsOneStatementAndNoneWithoutAnActor(t *testing.T) {
 		t.Fatal(err)
 	}
 	none := func(pgx.Tx) error { return nil }
-	for i, ctx := range []context.Context{t.Context(), model.WithActor(t.Context(), model.Actor{})} {
-		if s.RunForTest(ctx, none) != nil || s.Do(ctx, func(model.Tx) error { return nil }) != nil || seen.n.Load() != int32(i) {
-			t.Fatalf("a write with no actor: %d statements", seen.n.Load())
+	// cost is how many statements carrying a set_config f runs
+	cost := func(f func() error) int32 {
+		before := seen.n.Load()
+		if err := f(); err != nil {
+			t.Fatal(err)
 		}
-		if s.ViewForTest(ctx, none) != nil || seen.n.Load() != int32(i)+1 {
-			t.Fatalf("a read with no actor: %d statements, want its settings only", seen.n.Load())
+		return seen.n.Load() - before
+	}
+	for _, ctx := range []context.Context{t.Context(), model.WithActor(t.Context(), model.Actor{})} {
+		if n := cost(func() error { return s.RunForTest(ctx, none) }); n != 1 {
+			t.Fatalf("a write with no actor: %d statements, want the one BEGIN that carries its bounds", n)
+		}
+		if n := cost(func() error { return s.Do(ctx, func(model.Tx) error { return nil }) }); n != 1 {
+			t.Fatalf("a Do with no actor: %d statements, want 1", n)
+		}
+		if n := cost(func() error { return s.ViewForTest(ctx, none) }); n != 1 {
+			t.Fatalf("a read with no actor: %d statements, want its settings only", n)
 		}
 	}
 	alice := model.WithActor(t.Context(), model.Actor{ID: "alice"})
-	if err := s.RunForTest(alice, none); err != nil || seen.n.Load() != 3 {
-		t.Errorf("a write: %v, %d statements", err, seen.n.Load())
+	if n := cost(func() error { return s.RunForTest(alice, none) }); n != 1 {
+		t.Errorf("a write: %d statements, want 1 (the actor rides the BEGIN)", n)
 	}
-	if err := s.ViewForTest(alice, none); err != nil || seen.n.Load() != 4 {
-		t.Errorf("a read: %v, %d statements", err, seen.n.Load())
+	if n := cost(func() error { return s.ViewForTest(alice, none) }); n != 1 {
+		t.Errorf("a read: %d statements, want 1", n)
 	}
 	failed := false
-	if err := s.RunForTest(alice, func(pgx.Tx) error {
-		if !failed {
-			failed = true
-			return &pgconn.PgError{Code: "40001"}
-		}
-		return nil
-	}); err != nil || seen.n.Load() != 6 {
-		t.Errorf("a write run twice: %v, %d statements", err, seen.n.Load())
+	if n := cost(func() error {
+		return s.RunForTest(alice, func(pgx.Tx) error {
+			if !failed {
+				failed = true
+				return &pgconn.PgError{Code: "40001"}
+			}
+			return nil
+		})
+	}); n != 2 {
+		t.Errorf("a write run twice: %d statements, want 2", n)
 	}
-	// a request id with no actor is one statement too, in the BEGIN (the key of the audit trigger)
-	if err := s.RunForTest(model.WithRequestID(t.Context(), "req-1"), none); err != nil || seen.n.Load() != 7 {
-		t.Errorf("a write with a request id and no actor: %v, %d statements", err, seen.n.Load())
+	// a request id with no actor is in the same BEGIN (the key of the audit trigger)
+	if n := cost(func() error { return s.RunForTest(model.WithRequestID(t.Context(), "req-1"), none) }); n != 1 {
+		t.Errorf("a write with a request id and no actor: %d statements", n)
 	}
 	if seen.apart.Load() != 0 {
 		t.Errorf("%d statements set the actor apart from the BEGIN", seen.apart.Load())
