@@ -29,7 +29,8 @@ func digestField(name string) *z0.FieldBuilder {
 // Token is a row of the tokens of the module (the table token): an access, a refresh or a code token of a login or a client, a browser
 // session, the pending second step of a login (mfa) and the challenge of a forced enrolment (enrol). A token is found by its digest only. Its
 // end is its soft delete (deleted_at: a revoke, a rotation's use, the cut, a logout, a cascade and the hourly prune of the expired ones), which
-// every verifier reads (identity.session_live), and nothing restores it; core's retention erases it after erase_after@token.
+// every verifier reads (identity.session_live), and nothing restores it; core's retention erases it after erase_after@token and
+// never before its expires_at (a used refresh row stays until its end, so its replay still revokes the family).
 // Law: IdentityPredicates.cascade_is_revoke
 type Token struct {
 	z0.Schema

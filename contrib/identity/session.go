@@ -568,7 +568,8 @@ func (m *Module) prune(ctx context.Context) (total int64, err error) {
 	})
 	rows := []struct{ name, query string }{
 		// a token that expired is ended (soft-deleted), never removed: it leaves the table only by core's erase after erase_after@token, so a used
-		// refresh row is kept for the reuse check until its family's end (P1b Go-must 8, Tokens.erase_window_keeps_reuse)
+		// refresh row is kept for the reuse check until its own expires_at: core's retention never erases a Private row before it (P1b Go-must 8,
+		// Tokens.erase_window_keeps_reuse; TestAPrivateRowIsKeptUntilItsExpiresAt)
 		{"tokens", `UPDATE token SET ` + endStamp + ` WHERE expires_at <= now() AND deleted_at IS NULL`},
 		// a proof of a door whose end has passed is refused by its own end: its digest is no more needed
 		{"proofs", `DELETE FROM proof_used WHERE expires_at <= now()`},

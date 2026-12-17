@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -895,6 +896,13 @@ func TestARefreshIsJudgedAgainByTheClientAndTheGrant_Spec_RFC6749_6_RFC9700_4_14
 
 func s2(v any) string { s, _ := v.(string); return s }
 
+// outOfLoad says a write gave up for want of room or time, nothing written: z0.ErrContention (the retry budget is spent) or PostgreSQL's class 53
+// (insufficient resources, as 53200 when the SSI bookkeeping is full under a parallel gate). The caller asks again.
+func outOfLoad(err error) bool {
+	var pe *pgconn.PgError
+	return errors.Is(err, z0.ErrContention) || errors.As(err, &pe) && strings.HasPrefix(pe.Code, "53")
+}
+
 func TestARevokeRacingARefreshLeavesNothingLive(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
@@ -913,10 +921,12 @@ func TestARevokeRacingARefreshLeavesNothingLive(t *testing.T) {
 			defer wg.Done()
 			// The contract of a write that PostgreSQL would not serialize inside its time budget is z0.ErrContention, "nothing was ended,
 			// try again" (a 503 the client retries): under the load of the parallel gate one round can spend the budget. The revoke is
-			// asked again, as the client would, and what is asserted is what a revoke that SUCCEEDED leaves.
+			// asked again, as the client would, and what is asserted is what a revoke that SUCCEEDED leaves. The revoke returns every
+			// failure to its caller (revokeAs: "NOT ended", the error wrapped), so a try that gave up left nothing half done: the same
+			// holds for PostgreSQL running out of SSI bookkeeping under the load (SQLSTATE 53200, class 53), which only a retry answers.
 			var err error
 			for try := 0; try < 10; try++ {
-				if _, err = m.RevokeGrant(ctx, uid, c.id); !errors.Is(err, z0.ErrContention) {
+				if _, err = m.RevokeGrant(ctx, uid, c.id); !outOfLoad(err) {
 					break
 				}
 			}
@@ -927,7 +937,7 @@ func TestARevokeRacingARefreshLeavesNothingLive(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			// a refresh that lost to the budget changed nothing: the revoke ends the family either way
-			if _, _, err := m.rotate(ctx, rt, "", c.id, nil, false); err != nil && !errors.Is(err, z0.ErrContention) {
+			if _, _, err := m.rotate(ctx, rt, "", c.id, nil, false); err != nil && !outOfLoad(err) {
 				t.Error(err)
 			}
 		}()

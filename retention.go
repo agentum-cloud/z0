@@ -140,6 +140,28 @@ func (a *App) retentionGroups(names []string) [][]string {
 	return out
 }
 
+// expires says the pass keeps the rows of resource until their expires_at: a Private resource with a required Time field expires_at (a token's
+// end: a used refresh row is kept until it, so its replay revokes the family). A row of such a resource is erased only when both its erase_after
+// and its expires_at have passed.
+func (a *App) expires(resource string) bool {
+	r := a.peers[resource]
+	if !r.Private {
+		return false
+	}
+	return slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Name == "expires_at" && f.Type == model.Time && !f.Optional })
+}
+
+// instant is the time a stored record holds in a Time field: the zero time when it holds none.
+func instant(v any) (at time.Time) {
+	switch v := v.(type) {
+	case time.Time:
+		return v
+	case string:
+		at, _ = time.Parse(time.RFC3339, v)
+	}
+	return at
+}
+
 // erase erases the due deleted records of the group g, a round at a time: the seeds of a round are the oldest deleted records of each
 // resource past their window, and the transaction erases them with all that names them. It stops at a round that erases nothing (every seed held:
 // the rows refuse it, a run names it, or a record that names it is not yet due) or that the database refuses (ErrStillNamed: a record outside the
@@ -147,14 +169,8 @@ func (a *App) retentionGroups(names []string) [][]string {
 func (a *App) erase(ctx context.Context, g []string, win map[string]time.Duration, now time.Time) error {
 	cutoff := func(res string) time.Duration { return max(win[res], retentionFloor) }
 	due := func(res string, rec model.Record) bool {
-		var at time.Time
-		switch v := rec["deleted_at"].(type) {
-		case time.Time:
-			at = v
-		case string:
-			at, _ = time.Parse(time.RFC3339, v)
-		}
-		return win[res] > 0 && !at.IsZero() && !at.After(now.Add(-cutoff(res)))
+		return win[res] > 0 && !instant(rec["deleted_at"]).IsZero() && !instant(rec["deleted_at"]).After(now.Add(-cutoff(res))) &&
+			(!a.expires(res) || !instant(rec["expires_at"]).After(now))
 	}
 	auth := AsHandler(Handler{mark: a.marks[retentionHandler]})
 	for range retentionRounds {
@@ -165,8 +181,12 @@ func (a *App) erase(ctx context.Context, g []string, win map[string]time.Duratio
 				if win[res] <= 0 {
 					continue
 				}
+				filters := []model.Where{{Field: "deleted_at", Type: model.Time, Cmp: model.Lte, Value: model.TimeText(now.Add(-cutoff(res)))}}
+				if a.expires(res) { // a row whose expires_at is still ahead stays (a head of rows that stay would hide the newer ones)
+					filters = append(filters, model.Where{Field: "expires_at", Type: model.Time, Cmp: model.Lte, Value: model.TimeText(now)})
+				}
 				recs, err := tx.List(res, model.Query{
-					Filters:   []model.Where{{Field: "deleted_at", Type: model.Time, Cmp: model.Lte, Value: model.TimeText(now.Add(-cutoff(res)))}},
+					Filters:   filters,
 					SortField: "deleted_at", SortType: model.Time, Limit: retentionBatch, IncludeDeleted: true,
 				})
 				if err != nil {

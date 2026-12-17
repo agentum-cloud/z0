@@ -448,3 +448,43 @@ func TestKeepForIsTheOnlyDeleter(t *testing.T) {
 		t.Errorf("a request's erase of a deleted trail row: %d %s, want 403", c, b)
 	}
 }
+
+// ExpiringTally is a Private resource with a required expires_at, as a token is: the pass keeps a row of it until that instant.
+type ExpiringTally struct{ Schema }
+
+func (ExpiringTally) Private() bool   { return true }
+func (ExpiringTally) Plural() string  { return "tally" }
+func (ExpiringTally) Fields() []Field { return []Field{Time("expires_at")} }
+
+func init() { rowsOf[reflect.TypeOf(ExpiringTally{})] = "[" + allowRow + "]" }
+
+// Law: Reference.due_closure_erasable. A Private row with a required expires_at is not erased before it, though it was deleted past erase_after and
+// the floor (a used refresh token stays until its end, so its replay still revokes the family); a row whose expires_at has passed is erased by the
+// same pass.
+func TestAPrivateRowIsKeptUntilItsExpiresAt(t *testing.T) {
+	t.Parallel()
+	a, _, pool := retWorld(t, []Interface{ExpiringTally{}}, map[string]string{"z0.data.erase_after@tally": day1})
+	put := func(expires string) string {
+		var id string
+		err := pool.QueryRow(t.Context(), `INSERT INTO tally (id, version, created_at, updated_at, expires_at, deleted_at)
+			VALUES (gen_random_uuid(), 1, now(), now(), now() + $1::interval, now() - interval '9 days') RETURNING id`, expires).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	ahead, ended := put("1 day"), put("-1 hour")
+	var log bytes.Buffer
+	a.retain(t.Context(), &log)
+	if rowCount(t, pool, "tally", ahead) != 1 {
+		t.Errorf("a row whose expires_at is ahead was erased: %s", log.String())
+	}
+	if rowCount(t, pool, "tally", ended) != 0 {
+		t.Errorf("a row whose expires_at has passed stayed: %s", log.String())
+	}
+	execSQL(t, pool, `UPDATE tally SET expires_at = now() - interval '1 minute' WHERE id = $1`, ahead)
+	a.retain(t.Context(), &log)
+	if rowCount(t, pool, "tally", ahead) != 0 {
+		t.Errorf("the row stayed after its expires_at: %s", log.String())
+	}
+}
