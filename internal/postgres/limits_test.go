@@ -90,19 +90,29 @@ func TestRunLevelsAreTheOptions(t *testing.T) {
 func TestATransactionLeftIdleIsEndedByTheServer(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, Resources())
-	var gone error
+	ctx := context.Background()
 	start := time.Now()
-	err := postgres.Run(context.Background(), pool, postgres.RunOptions{Idle: 300 * time.Millisecond}, func(tx pgx.Tx) error {
-		if _, e := tx.Exec(context.Background(), `SELECT 1`); e != nil {
+	err := postgres.Run(ctx, pool, postgres.RunOptions{Idle: 300 * time.Millisecond}, func(tx pgx.Tx) error {
+		var pid int
+		if e := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); e != nil {
 			return e
 		}
-		time.Sleep(1500 * time.Millisecond) // the code of the app stalls with the transaction open
-		_, gone = tx.Exec(context.Background(), `SELECT 1`)
-		return gone
+		// the code of the app stalls with the transaction open: wait, with a deadline, until the server has ended the session
+		for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			var n int
+			if e := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE pid = $1`, pid).Scan(&n); e != nil {
+				return e
+			}
+			if n == 0 {
+				break
+			}
+		}
+		_, e := tx.Exec(ctx, `SELECT 1`)
+		return e
 	})
 	pe, ok := errors.AsType[*pgconn.PgError](err)
 	if !ok || pe.Code != "25P03" {
-		t.Fatalf("a transaction idle for 1.5 s with a bound of 0.3 s: %v, want PostgreSQL's 25P03", err)
+		t.Fatalf("a transaction idle past a bound of 0.3 s: %v, want PostgreSQL's 25P03", err)
 	}
 	if time.Since(start) > 10*time.Second {
 		t.Errorf("took %v", time.Since(start))
