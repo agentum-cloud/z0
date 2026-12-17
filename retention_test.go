@@ -463,7 +463,7 @@ func init() { rowsOf[reflect.TypeOf(ExpiringTally{})] = "[" + allowRow + "]" }
 // same pass.
 func TestAPrivateRowIsKeptUntilItsExpiresAt(t *testing.T) {
 	t.Parallel()
-	a, _, pool := retWorld(t, []Interface{ExpiringTally{}}, map[string]string{"z0.data.erase_after@tally": day1})
+	a, _, pool := retWorld(t, []Interface{ExpiringTally{}}, map[string]string{"z0.data.erase_after@expiring_tally": day1})
 	put := func(expires string) string {
 		var id string
 		err := pool.QueryRow(t.Context(), `INSERT INTO tally (id, version, created_at, updated_at, expires_at, deleted_at)
