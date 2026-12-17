@@ -41,17 +41,27 @@ func RetryFor(d time.Duration) TxOption {
 	return TxOption{func(o *postgres.RunOptions) { o.Budget = d }}
 }
 
-// Serializable runs fn in one transaction of pool the way z0 runs every write of its own (Experimental, PostgreSQL only): at SERIALIZABLE,
-// again from the start after a serialization failure or a deadlock (SQLSTATE 40001, 40P01) with a short random pause while [RetryFor] lasts,
+// Serializable runs fn in one transaction of pool the way z0 runs a write that decides by reading across rows (Experimental, PostgreSQL only): at
+// SERIALIZABLE (a write that reads nothing it decides by, or a page that writes nothing, chooses its own level: [ReadOnlyTx] is the second; the
+// module names the anomaly each choice rules out), again from the start after a serialization failure or a deadlock (SQLSTATE 40001, 40P01) with
+// a short random pause while [RetryFor] lasts,
 // then [ErrContention]; once after a unique or exclusion violation (23505, 23P01), so that the run sees the row the other writer made, and
 // then PostgreSQL's own error; and never again when the answer to COMMIT was lost ([ErrOutcomeUnknown]). Whatever fn writes is in the
 // transaction. When ctx carries an actor (a request of the app that was authenticated), the transaction sets the setting z0.actor to its id,
 // local to the transaction, as core's writes do, for a trigger or a row-level security policy of the app; a context with no actor sets none.
+// Every run also sets, local to its transaction, idle_in_transaction_session_timeout (5 s, or [WithIdleInTransactionTimeout]) and
+// transaction_timeout (the time left to the deadline of ctx, else a minute): past the second the server ends the session and the run is
+// [ErrTimeout] with [ErrContention] (the API's 503 timeout).
 //
 // fn can run many times: it must not hash, sleep, send a message or keep a result outside itself that a run again would not reset. For a
 // module that writes with its own SQL; a module that writes core's resources does so through [Do], so that a run again leaves the outbox rows once. An attempt is judged by the latest error PostgreSQL gave that is not 25P02, as seen through Exec, Query and QueryRow, whatever fn did with it.
 func Serializable(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error, opts ...TxOption) error {
 	var o postgres.RunOptions
+	if a, _ := ctx.Value(appKey{}).(*App); a != nil { // the idle bound the app was given
+		if st, ok := a.store.(*postgres.Store); ok {
+			o.Idle = st.IdleTimeout
+		}
+	}
 	for _, opt := range opts {
 		if opt.apply != nil { // the zero TxOption changes nothing
 			opt.apply(&o)

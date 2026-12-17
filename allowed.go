@@ -32,6 +32,8 @@ var ErrUndetermined = model.ErrUndetermined
 // ask", which is never a yes (Experimental). It executes nothing and returns no context, so p never becomes the actor
 // of anything the caller does: it is for a module that has authenticated a person by a channel z0 does not see (a cookie page), or that
 // must judge an authority it stored (a step of a flow), and not a way to act as p. A rule cannot ask (a question inside a question is refused).
+// A question whose answer decides a write of a transaction of the module's own is asked with [AllowedIn] on that transaction, so that the
+// write and the question are serialized together (its contract is in its doc and in docs/stability.md).
 // A Hook may ask from several goroutines: its questions and its own reads go one at a time over the one connection of the transaction. A rule
 // that asks reads through the transaction it is asked in (it takes no second connection); a handler or a public page, which holds none,
 // reads in a snapshot of its own. A rule must ask from the goroutine it is called on: the Reader a rule is given, which its question reads
@@ -82,6 +84,12 @@ func Allowed(ctx context.Context, req Request, p Principal) error {
 // so, because a question read in another snapshot can be stale when the write commits, and because a transaction that holds a connection and
 // waits for a second one blocks a pool smaller than the writers that wait (n concurrent callers on a pool of n deadlock). The question, the
 // context, the principal and every answer are those of [Allowed]. The context must be one of an app.
+//
+// The contract (Experimental, docs/stability.md, "AllowedIn"): tx is a transaction of the app's own pool (the one [Serializable] or a
+// [Do] opened: a transaction of another pool or database reads another database's rows); it is SERIALIZABLE when the answer decides a write
+// of the same transaction (at REPEATABLE READ the question and the write can both commit next to a writer that takes the allowance away: write
+// skew), and REPEATABLE READ READ ONLY when it decides only what a read shows; and it is used from one goroutine, as the pgx transaction is. A nil tx
+// is a refusal (an error that matches [ErrForbidden]), never a panic.
 // Law: SessionAsk.asked_keeps_cut
 func AllowedIn(ctx context.Context, tx pgx.Tx, req Request, p Principal) error {
 	a, _ := ctx.Value(appKey{}).(*App)
@@ -89,7 +97,7 @@ func AllowedIn(ctx context.Context, tx pgx.Tx, req Request, p Principal) error {
 	if a != nil {
 		st, _ = a.store.(*postgres.Store) // the store New made: a test may wrap it, and then asks no AllowedIn
 	}
-	if st == nil {
+	if st == nil || tx == nil {
 		return &model.Refusal{Resource: req.Resource}
 	}
 	reads := st.On(ctx, tx)

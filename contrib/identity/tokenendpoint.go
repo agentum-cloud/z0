@@ -182,6 +182,64 @@ func (m *Module) clientFailed(r *http.Request, id string) (*client, clientStatus
 	return nil, clientBad, 0
 }
 
+// The rows a token endpoint (and /revoke) looks for before any write. A presented token, code or key that is no row at all (a guess: 256 bits) must not
+// begin a SERIALIZABLE transaction: a stranger needs no client, no account and no secret to send them, and each committed one stays tracked by
+// PostgreSQL's SSI while an older transaction is open (the flood of the throttle's attempts, 18.8-P1b). One plain point read on the pool settles it, and
+// answers a miss as today's transaction did. A hit goes on into the transaction, which reads the row itself: the point read is only a filter, so a row
+// that was there at the read and is gone or changed in the transaction is handled by the transaction as before. A rotated, used or ended token is a row
+// still (core's erase takes it only after erase_after), so a reuse is a hit and ends its family.
+const (
+	refreshRowSQL = `SELECT EXISTS (SELECT 1 FROM token WHERE digest = $1 AND kind = 'refresh')`
+	codeRowSQL    = `SELECT EXISTS (SELECT 1 FROM token WHERE digest = $1 AND kind = 'code')`
+	tokenRowSQL   = `SELECT EXISTS (SELECT 1 FROM token WHERE digest = $1)` // revoke: the kind is the prefix's, any row of that digest is the token
+	keyRowSQL     = `SELECT EXISTS (SELECT 1 FROM api_keys WHERE digest = $1)`
+)
+
+// hasRow runs the point read q (one of the rows above) for digest.
+func (m *Module) hasRow(ctx context.Context, q, digest string) (found bool, err error) {
+	err = m.pool.QueryRow(ctx, q, digest).Scan(&found)
+	return found, err
+}
+
+// filterMiss is the filter of /token: true when the row q names exists, so the request goes on into its transaction. A miss is answered here, 400
+// invalid_grant, as the transaction answered it, and counted ([Module.countMiss]); false is returned after the answer.
+func (m *Module) filterMiss(w http.ResponseWriter, r *http.Request, c *client, q, digest string) bool {
+	switch ok, err := m.hasRow(r.Context(), q, digest); {
+	case err != nil:
+		unavailable(w, err)
+	case !ok:
+		if m.countMiss(w, r, c) {
+			oauthError(w, http.StatusBadRequest, "invalid_grant")
+		}
+	default:
+		return true
+	}
+	return false
+}
+
+// countMiss counts a token or a code that is no row at all, when the presenter holds no secret of its own: a login's family (no client) by the address
+// ([Module.countNothing]), a public client (its id is public, so any stranger may name it) by the pair (client, address) and by the address, as a
+// failed secret is ([Module.clientFailed]). A confidential client proved a secret and is not counted, as before. It answers 429 over the limit and
+// 503 when it cannot count, and returns false then. A hit is never counted: a real redemption or rotation is never refused for throttling.
+func (m *Module) countMiss(w http.ResponseWriter, r *http.Request, c *client) bool {
+	switch {
+	case c == nil:
+		return m.countNothing(w, r, "")
+	case c.method != authNone:
+		return true
+	}
+	switch _, st, wait := m.clientFailed(r, c.id); st {
+	case clientThrottled:
+		w.Header().Set("Retry-After", retryAfter(wait))
+		oauthError(w, http.StatusTooManyRequests, "temporarily_unavailable")
+	case clientErr:
+		unavailable(w, errors.New("the miss could not be counted"))
+	default:
+		return true
+	}
+	return false
+}
+
 func (m *Module) refreshGrant(w http.ResponseWriter, r *http.Request, c *client, f url.Values) {
 	if len(f["refresh_token"]) != 1 || len(f["resource"]) > 1 || len(f["scope"]) > 1 {
 		oauthError(w, http.StatusBadRequest, "invalid_request")
@@ -197,6 +255,9 @@ func (m *Module) refreshGrant(w http.ResponseWriter, r *http.Request, c *client,
 			return
 		}
 		oauthError(w, http.StatusBadRequest, "invalid_grant")
+		return
+	}
+	if !m.filterMiss(w, r, c, refreshRowSQL, digestOf(rt)) {
 		return
 	}
 	clientID := ""
@@ -253,6 +314,9 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 	}
 	ctx := r.Context()
 	d := digestOf(code)
+	if !m.filterMiss(w, r, &c, codeRowSQL, d) {
+		return
+	}
 	var p pair
 	won := false
 	var in idInput            // what the ID token is made of, kept from the transaction that redeemed the code (signing waits for its commit)

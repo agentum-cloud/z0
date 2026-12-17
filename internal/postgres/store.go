@@ -2,10 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package postgres is the PostgreSQL Store of z0. Its tables are the ones
-// migrate.DDL writes. Every write transaction runs at SERIALIZABLE and is run again
-// when PostgreSQL asks for it. The one exception is the outbox: the claim, the end and the purge of z0_outbox rows, Requeue and Discard, and
-// the heartbeat, the leave and the prune of the registry z0_outbox_instances run at READ COMMITTED (Store.ReadCommitted,
-// RunOptions.ReadCommitted), and no SERIALIZABLE transaction reads either table.
+// migrate.DDL writes. The isolation of a transaction is chosen for its case (Calvin, 2026-12-17): each choice names the anomaly it rules
+// out and has a test. A write that reads across rows to decide (every write of a request, a flow step, a retention erase, the start's
+// declaration, a module's issue of tokens) runs at SERIALIZABLE and is run again when PostgreSQL asks for it: Store.Do and DoRaw, Run by
+// default. A read (Store.View) and a write that decides nothing, such as a count, run at REPEATABLE READ READ ONLY (Run with
+// RunOptions.ReadOnly). A write that reads nothing it decides by runs at READ COMMITTED (Store.ReadCommitted, RunOptions.ReadCommitted):
+// the claim, the end and the purge of z0_outbox rows, Requeue and Discard, and the heartbeat, the leave and the prune of the registry
+// z0_outbox_instances; no SERIALIZABLE transaction reads either table, and a test keeps it so. Every transaction Run and View begin also
+// carries two bounds, local to the transaction (so they hold behind a pooler): idle_in_transaction_session_timeout and
+// transaction_timeout (see Run).
 package postgres
 
 import (
@@ -33,6 +38,39 @@ import (
 // value is tuning.
 const RetryBudget = 2 * time.Second
 
+// DefaultIdleInTransaction is idle_in_transaction_session_timeout of every transaction z0 begins, unless the app says otherwise (Store.IdleTimeout,
+// z0.WithIdleInTransactionTimeout). z0 waits on its own transaction only for Go code between two statements (a compile, a Hook, sealing,
+// encoding), which takes milliseconds; 5 s fires for a Hook that calls out, a stopped debugger or a starved pod, and ends the session (FATAL
+// 25P03) so that the locks and the old snapshot it holds do not stay. At 1 s a CPU-throttled pod fails by chance; at 30 s it protects little.
+const DefaultIdleInTransaction = 5 * time.Second
+
+// HousekeepingTimeout is transaction_timeout of a transaction whose context has no deadline (the start's declaration, the hourly purges and
+// prunes, the erase pass, the outbox runners): a request has its own, the time left to its deadline.
+const HousekeepingTimeout = time.Minute
+
+// txTimeoutCode is SQLSTATE 25P04 (transaction_timeout): the server ended the session because the transaction ran past its bound.
+const txTimeoutCode = "25P04"
+
+// limits are the two server-side bounds of a transaction, as set_config(..., true) calls for withActor's BEGIN: the idle time inside it, and, when
+// bound is positive, its whole length; with a bound of 0 the length is the time left to the deadline of ctx (a request: it ends with its
+// client), else HousekeepingTimeout. A length of 0 would turn the timeout off, so the least is 1 ms.
+func limits(ctx context.Context, idle, bound time.Duration, withLength bool) []string {
+	if idle <= 0 {
+		idle = DefaultIdleInTransaction
+	}
+	sets := []string{fmt.Sprintf("set_config('idle_in_transaction_session_timeout', '%dms', true)", max(idle.Milliseconds(), 1))}
+	if !withLength {
+		return sets
+	}
+	if bound <= 0 {
+		bound = HousekeepingTimeout
+		if d, ok := ctx.Deadline(); ok {
+			bound = time.Until(d)
+		}
+	}
+	return append(sets, fmt.Sprintf("set_config('transaction_timeout', '%dms', true)", max((bound+time.Millisecond-1)/time.Millisecond, 1)))
+}
+
 // Store keeps the records of the resources it was built with.
 type Store struct {
 	pool   *pgxpool.Pool
@@ -41,6 +79,9 @@ type Store struct {
 
 	// ListTimeout is the statement_timeout of every read, asked with the context of the request (a Live setting of the app); nil is DefaultListTimeout.
 	ListTimeout func(context.Context) time.Duration
+
+	// IdleTimeout is idle_in_transaction_session_timeout of every transaction of the Store (set local to it); 0 is DefaultIdleInTransaction.
+	IdleTimeout time.Duration
 
 	// PathDepth is K, the most steps a path walks, asked with the context of the request (a setting of the app); nil is model.DefaultPathDepth.
 	PathDepth func(context.Context) int
@@ -227,9 +268,9 @@ func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 	}
 	// no JIT (a compile that costs more than a bounded list), a plan for the values of this request (a cached generic plan misjudges a
 	// list bound to one actor), and a limit on the statement: a slow list holds a pool connection, so it slows the whole app
-	opts.BeginQuery = withActor(ctx, begin,
+	opts.BeginQuery = withActor(ctx, begin, append(limits(ctx, s.IdleTimeout, 0, false),
 		"set_config('jit', 'off', true)", "set_config('plan_cache_mode', 'force_custom_plan', true)",
-		fmt.Sprintf("set_config('statement_timeout', '%dms', true)", timeout.Milliseconds()))
+		fmt.Sprintf("set_config('statement_timeout', '%dms', true)", timeout.Milliseconds()))...)
 	err := pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
 		return fn(&pgTx{ctx: ctx, s: s, q: tx})
 	})
@@ -306,6 +347,9 @@ func (s *Store) run(ctx context.Context, fn func(tx pgx.Tx) error) error {
 }
 
 func (s *Store) runWith(ctx context.Context, o RunOptions, fn func(tx pgx.Tx) error) error {
+	if o.Idle == 0 {
+		o.Idle = s.IdleTimeout
+	}
 	err := Run(ctx, s.pool, o, fn)
 	if errors.Is(err, model.ErrContention) || errors.Is(err, model.ErrOutcomeUnknown) {
 		return err
@@ -316,15 +360,21 @@ func (s *Store) runWith(ctx context.Context, o RunOptions, fn func(tx pgx.Tx) er
 	return err
 }
 
-// RunOptions are the two things a caller of [Run] may change.
+// RunOptions are what a caller of [Run] may change.
 type RunOptions struct {
 	// ReadOnly runs fn as REPEATABLE READ READ ONLY, which cannot abort and waits for nothing: a read of one snapshot that still carries z0.actor.
 	ReadOnly bool
-	// ReadCommitted runs fn at READ COMMITTED, for the outbox rows alone (Store.ReadCommitted); the retry of a deadlock and the outcome-unknown rule stay.
+	// ReadCommitted runs fn at READ COMMITTED, for a write that reads nothing it decides by: the outbox rows and the registry of the instances
+	// (Store.ReadCommitted); the retry of a deadlock and the outcome-unknown rule stay.
 	ReadCommitted bool
 	// Budget is how long a failed serialization is run again; 0 is the budget the context carries ([WithBudget]: the start's), else RetryBudget.
 	// The context's deadline cuts it.
 	Budget time.Duration
+	// Idle is idle_in_transaction_session_timeout of each try (local to its transaction); 0 is DefaultIdleInTransaction.
+	Idle time.Duration
+	// Timeout is transaction_timeout of each try (local to its transaction); 0 is the time left to the deadline of the context, else
+	// HousekeepingTimeout. A try that runs past it is ended by the server, and Run answers model.ErrTimeout (with model.ErrContention).
+	Timeout time.Duration
 }
 
 type budgetKey struct{}
@@ -335,10 +385,14 @@ func WithBudget(ctx context.Context, d time.Duration) context.Context {
 	return context.WithValue(ctx, budgetKey{}, d)
 }
 
-// Run is the one SERIALIZABLE retry rule of z0, for the Store and for a module that writes with its own SQL (z0.Serializable): it runs fn in a
-// transaction at SERIALIZABLE, again after 40001 or 40P01 with a short random pause while the budget lasts (then model.ErrContention, with
+// Run is the one retry rule of z0's transactions, for the Store and for a module that writes with its own SQL (z0.Serializable): it runs fn in a
+// transaction at SERIALIZABLE (REPEATABLE READ READ ONLY or READ COMMITTED, as o says), again after 40001 or 40P01 with a short random pause while the budget lasts (then model.ErrContention, with
 // PostgreSQL's error inside; when the budget ended inside the first try, model.ErrTimeout too), once after 23505 or 23P01 (the second one is returned as PostgreSQL's own error), and never again when the
-// answer to COMMIT was lost (model.ErrOutcomeUnknown). Every BEGIN sets z0.actor from the context's actor. fn can run many times: it must not
+// answer to COMMIT was lost (model.ErrOutcomeUnknown). Every BEGIN sets z0.actor from the context's actor, and the two bounds of the transaction
+// (RunOptions.Idle and RunOptions.Timeout, each try with its own: the time left to the deadline of the request, so the server ends a
+// transaction whose client is gone or stalled at the latest when the request would have ended). A try the server ends at its timeout (25P04)
+// is model.ErrTimeout with model.ErrContention, the answer of a first try that outlasted the budget: the API's 503 timeout; at COMMIT it is
+// model.ErrOutcomeUnknown, as any lost answer to it. fn can run many times: it must not
 // hash, sleep or call out. An attempt is judged by the latest error PostgreSQL gave that is not 25P02, as seen through Exec, Query and QueryRow, whatever fn did with it: a swallowed 40001 is run again.
 func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.Tx) error) error {
 	serial, unique := 0, 0
@@ -353,15 +407,16 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
-	opts := pgx.TxOptions{IsoLevel: pgx.Serializable, BeginQuery: withActor(ctx, "BEGIN ISOLATION LEVEL SERIALIZABLE")}
+	opts, begin := pgx.TxOptions{IsoLevel: pgx.Serializable}, "BEGIN ISOLATION LEVEL SERIALIZABLE"
 	switch {
 	case o.ReadOnly:
-		opts = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly, BeginQuery: withActor(ctx, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")}
+		opts, begin = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
 	case o.ReadCommitted:
-		opts = pgx.TxOptions{IsoLevel: pgx.ReadCommitted, BeginQuery: withActor(ctx, "BEGIN ISOLATION LEVEL READ COMMITTED")}
+		opts, begin = pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, "BEGIN ISOLATION LEVEL READ COMMITTED"
 	}
 	for {
-		committing := false // fn is done: what fails next is COMMIT
+		opts.BeginQuery = withActor(ctx, begin, limits(ctx, o.Idle, o.Timeout, true)...) // each try: the time left to the deadline is shorter
+		committing := false                                                              // fn is done: what fails next is COMMIT
 		kept := &keepLatest{}
 		err := pgx.BeginTxFunc(ctx, pool, opts, func(tx pgx.Tx) error {
 			kept.Tx = tx
@@ -388,6 +443,8 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 			return err
 		}
 		switch pe.Code {
+		case txTimeoutCode: // the server ended the session at the bound of this transaction: nothing of it is written (a COMMIT it ended is above)
+			return fmt.Errorf("%w: %w: %w", model.ErrTimeout, model.ErrContention, err)
 		case "40001", "40P01":
 			// a short random pause, longer each time, so the writers that clashed do not clash again at once
 			serial++

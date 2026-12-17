@@ -52,13 +52,16 @@ const grantsSQL = `SELECT g.id::text, g.client_id, coalesce(g.oauth_client_id::t
 	WHERE g.actor_id = $1 AND g.revoked_at IS NULL AND g.deleted_at IS NULL
 	GROUP BY g.id ORDER BY g.created_at DESC LIMIT $2`
 
-// grantsOf lists, in the Do of tx, the grants of who the rows let them get, newest first, one row for each client and resource (a unique index allows one
-// live grant for each pair). The candidates are the person's own (a narrowing, never a grant of another), each kept when the get of that grant is allowed;
-// the client's name and source are shown when the get of the client the edge names is allowed, read in the same transaction (Law: OwnLists.person_list_exact,
-// OwnLists.join_iff). The mask `fields` of the rows is not applied: the page asks yes or no (z0.Allowed); a masked read as a person is deferred (RT91, D1).
-func (m *Module) grantsOf(tx z0.Tx, who z0.Principal) ([]app, error) {
-	ctx := tx.Context()
-	rows, err := tx.SQL().Query(ctx, grantsSQL, who.Actor, maxApps)
+// clientNameSQL is the name and source of a live client, read raw (the rows' yes or no is asked before: the page applies no mask).
+const clientNameSQL = `SELECT coalesce(name, ''), coalesce(source, '') FROM oauth_clients WHERE id = $1 AND deleted_at IS NULL`
+
+// grantsOf lists, in tx (a read-only transaction: the page writes nothing), the grants of who the rows let them get, newest first, one row for each client
+// and resource (a unique index allows one live grant for each pair). The candidates are the person's own (a narrowing, never a grant of another), each kept
+// when the get of that grant is allowed; the client's name and source are shown when the get of the client the edge names is allowed, every question and read
+// on tx, at its one snapshot (Law: OwnLists.person_list_exact, OwnLists.join_iff). The mask `fields` of the rows is not applied: the page asks yes or no
+// (z0.AllowedIn); a masked read as a person is deferred (RT91, D1).
+func (m *Module) grantsOf(ctx context.Context, tx pgx.Tx, who z0.Principal) ([]app, error) {
+	rows, err := tx.Query(ctx, grantsSQL, who.Actor, maxApps)
 	if err != nil {
 		return nil, err
 	}
@@ -78,13 +81,12 @@ func (m *Module) grantsOf(tx z0.Tx, who z0.Principal) ([]app, error) {
 	}
 	out := []app{}
 	for i, a := range apps {
-		if !m.mayManage(ctx, who, z0.OpGet, map[string]any{"id": a.ID}) {
+		if !m.permitsIn(ctx, tx, z0.Request{Resource: "oauth_grant", Op: z0.OpGet, Old: map[string]any{"id": a.ID}}, who, "a person's grants") {
 			continue
 		}
-		if edges[i] != "" && m.allowed(ctx, z0.Request{Resource: "oauth_client", Op: z0.OpGet, Old: map[string]any{"id": edges[i]}}, who) == nil {
-			if c, found, _ := tx.Get("oauth_client", edges[i]); found { // an error of the read fails the Do
-				a.Name, _ = c["name"].(string)
-				a.Source, _ = c["source"].(string)
+		if edges[i] != "" && m.askIn(ctx, tx, z0.Request{Resource: "oauth_client", Op: z0.OpGet, Old: map[string]any{"id": edges[i]}}, who) == nil {
+			if e := tx.QueryRow(ctx, clientNameSQL, edges[i]).Scan(&a.Name, &a.Source); e != nil && !errors.Is(e, pgx.ErrNoRows) { // an error of the read fails the page
+				return nil, e
 			}
 		}
 		out = append(out, a)
@@ -153,7 +155,16 @@ func (m *Module) mayManage(ctx context.Context, who z0.Principal, op z0.Op, gran
 
 // permits puts req to the rows (m.allowed): true for an allow, false for a refusal and for an error, which is logged.
 func (m *Module) permits(ctx context.Context, req z0.Request, who z0.Principal, what string) bool {
-	err := m.allowed(ctx, req, who)
+	return answered(m.allowed(ctx, req, who), what)
+}
+
+// permitsIn is permits read through tx (m.askIn: z0.AllowedIn), at tx's snapshot.
+func (m *Module) permitsIn(ctx context.Context, tx pgx.Tx, req z0.Request, who z0.Principal, what string) bool {
+	return answered(m.askIn(ctx, tx, req, who), what)
+}
+
+// answered is true for an allow; a refusal and an error are false, and an error is logged.
+func answered(err error, what string) bool {
 	if err != nil && !errors.Is(err, z0.ErrForbidden) {
 		slog.Warn("identity: the question about "+what+" failed, so the answer is no", "error", err)
 	}
@@ -178,12 +189,12 @@ type sessionView struct {
 	Current   bool // the session of this browser
 }
 
-// sessionViews lists, in the Do of tx, the live sessions of actor, newest first: the records of `session` the page's one filter keeps
+// sessionViews lists, in tx, the live sessions of actor, newest first: the records of `session` the page's one filter keeps
 // (identity.session_listed: not ended, not expired, and a browser session used within the idle limit in seconds, read now), raw, as the page's own
 // questions are.
 // Law: IdentityPredicates.live_family_listed
-func sessionViews(tx z0.Tx, actor, current string, idle float64) ([]sessionView, error) {
-	rows, err := tx.SQL().Query(tx.Context(), `SELECT s.id::text, s.kind, s.created_at FROM sessions s WHERE s.user_id = $1 AND identity.session_listed(s, $2)
+func sessionViews(ctx context.Context, tx pgx.Tx, actor, current string, idle float64) ([]sessionView, error) {
+	rows, err := tx.Query(ctx, `SELECT s.id::text, s.kind, s.created_at FROM sessions s WHERE s.user_id = $1 AND identity.session_listed(s, $2)
 		ORDER BY s.created_at DESC, s.id LIMIT $3`, actor, idle, maxSessions)
 	if err != nil {
 		return nil, err
@@ -236,11 +247,15 @@ func (m *Module) accountShow(w http.ResponseWriter, r *http.Request, notice stri
 		return
 	}
 	pg := accountPage{Notice: notice}
-	if err := z0.Do(ctx, z0.As(who), func(tx z0.Tx) (e error) { // As, not the handler: a Do of the module's own carries its mark, and the questions below are the person's (H1)
-		if pg.Apps, e = m.grantsOf(tx, who); e != nil {
+	// The page writes nothing: one REPEATABLE READ READ ONLY transaction (one snapshot, no predicate locks, it cannot abort), not a SERIALIZABLE one, so
+	// that a GET anyone with a session can repeat adds no committer to the SSI pool. The questions are the person's (H1), asked through tx (askIn), never
+	// as the handler: a question of the module's own would carry its mark.
+	if err := m.serializable(ctx, true, func(tx pgx.Tx) (e error) {
+		pg.Apps, pg.Sessions = nil, nil
+		if pg.Apps, e = m.grantsOf(ctx, tx, who); e != nil {
 			return e
 		}
-		pg.Sessions, e = sessionViews(tx, bs.actor, family, m.idle(ctx))
+		pg.Sessions, e = sessionViews(ctx, tx, bs.actor, family, m.idle(ctx))
 		return e
 	}); err != nil {
 		busyPage(w, err)

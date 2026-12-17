@@ -60,7 +60,7 @@ func onPage(t *testing.T, m *Module, uid, family string) bool {
 	t.Helper()
 	var views []sessionView
 	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
-		views, e = sessionViews(tx, uid, "", m.idle(tx.Context()))
+		views, e = sessionViews(tx.Context(), tx.SQL(), uid, "", m.idle(tx.Context()))
 		return e
 	}); err != nil {
 		t.Fatal(err)
@@ -250,7 +250,7 @@ func TestTheIdleLimitDecidesAtTheCheck(t *testing.T) {
 	live := func(idle time.Duration) (live, listed bool) {
 		if err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 			_, ok, e := browserLive(ctx, tx.SQL(), d, idle.Seconds())
-			views, e2 := sessionViews(tx, uid, "", idle.Seconds())
+			views, e2 := sessionViews(ctx, tx.SQL(), uid, "", idle.Seconds())
 			live, listed = ok, slices.ContainsFunc(views, func(v sessionView) bool { return strings.EqualFold(v.ID, fam) })
 			return errors.Join(e, e2)
 		}); err != nil {

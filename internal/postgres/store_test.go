@@ -157,8 +157,9 @@ func TestMatchRerunsOnRetry(t *testing.T) {
 	MatchRerunsOnRetry(t, newStore)
 }
 
-// TestWritesRunAtSerializable pins the project rule: every write transaction is SERIALIZABLE.
-func TestWritesRunAtSerializable(t *testing.T) {
+// TestRunBeginsAtSerializableByDefault pins the default of Run and of Store.Do: with no option the transaction is SERIALIZABLE. A case that chooses
+// another level says so in its RunOptions (ReadOnly, ReadCommitted) and has its own test (TestRunLevelsAreTheOptions).
+func TestRunBeginsAtSerializableByDefault(t *testing.T) {
 	t.Parallel()
 	s, err := postgres.New(context.Background(), newDB(t, Resources()), Resources())
 	if err != nil {

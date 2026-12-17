@@ -1,10 +1,11 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package txonly reports a database call that runs outside a transaction of z0's own. A write is one SERIALIZABLE transaction, run again
-// on 40001 and 40P01 (z0.Serializable, internal/postgres.Run), unless its case is fenced and named in allowedFuncs (isolation is chosen
-// per case, Calvin 2026-12-17); a call on a pool or a connection (not on the pgx.Tx that fn of Serializable gets) is one statement in
-// autocommit at READ COMMITTED, so the write it makes is not serialized with the others.
+// Package txonly reports a database call that runs outside a transaction of z0's own. Isolation is chosen per case (Calvin 2026-12-17): a write
+// that decides by reading across rows is one SERIALIZABLE transaction, run again on 40001 and 40P01 (z0.Serializable, internal/postgres.Run);
+// a write that decides by nothing it reads may run below it, in a case that is fenced by a test and named in allowedFuncs with the anomaly it
+// rules out; a call on a pool or a connection (not on the pgx.Tx that fn of Serializable gets) is one statement in autocommit at the default
+// level of the database, so the write it makes is not serialized with the others.
 //
 // Reported, in code that is not a test: Exec, SendBatch and CopyFrom, and Begin, on a *pgxpool.Pool, *pgxpool.Conn or *pgx.Conn; BeginTx
 // and pgx.BeginTxFunc on one whose options are not a literal with IsoLevel Serializable (or RepeatableRead with AccessMode ReadOnly);
@@ -38,7 +39,7 @@ import (
 	"golang.org/x/tools/go/analysis"
 )
 
-// Analyzer reports a database call on a pool or a connection that is not in a SERIALIZABLE transaction.
+// Analyzer reports a database call on a pool or a connection that is not in a transaction of z0's own (z0.Serializable, the one runner).
 var Analyzer = &analysis.Analyzer{
 	Name: "txonly",
 	Doc:  "report a database call (Exec, Query, QueryRow, Begin, BeginTx, ...) on a pool or a connection outside z0.Serializable, unless it is a plain read or an allowed exception",
@@ -63,7 +64,7 @@ const (
 // A test adds its own entry before it runs the analyzer and removes it after, and is serial (testhygiene:serial): no parallel test runs while
 // the map changes. The parallel tests only read it, and TestTxonlyReads, the one parallel test that runs the analyzer, sets its -reads flag.
 var allowedFuncs = map[string]string{
-	z0Module + "/internal/postgres.Run":        "the one SERIALIZABLE runner of z0 (z0.Serializable): it begins the transaction, at SERIALIZABLE or REPEATABLE READ READ ONLY by its options",
+	z0Module + "/internal/postgres.Run":        "the one runner of z0's transactions (z0.Serializable): it begins the transaction at SERIALIZABLE, or at REPEATABLE READ READ ONLY or READ COMMITTED when its options say so, each case with its own test",
 	z0Module + "/internal/postgres.Store.View": "the read of a request: one REPEATABLE READ READ ONLY transaction, one snapshot for every read of it, a write fails in the database",
 	// a table written below SERIALIZABLE that no SERIALIZABLE transaction reads is fenced by a test, as z0_outbox is (TestNoSerializableTransactionReadsTheOutbox)
 	z0Module + "/contrib/identity.throttle.autocommit": "the writes of the throttle's table attempt (insert, forgive, prune), one statement each at READ COMMITTED: the insert reads nothing, so no read-then-write anomaly exists, and a SERIALIZABLE insert there aborted unrelated writes as pivots; fenced by TestNoSerializableTransactionReadsTheAttempts",
@@ -188,7 +189,7 @@ func check(pass *analysis.Pass, call *ast.CallExpr) {
 			}
 		case "BeginFunc": // (ctx, db, fn): the default level
 			if len(call.Args) == 3 && onPool(pass.TypesInfo.TypeOf(call.Args[1])) {
-				pass.Reportf(call.Pos(), "pgx.BeginFunc on a pool begins at the default level (READ COMMITTED): run the write in z0.Serializable")
+				pass.Reportf(call.Pos(), "pgx.BeginFunc on a pool begins at the default level of the database: run the write in z0.Serializable (its options choose the level), or list the function in allowedFuncs of txonly with its reason")
 			}
 		}
 		return
@@ -198,7 +199,7 @@ func check(pass *analysis.Pass, call *ast.CallExpr) {
 	}
 	switch sel.Sel.Name {
 	case "Exec", "SendBatch", "CopyFrom", "Begin":
-		pass.Reportf(call.Pos(), "%s on a pool or a connection runs outside a transaction, in autocommit at READ COMMITTED: run it in z0.Serializable (SERIALIZABLE, run again on 40001), or list the function in allowedFuncs of txonly with its reason", sel.Sel.Name)
+		pass.Reportf(call.Pos(), "%s on a pool or a connection runs outside a transaction, in autocommit at the default level of the database: run it in z0.Serializable (SERIALIZABLE unless its options say otherwise, run again on 40001), or list the function in allowedFuncs of txonly with its reason", sel.Sel.Name)
 	case "BeginTx": // (ctx, opts)
 		if len(call.Args) != 2 || !serializable(pass, call.Args[1]) {
 			pass.Reportf(call.Pos(), "BeginTx on a pool with options that are not a literal with IsoLevel Serializable (or RepeatableRead and ReadOnly): run the write in z0.Serializable, or list the function in allowedFuncs of txonly with its reason")

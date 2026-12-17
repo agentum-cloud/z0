@@ -670,6 +670,7 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		stopBeat := beatEvery(s, names, c.tune.beat(), stderr)
 		closeAll = func() { stopBeat(); leave(s, stderr); closePool() }
 	}
+	s.IdleTimeout = c.idleTx
 	s.ListTimeout = listTimeout.Get // the context of a request carries the settings of the app
 	s.PathDepth = pathDepth.Get
 	s.Keys = c.keys

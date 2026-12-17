@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	dec "github.com/agentum-cloud/z0/internal/decision"
@@ -65,6 +66,7 @@ type config struct {
 	sql           []migrate.Raw // the files of sqlOf, made of the app's schemas by bindSQL: migrate diff writes them, ddl prints them, the start checks them
 
 	searchFold func(string) string // WithSearchFold; nil is Unicode's
+	idleTx     time.Duration       // WithIdleInTransactionTimeout; 0 is postgres.DefaultIdleInTransaction
 
 	// keys are the key encryption keys of WithKeyEncryptionKey (nil: none), kekErr why they are refused, kekGiven how many times it was given
 	keys     *model.Keys
@@ -102,6 +104,15 @@ func (c config) extra(rs []model.Resource) []model.Table {
 
 // WithBasePath says the service is reached under path, such as "/api", when a reverse proxy removes it before the request arrives.
 func WithBasePath(path string) Option { return func(c *config) { c.basePath = path } }
+
+// WithIdleInTransactionTimeout is how long a transaction z0 began may sit idle, between two of its statements, before the server ends its
+// session: idle_in_transaction_session_timeout, set local to each transaction (so it holds behind a pooler and on a pool given by [WithPool]).
+// The default is 5 seconds. z0 waits inside a transaction only for Go code between two statements, so the time is long for it; a [Hook] that
+// calls out, a stopped debugger or a starved process is what it ends, with the locks and the old snapshot it holds. The transaction that is ended
+// fails with PostgreSQL's FATAL 25P03 (the API's 500), and a COMMIT it hit answers [ErrOutcomeUnknown]. A time of zero or less is the default.
+// The length of a whole transaction is bound too, to the time left to its request's deadline (transaction_timeout): see "Operations" in
+// docs/schema.md. Experimental.
+func WithIdleInTransactionTimeout(d time.Duration) Option { return func(c *config) { c.idleTx = d } }
 
 // WithSearchFold replaces the fold of text search: the one function applied to the value of every field that declares [FieldBuilder.Search]
 // when the field is written, and to the text of every ?name_prefix= of a request. The default is no language's: Unicode's compatibility

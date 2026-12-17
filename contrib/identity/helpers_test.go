@@ -103,7 +103,9 @@ func (r *recorder) take() []string {
 // isTxControl is a bare begin, commit or rollback (the engine's own "BEGIN ...; SELECT set_config(...)" has a second statement and is not).
 func isTxControl(s string) bool {
 	l := strings.ToLower(strings.TrimSpace(s))
-	return !strings.Contains(l, ";") && (strings.HasPrefix(l, "begin") || l == "commit" || l == "rollback")
+	// a begin of a transaction with no actor carries only the two bounds of every transaction (idle_in_transaction_session_timeout, transaction_timeout)
+	bounded := strings.HasPrefix(l, "begin") && strings.Contains(l, "; select set_config('idle_in_transaction_session_timeout'") && !strings.Contains(l, "'z0.")
+	return bounded || !strings.Contains(l, ";") && (strings.HasPrefix(l, "begin") || l == "commit" || l == "rollback")
 }
 
 func adminURL() string {

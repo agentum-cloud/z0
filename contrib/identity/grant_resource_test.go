@@ -314,7 +314,7 @@ func TestUnconsentOfAnOlderGrantIdRevokesTheKeysRow(t *testing.T) {
 func appsOfActor(t *testing.T, m *Module, actor string) (out []app) {
 	t.Helper()
 	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
-		out, e = m.grantsOf(tx, z0.Principal{Actor: actor, Kind: z0.KindPerson})
+		out, e = m.grantsOf(tx.Context(), tx.SQL(), z0.Principal{Actor: actor, Kind: z0.KindPerson})
 		return e
 	}); err != nil {
 		t.Fatal(err)

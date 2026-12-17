@@ -58,6 +58,10 @@ func TestAllowedInTakesNoSecondConnection(t *testing.T) {
 	if err := AllowedIn(context.Background(), tx, req, who); !errors.Is(err, ErrForbidden) {
 		t.Errorf("a context that is no app's: %v, want a refusal", err)
 	}
+	var noTx pgx.Tx
+	if err := AllowedIn(ctx, noTx, req, who); !errors.Is(err, ErrForbidden) { // W6-SA L1: a refusal, never a panic on the nil transaction
+		t.Errorf("a nil transaction: %v, want a refusal", err)
+	}
 	// the control: the same question through Allowed needs a connection of its own, and the transaction holds the only one
 	short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer cancel()

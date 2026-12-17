@@ -100,8 +100,9 @@ func (s *doState) failed() error {
 }
 
 // Do runs fn in one transaction of the app, in which the module writes the records of the app's resources and its own tables together
-// (Experimental, PostgreSQL only). The transaction is SERIALIZABLE and is run again as core runs every write (after 40001 and 40P01 while
-// [RetryFor] lasts, once after 23505 and 23P01), so fn can run many times: it must not hash, sleep, send a message or keep a result outside
+// (Experimental, PostgreSQL only). The transaction is SERIALIZABLE, as core runs a write that decides by reading across rows (the judge reads
+// the table in force, the record and what its rules count), and is run again after 40001 and 40P01 while
+// [RetryFor] lasts, once after 23505 and 23P01, so fn can run many times: it must not hash, sleep, send a message or keep a result outside
 // itself. Every write of fn goes through the engine as a request of auth would: the same scope, rule, Hook (and the writes the Hook asks
 // for, as auth, with [Request].Outer), Strict check of the actions, outbox rows and writers, judged in this transaction, so the policy in force
 // in it decides, including a version the Do itself activated. The outbox rows are written in the transaction: a run again leaves the rows of

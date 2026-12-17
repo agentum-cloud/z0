@@ -829,7 +829,7 @@ CREATE TRIGGER password_touch BEFORE UPDATE ON identity.password FOR EACH ROW EX
 
 When the request carries an actor (`z0.WithActor`), z0 sets `z0.actor` in the transaction of that request, a write or a read
 (each attempt of a retried write): `BEGIN ...; SELECT set_config('z0.actor', <id>, true)` is sent as one statement, so it costs no round trip of its own. An id that is not valid text (a NUL byte, invalid UTF-8) is refused with 400 `invalid_header` before any rule runs. The setting is local to the transaction: it is gone at
-COMMIT or ROLLBACK, so a pooler in transaction mode never hands it to another request. With no actor, no kind, no Via, no handler and no request id z0 sends nothing; the other four are set the same way, in the same statement, each only when it has a value: `z0.kind` (the kind of the actor), `z0.via`, `z0.handler` (the name of the handler a write is made as) and `z0.request_id` (the id of the request, the one `Event.RequestID` and `X-Request-Id` carry). A write that comes through the engine is also announced to a trigger, in the batch of that write and for that write only, in `z0.write` (docs/audit.md). 16 writers creating and patching for 4 seconds on a loopback PostgreSQL made about 11.1k writes a second without an actor and 9.2k with an
+COMMIT or ROLLBACK, so a pooler in transaction mode never hands it to another request. With no actor, no kind, no Via, no handler and no request id z0 sets none of these settings (the two bounds of "Operations: the timeouts of the role" ride the same statement whatever the actor is); the other four are set the same way, in the same statement, each only when it has a value: `z0.kind` (the kind of the actor), `z0.via`, `z0.handler` (the name of the handler a write is made as) and `z0.request_id` (the id of the request, the one `Event.RequestID` and `X-Request-Id` carry). A write that comes through the engine is also announced to a trigger, in the batch of that write and for that write only, in `z0.write` (docs/audit.md). 16 writers creating and patching for 4 seconds on a loopback PostgreSQL made about 11.1k writes a second without an actor and 9.2k with an
 actor set in a statement of its own; riding the BEGIN, 11.7k and 11.5k (medians of six runs, one laptop). A trigger or a policy you wrote reads it as
 
 ```sql
@@ -883,6 +883,23 @@ z0: warning: statement_timeout is 0 (unbounded): ALTER ROLE "app" IN DATABASE "s
 and none when all three are bounded. A request already has 30 seconds, but that bounds the client: a crashed client, or a pooler that
 keeps the server connection after its client left, leaves a statement running or a transaction idle with its locks held, and only the
 role's settings end it. Run the statement the line prints (the value is yours to choose) and restart.
+
+On top of the role, z0 bounds every transaction it begins with two settings of PostgreSQL, set local to the transaction in the same statement
+as its `BEGIN` (no round trip, no session state, so they hold behind a pooler in transaction mode and on a pool you give to `WithPool`):
+
+- **`idle_in_transaction_session_timeout`, 5 s** (`WithIdleInTransactionTimeout(d)` changes it; zero or less is the default). z0 sits idle inside a
+  transaction only for Go code between two statements (a compile, a Hook, sealing), which takes milliseconds. It fires for a Hook that calls out, a
+  stopped debugger or a starved process: the server ends the session (FATAL 25P03) and the locks and the old snapshot it held go with it. At 1 s a
+  CPU-throttled pod fails by chance, at 30 s the bound protects little.
+- **`transaction_timeout`**, set by `Run` (every write, and the module reads that run at REPEATABLE READ READ ONLY) to the time left to the deadline of
+  the request (30 s from the start of a request; the retry budget of a write is inside it); for a transaction with no deadline (the start's
+  declaration, the hourly purge and prune, the erase pass, the outbox runners) it is one minute. A try that runs past it is ended by the server
+  (FATAL 25P04): the write is not committed, and the API answers 503 `timeout` (a COMMIT it ended is `outcome_unknown`, as any lost answer to COMMIT). Each retry is a
+  new transaction with its own. A `View` (a read) has the idle bound and its `statement_timeout`, not this one.
+
+Both bound z0's own transactions only. A long-lived `pg_dump`, a `psql` session, a replication slot or a standby with `hot_standby_feedback` holds an
+old snapshot that z0 cannot end: give operators and backups a role of their own, and do not set `transaction_timeout` on the role z0 connects as in
+`postgresql.conf`.
 
 ## 6. Errors you will see
 

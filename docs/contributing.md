@@ -10,7 +10,7 @@ A red preflight stops the gate before the race tests start; a renamed test fails
 `bin/check --preflight` runs only that step, and `z0vet` over the root module.
 `z0vet` is the vet tool of this repository (`internal/z0vet`, a module of its own, so that z0's `go.mod` does not take `golang.org/x/tools`):
 analyzers that every module is checked with, as `go vet -vettool`, in seconds and with no PostgreSQL. `layers` is the layer rule of
-`TestLayers` (the same table, `internal/layerrule`) with the position of the import. `txonly` reports a write, a `Begin` or a `BeginTx` that is not SERIALIZABLE on a pool or a connection (a plain
+`TestLayers` (the same table, `internal/layerrule`) with the position of the import. `txonly` reports a write, a `Begin` or a `BeginTx` that is not in a transaction of z0's own (`z0.Serializable`, which chooses the level of its case) on a pool or a connection (a plain
 constant `SELECT` is allowed, `-txonly.reads` reports those too; the doc of the analyzer lists what it does not see); a function that must run outside `z0.Serializable` is in the table of
 `internal/z0vet/txonly`, with its reason. `parshared` reports two tests that call `t.Parallel` and write one package-level `sync.Map` or map
 under the same constant key (they run at the same time and read each other's value): give each test a key of its own. `panicvalue` reports the value of a `recover()` reaching a log, an error, a row or any call but as

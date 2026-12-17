@@ -252,8 +252,11 @@ under any interleaving at most the limit are judged. Keys: (email, address) 5 pe
 an IPv6 cut to its /64); account 100 per hour, charged only for an attempt that passed the first two, so a stranger already refused
 cannot use up the owner's budget. A refused attempt costs no hash; a good login is counted like a bad one (the row is written before the password is known: 5 logins per 15 minutes for one email and address, a sixth is a 429), and after it the success writes and reads nothing more here. The two reads of a login (the count and the account) are `REPEATABLE READ READ ONLY`: one snapshot, taken after the insert committed, and they wait for nothing (a
 `DEFERRABLE` read would wait for every open serializable write of the whole server, and a `SERIALIZABLE` one would fill PostgreSQL's SSI conflict pool under a flood).
-The writes of this table are the one place the module does not use `SERIALIZABLE` (every other write of the module is, retried after a serialization
-failure or a deadlock and once after a unique or exclusion violation): the insert, the delete that takes a success's rows back and the prune each run
+The module chooses the isolation of each transaction for its case, and each choice names the anomaly it rules out and has a test. A write that decides by
+reading across rows (an issue of tokens, a redemption or rotation, a revoke, a sign-up, a credential change: they read the table of session, the
+family, the grant, the user) is `SERIALIZABLE`, retried after a serialization failure or a deadlock and once after a unique or exclusion violation. A
+page or a count that writes nothing (this count, `GET /account`) is `REPEATABLE READ READ ONLY`. A token, a code or a key that is no row at all (a
+guess) begins no transaction: one point read says so, and the miss is counted. The writes of this table run below `SERIALIZABLE`: the insert, the delete that takes a success's rows back and the prune each run
 as one statement at `READ COMMITTED`, with `synchronous_commit` on for the insert. The insert reads nothing, so there is no read-then-write anomaly
 for `SERIALIZABLE` to rule out, and run at `SERIALIZABLE` a flood of them made PostgreSQL abort other users' writes as pivots (40001) while a long
 transaction was open. Nothing reads the table at `SERIALIZABLE` (a test keeps it so, as for `z0_outbox`). Rows older than two

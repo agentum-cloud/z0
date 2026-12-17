@@ -460,6 +460,9 @@ func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended
 	default:
 		return false, nil
 	}
+	if found, err := m.hasRow(ctx, tokenRowSQL, digest); err != nil || !found { // no such token: no transaction (answered 200 and counted by the caller, RFC 7009 2.2)
+		return false, err
+	}
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		ended = false
 		var owner *string
@@ -491,6 +494,9 @@ func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended
 // outbox row), and says whether it was live. A key that is deleted already changes nothing; a client's request for a key is errNotTheirs. A row of
 // the app that refuses the delete is an error, and the key stays live.
 func (m *Module) revokeKey(ctx context.Context, token, clientID string) (ended bool, err error) {
+	if found, err := m.hasRow(ctx, keyRowSQL, z0.DigestOf(token)); err != nil || !found { // no such key: no transaction, as for a token
+		return false, err
+	}
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		ended = false
 		var id string
