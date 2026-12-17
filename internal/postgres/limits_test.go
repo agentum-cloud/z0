@@ -6,6 +6,7 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,7 +27,7 @@ func bounds(tx pgx.Tx) (level string, idle, length float64, err error) {
 }
 
 // Anomaly ruled out: a transaction that nobody ends. The idle bound is 5 s unless told, the length is the time left to the request's deadline, or the
-// housekeeping minute for the app's own background work (the shorter of the two), and none for a context that is neither (a program that gave no
+// housekeeping bound (ten minutes) for the app's own background work (the shorter of the two), and none for a context that is neither (a program that gave no
 // deadline: a set of 5,000 records is as long as it is); each try has its own, and the setting dies with the transaction (the next one on the
 // connection starts clean).
 func TestRunBeginsWithItsBounds(t *testing.T) {
@@ -44,11 +45,11 @@ func TestRunBeginsWithItsBounds(t *testing.T) {
 		idle, length [2]float64 // the least and the most
 	}{
 		{"no deadline, not housekeeping: no length bound", context.Background(), postgres.RunOptions{}, [2]float64{5, 5}, [2]float64{0, 0}},
-		{"housekeeping: the housekeeping minute", house, postgres.RunOptions{}, [2]float64{5, 5}, [2]float64{60, 60}},
+		{"housekeeping: the housekeeping bound, ten minutes", house, postgres.RunOptions{}, [2]float64{5, 5}, [2]float64{600, 600}},
 		{"housekeeping with a nearer deadline: the deadline", houseDeadline, postgres.RunOptions{}, [2]float64{5, 5}, [2]float64{19, 20}},
 		{"a request: the time left to its deadline", deadline, postgres.RunOptions{}, [2]float64{5, 5}, [2]float64{19, 20}},
 		{"an explicit bound beats the deadline", deadline, postgres.RunOptions{Timeout: 7 * time.Second, Idle: 2 * time.Second}, [2]float64{2, 2}, [2]float64{7, 7}},
-		{"read committed", house, postgres.RunOptions{ReadCommitted: true}, [2]float64{5, 5}, [2]float64{60, 60}},
+		{"read committed", house, postgres.RunOptions{ReadCommitted: true}, [2]float64{5, 5}, [2]float64{600, 600}},
 		{"read only", deadline, postgres.RunOptions{ReadOnly: true}, [2]float64{5, 5}, [2]float64{19, 20}},
 	} {
 		var level string
@@ -92,30 +93,87 @@ func TestATransactionLeftIdleIsEndedByTheServer(t *testing.T) {
 	pool := newDB(t, Resources())
 	ctx := context.Background()
 	start := time.Now()
-	err := postgres.Run(ctx, pool, postgres.RunOptions{Idle: 300 * time.Millisecond}, func(tx pgx.Tx) error {
-		var pid int
-		if e := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); e != nil {
-			return e
-		}
-		// the code of the app stalls with the transaction open: wait, with a deadline, until the server has ended the session
-		for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-			var n int
-			if e := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE pid = $1`, pid).Scan(&n); e != nil {
-				return e
-			}
-			if n == 0 {
-				break
-			}
-		}
-		_, e := tx.Exec(ctx, `SELECT 1`)
-		return e
-	})
+	err := postgres.Run(ctx, pool, postgres.RunOptions{Idle: 300 * time.Millisecond}, func(tx pgx.Tx) error { return stallUntilEnded(ctx, pool, tx) })
 	pe, ok := errors.AsType[*pgconn.PgError](err)
 	if !ok || pe.Code != "25P03" {
 		t.Fatalf("a transaction idle past a bound of 0.3 s: %v, want PostgreSQL's 25P03", err)
 	}
+	// the API maps ErrTimeout to 503 timeout, as for the length bound: a stalled transaction is not a fault of the server (it was a 500)
+	if !errors.Is(err, model.ErrTimeout) || !errors.Is(err, model.ErrContention) {
+		t.Errorf("a write ended at its idle bound: %v, want ErrTimeout and ErrContention", err)
+	}
 	if time.Since(start) > 10*time.Second {
 		t.Errorf("took %v", time.Since(start))
+	}
+}
+
+// stallUntilEnded is the code of the app that stalls with its transaction open: it waits, with a deadline, until the server has ended the
+// session, and then runs a statement, which fails with the server's answer.
+func stallUntilEnded(ctx context.Context, pool interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, tx pgx.Tx) error {
+	var pid int
+	if e := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); e != nil {
+		return e
+	}
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		var n int
+		if e := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE pid = $1`, pid).Scan(&n); e != nil {
+			return e
+		}
+		if n == 0 {
+			break
+		}
+	}
+	_, e := tx.Exec(ctx, `SELECT 1`)
+	return e
+}
+
+// The read of a request that stalls is ended at the idle bound too, and answers ErrTimeout (the API's 503 timeout), not a 500.
+func TestAViewLeftIdleIsATimeout(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, Resources())
+	ctx := context.Background()
+	s, err := postgres.New(ctx, pool, Resources())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.IdleTimeout = 300 * time.Millisecond
+	err = s.ViewForTest(ctx, func(tx pgx.Tx) error { return stallUntilEnded(ctx, pool, tx) })
+	if pe, ok := errors.AsType[*pgconn.PgError](err); !ok || pe.Code != "25P03" {
+		t.Fatalf("a view idle past a bound of 0.3 s: %v, want PostgreSQL's 25P03", err)
+	}
+	if !errors.Is(err, model.ErrTimeout) {
+		t.Errorf("a view ended at its idle bound: %v, want ErrTimeout", err)
+	}
+}
+
+// What a context makes of the two bounds, with no database: the idle bound is never under 1 ms (a time under a millisecond is 0 ms, which would turn
+// the bound off), the length bound is for Run and not for a View (a View has its statement_timeout), and only a context made by WithHousekeeping has
+// the housekeeping bound.
+func TestLimitsOfAContext(t *testing.T) {
+	t.Parallel()
+	idleOf := func(sets []string) string { return sets[0] }
+	if got := idleOf(postgres.LimitsForTest(context.Background(), 100*time.Microsecond, 0, false)); !strings.Contains(got, "'1ms'") {
+		t.Errorf("an idle bound of 100 µs: %s, want 1ms", got)
+	}
+	if got := idleOf(postgres.LimitsForTest(context.Background(), 0, 0, false)); !strings.Contains(got, "'5000ms'") {
+		t.Errorf("no idle bound given: %s, want the default 5000ms", got)
+	}
+	deadline, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	if got := postgres.LimitsForTest(deadline, 0, time.Minute, false); len(got) != 1 {
+		t.Errorf("a View's bounds under a deadline and a timeout: %v, want the idle bound alone", got)
+	}
+	if got := postgres.LimitsForTest(deadline, 0, 0, true); len(got) != 2 {
+		t.Errorf("a Run's bounds under a deadline: %v, want both", got)
+	}
+	house := postgres.WithHousekeeping(context.Background())
+	if got := postgres.LimitsForTest(house, 0, 0, true); len(got) != 2 || !strings.Contains(got[1], "'600000ms'") {
+		t.Errorf("housekeeping: %v, want a length of 600000ms (ten minutes)", got)
+	}
+	if got := postgres.LimitsForTest(context.Background(), 0, 0, true); len(got) != 1 {
+		t.Errorf("a context with no deadline and no housekeeping: %v, want the idle bound alone", got)
 	}
 }
 
@@ -212,5 +270,15 @@ func TestAViewCarriesTheIdleBound(t *testing.T) {
 	s.IdleTimeout = 2 * time.Second
 	if got := read(); got != 2 {
 		t.Errorf("a View under Store.IdleTimeout of 2s: %vs", got)
+	}
+	// and no length bound, whatever its context's deadline is: a read that runs past it is ended by its statement_timeout, and the deadline
+	// cancels the client's call
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var length float64
+	if err := s.ViewForTest(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT extract(epoch FROM current_setting('transaction_timeout')::interval)::float8`).Scan(&length)
+	}); err != nil || length != 0 {
+		t.Errorf("a View under a deadline: transaction_timeout %vs (%v), want 0", length, err)
 	}
 }

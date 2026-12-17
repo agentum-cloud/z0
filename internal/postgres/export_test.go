@@ -36,6 +36,11 @@ func (s *Store) ViewForTest(ctx context.Context, fn func(tx pgx.Tx) error) error
 	return s.View(ctx, func(tx model.Tx) error { return fn(tx.(*pgTx).q.(pgx.Tx)) })
 }
 
+// LimitsForTest is limits.
+func LimitsForTest(ctx context.Context, idle, timeout time.Duration, withLength bool) []string {
+	return limits(ctx, idle, timeout, withLength)
+}
+
 // QuoteLiteralForTest is quoteLiteral.
 func QuoteLiteralForTest(s string) string { return quoteLiteral(s) }
 

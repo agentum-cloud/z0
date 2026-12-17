@@ -235,7 +235,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	for i := len(c.mw) - 1; i >= 0; i-- {
 		h = c.mw[i](h)
 	}
-	pctx, stop := context.WithCancel(postgres.WithHousekeeping(context.Background())) // the purges, the prunes, the erase pass and the file sweep: a minute of transaction each
+	pctx, stop := context.WithCancel(postgres.WithHousekeeping(context.Background())) // the purges, the prunes, the erase pass and the file sweep: ten minutes of transaction each
 	a := &App{timeout: requestTimeout, h: h, store: store, closeStore: closeStore, stopPurge: stop, purged: make(chan struct{}), snap: snap, peers: peersOf(ers), tune: c.tune}
 	a.marks = make(map[string]*handlerMark, len(c.marks))
 	for _, m := range c.marks {

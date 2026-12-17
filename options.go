@@ -109,7 +109,7 @@ func WithBasePath(path string) Option { return func(c *config) { c.basePath = pa
 // session: idle_in_transaction_session_timeout, set local to each transaction (so it holds behind a pooler and on a pool given by [WithPool]).
 // The default is 5 seconds. z0 waits inside a transaction only for Go code between two statements, so the time is long for it; a [Hook] that
 // calls out, a stopped debugger or a starved process is what it ends, with the locks and the old snapshot it holds. The transaction that is ended
-// fails with PostgreSQL's FATAL 25P03 (the API's 500), and a COMMIT it hit answers [ErrOutcomeUnknown]. A time of zero or less is the default.
+// fails with PostgreSQL's FATAL 25P03, which is [ErrTimeout] (with [ErrContention] for a write; the API's 503 timeout), and a COMMIT it hit answers [ErrOutcomeUnknown]. A time of zero or less is the default.
 // The length of a whole transaction is bound too, to the time left to its request's deadline (transaction_timeout): see "Operations" in
 // docs/schema.md. Experimental.
 func WithIdleInTransactionTimeout(d time.Duration) Option { return func(c *config) { c.idleTx = d } }

@@ -46,8 +46,9 @@ const DefaultIdleInTransaction = 5 * time.Second
 
 // HousekeepingTimeout is transaction_timeout of a transaction run under [WithHousekeeping] (the start's declaration, the hourly purges and prunes,
 // the erase pass, the file sweep, the outbox runners): work no client waits for, which has no deadline of its own. A request has its own, the
-// time left to its deadline.
-const HousekeepingTimeout = time.Minute
+// time left to its deadline. Ten minutes: the bound guards against a runaway transaction, not a slow one (an erase set of 5,000 records and the
+// prune backlog of identity run past a minute under load).
+const HousekeepingTimeout = 10 * time.Minute
 
 type housekeepingKey struct{}
 
@@ -58,8 +59,14 @@ func WithHousekeeping(ctx context.Context) context.Context {
 	return context.WithValue(ctx, housekeepingKey{}, true)
 }
 
+func housekeeping(ctx context.Context) bool { v, _ := ctx.Value(housekeepingKey{}).(bool); return v }
+
 // txTimeoutCode is SQLSTATE 25P04 (transaction_timeout): the server ended the session because the transaction ran past its bound.
-const txTimeoutCode = "25P04"
+// idleTimeoutCode is SQLSTATE 25P03 (idle_in_transaction_session_timeout): it ended it because the transaction sat idle past its bound.
+const (
+	txTimeoutCode   = "25P04"
+	idleTimeoutCode = "25P03"
+)
 
 // limits are the two server-side bounds of a transaction, as set_config(..., true) calls for withActor's BEGIN: the idle time inside it, and, when
 // withLength, its whole length: timeout when that is positive, else the time left to the deadline of ctx (a request: it ends with its client) or
@@ -74,7 +81,7 @@ func limits(ctx context.Context, idle, timeout time.Duration, withLength bool) [
 	}
 	bound, bounded := timeout, timeout > 0
 	if !bounded {
-		if ctx.Value(housekeepingKey{}) != nil {
+		if housekeeping(ctx) {
 			bound, bounded = HousekeepingTimeout, true
 		}
 		if d, ok := ctx.Deadline(); ok {
@@ -298,6 +305,8 @@ func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 		return fmt.Errorf("%w: %w", model.ErrTimeout, err)
 	case ok && pe.Code == "40001":
 		return fmt.Errorf("%w: %w", model.ErrContention, err)
+	case ok && pe.Code == idleTimeoutCode: // the idle bound ended the session: the read of a stalled request, as slow as a timeout
+		return fmt.Errorf("%w: %w", model.ErrTimeout, err)
 	}
 	return err
 }
@@ -409,8 +418,8 @@ func WithBudget(ctx context.Context, d time.Duration) context.Context {
 // PostgreSQL's error inside; when the budget ended inside the first try, model.ErrTimeout too), once after 23505 or 23P01 (the second one is returned as PostgreSQL's own error), and never again when the
 // answer to COMMIT was lost (model.ErrOutcomeUnknown). Every BEGIN sets z0.actor from the context's actor, and the two bounds of the transaction
 // (RunOptions.Idle and RunOptions.Timeout, each try with its own: the time left to the deadline of the request, so the server ends a
-// transaction whose client is gone or stalled at the latest when the request would have ended; for the app's own background work a minute,
-// [WithHousekeeping]). A try the server ends at its timeout (25P04)
+// transaction whose client is gone or stalled at the latest when the request would have ended; for the app's own background work ten minutes,
+// [WithHousekeeping]). A try the server ends at its timeout (25P04) or at its idle bound (25P03)
 // is model.ErrTimeout with model.ErrContention, the answer of a first try that outlasted the budget: the API's 503 timeout; at COMMIT it is
 // model.ErrOutcomeUnknown, as any lost answer to it. fn can run many times: it must not
 // hash, sleep or call out. An attempt is judged by the latest error PostgreSQL gave that is not 25P02, as seen through Exec, Query and QueryRow, whatever fn did with it: a swallowed 40001 is run again.
@@ -463,7 +472,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 			return err
 		}
 		switch pe.Code {
-		case txTimeoutCode: // the server ended the session at the bound of this transaction: nothing of it is written (a COMMIT it ended is above)
+		case txTimeoutCode, idleTimeoutCode: // the server ended the session at a bound of this transaction: nothing of it is written (a COMMIT it ended is above)
 			return fmt.Errorf("%w: %w: %w", model.ErrTimeout, model.ErrContention, err)
 		case "40001", "40P01":
 			// a short random pause, longer each time, so the writers that clashed do not clash again at once

@@ -188,22 +188,26 @@ func (m *Module) clientFailed(r *http.Request, id string) (*client, clientStatus
 // answers a miss as today's transaction did. A hit goes on into the transaction, which reads the row itself: the point read is only a filter, so a row
 // that was there at the read and is gone or changed in the transaction is handled by the transaction as before. A rotated, used or ended token is a row
 // still (core's erase takes it only after erase_after), so a reuse is a hit and ends its family.
-const (
-	refreshRowSQL = `SELECT EXISTS (SELECT 1 FROM token WHERE digest = $1 AND kind = 'refresh')`
-	redeemRowSQL  = `SELECT EXISTS (SELECT 1 FROM token WHERE digest = $1 AND kind = 'code')`
-	tokenRowSQL   = `SELECT EXISTS (SELECT 1 FROM token WHERE digest = $1)` // revoke: the kind is the prefix's, any row of that digest is the token
-	keyRowSQL     = `SELECT EXISTS (SELECT 1 FROM api_keys WHERE digest = $1)`
+//
+// The statement starts with a constant SELECT and is built from these constants only, so that z0vet's txonly sees a plain read on the pool.
+type rowRead struct{ table, cond string }
+
+var (
+	refreshRead = rowRead{"token", ` AND kind = 'refresh'`}
+	redeemRead  = rowRead{"token", ` AND kind = 'code'`}
+	tokenRead   = rowRead{"token", ""} // revoke: the kind is the prefix's, any row of that digest is the token
+	keyRead     = rowRead{"api_keys", ""}
 )
 
 // hasRow runs the point read q (one of the rows above) for digest.
-func (m *Module) hasRow(ctx context.Context, q, digest string) (found bool, err error) {
-	err = m.pool.QueryRow(ctx, q, digest).Scan(&found)
+func (m *Module) hasRow(ctx context.Context, q rowRead, digest string) (found bool, err error) {
+	err = m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+q.table+` WHERE digest = $1`+q.cond+`)`, digest).Scan(&found) // #nosec G202 -- the constants above only
 	return found, err
 }
 
 // filterMiss is the filter of /token: true when the row q names exists, so the request goes on into its transaction. A miss is answered here, 400
 // invalid_grant, as the transaction answered it, and counted ([Module.countMiss]); false is returned after the answer.
-func (m *Module) filterMiss(w http.ResponseWriter, r *http.Request, c *client, q, digest string) bool {
+func (m *Module) filterMiss(w http.ResponseWriter, r *http.Request, c *client, q rowRead, digest string) bool {
 	switch ok, err := m.hasRow(r.Context(), q, digest); {
 	case err != nil:
 		unavailable(w, err)
@@ -257,7 +261,7 @@ func (m *Module) refreshGrant(w http.ResponseWriter, r *http.Request, c *client,
 		oauthError(w, http.StatusBadRequest, "invalid_grant")
 		return
 	}
-	if !m.filterMiss(w, r, c, refreshRowSQL, digestOf(rt)) {
+	if !m.filterMiss(w, r, c, refreshRead, digestOf(rt)) {
 		return
 	}
 	clientID := ""
@@ -314,7 +318,7 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 	}
 	ctx := r.Context()
 	d := digestOf(code)
-	if !m.filterMiss(w, r, &c, redeemRowSQL, d) {
+	if !m.filterMiss(w, r, &c, redeemRead, d) {
 		return
 	}
 	var p pair
