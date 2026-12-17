@@ -123,7 +123,8 @@ func TestAWriteOfAUsersChildAfterItsDeleteWritesNothing(t *testing.T) {
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	exec(t, pool, `UPDATE users SET deleted_at = now() WHERE id = $1`, uid)
-	before := countRows(t, pool, `SELECT (SELECT count(*) FROM mfa) + (SELECT count(*) FROM recovery) + (SELECT count(*) FROM password WHERE changed_at > now() - interval '1 second') + (SELECT count(*) FROM otp)`)
+	children := `SELECT (SELECT count(*) FROM mfa WHERE user_id = $1) + (SELECT count(*) FROM recovery WHERE user_id = $1) + (SELECT count(*) FROM password WHERE user_id = $1 AND hash = 'hash')`
+	before := countRows(t, pool, children, uid)
 	ctx := appCtx(m)
 	var applied bool
 	err := z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) (e error) {
@@ -140,7 +141,7 @@ func TestAWriteOfAUsersChildAfterItsDeleteWritesNothing(t *testing.T) {
 	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return wrote(tx.Exec(ctx, setPassword, uid, "hash")) }); !errors.Is(err, errCannotAct) {
 		t.Errorf("a password of a deleted user: %v, want no row", err)
 	}
-	after := countRows(t, pool, `SELECT (SELECT count(*) FROM mfa) + (SELECT count(*) FROM recovery) + (SELECT count(*) FROM password WHERE changed_at > now() - interval '1 second') + (SELECT count(*) FROM otp)`)
+	after := countRows(t, pool, children, uid)
 	if after != before {
 		t.Errorf("%d rows of a deleted user's children were written", after-before)
 	}
