@@ -14,7 +14,9 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/rest"
+	"github.com/jackc/pgx/v5"
 )
 
 // ErrForbidden matches the error of a question [Allowed] answers no to: errors.Is(err, z0.ErrForbidden) (Experimental).
@@ -72,6 +74,26 @@ func Allowed(ctx context.Context, req Request, p Principal) error {
 		ctx, p = engine.AsOnlyOwner(ctx, h), judged
 	}
 	return allowedAs(ctx, req, p)
+}
+
+// AllowedIn is [Allowed] that reads through tx, a transaction the caller opened with [Serializable] (or a [Do]'s [Tx.SQL]) instead of in a
+// snapshot of its own (Experimental): the active version, its rows, the record and every read a rule makes (an Exists, a count) are
+// statements of tx, on its one connection, at its snapshot, and a run of tx again asks again. A module whose write is decided by the answer asks
+// so, because a question read in another snapshot can be stale when the write commits, and because a transaction that holds a connection and
+// waits for a second one blocks a pool smaller than the writers that wait (n concurrent callers on a pool of n deadlock). The question, the
+// context, the principal and every answer are those of [Allowed]. The context must be one of an app.
+// Law: SessionAsk.asked_keeps_cut
+func AllowedIn(ctx context.Context, tx pgx.Tx, req Request, p Principal) error {
+	a, _ := ctx.Value(appKey{}).(*App)
+	var st *postgres.Store
+	if a != nil {
+		st, _ = a.store.(*postgres.Store) // the store New made: a test may wrap it, and then asks no AllowedIn
+	}
+	if st == nil {
+		return &model.Refusal{Resource: req.Resource}
+	}
+	reads := st.On(ctx, tx)
+	return Allowed(model.WithAsker(ctx, func(c context.Context, q Request) error { return engine.AllowedIn(c, reads, a.peers, q) }), req, p)
 }
 
 // ownerAsking is the handler of the Do whose own context ctx is when that Do acts for who ([AsHandlerFor]: its actor has who's Actor, Kind and

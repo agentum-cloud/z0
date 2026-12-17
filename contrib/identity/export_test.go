@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -141,11 +142,21 @@ func (m *Module) variant(seed, start bool) []z0.Option {
 }
 
 // askTheRows puts the questions of the module back to the rows of the app (z0.Allowed), after a test double took them (grantsBy).
-func askTheRows(m *Module) { m.allowed = z0.Allowed }
+func askTheRows(m *Module) { m.allowed, m.askIn = z0.Allowed, z0.AllowedIn }
 
 // FailIssues makes the question of an issue to the table of session fail with err (the rows cannot be read), before the app serves a request.
 func (m *Module) FailIssues(err error) {
-	m.allowed = func(context.Context, z0.Request, z0.Principal) error { return err }
+	m.askIn = func(context.Context, pgx.Tx, z0.Request, z0.Principal) error { return err }
+}
+
+// AfterAsk runs f after the answer of each question of an issue (the rows have been read in the issuing transaction) and before the issue's first
+// write: the seam of the race tests, where a writer commits between the ask and the insert. The answer is the real one.
+func (m *Module) AfterAsk(f func(context.Context)) {
+	m.askIn = func(ctx context.Context, tx pgx.Tx, req z0.Request, who z0.Principal) error {
+		err := z0.AllowedIn(ctx, tx, req, who)
+		f(ctx)
+		return err
+	}
 }
 
 // SpyConsent tells f of who asks each question about the grants (the connected applications), then asks the rows as the module does.

@@ -51,10 +51,11 @@ type Module struct {
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
 	live      atomic.Bool
 	proofMu   sync.Mutex
-	proofVs   []z0.Verifier                                         // every verifier of another provider [Module.Linked] was given (under proofMu): the action link verifies the identity proof with each in turn; none until the first
-	allowed   func(context.Context, z0.Request, z0.Principal) error // z0.Allowed: the questions the module puts to the rows as the person (an issue and an end of session, their own grants, the get of a client); a unit test with no app sets a double
-	enqueue   func(context.Context, Message)                        // a unit test's double of the mail plugin (the app has none); nil in an app
-	self      z0.Handler                                            // the handle of z0.WithPlugin: the module's writes as itself (z0.AsHandler(m.self)); plug registers it
+	proofVs   []z0.Verifier                                                 // every verifier of another provider [Module.Linked] was given (under proofMu): the action link verifies the identity proof with each in turn; none until the first
+	allowed   func(context.Context, z0.Request, z0.Principal) error         // z0.Allowed: the questions the module puts to the rows as the person outside a transaction of its own (an end of session, their own grants, the get of a client); a unit test with no app sets a double
+	askIn     func(context.Context, pgx.Tx, z0.Request, z0.Principal) error // z0.AllowedIn: the question of an issue, read through the issuing transaction (askSession); a test sets a double
+	enqueue   func(context.Context, Message)                                // a unit test's double of the mail plugin (the app has none); nil in an app
+	self      z0.Handler                                                    // the handle of z0.WithPlugin: the module's writes as itself (z0.AsHandler(m.self)); plug registers it
 	plug      z0.Option
 }
 
@@ -72,7 +73,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if cfg.SignupOpen && cfg.Issuer != "" {
 		return nil, errors.New("identity: Config.SignupOpen is the global switch of a module without the provider: with Config.Issuer the mode of each client (the field signup of oauth_clients, which a static client's seed record gives) decides who may sign up")
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, hash: newHasher()}
+	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, askIn: z0.AllowedIn, hash: newHasher()}
 	m.thr = &throttle{m: m}
 	m.self, m.plug = z0.WithPlugin(m.plugin())
 	dummy, err := m.hash.make(ctx, "dummy password never matched")

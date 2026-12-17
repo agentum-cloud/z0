@@ -142,9 +142,13 @@ type sessionAsk struct {
 }
 
 // askSession puts the question of an issue to the table of session, inside tx, the transaction that issues: it must be called from the
-// callback of [Module.serializable], so every run asks again and the table is read after the BEGIN. The instant of the question is the
-// transaction's now(), the instant the token rows are stamped with. It answers nil (the rows allow), an error that matches errSessionRefused
-// (they refuse or decide nothing), or the error of the question (never a yes).
+// callback of [Module.serializable], so every run asks again and the table is read after the BEGIN. The reads of the question (the active
+// version, its rows, the record, each Exists and $input count) are statements of tx itself ([z0.AllowedIn]): on its one connection, in its
+// SERIALIZABLE snapshot with its SIRead locks, so a writer that takes the allowance away and ends the user's families (a sweep) conflicts
+// with this issue, and no second connection is taken while tx is open. The instant of the question is the transaction's now(), the instant
+// the token rows are stamped with. It answers nil (the rows allow), an error that matches errSessionRefused (they refuse or decide nothing),
+// or the error of the question (never a yes).
+// Law: SessionAsk.asked_keeps_cut
 func (m *Module) askSession(ctx context.Context, tx pgx.Tx, a sessionAsk) error {
 	var now time.Time
 	if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
@@ -170,7 +174,7 @@ func (m *Module) askSession(ctx context.Context, tx pgx.Tx, a sessionAsk) error 
 	if f := m.spy.Load(); f != nil {
 		(*f)(req, who)
 	}
-	switch err := m.allowed(ctx, req, who); {
+	switch err := m.askIn(ctx, tx, req, who); {
 	case err == nil:
 		return nil
 	case errors.Is(err, z0.ErrForbidden):
@@ -190,7 +194,9 @@ const (
 )
 
 // askCode puts the question of a code of client c made from the browser session bs, in a transaction of its own: the verdict that
-// routes the user before the consent page. The authoritative question is asked again by issueCode in the transaction that issues. A refusal
+// routes the user before the consent page. It is the one asker that is not an issue (SessionAsk.lean, Go-must 3): its transaction is
+// REPEATABLE READ READ ONLY and writes nothing, so no family is issued on its answer, and the authoritative question is asked again by
+// issueCode, in the SERIALIZABLE transaction that issues. It still asks through its own transaction ([z0.AllowedIn]): one connection. A refusal
 // is lifted by a second step only when the rows refused (never when none decided: StepUp.lean undetermined_never_challenges), the
 // session was a password login (a mail code never makes mfa) and the same question with the methods `pwd otp mfa` at age 0 is allowed.
 func (m *Module) askCode(ctx context.Context, c client, bs bsession) (v issueVerdict, err error) {
