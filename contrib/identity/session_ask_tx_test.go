@@ -50,11 +50,11 @@ func (q *questionTrace) TraceQueryStart(ctx context.Context, c *pgx.Conn, d pgx.
 
 func (*questionTrace) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-func (q *questionTrace) beforeAcquire(ctx context.Context, _ *pgx.Conn) bool {
+func (q *questionTrace) prepareConn(ctx context.Context, _ *pgx.Conn) (bool, error) {
 	if ctx.Value(tagKey{}) != nil {
 		q.acquires.Add(1)
 	}
-	return true
+	return true, nil
 }
 
 // tagged puts the question of every issue of m in a tagged context, and records for each one the backend of its transaction (an ask is put in
@@ -114,7 +114,7 @@ func TestEveryIssueNeedsOneConnection(t *testing.T) {
 func TestTheQuestionIsReadOnTheIssuingConnection(t *testing.T) {
 	t.Parallel()
 	trace := &questionTrace{}
-	pool := newDBWith(t, trace, func(c *pgxpool.Config) { c.BeforeAcquire = trace.beforeAcquire })
+	pool := newDBWith(t, trace, func(c *pgxpool.Config) { c.PrepareConn = trace.prepareConn })
 	m, _ := pmOn(t, pool)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
