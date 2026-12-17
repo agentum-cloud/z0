@@ -101,9 +101,6 @@ type catalogue struct {
 func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, hidden Hidden) []model.Resource {
 	c := catalogue{ops: map[string]operation{}, res: map[string]model.Resource{}, allowed: allowed, hidden: hidden}
 	for _, r := range rs {
-		if r.Private { // no operation to cite, and no record an approval may name
-			continue
-		}
 		c.res[r.Name] = r
 		if r.Unstored {
 			continue

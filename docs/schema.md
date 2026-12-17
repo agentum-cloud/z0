@@ -415,8 +415,8 @@ A method `NoRestore() bool` (Experimental) that returns true declares a resource
 no restore row for it, so there is no restore route (its path answers 404), scope, OpenAPI operation, control, `/batch` restore, `/mcp`
 tool, flow step or approval of one, and `z0.Do`'s `Tx.Restore` and a Hook's Writer refuse it with a Go error that says the resource is
 NoRestore. It is a mark of the schema, not a row: no table can reopen it. Every other operation stays. An Immutable and a Private
-resource are NoRestore too. `z0.Allowed` answers no to a restore of a NoRestore resource, whatever a row says. Identity's user,
-session, API key, invitation, client, client secret, grant and signing key declare it: a revoked
+resource are NoRestore too. `z0.Allowed` answers no to a restore of a NoRestore resource, whatever a row says. Identity's user, API
+key, invitation, client, client secret, grant and signing key declare it (its session and login identity are Immutable): a revoked
 credential stays revoked.
 
 ### Private resources

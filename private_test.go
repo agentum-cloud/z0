@@ -32,7 +32,7 @@ func (LarderKey) Fields() []Field { return []Field{String("label").MaxLen(40).Op
 func (LarderKey) Edges() []Edge   { return []Edge{To("larder", Larder{}).Cascade()} }
 
 // LarderNote is a routed child of a Larder, deleted per row by its cascade. Its Hook makes, on a create whose text says so, a write through its
-// Writer: "create" (a key of the same larder), "delete:<id>" (that key), "restore:<id>" (that seal).
+// Writer: "create" (a key of the same larder), "quiet" (the same, its refusal dropped), "delete:<id>" (that key), "restore:<id>" (that seal).
 type LarderNote struct{ Schema }
 
 func (LarderNote) Fields() []Field { return []Field{String("text").MaxLen(80).Optional()} }
@@ -48,6 +48,9 @@ func (LarderNote) Hook() Hook {
 		case "create":
 			_, err := w.Create("larder_key", map[string]any{"larder_id": rec["larder_id"]})
 			return err
+		case "quiet": // the refusal is dropped: the write must still fail
+			_, _ = w.Create("larder_key", map[string]any{"larder_id": rec["larder_id"]})
+			return nil
 		case "delete":
 			return w.Delete("larder_key", id)
 		case "restore":
@@ -247,7 +250,7 @@ func TestEveryEntryRefusesAPrivateName(t *testing.T) {
 			t.Errorf("Do %s of a Private resource: no error", name)
 		}
 	}
-	for name, text := range map[string]string{"create": "create", "delete": "delete:" + key} {
+	for name, text := range map[string]string{"create": "create", "create, its refusal dropped": "quiet", "delete": "delete:" + key} {
 		if code, b := f.do(larderAnn, "POST", "/larder_notes", `{"larder_id":"`+h+`","text":"`+text+`"}`); code != 422 {
 			t.Errorf("a Hook's Writer %s of a Private resource: %d %s", name, code, b)
 		}
@@ -510,6 +513,24 @@ func TestANoRestoreRecordStaysDeleted(t *testing.T) {
 	}
 	if n := f.count(`SELECT count(*) FROM larder_seals WHERE id = $1 AND deleted_at IS NULL`, seal); n != 0 {
 		t.Error("the deleted seal is live again")
+	}
+}
+
+// Only a parent's cascade deletes a Private record, so retention keeps no window to delete one: keep_for@ of a Private resource is refused,
+// its erase_after@ is written (the parent's own keep_for@ is refused as for any resource a record names).
+// Law: SetWrite.const_set_once
+func TestAPrivateResourceHasNoKeepFor(t *testing.T) {
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{Larder{}, LarderKey{}, Knob{}}, append(seedTables(table{Larder{}, allowAll()}, table{LarderKey{}, larderKeyRows}, table{Knob{}, allowAll()}),
+		plugSettings(sMax), plugSettingsResource("knobs"))...)
+	for key, want := range map[string]int{
+		"z0.data.keep_for@larder_key":    422,
+		"z0.data.erase_after@larder_key": 201,
+		"z0.data.keep_for@larder":        422,
+	} {
+		if c, _, b := hdo(t, "POST", ts.URL+"/knobs", `{"key":"`+key+`","value":"`+day1+`"}`); c != want {
+			t.Errorf("%s: %d %s, want %d", key, c, b, want)
+		}
 	}
 }
 

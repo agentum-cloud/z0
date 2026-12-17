@@ -26,7 +26,8 @@ import (
 // closed, so nobody logs in. A client's tokens (a code grant, client_credentials) make no record.
 type Session struct{ z0.Schema }
 
-// Immutable: a session is made, read and deleted, never written.
+// Immutable: a session is made, read and deleted, never written, and never restored (an Immutable resource has no restore: the family stays
+// ended).
 func (Session) Immutable() bool { return true }
 
 // Session kinds.
@@ -53,9 +54,6 @@ func (Session) Fields() []z0.Field {
 func (Session) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("user", User{}).Immutable().Cascade()}
 }
-
-// NoRestore: a session that was deleted is not restored (the family stays ended).
-func (Session) NoRestore() bool { return true }
 
 // Hook keeps the record to the module's logins: a create made by any other handler (a person, a key, another module) is refused, and the delete of a family that is not the caller's own current one of a live user needs a fresh login (a
 // 401 step-up that comes after the rows: a family the caller cannot get stays a 404, a delete the rows refuse a 403). A record whose user is

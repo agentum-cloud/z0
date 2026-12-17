@@ -61,7 +61,7 @@ func (h *Handle) WriteWhere(resource string, op model.Op, patch map[string]any, 
 		return 0, fmt.Errorf("z0.Do: the app has no resource %q", resource)
 	}
 	if r.Private { // no operation: only the cascade of a record it names deletes its rows (queueCascade)
-		return 0, &model.Refusal{Resource: resource}
+		return 0, &model.Refusal{Resource: resource} //mutant:equivalent const-swap the count beside an error is never read (Tx.DeleteWhere, PatchWhere)
 	}
 	if h.q != nil || op != model.OpDelete && op != model.OpPatch {
 		return 0, errors.New("z0: a set write is a delete or a patch of a Do")

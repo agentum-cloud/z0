@@ -20,7 +20,7 @@ func TestAFlowNamesNoPrivateResourceAndRestoresNoNoRestoreOne(t *testing.T) {
 	t.Parallel()
 	c := newCatalogue([]model.Resource{
 		{Name: "payout", Plural: "payouts", Fields: []model.Field{{Name: "amount", Type: model.Int}}},
-		{Name: "payout_key", Plural: "payout_keys", Private: true, NoRestore: true, Fields: []model.Field{{Name: "label", Type: model.String}}},
+		{Name: "payout_key", Plural: "payout_keys", Private: true, NoRestore: true, Fields: []model.Field{{Name: "label", Type: model.String}, {Name: "due_at", Type: model.Time, Filter: true}}},
 		{Name: "payout_seal", Plural: "payout_seals", NoRestore: true, Fields: []model.Field{{Name: "label", Type: model.String}}},
 	}, nil)
 	// a seal made by the first step, then op on it by the second
@@ -32,6 +32,10 @@ func TestAFlowNamesNoPrivateResourceAndRestoresNoNoRestoreOne(t *testing.T) {
 		"a trigger on a Private resource": {def("payout_key.delete", "delete_payout_seal"), "/trigger"},
 		"a write of a Private resource":   {def("payout.create", "delete_payout_key"), "/steps/1/operationId"},
 		"a restore of a NoRestore record": {def("payout.create", "restore_payout_seal"), "/steps/1/operationId"},
+		"a date of a Private record": {`{"trigger":{"at":{"resource":"payout_key","field":"due_at"}},"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":1}}]}`,
+			"/trigger/at/resource"},
+		"a wait on a Private record": {`{"trigger":{"type":"payout.create"},"steps":[{"stepId":"w","wait":{"record":{"resource":"payout_key","id":"$input.id"},"until":{"field":"label","eq":"x"},"timeout":"1h"}}]}`,
+			"/steps/0/wait/record/resource"},
 	} {
 		_, _, errs := validate([]byte(c2.def), c, time.Now(), none)
 		if !strings.Contains(fmt.Sprint(errs), c2.at) {
