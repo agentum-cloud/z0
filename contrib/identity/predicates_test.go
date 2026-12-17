@@ -398,17 +398,21 @@ func TestAnIssueAtOrBelowTheCutWritesNothing(t *testing.T) {
 		}
 	}
 
-	// the race: the login's snapshot is taken, the mark commits, then the login writes
+	// the race: the login's snapshot is taken, the mark commits, then the login writes. The mark is stamped as the Hook of the user stamps it (users.go,
+	// marksOf): with the instant of its own request, on the app's clock, a millisecond after the login's. It is never the database's now(): the
+	// login's created_at is the host's z0.At, and a database clock that lags the host's (OrbStack's VM lags it by up to 10 ms under load, measured
+	// 2026-12-17) would put the mark below the login and let it through (the flake of mg-p1b-9 and p1b-id2).
 	bob := signed(t, m, "bob@example.com", goodPassword, true)
 	runs := 0
 	var p pair
 	err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		if runs++; runs == 1 {
+			mark := z0.At(dtx.Context()).Add(time.Millisecond)
 			if _, e := dtx.SQL().Exec(dtx.Context(), `SELECT 1 FROM users WHERE id = $1`, bob); e != nil { // the snapshot
 				return e
 			}
 			if e := m.serializable(context.Background(), false, func(tx pgx.Tx) error { // the mark, a SERIALIZABLE writer of its own, commits
-				_, e := tx.Exec(context.Background(), `UPDATE users SET sessions_valid_after = now() WHERE id = $1`, bob)
+				_, e := tx.Exec(context.Background(), `UPDATE users SET sessions_valid_after = $2 WHERE id = $1`, bob, mark)
 				return e
 			}); e != nil {
 				t.Fatal(e)
