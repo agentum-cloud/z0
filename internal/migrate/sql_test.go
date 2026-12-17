@@ -5,6 +5,7 @@ package migrate_test
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,11 +96,24 @@ func TestAPluginsSQLIsWrittenOnceAndItsDriftNamed(t *testing.T) {
 		{`ALTER TABLE orders DISABLE TRIGGER orders_mod`, `ALTER TABLE orders ENABLE TRIGGER orders_mod`, "the trigger orders_mod on public.orders of the plugin mod is disabled"},
 		{`CREATE OR REPLACE FUNCTION mod_stamp() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`,
 			`CREATE OR REPLACE FUNCTION mod_stamp() RETURNS trigger LANGUAGE plpgsql AS $$` + modBody2 + `$$`, "the function mod_stamp is not the one the plugin mod declares"},
+		// 18.8-P1b M1: a trigger that exists, is enabled in name and calls its function, but no longer fires on an ordinary insert
+		{`ALTER TABLE orders ENABLE REPLICA TRIGGER orders_mod`, `ALTER TABLE orders ENABLE TRIGGER orders_mod`, "the trigger orders_mod on public.orders of the plugin mod is disabled"},
+		{`ALTER TABLE orders ENABLE ALWAYS TRIGGER orders_mod`, `ALTER TABLE orders ENABLE TRIGGER orders_mod`, ""}, // fires in every session: still the rule
+		{`CREATE OR REPLACE TRIGGER orders_mod AFTER DELETE ON public.orders FOR EACH STATEMENT EXECUTE FUNCTION mod_stamp()`,
+			`CREATE OR REPLACE TRIGGER orders_mod BEFORE INSERT ON public.orders FOR EACH ROW EXECUTE FUNCTION mod_stamp()`, "the trigger orders_mod on public.orders is not the one the plugin mod declares"},
+		{`CREATE OR REPLACE TRIGGER orders_mod BEFORE INSERT OR UPDATE ON public.orders FOR EACH ROW EXECUTE FUNCTION mod_stamp()`,
+			`CREATE OR REPLACE TRIGGER orders_mod BEFORE INSERT ON public.orders FOR EACH ROW EXECUTE FUNCTION mod_stamp()`, "the trigger orders_mod on public.orders is not the one the plugin mod declares"},
+		{`CREATE OR REPLACE TRIGGER orders_mod BEFORE INSERT ON public.orders FOR EACH ROW WHEN (false) EXECUTE FUNCTION mod_stamp()`,
+			`CREATE OR REPLACE TRIGGER orders_mod BEFORE INSERT ON public.orders FOR EACH ROW EXECUTE FUNCTION mod_stamp()`, "the trigger orders_mod on public.orders is not the one the plugin mod declares"},
+		// 18.8-P1b L1: a function whose body is the file's but whose attributes are not
+		{`ALTER FUNCTION mod_stamp() SECURITY DEFINER`, `ALTER FUNCTION mod_stamp() SECURITY INVOKER`, "the function mod_stamp is not the one the plugin mod declares: its volatility"},
+		{`ALTER FUNCTION mod_stamp() SET search_path = pg_catalog`, `ALTER FUNCTION mod_stamp() RESET search_path`, "the function mod_stamp is not the one the plugin mod declares: its volatility"},
+		{`ALTER FUNCTION mod_stamp() IMMUTABLE`, `ALTER FUNCTION mod_stamp() VOLATILE`, "the function mod_stamp is not the one the plugin mod declares: its volatility"},
 	} {
 		if _, err := db.ExecContext(ctx, c.edit); err != nil {
 			t.Fatal(err)
 		}
-		if d := drift(); !strings.Contains(d, c.want) {
+		if d := drift(); !strings.Contains(d, c.want) || c.want == "" && d != "" {
 			t.Errorf("after %q: %q, want %q", c.edit, d, c.want)
 		}
 		if _, err := db.ExecContext(ctx, c.undo); err != nil {
@@ -108,6 +122,82 @@ func TestAPluginsSQLIsWrittenOnceAndItsDriftNamed(t *testing.T) {
 	}
 	if d := drift(); d != "" {
 		t.Errorf("after the undo: %s", d)
+	}
+}
+
+// modxSQL is a plugin whose function is in a schema of its own: the schema is the plugin's, so an object of it the file does not make is stale.
+const modxSQL = `CREATE SCHEMA IF NOT EXISTS modx;
+CREATE OR REPLACE FUNCTION modx.stamp() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE OR REPLACE TRIGGER orders_modx BEFORE INSERT ON public.orders FOR EACH ROW EXECUTE FUNCTION modx.stamp();
+`
+
+// modxDB is a scratch database with the table orders and modxSQL applied once.
+func modxDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, _ := scratch(t)
+	for _, q := range []string{`CREATE TABLE orders (id int, note text)`, `CREATE TABLE other (id int)`, modxSQL} {
+		if _, err := db.ExecContext(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+// 18.8-P1b Go-must 11 (apply twice): a plugin's file is idempotent (CREATE OR REPLACE): applied again it changes no function and no trigger, and the
+// database still matches it.
+func TestAPluginsFileAppliesTwiceWithNoChange(t *testing.T) {
+	t.Parallel()
+	db := modxDB(t)
+	ctx := context.Background()
+	state := func() string {
+		var s string
+		if err := db.QueryRowContext(ctx, `SELECT (SELECT string_agg(pg_get_triggerdef(oid), ';' ORDER BY tgname) FROM pg_trigger WHERE NOT tgisinternal)
+			|| (SELECT string_agg(pg_get_functiondef(oid), ';' ORDER BY proname) FROM pg_proc WHERE pronamespace = 'modx'::regnamespace)`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := state()
+	if _, err := db.ExecContext(ctx, modxSQL); err != nil {
+		t.Fatalf("the file applied twice: %v", err)
+	}
+	if after := state(); after != before || !strings.Contains(before, "orders_modx") || !strings.Contains(before, "modx.stamp") {
+		t.Errorf("the second application changed the database:\n%s\nthen\n%s", before, after)
+	}
+	if ds, err := migrate.SQLDrift(ctx, db, []migrate.Raw{{Name: "modx", Text: modxSQL}}); err != nil || len(ds) != 0 {
+		t.Errorf("after two applications: %v %v", ds, err)
+	}
+}
+
+// 18.8-P1b L1: a trigger the file does not make that calls a function the file makes is an older file's rule, or one added by hand, that still
+// runs: it is named, as the same name on another table is. A trigger that calls a function the file does not make is not (the cut file of an app
+// without an optional part leaves that part's objects in a database made by the whole file).
+func TestAPluginsStaleObjectsAreNamed(t *testing.T) {
+	t.Parallel()
+	db := modxDB(t)
+	ctx := context.Background()
+	raws := []migrate.Raw{{Name: "modx", Text: modxSQL}}
+	for _, c := range []struct{ edit, want string }{
+		{`CREATE TRIGGER orders_old AFTER DELETE ON orders FOR EACH ROW EXECUTE FUNCTION modx.stamp()`, "the trigger orders_old on orders calls a function of the plugin modx"},
+		{`CREATE TRIGGER orders_modx AFTER DELETE ON other FOR EACH ROW EXECUTE FUNCTION modx.stamp()`, "the trigger orders_modx on other calls a function of the plugin modx"}, // the file's name, on another table
+	} {
+		if _, err := db.ExecContext(ctx, c.edit); err != nil {
+			t.Fatal(err)
+		}
+		ds, err := migrate.SQLDrift(ctx, db, raws)
+		if err != nil || len(ds) != 1 || !strings.Contains(ds[0].Text, c.want) || !ds[0].Kind.Blocking() || !ds[0].Kind.Unwaivable() {
+			t.Fatalf("after %q: %v %v, want one blocking difference %q", c.edit, ds, err, c.want)
+		}
+		if _, err := db.ExecContext(ctx, `DROP TRIGGER IF EXISTS orders_old ON orders; DROP TRIGGER IF EXISTS orders_modx ON other`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `CREATE FUNCTION modx.gone() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+		CREATE TRIGGER orders_gone AFTER DELETE ON orders FOR EACH ROW EXECUTE FUNCTION modx.gone()`); err != nil {
+		t.Fatal(err)
+	}
+	if ds, err := migrate.SQLDrift(ctx, db, raws); err != nil || len(ds) != 0 { // a function and a trigger of the schema that the file never names: not looked at
+		t.Errorf("a trigger of a function the file does not make: %v %v", ds, err)
 	}
 }
 
