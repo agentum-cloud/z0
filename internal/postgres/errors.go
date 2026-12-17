@@ -45,13 +45,9 @@ func stillNamed(err error) error {
 }
 
 // Refusal is refusal for the error of a module's own transaction (z0.Serializable): the same mapping as core's writes get, so a module reads a
-// plugin's rule by its code and never by its text.
-func Refusal(err error) error {
-	if err == nil || errors.Is(err, model.ErrContention) || errors.Is(err, model.ErrOutcomeUnknown) {
-		return err
-	}
-	return refusal(err)
-}
+// plugin's rule by its code and never by its text. An error of contention or of an unknown outcome is left as it is by refusal itself: it
+// wraps a 40001, a 40P01, a FATAL or a class 08 error, none of which it maps.
+func Refusal(err error) error { return refusal(err) }
 
 // refusal turns a RAISE EXCEPTION (P0001) of the app's trigger or function, a RAISE of a plugin's rule with an SQLSTATE of the class Z0 (its
 // code kept), or a CHECK (23514), into a DatabaseRefusal, and an exclusion

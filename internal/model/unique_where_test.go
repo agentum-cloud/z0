@@ -44,6 +44,26 @@ func TestUniquePredicateIsWrittenAsPostgreSQLPrintsIt(t *testing.T) {
 	}
 }
 
+// A Private resource's tuple with a limit holds the rows the predicate says, every one, a deleted row too: the index carries the predicate
+// as it is, with no live clause and not the Live flag (a routed resource's has both).
+func TestAPrivateUniqueWithALimitHoldsEveryRowThePredicateSays(t *testing.T) {
+	t.Parallel()
+	r := grantRes(Unique{Names: []string{"actor", "client_id"}, Field: "revoked_at"})
+	r.Private = true
+	ix := r.Table().Indexes[0]
+	if ix.Where != "(revoked_at IS NULL)" || ix.Live || !ix.Unique {
+		t.Errorf("a private tuple with a limit: %+v, want the predicate (revoked_at IS NULL) alone", ix)
+	}
+}
+
+// The text of a too-deep chain names the field and the steps.
+func TestTooDeepSaysTheFieldAndTheSteps(t *testing.T) {
+	t.Parallel()
+	if got, want := (&TooDeep{Field: "parent", K: 5}).Error(), "z0: the chain of parent would be deeper than 5 steps"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestUniquePredicateFaults(t *testing.T) {
 	t.Parallel()
 	names := []string{"actor", "client_id"}
