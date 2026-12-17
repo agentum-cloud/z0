@@ -37,6 +37,9 @@ const (
 	Encoding            Kind = "database encoding is not UTF8"
 	TableHidden         Kind = "table is not the one the search_path finds"
 	SQLMissing          Kind = "a function or trigger of a plugin is missing or differs"
+	CheckMissing        Kind = "check constraint is missing or differs"
+	DefaultMissing      Kind = "column default is missing or differs"
+	PrivateRuleMissing  Kind = "check constraint or default of a private table is missing or differs"
 )
 
 // Blocking says the difference makes the application unsafe to start: the
@@ -44,10 +47,12 @@ const (
 // refuse a null it may write, lack the unique index that answers 409, hold nulls
 // where a value is declared, have a column z0 never writes that refuses a null
 // (every create would fail), or sit in a database that is not UTF8 (a Chinese
-// value fails at write time). The rest only warns.
+// value fails at write time), or lack a CHECK or a default of a private table
+// (no engine write validates its rows: the CHECK is the only rule, and a default
+// fills what its writers leave out). The rest only warns.
 func (k Kind) Blocking() bool {
 	switch k {
-	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnNulls, ColumnExtraRequired, UniqueMissing, Encoding, TableHidden, SQLMissing:
+	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnNulls, ColumnExtraRequired, UniqueMissing, Encoding, TableHidden, SQLMissing, PrivateRuleMissing:
 		return true
 	}
 	return false
@@ -113,6 +118,10 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 	if enc != "UTF8" {
 		out = append(out, Difference{Kind: Encoding, Text: fmt.Sprintf("the database encoding is %s, z0 needs UTF8", enc)})
 	}
+	private := map[string]bool{}
+	for _, r := range rs {
+		private[r.Plural] = r.Private
+	}
 	// Atlas reads a column of a domain as a user-defined type and shows no default of the domain.
 	domains := map[string]bool{}
 	rows, err := db.QueryContext(ctx, `SELECT typname FROM pg_type WHERE typtype = 'd' AND typdefault IS NOT NULL AND typnamespace = 'public'::regnamespace`)
@@ -140,6 +149,11 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 			}
 		default:
 			out = append(out, Difference{Kind: DifferenceOther, Text: fmt.Sprintf("the schema differs: %T", c)})
+		}
+	}
+	for i, d := range out { // a private table's CHECK and default are its only rule: no write of the engine validates its rows
+		if (d.Kind == CheckMissing || d.Kind == DefaultMissing) && private[d.Table] {
+			out[i].Kind = PrivateRuleMissing
 		}
 	}
 	for i, d := range out { // a required column is a problem only when a row already lacks the value
@@ -341,10 +355,17 @@ func driftOf(table string, c schema.Change, domains map[string]bool) []Differenc
 			}
 			out = append(out, d(c.From.Name, k, "column %q of table %q differs: nullable is %t, declared %t", c.From.Name, table, c.From.Type.Null, c.To.Type.Null))
 		}
+		if c.Change.Is(schema.ChangeDefault) && c.To.Default != nil { // a default the declaration has and the database lacks or has otherwise
+			out = append(out, d(c.From.Name, DefaultMissing, "column %q of table %q differs: its default is not the declared one", c.From.Name, table))
+		}
 		if len(out) == 0 {
 			out = append(out, d(c.From.Name, DifferenceOther, "column %q of table %q differs", c.From.Name, table))
 		}
 		return out
+	case *schema.AddCheck:
+		return []Difference{d(c.C.Name, CheckMissing, "check %q of table %q is missing", c.C.Name, table)}
+	case *schema.ModifyCheck:
+		return []Difference{d(c.To.Name, CheckMissing, "check %q of table %q differs from the declared one", c.To.Name, table)}
 	case *schema.AddIndex:
 		if c.I.Unique || isExclude(c.I) {
 			return []Difference{d(c.I.Name, UniqueMissing, "unique index %q of table %q is missing", c.I.Name, table)}

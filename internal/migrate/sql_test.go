@@ -8,10 +8,12 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/migrate"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // modSQL is a plugin's one SQL file: a function and the trigger on orders (the fixture's table) that calls it; body is the function's body.
@@ -199,6 +201,72 @@ func TestAPluginsStaleObjectsAreNamed(t *testing.T) {
 	if ds, err := migrate.SQLDrift(ctx, db, raws); err != nil || len(ds) != 0 { // a function and a trigger of the schema that the file never names: not looked at
 		t.Errorf("a trigger of a function the file does not make: %v %v", ds, err)
 	}
+}
+
+// privateFixture is a Private resource: its table holds the CHECK of each Pattern and Enum and the defaults of its fields (privateRules), since no
+// write of the engine validates its rows.
+var privateFixture = []model.Resource{{Name: "tally", Plural: "tally", Private: true, Fields: []model.Field{
+	{Name: "digest", Type: model.String, MaxLength: 64, Pattern: "[0-9a-f]{64}"},
+	{Name: "kind", Type: model.String, MaxLength: 20, Enum: []string{"a", "b"}, Default: "a"},
+}}}
+
+// 18.8-P1b L2: a CHECK or a default of a Private table that the database lacks blocks the start (a dump restored without them accepts a digest of
+// bytes again); the same absence on another table is only a warning.
+func TestAMissingCheckOrDefaultOfAPrivateTableBlocksTheStart(t *testing.T) {
+	t.Parallel()
+	db, _ := scratch(t)
+	ctx := context.Background()
+	ddl, err := migrate.DDL(privateFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, ddl); err != nil {
+		t.Fatalf("%v\n%s", err, ddl)
+	}
+	drift := func(rs []model.Resource) []migrate.Difference {
+		ds, err := migrate.Drift(ctx, db, rs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ds
+	}
+	if ds := drift(privateFixture); len(ds) != 0 {
+		t.Fatalf("the table the DDL made differs: %v", ds)
+	}
+	for _, c := range []struct{ edit, undo, want string }{
+		{`ALTER TABLE tally DROP CONSTRAINT tally_digest_check`, `ALTER TABLE tally ADD CONSTRAINT tally_digest_check CHECK (digest ~ '^(?:[0-9a-f]{64})$'::text)`, `check "tally_digest_check" of table "tally" is missing`},
+		{`ALTER TABLE tally DROP CONSTRAINT tally_kind_check`, `ALTER TABLE tally ADD CONSTRAINT tally_kind_check CHECK (kind = ANY (ARRAY['a'::text, 'b'::text]))`, `check "tally_kind_check" of table "tally" is missing`},
+		{`ALTER TABLE tally ALTER COLUMN kind DROP DEFAULT`, `ALTER TABLE tally ALTER COLUMN kind SET DEFAULT 'a'::text`, `column "kind" of table "tally" differs: its default`},
+		{`ALTER TABLE tally ALTER COLUMN id DROP DEFAULT`, `ALTER TABLE tally ALTER COLUMN id SET DEFAULT gen_random_uuid()`, `column "id" of table "tally" differs: its default`},
+	} {
+		if _, err := db.ExecContext(ctx, c.edit); err != nil {
+			t.Fatal(err)
+		}
+		ds := drift(privateFixture)
+		if len(ds) != 1 || !strings.Contains(ds[0].Text, c.want) || ds[0].Kind != migrate.PrivateRuleMissing || !ds[0].Kind.Blocking() {
+			t.Errorf("after %q: %v, want one blocking difference %q", c.edit, ds, c.want)
+		}
+		// the same table declared as an ordinary resource has no CHECK and no default to miss: nothing differs but the extras, which only warn
+		for _, d := range drift(withoutPrivate(privateFixture)) {
+			if d.Kind.Blocking() {
+				t.Errorf("after %q the table of an ordinary resource blocks: %v", c.edit, d)
+			}
+		}
+		if _, err := db.ExecContext(ctx, c.undo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ds := drift(privateFixture); len(ds) != 0 {
+		t.Errorf("after the undo: %v", ds)
+	}
+}
+
+func withoutPrivate(rs []model.Resource) []model.Resource {
+	out := slices.Clone(rs)
+	for i := range out {
+		out[i].Private = false
+	}
+	return out
 }
 
 // A plugin's file is read for its functions and triggers: a function in dollar quotes, named once, and a trigger with its table and its function;
