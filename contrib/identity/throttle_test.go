@@ -404,13 +404,13 @@ func TestSuccessIsNotCounted(t *testing.T) {
 	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM attempt`).Scan(&left); err != nil || left != 0 {
 		t.Errorf("a successful login left %d attempt rows (err %v): a success is not counted", left, err)
 	}
-	// the insert is one statement of its own (autocommit, READ COMMITTED: no begin before it, no commit after it) and has returned before the
-	// first count begins: ... insert, begin read only, count
+	// the insert is a transaction of its own at READ COMMITTED, named (a pool's implicit one would take the database's default), committed
+	// before the first count begins: begin read committed, insert, commit, begin read only, count
 	for i, s := range stmts {
 		l := strings.ToLower(strings.TrimSpace(s))
 		if throttleSQL(l) && !strings.HasPrefix(l, "insert") {
-			if i < 2 || !strings.Contains(strings.ToLower(stmts[i-1]), "read only") || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(stmts[i-2])), "insert into attempt") {
-				t.Errorf("the first count is not in a read-only transaction of its own right after the insert:\n%s", strings.Join(stmts[max(0, i-3):i+1], "\n"))
+			if i < 4 || !strings.Contains(strings.ToLower(stmts[i-1]), "read only") || strings.ToLower(strings.TrimSpace(stmts[i-2])) != "commit" || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(stmts[i-3])), "insert into attempt") {
+				t.Errorf("the first count is not in a read-only transaction of its own right after the insert's commit:\n%s", strings.Join(stmts[max(0, i-4):i+1], "\n"))
 			}
 			break
 		}
@@ -418,12 +418,18 @@ func TestSuccessIsNotCounted(t *testing.T) {
 	for i, s := range stmts {
 		l := strings.ToLower(strings.TrimSpace(s))
 		if strings.HasPrefix(l, "insert into attempt") || strings.HasPrefix(l, "delete from attempt") {
-			if i > 0 && strings.HasPrefix(strings.ToLower(strings.TrimSpace(stmts[i-1])), "begin") {
-				t.Errorf("a write of the attempts inside a transaction block (autocommit, READ COMMITTED wanted): %s", s)
+			if i == 0 || strings.ToLower(strings.TrimSpace(stmts[i-1])) != "begin isolation level read committed" {
+				t.Errorf("a write of the attempts not right after a BEGIN ISOLATION LEVEL READ COMMITTED (the level is named, not the database's default): %s", s)
 			}
 			continue
 		}
 		if !strings.HasPrefix(l, "begin") {
+			continue
+		}
+		if l == "begin isolation level read committed" { // the throttle's own writes: the check above holds that a write follows
+			if i+1 >= len(stmts) || !strings.Contains(strings.ToLower(stmts[i+1]), "attempt") {
+				t.Errorf("a READ COMMITTED transaction that is not a write of the attempts: %s", stmts[min(i+1, len(stmts)-1)])
+			}
 			continue
 		}
 		// a transaction of the success path that is not the throttle's blind writes: a write is SERIALIZABLE; a read is one snapshot
@@ -435,8 +441,8 @@ func TestSuccessIsNotCounted(t *testing.T) {
 	}
 }
 
-// The rows of the throttle are pruned after two hours and the newer ones stay. The prune of the attempts is one statement in autocommit at
-// READ COMMITTED (the table is fenced from SERIALIZABLE, like z0_outbox), and a backlog is one statement (18.7: no batches).
+// The rows of the throttle are pruned after two hours and the newer ones stay. The prune of the attempts is one statement in a transaction
+// named READ COMMITTED (the table is fenced from SERIALIZABLE, like z0_outbox), and a backlog is one statement (18.7: no batches).
 //
 //testhygiene:serial as every test that records the statements: under load the outbox runner's claim falls into the recording
 func TestPruneRunsAtReadCommitted(t *testing.T) {
@@ -468,8 +474,8 @@ func TestPruneRunsAtReadCommitted(t *testing.T) {
 			level = l
 		case strings.HasPrefix(l, "delete from attempt"):
 			deletes++
-			if level != "" {
-				t.Errorf("a delete of the attempts inside a transaction block (%q), autocommit at READ COMMITTED wanted: %s", level, s)
+			if level != "begin isolation level read committed" {
+				t.Errorf("a delete of the attempts in %q, a transaction named BEGIN ISOLATION LEVEL READ COMMITTED wanted: %s", level, s)
 			}
 		case strings.HasPrefix(l, "commit"), strings.HasPrefix(l, "rollback"):
 			level = ""

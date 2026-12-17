@@ -32,7 +32,8 @@ func prunedOnce(t *testing.T, m *Module, key string) {
 
 // The writes of the throttle's table attempt (the insert of an attempt, the forgive of a success, the prune) run at READ COMMITTED, and the insert
 // with synchronous_commit on even where the server's default is off (the law Throttle: a crash must not drop an acknowledged attempt). A trigger
-// notes the isolation level and the setting of every change of the table, on connections whose default is off. The insert reads nothing: the
+// notes the isolation level and the setting of every change of the table, on connections whose default synchronous_commit is off and whose
+// default_transaction_isolation is serializable (the writes name READ COMMITTED themselves). The insert reads nothing: the
 // anomaly that SERIALIZABLE rules out, a read-then-write one, has nothing to rule out here; the cost of SERIALIZABLE there was unrelated writes
 // aborted as pivots (SQLSTATE 40001) under a flood of attempts, while any long transaction was open (18.8-P1b).
 func TestTheAttemptWritesRunAtReadCommitted(t *testing.T) {
@@ -44,6 +45,7 @@ func TestTheAttemptWritesRunAtReadCommitted(t *testing.T) {
 	seed(t, m, key, 3, 3*time.Hour) // the rows of the prune, before the trigger
 	for _, sql := range []string{
 		`DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET synchronous_commit = off', current_database()); END $$`,
+		`DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET default_transaction_isolation = serializable', current_database()); END $$`,
 		`CREATE TABLE identity.iso_log (op text, iso text, sync text)`,
 		`CREATE FUNCTION identity.iso_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			INSERT INTO identity.iso_log VALUES (TG_OP, current_setting('transaction_isolation'), current_setting('synchronous_commit')); RETURN NULL; END $$`,
@@ -57,6 +59,9 @@ func TestTheAttemptWritesRunAtReadCommitted(t *testing.T) {
 	var def string
 	if err := m.pool.QueryRow(ctx, `SHOW synchronous_commit`).Scan(&def); err != nil || def != "off" {
 		t.Fatalf("the control: the connections' default synchronous_commit is %q (%v), want off", def, err)
+	}
+	if err := m.pool.QueryRow(ctx, `SHOW default_transaction_isolation`).Scan(&def); err != nil || def != "serializable" {
+		t.Fatalf("the control: the connections' default_transaction_isolation is %q (%v), want serializable", def, err)
 	}
 	ok, _, ids, err := m.thr.passIDs(ctx, keyed{keyOf("rc"), rule{5, time.Minute}})
 	if !ok || err != nil || len(ids) != 1 {

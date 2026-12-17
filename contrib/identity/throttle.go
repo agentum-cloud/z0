@@ -61,14 +61,11 @@ func (t *throttle) passIDs(ctx context.Context, ks ...keyed) (ok bool, retry tim
 		keys[i] = k.key
 	}
 	// synchronous_commit is on for these rows: with it off a crash can drop acknowledged attempts and grant the limit again. The
-	// set_config rides the INSERT as a cross join, so it costs no round trip (its LOCAL effect lasts to the commit of the statement).
-	rows, err := t.autocommit(ctx, `INSERT INTO attempt (id, key, at)
+	// set_config rides the INSERT as a cross join (its LOCAL effect lasts to the commit of the transaction, so the COMMIT is synchronous).
+	// autocommit returns after the COMMIT: the count below begins after the insert is committed.
+	ids, err = t.autocommit(ctx, `INSERT INTO attempt (id, key, at)
 		SELECT gen_random_uuid(), k, now() FROM unnest($1::text[]) AS k, (SELECT set_config('synchronous_commit', 'on', true)) s RETURNING id::text`, keys)
 	if err != nil {
-		return false, 0, nil, err
-	}
-	// CollectRows reads to the end of the statement, which is after its COMMIT: the count below begins after the insert is committed.
-	if ids, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 		return false, 0, nil, err
 	}
 	ok = true
@@ -103,25 +100,32 @@ func (t *throttle) passIDs(ctx context.Context, ks ...keyed) (ok bool, retry tim
 	return ok, retry, ids, nil
 }
 
-// autocommit runs one statement on the pool, outside a transaction block: PostgreSQL's own implicit transaction at READ COMMITTED, one round
-// trip, committed when the statement ends. It is for the writes of the table attempt, which only the throttle touches: the insert reads
-// nothing, so no read-then-write anomaly exists to rule out (there is no SSI pivot, no 40001), and the two deletes (forgive, prune) read only
-// the rows they delete. No SERIALIZABLE transaction reads attempt (TestNoSerializableTransactionReadsTheAttempts), and the count is REPEATABLE
-// READ READ ONLY, which takes no predicate locks: the table is fenced from SERIALIZABLE the way z0_outbox is. A flood of these writes
-// aborted unrelated SERIALIZABLE writes as pivots (SQLSTATE 40001, measured 1,131 in 36 runs, 5 failed) while any long transaction was open.
-// It is in txonly's allowedFuncs for that reason. A lost answer is an error, and every caller refuses on an error.
-func (t *throttle) autocommit(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	return t.m.pool.Query(ctx, sql, args...)
+// autocommit runs one statement in a transaction of its own at READ COMMITTED, named explicitly as z0_outbox's claim does (Store.ReadCommitted):
+// a pool's implicit transaction would take the database's default_transaction_isolation, and on a database whose default is serializable the
+// write would be SERIALIZABLE again with no retry. It returns the first column of every row the statement returns (its RETURNING ids). It is for
+// the writes of the table attempt, which only the throttle touches: the insert reads nothing, so no read-then-write anomaly exists to rule out
+// (there is no SSI pivot, no 40001), and the two deletes (forgive, prune) read only the rows they delete. No SERIALIZABLE transaction reads
+// attempt (TestNoSerializableTransactionReadsTheAttempts), and the count is REPEATABLE READ READ ONLY, which takes no predicate locks: the
+// table is fenced from SERIALIZABLE the way z0_outbox is. A flood of these writes aborted unrelated SERIALIZABLE writes as pivots (SQLSTATE
+// 40001, measured 1,131 in 36 runs, 5 failed) while any long transaction was open. It is in txonly's allowedFuncs for that reason. A lost
+// answer is an error, and every caller refuses on an error.
+func (t *throttle) autocommit(ctx context.Context, sql string, args ...any) (ids []string, err error) {
+	opts := pgx.TxOptions{IsoLevel: pgx.ReadCommitted, BeginQuery: "BEGIN ISOLATION LEVEL READ COMMITTED"}
+	err = pgx.BeginTxFunc(ctx, t.m.pool, opts, func(tx pgx.Tx) error {
+		rows, e := tx.Query(ctx, sql, args...)
+		if e != nil {
+			return e
+		}
+		ids, e = pgx.CollectRows(rows, pgx.RowTo[string])
+		return e
+	})
+	return ids, err
 }
 
 // drop is autocommit of a DELETE: the statement runs to its end and its error, if any, is returned.
 func (t *throttle) drop(ctx context.Context, sql string, args ...any) error {
-	rows, err := t.autocommit(ctx, sql, args...)
-	if err != nil {
-		return err
-	}
-	rows.Close()
-	return rows.Err()
+	_, err := t.autocommit(ctx, sql, args...)
+	return err
 }
 
 // forgive deletes the rows of an attempt that turned out to be a success: a login that proved the password is not a failure to count. A
