@@ -24,9 +24,14 @@ import (
 // of the relation, or of its pages): the count is a proxy that is the same on every run, not the number of an app with data. When a change
 // lowers a count by half or more, lower its bound. Measured at 18.8-P1b (counts at develop bea066a8 before P1b, at 01d329a3+ after it, the same
 // on four runs of each): login 15 then 16, refresh 11 then 13, user delete 19 then 27 (the cascade into the Private children reads their rows).
+//
+// W6-SA raised the refresh's bound by five, once, on purpose: its question is now read in the refresh's own SERIALIZABLE transaction (z0.AllowedIn,
+// SessionAsk.lean), so the reads of the judge (the decisions list, the version, the rows' counts) leave SIRead locks, which they did not when they
+// ran in a snapshot of a second connection (13 then 17). Those locks are what make the writer that takes the allowance away conflict with the
+// issue; without them the question is read stale. A login's question was in its Do's transaction before, so its count is as it was.
 var siReadBound = map[string]int{
 	"login":       18,
-	"refresh":     15,
+	"refresh":     20,
 	"user delete": 30,
 }
 

@@ -118,6 +118,12 @@ func adminURL() string {
 // returns a pool on it.
 func newDB(t *testing.T, tr pgx.QueryTracer, extra ...string) *pgxpool.Pool {
 	t.Helper()
+	return newDBWith(t, tr, nil, extra...)
+}
+
+// newDBWith is newDB with the config of the pool changed by edit (nil: none): a test that wants a pool of one connection, or a hook of its acquires.
+func newDBWith(t *testing.T, tr pgx.QueryTracer, edit func(*pgxpool.Config), extra ...string) *pgxpool.Pool {
+	t.Helper()
 	schema, err := os.ReadFile("testdata/schema.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +134,9 @@ func newDB(t *testing.T, tr pgx.QueryTracer, extra ...string) *pgxpool.Pool {
 	}
 	cfg.MaxConns = 12          // GOMAXPROCS tests at once, each with this pool and one admin connection, must fit max_connections=300 (tools/gate-pg.compose.yaml) with the other module's job
 	cfg.ConnConfig.Tracer = tr // the setup ran elsewhere: the recorder sees the module's statements only
+	if edit != nil {
+		edit(cfg)
+	}
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)

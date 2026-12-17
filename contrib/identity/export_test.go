@@ -149,16 +149,6 @@ func (m *Module) FailIssues(err error) {
 	m.askIn = func(context.Context, pgx.Tx, z0.Request, z0.Principal) error { return err }
 }
 
-// AfterAsk runs f after the answer of each question of an issue (the rows have been read in the issuing transaction) and before the issue's first
-// write: the seam of the race tests, where a writer commits between the ask and the insert. The answer is the real one.
-func (m *Module) AfterAsk(f func(context.Context)) {
-	m.askIn = func(ctx context.Context, tx pgx.Tx, req z0.Request, who z0.Principal) error {
-		err := z0.AllowedIn(ctx, tx, req, who)
-		f(ctx)
-		return err
-	}
-}
-
 // SpyConsent tells f of who asks each question about the grants (the connected applications), then asks the rows as the module does.
 func (m *Module) SpyConsent(f func(z0.Principal)) {
 	next := m.allowed

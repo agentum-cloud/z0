@@ -22,6 +22,8 @@ func All(fs ...Filter) Filter
 
 func Allowed(ctx context.Context, req Request, p Principal) error
 
+func AllowedIn(ctx context.Context, tx pgx.Tx, req Request, p Principal) error
+
 func Any(fs ...Filter) Filter
 
 type AnySetting interface {

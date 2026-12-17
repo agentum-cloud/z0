@@ -465,18 +465,59 @@ func TestParallelRedemptionOfOneCodeLeavesAtMostOneFamily(t *testing.T) {
 	a := newAgent(t, m)
 	v, chal := pkce()
 	code, _ := a.code(c, "ann@example.com", chal)
+	// W6-SA Go-must 1: an issue takes one connection (the question reads through its transaction), so 50 redemptions on a pool of 12 never wait for a
+	// connection while holding one: every request is answered (200 or 400, never a 503 at its deadline) and no transaction sits idle for a second.
+	watch, err := pgx.Connect(context.Background(), pool.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = watch.Close(context.Background()) }()
+	var idle atomic.Int64 // the longest an open transaction sat idle, in milliseconds
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			var ms float64
+			if err := watch.QueryRow(context.Background(), `SELECT coalesce(max(extract(epoch FROM now() - state_change)) * 1000, 0) FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'`).Scan(&ms); err == nil && int64(ms) > idle.Load() {
+				idle.Store(int64(ms))
+			}
+			select {
+			case <-stop:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}()
+	began := time.Now()
 	var wg sync.WaitGroup
 	var ok atomic.Int32
+	answers := make(chan int, 50)
 	for range 50 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if st, _, _ := newAgent(t, m).token(exchange(code, v, c)); st == 200 {
+			st, _, _ := newAgent(t, m).token(exchange(code, v, c))
+			if st == 200 {
 				ok.Add(1)
 			}
+			answers <- st
 		}()
 	}
 	wg.Wait()
+	close(stop)
+	<-stopped
+	close(answers)
+	for st := range answers {
+		if st != 200 && st != 400 {
+			t.Errorf("a redemption was answered %d: it waited for a connection until its deadline", st)
+		}
+	}
+	if d := time.Since(began); d > 15*time.Second {
+		t.Errorf("50 redemptions took %v", d)
+	}
+	if ms := idle.Load(); ms > 1000 {
+		t.Errorf("a transaction sat idle for %d ms", ms)
+	}
 	if ok.Load() > 1 {
 		t.Errorf("%d redemptions of one code", ok.Load())
 	}
