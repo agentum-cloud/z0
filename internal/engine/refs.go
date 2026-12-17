@@ -183,13 +183,16 @@ func deletePrivate(ctx context.Context, tx model.Tx, kind model.Resource, in mod
 	}
 	rd := &reader{tx: tx, peers: kind.Peers}
 	fs, err := ruleScope(ctx, rd, kind, request(ctx, kind, model.OpDelete))
-	// a scope that would test a record: no row of a Private table gives one (decision checkPrivate refuses it at save and at start), so this
-	// stands only against a table that got past both
-	if _, refused := errors.AsType[*model.Refusal](err); refused || err == nil && len(fs) > 0 { //mutant:equivalent cmp-flip no saved row of a Private table yields filters (checkPrivate), so len(fs) > 0 never holds here
+	if _, refused := errors.AsType[*model.Refusal](err); refused {
 		return &Referenced{Resource: in.From, Field: in.Field}
 	}
 	if err != nil {
 		return err
+	}
+	// a scope that would test a record: no row of a Private table gives one (decision checkPrivate refuses it at save and at start), so this
+	// stands only against a table that got past both
+	if len(fs) > 0 { //mutant:equivalent drop-cond no saved row of a Private table yields filters (checkPrivate), so this never holds
+		return &Referenced{Resource: in.From, Field: in.Field}
 	}
 	_, err = tx.DeleteNaming(kind.Name, in.Field, id, by)
 	return err

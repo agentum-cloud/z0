@@ -22,8 +22,11 @@ func TestAPrivateResourceHasNoRouteDocumentOrLink(t *testing.T) {
 		{Name: "label", Type: model.String, Optional: true},
 	}}
 	rs := []model.Resource{customer, purchase, key}
-	if ops := operations(key); ops != nil {
-		t.Errorf("the operations of a Private resource: %v", ops)
+	probe := model.Resource{Name: "probe", Plural: "probes", Unstored: true, Fields: []model.Field{{Name: "label", Type: model.String, Optional: true}}}
+	for _, r := range []model.Resource{key, probe} { // neither is routed: a Private one has no catalogue, an Unstored one has no table
+		if ops := operations(r); ops != nil {
+			t.Errorf("the operations of %s: %v", r.Name, ops)
+		}
 	}
 	h, err := Handler(rs, testdb.NewStore(t, rs...))
 	if err != nil {

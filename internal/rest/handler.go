@@ -68,7 +68,8 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	byPlural := map[string]resourceHandler{}
 	mux.HandleFunc("GET /healthz", healthz) // liveness: no store call, no actor, no policy; GET also answers HEAD
 	for _, r := range rs {
-		if !r.Routed() { // no route and no batch operation; still a peer, so a hook's question reaches it
+		if !r.Routed() { //mutant:equivalent drop-cond operations(r) is nil for a resource with no route, so the loop would register no route or batch operation for it either way
+			// no route and no batch operation; still a peer, so a hook's question reaches it
 			continue
 		}
 		moveDocs := map[string][]map[string]any{}

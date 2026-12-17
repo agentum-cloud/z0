@@ -44,7 +44,7 @@ func TestAPrivateTableReadsThePrincipalAlone(t *testing.T) {
 		"the principal":                  {"item_key", table("", row(`{"all":[{"field":"$request.action","eq":"delete"},{"field":"$actor.id","eq":"n-ann"},{"field":"$request.kind","eq":"person"}]}`)), ""},
 		"a ref to the principal":         {"item_key", table("", row(`{"field":"$request.handler","eq":{"ref":"$actor.id"}}`)), ""},
 		"an input of a Private resource": {"item", table(`"inputs":[{"name":"n","value":{"count":{"resource":"item_key"}}}],`, row(`{"field":"$input.n","gt":0}`)), "Private"},
-		"an input of no resource":        {"item", table(`"inputs":[{"name":"n","value":{"count":{"resource":"nope"}}}],`, row(`{"field":"$input.n","gt":0}`)), "nope"},
+		"an input of no resource":        {"item", table(`"inputs":[{"name":"n","value":{"count":{"resource":"nope"}}}],`, row(`{"field":"$input.n","gt":0}`)), `the app has no resource "nope"`},
 	} {
 		_, err := CheckDecisionTable(cat, c.resource, c.tbl)
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
