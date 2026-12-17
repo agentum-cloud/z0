@@ -504,7 +504,7 @@ func (m *Module) rotateKey(ctx context.Context, alg string) (kid string, err err
 // notPublished says err is the refusal of the trigger for a rotate to a key that is not published yet: its code.
 func notPublished(err error) bool {
 	code, _ := ruleCode(err)
-	return code == codeNotPublished
+	return code == ruleNotPublished
 }
 
 // readKeys reads the signing keys of status (active or next; of alg alone when alg is not "") through core, in a z0.Do as the module's own

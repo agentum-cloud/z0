@@ -168,16 +168,16 @@ func TestEveryRuleRaisesItsOwnCode(t *testing.T) {
 	nextKey := `INSERT INTO signing_keys (id, version, created_at, updated_at, kid, alg, public_jwk, private_enc, status, not_before)
 		SELECT gen_random_uuid(), 1, now(), now(), 'k-' || gen_random_uuid(), alg, public_jwk, private_enc, 'next', now() FROM signing_keys WHERE status = 'active' LIMIT 1`
 	cases := []struct{ code, setup, sql string }{
-		{codeMinterGone, "", key("00000000-0000-4000-8000-000000000001", "now()")},
-		{codeKeyAtCut, `UPDATE users SET credentials_changed_at = now() WHERE id = '` + uid + `'`, key(minter, "now() - interval '1 hour'")},
-		{codeKeyDeleted, "", `DELETE FROM signing_keys WHERE status = 'active'`},
-		{codeKeySoftDelete, "", `UPDATE signing_keys SET deleted_at = now() WHERE status = 'active'`},
-		{codeKeyShape, "", `UPDATE signing_keys SET status = 'lost' WHERE status = 'active'`},
-		{codeKeyFixed, "", `UPDATE signing_keys SET kid = kid || 'x' WHERE status = 'active'`},
-		{codeKeyBack, "", `UPDATE signing_keys SET status = 'next' WHERE status = 'active'`},
-		{codeNotPublished, `INSERT INTO signing_horizon (singleton, max_age_ms, horizon) VALUES ('one', 1000, now() + interval '1 hour')
+		{ruleMinterGone, "", key("00000000-0000-4000-8000-000000000001", "now()")},
+		{ruleKeyAtCut, `UPDATE users SET credentials_changed_at = now() WHERE id = '` + uid + `'`, key(minter, "now() - interval '1 hour'")},
+		{ruleKeyDeleted, "", `DELETE FROM signing_keys WHERE status = 'active'`},
+		{ruleKeySoftDelete, "", `UPDATE signing_keys SET deleted_at = now() WHERE status = 'active'`},
+		{ruleKeyShape, "", `UPDATE signing_keys SET status = 'lost' WHERE status = 'active'`},
+		{ruleKeyFixed, "", `UPDATE signing_keys SET kid = kid || 'x' WHERE status = 'active'`},
+		{ruleKeyBack, "", `UPDATE signing_keys SET status = 'next' WHERE status = 'active'`},
+		{ruleNotPublished, `INSERT INTO signing_horizon (singleton, max_age_ms, horizon) VALUES ('one', 1000, now() + interval '1 hour')
 			ON CONFLICT (singleton) DO UPDATE SET horizon = excluded.horizon; ` + nextKey, `UPDATE signing_keys SET status = 'active' WHERE status = 'next'`},
-		{codeKeyRetireAt, `UPDATE signing_keys SET status = 'retired', retire_at = now() WHERE status = 'active'`, `UPDATE signing_keys SET retire_at = now() + interval '1 day' WHERE status = 'retired'`}, // last: it retires the active key
+		{ruleKeyRetireAt, `UPDATE signing_keys SET status = 'retired', retire_at = now() WHERE status = 'active'`, `UPDATE signing_keys SET retire_at = now() + interval '1 day' WHERE status = 'retired'`}, // last: it retires the active key
 	}
 	seen := map[string]bool{}
 	for _, c := range cases {
