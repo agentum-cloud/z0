@@ -433,6 +433,95 @@ func TestABatchClaimIsFencedByItsOwnLiveInstance(t *testing.T) {
 	}
 }
 
+// rollsBackClaim runs the first ReadCommitted for real, then keeps its transaction from committing: fn's work is followed by an error (a COMMIT
+// that failed), or, with cancel set, the runner's context is cancelled before the COMMIT is sent (Close during a claim).
+type rollsBackClaim struct {
+	model.Store
+	armed  atomic.Bool
+	cancel context.CancelFunc
+}
+
+var errNoCommit = errors.New("the claim's transaction did not commit")
+
+func (f *rollsBackClaim) ReadCommitted(ctx context.Context, fn func(model.OutboxTx) error) error {
+	if !f.armed.CompareAndSwap(true, false) {
+		return f.Store.ReadCommitted(ctx, fn)
+	}
+	return f.Store.ReadCommitted(ctx, func(tx model.OutboxTx) error {
+		if err := fn(tx); err != nil {
+			return err
+		}
+		if f.cancel != nil {
+			f.cancel()
+			return nil
+		}
+		return errNoCommit
+	})
+}
+
+// The review's M1 (Runner.lease_exclusive_per_handler): a claim whose transaction did not commit starts no delivery, since the database does not
+// hold its rows claimed. The runner's first claim takes three rows and does not commit: on a COMMIT that failed, the rows are claimed again a
+// poll later and each call sees its row claimed under the call's own id, three calls in all; on Close before the COMMIT, no call, and the rows
+// are pending at no attempt.
+func TestAClaimThatDidNotCommitStartsNoDelivery(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"commit-error", "close-before-commit"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			a := newAdmin(t)
+			a.pend("h", 3)
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			f := &rollsBackClaim{Store: a.st}
+			if mode == "close-before-commit" {
+				f.cancel = stop
+			}
+			f.armed.Store(true)
+			var mu sync.Mutex
+			var seen []string
+			r := outbox.New(f, "h", func(_ context.Context, m model.Message) error {
+				var status string
+				var by *string
+				if err := a.db.QueryRow(context.Background(), `SELECT status, claimed_by FROM z0_outbox WHERE id = $1::uuid AND handler = 'h'`, m.ID).Scan(&status, &by); err != nil {
+					t.Error(err)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if status != "claimed" || by == nil || *by != m.ClaimedBy {
+					t.Errorf("a call on row %s, which the database holds %s by %v, not under the call's claim %s", m.ID, status, by, m.ClaimedBy)
+				}
+				seen = append(seen, m.ID)
+				return nil
+			})
+			r.Runners, r.Poll = 4, 5*time.Millisecond
+			done := make(chan struct{})
+			go func() { r.Run(ctx); close(done) }()
+			if mode == "commit-error" {
+				for start := time.Now(); a.count(`handler = 'h' AND status = 'delivered'`) < 3; time.Sleep(5 * time.Millisecond) {
+					if time.Since(start) > pgtest.Patience {
+						t.Fatalf("%d of 3 rows delivered", a.count(`handler = 'h' AND status = 'delivered'`))
+					}
+				}
+				stop()
+			}
+			select {
+			case <-done:
+			case <-time.After(pgtest.Patience):
+				t.Fatal("Run did not return")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			want := map[string]int{"commit-error": 3, "close-before-commit": 0}[mode]
+			if len(seen) != want {
+				t.Errorf("%d calls, want %d: %v", len(seen), want, seen)
+			}
+			if mode == "close-before-commit" && a.count(`handler = 'h' AND status = 'pending' AND attempts = 0`) != 3 {
+				t.Errorf("the rows of the claim that did not commit are not pending at no attempt")
+			}
+		})
+	}
+}
+
 // The load of round table 104: a thousand rows of a handler with 256 slots whose Func waits a second drain in four rounds, about 4 s, and
 // the deliveries hold no connection while their Funcs wait: with every slot taken, the pool (testdb.MaxConns connections) has none acquired.
 func TestAThousandSlowDeliveriesDrainInRoundsOfTheSlots(t *testing.T) {
@@ -443,13 +532,14 @@ func TestAThousandSlowDeliveriesDrainInRoundsOfTheSlots(t *testing.T) {
 	var inflight, most, acquired atomic.Int32
 	acquired.Store(-1)
 	var full sync.Once
+	filled := make(chan struct{}) // closed once the snapshot is taken: the test polls the pool only after it, so it never counts its own query
 	r := outbox.New(a.st, "h", func(context.Context, model.Message) error {
 		n := inflight.Add(1)
 		defer inflight.Add(-1)
 		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
 		}
 		if n == slots {
-			full.Do(func() { acquired.Store(a.db.Stat().AcquiredConns()) }) // the first round: no end has run yet
+			full.Do(func() { acquired.Store(a.db.Stat().AcquiredConns()); close(filled) }) // the first round: no end has run yet
 		}
 		time.Sleep(time.Second) //testhygiene:ok the delivery's own work: a Func that waits a second on the network
 		return nil
@@ -460,6 +550,11 @@ func TestAThousandSlowDeliveriesDrainInRoundsOfTheSlots(t *testing.T) {
 	start := time.Now()
 	go func() { r.Run(ctx); close(done) }()
 	defer func() { stop(); <-done }()
+	select {
+	case <-filled:
+	case <-time.After(pgtest.Patience):
+		t.Fatalf("the slots were never all taken: at most %d in flight", most.Load())
+	}
 	for a.count(`handler = 'h' AND status = 'delivered'`) < 1000 {
 		if time.Since(start) > 4*pgtest.Patience {
 			t.Fatalf("%d of 1000 delivered after %s", a.count(`handler = 'h' AND status = 'delivered'`), time.Since(start))

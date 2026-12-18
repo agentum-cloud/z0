@@ -131,6 +131,7 @@ var liveSince = fmt.Sprintf(`now() - interval '%d seconds'`, int(model.InstanceL
 // plan reads the primary key, never the table (a join with c makes it hash the whole table). The fence ($5, the Store's instance) takes a row
 // only while that instance is live and runs the handler: an instance whose heartbeat stopped claims nothing, so no lease outlives its last beat
 // by more than B + L. It is the one statement that writes a claimed_until in the future (Instances must 10).
+// Law: Outbox.batch_is_fold
 var claimSQL = `WITH c AS MATERIALIZED (SELECT array_agg(id) AS ids FROM (SELECT id FROM ` + outboxName + `
 		WHERE handler = $4 AND ((status = 'pending' AND due_at <= $3) OR (status = 'claimed' AND claimed_until <= $3))
 			AND EXISTS (SELECT 1 FROM ` + instancesName + ` WHERE id = $5::uuid AND $4 = ANY(handlers) AND beat_at >= ` + liveSince + `)
@@ -142,7 +143,7 @@ var claimSQL = `WITH c AS MATERIALIZED (SELECT array_agg(id) AS ids FROM (SELECT
 // Claim takes up to len(runners) rows of handler in one indexed statement (the index of the rows still to deliver, ordered by due time), each
 // under its own claim id: FOR UPDATE SKIP LOCKED makes two claims at once take different rows. It never reads the rest of the table, so
 // under SERIALIZABLE it takes no lock that the writes of the app would conflict with. It is fenced by the Store's instance (claimSQL).
-// Law: Outbox.claim_exclusive, Outbox.batch_is_fold
+// Law: Outbox.claim_exclusive
 func (tx *pgTx) Claim(runners []string, handler string, now time.Time, lease time.Duration) ([]model.Message, error) {
 	switch {
 	case !tx.write:

@@ -120,6 +120,9 @@ func (r *Runner) Run(ctx context.Context) {
 
 // purge forgets the delivered rows older than keep, a batch a transaction, and the registry entries of the instances that stopped beating
 // long ago (a crash: a graceful stop deletes its own).
+// READ COMMITTED is safe against deleting a row still to deliver or a live instance (a write on a stale read): delivered is a final status (every
+// end matches a claimed row or one not delivered, an operator requeues only a dead one), and a registry entry older than InstanceKeep is live for
+// no instant from now on; no SERIALIZABLE transaction reads either table (fence: TestNoSerializableTransactionReadsTheOutbox).
 func (r *Runner) purge(ctx context.Context, now time.Time) {
 	for n := model.PurgeBatch; n == model.PurgeBatch && ctx.Err() == nil; {
 		err := r.Store.ReadCommitted(ctx, func(tx model.OutboxTx) (err error) { n, err = tx.PurgeOutbox(now.Add(-keep)); return err })
@@ -152,20 +155,32 @@ func (r *Runner) Step(ctx context.Context) (worked bool, err error) {
 
 // claim takes up to n due rows in one statement, at READ COMMITTED (one call of Store.ReadCommitted, which asks again after a deadlock: no
 // SERIALIZABLE transaction reads the outbox), each under a claim id of its own, a fresh UUID v4: never a slot's or a runner's number, which a
-// later claim of the same row could carry, so that a stale end of a lost claim matches nothing.
-// Law: Outbox.batch_is_fold, Runner.own_id_stale_end_noop
-func (r *Runner) claim(ctx context.Context, n int) (ms []model.Message, err error) {
+// later claim of the same row could carry, so that a stale end of a lost claim matches nothing. A claim whose transaction did not commit (Close
+// before its COMMIT, a COMMIT that failed or whose outcome is unknown) holds no row: it answers none, so no delivery starts outside a lease, and
+// a row whose claim did commit after all waits for its lease.
+// READ COMMITTED is safe against two claims taking one row (a lost update): the statement locks its rows once, FOR UPDATE SKIP LOCKED in a
+// MATERIALIZED CTE, and updates by key only the rows it holds, so a re-check after a concurrent change never brings in another row; each row
+// gets its own claim id, and the instance's fence is in the same statement (fence: TestTwoBatchClaimsAtOnceTakeDisjointRows).
+// Law: Outbox.batch_is_fold
+func (r *Runner) claim(ctx context.Context, n int) ([]model.Message, error) {
+	// Law: Runner.own_id_stale_end_noop
 	ids := make([]string, n)
 	for i := range ids {
 		ids[i] = model.NewID()
 	}
 	now := r.Now()
-	err = r.Store.ReadCommitted(ctx, func(tx model.OutboxTx) (err error) { ms, err = tx.Claim(ids, r.Handler, now, r.Lease); return err })
-	return ms, err
+	var ms []model.Message
+	if err := r.Store.ReadCommitted(ctx, func(tx model.OutboxTx) (err error) { ms, err = tx.Claim(ids, r.Handler, now, r.Lease); return err }); err != nil {
+		return nil, err // fn set ms before the COMMIT failed: those rows are not this claim's
+	}
+	return ms, nil
 }
 
 // run delivers one claimed row m and ends it in a transaction of its own; the error is the end's. A failed Done costs one more delivery after
 // the lease.
+// READ COMMITTED is safe against a stale end undoing a newer claim (a lost update): each end is one UPDATE whose WHERE PostgreSQL re-checks on
+// the row's latest version, Retry, Wait and Bury only while the row is claimed under this claim's own id, Done only while it is not delivered
+// (fence: TestAStaleEndOfALostClaimChangesNothing).
 // Law: Runner.lease_exclusive_per_handler
 func (r *Runner) run(ctx context.Context, m model.Message) error {
 	// The handler runs as the system: no actor of its own (its write-backs through the API are under policy). ctx is the app's, not the request's,
@@ -236,7 +251,7 @@ func (r *Runner) deliver(ctx context.Context, m model.Message) (err error) {
 // clip makes the text of an error fit last_error: PostgreSQL refuses invalid UTF-8 and NUL in text, and a message that
 // cannot be ended waits a whole lease.
 func clip(s string) string {
-	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "�")
+	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD")
 	if utf8.RuneCountInString(s) > maxError {
 		return string([]rune(s)[:maxError])
 	}
