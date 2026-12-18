@@ -59,7 +59,7 @@ func TestARegistrationPassesEachCheckOfLevel3(t *testing.T) {
 		"UV":           func(a *webauthntest.Authenticator, _ *Expect, _ *[]int64) { a.UV = false },
 		"BE 0 BS 1":    func(a *webauthntest.Authenticator, _ *Expect, _ *[]int64) { a.BE, a.BS = false, true },
 		"alg":          func(_ *webauthntest.Authenticator, _ *Expect, algs *[]int64) { *algs = []int64{RS256} },
-		"id too long":  func(a *webauthntest.Authenticator, _ *Expect, _ *[]int64) { a.ID = make([]byte, MaxCredentialID+1) },
+		"id too long":  func(a *webauthntest.Authenticator, _ *Expect, _ *[]int64) { a.ID = make([]byte, 1024) }, // §7.1 step 25: at most 1023 bytes
 	} {
 		a := webauthntest.New(ES256, []byte("user"))
 		e, algs := expect(TypeCreate), slices.Clone(Algorithms)
@@ -70,7 +70,7 @@ func TestARegistrationPassesEachCheckOfLevel3(t *testing.T) {
 	}
 	// a credential id of exactly 1023 bytes is taken
 	a := webauthntest.New(EdDSA, []byte("user"))
-	a.ID = make([]byte, MaxCredentialID)
+	a.ID = make([]byte, 1023)
 	cd, att := a.Register(chal, origin, rp)
 	if _, err := VerifyRegistration(expect(TypeCreate), cd, att, Algorithms); err != nil {
 		t.Errorf("an id of 1023 bytes: %v", err)
@@ -151,7 +151,11 @@ func TestTheCBORDecoderRefusesWhatACeremonyNeverCarries(t *testing.T) {
 	if err != nil || !bytes.Equal(rest, []byte{0xff}) || v.(map[any]any)[int64(5)] != "x" {
 		t.Fatalf("a good item: %v %x %v", v, rest, err)
 	}
-	deep := bytes.Repeat([]byte{0x81}, maxDepth+2)
+	// eight levels of nesting are read (the innermost item at depth 8), nine are not
+	if _, _, err := decodeCBOR(append(bytes.Repeat([]byte{0x81}, 8), 0x00)); err != nil {
+		t.Errorf("eight levels: %v", err)
+	}
+	deep := bytes.Repeat([]byte{0x81}, 9)
 	for name, b := range map[string][]byte{
 		"float":       {0xfa, 0, 0, 0, 0},
 		"tag":         {0xc0, 0x01},

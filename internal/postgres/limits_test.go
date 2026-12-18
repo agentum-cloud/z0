@@ -108,6 +108,17 @@ func TestRunLevelsAreTheOptions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// a transaction the database has aborted cannot be asked: the database's error, and never a yes
+	aborted, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = aborted.Exec(ctx, `SELECT 1/0`)
+	holds, err := postgres.HoldsAQuestion(ctx, aborted)
+	_ = aborted.Rollback(ctx)
+	if holds || err == nil {
+		t.Errorf("an aborted transaction: holds %v (%v), want false and the database's error", holds, err)
+	}
 	for _, c := range []struct {
 		opts pgx.TxOptions
 		want bool

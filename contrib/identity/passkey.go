@@ -44,7 +44,8 @@ func (Passkey) NoRestore() bool { return true }
 func (Passkey) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("name").MinLen(1).MaxLen(100).Comment("What the person calls the passkey; the one member a PATCH writes."),
-		z0.String("aaguid").MaxLen(36).Optional().Immutable().Comment("The AAGUID of the authenticator (WebAuthn §6.5.1), which names the passkey's provider; all zeros when the authenticator gives none."),
+		z0.String("aaguid").MaxLen(36).Optional().Immutable().Comment("The AAGUID of the authenticator (WebAuthn §6.5.1), which names the passkey's provider; all zeros when the authenticator gives none."), //mutant:equivalent const-swap the module alone writes it (Only, Immutable), always uuidText's 36 characters
+
 		z0.String("transports").MaxLen(200).Optional().Immutable().Comment("How the browser reached the authenticator (usb, nfc, ble, smart-card, hybrid, internal), separated by spaces."),
 		z0.Bool("backup_state").Generated().Comment("The authenticator says the passkey is backed up (synced): as of its last use."),
 		z0.Time("last_used_at").Generated().Comment("The last sign-in with the passkey."),
