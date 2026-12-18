@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -143,16 +144,17 @@ func TestRetryAtNeverBuriesAndTheSiblingIsCalledOnce(t *testing.T) {
 // its Runners as the deliveries at once (1 for 0).
 func TestOnlyOneRunnerOfTheAppPurges(t *testing.T) {
 	t.Parallel()
-	var all, purging atomic.Int32
+	var all atomic.Int32
 	var mu sync.Mutex
 	slots := map[string]int{}
+	var purging []string
 	old := tuneOf(t).tuneOutbox.Load()
 	tune(t, func(r *outbox.Runner) {
 		all.Add(1)
-		if r.Purge {
-			purging.Add(1)
-		}
 		mu.Lock()
+		if r.Purge {
+			purging = append(purging, r.Handler)
+		}
 		slots[r.Handler] = r.Runners
 		mu.Unlock()
 	})
@@ -162,8 +164,10 @@ func TestOnlyOneRunnerOfTheAppPurges(t *testing.T) {
 	a.Runners, b.Runners = 3, 1024
 	stop := startOutbox(testdb.NewStore(t), http.NotFoundHandler(), config{handlers: []Handler{a, b, c}, tune: tuneOf(t)}, nil)
 	stop()
-	if all.Load() != 3 || purging.Load() != 1 || slots["a"] != 3 || slots["b"] != 1024 || slots["c"] != 1 {
-		t.Errorf("%d runners, %d of them purge, slots %v: want 3, 1 and a 3, b 1024, c 1", all.Load(), purging.Load(), slots)
+	mu.Lock()
+	defer mu.Unlock()
+	if all.Load() != 3 || !slices.Equal(purging, []string{"a"}) || slots["a"] != 3 || slots["b"] != 1024 || slots["c"] != 1 {
+		t.Errorf("%d runners, the purging ones %v, slots %v: want 3, the first handler's alone, and a 3, b 1024, c 1", all.Load(), purging, slots)
 	}
 }
 

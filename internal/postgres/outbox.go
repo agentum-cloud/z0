@@ -153,7 +153,7 @@ func (tx *pgTx) Claim(runners []string, handler string, now time.Time, lease tim
 	// the fence: the Store's own instance, live and running handler
 	// Law: Instances.dead_claim_released
 	rows, err := tx.q.Query(tx.ctx, claimSQL, runners, now.Add(lease), now, handler, tx.s.instance)
-	if err != nil {
+	if err != nil { //mutant:equivalent drop-cond tx.q is a pgx transaction, whose Rows carry the error of Query, which CollectRows answers
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.Message, error) { return scanMessage(row) })

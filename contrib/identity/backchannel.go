@@ -43,7 +43,7 @@ const (
 	// bclRunners is the deliveries of a provider's handler at once, its posts and the module's notices together: 256 hanging clients fill them, a
 	// post in flight costs a goroutine and about 40 KB of TLS (10 MB at 256), and 256 sockets stay well inside a process's descriptors. A
 	// quarter of core's bound, so an app with other handlers keeps room in its own limits.
-	bclRunners = 256
+	bclRunners = 256 //mutant:equivalent const-swap a bound of the deliveries at once: 257 is as large, and no behaviour tells them apart
 )
 
 // logoutEnds are the answers that end a delivery row besides a 200 or a 204 (§2.8): the client refused the token (400), or its address takes none
