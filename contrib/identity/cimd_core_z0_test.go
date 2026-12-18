@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/pgtest"
@@ -209,11 +210,20 @@ func manyScopes(n int) []string {
 
 // W6-IL review M2: a client that asks no scope holds every declared one (checkMeta), so the rows that store them are bounded by the declared list, as a
 // token's are. A document with no scope under a list of more than 4000 bytes is stored and reaches the login page; a registration with none is stored.
+// A request of either that asks no scope is consented to, its grant holds the whole list, and its code is redeemed.
 func TestAClientThatAsksNoScopeIsStoredUnderALongDeclaredList(t *testing.T) {
 	t.Parallel()
 	declared := manyScopes(400)
 	if n := len(strings.Join(declared, " ")); n <= 4000 {
 		t.Fatalf("the declared list is %d bytes, want more than 4000", n)
+	}
+	consented := func(t *testing.T, m *Module, pool *pgxpool.Pool, c cfx) {
+		t.Helper()
+		signed(t, m, "ann@example.com", goodPassword, true)
+		issued(t, m, c, "ann@example.com", "scope", "") // no scope asked: every one the client holds
+		if n := countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND length(scopes) > 4000", c.id); n != 1 {
+			t.Errorf("%d live grants of the client holding the declared list, want 1", n)
+		}
 	}
 	t.Run("document", func(t *testing.T) {
 		t.Parallel()
@@ -230,6 +240,7 @@ func TestAClientThatAsksNoScopeIsStoredUnderALongDeclaredList(t *testing.T) {
 		if w = get(r.m, w.Header().Get("Location")); w.Code != http.StatusOK {
 			t.Errorf("the login page: %d", w.Code)
 		}
+		consented(t, r.m, r.pool, r.client())
 	})
 	t.Run("registration", func(t *testing.T) {
 		t.Parallel()
@@ -239,6 +250,7 @@ func TestAClientThatAsksNoScopeIsStoredUnderALongDeclaredList(t *testing.T) {
 		if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND length(allowed_scopes) > 4000", c.id); n != 1 {
 			t.Errorf("%d rows of the registered client holding the declared list, want 1", n)
 		}
+		consented(t, m, pool, c)
 	})
 }
 

@@ -384,7 +384,10 @@ func (OAuthClientSecret) Hook() z0.Hook {
 // handler's alone (z0.Handler.Only, grantOnly), and the Hook refuses every other write, a restore included. The row of oauth_grant that admits
 // the handler's create or widen for the person is the consent question. Reads and the delete are for the rows of the policy: a delete ends the grant and its cascade (the edge token.grant)
 // ends every token of it in the same transaction, so an admin whose row allows it ends another person's consent.
-type OAuthGrant struct{ z0.Schema }
+type OAuthGrant struct {
+	z0.Schema
+	scopeLen int // as Token's: a consent to a client that asks no scope holds every declared one, so the bound of `scopes` is never below their length
+}
 
 // Indexes: one live grant for a person, a client and a resource (the audience, one address: a consent is for one resource, as a request
 // is). The migrations make it by hand, as the index oauth_grants_actor_id_client_id_audience_key.
@@ -393,10 +396,10 @@ func (OAuthGrant) Indexes() []z0.Index {
 }
 
 // Fields of a grant.
-func (OAuthGrant) Fields() []z0.Field {
+func (g OAuthGrant) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("client_id").MaxLen(255).Filter().Immutable().NotEdge().Comment("The client the user consented to: its random id, or its Client Identifier URL. Not an edge: it names the client by its public identifier, which a metadata-document client has with no row; the edge oauth_client is the row (Optional), and a grant's client_id is that row's client_id."),
-		z0.String("scopes").MaxLen(2000).Immutable().Comment("The scopes, separated by spaces."),
+		z0.String("scopes").MaxLen(listMax(g.scopeLen)).Immutable().Comment("The scopes, separated by spaces."),
 		z0.String("audience").MaxLen(2000).Immutable().Comment("The address of the resource the grant is for: a person consents to a client for one resource at a time."),
 		z0.Enum("consent_kind").Values("person", "agent", "service").Immutable().Comment("The kind the user consented at (the lower of the session's kind and the client's ceiling then): a token of the grant is never higher, whatever the ceiling becomes."),
 		z0.String("consent_amr").MaxLen(255).Optional().Immutable().Comment("How the user signed in at the consent: the methods of the browser session (amr), sorted and separated by spaces. Only the handler writes it, so a row reads it as proof."),
