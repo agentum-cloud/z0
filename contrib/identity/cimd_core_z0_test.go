@@ -6,6 +6,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -14,7 +15,8 @@ import (
 )
 
 // W6-IL 2b: the module writes the cache of the client metadata documents through core, as its handler (z0.Do(AsHandler)): the fetch is a create, the
-// refresh an update, the prune a delete. Each is judged by the rows of client_metadata for $request.handler = identity and leaves its outbox row.
+// refresh an update. Each is judged by the rows of client_metadata for $request.handler = identity and leaves its outbox row. The cache's garbage is
+// the module's own erase, at once (the ruling on the security finding).
 
 // docsHeard is a handler that hears every write of the cache.
 func docsHeard() []z0.Option { return []z0.Option{heard("docs", "client_metadata")} }
@@ -96,28 +98,74 @@ func TestARefetchWithOtherRedirectsRevokesInTheTransactionOfItsWrite(t *testing.
 	}
 }
 
-// The prune deletes, as the module, a row past its use that nothing stands on (a soft delete with its outbox row: core's retention erases it), and keeps
-// the row a consent stands on.
-func TestThePruneDeletesADocumentNothingStandsOnThroughCore(t *testing.T) {
+// The prune erases at once a row past its use that nothing stands on (the cache's garbage: a DELETE of the module's, no soft delete left for retention
+// and no outbox row), keeps the row a consent stands on, and keeps an evicted row, a person's delete through core, even when nothing stands on it any
+// more: it is the record of what was last accepted, which core's retention alone erases.
+func TestThePruneErasesGarbageAtOnceAndKeepsAnEvictedRow(t *testing.T) {
 	t.Parallel()
-	r, _, _ := evictRigWith(t, docsHeard(), evictorRow)
-	other := r.other("unconsented")
+	r, uid, _ := evictRigWith(t, docsHeard(), evictorRow)
+	garbage, evicted, held := r.other("unconsented"), r.other("evicted"), r.other("held")
 	_, chal := pkce()
-	if w := get(r.m, authz(cfx{id: other}, chal)); w.Code != http.StatusSeeOther {
-		t.Fatalf("the second document: %d", w.Code)
+	for _, u := range []string{garbage, evicted} {
+		if w := get(r.m, authz(cfx{id: u}, chal)); w.Code != http.StatusSeeOther {
+			t.Fatalf("%s: %d", u, w.Code)
+		}
+	}
+	if w := get(r.m, authz(cfx{id: held}, chal)); w.Code != http.StatusSeeOther {
+		t.Fatalf("%s: %d", held, w.Code)
+	}
+	issued(t, r.m, cfx{id: held}, "ann@example.com") // a consent stands on held
+	var row string
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM client_metadata WHERE url = $1`, evicted).Scan(&row); err != nil {
+		t.Fatal(err)
+	}
+	if err := z0.Do(appCtx(r.m), asPerson(uid), func(tx z0.Tx) error { _, e := tx.Delete("client_metadata", row); return e }); err != nil {
+		t.Fatalf("the eviction: %v", err)
 	}
 	r.expire(t, true)
 	if _, err := r.m.Prune(appCtx(r.m)); err != nil {
 		t.Fatal(err)
 	}
-	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND deleted_at IS NOT NULL", other); n != 1 {
-		t.Errorf("%d soft-deleted rows of the document nothing stands on, want 1", n)
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1", garbage); n != 0 {
+		t.Errorf("%d rows of the document nothing stands on after the prune, want it erased at once", n)
 	}
-	if n := r.docsOutbox(t, "delete"); n != 1 {
-		t.Errorf("%d outbox rows of the prune's delete, want 1", n)
+	if n := r.docsOutbox(t, "delete"); n != 0 {
+		t.Errorf("%d outbox rows of a module's delete: the garbage went through core", n)
 	}
-	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND deleted_at IS NULL", r.id); n != 1 {
-		t.Error("the prune deleted the row a consent stands on")
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND deleted_at IS NULL", held); n != 1 {
+		t.Error("the prune erased the row a consent stands on")
+	}
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND deleted_at IS NOT NULL", evicted); n != 1 {
+		t.Error("the prune erased an evicted row: only core's retention does")
+	}
+}
+
+// The bound of the cache (the W6-IL security finding): under a loop of fetches of new documents from several addresses, each dropping the oldest row
+// at the limit, with every row aged out now and then (makeRoom's prune of the garbage), the table, deleted rows included, never holds more than
+// max_documents rows plus the one a consent stands on, and no deleted row is left behind for retention.
+func TestTheCacheStaysBoundedUnderALoopOfFetches(t *testing.T) {
+	t.Parallel()
+	r, _, _ := evictRig(t, evictorRow) // a consent stands on r.id
+	const limit = 3
+	r.m.reg.cimdMaxDocs.Default = limit
+	r.m.reg.cimdRate.Default = 1000
+	_, chal := pkce()
+	for i := range 30 {
+		if w := getFrom(r.m, authz(cfx{id: r.other(fmt.Sprintf("cycle%d", i))}, chal), fmt.Sprintf("198.51.100.%d", i%4+1)); w.Code != http.StatusSeeOther {
+			t.Fatalf("fetch %d: %d", i, w.Code)
+		}
+		if i%5 == 4 {
+			r.expire(t, true) // every row past its use: garbage but the one a consent stands on
+		}
+		if n := countWhere(t, r.pool, "client_metadata", "true"); n > limit+1 {
+			t.Fatalf("after %d fetches the table holds %d rows, the bound is %d", i+1, n, limit+1)
+		}
+	}
+	if n := countWhere(t, r.pool, "client_metadata", "deleted_at IS NOT NULL"); n != 0 {
+		t.Errorf("%d deleted rows left for retention", n)
+	}
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1", r.id); n != 1 {
+		t.Errorf("%d rows of the document a consent stands on, want it kept", n)
 	}
 }
 

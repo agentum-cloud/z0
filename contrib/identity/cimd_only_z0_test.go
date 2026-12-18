@@ -12,9 +12,9 @@ import (
 )
 
 // Law: ModuleWrite.only_write_by_handler (round table 99 (b), W6-IL 2b). The module's handler claims every write of a cache row but the delete
-// (z0.Handler.Only): the create, the update, the patch, the restore and the erase. So a table that admits every action admits none of them: each is
-// 403 through the API, the row stays as the record of the last accepted document (its redirect addresses and scopes untouched), and the eviction
-// (the delete) is the rows', which allow it.
+// (z0.Handler.Only): the create, the update, the patch and the erase. So a table that admits every action admits none of them: each is 403 through
+// the API, a restore has no route (NoRestore), the row stays as the record of the last accepted document (its redirect addresses and scopes
+// untouched), and the eviction (the delete) is the rows', which allow it.
 func TestTheCacheIsCreatedAndErasedByTheModuleAlone(t *testing.T) {
 	t.Parallel()
 	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil)
@@ -37,8 +37,8 @@ func TestTheCacheIsCreatedAndErasedByTheModuleAlone(t *testing.T) {
 	if c, out, _ := r.do(t, "DELETE", "/client_metadata/"+id, acc, "", "If-Match", `"1"`); c != http.StatusNoContent && c != http.StatusOK {
 		t.Fatalf("the eviction under allow-all: %d %v", c, out)
 	}
-	if c, out, _ := r.do(t, "POST", "/client_metadata/"+id+"/restore", acc, "", "If-Match", `"2"`); c != http.StatusForbidden {
-		t.Errorf("a restore of an evicted row under allow-all: %d %v, want 403", c, out)
+	if c, out, _ := r.do(t, "POST", "/client_metadata/"+id+"/restore", acc, "", "If-Match", `"2"`); c/100 != 4 {
+		t.Errorf("a restore of an evicted row under allow-all: %d %v, want a 4xx (NoRestore: no such route)", c, out)
 	}
 	if c, out, _ := r.do(t, "POST", "/client_metadata/"+id+"/erase", acc, "", "If-Match", `"2"`); c != http.StatusForbidden {
 		t.Errorf("the erase of an evicted row under allow-all: %d %v, want 403", c, out)

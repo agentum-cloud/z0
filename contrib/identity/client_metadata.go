@@ -11,12 +11,13 @@ import (
 
 // ClientMetadata is the resource of the cache of the Client ID Metadata Documents (CIMD, the table client_metadata): what the provider read from the
 // document of a client whose client_id is an https address, kept for the time its cache headers allow within the settings' bounds. The module
-// writes the cache itself, through core as its handler (the fetch is a create, the refresh an update, the return of an evicted row a restore and an
-// update, a failure a patch, the prune a delete: each judged by the rows for $request.handler = identity, with its outbox row), and the API reads it
-// and ends one: the delete is an eviction. Every other write is the module's alone (metadataOnly). An evicted row is no longer served, so the next
-// /authorize fetches the document again; the row stays, soft-deleted, as the record of the last redirect addresses and scopes the consents were given
-// to, which a document that returns is compared with like any refetch (a changed document ends the consents). The prune deletes a row nothing stands
-// on, and core's retention erases a deleted row (erase_after@client_metadata) when the rows let the module. The requester (the digest of the key of the
+// writes the cache itself, through core as its handler (the fetch is a create, the refresh an update, a failure a patch: each judged by the rows for
+// $request.handler = identity, with its outbox row), and the API reads it and ends one: the delete is an eviction. Every other write is the module's
+// alone (metadataOnly), and no row comes back (NoRestore). An evicted row is no longer served, so the next /authorize fetches the document again as a
+// new row; the evicted one stays, soft-deleted, as the record of the last redirect addresses and scopes the consents were given to, which the
+// returning document is compared with in the transaction that creates it (a changed document ends the consents). The cache's garbage, a row past its
+// use nothing stands on, is erased at once by the prune and by a full cache (a DELETE of the module's: deadDocuments, oldestDocument); core's
+// retention erases an evicted row (erase_after@client_metadata) when the rows let the module. The requester (the digest of the key of the
 // address that caused the fetch, keyOf) is a Digest the module sets: no answer, event or audit row holds it. It pseudonymises the address and does no
 // more: a plain SHA-256, not keyed, of a key drawn from a small space (2^32 IPv4 addresses, the /64 of an IPv6 one), so a reader of the column or a
 // dump finds the address by trying every candidate. Who reads and who evicts is for the rows of the policy.
@@ -43,41 +44,43 @@ func (ClientMetadata) Fields() []z0.Field {
 	}
 }
 
-// Indexes: the prune reads the rows by the end of their use, and the limit on a requester counts its rows.
+// Indexes: the prune reads the rows by the end of their use, and the limit on a requester counts its rows. url is unique among the rows that are not
+// deleted (its field's Unique: a deleted row holds no value), so an address has one live row beside the evicted ones.
 func (ClientMetadata) Indexes() []z0.Index {
 	return []z0.Index{z0.Fields("stale_until"), z0.Fields("requester")}
 }
 
-// requesterKey is the context key under which the module's fetch gives the Hook the requester of the row it writes (a *string, set in the
-// transaction): the digest of the key of the address when the row is new or comes back, "" when the fetch refreshes a live row, which keeps its own.
-// Only the module sets it.
+// NoRestore: an evicted row never comes back, whoever the rows let: the document that returns is a new row (the evicted one is the record it is
+// compared with).
+func (ClientMetadata) NoRestore() bool { return true }
+
+// requesterKey is the context key under which the module's fetch gives the Hook the requester of the row it creates: the digest of the key of the
+// address. Only the module sets it; a refresh of a live row keeps its own.
 type requesterKey struct{}
 
-// Hook sets requester, the module's HookSet member, on the module's own create of a row and on the update that brings an evicted or pruned row back
-// (requesterKey). It refuses nothing: every write but the delete is the module's handler's alone (metadataOnly), whatever the rows say.
+// Hook sets requester, the module's HookSet member, on the module's own create of a row (requesterKey). It refuses nothing: every write but the delete
+// is the module's handler's alone (metadataOnly), whatever the rows say.
 func (ClientMetadata) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
-		if who, ok := ctx.Value(requesterKey{}).(*string); ok && *who != "" && req.Handler == moduleName && (req.Op == z0.OpCreate || req.Op == z0.OpUpdate) {
-			rec["requester"] = *who
+		if who, ok := ctx.Value(requesterKey{}).(string); ok && req.Handler == moduleName && req.Op == z0.OpCreate {
+			rec["requester"] = who
 		}
 		return nil
 	}
 }
 
 // metadataOnly are the writes of a cache row the module's handler alone makes (z0.Handler.Only): the create (a fetch), the update and the patch (a
-// refresh, a failure, a document gone bad), the restore (an evicted row that comes back) and the erase, which would remove the record of the last
-// redirect addresses and scopes the consents were given to. A row of the app that admits them, allow-all included, admits none; the eviction (the
-// delete) stays with the rows.
+// refresh, a failure, a document gone bad) and the erase, which would remove the record of the last redirect addresses and scopes the consents were
+// given to. A row of the app that admits them, allow-all included, admits none; the eviction (the delete) stays with the rows.
 // Law: ModuleWrite.only_write_by_handler
 var metadataOnly = []z0.Need{
 	{Resource: "client_metadata", Op: z0.OpCreate}, {Resource: "client_metadata", Op: z0.OpUpdate}, {Resource: "client_metadata", Op: z0.OpPatch},
-	{Resource: "client_metadata", Op: z0.OpRestore}, {Resource: "client_metadata", Op: z0.OpErase},
+	{Resource: "client_metadata", Op: z0.OpErase},
 }
 
-// metadataNeeds are the module's own writes of the cache, each of which the app's rows must admit for $request.handler = identity (the start of a
-// provider's app refuses naming the missing one): the claimed writes above but the erase (core's retention makes it, when a row lets it), and the
-// delete of the prune and of a full cache.
+// metadataNeeds are the module's own writes of the cache through core, each of which the app's rows must admit for $request.handler = identity (the
+// start of a provider's app refuses naming the missing one): the claimed writes above but the erase (core's retention makes it, when a row lets it;
+// the cache's garbage is the module's own DELETE, which no row judges).
 var metadataNeeds = []z0.Need{
 	{Resource: "client_metadata", Op: z0.OpCreate}, {Resource: "client_metadata", Op: z0.OpUpdate}, {Resource: "client_metadata", Op: z0.OpPatch},
-	{Resource: "client_metadata", Op: z0.OpRestore}, {Resource: "client_metadata", Op: z0.OpDelete},
 }

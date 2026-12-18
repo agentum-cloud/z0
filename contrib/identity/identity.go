@@ -127,7 +127,7 @@ func (m *Module) needs() []z0.Need {
 	// grantOnly is not here: a consent is the person's (the row names the person, and no start probe stands for one), and an app with no row
 	// for it refuses every consent at run time, as it did before Only. Nor is the create of oauth_client: a static client is a seed record, which
 	// the seed tables of the app judge at the first install, and the start probes nothing for it.
-	return slices.Concat(own, metadataNeeds, []z0.Need{ // metadataNeeds: the fetch, the refresh, the return and the prune of the client metadata documents (cimd.go)
+	return slices.Concat(own, metadataNeeds, []z0.Need{ // metadataNeeds: the fetch, the refresh and the failure of the client metadata documents (cimd.go)
 		{Resource: "oauth_grant", Op: z0.OpDelete},  // RevokeGrant: the operator or the host ends a grant, no end user acting
 		{Resource: "oauth_client", Op: z0.OpDelete}, // a registration that makes room, and the hourly prune: a registered client nobody holds a consent for goes
 		{Resource: "oauth_client", Op: z0.OpGet},    // check A of the consent's grant (its edge oauth_client_id) and the account page read the client as the module

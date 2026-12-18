@@ -64,10 +64,11 @@ func (m *Module) readable(w http.ResponseWriter, r *http.Request, id string) (bo
 	}
 	if isClientURL(id) {
 		// The document held decides first, however old: a script of an origin it does not name, or of a document not held, fetches nothing
-		// and writes nothing. A browser client was at /authorize before it calls here, so its document is held.
+		// and writes nothing. A browser client was at /authorize before it calls here, so its document is held. The document held is the newest
+		// row of the address: the live one, else the one evicted last (a returning document is a new row beside the evicted ones).
 		var held []byte
 		var redirects []string
-		err := m.pool.QueryRow(r.Context(), `SELECT redirect_uris FROM client_metadata WHERE url = $1`, id).Scan(&held)
+		err := m.pool.QueryRow(r.Context(), `SELECT redirect_uris FROM client_metadata WHERE url = $1 ORDER BY deleted_at DESC NULLS FIRST LIMIT 1`, id).Scan(&held)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil
 		}

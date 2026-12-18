@@ -45,7 +45,7 @@
   {"name": "client_metadata", "resource": "client_metadata", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
     "inputs": [{"name": "consents", "value": {"count": {"resource": "oauth_grant", "where": {"all": [{"field": "client_id", "eq": {"ref": "$record.url"}}, {"field": "revoked_at", "eq": null}]}}}}], "rows": [
     {"key": "admin-reads-and-evicts-documents","when": {"all": [{"field": "$request.action", "in": ["get", "list", "delete"]}, {"field": "$request.kind", "eq": "person"}, {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]}, {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}]}, "then": {"effect": "allow"}},
-    {"key": "identity-writes-documents","when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "in": ["create", "update", "patch", "restore", "delete"]}]}, "then": {"effect": "allow"}},
+    {"key": "identity-writes-documents","when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "in": ["create", "update", "patch"]}]}, "then": {"effect": "allow"}},
     {"key": "identity-erases-documents","when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "erase"}, {"field": "$input.consents", "eq": 0}]}, "then": {"effect": "allow"}}
   ]}}
 ]

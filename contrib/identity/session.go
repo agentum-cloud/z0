@@ -587,8 +587,8 @@ const pruneBudget = startupBudget
 
 // prune is the module's job, the Plugin.Prune of the app's hourly loop (core calls it on every instance, with the context of the app): it ends
 // (soft-deletes) the tokens that have expired, found by their expiry (an index), deletes the authorization requests that have expired (consumed or not), the digests of the proofs of a door that have ended, and deletes the keys that have expired or that a change of their owner's credentials left, the session records whose family has lapsed,
-// the registered clients nobody uses and the client metadata documents nothing stands on (as the module, through the engine, see pruneKeys,
-// pruneClients and deadDocuments; the rows stay, soft-deleted, until core's retention erases them), one
+// and the registered clients nobody uses (as the module, through the engine, see pruneKeys and pruneClients; the rows stay, soft-deleted), erases the
+// client metadata documents nothing stands on (deadDocuments: the cache's garbage, removed at once), one
 // statement for each table of the module and one transaction for each resource, and returns how many; the
 // windows are the settings of the module, and the scheduled rotation of the signing keys runs after it (rotateDue). It never ends a live token, and no
 // token row leaves the table here: core's retention erases an ended row after erase_after@token. A provider's registered clients go through the engine, as the module
@@ -622,6 +622,9 @@ func (m *Module) prune(ctx context.Context) (total int64, err error) {
 	if m.provider() {
 		rows = append(rows, []struct{ name, query string }{
 			{"authorization requests", `DELETE FROM auth_request WHERE expires_at <= now()`},
+			// a client metadata document past its use stays while a grant or a live token stands on it: its redirect addresses are what a document that
+			// returns is compared with; one nothing stands on is erased at once, and an evicted one waits for core's retention
+			{"client metadata documents", deadDocuments},
 			// who registered a client that is gone
 			{"registrations", `DELETE FROM registration r WHERE NOT EXISTS (SELECT 1 FROM public.oauth_clients c WHERE c.client_id = r.client_id AND c.deleted_at IS NULL)`},
 		}...)
@@ -633,11 +636,6 @@ func (m *Module) prune(ctx context.Context) (total int64, err error) {
 	step("links", func() (int64, error) { return m.pruneLinks(ctx) })
 	if m.provider() {
 		step("grants", func() (int64, error) { return m.pruneLive(ctx, "oauth_grants", "oauth_grant", grantsToPrune) })
-		// a client metadata document past its use stays while a grant or a live token stands on it: its redirect addresses are what a document that
-		// returns is compared with; one nothing stands on is deleted as the module, and core's retention erases it
-		step("client metadata documents", func() (int64, error) {
-			return m.pruneLive(ctx, "client_metadata", "client_metadata", deadDocuments)
-		})
 	}
 	step("clients", func() (int64, error) { return m.pruneClients(ctx) })
 	step("scheduled rotation", func() (int64, error) { return 0, m.rotateDue(ctx) })

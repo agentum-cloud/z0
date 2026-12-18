@@ -115,9 +115,10 @@ func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) 
 		return terminal("a client identifier is not an identifier of this server")
 	}
 	var fresh, usable, inBound, failing, backoff bool
-	// an evicted row (deleted_at) is no cache: nothing is fresh or usable, so the document is fetched again (the row stays as the record of the last accepted redirects)
-	switch err := m.pool.QueryRow(ctx, `SELECT expires_at > now() AND deleted_at IS NULL, stale_until > now() AND deleted_at IS NULL, expires_at + make_interval(secs => $2) > now(), failed_at IS NOT NULL,
-		coalesce(failed_at + make_interval(secs => $3) > now(), false) FROM client_metadata WHERE url = $1`,
+	// only the live row of the address is cache: an evicted one (deleted_at) is not, so with none the document is fetched again (an evicted row stays as
+	// the record of the last accepted redirects)
+	switch err := m.pool.QueryRow(ctx, `SELECT expires_at > now(), stale_until > now(), expires_at + make_interval(secs => $2) > now(), failed_at IS NOT NULL,
+		coalesce(failed_at + make_interval(secs => $3) > now(), false) FROM client_metadata WHERE url = $1 AND deleted_at IS NULL`,
 		id, m.reg.cimdStaleLimit.Get(ctx).Seconds(), m.reg.cimdMin.Get(ctx).Seconds()).Scan(&fresh, &usable, &inBound, &failing, &backoff); {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
@@ -197,6 +198,8 @@ func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) 
 	changed := func(tx pgx.Tx) (bool, error) { // what the client may do changed: the consents were given to another document
 		var oldRedirects []byte
 		var oldScopes string
+		// the last accepted document is the newest row of the address, deleted or not: the live one, else the one evicted last (a row is made only
+		// while the address has no live one, so the one deleted last is the newest)
 		switch err := tx.QueryRow(ctx, `SELECT redirect_uris, scopes FROM client_metadata WHERE url = $1 ORDER BY deleted_at DESC NULLS FIRST LIMIT 1`, id).Scan(&oldRedirects, &oldScopes); {
 		case errors.Is(err, pgx.ErrNoRows):
 			return false, nil
@@ -205,49 +208,37 @@ func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) 
 		}
 		return !sameJSON(oldRedirects, rj) || oldScopes != scopes, nil
 	}
-	held := new(string) // the requester the Hook writes: who, for a row that is new or comes back
-	return m.storeDocument(context.WithValue(ctx, requesterKey{}, held), id, changed, func(tx z0.Tx) error {
-		// the row of the address is written through core as the module: a new one is a create; an evicted or pruned one comes back as the one row of the
-		// address (a restore, then the update: the unique index holds the live rows only, so a create beside it would be a second row, and the comparison
-		// with the last accepted document would read either); a live one is an update (a PUT: failed_at goes, requester stays)
-		row, live, now, err := docOf(tx, id)
+	return m.storeDocument(context.WithValue(ctx, requesterKey{}, who), id, changed, func(tx z0.Tx) error {
+		// the row of the address is written through core as the module, in the transaction of the comparison and of any revocation: with no live row
+		// (a new address, or one evicted: a deleted row never comes back, it stays as the record of what was last accepted until retention erases it) a
+		// create of a new row, whose requester the Hook sets; a live one is an update (a PUT: failed_at goes, requester stays)
+		row, now, err := docOf(tx, id)
 		if err != nil {
 			return err
 		}
 		rec := map[string]any{"url": id, "name": rm.name, "redirect_uris": anyList(rm.redirects), "post_logout_redirect_uris": anyList(rm.postLogout), "scopes": scopes,
 			"fetched_at": rfc3339(now), "expires_at": rfc3339(now.Add(ttl)), "stale_until": rfc3339(now.Add(stale)), "failed_at": nil, "backchannel_logout_uri": orNull(rm.logoutURI)}
-		*held = ""
-		if !live {
-			*held = who
-		}
-		switch {
-		case row == "":
+		if row == "" {
 			_, err = tx.Create("client_metadata", rec)
-		case !live:
-			if _, err = tx.Restore("client_metadata", row); err == nil {
-				_, err = tx.Update("client_metadata", row, rec)
-			}
-		default:
+		} else {
 			_, err = tx.Update("client_metadata", row, rec)
 		}
 		return err
 	})
 }
 
-// docOf reads, in tx, the row of the document id (the live one, else the one deleted last; "" for none, live false for a deleted one) and the
-// database's clock, which every instant the module writes into the row is counted from: expires_at, stale_until and failed_at are compared with
-// now(), and one clock orders them.
-func docOf(tx z0.Tx, id string) (row string, live bool, now time.Time, err error) {
-	err = tx.SQL().QueryRow(tx.Context(), `SELECT now(), coalesce(d.id::text, ''), d.id IS NOT NULL AND d.deleted_at IS NULL FROM (SELECT 1) one
-		LEFT JOIN LATERAL (SELECT id, deleted_at FROM client_metadata WHERE url = $1 ORDER BY deleted_at DESC NULLS FIRST LIMIT 1) d ON true`, id).Scan(&now, &row, &live)
-	return row, live, now, err
+// docOf reads, in tx, the live row of the document id ("" for none) and the database's clock, which every instant the module writes into the row is
+// counted from: expires_at, stale_until and failed_at are compared with now(), and one clock orders them.
+func docOf(tx z0.Tx, id string) (row string, now time.Time, err error) {
+	err = tx.SQL().QueryRow(tx.Context(), `SELECT now(), coalesce((SELECT id::text FROM client_metadata WHERE url = $1 AND deleted_at IS NULL), '')`, id).Scan(&now, &row)
+	return row, now, err
 }
 
 // patchLive patches, in tx, the live row of the document id with what patch makes of the database's clock (a failure, a document gone bad); with no
 // live row it writes nothing.
 func patchLive(tx z0.Tx, id string, patch func(now time.Time) map[string]any) error {
-	row, live, now, err := docOf(tx, id)
-	if err != nil || !live {
+	row, now, err := docOf(tx, id)
+	if err != nil || row == "" {
 		return err
 	}
 	_, err = tx.Patch("client_metadata", row, patch(now))
@@ -267,12 +258,14 @@ func anyList(l []string) []any {
 }
 
 // makeRoom makes room for a document that is not cached, or refuses (a transient failure: the answer is not known now). Rows past their use are no part
-// of the count, but they are not left to pile up between two prunes: at the limit the ones no consent stands on are deleted (deadDocuments), so the
-// table holds at most max_documents rows that are not deleted plus the dead ones a consent stands on (a deleted row waits for core's retention). At the
-// limit of LIVE rows, or of the rows one requester made, the document fetched longest ago that no live grant and no live token stands on is dropped (a
-// cache entry: its client fetches it again at its next request; fetched_at stands for the last use, because a document in use is fetched again whenever
-// it expires), so a stranger who fills the table cannot keep a new client out; a row a consent stands on is never dropped. Only when every row has a
-// consent is the new document refused. Each drop is the engine's delete, as the module (the rows, an outbox row).
+// of the count, but they are not left to pile up between two prunes: at the limit the ones no consent stands on are erased (deadDocuments), so the table
+// holds at most max_documents rows that are not deleted plus the dead ones a consent stands on, beside the rows a person evicted. At the limit of LIVE
+// rows, or of the rows one requester made, the document fetched longest ago that no live grant and no live token stands on is dropped (a cache entry: its
+// client fetches it again at its next request; fetched_at stands for the last use, because a document in use is fetched again whenever it expires), so a
+// stranger who fills the table cannot keep a new client out; a row a consent stands on is never dropped. Only when every row has a consent is the new
+// document refused. Each drop and each prune is an erase at once (a DELETE, the module's own: the erase is claimed by its handler, metadataOnly), never
+// a soft delete that waits for retention: the bounds count the rows that are not deleted, so a deleted row left for retention would let a stranger who
+// cycles fetches grow the table without bound.
 // ponytail: a requester is its /64 or IPv4 address, so an owner of a /48 holds 65536 of them: the drop of the oldest row, not the per-address limit, is what
 // keeps the table open to others.
 func (m *Module) makeRoom(ctx context.Context, who string) error {
@@ -283,7 +276,7 @@ func (m *Module) makeRoom(ctx context.Context, who string) error {
 		return err
 	}
 	if all >= limit && all > live {
-		if _, err := m.pruneLive(ctx, "client_metadata", "client_metadata", deadDocuments); err != nil {
+		if _, err := m.pruneRows(ctx, deadDocuments); err != nil {
 			return err
 		}
 	}
@@ -295,9 +288,10 @@ func (m *Module) makeRoom(ctx context.Context, who string) error {
 			continue
 		}
 		var dropped int64
-		if err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
-			dropped, e = deletePicked(tx, "client_metadata", oldestDocument, drop.of)
-			return e
+		if err := m.serializable(ctx, false, func(tx pgx.Tx) error {
+			tag, err := tx.Exec(ctx, oldestDocument, drop.of)
+			dropped = tag.RowsAffected()
+			return err
 		}); err != nil {
 			return err
 		}
@@ -337,7 +331,7 @@ func (m *Module) staleOr(ctx context.Context, id string, usable bool, err error)
 // valid is no longer served) and returns the failure; with revoke it also withdraws every grant and token of the client (CIMD 6.1: a mismatch).
 // The row stays, no longer served, as the record of the last accepted redirect addresses and scopes: the grants stand on them, and the document
 // that returns is compared with them like any refetch (a client whose document went bad and came back changed does not keep its consents). The
-// prune deletes such a row only when the client holds no live grant or token.
+// prune erases such a row only when the client holds no live grant or token.
 func (m *Module) dropDocument(ctx context.Context, id string, failure error, revoke bool) error {
 	if err := m.storeDocument(ctx, id, func(pgx.Tx) (bool, error) { return revoke, nil }, func(tx z0.Tx) error {
 		return patchLive(tx, id, func(now time.Time) map[string]any {
@@ -349,18 +343,19 @@ func (m *Module) dropDocument(ctx context.Context, id string, failure error, rev
 	return failure
 }
 
-// deadDocuments picks the live client metadata rows past their use that no grant and no live token stands on: the prune and a full cache delete them
-// as the module (pruneLive: the engine's delete, a soft one, with the rows and an outbox row), and core's retention erases a deleted row later
-// (erase_after@client_metadata) when the rows let the module. An evicted row is deleted already: it waits for the retention as well.
-const deadDocuments = `stale_until <= now()
-	AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = client_metadata.url AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
-	AND NOT EXISTS (SELECT 1 FROM token t WHERE t.client_id = client_metadata.url AND t.deleted_at IS NULL AND t.expires_at > now())`
+// deadDocuments erases the client metadata rows past their use that no grant and no live token stands on: the cache's garbage, removed at once by the
+// prune and by a full cache (makeRoom). An evicted row (a person's delete, through core) is not garbage: it is the record of what was last accepted, and
+// stays until core's retention erases it (erase_after@client_metadata, while no live grant stands on it: identity-erases-documents).
+const deadDocuments = `DELETE FROM client_metadata c WHERE c.deleted_at IS NULL AND c.stale_until <= now()
+	AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.url AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
+	AND NOT EXISTS (SELECT 1 FROM token t WHERE t.client_id = c.url AND t.deleted_at IS NULL AND t.expires_at > now())`
 
-// oldestDocument picks the live document fetched longest ago (of the requester $1 when it is not empty) that no live grant and no live token stands on.
-const oldestDocument = `SELECT c.id::text FROM client_metadata c WHERE c.stale_until > now() AND c.deleted_at IS NULL AND ($1 = '' OR c.requester = $1)
+// oldestDocument erases the live document fetched longest ago (of the requester $1 when it is not empty) that no live grant and no live token stands on,
+// by its id: the evicted rows of the same address stay.
+const oldestDocument = `DELETE FROM client_metadata WHERE id = (SELECT c.id FROM client_metadata c WHERE c.stale_until > now() AND c.deleted_at IS NULL AND ($1 = '' OR c.requester = $1)
 	AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.url AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
 	AND NOT EXISTS (SELECT 1 FROM token t WHERE t.client_id = c.url AND t.deleted_at IS NULL AND t.expires_at > now())
-	ORDER BY c.fetched_at LIMIT 1 FOR UPDATE SKIP LOCKED`
+	ORDER BY c.fetched_at LIMIT 1 FOR UPDATE SKIP LOCKED)`
 
 // storeDocument runs, as the module itself (z0.AsHandler), the change of a client's cache row in ONE transaction: changed says whether the consents
 // given to the client end, and then every grant of it ends ([endGrants]: the engine's set delete, whatever their number), every token that carries

@@ -505,7 +505,7 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.handler", "eq": "identity"},
-            {"field": "$request.action", "in": ["create", "update", "patch", "restore", "delete"]}
+            {"field": "$request.action", "in": ["create", "update", "patch"]}
           ]}
         },
         {

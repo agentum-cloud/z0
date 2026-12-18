@@ -118,9 +118,8 @@ func (r *docRig) expire(t *testing.T, stale bool) {
 	exec(t, r.pool, q)
 }
 
-// cached counts the rows of the cache that are not deleted: a deleted one (evicted, pruned, dropped for room) waits for core's retention.
 func (r *docRig) cached(t *testing.T) int {
-	return countWhere(t, r.pool, "client_metadata", "deleted_at IS NULL")
+	return countWhere(t, r.pool, "client_metadata", "true")
 }
 
 // The whole flow for a client that is a document: the code, the token, a kind no higher than agent, no row of oauth_clients, one fetch.
@@ -626,8 +625,7 @@ func TestOneRequestersFetchesDoNotUseUpAnothersBudget(t *testing.T) {
 	}
 }
 
-// ASVS V4.2.5: the limit of documents counts the ones that can be used; a row past its use is pruned (the module's delete, a soft one: core's retention
-// erases it), unless a grant or a live token stands on it.
+// ASVS V4.2.5: the limit of documents counts the ones that can be used; a row past its use is pruned, unless a grant or a live token stands on it.
 func TestTheDocumentLimitCountsLiveRowsAndPruneKeepsWhatAGrantStandsOn(t *testing.T) {
 	t.Parallel()
 	r, _ := newDocRig(t, true)
@@ -645,7 +643,7 @@ func TestTheDocumentLimitCountsLiveRowsAndPruneKeepsWhatAGrantStandsOn(t *testin
 		if _, err := r.m.Prune(appCtx(r.m)); err != nil {
 			t.Fatal(err)
 		}
-		if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND deleted_at IS NULL", r.id); n != want {
+		if n := countWhere(t, r.pool, "client_metadata", "url = $1", r.id); n != want {
 			t.Errorf("%s: %d rows", what, n)
 		}
 	}
@@ -656,10 +654,7 @@ func TestTheDocumentLimitCountsLiveRowsAndPruneKeepsWhatAGrantStandsOn(t *testin
 	prune(1, "a live token, no live grant")
 	exec(t, r.pool, `UPDATE token SET deleted_at = now() WHERE client_id = $1`, r.id)
 	prune(0, "no consent stands")
-	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND deleted_at IS NOT NULL AND deleted_by IS NULL", r.id); n != 1 {
-		t.Errorf("%d rows of the pruned document kept soft-deleted by the module (no actor), want the one: core's retention erases it", n)
-	}
-	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND deleted_at IS NULL", other); n != 1 {
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1", other); n != 1 {
 		t.Error("a live row was pruned")
 	}
 }
@@ -832,10 +827,10 @@ func TestStaleServedOnOurOwnLimitsIsBoundedAndLogged_Spec_CIMD26(t *testing.T) {
 	}
 }
 
-// urls reads the urls of the documents cached (the rows that are not deleted), oldest first.
+// cachedBy reads the urls of the documents cached, oldest first.
 func (r *docRig) urls(t *testing.T) []string {
 	t.Helper()
-	rows, err := r.pool.Query(context.Background(), `SELECT url FROM client_metadata WHERE deleted_at IS NULL ORDER BY fetched_at`)
+	rows, err := r.pool.Query(context.Background(), `SELECT url FROM client_metadata ORDER BY fetched_at`)
 	if err != nil {
 		t.Fatal(err)
 	}

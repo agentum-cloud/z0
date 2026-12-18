@@ -13,9 +13,7 @@ import (
 
 // No resource of the module has a restore (RT102 A2, adversary M1): a revoked credential, an ended session or consent, a deleted user,
 // client, secret or invitation, a signing key stays deleted. It is core's mark (NoRestore, or Immutable), never a Hook or a row, so the
-// catalogue has no restore operation and no scope `<plural>:restore` for any of them; the delete stays where the module had one. The cache of the
-// client metadata documents is no credential and is left out: an evicted row comes back by the module's own restore (W6-IL 2b), which its handler
-// alone makes (metadataOnly, TestTheCatalogueHoldsTheModulesWritesOfTheCacheAndTheyAreClaimed).
+// catalogue has no restore operation and no scope `<plural>:restore` for any of them; the delete stays where the module had one.
 // Law: Reference.deleted_stays_deleted
 func TestNoResourceOfTheModuleIsRestored(t *testing.T) {
 	t.Parallel()
@@ -23,7 +21,7 @@ func TestNoResourceOfTheModuleIsRestored(t *testing.T) {
 	if !m.provider() {
 		t.Fatal("the module is not a provider: the test would miss the provider's resources")
 	}
-	mine := []string{"user", "session", "api_key", "invitation", "login_identity", "signing_key", "oauth_client", "oauth_client_secret", "oauth_grant"}
+	mine := []string{"user", "session", "api_key", "invitation", "login_identity", "signing_key", "oauth_client", "oauth_client_secret", "oauth_grant", "client_metadata"}
 	ops, err := z0.Operations(m.Resources())
 	if err != nil {
 		t.Fatal(err)
