@@ -169,7 +169,7 @@ type Message struct {
 	Status       string // one of the Msg* constants
 	Attempts     int    // claims made so far
 	Due          time.Time
-	ClaimedBy    string // the runner that holds it
+	ClaimedBy    string // the claim id that holds it, one per claim of the row
 	ClaimedUntil time.Time
 	LastError    string
 }
@@ -195,18 +195,18 @@ type OutboxTx interface {
 	// EnqueueAll writes the rows ms (the ID and Handler of each set by the caller) as pending with no attempt, due at their At, in
 	// this transaction, with one statement.
 	EnqueueAll(ms []Message) error
-	// Claim takes the one row of handler that is pending and due, or claimed with a lease that ended, earliest due first, and only while
-	// the Store's own instance is live and runs handler (its heartbeat named it within InstanceLive): it takes nothing otherwise.
-	// It sets claimed, the runner, the lease end now+lease and one more attempt. It counts attempts and never limits them:
-	// the caller buries the message that has made too many. Two runners never get the same row from two overlapping
-	// transactions, and a row of another handler never.
-	Claim(runner, handler string, now time.Time, lease time.Duration) (m Message, ok bool, err error)
+	// Claim takes, in one statement, up to len(runners) rows of handler that are pending and due, or claimed with a lease that ended,
+	// earliest due first, and only while the Store's own instance is live and runs handler (its heartbeat named it within InstanceLive): it
+	// takes nothing otherwise. Each row it takes is claimed under its own entry of runners (the claim id, its claimed_by), none twice: it sets
+	// claimed, that id, the lease end now+lease and one more attempt. It counts attempts and never limits them: the caller buries the
+	// message that has made too many. Two claims never get the same row from two overlapping transactions, and a row of another handler never.
+	Claim(runners []string, handler string, now time.Time, lease time.Duration) ([]Message, error)
 	// Done marks the row delivered, whatever its status and whoever holds it: a success is never lost, even when the
 	// lease ended, or the row was retried or buried meanwhile. It changes nothing (held is false) when the row is
-	// delivered already or is gone. runner is the caller, kept for symmetry with Retry and Bury.
+	// delivered already or is gone. runner is the claim id of the caller, kept for symmetry with Retry and Bury.
 	Done(id, handler, runner string) (held bool, err error)
 	// Retry puts the claimed row back to pending, due at due, with the error of the failed delivery; held is false
-	// when the runner no longer holds it.
+	// when runner, the claim id, no longer holds it.
 	Retry(id, handler, runner string, due time.Time, lastErr string) (held bool, err error)
 	// Wait puts the claimed row back to pending, due at due, and gives the attempt of the claim back: a handler that
 	// asked to be called again later has not failed. held is false when the runner no longer holds it.

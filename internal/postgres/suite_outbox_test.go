@@ -88,7 +88,7 @@ func enqueue(t *testing.T, s model.Store, ms ...model.Message) {
 func claim(t *testing.T, s model.Store, runner string, now time.Time) (m model.Message, ok bool) {
 	t.Helper()
 	if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
-		m, ok, err = tx.Claim(runner, hd, now, lease)
+		m, ok, err = testdb.Claim(tx, runner, hd, now, lease)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -453,7 +453,7 @@ func outboxReadOnly(t *testing.T, s model.Store) {
 	if !errors.Is(err, model.ErrReadOnly) {
 		t.Errorf("Enqueue in a View = %v, want ErrReadOnly", err)
 	}
-	err = s.View(t.Context(), func(tx model.Tx) error { _, _, err := tx.Claim("r1", hd, t0, lease); return err })
+	err = s.View(t.Context(), func(tx model.Tx) error { _, _, err := testdb.Claim(tx, "r1", hd, t0, lease); return err })
 	if !errors.Is(err, model.ErrReadOnly) {
 		t.Errorf("Claim in a View = %v, want ErrReadOnly", err)
 	}
@@ -487,7 +487,7 @@ func claimRace(t *testing.T, s model.Store) {
 			for {
 				var m model.Message
 				var ok bool
-				err := s.Do(t.Context(), func(tx model.Tx) (err error) { m, ok, err = tx.Claim(runner, hd, t0, lease); return err })
+				err := s.Do(t.Context(), func(tx model.Tx) (err error) { m, ok, err = testdb.Claim(tx, runner, hd, t0, lease); return err })
 				if errors.Is(err, model.ErrContention) {
 					continue
 				}
@@ -555,7 +555,7 @@ func errorTextOfAnyBytes(t *testing.T, s model.Store) {
 		t.Fatalf("Step = %v, %v", worked, err)
 	}
 	p := peek(t, s, m.ID)
-	if p.Status != model.MsgPending || !p.Due.Equal(t0.Add(time.Second)) || p.LastError == "" || !utf8.ValidString(p.LastError) {
-		t.Errorf("after a failed delivery: %+v, want pending, due in 1 s, with a valid non-empty last_error", p)
+	if p.Status != model.MsgPending || !jittered(p.Due.Sub(t0), time.Second) || p.LastError == "" || !utf8.ValidString(p.LastError) {
+		t.Errorf("after a failed delivery: %+v, want pending, due in 1 s (10 %% more or less), with a valid non-empty last_error", p)
 	}
 }

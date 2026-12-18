@@ -765,9 +765,10 @@ func warnUnboundedTimeouts(ctx context.Context, pool *pgxpool.Pool, stderr io.Wr
 	}
 }
 
-// startOutbox starts a runner for each of c's handlers over s, if there are any, and returns what stops them: it tells them to stop,
-// waits for the handlers in flight for the grace of c's tuning, and returns. A handler gets api, the API of the app without the Host check,
-// the deadline and the middleware, and a context that carries no actor and is bounded by the lease.
+// startOutbox starts a runner for each of c's handlers over s, if there are any (one claim loop, and up to the handler's Runners deliveries
+// at once), and returns what stops them: it tells them to stop, waits for the deliveries in flight and their ends for the grace of c's tuning,
+// and returns. A handler gets api, the API of the app without the Host check, the deadline and the middleware, and a context that carries no
+// actor and is bounded by the lease.
 func startOutbox(s model.Store, api http.Handler, c config, carry func(context.Context) context.Context) (stop func()) {
 	if len(c.handlers) == 0 {
 		return func() {}
@@ -775,26 +776,24 @@ func startOutbox(s model.Store, api http.Handler, c config, carry func(context.C
 	ctx, cancel := context.WithCancel(postgres.WithHousekeeping(context.Background())) // the claim, the end and the purge of a runner
 	var wg sync.WaitGroup
 	for i, h := range c.handlers {
-		for k := range max(h.Runners, 1) {
-			r := outbox.New(s, h.Name, func(ctx context.Context, m model.Message) error {
-				if carry != nil { // the app's own context: its settings and its Allowed
-					ctx = carry(ctx)
-				}
-				return callHandler(ctx, h, handlerAPI(api, h.Name), m.Event)
-			})
-			r.Purge = i == 0 && k == 0 // one runner of the app forgets the delivered rows
-			if h.Lease != 0 {
-				r.Lease = h.Lease
+		r := outbox.New(s, h.Name, func(ctx context.Context, m model.Message) error {
+			if carry != nil { // the app's own context: its settings and its Allowed
+				ctx = carry(ctx)
 			}
-			if h.Attempts != 0 {
-				r.Max = h.Attempts
-			}
-			if tune := c.tune.of().tuneOutbox.Load(); tune != nil {
-				(*tune)(r)
-			}
-			wg.Add(1)
-			go func() { defer wg.Done(); r.Run(ctx) }()
+			return callHandler(ctx, h, handlerAPI(api, h.Name), m.Event)
+		})
+		r.Purge = i == 0 // one runner of the app forgets the delivered rows
+		r.Runners = max(h.Runners, 1)
+		if h.Lease != 0 {
+			r.Lease = h.Lease
 		}
+		if h.Attempts != 0 {
+			r.Max = h.Attempts
+		}
+		if tune := c.tune.of().tuneOutbox.Load(); tune != nil {
+			(*tune)(r)
+		}
+		wg.Go(func() { r.Run(ctx) })
 	}
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()

@@ -269,7 +269,7 @@ func TestADiscardRacingAClaimOfAnExpiredOrphan(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			err := runners[i].ReadCommitted(t.Context(), func(tx model.OutboxTx) error {
-				m, ok, err := tx.Claim("r-claim", "x", time.Now(), time.Minute)
+				m, ok, err := testdb.Claim(tx, "r-claim", "x", time.Now(), time.Minute)
 				if ok {
 					mu.Lock()
 					took[m.ID] = true
@@ -426,7 +426,7 @@ func TestARetriedRowIsClaimedFromZeroAndAPurgeKeepsTheDead(t *testing.T) {
 	var m model.Message
 	var ok bool
 	if err := a.st.ReadCommitted(t.Context(), func(tx model.OutboxTx) (err error) {
-		m, ok, err = tx.Claim("r1", "h", time.Now().Add(time.Hour), time.Minute)
+		m, ok, err = testdb.Claim(tx, "r1", "h", time.Now().Add(time.Hour), time.Minute)
 		return err
 	}); err != nil || !ok || m.ID != event || m.Attempts != 1 {
 		t.Fatalf("claim after a requeue: %+v %v %v, want the row at attempt 1", m, ok, err)
@@ -483,7 +483,7 @@ func TestTheOutboxStatementsRunAtReadCommitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := a.st.ReadCommitted(ctx, func(tx model.OutboxTx) error {
-		if _, _, err := tx.Claim("r1", "h", time.Now().Add(time.Hour), time.Minute); err != nil {
+		if _, _, err := testdb.Claim(tx, "r1", "h", time.Now().Add(time.Hour), time.Minute); err != nil {
 			return err
 		}
 		if _, err := tx.PruneInstances(); err != nil {
@@ -563,7 +563,7 @@ func TestNoSerializableTransactionReadsTheOutbox(t *testing.T) {
 	}
 	ctx := t.Context()
 	if err := a.st.ReadCommitted(ctx, func(tx model.OutboxTx) error {
-		if _, _, err := tx.Claim("r1", "h", time.Now().Add(time.Hour), time.Minute); err != nil {
+		if _, _, err := testdb.Claim(tx, "r1", "h", time.Now().Add(time.Hour), time.Minute); err != nil {
 			return err
 		}
 		if _, _, err := tx.Message(model.NewID(), "h"); err != nil {
@@ -673,7 +673,10 @@ func TestEveryUpdateOfAnOutboxRowRaisesItsRevision(t *testing.T) {
 		do   func()
 	}{
 		{"a claim", func() {
-			outbox(func(tx model.OutboxTx) error { _, _, err := tx.Claim("r1", "h", later, time.Minute); return err })
+			outbox(func(tx model.OutboxTx) error {
+				_, _, err := testdb.Claim(tx, "r1", "h", later, time.Minute)
+				return err
+			})
 		}},
 		{"a lease extended", func() {
 			if _, err := a.db.Exec(t.Context(), `UPDATE z0_outbox SET claimed_until = claimed_until + interval '1 minute' WHERE message_id = $1::uuid`, id); err != nil {
@@ -684,7 +687,10 @@ func TestEveryUpdateOfAnOutboxRowRaisesItsRevision(t *testing.T) {
 			outbox(func(tx model.OutboxTx) error { _, err := tx.Wait(event, "h", "r1", base); return err })
 		}},
 		{"a second claim", func() {
-			outbox(func(tx model.OutboxTx) error { _, _, err := tx.Claim("r1", "h", later, time.Minute); return err })
+			outbox(func(tx model.OutboxTx) error {
+				_, _, err := testdb.Claim(tx, "r1", "h", later, time.Minute)
+				return err
+			})
 		}},
 		{"a Bury", func() {
 			outbox(func(tx model.OutboxTx) error { _, err := tx.Bury(event, "h", "r1", "boom"); return err })

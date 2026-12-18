@@ -14,9 +14,10 @@ import (
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
-func runnerFor(s model.Store, handler, id string, c *clock, h outbox.Handler) *outbox.Runner {
+// runnerFor is a runner of handler on the clock c; each of its claims has a fresh claim id.
+func runnerFor(s model.Store, handler string, c *clock, h outbox.Handler) *outbox.Runner {
 	r := outbox.New(s, handler, h)
-	r.ID, r.Now = id, c.Now
+	r.Now = c.Now
 	return r
 }
 
@@ -26,7 +27,7 @@ func runnerRetryAt(t *testing.T, s model.Store) {
 	m := message("create", t0)
 	enqueue(t, s, rowsOf(m, "a"), rowsOf(m, "b"))
 	c, waits, siblings := &clock{t: t0}, 0, 0
-	a := runnerFor(s, "a", "ra", c, func(_ context.Context, m model.Message) error {
+	a := runnerFor(s, "a", c, func(_ context.Context, m model.Message) error {
 		waits++
 		var err error = &outbox.WaitError{At: c.Now().Add(time.Hour)}
 		if waits%2 == 0 {
@@ -34,7 +35,8 @@ func runnerRetryAt(t *testing.T, s model.Store) {
 		}
 		return err
 	})
-	b := runnerFor(s, "b", "rb", c, func(context.Context, model.Message) error { siblings++; return nil })
+
+	b := runnerFor(s, "b", c, func(context.Context, model.Message) error { siblings++; return nil })
 	if !step(t, b) || step(t, b) || siblings != 1 {
 		t.Fatalf("the sibling was called %d times, want once", siblings)
 	}
@@ -65,10 +67,11 @@ func runnerAttemptCountsFailures(t *testing.T, s model.Store) {
 	m := message("create", t0)
 	enqueue(t, s, rowsOf(m, "a"))
 	c, answers, seen := &clock{t: t0}, []error{errors.New("no"), &outbox.WaitError{At: t0}, errors.New("no"), nil}, []int{}
-	r := runnerFor(s, "a", "ra", c, func(_ context.Context, m model.Message) error {
+	r := runnerFor(s, "a", c, func(_ context.Context, m model.Message) error {
 		seen = append(seen, m.Attempt)
 		return answers[len(seen)-1]
 	})
+
 	for range answers {
 		c.Add(time.Hour)
 		if !step(t, r) {
@@ -86,7 +89,7 @@ func runnerRetryAtInThePast(t *testing.T, s model.Store) {
 	enqueue(t, s, rowsOf(m, "a"))
 	c := &clock{t: t0}
 	at := []func() time.Time{func() time.Time { return t0.Add(-time.Hour) }, func() time.Time { return time.Time{} }, c.Now} // past, zero, and exactly now
-	r := runnerFor(s, "a", "ra", c, func(context.Context, model.Message) error { a := at[0]; at = at[1:]; return &outbox.WaitError{At: a()} })
+	r := runnerFor(s, "a", c, func(context.Context, model.Message) error { a := at[0]; at = at[1:]; return &outbox.WaitError{At: a()} })
 	r.Poll = time.Second
 	for range 3 {
 		if !step(t, r) {
@@ -108,14 +111,15 @@ func runnerWaitFromAStaleRunner(t *testing.T, s model.Store) {
 	enqueue(t, s, rowsOf(m, "a"))
 	c := &clock{t: t0}
 	var r1 *outbox.Runner
-	second := runnerFor(s, "a", "r2", c, func(context.Context, model.Message) error { return nil })
-	r1 = runnerFor(s, "a", "r1", c, func(context.Context, model.Message) error {
-		c.Add(lease + time.Second) // the lease of r1 ends, r2 claims and delivers
+	second := runnerFor(s, "a", c, func(context.Context, model.Message) error { return nil })
+	r1 = runnerFor(s, "a", c, func(context.Context, model.Message) error {
+		c.Add(lease + time.Second)
 		if !step(t, second) {
 			t.Error("the second runner could not claim after the lease")
 		}
 		return &outbox.WaitError{At: c.Now().Add(time.Hour)}
 	})
+
 	r1.Lease = lease
 	second.Lease = lease
 	if !step(t, r1) {

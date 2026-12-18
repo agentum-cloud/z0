@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,8 +28,8 @@ func TestRunnersAndLeaseOfAHandlerAreChecked(t *testing.T) {
 		fail string
 	}{
 		"defaults":         {Handler{}, ""},
-		"sixteen runners":  {Handler{Runners: 16}, ""},
-		"seventeen":        {Handler{Runners: 17}, "Runners 17"},
+		"1024 runners":     {Handler{Runners: 1024}, ""},
+		"1025":             {Handler{Runners: 1025}, "Runners 1025"},
 		"negative":         {Handler{Runners: -1}, "Runners -1"},
 		"one second":       {Handler{Lease: time.Second}, ""},
 		"an hour":          {Handler{Lease: time.Hour}, ""},
@@ -137,25 +139,31 @@ func TestRetryAtNeverBuriesAndTheSiblingIsCalledOnce(t *testing.T) {
 	}
 }
 
-// One runner of the app forgets the delivered rows, whatever the handlers and their Runners.
+// One runner of the app forgets the delivered rows, whatever the handlers and their Runners; a handler has one runner (its claim loop) with
+// its Runners as the deliveries at once (1 for 0).
 func TestOnlyOneRunnerOfTheAppPurges(t *testing.T) {
 	t.Parallel()
 	var all, purging atomic.Int32
+	var mu sync.Mutex
+	slots := map[string]int{}
 	old := tuneOf(t).tuneOutbox.Load()
 	tune(t, func(r *outbox.Runner) {
 		all.Add(1)
 		if r.Purge {
 			purging.Add(1)
 		}
+		mu.Lock()
+		slots[r.Handler] = r.Runners
+		mu.Unlock()
 	})
 
 	defer tuneOf(t).tuneOutbox.Store(old)
-	a, b := th("a", nil), th("b", nil)
-	a.Runners, b.Runners = 3, 2
-	stop := startOutbox(testdb.NewStore(t), http.NotFoundHandler(), config{handlers: []Handler{a, b}, tune: tuneOf(t)}, nil)
+	a, b, c := th("a", nil), th("b", nil), th("c", nil)
+	a.Runners, b.Runners = 3, 1024
+	stop := startOutbox(testdb.NewStore(t), http.NotFoundHandler(), config{handlers: []Handler{a, b, c}, tune: tuneOf(t)}, nil)
 	stop()
-	if all.Load() != 5 || purging.Load() != 1 {
-		t.Errorf("%d runners, %d of them purge: want 5 and 1", all.Load(), purging.Load())
+	if all.Load() != 3 || purging.Load() != 1 || slots["a"] != 3 || slots["b"] != 1024 || slots["c"] != 1 {
+		t.Errorf("%d runners, %d of them purge, slots %v: want 3, 1 and a 3, b 1024, c 1", all.Load(), purging.Load(), slots)
 	}
 }
 
@@ -200,6 +208,69 @@ func TestTheLeaseOfAHandlerReachesItsRunners(t *testing.T) {
 	startOutbox(testdb.NewStore(t), http.NotFoundHandler(), config{handlers: []Handler{slow, plain}, tune: tuneOf(t)}, nil)()
 	if got["slow"] != 90*time.Second || got["plain"] != outbox.Lease {
 		t.Errorf("leases %v, want slow 90s and plain %v", got, outbox.Lease)
+	}
+}
+
+// W6-OB Go-must 10 (Instances must 4): Close stops the claim loop, waits for every delivery and its end, then leaves the registry. While three
+// calls are held, Close does not return and the instance's entry is there; once they end, Close returns with no call running, every row
+// delivered (no end commits after it) and the entry gone.
+func TestCloseEndsEveryDeliveryBeforeItLeaves(t *testing.T) {
+	t.Parallel()
+	in, release := make(chan struct{}, 3), make(chan struct{})
+	var running atomic.Int32
+	h := th("many", func(context.Context, http.Handler, Event) error {
+		running.Add(1)
+		defer running.Add(-1)
+		in <- struct{}{}
+		<-release
+		return nil
+	})
+	h.Runners = 3
+	schemas := []Interface{Order{}}
+	opts := append(allowAllSeed(schemas), withHandler(h), quick)
+	pg := pgStore(t, schemas, opts...)
+	pool := newConfig([]Option{pg}).pool // WithPool's: it stays open after Close
+	a, err := newEnv(ownedEnv(os.Getenv, opts), schemas, append([]Option{withTuning(tuneOf(t)), pg}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	ts := httptest.NewServer(a)
+	defer ts.Close()
+	for i := range 3 {
+		if c, b := send(t, "POST", ts.URL+"/orders", fmt.Sprintf(`{"number":"C%d"}`, i), ""); c != 201 {
+			t.Fatalf("create: %d %s", c, b)
+		}
+	}
+	for range 3 {
+		select {
+		case <-in:
+		case <-time.After(pgtest.Patience):
+			t.Fatal("fewer than three calls in flight")
+		}
+	}
+	closed := make(chan struct{})
+	go func() { a.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Fatal("Close returned with three calls in flight")
+	case <-time.After(200 * time.Millisecond):
+	}
+	if n := len(entries(t, pool)); n != 1 {
+		t.Errorf("%d entries of the instance while its deliveries run, want 1", n)
+	}
+	close(release)
+	select {
+	case <-closed:
+	case <-time.After(pgtest.Patience):
+		t.Fatal("Close did not return after the calls ended")
+	}
+	var open int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM z0_outbox WHERE handler = 'many' AND status <> 'delivered'`).Scan(&open); err != nil {
+		t.Fatal(err)
+	}
+	if running.Load() != 0 || open != 0 || len(entries(t, pool)) != 0 {
+		t.Errorf("after Close: %d calls running, %d rows not delivered, %d entries; want none of each", running.Load(), open, len(entries(t, pool)))
 	}
 }
 

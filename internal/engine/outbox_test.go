@@ -43,7 +43,7 @@ func TestOutboxOfAPolicy(t *testing.T) {
 			var m model.Message
 			var ok bool
 			if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
-				m, ok, err = tx.Claim("r", "h", at.AddDate(10, 0, 0), time.Minute)
+				m, ok, err = testdb.Claim(tx, "r", "h", at.AddDate(10, 0, 0), time.Minute)
 				return err
 			}); err != nil {
 				t.Fatal(err)
@@ -83,7 +83,7 @@ func TestOutboxOfAPolicy(t *testing.T) {
 	var g model.Message
 	var ok bool
 	if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
-		g, ok, err = tx.Claim("r", "g", at.AddDate(10, 0, 0), time.Minute)
+		g, ok, err = testdb.Claim(tx, "r", "g", at.AddDate(10, 0, 0), time.Minute)
 		return err
 	}); err != nil || !ok || g.ID != m.ID || g.Handler != "g" {
 		t.Errorf("the row of handler g: %+v %v %v, want the id %s", g, ok, err, m.ID)
@@ -116,7 +116,7 @@ func TestARefusedWriteLeavesNoMessageEvenWhenTheCallerCommits(t *testing.T) {
 	}
 	var ok bool
 	if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
-		_, ok, err = tx.Claim("r", "h", at.AddDate(10, 0, 0), time.Minute)
+		_, ok, err = testdb.Claim(tx, "r", "h", at.AddDate(10, 0, 0), time.Minute)
 		return err
 	}); err != nil || ok {
 		t.Fatalf("a refused write left a message (claimed %v, err %v)", ok, err)

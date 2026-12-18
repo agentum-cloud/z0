@@ -83,7 +83,7 @@ func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 		var m model.Message
 		var ok bool
 		if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
-			m, ok, err = tx.Claim("r", "h", at.AddDate(10, 0, 0), time.Minute)
+			m, ok, err = testdb.Claim(tx, "r", "h", at.AddDate(10, 0, 0), time.Minute)
 			return err
 		}); err != nil {
 			t.Fatal(err)

@@ -11,7 +11,7 @@ services:
       - "127.0.0.1:5464:5432"
     command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=300"]
   pgbouncer:
-    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1@sha256:3164c7e929c05deef00175c0bb81f3446a59f7254715b43a865ec8cdb83f869e
+    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.2@sha256:8f0205cc5aa3d5ee98a28183f41459a4d47cf83c7fa1a9b93ee19734d5c3e18d
     command: ["/etc/pgbouncer/pgbouncer.ini"]
     volumes:
       - ./internal/testdb/pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro

@@ -66,6 +66,15 @@ func NewStore(t testing.TB, rs ...model.Resource) model.Store {
 	return s
 }
 
+// Claim is a claim of one row of handler under the claim id runner (model.OutboxTx.Claim with one id): the row, and whether one was due.
+func Claim(tx model.OutboxTx, runner, handler string, now time.Time, lease time.Duration) (model.Message, bool, error) {
+	ms, err := tx.Claim([]string{runner}, handler, now, lease)
+	if len(ms) == 0 {
+		return model.Message{}, false, err
+	}
+	return ms[0], true, err
+}
+
 // Runs writes a heartbeat of the instance of s (a Store of this package's database) that names handlers, as the start of an app does: its
 // runners claim the rows of those handlers only after it (the claim's fence), for model.InstanceLive.
 func Runs(t testing.TB, s model.Store, handlers ...string) {

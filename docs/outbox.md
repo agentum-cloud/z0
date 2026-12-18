@@ -36,22 +36,23 @@ refused.
   the actor, the time, the name of the action the write was (`Action`, "" for none), the id of the request (`RequestID`, the
   `X-Request-Id` of the answer), the kind of the principal that wrote (`Kind`: `person`, `agent`, `service`, "" for unknown) and the agent it acted through (`Via`, "" for none), the two that [audit.md](audit.md) records beside the actor, and, for a write made through the `api` of a handler (below), that handler's name (`InternalBy`, "" for any other write: the trail by which an audit tells the engine's own writes from a service's, for as long as the outbox row lives: it exists only for a resource some handler covers, and is deleted 7 days after delivery). It never holds the record's data: `h` reads the record through the app if it needs it (the record
   may have changed, or been deleted, since).
-- **A lease.** A runner claims one message of its handler for the handler's `Lease` (60 seconds unless `Handler.Lease` says otherwise), and `h`'s context ends then. After that another runner, in this
-  app or another instance on the same database, may claim it again: that is how a message whose app was killed is recovered.
-  Any number of instances on one database may run; each message is held by one runner at a time within its lease. The lease
+- **A lease.** A runner claims the messages of its handler, each under a claim id of its own, for the handler's `Lease` (60 seconds unless `Handler.Lease` says otherwise), and `h`'s context ends then. After that another claim, in this
+  app or another instance on the same database, may take it again: that is how a message whose app was killed is recovered.
+  Any number of instances on one database may run; each message is held by one claim at a time within its lease. The lease
   is timed by the clocks of the instances (a claim writes the end of the lease from its own clock, and another instance
   compares it with its own), so a clock that runs ahead shortens the lease and makes a second delivery more frequent; each
   step of `h` must be safe to run again (see "One key for each step"). `h`'s context ends no later than the end of the lease the
-  claim wrote (the lease less the time the claim took). **PostgreSQL's clock must not run ahead of the clock of a claiming
+  claim wrote (the lease less the time since the claim). **PostgreSQL's clock must not run ahead of the clock of a claiming
   runner by more than the lease's margin** (the time a handler leaves unused before its lease ends): the discard of an orphan
   (below) compares the end of a lease, written from the runner's clock, with the database's `now()`, and a database clock that
   is further ahead lets it delete the row of a handler that is still inside its lease.
 - **A success is never lost.** When `h` returns nil the message is delivered, even if its lease ended meanwhile and another
   runner holds it, has put it back to `pending` or has buried it: a `dead` message can still become `delivered` by a late
-  success. Whatever counts, alerts on or runs again `dead` messages must expect that. A failure of a runner that lost its
+  success. Whatever counts, alerts on or runs again `dead` messages must expect that. A failure of a claim that lost its
   lease changes nothing: the message is the new holder's to end.
 - **Back-off, then dead.** When `h` returns an error (or panics), the message goes back to `pending`, due again `attempts^4`
-  seconds after: 1 s, 16 s, 81 s, 4 min, ... After the last attempt (the tenth unless `Handler.Attempts` says otherwise) it is `dead` and never claimed again. Each failure and each
+  seconds after, 10 % more or less at random: about 1 s, 16 s, 81 s, 4 min, ... (the messages that failed together, every one of a provider that
+  was down, do not all come back at one instant). After the last attempt (the tenth unless `Handler.Attempts` says otherwise) it is `dead` and never claimed again. Each failure and each
   dead message is one `slog` line at error level with the message id and the attempt. The error text (500 characters at most)
   is kept in `last_error`: it is the text of your error, so keep record data out of it.
 - **No order.** Messages are taken earliest due first, but delivery order across messages is not guaranteed (a failed
@@ -92,13 +93,13 @@ To pass an event on (a queue, a webhook), marshal it: `json.Marshal(e)` is the J
 
 `WithPlugin` may be given more than once, so that two modules each react to a write: `_, billingOpt := z0.WithPlugin(z0.Plugin{Name: "billing", Handler: z0.Handler{Func: billing}})`, `_, searchOpt := z0.WithPlugin(z0.Plugin{Name: "search", Handler: z0.Handler{Func: search, Resources: []string{"order"}}})`, then `z0.Run(schema.All, billingOpt, searchOpt)`. The first result is the Handler with its registration: a module that acts as itself keeps it for `z0.AsHandler` (below); a handler with a Func that only reacts drops it with `_`. A write leaves **one row for each handler** whose resources include its own (all when it named none), all of the same `Event`, in the transaction of the write. Each handler has its own runners and its own back-off, lease and attempts (ten unless `Handler.Attempts` says otherwise): one that fails (error or panic) is called again alone, later (the back-off above), and no other handler of that event is called again. A slow handler does not delay another; a handler that keeps failing buries only its own row. Each handler still does each step once per event, since its own delivery may be repeated.
 
-`Handler.Runners` (0 means 1, at most 16) is how many deliveries of that handler run at once, on this instance: two runners never take the same row, and the order between messages of one handler is not kept with more than one. `Handler.Lease` (0 means 60 seconds, from 1 second to 1 hour) is the handler's time for one delivery and its context's deadline: a payment provider that takes 90 seconds gets `Lease: 3 * time.Minute` and is not delivered twice. `Handler.Attempts` (0 means 10, from 1 to 100) is how many times a message is handed to that handler before it is dead, and only that handler's runners use it: a handler that calls a payment provider sets `Attempts: 3`, so that a person looks at the dead row (`SELECT * FROM z0_outbox WHERE status = 'dead'`) after three tries, while a handler that sends mail sets `Attempts: 20` and the others keep ten. Any other number is refused at start (exit 2). A `RetryAt` wait is never an attempt, the back-off still grows with the attempt, and a dead row stays dead until the `UPDATE` below runs it again. The waits before a dead row are, with the default: 1 s, 16 s, 81 s, 256 s (about 4 min), 625 s, 1296 s, 2401 s, 4096 s and 6561 s (about 110 min), so the tenth failure comes about 4 hours after the first. `Event.Attempt` is which delivery of its row this is, 1 for the first.
+`Handler.Runners` (0 means 1, at most 1024) is how many deliveries of that handler run at once, on this instance. Each handler has one claim loop: it claims as many due rows as deliveries are free, in one statement, and runs each in a goroutine of its own, so a claimed row never waits; an idle loop claims once a poll, whatever `Runners` is. Two claims never take the same row, and the order between messages of one handler is not kept with more than one. A delivery holds no database connection while `h` runs (the claim and the end are two short transactions), so a handler that waits on the network, a webhook or a mail server, can have hundreds: the connection pool bounds the database, not `Runners`; each delivery costs a goroutine and what `h` holds. `Handler.Lease` (0 means 60 seconds, from 1 second to 1 hour) is the handler's time for one delivery and its context's deadline: a payment provider that takes 90 seconds gets `Lease: 3 * time.Minute` and is not delivered twice. `Handler.Attempts` (0 means 10, from 1 to 100) is how many times a message is handed to that handler before it is dead, and only that handler's runners use it: a handler that calls a payment provider sets `Attempts: 3`, so that a person looks at the dead row (`SELECT * FROM z0_outbox WHERE status = 'dead'`) after three tries, while a handler that sends mail sets `Attempts: 20` and the others keep ten. Any other number is refused at start (exit 2). A `RetryAt` wait is never an attempt, the back-off still grows with the attempt, and a dead row stays dead until the `UPDATE` below runs it again. The waits before a dead row are, with the default: 1 s, 16 s, 81 s, 256 s (about 4 min), 625 s, 1296 s, 2401 s, 4096 s and 6561 s (about 110 min), so the tenth failure comes about 4 hours after the first. `Event.Attempt` is which delivery of its row this is, 1 for the first.
 
 ## Coming back later
 
 A handler that wants to be called again at a time (the provider says "pending, ask at 10:00") returns `z0.RetryAt(t)`, bare or wrapped (`errors.As`). The row waits, due at `t` (a `t` that is not in the future, the zero time too, means after one poll, a second: a provider that gives no time never makes a loop); the attempt is given back, nothing is logged at error, and a message never goes nearer to dead by waiting: twenty waits on a message of ten attempts leave it pending, and `Event.Attempt` does not count them. A handler whose lease ended before it returned `RetryAt` changes nothing (a warning is logged): the row is the new holder's.
 
-`Close` waits for the handlers in flight, of every runner, for 30 seconds at most; a `Lease` can be an hour, so a handler cut off at shutdown leaves its row claimed until its lease ends, and another instance takes it then. The keys of the steps are the next section.
+`Close` stops the claim loops, then waits for the deliveries in flight and their ends, for 30 seconds at most, before the instance leaves the registry (below); a `Lease` can be an hour, so a handler cut off at shutdown leaves its row claimed until its lease ends, and another instance takes it then. The keys of the steps are the next section.
 
 ## Writing back
 
@@ -273,9 +274,9 @@ COMMIT;
 - Only a write through z0 leaves rows. A cascade of the database or SQL of your own leaves none, and no handler hears of it.
 - The forgetting of old rows is for each row: it deletes the delivered rows older than a week, one by one, so the delivered row of one handler goes while a pending or dead row of another stays. A dead row is never forgotten.
 - An erase ([schema](schema.md), "Erase") removes the record, not its rows: the retention pass waits 8 days after the delete, a day past the week a delivered row is kept, but a pending or dead row can outlive it, and a handler that then reads the record finds it gone (404). Treat a missing record as done.
-- A runner claims one row at a time: there is no claim of a batch.
+- A claim takes at most as many rows as its handler has deliveries free, in one statement (`FOR UPDATE SKIP LOCKED` in a materialized CTE, the instance's fence in the same statement), each row once, one attempt more each, and each under a claim id of its own (a fresh UUID), never one a later claim reuses.
 - Only a handler that exists claims: a removed or renamed one leaves its rows, which `discard` deletes as orphans once no live instance runs it (see "Instances").
-- Every statement of a runner names the row, `(id, handler)`, and each one that ends a claim (but a success) names the runner that holds it too, so the end of one handler's delivery never changes the row of another or of a runner that took the message after a lease.
+- Every statement of a runner names the row, `(id, handler)`, and each one that ends a claim (but a success) names the claim id that holds it too, so the end of one handler's delivery never changes the row of another, or of a claim that took the message after a lease.
 
 ## Example
 
@@ -373,12 +374,11 @@ patch task
 - **No delivery per consumer.** Several handlers share one message: it is delivered when all of them return nil, so a handler
   that keeps failing keeps the others receiving that message again (see "Several handlers"). A consumer that must not be held
   back by another is a second program on the same table. A nil `h` is refused: `New` returns an error and `Run` exits 2.
-- **No throughput beyond one runner's, and more instances do not add to it.** A runner delivers one message at a time, in two
-  transactions (claim, end). Measured on one database: 1,850 to 2,100 messages a second when nothing else writes; 416 to 449
-  a second under a write load on a direct connection; 138 a second under that load through PgBouncer (258 a second idle).
-  A backlog of `pending` messages grows whenever the writes outrun that rate, until they stop. A second and a fourth
-  instance made it worse (1 runner 2,122 a second, 2 runners 1,895, 4 runners 1,515): under SERIALIZABLE `FOR UPDATE SKIP
-  LOCKED` does not keep two claims apart, and each runner met 30 to 65 serialization failures a second at the claim and at
-  the commit. (Measured when the claim ran at SERIALIZABLE; since v0.5.0 it runs at READ COMMITTED and is not measured again here.) More instances give safety (a crashed one is recovered by another), not throughput.
+- **No throughput beyond the database's.** Each delivery is two short transactions (its share of a claim, its end). A handler
+  whose `h` waits on the network is bounded by `Runners` over its wait: 1,000 messages of an `h` that takes a second, with
+  `Runners: 256`, are delivered in about 4 s on one instance, through a pool of 4 connections. Measured with one delivery at a time
+  and the claim at SERIALIZABLE (before v0.5.0): 1,850 to 2,100 messages a second when nothing else writes, 416 to 449 a second under a
+  write load on a direct connection, 138 a second under that load through PgBouncer; not measured again since.
+  A backlog of `pending` messages grows whenever the writes outrun that rate, until they stop.
 - **No data in the message, no ordering, no per-message settings.** The poll (1 s)
   is fixed; the attempts, the lease and the runners are those of each handler.

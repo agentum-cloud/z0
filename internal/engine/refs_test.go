@@ -209,7 +209,7 @@ func TestACascadeDeletesEachReferrerJudgedAsOuterAndLeavesTheRest(t *testing.T) 
 		var m model.Message
 		var ok bool
 		if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
-			m, ok, err = tx.Claim("r", "h", at.AddDate(10, 0, 0), time.Minute)
+			m, ok, err = testdb.Claim(tx, "r", "h", at.AddDate(10, 0, 0), time.Minute)
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -447,7 +447,7 @@ func pendingOf(t *testing.T, s model.Store) (n int) {
 	for {
 		ok := false
 		if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
-			_, ok, err = tx.Claim("r", "h", time.Now().AddDate(10, 0, 0), time.Minute)
+			_, ok, err = testdb.Claim(tx, "r", "h", time.Now().AddDate(10, 0, 0), time.Minute)
 			return err
 		}); err != nil {
 			t.Fatal(err)

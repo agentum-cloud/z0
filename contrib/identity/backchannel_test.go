@@ -37,22 +37,19 @@ import (
 
 // relyingParty is a client's backchannel_logout_uri: a TLS server of the test that keeps every logout token posted to it, the path it was posted
 // to and its Content-Type, and answers status (500 to the next fails posts); a post to /hold is only counted and never answered (the client's
-// time limit ends it), one to a path of rpLags is answered after its lag, counted in lagging (the most at once in lagMost), and one to /blip
-// after 200 ms, the first of them after 1.5 s (blips counts them; never in lagging).
+// time limit ends it), one to /lag is answered after rpLag, counted in lagging (the most at once in lagMost).
 type relyingParty struct {
 	srv              *httptest.Server
 	status           atomic.Int32
 	fails            atomic.Int32
 	held             atomic.Int32
-	blips            atomic.Int32
 	lagging, lagMost atomic.Int32
 	mu               sync.Mutex
 	posts            []rpPost
 }
 
-// rpLags are the paths at which the relying party answers a post late: /lag a client that answers fast, but not at once; /slowish one that is
-// slow but healthy (the review's Y3); /slow one that answers just within the time limit of a try (fetchTimeout), so it never fails (M-D5).
-var rpLags = map[string]time.Duration{"/lag": 200 * time.Millisecond, "/slowish": 1200 * time.Millisecond, "/slow": 4900 * time.Millisecond}
+// rpLag is how late the relying party answers a post to /lag: a client that answers fast, but not at once.
+const rpLag = 200 * time.Millisecond
 
 // lag counts a lagging post in, and the most at once.
 func (rp *relyingParty) lag() {
@@ -96,21 +93,11 @@ func newBCL(t *testing.T) *bclWorld {
 			return
 		}
 		_ = r.ParseForm()
-		if r.URL.Path == "/blip" { // a client that answers in 200 ms, but once took 1.5 s (the review's Y7)
-			lag := 200 * time.Millisecond
-			if rp.blips.Add(1) == 1 {
-				lag = 1500 * time.Millisecond
-			}
-			select {
-			case <-r.Context().Done():
-			case <-time.After(lag):
-			}
-		}
-		if lag := rpLags[r.URL.Path]; lag > 0 {
+		if r.URL.Path == "/lag" {
 			rp.lag()
 			select {
 			case <-r.Context().Done():
-			case <-time.After(lag):
+			case <-time.After(rpLag):
 			}
 			rp.lagging.Add(-1)
 		}
@@ -743,9 +730,8 @@ func (w *bclWorld) rowState(t *testing.T, sid, client string) (status string, at
 
 // BCL-5 (Logout.tries_bounded, synthesis A7, matrix OIDC-BCL-2.5 and 2.8): a 200, a 204, a 400, a 404, a 405 or a 410 ends the row after one POST
 // (the BCL review's L2 and L-D3: an address that takes no logout token is not posted to ten times); any other answer is a failed try, and a
-// client that answers 500 gets exactly the handler's attempts (10) and the row is dead. The runner's back-off and the client's pause after a
-// failure (bclPause) are cut short by the test (the due time of a pending row is moved to now and the client's clock a pause on, once its try
-// has ended), never the count.
+// client that answers 500 gets exactly the handler's attempts (10) and the row is dead. The runner's back-off is cut short by the test (the due
+// time of a pending row is moved to now, once its try has ended), never the count.
 func TestADeliveryEndsOnA200OrA400AndIsDeadAfterItsAttempts(t *testing.T) {
 	t.Parallel()
 	for _, status := range []int{http.StatusOK, http.StatusNoContent, http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusGone} {
@@ -774,7 +760,6 @@ func TestADeliveryEndsOnA200OrA400AndIsDeadAfterItsAttempts(t *testing.T) {
 				break
 			}
 			if status == "pending" && countWhere(t, w.pool, "z0_outbox", "action = 'backchannel_logout' AND record_id = $1::uuid AND claimed_by IS NULL", sid) == 1 {
-				w.later(w.c.id, bclPause) // the try has ended (its failure is stored before its row is retried): the pause is cut short with the back-off
 				exec(t, w.pool, `UPDATE z0_outbox SET due_at = now() - interval '1 second' WHERE action = 'backchannel_logout' AND record_id = $1::uuid AND status = 'pending'`, sid)
 			}
 			if time.Now().After(end) {
@@ -791,25 +776,6 @@ func TestADeliveryEndsOnA200OrA400AndIsDeadAfterItsAttempts(t *testing.T) {
 // logoutEventOf is the delivery event of session sid of ann for client, ended now, as the runner hands it to the module's handler.
 func (w *bclWorld) logoutEventOf(sid, client string) z0.Event {
 	return z0.Event{ID: newUUID(), Resource: "session", Op: z0.OpDelete, RecordID: sid, Action: logoutAction, Tags: []string{client, w.ann}, At: time.Now()}
-}
-
-// later moves the clock of the module's posts to client d on: every instant it keeps of them (the starts in flight, the last failure, the last
-// slow instant and its probe's slot) is moved d back, as if d had passed.
-func (w *bclWorld) later(client string, d time.Duration) {
-	w.m.bclMu.Lock()
-	defer w.m.bclMu.Unlock()
-	for i, p := range w.m.bclFlight {
-		if p.client == client {
-			w.m.bclFlight[i].start = p.start.Add(-d)
-		}
-	}
-	if c := w.m.bcl[client]; c != nil {
-		for _, at := range []*time.Time{&c.failed, &c.slow, &c.next} {
-			if !at.IsZero() { // none stays none
-				*at = at.Add(-d)
-			}
-		}
-	}
 }
 
 // queue writes n delivery rows for client, of n sessions of ann that ended at the database's now, due at now plus due (an interval): as
@@ -1035,38 +1001,50 @@ func formThroughJSON(m *Module, body string) *httptest.ResponseRecorder {
 	return w
 }
 
-// The BCL review's M1 and its delta's property 2: a client whose address never answers delays another client's logout by at most bclSlow +
-// fetchTimeout (and an idle runner's poll), whatever the number of its rows ahead. Twice bclRunners rows of c, whose address holds every post
-// until the time limit of a try (fetchTimeout, 5 s), are due a second before one row of quiet, whose address answers at once (with one runner,
-// 53488d9f, quiet waited 5 s for each row of c ahead of it). c is posted to only by the runners that claim its rows within bclSlow of its first
-// post, at most bclRunners, each for at most fetchTimeout; a row claimed later waits for a slot of the slow lane (z0.RetryAt), then for the pause
-// after c failed, their attempts given back: every row of c ends at one attempt for each post its address got, none at more, and waits for the
-// end of the pause.
+// The BCL review's M1 and M-D5 under core's dispatcher (round table 104): client ids whose address never answers (each post held to the time
+// limit of a try, fetchTimeout) delay another client's logout, and the module's notices, only once their rows fill the handler's bclRunners
+// deliveries. Each id has two rows due a second before one row of quiet, whose address answers at once, and a notice (the clean-up after an
+// end_sessions). With 16 ids (32 rows, fewer than bclRunners) both are done within an idle poll; with 200 ids (400 rows) when the first round
+// of held posts ends, the first-in-first-out residual of
+// ceil(rows / bclRunners) - 1 rounds of fetchTimeout (docs/identity.md, "Pacing").
 func TestASlowClientDelaysNoOtherClientsLogout(t *testing.T) {
 	t.Parallel()
-	w := newBCL(t)
-	w.at(t, w.c.id, "/hold")
-	w.at(t, w.quiet.id, "/bcl")
-	served(w.m) // the app runs: the handler's runners
-	const ahead = 2 * bclRunners
-	w.queue(t, w.c.id, ahead, "-1 second")
-	start := time.Now()
-	w.queue(t, w.quiet.id, 1, "0 seconds")
-	until(t, "quiet is told", func() bool { return len(w.rp.got()) > 0 })
-	took := time.Since(start)
-	t.Logf("quiet was told %s after its end, behind %d rows of a client that never answers (%d posts to it)", took.Round(time.Millisecond), ahead, w.rp.held.Load())
-	if bound := bclSlow + fetchTimeout + time.Second; took >= bound+time.Second { // an idle runner polls each second; one more for the claims on a loaded machine
-		t.Errorf("quiet was told %s after its end, behind c's held posts (bound %s)", took, bound)
-	}
-	until(t, "every row of c waits for the end of c's pause", func() bool {
-		return countWhere(t, w.pool, "z0_outbox", "tags[1] = $1 AND status = 'pending' AND due_at > now() + interval '30 seconds'", w.c.id) == ahead
-	})
-	held := int(w.rp.held.Load())
-	if held < 1 || held > bclRunners {
-		t.Errorf("c's address got %d posts, want 1 to %d: the runners that claimed its rows before it turned slow", held, bclRunners)
-	}
-	if one, more := countWhere(t, w.pool, "z0_outbox", "tags[1] = $1 AND attempts = 1", w.c.id), countWhere(t, w.pool, "z0_outbox", "tags[1] = $1 AND attempts > 1", w.c.id); one != held || more != 0 {
-		t.Errorf("%d rows of c at one attempt (want %d, one per post) and %d at more: a wait spent an attempt", one, held, more)
+	for _, ids := range []int{16, 200} {
+		t.Run(strconv.Itoa(ids), func(t *testing.T) {
+			t.Parallel()
+			w := newBCL(t)
+			w.at(t, w.quiet.id, "/bcl")
+			held := make([]string, ids)
+			for i := range held {
+				held[i] = oidcClient(t, w.pool, nil).id
+				w.at(t, held[i], "/hold")
+			}
+			served(w.m) // the app runs: the handler's claim loop
+			for _, c := range held {
+				w.queue(t, c, 2, "-1 second")
+			}
+			start := time.Now()
+			w.queue(t, w.quiet.id, 1, "0 seconds")
+			exec(t, w.pool, `INSERT INTO z0_outbox (id, handler, resource, record_id, op, version, created_at, status, attempts, due_at, action)
+				VALUES (gen_random_uuid(), 'identity', 'user', $1::uuid, 'patch', 1, now(), 'pending', 0, now(), 'end_sessions')`, w.ann) // a notice of the handler
+			var quiet, notice time.Duration
+			until(t, "quiet is told and the notice is done", func() bool {
+				if quiet == 0 && slices.ContainsFunc(w.rp.got(), func(p rpPost) bool { return p.path == "/bcl" }) {
+					quiet = time.Since(start)
+				}
+				if notice == 0 && countWhere(t, w.pool, "z0_outbox", "action = 'end_sessions' AND status = 'delivered'") == 1 {
+					notice = time.Since(start)
+				}
+				return quiet > 0 && notice > 0
+			})
+			rows := 2 * ids
+			rounds := (rows + 2 + bclRunners - 1) / bclRunners // quiet's row and the notice come in this round of claims
+			t.Logf("%d ids that never answer, %d rows ahead: quiet told %s after its end, the notice done after %s (%d posts held so far, %d deliveries at most)",
+				ids, rows, quiet.Round(time.Millisecond), notice.Round(time.Millisecond), w.rp.held.Load(), bclRunners)
+			if bound := time.Duration(rounds-1)*fetchTimeout + 2*time.Second; quiet >= bound || notice >= bound { // an idle poll (1 s) and one more for a loaded machine
+				t.Errorf("quiet was told %s and the notice done %s after their end, behind %d held rows (bound %s)", quiet, notice, rows, bound)
+			}
+		})
 	}
 }
 
@@ -1094,483 +1072,6 @@ func TestAFastClientDrainsAtItsOwnPace(t *testing.T) {
 	t.Logf("%d rows: %d posts in %s, %.2f outbox updates a row, at most %d posts at once", n, posts, took.Round(time.Millisecond), updates, w.rp.lagMost.Load())
 	if posts != n || took >= 5*time.Second || updates > 2.5 {
 		t.Errorf("%d posts (want %d) in %s (bound 5 s), %.2f updates a row (bound 2.5)", posts, n, took, updates)
-	}
-}
-
-// The BCL review's H-D7 (probes Y3 and Y5): a client that answers each post in 1.2 s (slow, but healthy) is posted to by the runners that claim
-// its rows in its first second, then in the slow lane, beside its own posts: bclRunners/2 at once, its rows turned away waiting for the lane's
-// slots, one by one, their attempts given back. Twenty rows drain within the first two rounds of posts; a hundred at the lane's pace, about
-// 8 posts every 1.2 s, in 18 to 26 s (bound 40 s; one post at a time, the reviewer's design, takes about 120 s; c1431cb8 posted 46 in 150 s at
-// 83 updates a row): one post and one attempt per row, and about 4 outbox updates a row on average (2 for a row posted at its first claim, 4
-// for one that waited for a slot once; a row claimed a poll after its slot starts its post late, so the slots run a little ahead of the posts
-// and a few rows wait twice: bound 4.5).
-func TestASlowButHealthyClientDrainsAtTheSlowLanesPace(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		n     int
-		bound time.Duration
-	}{{20, 10 * time.Second}, {100, 40 * time.Second}} {
-		t.Run(strconv.Itoa(tc.n), func(t *testing.T) {
-			t.Parallel()
-			w := newBCL(t)
-			w.at(t, w.c.id, "/slowish")
-			served(w.m)
-			start := time.Now()
-			w.queue(t, w.c.id, tc.n, "0 seconds")
-			var lane, samples float64 // the posts in flight while the backlog lasts, past the first round (the review's L-D9)
-			until(t, "every row is delivered", func() bool {
-				done := countWhere(t, w.pool, "z0_outbox", "tags[1] = $1 AND status = 'delivered'", w.c.id)
-				if done >= 2*bclRunners && done < tc.n-bclRunners {
-					lane, samples = lane+float64(w.rp.lagging.Load()), samples+1
-				}
-				return done == tc.n
-			})
-			took := time.Since(start)
-			var updates float64
-			var most int
-			if err := w.pool.QueryRow(context.Background(), `SELECT avg(revision - 1)::float8, max(revision - 1) FROM z0_outbox WHERE tags[1] = $1`, w.c.id).Scan(&updates, &most); err != nil {
-				t.Fatal(err)
-			}
-			posts, more := len(w.rp.got()), countWhere(t, w.pool, "z0_outbox", "tags[1] = $1 AND attempts <> 1", w.c.id)
-			t.Logf("%d rows: %d posts in %s, %.2f outbox updates a row (at most %d), at most %d posts at once, %.2f on average under the backlog (%v samples)",
-				tc.n, posts, took.Round(time.Millisecond), updates, most, w.rp.lagMost.Load(), lane/max(samples, 1), samples)
-			if posts != tc.n || more != 0 || took >= tc.bound || updates > 4.5 {
-				t.Errorf("%d posts (want %d), %d rows not at one attempt, in %s (bound %s), %.2f updates a row (bound 4.5)", posts, tc.n, more, took, tc.bound, updates)
-			}
-		})
-	}
-}
-
-// The BCL review's M-D5: slow clients together hold at most half of an instance's runners. Twenty client ids whose address answers each post
-// in 4.9 s (/slow: never a failure, so never a pause) are first told one logout each (each new one holds the runners that claimed its rows in
-// its first second), so that every one is known slow. Then each has six rows due: the posts to them in flight reach bclRunners/2 and never more,
-// and a row of quiet (whose address answers at once) and a notice of the handler (the clean-up after an end_sessions), due behind that
-// backlog, are each done within bclSlow and an idle runner's poll (1 s) of their due time; with no cap the twenty would hold all sixteen
-// runners, and quiet would wait for one, up to 4.9 s.
-func TestSlowClientsLeaveHalfTheRunners(t *testing.T) {
-	t.Parallel()
-	w := newBCL(t)
-	w.at(t, w.quiet.id, "/bcl")
-	slow := make([]string, 20)
-	for i := range slow {
-		slow[i] = oidcClient(t, w.pool, nil).id
-		w.at(t, slow[i], "/slow")
-		w.queue(t, slow[i], 1, "0 seconds")
-	}
-	served(w.m)
-	start := time.Now()
-	until(t, "every slow client is known slow, with no post in flight", func() bool { return w.knownSlow(slow) })
-	known, burst := time.Since(start), w.rp.lagMost.Swap(0)
-	const rows = 6
-	for _, c := range slow {
-		w.queue(t, c, rows, "0 seconds")
-	}
-	until(t, "half the runners post to the slow clients", func() bool { return w.rp.lagging.Load() >= bclRunners/2 })
-	answered := len(w.rp.got())
-	ctx := context.Background()
-	var quietAt, noticeAt time.Time
-	exec(t, w.pool, `INSERT INTO z0_outbox (id, handler, resource, record_id, op, version, created_at, status, attempts, due_at, action)
-		VALUES (gen_random_uuid(), 'identity', 'user', $1::uuid, 'patch', 1, now(), 'pending', 0, now(), 'end_sessions')`, w.ann)
-	w.queue(t, w.quiet.id, 1, "0 seconds")
-	due := time.Now()
-	until(t, "quiet is told and the notice is done", func() bool {
-		if quietAt.IsZero() && slices.ContainsFunc(w.rp.got(), func(p rpPost) bool { return p.path == "/bcl" }) {
-			quietAt = time.Now()
-		}
-		if noticeAt.IsZero() && countWhere(t, w.pool, "z0_outbox", "action = 'end_sessions' AND status = 'delivered'") == 1 {
-			noticeAt = time.Now()
-		}
-		return !quietAt.IsZero() && !noticeAt.IsZero()
-	})
-	until(t, "three rounds of the slow clients' posts are answered", func() bool { return len(w.rp.got()) >= answered+3*bclRunners/2 })
-	var waited float64
-	if err := w.pool.QueryRow(ctx, `SELECT avg(revision - 1)::float8 FROM z0_outbox WHERE tags[1] = ANY($1) AND status = 'delivered'`, slow).Scan(&waited); err != nil {
-		t.Fatal(err)
-	}
-	most, more := w.rp.lagMost.Load(), countWhere(t, w.pool, "z0_outbox", "tags[1] = ANY($1) AND attempts > 1", slow)
-	t.Logf("%d slow clients known slow after %s (their first posts at most %d at once); with %d rows of them due: quiet told after %s, the notice done after %s; %d posts to them in %s, at most %d at once; %.2f outbox updates a delivered row",
-		len(slow), known.Round(time.Millisecond), burst, len(slow)*rows, quietAt.Sub(due).Round(time.Millisecond), noticeAt.Sub(due).Round(time.Millisecond),
-		len(w.rp.got())-answered-1, time.Since(due).Round(time.Millisecond), most, waited)
-	if bound := bclSlow + time.Second + time.Second; quietAt.Sub(due) >= bound || noticeAt.Sub(due) >= bound { // one more for the claims on a loaded machine
-		t.Errorf("quiet told after %s, the notice done after %s (bound %s)", quietAt.Sub(due), noticeAt.Sub(due), bound)
-	}
-	if most != bclRunners/2 {
-		t.Errorf("at most %d posts to the slow clients at once, want %d: half the runners", most, bclRunners/2)
-	}
-	if more != 0 {
-		t.Errorf("%d rows of the slow clients past one attempt: a wait spent an attempt", more)
-	}
-}
-
-// knownSlow says every client of cs is known slow or failing, with no post in flight.
-func (w *bclWorld) knownSlow(cs []string) bool {
-	w.m.bclMu.Lock()
-	defer w.m.bclMu.Unlock()
-	for _, c := range cs {
-		if e := w.m.bcl[c]; e == nil || e.slow.IsZero() && e.failed.IsZero() {
-			return false
-		}
-	}
-	return len(w.m.bclFlight) == 0
-}
-
-// The BCL review's M-D8 (probe Y7): a client's wait in the slow lane does not grow with the backlog of the other clients. Twenty client ids whose
-// address answers in 4.9 s (/slow), each known slow, have backlog rows each due; quiet (/blip) answers in 200 ms, but its first post took 1.5 s,
-// so it is known slow. Once every row of the backlog has waited once, one row of quiet at a time is due, six times, for a backlog of 30 rows
-// each and of 150: the slow posts run in rounds (places free together, and are taken together), so a row of quiet is told at the next round's
-// end, which its row, due again a step after each claim, meets before the rows given later slots: the median within a round (fetchTimeout and
-// a poll), the longest within three, whatever the backlog (bb6a89f5 had one cursor for every client, which 600 such rows pushed 5 minutes
-// ahead: a row of quiet was not told within 300 s). The slow clients hold at most half the runners, and about that many on average while
-// their rows wait (L-D9: with one cursor the lane ran one short, 7); no wait spends an attempt.
-func TestABrieflySlowClientWaitsBehindNoOtherClientsBacklog(t *testing.T) {
-	t.Parallel()
-	for _, backlog := range []int{30, 150} {
-		t.Run(strconv.Itoa(backlog), func(t *testing.T) {
-			t.Parallel()
-			w := newBCL(t)
-			w.at(t, w.quiet.id, "/blip")
-			slow := make([]string, 20)
-			for i := range slow {
-				slow[i] = oidcClient(t, w.pool, nil).id
-				w.at(t, slow[i], "/slow")
-				w.queue(t, slow[i], 1, "0 seconds")
-			}
-			served(w.m)
-			until(t, "every slow client is known slow, with no post in flight", func() bool { return w.knownSlow(slow) })
-			w.rp.lagMost.Store(0) // the first posts, before the ids were known, are the named residual of a new client
-			for _, c := range slow {
-				w.queue(t, c, backlog, "0 seconds")
-			}
-			told := func() int {
-				return len(slices.DeleteFunc(w.rp.got(), func(p rpPost) bool { return p.path != "/blip" }))
-			}
-			w.queue(t, w.quiet.id, 1, "0 seconds") // the blip: quiet is not known yet, so it is posted at once, and is known slow after
-			until(t, "the blip is answered and every row of the backlog has waited once", func() bool {
-				return told() == 1 && countWhere(t, w.pool, "z0_outbox", "tags[1] = ANY($1) AND revision = 1", slow) == 0
-			})
-			var lane, samples float64
-			var waits []time.Duration
-			sample := func() {
-				lane, samples = lane+float64(w.rp.lagging.Load()), samples+1
-				time.Sleep(20 * time.Millisecond)
-			}
-			for try := range 6 {
-				w.m.bclMu.Lock()
-				e := w.m.bcl[w.quiet.id]
-				known := e != nil && time.Now().Before(e.slow.Add(bclPause))
-				w.m.bclMu.Unlock()
-				in, before := w.rp.lagging.Load(), told()
-				start := time.Now()
-				w.queue(t, w.quiet.id, 1, "0 seconds")
-				for told() == before && time.Since(start) < 20*time.Second {
-					sample()
-				}
-				took := time.Since(start)
-				for end := time.Now().Add(time.Second); time.Now().Before(end); { // a second between the rows
-					sample()
-				}
-				t.Logf("try %d: quiet known slow %v, %d slow posts in flight at its row: told after %s", try, known, in, took.Round(time.Millisecond))
-				if try == 0 && !known {
-					t.Fatal("quiet is not known slow: its row never meets the slow lane")
-				}
-				waits = append(waits, took)
-			}
-			slices.Sort(waits)
-			most, more := w.rp.lagMost.Load(), countWhere(t, w.pool, "z0_outbox", "tags[1] = ANY($1) AND attempts > 1", slow)
-			t.Logf("backlog %d rows each: quiet told after %v; at most %d slow posts at once, %.2f on average over the tries", backlog, waits, most, lane/max(samples, 1))
-			if median, longest := waits[len(waits)/2], waits[len(waits)-1]; median >= fetchTimeout+time.Second || longest >= 3*fetchTimeout {
-				t.Errorf("quiet told after %v behind the others' backlog of %d rows each: the median %s (bound a round of the slow posts, %s), the longest %s (bound three rounds, %s)",
-					waits, backlog, median, fetchTimeout+time.Second, longest, 3*fetchTimeout)
-			}
-			if most > bclRunners/2 || more != 0 {
-				t.Errorf("at most %d posts to the slow clients at once (want at most %d), %d of their rows past one attempt", most, bclRunners/2, more)
-			}
-		})
-	}
-}
-
-// The BCL review's delta, property 3 (M-D2): a failing client loses no logout while its row lives. Its first row's post answers 500; its three
-// rows written after that wait for the end of the pause (z0.RetryAt), with no post and no attempt spent, and the first's retry waits too, its one
-// attempt kept. Once the pause has passed (the module's clock moved a pause on, the due times moved to now) each row is posted once more and
-// delivered: three at one attempt, the first at two.
-func TestAPausedClientsRowsKeepTheirAttempts(t *testing.T) {
-	t.Parallel()
-	w := newBCL(t)
-	served(w.m)
-	w.rp.fails.Store(1)
-	w.queue(t, w.c.id, 1, "0 seconds")
-	until(t, "the first post fails", func() bool {
-		return countWhere(t, w.pool, "z0_outbox", "tags[1] = $1 AND last_error IS NOT NULL", w.c.id) == 1
-	})
-	w.queue(t, w.c.id, 3, "0 seconds")
-	until(t, "every row waits for the end of the pause", func() bool {
-		return countWhere(t, w.pool, "z0_outbox", "tags[1] = $1 AND status = 'pending' AND due_at > now() + interval '30 seconds'", w.c.id) == 4
-	})
-	if n, zero := len(w.rp.got()), countWhere(t, w.pool, "z0_outbox", "tags[1] = $1 AND attempts = 0", w.c.id); n != 1 || zero != 3 {
-		t.Errorf("during the pause: %d posts (want the first only), %d rows at no attempt (want 3)", n, zero)
-	}
-	w.later(w.c.id, bclPause)
-	exec(t, w.pool, `UPDATE z0_outbox SET due_at = now() WHERE tags[1] = $1 AND status = 'pending'`, w.c.id)
-	until(t, "every row is delivered", func() bool {
-		return countWhere(t, w.pool, "z0_outbox", "tags[1] = $1 AND status = 'delivered'", w.c.id) == 4
-	})
-	if n, one, two := len(w.rp.got()), countWhere(t, w.pool, "z0_outbox", "tags[1] = $1 AND attempts = 1", w.c.id),
-		countWhere(t, w.pool, "z0_outbox", "tags[1] = $1 AND attempts = 2", w.c.id); n != 5 || one != 3 || two != 1 {
-		t.Errorf("after the pause: %d posts (want 5: the failed one, then one for each row), %d rows at one attempt (want 3), %d at two (want 1)", n, one, two)
-	}
-}
-
-// The BCL review's delta, property 3: a row's life is bounded by time (bclLife from the end it tells of), not only by its attempts, so the rows of
-// a client paused for ever end. A row older than bclLife ends with no request; a younger one is posted. Through the runner, the row's created_at is
-// the event's At.
-func TestALogoutRowPastItsLifeEndsWithNoRequest(t *testing.T) {
-	t.Parallel()
-	w := newBCL(t)
-	ctx := appCtx(w.m)
-	old := w.logoutEventOf(newUUID(), w.c.id)
-	old.At = time.Now().Add(-bclLife)
-	if err := w.m.collect(ctx, nil, old); err != nil || len(w.rp.got()) != 0 {
-		t.Errorf("a row of bclLife ago: %v, %d posts, want none", err, len(w.rp.got()))
-	}
-	young := w.logoutEventOf(newUUID(), w.c.id)
-	young.At = time.Now().Add(-bclLife + time.Minute)
-	if err := w.m.collect(ctx, nil, young); err != nil || len(w.rp.got()) != 1 {
-		t.Errorf("a row a minute short of bclLife: %v, %d posts, want one", err, len(w.rp.got()))
-	}
-	w.queue(t, w.c.id, 1, "1 hour") // not due before it is old
-	exec(t, w.pool, `UPDATE z0_outbox SET created_at = now() - interval '6 hours 1 minute', due_at = now() WHERE tags[1] = $1`, w.c.id)
-	until(t, "the old row ends", func() bool {
-		return countWhere(t, w.pool, "z0_outbox", "tags[1] = $1 AND status = 'delivered'", w.c.id) == 1
-	})
-	if n := len(w.rp.got()); n != 1 {
-		t.Errorf("%d posts, want the young row's only", n)
-	}
-}
-
-// clockedAdmission is a module with no app whose admission of logout posts (bclAdmit) a test drives at t0 plus a duration: admits says a row of a
-// client is posted, waits that it waits until the instant given, and kept that the client has an entry.
-func clockedAdmission(t *testing.T) (m *Module, at func(time.Duration) time.Time, admits func(string, time.Duration) bool, waits func(string, time.Duration, time.Duration), kept func(string) bool) {
-	m = &Module{}
-	t0 := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-	at = func(d time.Duration) time.Time { return t0.Add(d) }
-	admits = func(client string, d time.Duration) bool {
-		t.Helper()
-		_, ok := m.bclAdmit(client, at(d))
-		return ok
-	}
-	waits = func(client string, d, until time.Duration) {
-		t.Helper()
-		if wait, ok := m.bclAdmit(client, at(d)); ok || !wait.Equal(at(until)) {
-			t.Errorf("a row of %s at %s: posted %v, waits until %s, want until %s", client, d, ok, wait.Sub(t0), until)
-		}
-	}
-	kept = func(client string) bool { _, ok := m.bcl[client]; return ok }
-	return m, at, admits, waits, kept
-}
-
-// The admission of a post (bclAdmit and bclEnd, the module's clock driven by the test; the BCL review's H-D1 and H-D7): no client waits for its
-// own posts in flight, fast or slow, and a post to a client that is slow (a post in flight for bclSlow, or one that took that long) counts in
-// the slow lane; a post's length, within bclSlow and fetchTimeout, is the client's estimate. After a failure the rows wait for the end of the
-// pause, then for one probe at a time (until it turns slow, then until its time limit) until a post is answered. A try that ended before its
-// post says nothing of the client, and the hourly Prune drops only the entries that hold nothing.
-func TestTheAdmissionOfALogoutPost(t *testing.T) {
-	t.Parallel()
-	m, at, admits, waits, kept := clockedAdmission(t)
-	ms := time.Millisecond
-	starts := []time.Duration{0, 100 * ms, 900 * ms, bclSlow, 1500 * ms}
-	for _, d := range starts { // beside its posts in flight, the oldest past bclSlow too
-		if !admits("c", d) {
-			t.Errorf("a row of c at %s waits for its own posts", d)
-		}
-	}
-	if held := m.bclFlight[len(m.bclFlight)-1].held; !held || m.bclFlight[0].held {
-		t.Errorf("a post to c while its oldest is in flight for bclSlow counts in the slow lane %v, its first post %v", held, m.bclFlight[0].held)
-	}
-	m.bclEnd("c", at(0), at(1200*ms), true, false) // answered in 1.2 s: slow, its estimate 1.2 s
-	if e := m.bcl["c"]; e == nil || !e.slow.Equal(at(1200*ms)) || e.est != 1200*ms {
-		t.Fatalf("after a post of 1.2 s: %+v", e)
-	}
-	if !admits("c", 1300*ms) { // slow within bclPause, with posts in flight
-		t.Error("a row of a slow client waits for its own posts")
-	}
-	for _, d := range append(starts[1:], 1300*ms) {
-		m.bclEnd("c", at(d), at(d+200*ms), true, false)
-	}
-	if e := m.bcl["c"]; len(m.bclFlight) != 0 || e == nil || e.est != bclSlow || !e.slow.Equal(at(1200*ms)) {
-		t.Errorf("after posts of 200 ms: %d in flight, %+v (the estimate at its floor bclSlow, slow still at 1.2 s)", len(m.bclFlight), e)
-	}
-	if !admits("down", 0) {
-		t.Fatal("a first row waits")
-	}
-	m.bclEnd("down", at(0), at(5*time.Second), true, true) // failed at its time limit
-	if e := m.bcl["down"]; e.est != fetchTimeout {
-		t.Errorf("a failed post of 5 s: the estimate %s", e.est)
-	}
-	waits("down", 6*time.Second, 5*time.Second+bclPause) // the pause
-	probe := 5*time.Second + bclPause
-	if !admits("down", probe) {
-		t.Error("the probe at the end of the pause waits")
-	}
-	waits("down", probe+10*ms, probe+bclSlow)        // one probe at a time: until it turns slow
-	waits("down", probe+bclSlow, probe+fetchTimeout) // then until its time limit
-	m.bclEnd("down", at(probe), at(probe+100*ms), true, false)
-	if kept("down") {
-		t.Error("an answered probe leaves the client's entry")
-	}
-	if !admits("mine", 0) {
-		t.Fatal("a first row waits")
-	}
-	m.bclEnd("mine", at(0), at(10*time.Second), false, false) // ended before its post
-	if kept("mine") {
-		t.Error("a try that ended before its post leaves an entry")
-	}
-	admits("old", 0)
-	m.bclEnd("old", at(0), at(ms), true, true)
-	admits("new", 0)
-	m.bclEnd("new", at(0), at(time.Hour), true, true)
-	admits("busy", 0)
-	m.bclEnd("busy", at(0), at(ms), true, true)
-	admits("busy", time.Hour) // its probe in flight
-	m.forgetLogoutClients(at(time.Hour + time.Second))
-	if kept("old") || !kept("new") || !kept("busy") {
-		t.Errorf("after the Prune: a failure older than the pause kept %v, one within it kept %v, one with its probe in flight kept %v", kept("old"), kept("new"), kept("busy"))
-	}
-}
-
-// The BCL review's M-D5 and H-D7, the slow lane: the slow or failing clients together get a new post only while fewer than bclRunners/2 posts to
-// them are in flight (a post admitted to such a client, or any post in flight for bclSlow or more). At that count a row of one waits for a slot
-// of the lane, its own row too while its post is in flight. Each client has its own slots (M-D8), and its step is its post length over
-// bclRunners/2 (for a client of no known length, twice its post's age so far): a row of a client with no other row waiting is tried again a
-// step later, whatever another client's backlog; a row of a client whose rows wait comes after its last, from the instant the lane is expected
-// to have a place (a post's end is its start plus its client's last post length), by its step times half the clients waiting (at least once),
-// so its rows come due one by one, never at one instant. A client turned away is slow from that instant, never from a slot ahead. An answer
-// keeps a client's last slot, a failure forgets it. A new client, and so a fast one, is posted to whatever the count; the rows of a failing
-// client share one slot, its probe's, when the lane is expected to have a place, and it stays failing; a client slow only by its post in
-// flight gets an entry. The end of a post frees its place.
-func TestTheSlowClientsShareHalfTheRunners(t *testing.T) {
-	t.Parallel()
-	m, at, admits, waits, kept := clockedAdmission(t)
-	ms := time.Millisecond
-	slow := func(i int) string { return "slow" + string(rune('a'+i)) }
-	const half = bclRunners / 2
-	for i := range half + 2 { // known slow at t0: a post that took 2 s, their estimate
-		m.bclAdmit(slow(i), at(-2*time.Second))
-		m.bclEnd(slow(i), at(-2*time.Second), at(0), true, false)
-	}
-	m.bclAdmit("down", at(-bclPause-2*time.Second))
-	m.bclEnd("down", at(-bclPause-2*time.Second), at(-bclPause), true, true) // failed a pause before t0, after 2 s
-	for i := range half {
-		if !admits(slow(i), ms) {
-			t.Fatalf("%s with %d posts of slow clients in flight waits", slow(i), i)
-		}
-	}
-	const step = 2 * time.Second / half      // a post of 2 s over the lane's half of the runners: 250 ms
-	first := 2*time.Second + ms              // half in flight: the lane's first place is when the first ends, 1 ms + 2 s
-	waits(slow(half), bclSlow, bclSlow+step) // half in flight, and no other row of it waits: a step later
-	if e := m.bcl[slow(half)]; !e.slow.Equal(at(bclSlow)) || !e.next.Equal(at(bclSlow+step)) {
-		t.Errorf("a client turned away: slow at %s (want at its turning away, never a slot ahead), its last slot %s (want %s)", e.slow.Sub(at(0)), e.next.Sub(at(0)), bclSlow+step)
-	}
-	m.bclEnd(slow(half-1), at(ms), at(1100*ms), true, false) // a place frees
-	if !admits(slow(half), 1200*ms) {
-		t.Fatalf("%s with %d posts of slow clients in flight waits", slow(half), half-1)
-	}
-	waits(slow(half), 1300*ms, 1300*ms+step) // its last slot is past: no other row of it waits
-	for i := range 40 {                      // a backlog of a client whose post is in flight, alone in waiting: from the lane's first place, one by one a step apart, not that post's end
-		waits(slow(half), 1300*ms, first+time.Duration(i)*step)
-	}
-	waits(slow(half+1), 1400*ms, 1400*ms+step) // another client's row: a step later, not behind that backlog (M-D8)
-	waits(slow(half+1), 1450*ms, first)        // its next row: after its first, from the lane's first place (two clients waiting: once the step)
-	if !admits("quiet", 1500*ms) {             // a new client beside a full lane
-		t.Error("a new client waits for the slow clients")
-	}
-	m.bclEnd("quiet", at(1500*ms), at(1550*ms), true, false)
-	waits("down", 1600*ms, first)            // a failing client after its pause: one slot, its probe's
-	waits("down", 1700*ms, first)            // its other rows share it
-	waits(slow(half+1), 1800*ms, first+step) // three clients waiting: once the step after its last
-	if e := m.bcl["down"]; !e.slow.IsZero() || !e.failed.Equal(at(-bclPause)) {
-		t.Errorf("a failed client turned away: %+v, want failed a pause before t0 and never slow", *e)
-	}
-	m.bclEnd(slow(0), at(ms), at(first), true, false) // a place frees
-	probe := first
-	if !admits("down", probe) {
-		t.Error("the probe at its slot waits with a place free")
-	}
-	waits("down", probe+10*ms, probe+bclSlow) // its other rows wait for the probe
-	if !admits("x", 1810*ms) {                // a new client
-		t.Fatal("a new client waits")
-	}
-	waits(slow(half+1), 2800*ms, 2800*ms+step) // its last slot is past: a step later
-	waits("x", 2820*ms, 2820*ms+2020*ms/half)  // x's post in flight for bclSlow: slow, of no known length (twice its age, 2.02 s)
-	if e := m.bcl["x"]; !kept("x") || !e.slow.Equal(at(2820*ms)) || !e.next.Equal(at(2820*ms+2020*ms/half)) {
-		t.Errorf("a client slow by its post in flight: entry %v, %+v, want slow from now and its slot kept", kept("x"), e)
-	}
-	m.bclEnd(slow(half), at(1200*ms), at(3200*ms), true, false)  // an answer keeps the slots its rows were given
-	m.bclEnd(slow(half+1), at(2900*ms), at(3000*ms), true, true) // a failure forgets them: the probe's slot is chosen after the pause
-	if a, b := m.bcl[slow(half)], m.bcl[slow(half+1)]; !a.next.Equal(at(first+39*step)) || !b.next.IsZero() {
-		t.Errorf("the last slot after an answer %s (want %s), after a failure %s (want none)", a.next.Sub(at(0)), first+39*step, b.next.Sub(at(0)))
-	}
-	// the waiting clients share the lane: a row of a client whose rows wait comes after them by the step times half the clients waiting
-	m, at, admits, waits, _ = clockedAdmission(t)
-	for _, c := range []string{"k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "a", "b", "c", "d"} {
-		m.bclAdmit(c, at(-2*time.Second))
-		m.bclEnd(c, at(-2*time.Second), at(0), true, false)
-	}
-	for i := range half {
-		admits("k"+strconv.Itoa(i), 0)
-	}
-	waits("a", 100*ms, 100*ms+step)   // no other row of it waits: a step later
-	waits("a", 100*ms, 2*time.Second) // alone in waiting: the lane's first place
-	for _, c := range []string{"b", "c", "d"} {
-		waits(c, 100*ms, 100*ms+step) // each client's first row: a step later, whatever a's rows
-	}
-	waits("a", 100*ms, 2*time.Second+2*step) // four clients waiting: twice the step after its last
-	// more than bclRunners/2 in flight (a new client's post turned slow beside a full lane): the lane has a place once all but half - 1 have
-	// ended, so the first slot is the second end expected, not the first
-	m, at, admits, waits, _ = clockedAdmission(t)
-	for i := range half + 1 {
-		m.bclAdmit("k"+strconv.Itoa(i), at(-2*time.Second))
-		m.bclEnd("k"+strconv.Itoa(i), at(-2*time.Second), at(0), true, false)
-	}
-	if !admits("u", 0) {
-		t.Fatal("a new client waits")
-	}
-	for i := range half {
-		if !admits("k"+strconv.Itoa(i), time.Duration(i+1)*100*ms) {
-			t.Fatalf("k%d with %d posts of slow clients in flight waits", i, i)
-		}
-	}
-	waits("k"+strconv.Itoa(half), bclSlow, bclSlow+step) // no other row of it waits: a step later
-	waits("k"+strconv.Itoa(half), bclSlow, 2100*ms)      // its next row: u's post is expected to end at 2 s (twice its age), k0's at 100 ms + 2 s: the second
-}
-
-// The BCL review's M1, the pause: a post to a client that failed (an answer that ends nothing, a time limit, a refused address) leaves the client
-// sent nothing for bclPause: its next row waits for the end of the pause (z0.RetryAt: no request, no attempt); another client is not paused. Once
-// the pause has passed the client is posted to again, and an answer forgets the failure.
-func TestAFailingClientIsSentNothingForAMinute(t *testing.T) {
-	t.Parallel()
-	w := newBCL(t)
-	w.rp.fails.Store(1)
-	_, sid, _ := w.signIn(t, false, w.c, w.quiet)
-	w.at(t, w.quiet.id, "/bcl")
-	ctx := appCtx(w.m)
-	if err := w.m.collect(ctx, nil, w.logoutEventOf(sid, w.c.id)); err == nil || len(w.rp.got()) != 1 {
-		t.Fatalf("a 500: %v, %d posts", err, len(w.rp.got()))
-	}
-	if err := w.m.collect(ctx, nil, w.logoutEventOf(sid, w.c.id)); err == nil || !strings.Contains(err.Error(), "called again at") || len(w.rp.got()) != 1 {
-		t.Errorf("a row of c within the pause: %v, %d posts, want a wait with no request", err, len(w.rp.got()))
-	}
-	if err := w.m.collect(ctx, nil, w.logoutEventOf(sid, w.quiet.id)); err != nil || len(w.rp.got()) != 2 {
-		t.Errorf("another client during c's pause: %v, %d posts", err, len(w.rp.got()))
-	}
-	w.later(w.c.id, bclPause)
-	if err := w.m.collect(ctx, nil, w.logoutEventOf(sid, w.c.id)); err != nil || len(w.rp.got()) != 3 {
-		t.Errorf("a row of c after the pause: %v, %d posts", err, len(w.rp.got()))
-	}
-	w.m.bclMu.Lock()
-	_, kept := w.m.bcl[w.c.id]
-	w.m.bclMu.Unlock()
-	if kept {
-		t.Error("an answer keeps the failure")
 	}
 }
 

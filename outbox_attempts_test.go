@@ -85,7 +85,7 @@ func TestAttemptsOfAHandlerAreItsOwn(t *testing.T) {
 	}
 	hp, h1, hm := th("pay", fail(&pay)), th("one", fail(&one)), th("mail", fail(&mail))
 	hp.Attempts, h1.Attempts = 3, 1
-	idle := th("idle", nopHandler) // two runners, none of them called: every runner of a handler gets the handler's number
+	idle := th("idle", nopHandler) // two deliveries at once, none of them called: the one runner of a handler gets the handler's number
 	idle.Attempts, idle.Runners = 5, 2
 	s := testdb.NewStore(t)
 	testdb.Runs(t, s, "pay", "one", "mail", "idle") // the start's heartbeat: the claims are fenced by it
@@ -104,8 +104,8 @@ func TestAttemptsOfAHandlerAreItsOwn(t *testing.T) {
 			t.Errorf("row of %s has %d attempts, want %d", h, a, want)
 		}
 	}
-	if m := max("idle"); len(m) != 2 || m[0] != 5 || m[1] != 5 {
-		t.Errorf("Max of the runners of idle: %v, want [5 5]", m)
+	if m := max("idle"); len(m) != 1 || m[0] != 5 {
+		t.Errorf("Max of the runner of idle: %v, want [5]", m)
 	}
 	if m := max("pay"); len(m) != 1 || m[0] != 3 {
 		t.Errorf("Max of the runner of pay: %v, want [3]", m)

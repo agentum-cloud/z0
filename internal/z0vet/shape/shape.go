@@ -35,6 +35,7 @@ var clockAllowed = map[string]string{
 	"internal/rest/upload.go: Read":       "the read deadline of the connection, moved before every read of an upload",
 	"internal/postgres/store.go: Run":     "the budget and the pause of the retry loop: a duration of the runner, bound to no record",
 	"internal/outbox/outbox.go: New":      "the default clock of a runner (the field Now, which a test sets); the Store never reads one",
+	"internal/outbox/outbox.go: run":      "the deadline of a delivery: the real clock, read before the runner's, so it is never past the claimed_until the claim wrote",
 	"internal/migrate/down.go: writeDown": "the name of an undo file, stamped with the operator's time: a command, no request",
 	"internal/mcp/server.go: do":          "the latency of a call to the upstream, measured by the proxy: a duration",
 	"app.go: purgeKeys":                   "a background loop of the app: it has no request, so no instant to take",

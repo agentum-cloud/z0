@@ -132,8 +132,9 @@ Run it on a PostgreSQL whose tables you made from `go run . ddl`:
 z0 keeps no session state (no session-level setting, no advisory lock, no `LISTEN`, no `PREPARE` of its own), so a pooler in transaction mode
 is fine. Check five things:
 
-- PgBouncer 1.21 or later, with `max_prepared_statements` above 0: pgx names its prepared statements. For an older PgBouncer
-  put `default_query_exec_mode=cache_describe` in `DATABASE_URL`.
+- PgBouncer 1.26.2 or later, with `max_prepared_statements` above 0: pgx names its prepared statements. 1.26.1 and before have
+  CVEs on the paths z0 uses: in transaction mode a client could run SQL as another user (CVE-2026-145683), and the tracking of
+  prepared statements could free its data twice (CVE-2026-145681).
 - `max_client_conn` at least the pool size (`pool_max_conns` in the URL, by default the number of CPUs, at least 4) plus 8, for each
   process that connects.
 - `Z0_DEV_DATABASE_URL`, the scratch database of `migrate`, connects to PostgreSQL directly, never through the pooler.

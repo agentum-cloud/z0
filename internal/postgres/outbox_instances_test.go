@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // Tests of the registry of the instances, z0_outbox_instances (W6-OR, the Go-musts of Instances.lean, numbered as there).
@@ -30,7 +31,7 @@ func (a admin) entry(s *postgres.Store) (handlers []string, beat time.Time, ok b
 func (a admin) claimBy(s *postgres.Store, runner, handler string, now time.Time) (m model.Message, ok bool) {
 	a.t.Helper()
 	if err := s.ReadCommitted(a.t.Context(), func(tx model.OutboxTx) (err error) {
-		m, ok, err = tx.Claim(runner, handler, now, time.Minute)
+		m, ok, err = testdb.Claim(tx, runner, handler, now, time.Minute)
 		return err
 	}); err != nil {
 		a.t.Fatal(err)

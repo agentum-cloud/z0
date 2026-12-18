@@ -23,7 +23,7 @@ func claimFor(t *testing.T, s model.Store, runner, handler string, now time.Time
 	t.Helper()
 	testdb.Runs(t, s, append(slices.Clone(suiteHandlers), handler)...) // the claim is fenced by the instance of s, which runs handler too
 	if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
-		m, ok, err = tx.Claim(runner, handler, now, lease)
+		m, ok, err = testdb.Claim(tx, runner, handler, now, lease)
 		return err
 	}); err != nil {
 		t.Fatal(err)

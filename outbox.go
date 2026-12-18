@@ -72,8 +72,10 @@ type Handler struct {
 	// write) and does no other I/O: no other database, no cache, no clock. A panic in it fails the write. Tags are stored as
 	// plain text: never put a Secret in one.
 	Match func(ctx context.Context, r Request) []string
-	// Runners is how many deliveries of this handler may run at once: 0 means 1, at most maxRunners (Experimental). Each runner claims
-	// only this handler's rows, so a slow handler never delays another.
+	// Runners is how many deliveries of this handler may run at once on an instance: 0 means 1, at most 1024 (Experimental). The handler has
+	// one claim loop, which claims as many rows as deliveries are free, in one statement, and runs each in a goroutine of its own; it claims
+	// only this handler's rows, so a slow handler never delays another. A delivery holds no database connection while Func runs, so a Func
+	// that waits on the network can be given hundreds: the pool bounds the database, not this number.
 	Runners int
 	// Lease is how long the handler may take for one delivery, its context's deadline: 0 means 60 seconds, at least a second and at
 	// most an hour (Experimental). After it another runner may deliver the same row again.
@@ -121,9 +123,10 @@ type Handler struct {
 	mark *handlerMark // the registration, set in the Handler [WithHandler] returns: what AsHandler accepts
 }
 
-// maxRunners and the bounds of a Handler's Lease and Attempts.
+// maxRunners and the bounds of a Handler's Lease and Attempts. A delivery in flight costs a goroutine and what its Func holds (a few KB, about
+// 40 KB for an HTTPS post), never a database connection (Calvin, 2026-12-18; round table 104).
 const (
-	maxRunners  = 16
+	maxRunners  = 1024
 	minLease    = time.Second
 	maxLease    = time.Hour
 	maxAttempts = 100

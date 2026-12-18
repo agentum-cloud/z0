@@ -25,7 +25,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// These tests serve a database through PgBouncer in transaction mode (compose.yaml: 1.21 or later, max_prepared_statements above 0).
+// These tests serve a database through PgBouncer in transaction mode (compose.yaml: 1.26.2 or later, max_prepared_statements above 0).
 // The database is made on the PostgreSQL behind it and reached under its own name; Z0_TEST_PGBOUNCER names the pooler.
 const defaultPooler = "127.0.0.1:6432"
 

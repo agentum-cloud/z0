@@ -105,7 +105,7 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	claim := func(at time.Time) (m model.Message, ok bool) {
 		t.Helper()
 		do(func(tx model.Tx) {
-			if m, ok, err = tx.Claim("r1", "h", at, time.Minute); err != nil {
+			if m, ok, err = testdb.Claim(tx, "r1", "h", at, time.Minute); err != nil {
 				t.Fatal(err)
 			}
 		})

@@ -103,7 +103,7 @@ func (f *createFixture) events(at time.Time) (out []string) {
 		var m model.Message
 		var ok bool
 		if err := f.store.Do(f.t.Context(), func(tx model.Tx) (err error) {
-			m, ok, err = tx.Claim("r", "h", at.AddDate(10, 0, 0), time.Minute)
+			m, ok, err = testdb.Claim(tx, "r", "h", at.AddDate(10, 0, 0), time.Minute)
 			return err
 		}); err != nil {
 			f.t.Fatal(err)

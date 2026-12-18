@@ -21,11 +21,11 @@ func (s *Store) RunForTest(ctx context.Context, fn func(tx pgx.Tx) error) error 
 func (s *Store) InsertForTest(resource string) string { return s.tables[resource].insert }
 
 // ClaimForTest runs Claim inside tx, so a test can look at what the statements do to the table.
-func (s *Store) ClaimForTest(ctx context.Context, tx pgx.Tx, runner, handler string, now time.Time, lease time.Duration) (model.Message, bool, error) {
-	return (&pgTx{ctx: ctx, s: s, q: tx, write: true}).Claim(runner, handler, now, lease)
+func (s *Store) ClaimForTest(ctx context.Context, tx pgx.Tx, runners []string, handler string, now time.Time, lease time.Duration) ([]model.Message, error) {
+	return (&pgTx{ctx: ctx, s: s, q: tx, write: true}).Claim(runners, handler, now, lease)
 }
 
-// ClaimSQLForTest is the statement of Claim, with its parameters $1 runner, $2 lease end, $3 now, $4 handler, $5 the instance.
+// ClaimSQLForTest is the statement of Claim, with its parameters $1 the claim ids, $2 lease end, $3 now, $4 handler, $5 the instance.
 func ClaimSQLForTest() string { return claimSQL }
 
 // ChunkInsertForTest is the statement of a chunk of Files.Put, with its parameters $1 the file id, $2 the sequence and $3 the bytes.

@@ -216,9 +216,10 @@ func (c *clock) Add(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
-func runnerOf(s model.Store, id string, c *clock, h outbox.Handler) *outbox.Runner {
+// runnerOf is a runner of hd on the clock c; each of its claims has a fresh claim id.
+func runnerOf(s model.Store, c *clock, h outbox.Handler) *outbox.Runner {
 	r := outbox.New(s, hd, h)
-	r.ID, r.Now = id, c.Now
+	r.Now = c.Now
 	return r
 }
 
@@ -231,23 +232,28 @@ func step(t *testing.T, r *outbox.Runner) bool {
 	return worked
 }
 
-// runnerRetryBounded: a handler that always fails is called Max times, at the back-off times attempts^4 seconds, and then the
-// message is dead and never claimed again.
+// jittered says d is the back-off wait, 10 % more or less (practice D2), within the microsecond PostgreSQL keeps.
+func jittered(d, wait time.Duration) bool {
+	return d >= wait*9/10-time.Microsecond && d <= wait*11/10
+}
+
+// runnerRetryBounded: a handler that always fails is called Max times, at the back-off times attempts^4 seconds (10 % more or less), and then
+// the message is dead and never claimed again.
 func runnerRetryBounded(t *testing.T, s model.Store) {
 	m := message("create", t0)
 	enqueue(t, s, m)
 	c, calls := &clock{t: t0}, 0
-	r := runnerOf(s, "r1", c, func(context.Context, model.Message) error { calls++; return errors.New("provider down") })
+	r := runnerOf(s, c, func(context.Context, model.Message) error { calls++; return errors.New("provider down") })
 	r.Max = 3
 	for attempt, wait := range []time.Duration{time.Second, 16 * time.Second} {
 		if !step(t, r) {
 			t.Fatalf("attempt %d: nothing claimed", attempt+1)
 		}
 		got := peek(t, s, m.ID)
-		if got.Status != model.MsgPending || got.Attempts != attempt+1 || !got.Due.Equal(c.Now().Add(wait)) || got.LastError != "provider down" {
-			t.Fatalf("after attempt %d: %+v, want pending due in %s", attempt+1, got, wait)
+		if got.Status != model.MsgPending || got.Attempts != attempt+1 || !jittered(got.Due.Sub(c.Now()), wait) || got.LastError != "provider down" {
+			t.Fatalf("after attempt %d: %+v, want pending due in %s, 10 %% more or less", attempt+1, got, wait)
 		}
-		if c.Add(wait - time.Nanosecond); step(t, r) {
+		if c.Add(got.Due.Sub(c.Now()) - time.Nanosecond); step(t, r) {
 			t.Fatalf("attempt %d: the message was claimed before it was due", attempt+2)
 		}
 		c.Add(time.Nanosecond)
@@ -271,8 +277,8 @@ func runnerLease(t *testing.T, s model.Store) {
 	enqueue(t, s, m)
 	c := &clock{t: t0}
 	var seen []string
-	b := runnerOf(s, "b", c, func(_ context.Context, m model.Message) error { seen = append(seen, "b"+m.ID); return nil })
-	a := runnerOf(s, "a", c, func(ctx context.Context, m model.Message) error {
+	b := runnerOf(s, c, func(_ context.Context, m model.Message) error { seen = append(seen, "b"+m.ID); return nil })
+	a := runnerOf(s, c, func(ctx context.Context, m model.Message) error {
 		seen = append(seen, "a"+m.ID)
 		if dl, ok := ctx.Deadline(); !ok || dl.After(time.Now().Add(outbox.Lease)) || model.ActorFrom(ctx).ID != "" {
 			t.Errorf("the handler's context: deadline %v %v, actor %q", dl, ok, model.ActorFrom(ctx).ID)
@@ -286,6 +292,7 @@ func runnerLease(t *testing.T, s model.Store) {
 		}
 		return nil
 	})
+
 	if !step(t, a) {
 		t.Fatal("nothing claimed")
 	}
@@ -304,12 +311,13 @@ func runnerTerminates(t *testing.T, s model.Store) {
 	}
 	enqueue(t, s, ms...)
 	c, tries := &clock{t: t0}, map[string]int{}
-	r := runnerOf(s, "r1", c, func(_ context.Context, m model.Message) error {
+	r := runnerOf(s, c, func(_ context.Context, m model.Message) error {
 		if tries[m.ID]++; m.ID == ms[0].ID || tries[m.ID] <= 2 {
 			return errors.New("no")
 		}
 		return nil
 	})
+
 	r.Max = max
 	steps := 0
 	for ; steps < n*max+1; steps++ {
@@ -352,14 +360,15 @@ func runnerRace(t *testing.T, s model.Store) {
 	)
 	c := &clock{t: t0}
 	ctx := postgres.WithBudget(t.Context(), pgtest.Patience) // the deadlocks of 8 runners cost a second each on a loaded machine: a Done must not run out of its budget
-	for i := range 8 {
-		r := runnerOf(s, fmt.Sprintf("r%d", i), c, func(_ context.Context, m model.Message) error {
+	for range 8 {
+		r := runnerOf(s, c, func(_ context.Context, m model.Message) error {
 			mu.Lock()
 			defer mu.Unlock()
 			calls++
 			once[m.ID]++
 			return nil
 		})
+
 		wg.Go(func() {
 			for {
 				worked, err := r.Step(ctx)
@@ -392,7 +401,7 @@ func runnerRace(t *testing.T, s model.Store) {
 func runnerPanics(t *testing.T, s model.Store) {
 	m := message("create", t0)
 	enqueue(t, s, m)
-	r := runnerOf(s, "r1", &clock{t: t0}, func(context.Context, model.Message) error { panic("boom") })
+	r := runnerOf(s, &clock{t: t0}, func(context.Context, model.Message) error { panic("boom") })
 	if !step(t, r) {
 		t.Fatal("nothing claimed")
 	}

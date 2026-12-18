@@ -124,32 +124,39 @@ var instancesName = `"` + model.OutboxInstancesTable.Name + `"`
 // liveSince is the oldest heartbeat that keeps an instance live: B before PostgreSQL's now(), never a Go time.
 var liveSince = fmt.Sprintf(`now() - interval '%d seconds'`, int(model.InstanceLive/time.Second))
 
-// claimSQL takes the first row of one handler to deliver. Its WHERE and ORDER BY are the column list of the index of the rows
-// still to deliver (model.OutboxTable): when they differ the database sorts every due row of the handler for each claim. The fence ($5, the
-// Store's instance) takes a row only while that instance is live and runs the handler: an instance whose heartbeat stopped claims nothing, so
-// no lease outlives its last beat by more than B + L. It is the one statement that writes a claimed_until in the future (Instances must 10).
-var claimSQL = `UPDATE ` + outboxName + ` SET status = 'claimed', claimed_by = $1, claimed_until = $2, attempts = attempts + 1
-	WHERE (id, handler) = (SELECT id, handler FROM ` + outboxName + `
+// claimSQL takes the first rows of one handler to deliver, as many as $1 has claim ids, and gives each row its own: the row whose id is at
+// position i of the array c gathered is claimed by $1[i]. Its inner WHERE and ORDER BY are the column list of the index of the rows still to
+// deliver (model.OutboxTable): when they differ the database sorts every due row of the handler for each claim. The rows are locked once, in
+// the MATERIALIZED c (a sub-select under IN may run again), and the UPDATE finds them by the key through an InitPlan array, so even a generic
+// plan reads the primary key, never the table (a join with c makes it hash the whole table). The fence ($5, the Store's instance) takes a row
+// only while that instance is live and runs the handler: an instance whose heartbeat stopped claims nothing, so no lease outlives its last beat
+// by more than B + L. It is the one statement that writes a claimed_until in the future (Instances must 10).
+var claimSQL = `WITH c AS MATERIALIZED (SELECT array_agg(id) AS ids FROM (SELECT id FROM ` + outboxName + `
 		WHERE handler = $4 AND ((status = 'pending' AND due_at <= $3) OR (status = 'claimed' AND claimed_until <= $3))
 			AND EXISTS (SELECT 1 FROM ` + instancesName + ` WHERE id = $5::uuid AND $4 = ANY(handlers) AND beat_at >= ` + liveSince + `)
-			ORDER BY due_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
+			ORDER BY due_at, id LIMIT cardinality($1::text[]) FOR UPDATE SKIP LOCKED) due)
+	UPDATE ` + outboxName + ` SET status = 'claimed', claimed_by = ($1::text[])[array_position((SELECT ids FROM c), id)], claimed_until = $2, attempts = attempts + 1
+	WHERE handler = $4 AND id = ANY((SELECT ids FROM c)::uuid[])
 	RETURNING ` + outboxSel
 
-// Claim takes one row of handler in one indexed statement (the index of the rows still to deliver, ordered by due time): FOR
-// UPDATE SKIP LOCKED makes two runners that claim at once take two different rows. It never reads the rest of the table, so
+// Claim takes up to len(runners) rows of handler in one indexed statement (the index of the rows still to deliver, ordered by due time), each
+// under its own claim id: FOR UPDATE SKIP LOCKED makes two claims at once take different rows. It never reads the rest of the table, so
 // under SERIALIZABLE it takes no lock that the writes of the app would conflict with. It is fenced by the Store's instance (claimSQL).
-// Law: Outbox.claim_exclusive
-func (tx *pgTx) Claim(runner, handler string, now time.Time, lease time.Duration) (model.Message, bool, error) {
-	if !tx.write {
-		return model.Message{}, false, model.ErrReadOnly
+// Law: Outbox.claim_exclusive, Outbox.batch_is_fold
+func (tx *pgTx) Claim(runners []string, handler string, now time.Time, lease time.Duration) ([]model.Message, error) {
+	switch {
+	case !tx.write:
+		return nil, model.ErrReadOnly
+	case len(runners) == 0: // a NULL array would be LIMIT NULL, no limit
+		return nil, nil
 	}
 	// the fence: the Store's own instance, live and running handler
 	// Law: Instances.dead_claim_released
-	m, err := scanMessage(tx.q.QueryRow(tx.ctx, claimSQL, runner, now.Add(lease), now, handler, tx.s.instance))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return model.Message{}, false, nil
+	rows, err := tx.q.Query(tx.ctx, claimSQL, runners, now.Add(lease), now, handler, tx.s.instance)
+	if err != nil {
+		return nil, err
 	}
-	return m, err == nil, err
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.Message, error) { return scanMessage(row) })
 }
 
 // finish runs an UPDATE that only the runner that holds the row (id, handler) may make.
