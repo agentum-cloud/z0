@@ -26,14 +26,23 @@ import (
 // backchannel_logout, the session as the record and the client and the user as the tags, nothing else. The module's handler delivers each row
 // (deliverLogout): it reads the client's address again, signs a NEW logout token (a token signed at the end would have expired by a retry), and
 // posts it through the one client of the addresses a stranger chose (cimdfetch.go). A 200 (or the 204 some frameworks answer for it) ends the row,
-// and so does a 400, a 404 or a 405 (§2.8: a 400 is the client's final answer; a 404 or a 405 says the address takes no logout token, and another
+// and so does a 400, a 404, a 405 or a 410 (§2.8: a 400 is the client's final answer; the others say the address takes no logout token, and another
 // try gets the same answer); any other answer, a time limit or a refused address is a failed try, and the row is dead after the handler's attempts.
 //
-// The handler's runners are shared by every client and by the module's notices, so one client must not hold them (the BCL review's M1): a client
-// has at most one post in flight (another row of it waits for that post's end, its attempt given back), and while its last post failed less than
-// bclPause ago its rows fail at once with no request (an attempt spent, not 5 s of a runner). What a client costs is then its own failures, at most
-// one try of 5 s a minute, never its number of rows. The state is the process's own (two sync.Maps keyed by the client): no lock of the database,
-// and each instance of the app judges its own posts.
+// The handler's runners (bclRunners) are shared by every client and by the module's notices, so one client must not hold them (the BCL review's M1),
+// and a client that answers fast must not be held back (H-D1). Each instance keeps, for each client it posts to, the starts of its posts in flight
+// and the ends of its last failed and its last slow post (bclAdmit), and a row of the client:
+//   - waits for the end of the pause (z0.RetryAt: its attempt given back, M-D2) while the client's last post failed less than bclPause ago (§2.5:
+//     delay a retransmission so as not to overwhelm the RP);
+//   - waits for the post in flight while the client has one and is suspect: that post began bclSlow or more ago, or the client failed and has not
+//     answered since (one probe after the pause), or a post to it took bclSlow or more less than bclPause ago;
+//   - is posted otherwise, beside any other post to the client: a client that answers within bclSlow is posted to by every runner that claims
+//     its rows, once per row.
+//
+// So a client holds a runner only for its posts that began within bclSlow of its oldest one in flight, each at most fetchTimeout; once it is slow
+// or failing, at most one runner at a time, and none during a pause. A row lives bclLife from its end, whatever its attempts: a client paused
+// for ever has its rows end. The state is the process's own (a map under one mutex, held for no I/O): no lock of the database, and each instance
+// judges its own posts.
 const (
 	logoutAction = "backchannel_logout"                                 // the action of a delivery row (identity.session_ended)
 	logoutEvent  = "http://schemas.openid.net/event/backchannel-logout" // the member of events that makes a JWT a logout token (§2.4)
@@ -41,12 +50,18 @@ const (
 	logoutLife   = 2 * time.Minute                                      // exp is iat plus this (§2.4: at most two minutes RECOMMENDED)
 	maxLogoutURI = 2000
 	bclPause     = time.Minute // how long a client whose post failed is sent nothing
+	bclSlow      = time.Second // a post in flight this long marks its client slow: its other rows wait for that post
 	bclRunners   = 16          // the runners of a provider's handler: core's most
+	// bclLife is how long a delivery row is tried, from the end it tells of: longer than the span of the handler's ten attempts (1 s + 16 s + ...
+	// + 6561 s, about 4.3 h), so a client that fails at every try still gets its ten, and the bound of a row whose client's pauses gave its waits
+	// back. §2.5 retransmits only after a recoverable error, delayed so as not to overwhelm the RP; a logout older than this tells of a session
+	// the RP's own limits have long ended.
+	bclLife = 6 * time.Hour
 )
 
 // logoutEnds are the answers that end a delivery row besides a 200 or a 204 (§2.8): the client refused the token (400), or its address takes none
-// (404, 405: a mistyped address, a page); another try of the same token gets the same answer.
-var logoutEnds = []int{http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed}
+// (404, 405, 410: a mistyped address, a page, an address gone for good, RFC 9110 15.5.11); another try of the same token gets the same answer.
+var logoutEnds = []int{http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusGone}
 
 // checkLogoutURI judges a backchannel_logout_uri (§2.2) wherever a client gives one (the API's write, a registration, a document): an absolute https
 // address with a host, no user and no fragment, on the one port the delivery's dialer connects to (port: 443; a test server has another), so a
@@ -97,9 +112,19 @@ func (m *Module) deliverLogout(ctx context.Context, e z0.Event) error {
 		return nil
 	}
 	client, sub := e.Tags[0], e.Tags[1]
+	start := z0.At(ctx) // a delivery is of no request: z0's clock at this call
+	if start.Sub(e.At) >= bclLife {
+		slog.Warn("identity: a back-channel logout past its life: dropped with no request", "client_id", client, "id", e.ID, "ended", e.At)
+		return nil
+	}
 	if isClientURL(client) && !m.cimdOn(ctx) { // documents are off: no request goes to the address of one
 		return nil
 	}
+	if wait, ok := m.bclAdmit(client, start); !ok { // the client is paused, or slow with a post in flight: no request, the attempt given back
+		return z0.RetryAt(wait)
+	}
+	posted, failed := false, false
+	defer func() { m.bclEnd(client, start, z0.At(ctx), posted, failed) }()
 	var now time.Time
 	var uri, alg string
 	if err := m.pool.QueryRow(ctx, logoutTargetSQL, client).Scan(&now, &uri, &alg); err != nil {
@@ -108,13 +133,6 @@ func (m *Module) deliverLogout(ctx context.Context, e z0.Event) error {
 	if uri == "" || checkLogoutURI(uri, m.fetch.port) != nil { // nothing to tell, or an address written past the checks: no request
 		return nil
 	}
-	if at, failed := m.bclFailed.Load(client); failed && time.Since(at.(time.Time)) < bclPause {
-		return errors.New("the client's last back-channel logout failed less than a minute ago: no request")
-	}
-	if _, busy := m.bclBusy.LoadOrStore(client, struct{}{}); busy { // another runner is posting to the client: this row waits for that post's end
-		return z0.RetryAt(time.Now().Add(fetchTimeout))
-	}
-	defer m.bclBusy.Delete(client)
 	claims, err := mintLogout(m.cfg.Issuer, client, e.RecordID, sub, now)
 	if err != nil {
 		return err
@@ -124,23 +142,88 @@ func (m *Module) deliverLogout(ctx context.Context, e z0.Event) error {
 		return err
 	}
 	status, err := m.fetch.post(ctx, uri, url.Values{"logout_token": {tok}})
+	posted = true
 	if err != nil || status != http.StatusOK && status != http.StatusNoContent && !slices.Contains(logoutEnds, status) {
-		m.bclFailed.Store(client, time.Now())
+		failed = true
 		return cmp.Or(err, fmt.Errorf("the client answered %d to the back-channel logout", status))
 	}
-	m.bclFailed.Delete(client)
 	if status != http.StatusOK && status != http.StatusNoContent {
 		slog.Warn("identity: a client refused a back-channel logout", "client_id", client, "status", status)
 	}
 	return nil
 }
 
-// forgetLogoutFailures drops the failures older than bclPause (the hourly Prune): a client that is never posted to again leaves no entry behind.
-func (m *Module) forgetLogoutFailures() {
-	m.bclFailed.Range(func(client, at any) bool {
-		if time.Since(at.(time.Time)) >= bclPause {
-			m.bclFailed.CompareAndDelete(client, at)
+// bclClient is what an instance knows of its posts to one client: the starts of its posts in flight (the oldest first), the end of its last
+// failed post (zero once a post to it was answered) and the end of its last post that took bclSlow or more.
+type bclClient struct {
+	posts        []time.Time
+	failed, slow time.Time
+}
+
+// bclAdmit says whether a row of client may be posted at now (its start is then recorded, for bclEnd), or else the instant the row waits for:
+// the end of the client's pause, or the instant its oldest post in flight turns slow (bclSlow after its start) or, once slow, reaches its time
+// limit (fetchTimeout). A row that waits spends no runner and, by z0.RetryAt, no attempt.
+func (m *Module) bclAdmit(client string, now time.Time) (wait time.Time, ok bool) {
+	m.bclMu.Lock()
+	defer m.bclMu.Unlock()
+	c := m.bcl[client]
+	switch {
+	case c == nil:
+		if m.bcl == nil {
+			m.bcl = map[string]*bclClient{}
 		}
-		return true
-	})
+		c = &bclClient{}
+		m.bcl[client] = c
+	case !c.failed.IsZero() && now.Before(c.failed.Add(bclPause)):
+		return c.failed.Add(bclPause), false
+	case len(c.posts) > 0 && (!c.failed.IsZero() || now.Before(c.slow.Add(bclPause)) || now.Sub(c.posts[0]) >= bclSlow):
+		if turns := c.posts[0].Add(bclSlow); turns.After(now) {
+			return turns, false
+		}
+		return c.posts[0].Add(fetchTimeout), false
+	}
+	c.posts = append(c.posts, now)
+	return now, true
+}
+
+// bclEnd records, at now, the end of the try of client that began at start: posted says a request was answered or failed (not a try that ended
+// before its post: a read or a signature of this instance failed, which says nothing of the client), failed that it failed. A client with no post
+// in flight and nothing to remember leaves no entry.
+func (m *Module) bclEnd(client string, start, now time.Time, posted, failed bool) {
+	m.bclMu.Lock()
+	defer m.bclMu.Unlock()
+	c := m.bcl[client]
+	if c == nil {
+		return
+	}
+	if i := slices.Index(c.posts, start); i >= 0 {
+		c.posts = slices.Delete(c.posts, i, i+1)
+	}
+	switch {
+	case failed:
+		c.failed = now
+	case posted:
+		c.failed = time.Time{}
+		if now.Sub(start) >= bclSlow {
+			c.slow = now
+		}
+	}
+	m.bclForget(client, c, now)
+}
+
+// bclForget drops the entry of client when it holds nothing at now: no post in flight, no pause and no slow post within bclPause (under bclMu).
+func (m *Module) bclForget(client string, c *bclClient, now time.Time) {
+	if len(c.posts) == 0 && !now.Before(c.failed.Add(bclPause)) && !now.Before(c.slow.Add(bclPause)) {
+		delete(m.bcl, client)
+	}
+}
+
+// forgetLogoutClients drops, at the hourly Prune, the entries that hold nothing at now (a client that failed or was slow and was never posted to
+// again): the map holds the clients with a post in flight and those that failed or were slow within the hour.
+func (m *Module) forgetLogoutClients(now time.Time) {
+	m.bclMu.Lock()
+	defer m.bclMu.Unlock()
+	for client, c := range m.bcl {
+		m.bclForget(client, c, now)
+	}
 }
