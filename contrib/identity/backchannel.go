@@ -39,16 +39,23 @@ import (
 //     delay a retransmission so as not to overwhelm the RP);
 //   - waits for the probe while the client failed, has not answered since and has a post in flight: one post tries a failed client after its pause;
 //   - waits for a slot of the slow lane while the client is slow or failing and the instance has bclRunners/2 posts in flight to slow or failing
-//     clients (a post admitted to such a client, or one in flight for bclSlow or more: the review's M-D5). The slots are spaced by the client's
-//     last post length over bclRunners/2, from the instant the lane is expected to have a place, so the waiting rows come due one by one at
-//     the rate the lane frees (bclNext), not together; a failing client's rows share one slot, its probe's;
+//     clients (a post admitted to such a client, or one in flight for bclSlow or more: the review's M-D5). Each client has its own slots
+//     (bclClient.next; M-D8: one cursor for every client queued a briefly slow client behind the whole backlog of the others). The step of a
+//     client is its last post length over bclRunners/2. A row of a client with no other row waiting is tried again a step later: the outbox
+//     claims the oldest due row first, so it is then due before the rows given later slots whenever a place frees, at the cost of a claim at
+//     each runner's poll while it waits. A row of a client whose rows wait for later slots comes after them, from the instant the lane is
+//     expected to have a place, by the client's share of the lane: its step times half the clients with rows waiting (at least once). So a
+//     client's rows come due one by one, never together, at the pace it would fill the lane alone while no other client waits, and the rows of
+//     all the waiting clients come due about twice as often as the lane frees a place, so a place one row missed (it came a moment before the
+//     post ended) is taken by another; a failing client's rows share one slot, its probe's, when the lane is expected to have a place;
 //   - is posted otherwise, beside any other post to the client.
 //
 // So a client that answers fast is posted to by every runner that claims its rows, and a slow one by as many as the slow lane has free; all the
 // slow or failing clients together get a new post only while fewer than half the runners are theirs, so the other half stays for the fast
-// clients and the notices, whatever the number of client ids; a failing client holds one runner for one probe after each pause. A row lives
-// bclLife from its end, whatever its attempts: a client paused for ever has its rows end. The state is the process's own (a map, the list of the
-// posts in flight, at most one per runner, and the next slot, under one mutex held for no I/O): no lock of the database, and each instance judges
+// clients and the notices, whatever the number of client ids; a failing client holds one runner for one probe after each pause. A client's
+// waits depend on its own posts, on that cap and on the number of clients waiting, never on the depth of another client's backlog. A row
+// lives bclLife from its end, whatever its attempts: a client paused for ever has its rows end. The state is the process's own (a map and the
+// list of the posts in flight, at most one per runner, under one mutex held for no I/O): no lock of the database, and each instance judges
 // its own posts.
 const (
 	logoutAction = "backchannel_logout"                                 // the action of a delivery row (identity.session_ended)
@@ -161,9 +168,9 @@ func (m *Module) deliverLogout(ctx context.Context, e z0.Event) error {
 }
 
 // bclClient is what an instance remembers of one client besides its posts in flight: the end of its last failed post (zero once a post to it was
-// answered), the last instant it is known slow (the end of a post that took bclSlow or more, or the slot a row of it waits for), the length of
+// answered), the last instant it is known slow (the end of a post that took bclSlow or more, or the turning away of a row of it), the length of
 // its last post (est, within bclSlow and fetchTimeout: how long a post to it is expected to hold a runner; zero for none: bclEst),
-// and, while it fails, the slot of the slow lane its probe waits for (next).
+// and the last slot of the slow lane a row of it was given (next): while it fails, the slot its probe waits for, which its rows share.
 type bclClient struct {
 	failed, slow, next time.Time
 	est                time.Duration
@@ -179,7 +186,7 @@ type bclPost struct {
 
 // bclAdmit says whether a row of client may be posted at now (its start is then recorded, for bclEnd), or else the instant the row waits for:
 // the end of the client's pause; for a failed client's probe in flight, the instant it turns slow (bclSlow after its start) or, once slow, its
-// time limit (fetchTimeout); or, for a slow or failing client while half the runners post to slow or failing clients, a slot of the slow lane.
+// time limit (fetchTimeout); or, for a slow or failing client while half the runners post to slow or failing clients, its next slot of the slow lane.
 // A row that waits spends no runner and, by z0.RetryAt, no attempt.
 func (m *Module) bclAdmit(client string, now time.Time) (wait time.Time, ok bool) {
 	m.bclMu.Lock()
@@ -218,15 +225,25 @@ func (m *Module) bclAdmit(client string, now time.Time) (wait time.Time, ok bool
 		step := m.bclEst(client, age) / (bclRunners / 2) // the lane's share of a post to client
 		slices.SortFunc(ends, time.Time.Compare)
 		free := ends[len(ends)-bclRunners/2] // the lane has a place once all but bclRunners/2 - 1 of its posts have ended
-		slot := latest(m.bclNext, free, now.Add(step))
-		m.bclNext = slot.Add(step)
-		if c == nil { // slow by its post in flight
+		if c == nil {                        // slow by its post in flight
 			c = m.bclEntry(client)
 		}
-		if failing {
-			c.next = slot
-		} else { // turned away, it has shown nothing faster: it stays slow until its slot (a failed one stays failed until it answers)
-			c.slow = latest(c.slow, slot)
+		slot := now.Add(step) // no other row of it waits: a step later, so that it is due, before the rows of later slots, when a place frees (M-D8)
+		switch {
+		case failing: // its rows share one slot, its probe's: when the lane is expected to have a place
+			slot = latest(free, slot)
+		case c.next.After(now): // rows of it turned away before wait for later slots: this one comes after them, by its share of the lane
+			waiting := 0 // the clients with rows waiting for later slots, which share the lane's places
+			for _, o := range m.bcl {
+				if o.next.After(now) {
+					waiting++
+				}
+			}
+			slot = latest(free, slot, c.next.Add(step*time.Duration(max(waiting/2, 1))))
+		}
+		c.next = slot
+		if !failing { // turned away, it has shown nothing faster: it stays slow (a failed one stays failed until it answers)
+			c.slow = latest(c.slow, now)
 		}
 		return slot, false
 	}
@@ -278,10 +295,10 @@ func (m *Module) bclEnd(client string, start, now time.Time, posted, failed bool
 		c.est = min(max(now.Sub(start), bclSlow), fetchTimeout)
 	}
 	switch {
-	case failed:
-		c.failed = now
-	case posted:
-		c.failed, c.next = time.Time{}, time.Time{}
+	case failed: // its probe's slot is chosen at the end of the pause, not taken from its rows' slots before
+		c.failed, c.next = now, time.Time{}
+	case posted: // its last slot is kept: rows of it may still wait for slots up to it
+		c.failed = time.Time{}
 		if now.Sub(start) >= bclSlow {
 			c.slow = latest(c.slow, now)
 		}
