@@ -14,21 +14,30 @@ import (
 )
 
 // The cache of the client metadata documents is the resource client_metadata (G7 P3): the API reads a row and a delete evicts it (a soft delete). The
-// module writes the cache by SQL, so the row an eviction leaves is the record of the last accepted document.
+// module writes the cache through core as its handler (W6-IL 2b), and every write but the delete is its alone, so the row an eviction leaves is the
+// record of the last accepted document.
 
 const (
 	evictorRow = `{"key":"person-evicts","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
-	creatorRow = `{"key":"person-creates","when":{"all":[{"field":"$request.action","in":["create"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
+	creatorRow = `{"key":"person-creates","when":{"all":[{"field":"$request.action","in":["create","update","patch","restore"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
 )
 
-// evictRig is a docRig whose app's table of client_metadata is rows (a person reads and evicts a cache row, and with more rows writes it), with the
-// consents of the first step.
+// evictRig is a docRig whose app's table of client_metadata is rows (a person reads and evicts a cache row, and with more rows writes it) beside the
+// module's shipped rows, with the consents of the first step.
 func evictRig(t *testing.T, rows ...string) (*docRig, string, string) {
 	t.Helper()
-	seed := ShippedSeed(nil, nil, map[string][]func([]Row) []Row{"oauth_grant": ownConsent(personCreates, personPatches), "client_metadata": {Rows(rows...)}})
-	r, _ := newDocRig(t, true,
-		func(string) z0.Option { return z0.WithSeed([]byte(seed)) },
-		func(string) z0.Option { return grantsHeard() })
+	return evictRigWith(t, nil, rows...)
+}
+
+// evictRigWith is evictRig with more options of the app (heard: a handler of the cache's writes).
+func evictRigWith(t *testing.T, heard []z0.Option, rows ...string) (*docRig, string, string) {
+	t.Helper()
+	seed := ShippedSeed(nil, nil, map[string][]func([]Row) []Row{"oauth_grant": ownConsent(personCreates, personPatches), "client_metadata": {Drop("admin-reads-and-evicts-documents"), Before(rows...)}})
+	app := []func(string) z0.Option{func(string) z0.Option { return z0.WithSeed([]byte(seed)) }, func(string) z0.Option { return grantsHeard() }}
+	for _, o := range heard {
+		app = append(app, func(string) z0.Option { return o })
+	}
+	r, _ := newDocRig(t, true, app...)
 	uid := signed(t, r.m, "ann@example.com", goodPassword, true)
 	access := issued(t, r.m, r.client(), "ann@example.com")["access_token"].(string)
 	return r, uid, access
@@ -124,9 +133,9 @@ func TestARowThatRefusesTheEvictionLeavesTheDocumentUsable(t *testing.T) {
 	}
 }
 
-// Go test: no write but the eviction reaches the cache through the API, whatever the rows admit (the resource is Immutable: no row can name an update, a
-// patch or a restore, and the engine refuses them for a Do as well; the create and the erase are the module's handler's alone, metadataOnly),
-// and the row is as it was.
+// Go test: no write but the eviction reaches the cache through the API, whatever the rows admit: the create, the update, the patch, the restore and the
+// erase are the module's handler's alone (metadataOnly), so a row of the app that admits them (creatorRow) admits none, for a Do as well, and the row
+// is as it was.
 func TestTheCacheIsNeverWrittenThroughTheAPI(t *testing.T) {
 	t.Parallel()
 	r, uid, _ := evictRig(t, evictorRow, creatorRow)
@@ -160,23 +169,31 @@ func TestTheCacheIsNeverWrittenThroughTheAPI(t *testing.T) {
 	}
 }
 
-// Go test (G7 review L5): the resource is Immutable, so no update, patch or restore of a cache row is in the catalogue: no scope names them (the list and the
-// read and the eviction are the API's), and a write of them is refused by the engine whatever the rows say.
-func TestTheCatalogueHasNoUpdatePatchOrRestoreOfTheCache(t *testing.T) {
+// Go test (W6-IL 2b, which turns G7 review L5): the module's refresh is an update, its failure a patch and the return of an evicted row a restore,
+// through core, so the catalogue holds them (the resource is no longer Immutable); each is claimed by the module's handler (metadataOnly), with the
+// create and the erase, and the delete alone is left to the rows.
+func TestTheCatalogueHoldsTheModulesWritesOfTheCacheAndTheyAreClaimed(t *testing.T) {
 	t.Parallel()
 	scopes, err := z0.Scopes([]z0.Interface{ClientMetadata{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"client_metadata:read", "client_metadata:list", "client_metadata:delete"} {
+	for _, want := range []string{"client_metadata:read", "client_metadata:list", "client_metadata:delete", "client_metadata:create", "client_metadata:update", "client_metadata:patch", "client_metadata:restore"} {
 		if !slices.Contains(scopes, want) {
 			t.Errorf("the scope %s is not in the catalogue", want)
 		}
 	}
-	for _, dead := range []string{"client_metadata:update", "client_metadata:patch", "client_metadata:restore"} {
-		if slices.Contains(scopes, dead) {
-			t.Errorf("the scope %s names an operation that cannot happen", dead)
+	claimed := map[z0.Op]bool{}
+	for _, n := range metadataOnly {
+		claimed[n.Op] = n.Resource == "client_metadata"
+	}
+	for _, op := range []z0.Op{z0.OpCreate, z0.OpUpdate, z0.OpPatch, z0.OpRestore, z0.OpErase} {
+		if !claimed[op] {
+			t.Errorf("the %s of a cache row is not claimed by the module's handler", op)
 		}
+	}
+	if claimed[z0.OpDelete] {
+		t.Error("the eviction is claimed: it is the rows'")
 	}
 }
 

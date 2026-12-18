@@ -487,6 +487,40 @@
     }
   },
   {
+    "name": "module-client_metadata",
+    "resource": "client_metadata",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "inputs": [
+        {"name": "consents", "value": {"count": {"resource": "oauth_grant", "where": {"all": [
+          {"field": "client_id", "eq": {"ref": "$record.url"}},
+          {"field": "revoked_at", "eq": null}
+        ]}}}}
+      ],
+      "rows": [
+        {
+          "key": "identity-writes-documents",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "in": ["create", "update", "patch", "restore", "delete"]}
+          ]}
+        },
+        {
+          "key": "identity-erases-documents",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "eq": "erase"},
+            {"field": "$input.consents", "eq": 0}
+          ]}
+        }
+      ]
+    }
+  },
+  {
     "name": "module-api_key",
     "resource": "api_key",
     "table": {

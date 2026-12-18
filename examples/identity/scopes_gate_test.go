@@ -12,7 +12,7 @@ import (
 )
 
 // The gate of the scopes of the example (wave 5, story scope): the scopes its discovery document advertises are the ones z0 derives for its
-// resources and the module's routes, no more and no fewer (a key's scopes, api_keys:create and the others, are core's like any resource's). The four OpenID names are the
+// resources, no more and no fewer (a key's scopes, api_keys:create and the others, are core's like any resource's). The four OpenID names are the
 // provider's own.
 //
 //testhygiene:serial t.Setenv: the environment is the process's
@@ -32,12 +32,7 @@ func TestTheDiscoveryOfTheExampleAdvertisesTheScopesZ0Derives(t *testing.T) {
 	}
 	oidc := []string{"openid", "email", "profile", "offline_access"}
 	got := slices.DeleteFunc(slices.Clone(doc.Scopes), func(s string) bool { return slices.Contains(oidc, s) })
-	withPlugin, err := z0.Scopes(resources(), r.m.Plugin())
-	if err != nil {
-		t.Fatal(err)
-	}
-	// and the scopes of the module's routes behind the token (routes:userinfo...), which identity.New adds to WithScopes with its resources' names
-	want := append(slices.Clone(scopes), slices.DeleteFunc(slices.Clone(withPlugin), func(s string) bool { return !strings.HasPrefix(s, "routes:") })...)
+	want := slices.Clone(scopes)
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
@@ -53,6 +48,10 @@ func TestTheDiscoveryOfTheExampleAdvertisesTheScopesZ0Derives(t *testing.T) {
 	}
 	// the module's resources reach the app through its plugin (Plugin.Schemas): every name z0 derives for them is among the scopes main gives the
 	// module, so a login carries it and a key or a client may (deferred "G7 P2–P4 leftovers"); a route's own name (routes:<ID>) is not a resource's
+	withPlugin, err := z0.Scopes(resources(), r.m.Plugin())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range withPlugin {
 		if !strings.HasPrefix(name, "routes:") && !slices.Contains(scopes, name) {
 			t.Errorf("the module's scope %s is not among the scopes the example derives", name)

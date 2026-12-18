@@ -67,9 +67,9 @@ func TestTheActivateOfAKeyHasTheGateOfTheMint(t *testing.T) {
 	as(func(q *z0.Principal) { q.Kind = z0.KindAgent })
 	refused("an agent's token", acc, 403)
 	as(func(*z0.Principal) {})
-	exec(`UPDATE token SET scopes = array_to_string(array_remove(string_to_array(scopes, ' '), 'api_keys:activate'), ' ') WHERE actor_id = $1`, annID) // a narrowed login is checked, and it lacks api_keys:activate (New gives a login the module's names)
+	exec(`UPDATE token SET scopes = array_to_string(array_remove(string_to_array(scopes, ' '), 'notes:read'), ' ') WHERE actor_id = $1`, annID) // a narrowed login is checked, and it lacks api_keys:activate
 	refused("a narrowed login without api_keys:activate", acc, 403)
-	exec(`UPDATE token SET scopes = scopes || ' api_keys:activate' WHERE actor_id = $1`, annID)
+	exec(`UPDATE token SET scopes = scopes || ' notes:read' WHERE actor_id = $1`, annID)
 	exec(`UPDATE token SET auth_time = now() - interval '11 minutes' WHERE actor_id = $1`, annID)
 	refused("a stale login", acc, 401)
 	exec(`UPDATE token SET auth_time = now() WHERE actor_id = $1`, annID)

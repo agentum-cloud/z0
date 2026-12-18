@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -54,17 +53,8 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 			t.Errorf("%s = %s, want %s", k, b, v)
 		}
 	}
-	// openid is supported (OIDC-Disc-3-7); identity:keys never; the module's own names (api_keys:create, routes:userinfo...) are New's, beside WithScopes
-	own, err := m.ownScopes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	scopes := append([]string{"email", "notes:read", "offline_access", "openid", "profile"}, own...)
-	slices.Sort(scopes)
-	got, _ := json.Marshal(doc["scopes_supported"])
-	wantJSON, _ := json.Marshal(scopes)
-	if s, w := string(got), string(wantJSON); s != w || !strings.Contains(s, `"api_keys:create"`) || !strings.Contains(s, `"routes:userinfo"`) || strings.Contains(s, "identity:keys") {
-		t.Errorf("scopes %s, want %s", s, w)
+	if s, _ := json.Marshal(doc["scopes_supported"]); string(s) != `["email","notes:read","offline_access","openid","profile"]` { // openid is supported (OIDC-Disc-3-7); identity:keys never
+		t.Errorf("scopes %s", s)
 	}
 	// every URL the document names answers, not 404
 	for k, v := range doc {

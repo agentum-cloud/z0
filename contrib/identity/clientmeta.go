@@ -4,7 +4,6 @@
 package identity
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -227,12 +226,6 @@ func (m *Module) logoutMeta(doc map[string]any, rm *regMeta) *metaError {
 		rm.sidNeeded = b
 	}
 	return nil
-}
-
-// jsonList is a list of strings as a JSON array, never null.
-func jsonList(l []string) string {
-	b, _ := json.Marshal(append([]string{}, l...))
-	return string(b)
 }
 
 // isHidden says r is a character a name should not carry: a control (Cc), a format character (Cf: the bidirectional controls of UAX #9 that reorder the text
