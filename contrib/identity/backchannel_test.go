@@ -1088,7 +1088,7 @@ func TestAFastClientDrainsAtItsOwnPace(t *testing.T) {
 // The BCL review's H-D7 (probes Y3 and Y5): a client that answers each post in 1.2 s (slow, but healthy) is posted to by the runners that claim
 // its rows in its first second, then in the slow lane, beside its own posts: bclRunners/2 at once, its rows turned away waiting for the lane's
 // slots, one by one, their attempts given back. Twenty rows drain within the first two rounds of posts; a hundred at the lane's pace, about
-// 8 posts every 1.2 s, in about 15 s (bound 40 s; one post at a time, the reviewer's design, takes about 120 s; c1431cb8 posted 46 in 150 s at
+// 8 posts every 1.2 s, in 18 to 26 s (bound 40 s; one post at a time, the reviewer's design, takes about 120 s; c1431cb8 posted 46 in 150 s at
 // 83 updates a row): one post and one attempt per row, and about 4 outbox updates a row on average (2 for a row posted at its first claim, 4
 // for one that waited for a slot once; a row claimed a poll after its slot starts its post late, so the slots run a little ahead of the posts
 // and a few rows wait twice: bound 4.5).
@@ -1343,52 +1343,46 @@ func TestTheAdmissionOfALogoutPost(t *testing.T) {
 
 // The BCL review's M-D5 and H-D7, the slow lane: the slow or failing clients together get a new post only while fewer than bclRunners/2 posts to
 // them are in flight (a post admitted to such a client, or any post in flight for bclSlow or more). At that count a row of one waits for a slot
-// of the lane, its own row too while its post is in flight: the first slot is the instant the first of those posts is expected to end (its
-// start plus its client's last post length, fetchTimeout for a client of no known length), each next one a post length of the row's client over
-// bclRunners/2 later, so the rows turned away come due one by one at the rate the lane frees, never at one instant; the client stays slow until
-// its slot. A new client, and so a fast one, is posted to whatever the count; the rows of a failing client share one slot, its probe's, and it
-// stays failing; a client slow only by its post in flight gets an entry. The end of a post frees its place.
+// of the lane, its own row too while its post is in flight: the first slot is the instant the lane is expected to have a place (a post's end is
+// its start plus its client's last post length; for a client of no known length, twice its post's age so far), each next one a post length of the row's
+// client over bclRunners/2 later, so the rows turned away come due one by one at the rate the lane frees, never at one instant; the client stays
+// slow until its slot. A new client, and so a fast one, is posted to whatever the count; the rows of a failing client share one slot, its
+// probe's, and it stays failing; a client slow only by its post in flight gets an entry. The end of a post frees its place.
 func TestTheSlowClientsShareHalfTheRunners(t *testing.T) {
 	t.Parallel()
 	m, at, admits, waits, kept := clockedAdmission(t)
 	ms := time.Millisecond
 	slow := func(i int) string { return "slow" + string(rune('a'+i)) }
 	const half = bclRunners / 2
-	for i := range half + 1 { // known slow at t0: a post that took 2 s, their estimate
+	for i := range half + 2 { // known slow at t0: a post that took 2 s, their estimate
 		m.bclAdmit(slow(i), at(-2*time.Second))
 		m.bclEnd(slow(i), at(-2*time.Second), at(0), true, false)
 	}
 	m.bclAdmit("down", at(-bclPause-2*time.Second))
 	m.bclEnd("down", at(-bclPause-2*time.Second), at(-bclPause), true, true) // failed a pause before t0, after 2 s
-	if !admits("new", 0) {
-		t.Fatal("a new client waits")
-	}
-	for i := range half - 2 {
+	for i := range half {
 		if !admits(slow(i), ms) {
 			t.Fatalf("%s with %d posts of slow clients in flight waits", slow(i), i)
 		}
 	}
-	if !admits(slow(half-2), 500*ms) { // half-2 posts of slow clients in flight; new's, at 500 ms, is not slow yet
-		t.Fatalf("%s with %d posts of slow clients in flight waits", slow(half-2), half-2)
-	}
-	const step = 2 * time.Second / half            // a post of 2 s over the lane's half of the runners: 250 ms
-	waits(slow(half-1), bclSlow, 2*time.Second+ms) // new's post turned slow: half in flight; the first ends at 1 ms + 2 s
-	if e := m.bcl[slow(half-1)]; !e.slow.Equal(at(2*time.Second + ms)) {
+	const step = 2 * time.Second / half          // a post of 2 s over the lane's half of the runners: 250 ms
+	waits(slow(half), bclSlow, 2*time.Second+ms) // half in flight: the first slot is when the first ends, 1 ms + 2 s
+	if e := m.bcl[slow(half)]; !e.slow.Equal(at(2*time.Second + ms)) {
 		t.Errorf("a client turned away is slow until %s, want until its slot", e.slow.Sub(at(0)))
 	}
-	m.bclEnd("new", at(0), at(1100*ms), true, false)
-	if !admits(slow(half-1), 1200*ms) { // half-1 in flight
-		t.Fatalf("%s with %d posts of slow clients in flight waits", slow(half-1), half-1)
+	m.bclEnd(slow(half-1), at(ms), at(1100*ms), true, false) // a place frees
+	if !admits(slow(half), 1200*ms) {
+		t.Fatalf("%s with %d posts of slow clients in flight waits", slow(half), half-1)
 	}
-	waits(slow(half), 1300*ms, 2*time.Second+ms+step)     // the next slot
-	waits(slow(half-1), 1400*ms, 2*time.Second+ms+2*step) // a row of a client whose post is in flight: the next slot too, not that post's end
-	if !admits("quiet", 1500*ms) {                        // a new client beside a full lane
+	waits(slow(half+1), 1300*ms, 2*time.Second+ms+step) // the next slot
+	waits(slow(half), 1400*ms, 2*time.Second+ms+2*step) // a row of a client whose post is in flight: the next slot too, not that post's end
+	if !admits("quiet", 1500*ms) {                      // a new client beside a full lane
 		t.Error("a new client waits for the slow clients")
 	}
 	m.bclEnd("quiet", at(1500*ms), at(1550*ms), true, false)
 	waits("down", 1600*ms, 2*time.Second+ms+3*step) // a failing client after its pause: one slot, its probe's
 	waits("down", 1700*ms, 2*time.Second+ms+3*step) // its other rows share it
-	waits(slow(half), 1800*ms, 2*time.Second+ms+4*step)
+	waits(slow(half+1), 1800*ms, 2*time.Second+ms+4*step)
 	if e := m.bcl["down"]; !e.slow.IsZero() || !e.failed.Equal(at(-bclPause)) {
 		t.Errorf("a failed client turned away: %+v, want failed a pause before t0 and never slow", *e)
 	}
@@ -1401,11 +1395,27 @@ func TestTheSlowClientsShareHalfTheRunners(t *testing.T) {
 	if !admits("x", 1810*ms) {                // a new client
 		t.Fatal("a new client waits")
 	}
-	waits(slow(half), 2800*ms, 2*time.Second+ms+5*step)
+	waits(slow(half+1), 2800*ms, 2*time.Second+ms+5*step)
 	waits("x", 2820*ms, 2*time.Second+ms+6*step) // x's post in flight for bclSlow: slow, of no known length
-	if !kept("x") || !m.bclNext.Equal(at(2*time.Second+ms+6*step+fetchTimeout/half)) {
-		t.Errorf("a client slow by its post in flight: entry %v, the next slot %s, want its slot plus fetchTimeout over the lane", kept("x"), m.bclNext.Sub(at(0)))
+	if !kept("x") || !m.bclNext.Equal(at(2*time.Second+ms+6*step+2020*ms/half)) {
+		t.Errorf("a client slow by its post in flight: entry %v, the next slot %s, want its slot plus twice that post's age (1.01 s) over the lane", kept("x"), m.bclNext.Sub(at(0)))
 	}
+	// more than bclRunners/2 in flight (a new client's post turned slow beside a full lane): the lane has a place once all but half - 1 have
+	// ended, so the first slot is the second end expected, not the first
+	m, at, admits, waits, _ = clockedAdmission(t)
+	for i := range half + 1 {
+		m.bclAdmit("k"+strconv.Itoa(i), at(-2*time.Second))
+		m.bclEnd("k"+strconv.Itoa(i), at(-2*time.Second), at(0), true, false)
+	}
+	if !admits("u", 0) {
+		t.Fatal("a new client waits")
+	}
+	for i := range half {
+		if !admits("k"+strconv.Itoa(i), time.Duration(i+1)*100*ms) {
+			t.Fatalf("k%d with %d posts of slow clients in flight waits", i, i)
+		}
+	}
+	waits("k"+strconv.Itoa(half), bclSlow, 2100*ms) // u's post is expected to end at 2 s (twice its age), k0's at 100 ms + 2 s: the second
 }
 
 // The BCL review's M1, the pause: a post to a client that failed (an answer that ends nothing, a time limit, a refused address) leaves the client

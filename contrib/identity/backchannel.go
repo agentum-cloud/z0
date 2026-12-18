@@ -40,8 +40,8 @@ import (
 //   - waits for the probe while the client failed, has not answered since and has a post in flight: one post tries a failed client after its pause;
 //   - waits for a slot of the slow lane while the client is slow or failing and the instance has bclRunners/2 posts in flight to slow or failing
 //     clients (a post admitted to such a client, or one in flight for bclSlow or more: the review's M-D5). The slots are spaced by the client's
-//     last post length over bclRunners/2, from the instant the first of those posts is expected to end, so the waiting rows come due one by one
-//     at the rate the lane frees (bclNext), not together; a failing client's rows share one slot, its probe's;
+//     last post length over bclRunners/2, from the instant the lane is expected to have a place, so the waiting rows come due one by one at
+//     the rate the lane frees (bclNext), not together; a failing client's rows share one slot, its probe's;
 //   - is posted otherwise, beside any other post to the client.
 //
 // So a client that answers fast is posted to by every runner that claims its rows, and a slow one by as many as the slow lane has free; all the
@@ -162,7 +162,7 @@ func (m *Module) deliverLogout(ctx context.Context, e z0.Event) error {
 
 // bclClient is what an instance remembers of one client besides its posts in flight: the end of its last failed post (zero once a post to it was
 // answered), the last instant it is known slow (the end of a post that took bclSlow or more, or the slot a row of it waits for), the length of
-// its last post (est, within bclSlow and fetchTimeout: how long a post to it is expected to hold a runner; zero for none, taken as fetchTimeout),
+// its last post (est, within bclSlow and fetchTimeout: how long a post to it is expected to hold a runner; zero for none: bclEst),
 // and, while it fails, the slot of the slow lane its probe waits for (next).
 type bclClient struct {
 	failed, slow, next time.Time
@@ -184,17 +184,15 @@ type bclPost struct {
 func (m *Module) bclAdmit(client string, now time.Time) (wait time.Time, ok bool) {
 	m.bclMu.Lock()
 	defer m.bclMu.Unlock()
-	var oldest, free time.Time // free: the instant the first post in flight to a slow or failing client is expected to end
-	mine, slow := false, 0     // slow: the posts in flight to slow or failing clients, admitted to one or in flight for bclSlow or more
+	var oldest time.Time
+	var ends []time.Time // when each post in flight to a slow or failing client (admitted to one, or in flight for bclSlow or more) is expected to end
+	mine := false
 	for _, p := range m.bclFlight {
 		if p.client == client && (!mine || p.start.Before(oldest)) {
 			mine, oldest = true, p.start
 		}
 		if p.held || now.Sub(p.start) >= bclSlow {
-			slow++
-			if end := p.start.Add(m.bclEst(p.client)); free.IsZero() || end.Before(free) {
-				free = end
-			}
+			ends = append(ends, p.start.Add(m.bclEst(p.client, now.Sub(p.start))))
 		}
 	}
 	c := m.bcl[client]
@@ -209,11 +207,17 @@ func (m *Module) bclAdmit(client string, now time.Time) (wait time.Time, ok bool
 		return oldest.Add(fetchTimeout), false
 	}
 	known := failing || c != nil && now.Before(c.slow.Add(bclPause)) || mine && now.Sub(oldest) >= bclSlow
-	if known && slow >= bclRunners/2 {
+	if known && len(ends) >= bclRunners/2 {
 		if failing && c.next.After(now) { // its rows wait for one slot, its probe's
 			return c.next, false
 		}
-		step := m.bclEst(client) / (bclRunners / 2) // the lane's share of a post to client
+		var age time.Duration // of its oldest post in flight
+		if mine {
+			age = now.Sub(oldest)
+		}
+		step := m.bclEst(client, age) / (bclRunners / 2) // the lane's share of a post to client
+		slices.SortFunc(ends, time.Time.Compare)
+		free := ends[len(ends)-bclRunners/2] // the lane has a place once all but bclRunners/2 - 1 of its posts have ended
 		slot := latest(m.bclNext, free, now.Add(step))
 		m.bclNext = slot.Add(step)
 		if c == nil { // slow by its post in flight
@@ -230,12 +234,15 @@ func (m *Module) bclAdmit(client string, now time.Time) (wait time.Time, ok bool
 	return now, true
 }
 
-// bclEst is how long a post to client is expected to hold a runner: its last post's length, fetchTimeout when none is known (under bclMu).
-func (m *Module) bclEst(client string) time.Duration {
+// bclEst is how long a post to client is expected to hold a runner: its last post's length; when none is known, twice the age of its post in
+// flight (at least bclSlow, at most fetchTimeout), the usual guess of a length of which only a lower bound is known. The age alone is short of
+// it, so the rows scheduled by it would come due before the lane has a place and wait again; the time limit is far beyond it, so it would push
+// the rows of a new client a whole try away each (under bclMu).
+func (m *Module) bclEst(client string, age time.Duration) time.Duration {
 	if c := m.bcl[client]; c != nil && c.est > 0 {
 		return c.est
 	}
-	return fetchTimeout
+	return min(max(2*age, bclSlow), fetchTimeout)
 }
 
 // bclEntry is a new entry of client in the map (under bclMu).
