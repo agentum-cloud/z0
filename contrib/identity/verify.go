@@ -136,9 +136,18 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 	if person != nil {
 		actor = *person
 	}
+	// A verify and a reset answer a login the code licenses, issued in the Do that spends the code, after the proof's writes: a cut that commits
+	// first deletes the code (the Do runs again and finds it used), and one that commits after ends the session. A refusal of the rows of session
+	// issues nothing and keeps the proof (refused, answered as the login's); any other error of the issue rolls the whole Do back, the spend included.
+	// Law: CredTx.code_before_cut_issues_nothing
+	var p pair
+	write, ttl := m.pairWriter(newUUID(), &p), m.acct.pendingTTL.Get(r.Context())
+	var challenge, enrol string
+	var refused error
 	err = z0.Do(r.Context(), z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		tx := dtx.SQL()
 		out, userID, old, right = refusedCode, "", "", false
+		p, challenge, enrol, refused = pair{}, "", "", nil
 		var signup bool
 		var uid, typed, linkIss, linkSub, client *string
 		if _, e := tx.Exec(r.Context(), lockSQL, idDigest(b.Challenge), key, b.Purpose, attempts); e != nil { // first
@@ -164,8 +173,15 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 			k.client = *client
 		}
 		out, old, e = m.win(r.Context(), dtx, b.Purpose, key, userID, signup, hash, typed, k)
-		if e == nil && out == proved && b.Purpose == purposeChange { // the old address is told in the transaction of the change: it is never lost
-			e = m.notice(dtx, Message{To: old, Purpose: PurposeEmailChanged, Locale: locale(r)})
+		switch {
+		case e != nil || out != proved:
+			return e
+		case b.Purpose == purposeChange: // the old address is told in the transaction of the change: it is never lost
+			return m.notice(dtx, Message{To: old, Purpose: PurposeEmailChanged, Locale: locale(r)})
+		}
+		challenge, enrol, e = m.issueLogin(dtx, userID, "", []string{amrEmail}, ttl, write)
+		if errors.Is(e, errSessionRefused) || errors.Is(e, errPasswordLogin) || errors.Is(e, errUnverified) { // asked before any write of the issue
+			refused, e = e, nil
 		}
 		return e
 	})
@@ -181,6 +197,8 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		badCode(w)
 	case conflict(err): // the pair a sign-up's proof named was linked in between (the unique index): 409, nothing is written, the code stays as it was
 		problem(w, http.StatusConflict, "conflict", "a record with these values already exists", 0)
+	case errors.Is(err, errCannotAct): // the login could not be issued: the whole Do rolled back, the code included
+		invalidCredentials(w)
 	case z0.Code(err) != "": // a refusal of the body (core's code, no second copy of it here): the rows give the module no get of the user the link names (docs/identity.md "The rows the module needs"): not "try again"
 		slog.Error("identity: the rows of the application do not let the module get the user a link names: the link of a sign-up with a proof fails", "error", err)
 		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let this sign-up link a sign-in", 0)
@@ -194,7 +212,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		m.session(w, r, userID, amrEmail)
+		m.session(w, r, userID, amrEmail, p, loginIssued(challenge, enrol, ttl, refused))
 	}
 }
 

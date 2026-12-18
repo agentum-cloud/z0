@@ -399,13 +399,23 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 // stepUp answers a request that asks a multi-factor login (RFC 9470 5) of a password session: the second-step page, whose answer makes a new
 // session (mfaSubmit), or for a user with no factor the error none (unmet_authentication_requirements when acr_values asked) or, when the
 // rows of session asked (enrol), the enrolment page, whose answer makes the session (enrolSubmit).
+//
+// The browser session is read first in the step's transaction (browserLive): a session that ended since the request read it (a logout, a cut, a
+// timeout) makes no pending row and no enrolment, and is answered as a dead session is (the login page, or login_required for prompt=none); the
+// user and the methods the step is made with are the live row's.
+// Law: CredTx.consent_needs_live
 func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a areq, c client, bs bsession, none string, enrol bool) {
 	var challenge, enrolment string
-	var stale bool
+	var stale, dead bool
 	ttl := m.acct.pendingTTL.Get(r.Context())
 	err := m.serializable(r.Context(), false, func(tx pgx.Tx) (e error) {
-		enrolment, stale = "", false
-		if challenge, e = m.pendingStep(r.Context(), tx, bs.actor, bs.amr, ttl); e != nil || challenge != "" || !enrol {
+		challenge, enrolment, stale, dead = "", "", false, false
+		live, ok, e := browserLive(r.Context(), tx, bs.digest, m.idle(r.Context()))
+		if e != nil || !ok {
+			dead = e == nil
+			return e
+		}
+		if challenge, e = m.pendingStep(r.Context(), tx, live.actor, live.amr, ttl); e != nil || challenge != "" || !enrol {
 			return e
 		}
 		// Enrolling a factor is a credential change, as a new password is: it needs a live session whose login is of the last reauthWindow
@@ -415,7 +425,7 @@ func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a are
 			stale = e == nil
 			return e
 		}
-		enrolment, e = m.enrolStep(r.Context(), tx, bs.actor, bs.amr, errSessionRefused, ttl) // askCode said a factor lifts the refusal
+		enrolment, e = m.enrolStep(r.Context(), tx, live.actor, live.amr, errSessionRefused, ttl) // askCode said a factor lifts the refusal
 		return e
 	})
 	switch {
@@ -425,7 +435,7 @@ func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a are
 		errorPage(w, http.StatusForbidden, unverifiedDetail)
 	case err != nil:
 		busyPage(w, err)
-	case stale: // the person logs in again; that login, being fresh, enrols
+	case stale, dead: // the person logs in again; that login, being fresh, enrols
 		m.reask(w, r, id, a, c)
 	case challenge != "":
 		m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: challenge, CSRF: csrf(w)})
@@ -577,13 +587,26 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 // identity, the person, their own grant) IS the consent question: asked by the write itself, on every run of the transaction, with the
 // record it writes, so a question and a write never disagree. A row that refuses, or hides the live grant, is errNotAllowed and is logged:
 // the consent fails and nothing is written.
+//
+// The consent reads, in its transaction, what licenses it: the browser session first (browserLive: one that ended since the request read it, by a
+// logout, a cut or a timeout, writes nothing and is errNotAllowed), then the client. The user, amr and auth_time the record holds are the live
+// row's, and its kind and scopes are judged by the client read there (cl), never by c, the request's earlier read: c gives only the kind of the
+// principal, which must be fixed before the Do, and the write is errNotAllowed unless the live row's user and consentKind(cl, the row's kind) are
+// that principal's, so the rows judge the write at the kind the record stores.
+// Law: CredTx.consent_reads_own_tx, CredTx.client_change_then_consent
 func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, aud []string) error {
-	actor, clientID, audience := bs.actor, c.id, strings.Join(aud, " ")
-	kind := consentKind(c, bs.kind)
+	clientID, audience := c.id, strings.Join(aud, " ")
 	who := m.who(bs)
-	who.Kind = kind
+	who.Kind = consentKind(c, bs.kind)
 	op := z0.OpCreate
 	err := z0.Do(ctx, z0.AsHandlerFor(m.self, who), func(tx z0.Tx) error {
+		live, ok, err := browserLive(tx.Context(), tx.SQL(), bs.digest, m.idle(tx.Context()))
+		switch {
+		case err != nil:
+			return err
+		case !ok:
+			return errNotAllowed
+		}
 		// the client is read live, in this transaction: a client's row (a Hook-ended record: the delete of the client ends every grant it can see), or
 		// a document client's live cache row (the cache's drop erases a row no grant stands on). A consent racing either conflicts with it at
 		// SERIALIZABLE (it reads the target, the drop reads the grants) and runs again, finding the client gone: never a grant without its client
@@ -595,7 +618,11 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 		case !found:
 			return errNotAllowed
 		}
-		edge := cl.row // "" for a document client: no row of oauth_clients
+		kind := consentKind(cl, live.kind)
+		if live.actor != who.Actor || kind != who.Kind { // a ceiling moved since the request read the client: the person sees the page again
+			return errNotAllowed
+		}
+		actor, edge := live.actor, cl.row // edge: "" for a document client, no row of oauth_clients
 
 		if err := refuseAtCut(tx, actor); err != nil { // a create or a widen at or below the cut: it could never act
 			return err
@@ -609,9 +636,9 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 		case err != nil:
 			return err
 		}
-		written := m.recordScopes(c, strings.Fields(gs), scopes)
+		written := m.recordScopes(cl, strings.Fields(gs), scopes)
 		rec := map[string]any{"scopes": strings.Join(written, " "), "consent_kind": string(kind),
-			"consent_amr": strings.Join(slices.Sorted(slices.Values(bs.amr)), " "), "consent_auth_time": bs.authTime}
+			"consent_amr": strings.Join(slices.Sorted(slices.Values(live.amr)), " "), "consent_auth_time": live.authTime}
 		op = z0.OpCreate
 		if gid != "" {
 			op = "widen"
@@ -720,12 +747,14 @@ func (m *Module) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		m.page(w, r, Page{Name: "login", Status: http.StatusUnauthorized, Request: id, CSRF: csrf(w), Failed: true})
 		return
 	}
-	user, st, wait := m.checkLogin(r, email, password)
+	user, hash, st, wait := m.checkLogin(r, email, password)
 	switch st {
 	case loginOK:
 		var step pendingLogin
 		var enrol enrolRequired
-		switch err := m.startBrowser(w, r, user, amrPassword); {
+		switch err := m.startBrowser(w, r, user, hash, amrPassword); {
+		case errors.Is(err, errCannotAct): // disabled, cut, or the password changed between the check and the issue: nothing was made
+			m.page(w, r, Page{Name: "login", Status: http.StatusUnauthorized, Request: id, CSRF: csrf(w), Failed: true})
 		case errors.As(err, &step):
 			m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: step.challenge, CSRF: csrf(w)})
 		case errors.As(err, &enrol): // the rows want a second factor of a user who has none: no session until one is enrolled

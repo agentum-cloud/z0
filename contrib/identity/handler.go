@@ -199,9 +199,10 @@ const (
 )
 
 // checkLogin is the check of a login and nothing of HTTP but the request's address and language: the throttle (counted before the hash,
-// and taken back for a success), the account, the hash, the rehash. It returns the user's id and loginOK, or why not. wait is the
-// Retry-After of loginThrottled. The hash runs for every failure (an unknown email against a dummy).
-func (m *Module) checkLogin(r *http.Request, email, password string) (userID string, st loginStatus, wait time.Duration) {
+// and taken back for a success), the account, the hash, the rehash. It returns the user's id, the stored hash it compared (the issue reads it
+// again in its own transaction: [Module.issueLogin]) and loginOK, or why not. wait is the Retry-After of loginThrottled. The hash runs for every
+// failure (an unknown email against a dummy).
+func (m *Module) checkLogin(r *http.Request, email, password string) (userID, hash string, st loginStatus, wait time.Duration) {
 	ctx := r.Context()
 	var acct Account
 	defer func() { // one record for each attempt that was decided; the user is named when the address has one, never the typed text
@@ -218,16 +219,16 @@ func (m *Module) checkLogin(r *http.Request, email, password string) (userID str
 	switch {
 	case err != nil:
 		slog.Error("identity: the throttle could not decide", "error", err)
-		return "", loginBusy, 0
+		return "", "", loginBusy, 0
 	case !ok:
-		return "", loginThrottled, retry
+		return "", "", loginThrottled, retry
 	}
 	var stored string
 	var found bool
 	if valid {
 		if acct, stored, found, err = m.account(ctx, key); err != nil {
 			slog.Error("identity: reading the account failed", "error", err)
-			return "", loginBusy, 0
+			return "", "", loginBusy, 0
 		}
 	}
 	real := found && stored != ""
@@ -237,22 +238,22 @@ func (m *Module) checkLogin(r *http.Request, email, password string) (userID str
 	match, rehash, err := m.hash.check(ctx, password, stored)
 	if errors.Is(err, errBadHash) {
 		slog.Error("identity: a stored hash is refused", "user", acct.ID)
-		return "", loginRefused, 0
+		return "", "", loginRefused, 0
 	}
 	if err != nil {
 		if !errors.Is(err, errBusy) {
 			slog.Error("identity: hashing failed", "error", err)
 		}
-		return "", loginBusy, 0
+		return "", "", loginBusy, 0
 	}
 	if !real || !match || !acct.canAct || (!m.acct.allowUnverified.Get(ctx) && acct.EmailVerifiedAt == nil) {
-		return "", loginRefused, 0
+		return "", "", loginRefused, 0
 	}
 	if rehash {
 		m.rehash(ctx, acct.ID, stored, password)
 	}
 	m.thr.forgive(ctx, ids)
-	return acct.ID, loginOK, 0
+	return acct.ID, stored, loginOK, 0
 }
 
 // login is POST {Prefix}/login: a password checked by checkLogin, answered with the tokens of a login. Every failure is the same 401.
@@ -261,10 +262,11 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, st, wait := m.checkLogin(r, c.Email, c.Password)
+	id, hash, st, wait := m.checkLogin(r, c.Email, c.Password)
 	switch st {
 	case loginOK:
-		m.session(w, r, id, amrPassword)
+		p, err := m.loginPair(r.Context(), id, hash, amrPassword)
+		m.session(w, r, id, amrPassword, p, err)
 	case loginThrottled:
 		problem(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts: try again later", wait)
 	case loginBusy:
@@ -274,10 +276,9 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// session answers 200 with the tokens of a login of the user, made with the first factor amr ("pwd", "email"), or 401 mfa_required for a
-// user with a second one.
-func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr string) {
-	p, err := m.loginPair(r.Context(), userID, amr)
+// session answers a login of the user made with the first factor amr ("pwd", "email"), as its issue ended (p and err: [Module.loginPair], or
+// the issue of a code of a mail in the Do that spent it): 200 with the tokens, or 401 mfa_required for a user with a second one.
+func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr string, p pair, err error) {
 	var step pendingLogin
 	var enrol enrolRequired
 	switch {
@@ -301,7 +302,7 @@ func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr str
 		m.event(r, "login", "denied", "user", userID, "amr", amr)
 		problem(w, http.StatusForbidden, "access_denied", "the rules of this application do not let this login in", 0)
 		return
-	case errors.Is(err, errCannotAct): // disabled between the check and the issue: nothing was made
+	case errors.Is(err, errCannotAct): // disabled, cut, or the password changed between the check and the issue: nothing was made
 		invalidCredentials(w)
 		return
 	case err != nil:
@@ -311,13 +312,19 @@ func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr str
 	writeJSON(w, http.StatusOK, p.json())
 }
 
+// rehashSQL replaces the hash ($3) of the user ($2) with a fresh one ($1), compare-and-swap, and keeps the SHA-256 of the hash it replaced in
+// rehashed_from (never that hash: its weaker parameters would stay in the table): a login that checked the replaced hash and has not issued yet
+// still finds its password ([passwordHeld]). A set of the password clears it ([setPassword]), and the proof of an address deletes the row.
+// Law: CredTx.rehash_keeps_concurrent_login
+const rehashSQL = `UPDATE password SET hash = $1, rehashed_from = encode(sha256(convert_to(hash, 'UTF8')), 'hex'), changed_at = now() WHERE user_id = $2 AND hash = $3`
+
 // rehash replaces a hash made with other parameters, compare-and-swap: a password changed in between is left alone. The hash is made
 // before the transaction; a failure is logged and the login goes on, the next one tries again.
 func (m *Module) rehash(ctx context.Context, id, old, password string) {
 	fresh, err := m.hash.make(ctx, password)
 	if err == nil {
 		err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-			_, e := tx.Exec(ctx, `UPDATE password SET hash = $1, changed_at = now() WHERE user_id = $2 AND hash = $3`, fresh, id, old)
+			_, e := tx.Exec(ctx, rehashSQL, fresh, id, old)
 			return e
 		})
 	}

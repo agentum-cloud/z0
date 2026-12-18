@@ -172,29 +172,55 @@ func (m *Module) audiences() []string { return []string{m.cfg.Resource, m.cfg.Re
 // loginPair issues the first pair of a family: every scope the module has, both audiences, amr ("pwd" or "email") as the way in. amr is a
 // first factor: for a user with a second one it issues nothing and returns [pendingLogin]; for a user with none whom the rows of session
 // refuse and would let in with one, it issues nothing and returns [enrolRequired] (the password), [errPasswordLogin] (any other first
-// factor), [errNoMFA] (no key encryption key) or [errUnverified] (an address not verified).
-func (m *Module) loginPair(ctx context.Context, actor, amr string) (p pair, err error) {
+// factor) or [errUnverified] (an address not verified). hash is the stored hash a password login checked ([Module.issueLogin] reads it again),
+// "" for none.
+func (m *Module) loginPair(ctx context.Context, actor, hash, amr string) (p pair, err error) {
 	write := m.pairWriter(newUUID(), &p)
 	var challenge, enrol string
 	ttl := m.acct.pendingTTL.Get(ctx) // once: the row and the answer say the same
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) (e error) {
 		p = pair{}
-		challenge, enrol, e = m.issueLogin(dtx, actor, []string{amr}, ttl, write)
+		challenge, enrol, e = m.issueLogin(dtx, actor, hash, []string{amr}, ttl, write)
 		return e
 	})
-	switch {
-	case err == nil && challenge != "":
-		err = pendingLogin{challenge, ttl}
-	case err == nil && enrol != "":
-		err = enrolRequired{enrol, ttl}
-	}
-	return p, err
+	return p, loginIssued(challenge, enrol, ttl, err)
 }
 
-// issueLogin is the one body of every login that issues from a first factor, in the transaction that issues: the second step is asked first
-// (a challenge, and nothing is written), then write makes the session or the tokens (it asks the rows of session first), and a refusal of
-// the rows that a factor would lift is answered with the enrolment's challenge (enrolStep, whose other errors it returns).
-func (m *Module) issueLogin(dtx z0.Tx, user string, amr []string, ttl time.Duration, write func(z0.Tx, string, []string) error) (challenge, enrol string, err error) {
+// loginIssued is what an issue of a login from a first factor ended with, as an error: err, else the second step's challenge ([pendingLogin]) or the
+// enrolment's ([enrolRequired]) when the issue made one, else nil (the session or the tokens were made).
+func loginIssued(challenge, enrol string, ttl time.Duration, err error) error {
+	switch {
+	case err != nil:
+		return err
+	case challenge != "":
+		return pendingLogin{challenge, ttl}
+	case enrol != "":
+		return enrolRequired{enrol, ttl}
+	}
+	return nil
+}
+
+// passwordHeld reads, in the transaction that issues a password login, that the password the login checked is still the user's ($1): the live
+// row holds the stored hash it compared ($2), or a rehash replaced that hash (rehashed_from is its SHA-256, [rehashSQL]). A change, a reset or the
+// proof of an address that committed since the check set another hash and cleared rehashed_from, or deleted the row: the login issues nothing. Under
+// SERIALIZABLE such a cut that commits while the issue runs makes a cycle with it (the issue reads the row the cut writes, the cut ends by predicate
+// the token rows the issue inserts), and the one that runs again sees the other's commit.
+// Law: CredTx.checked_before_cut_issues_nothing, CredTx.cut_leaves_no_old_password_session
+const passwordHeld = `SELECT EXISTS (SELECT 1 FROM password WHERE user_id = $1 AND deleted_at IS NULL
+	AND (hash = $2 OR rehashed_from = encode(sha256(convert_to($2, 'UTF8')), 'hex')))`
+
+// issueLogin is the one body of every login that issues from a first factor, in the transaction that issues. A password login (hash, the stored
+// hash its check compared; "" for another first factor, whose caller read its credential in this transaction already: a code of a mail is spent in
+// it) reads its password first ([passwordHeld]): not held is [errCannotAct], the same 401 as a wrong password, and nothing is written. Then the
+// second step is asked (a challenge, and nothing else is written), then write makes the session or the tokens (it asks the rows of session first),
+// and a refusal of the rows that a factor would lift is answered with the enrolment's challenge (enrolStep, whose other errors it returns).
+func (m *Module) issueLogin(dtx z0.Tx, user, hash string, amr []string, ttl time.Duration, write func(z0.Tx, string, []string) error) (challenge, enrol string, err error) {
+	if hash != "" {
+		var held bool
+		if err = dtx.SQL().QueryRow(dtx.Context(), passwordHeld, user, hash).Scan(&held); err != nil || !held {
+			return "", "", cmp.Or(err, errCannotAct)
+		}
+	}
 	if challenge, err = m.pendingStep(dtx.Context(), dtx.SQL(), user, amr, ttl); err != nil || challenge != "" {
 		return challenge, "", err
 	}

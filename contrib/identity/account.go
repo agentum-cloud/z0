@@ -169,9 +169,11 @@ func (m *Module) reauth(w http.ResponseWriter, r *http.Request, kind string, p z
 }
 
 // setPassword is the ONE write of a user's password ($1 the user, $2 the hash): a change and a reset, only while the user can act, read in the
-// statement (P1b Go-must 6); no row written is errCannotAct (wrote).
+// statement (P1b Go-must 6); no row written is errCannotAct (wrote). It clears rehashed_from (an insert leaves it NULL): no login that checked a
+// hash of before is licensed by the row after it ([passwordHeld]).
+// Law: CredTx.cut_leaves_no_old_password_session
 const setPassword = `INSERT INTO password AS w (user_id, hash, changed_at) SELECT $1, $2, now() WHERE identity.can_act($1::uuid)
-	ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now(), version = w.version + 1, updated_at = now()`
+	ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, rehashed_from = NULL, changed_at = now(), version = w.version + 1, updated_at = now()`
 
 // passwordBody is the body of POST /users/{id}/change_password: the route's document and the handler's read are this one declaration. The
 // floor of the Body is the least the setting identity.password.min_length can be (the running minimum is [Module.passwordOK]'s) and the

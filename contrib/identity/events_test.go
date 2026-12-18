@@ -41,11 +41,11 @@ func TestSecurityEventsAreLogged_Spec_ASVS_16_3(t *testing.T) {
 	req := httptest.NewRequest("POST", "/auth/login", nil)
 	const wrong = "not the password at all"
 	m.checkLogin(req, "bob@example.com", wrong)
-	bob, st, _ := m.checkLogin(req, "bob@example.com", goodPassword)
+	bob, hash, st, _ := m.checkLogin(req, "bob@example.com", goodPassword)
 	if st != loginOK {
 		t.Fatal(st)
 	}
-	p, err := m.loginPair(appCtx(m), bob, "pwd")
+	p, err := m.loginPair(appCtx(m), bob, hash, "pwd")
 	if err != nil {
 		t.Fatal(err)
 	}

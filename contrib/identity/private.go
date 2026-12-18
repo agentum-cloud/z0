@@ -188,13 +188,14 @@ func (Recovery) Fields() []z0.Field {
 func (Recovery) Edges() []z0.Edge    { return []z0.Edge{z0.To("user", User{}).Cascade()} }
 func (Recovery) Indexes() []z0.Index { return []z0.Index{z0.Unique("user", "digest")} }
 
-// Password is the password of a user (the table password): its argon2id hash, compared and never read back.
+// Password is the password of a user (the table password): its argon2id hash, compared and never read back, and rehashed_from, the SHA-256 in hex
+// of the hash a rehash replaced (NULL after a set of the password): a login that checked that hash still issues.
 type Password struct{ z0.Schema }
 
 func (Password) Private() bool  { return true }
 func (Password) Plural() string { return "password" }
 func (Password) Fields() []z0.Field {
-	return []z0.Field{z0.String("hash").MaxLen(512), z0.Time("changed_at")}
+	return []z0.Field{z0.String("hash").MaxLen(512), z0.Time("changed_at"), z0.String("rehashed_from").MaxLen(64).Optional()}
 }
 func (Password) Edges() []z0.Edge { return []z0.Edge{z0.To("user", User{}).Unique().Cascade()} }
 

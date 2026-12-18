@@ -301,7 +301,7 @@ func TestMFAConfirmAgainstLogins(t *testing.T) {
 		wg.Go(func() {
 			for range 20 {
 				after := confirmed.Load()
-				p, err := m.loginPair(appCtx(m), uid, "pwd")
+				p, err := m.loginPair(appCtx(m), uid, "", "pwd")
 				var step pendingLogin
 				switch {
 				case errors.As(err, &step) && p.access == "":
@@ -323,7 +323,7 @@ func TestMFAConfirmAgainstLogins(t *testing.T) {
 	confirmed.Store(true)
 	wg.Wait()
 	var step pendingLogin
-	if p, err := m.loginPair(appCtx(m), uid, "pwd"); !errors.As(err, &step) || p.access != "" {
+	if p, err := m.loginPair(appCtx(m), uid, "", "pwd"); !errors.As(err, &step) || p.access != "" {
 		t.Fatal(p, err)
 	}
 }

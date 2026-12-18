@@ -512,6 +512,7 @@ CREATE TABLE "password" (
   "deleted_by" text NULL,
   "hash" text NOT NULL,
   "changed_at" timestamptz NOT NULL,
+  "rehashed_from" text NULL,
   "user_id" uuid NOT NULL,
   PRIMARY KEY ("id")
 );

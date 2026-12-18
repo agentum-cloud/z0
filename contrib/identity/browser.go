@@ -139,22 +139,17 @@ func sessionCookie(value string, maxAge int) *http.Cookie {
 
 // startBrowser makes the session of a login from a first factor and sets its cookie. For a user with a second factor it makes none and
 // returns [pendingLogin]; for a user with none whom the rows of session refuse and would let in with one, none and [enrolRequired] (the other
-// errors of enrolStep as loginPair has them).
-func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr string) error {
+// errors of enrolStep as loginPair has them). hash is the stored hash a password login checked, read again in the Do ([Module.issueLogin]).
+func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, hash, amr string) error {
 	write, set := m.newBrowser(r)
 	var challenge, enrol string
 	ttl := m.acct.pendingTTL.Get(r.Context())
 	err := z0.Do(r.Context(), z0.AsHandler(m.self), func(dtx z0.Tx) (e error) {
-		challenge, enrol, e = m.issueLogin(dtx, actor, []string{amr}, ttl, write)
+		challenge, enrol, e = m.issueLogin(dtx, actor, hash, []string{amr}, ttl, write)
 		return e
 	})
-	switch {
-	case err != nil:
+	if err = loginIssued(challenge, enrol, ttl, err); err != nil {
 		return err
-	case challenge != "":
-		return pendingLogin{challenge, ttl}
-	case enrol != "":
-		return enrolRequired{enrol, ttl}
 	}
 	set(w)
 	return nil

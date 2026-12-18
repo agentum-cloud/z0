@@ -69,7 +69,7 @@ func held(t *testing.T, pool *pgxpool.Pool, body func(context.Context, pgx.Tx) e
 var issuePaths = map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) issueRun{
 	"login pair, refresh, exchange (insertPair)": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) issueRun {
 		// the pair names a live session record (Go-must 6): a login's, made before the race; the race is on the user
-		first, err := m.loginPair(appCtx(m), uid, "pwd")
+		first, err := m.loginPair(appCtx(m), uid, "", "pwd")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -156,7 +156,7 @@ func TestAnIssueForADisabledUserWritesNothing(t *testing.T) {
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	exec(t, pool, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid)
-	if _, err := m.loginPair(appCtx(m), uid, "pwd"); err == nil {
+	if _, err := m.loginPair(appCtx(m), uid, "", "pwd"); err == nil {
 		t.Error("a pair for a disabled user")
 	}
 	write, _ := m.newBrowser(httptest.NewRequest("GET", "/", nil))
@@ -239,7 +239,7 @@ func TestAReConsentAfterAResetMakesANewGrant(t *testing.T) {
 	// the client's scopes hold both: recordScopes keeps only what the client may still have, so a client with none would hide a stale grant's old
 	// scope whether or not the widen resets it
 	cl, aud := client{id: c.id, ceiling: "person", scopes: []string{"notes:read", "notes:write"}}, []string{apiRes}
-	bs := bsession{actor: uid, kind: z0.KindPerson}
+	bs := liveSession(t, m, uid)
 	covered := func(scope string) bool {
 		ok, err := covers(ctx, pool, uid, c.id, []string{scope}, aud, z0.KindPerson)
 		if err != nil {
@@ -260,6 +260,7 @@ func TestAReConsentAfterAResetMakesANewGrant(t *testing.T) {
 	if got := grants(t, pool, uid); len(got) != 0 {
 		t.Fatalf("the grants at the commit of the reset: %q, want none", got)
 	}
+	bs = liveSession(t, m, uid) // the reset ended the session of before: the person signs in again
 	if err := m.writeGrant(appCtx(m), bs, cl, []string{"notes:write"}, aud); err != nil {
 		t.Fatalf("the re-consent: %v", err)
 	}
@@ -288,7 +289,7 @@ func TestAConsentRacingTheCutAbortsOneOfTheTwo(t *testing.T) {
 			bob := signed(t, m, "bob@example.com", goodPassword, true)
 			c := newClient(t, pool, nil)
 			cl, aud := client{id: c.id, ceiling: "person", scopes: []string{"notes:read"}}, []string{apiRes}
-			if err := m.writeGrant(appCtx(m), bsession{actor: bob, kind: z0.KindPerson}, cl, []string{"notes:read"}, aud); err != nil {
+			if err := m.writeGrant(appCtx(m), liveSession(t, m, bob), cl, []string{"notes:read"}, aud); err != nil {
 				t.Fatal(err)
 			}
 			consent, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
@@ -324,7 +325,7 @@ func TestAConsentAtOrBelowTheCutIsRefused(t *testing.T) {
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
 	cl, aud := client{id: c.id, ceiling: "person", scopes: []string{"notes:read", "notes:write"}}, []string{apiRes}
-	bs := bsession{actor: uid, kind: z0.KindPerson}
+	bs := liveSession(t, m, uid) // a cut K leaves it live: the refusals below are the cut's
 	if err := m.writeGrant(appCtx(m), bs, cl, []string{"notes:read"}, aud); err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +366,7 @@ func TestAConsentAfterAFactorResetGivesBackOnlyTheConsent(t *testing.T) {
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
 	cl, aud := client{id: c.id, ceiling: "person", scopes: []string{"notes:read", "notes:write"}}, []string{apiRes}
-	bs := bsession{actor: uid, kind: z0.KindPerson}
+	bs := liveSession(t, m, uid)
 	covered := func(scope string) bool {
 		ok, err := covers(ctx, pool, uid, c.id, []string{scope}, aud, z0.KindPerson)
 		if err != nil {
@@ -391,6 +392,7 @@ func TestAConsentAfterAFactorResetGivesBackOnlyTheConsent(t *testing.T) {
 	if got := grants(t, pool, uid); len(got) != 0 {
 		t.Fatalf("the grants at the commit of the factor reset: %q, want none", got)
 	}
+	bs = liveSession(t, m, uid) // the factor reset's mark ended the session of before: the person signs in again
 	if err := m.writeGrant(appCtx(m), bs, cl, []string{"notes:write"}, aud); err != nil {
 		t.Fatalf("the consent after the reset: %v", err)
 	}

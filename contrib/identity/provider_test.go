@@ -798,11 +798,13 @@ func TestAllowsAreRead_TheHookFillsTheClient(t *testing.T) {
 func seedFamily(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, c cfx) (refresh, gid string) {
 	t.Helper()
 	again := askAgain
+	bs := liveSession(t, m, uid) // the consent reads its browser session in its Do; ended after it, so the seed leaves no live login of its own
 	if err := again(func() error {
-		return m.writeGrant(appCtx(m), bsession{actor: uid, kind: z0.KindPerson}, client{id: c.id, ceiling: "person", scopes: []string{"notes:read", "notes:write", "offline_access"}}, []string{"notes:read", "notes:write", "offline_access"}, []string{apiRes})
+		return m.writeGrant(appCtx(m), bs, client{id: c.id, ceiling: "person", scopes: []string{"notes:read", "notes:write", "offline_access"}}, []string{"notes:read", "notes:write", "offline_access"}, []string{apiRes})
 	}); err != nil {
 		t.Fatal(err)
 	}
+	exec(t, pool, endBrowserSQL, bs.digest)
 	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE actor_id = $1 AND client_id = $2 AND revoked_at IS NULL`, uid, c.id).Scan(&gid); err != nil {
 		t.Fatal(err)
 	}
@@ -1001,8 +1003,8 @@ func TestRevokeOthersKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *testin
 	ctx := context.Background()
 	c := newClient(t, pool, nil)
 	seedFamily(t, m, pool, uid, c)
-	login, _ := m.loginPair(appCtx(m), uid, "pwd")
-	mine, _ := m.loginPair(appCtx(m), uid, "pwd")
+	login, _ := m.loginPair(appCtx(m), uid, "", "pwd")
+	mine, _ := m.loginPair(appCtx(m), uid, "", "pwd")
 	_ = login
 	famOf := func(tok string) (f string) {
 		_ = pool.QueryRow(ctx, `SELECT family FROM token WHERE digest = $1`, digestOf(tok)).Scan(&f)

@@ -26,7 +26,7 @@ func TestASessionNamesItsUserByAnEdge(t *testing.T) {
 	if w = a.login(reqID(w), "ann@example.com", goodPassword); w.Code != http.StatusSeeOther {
 		t.Fatalf("the browser login: %d", w.Code)
 	}
-	if _, err := m.loginPair(appCtx(m), ann, amrPassword); err != nil {
+	if _, err := m.loginPair(appCtx(m), ann, "", amrPassword); err != nil {
 		t.Fatalf("the API login: %v", err)
 	}
 	for _, kind := range []string{sessionBrowser, sessionLogin} {
@@ -53,7 +53,7 @@ func TestALoginOfADeletedUserMakesNoRecord(t *testing.T) {
 	exec(t, pool, `UPDATE users SET deleted_at = now() WHERE id = $1::uuid`, ann)
 	ctx := appCtx(m)
 	// the record is made first (the tokens name it): check A of its edge refuses a deleted user, as the tokens' own read would
-	if _, err := m.loginPair(ctx, ann, amrPassword); !errors.Is(err, errCannotAct) && z0.Code(err) != "unknown_reference" {
+	if _, err := m.loginPair(ctx, ann, "", amrPassword); !errors.Is(err, errCannotAct) && z0.Code(err) != "unknown_reference" {
 		t.Errorf("the login of a deleted user: %v, want errCannotAct or unknown_reference", err)
 	}
 	if n := countWhere(t, pool, "token", "actor_id = $1::uuid", ann); n != 0 {

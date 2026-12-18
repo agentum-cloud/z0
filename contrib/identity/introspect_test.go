@@ -111,7 +111,7 @@ func TestIntrospectionAnswersOnlyTheResourceServerOfTheToken_Spec_RFC7662_2_2_an
 	if st, out := askAt(t, m, url.Values{"token": {access}, "token_type_hint": {"refresh_token"}}, basic(a.id, a.secret)[1]); st != 200 || out["active"] != true { // 2.1-1
 		t.Errorf("a wrong hint: %d %v", st, out)
 	}
-	login, err := m.loginPair(appCtx(m), ann, "pwd")
+	login, err := m.loginPair(appCtx(m), ann, "", "pwd")
 	if err != nil {
 		t.Fatal(err)
 	}
