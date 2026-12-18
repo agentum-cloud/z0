@@ -170,6 +170,9 @@ func TestLimitsOfAContext(t *testing.T) {
 	if got := postgres.LimitsForTest(deadline, 0, 0, true); len(got) != 2 {
 		t.Errorf("a Run's bounds under a deadline: %v, want both", got)
 	}
+	if got := postgres.LimitsForTest(context.Background(), 0, time.Millisecond+time.Nanosecond, true); len(got) != 2 || !strings.Contains(got[1], "'2ms'") {
+		t.Errorf("a length of 1 ms and 1 ns: %v, want 2ms (rounded up: never shorter than asked)", got)
+	}
 	house := postgres.WithHousekeeping(context.Background())
 	if got := postgres.LimitsForTest(house, 0, 0, true); len(got) != 2 || !strings.Contains(got[1], "'600000ms'") {
 		t.Errorf("housekeeping: %v, want a length of 600000ms (ten minutes)", got)

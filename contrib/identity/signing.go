@@ -617,7 +617,7 @@ func (m *Module) Sign(ctx context.Context, claims []byte, typ string) (string, e
 func (m *Module) jwks(w http.ResponseWriter, r *http.Request) {
 	var keys []jose.Public
 	age, err := m.keys.maxAge.Committed(r.Context())
-	seen := false
+	var seen bool // the stored max-age is the one announced: the read-only fetch has the keys
 	if err == nil {
 		err = m.serializable(r.Context(), true, func(tx pgx.Tx) error {
 			var ms int64
