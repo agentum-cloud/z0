@@ -26,12 +26,22 @@ var (
 	ErrOutcomeUnknown = model.ErrOutcomeUnknown
 )
 
-// A TxOption changes how [Serializable] runs its function (Experimental). It is opaque: only [ReadOnlyTx] and [RetryFor] make one.
+// A TxOption changes how [Serializable] runs its function (Experimental). It is opaque: only [ReadOnlyTx], [ReadCommittedTx] and [RetryFor]
+// make one.
 type TxOption struct{ apply func(*postgres.RunOptions) }
 
 // ReadOnlyTx runs the function as REPEATABLE READ READ ONLY: one snapshot for every read of it, no predicate locks, no abort, and a write in
 // it fails in the database. Without it the transaction is SERIALIZABLE.
 func ReadOnlyTx() TxOption { return TxOption{func(o *postgres.RunOptions) { o.ReadOnly = true }} }
+
+// ReadCommittedTx runs the function at READ COMMITTED (Experimental), begun so by name whatever the database's default: for a write that reads
+// nothing it decides by, such as a blind insert of a fresh key or one conditional statement on a row it names, whose WHERE PostgreSQL checks
+// again on the row's latest version. Its caller names the anomaly it rules out and has a test, and a table it writes that a SERIALIZABLE
+// transaction must not read by a predicate is fenced by a test. A deadlock (40P01) is run again as at SERIALIZABLE; PostgreSQL gives no 40001
+// at this level.
+func ReadCommittedTx() TxOption {
+	return TxOption{func(o *postgres.RunOptions) { o.ReadCommitted = true }}
+}
 
 // RetryFor is how long a transaction PostgreSQL cannot serialize (40001, 40P01) is run again, counted from its first run (default: the
 // budget the context carries, a minute for the writes of the app's start, else 2 s, the time a write of a request gets; a deadlock is
@@ -42,8 +52,8 @@ func RetryFor(d time.Duration) TxOption {
 }
 
 // Serializable runs fn in one transaction of pool the way z0 runs a write that decides by reading across rows (Experimental, PostgreSQL only): at
-// SERIALIZABLE (a write that reads nothing it decides by, or a page that writes nothing, chooses its own level: [ReadOnlyTx] is the second; the
-// module names the anomaly each choice rules out), again from the start after a serialization failure or a deadlock (SQLSTATE 40001, 40P01) with
+// SERIALIZABLE (a write that reads nothing it decides by, or a page that writes nothing, chooses its own level: [ReadCommittedTx] and [ReadOnlyTx];
+// the module names the anomaly each choice rules out), again from the start after a serialization failure or a deadlock (SQLSTATE 40001, 40P01) with
 // a short random pause while [RetryFor] lasts,
 // then [ErrContention]; once after a unique or exclusion violation (23505, 23P01), so that the run sees the row the other writer made, and
 // then PostgreSQL's own error; and never again when the answer to COMMIT was lost ([ErrOutcomeUnknown]). Whatever fn writes is in the

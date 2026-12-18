@@ -182,6 +182,15 @@ func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx
 	return m.serializableWithin(ctx, 0, readOnly, fn)
 }
 
+// readCommitted runs fn by [z0.Serializable] at READ COMMITTED ([z0.ReadCommittedTx]): one statement that reads nothing it decides by, or one
+// conditional statement on a row it names (PostgreSQL checks its WHERE again on the row's latest version). A deadlock (40P01) is run again: a
+// token's end or use also runs the deferred trigger identity.session_settle at COMMIT, which locks the session's record after the token row,
+// so a writer that locks the record first and the token after (core's DELETE /sessions/{id}, the prune) can deadlock with it. Each caller
+// names the anomaly its choice rules out and has a test (iso_rc_test.go).
+func (m *Module) readCommitted(ctx context.Context, fn func(pgx.Tx) error) error {
+	return z0.Serializable(ctx, m.pool, fn, z0.ReadCommittedTx())
+}
+
 // startupBudget is the budget of the writes that contend like the start's but are reached outside it (Rewrap, Rotate, the client-id metadata
 // document); the writes of the start have it from its context. PostgreSQL reports a deadlock only after deadlock_timeout
 // (1 s by default), so a budget of 2 s holds one try after the first report. Replicas that start together deadlock on the unique index and each

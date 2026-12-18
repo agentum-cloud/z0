@@ -891,11 +891,12 @@ as its `BEGIN` (no round trip, no session state, so they hold behind a pooler in
   transaction only for Go code between two statements (a compile, a Hook, sealing), which takes milliseconds. It fires for a Hook that calls out, a
   stopped debugger or a starved process: the server ends the session (FATAL 25P03: the write is not committed and the API answers 503 `timeout`,
   as for 25P04 below) and the locks and the old snapshot it held go with it. At 1 s a
-  CPU-throttled pod fails by chance, at 30 s the bound protects little.
+  CPU-throttled pod fails by chance, at 30 s the bound protects little. It replaces, for z0's transactions, the value set on the role or the
+  database, a stricter one too: give a stricter one with `WithIdleInTransactionTimeout`. A value past 24.8 days (an int of milliseconds) is that most.
 - **`transaction_timeout`**, set by `Run` (every write, and the module reads that run at REPEATABLE READ READ ONLY) to the time left to the deadline of
   the request (30 s from the start of a request; the retry budget of a write is inside it); for the app's own background work that no client waits
-  for (the start's declaration, the hourly purge and prune, the erase pass, the file sweep, the outbox runners) it is ten minutes (a bound against a runaway transaction, not against a slow one), or the time left to
-  its deadline when that is shorter; a write of your program that has no deadline and is not that work has none. A try that runs past it is ended by the server
+  for (the start's declaration, a plugin's `Start`, the hourly purge and prune, the erase pass, the file sweep, the outbox runners) it is ten minutes (a bound against a runaway transaction, not against a slow one), or the time left to
+  its deadline when that is shorter, so a `Start` that backfills for longer does it in several transactions; a write of your program that has no deadline and is not that work has none. A deadline past 24.8 days is that most. A try that runs past it is ended by the server
   (FATAL 25P04): the write is not committed, and the API answers 503 `timeout` (a COMMIT it ended is `outcome_unknown`, as any lost answer to COMMIT). Each retry is a
   new transaction with its own. A `View` (a read) has the idle bound and its `statement_timeout`, not this one.
 

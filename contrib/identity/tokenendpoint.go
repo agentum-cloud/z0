@@ -221,27 +221,17 @@ func (m *Module) filterMiss(w http.ResponseWriter, r *http.Request, c *client, q
 	return false
 }
 
-// countMiss counts a token or a code that is no row at all, when the presenter holds no secret of its own: a login's family (no client) by the address
-// ([Module.countNothing]), a public client (its id is public, so any stranger may name it) by the pair (client, address) and by the address, as a
-// failed secret is ([Module.clientFailed]). A confidential client proved a secret and is not counted, as before. It answers 429 over the limit and
-// 503 when it cannot count, and returns false then. A hit is never counted: a real redemption or rotation is never refused for throttling.
+// countMiss counts a token or a code that is no row at all, when the presenter holds no secret of its own: a login's family (no client) and a public
+// client's (its id is public, so any stranger may name it) by the address alone, in the bucket of identity.token.address_rate ([Module.countNothing]).
+// A miss is no failed authentication of the client: counted by the pair (client, address), five a window as a password's, a stranger behind the
+// same address could turn a real user's miss (a refresh token that was erased) into a 429 that a client library backs off on, where invalid_grant
+// starts a new login. A confidential client proved a secret and is not counted, as before. It answers 429 over the limit and 503 when it cannot
+// count, and returns false then. A hit is never counted: a real redemption or rotation is never refused for throttling.
 func (m *Module) countMiss(w http.ResponseWriter, r *http.Request, c *client) bool {
-	switch {
-	case c == nil:
-		return m.countNothing(w, r, "")
-	case c.method != authNone:
+	if c != nil && c.method != authNone {
 		return true
 	}
-	switch _, st, wait := m.clientFailed(r, c.id); st {
-	case clientThrottled:
-		w.Header().Set("Retry-After", retryAfter(wait))
-		oauthError(w, http.StatusTooManyRequests, "temporarily_unavailable")
-	case clientErr:
-		unavailable(w, errors.New("the miss could not be counted"))
-	default:
-		return true
-	}
-	return false
+	return m.countNothing(w, r, "")
 }
 
 func (m *Module) refreshGrant(w http.ResponseWriter, r *http.Request, c *client, f url.Values) {

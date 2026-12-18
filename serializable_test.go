@@ -259,7 +259,8 @@ func TestSerializableLostCommitIsOutcomeUnknownOfZ0(t *testing.T) {
 	}
 }
 
-// ReadOnlyTx is one snapshot that cannot write; the default is SERIALIZABLE; both carry the actor of the context as z0.actor.
+// ReadOnlyTx is one snapshot that cannot write; ReadCommittedTx is READ COMMITTED, a deadlock run again; the default is SERIALIZABLE; each carries
+// the actor of the context as z0.actor.
 func TestSerializableLevelsAndActor(t *testing.T) {
 	t.Parallel()
 	pool := serializablePool(t)
@@ -279,6 +280,19 @@ func TestSerializableLevelsAndActor(t *testing.T) {
 	}
 	if l, ro, a := state(ReadOnlyTx()); l != "repeatable read" || ro != "on" || a != "user-7" {
 		t.Errorf("a read: %s %s actor %q", l, ro, a)
+	}
+	if l, ro, a := state(ReadCommittedTx()); l != "read committed" || ro != "off" || a != "user-7" {
+		t.Errorf("a write that reads nothing it decides by: %s %s actor %q", l, ro, a)
+	}
+	// a deadlock at READ COMMITTED (a deferred trigger locks a second row at COMMIT) is run again, as at SERIALIZABLE
+	runs := 0
+	if err := Serializable(ctx, pool, func(pgx.Tx) error {
+		if runs++; runs == 1 {
+			return &pgconn.PgError{Code: "40P01"}
+		}
+		return nil
+	}, ReadCommittedTx()); err != nil || runs != 2 {
+		t.Errorf("a deadlock at READ COMMITTED: %v after %d runs, want nil after 2", err, runs)
 	}
 	err := Serializable(ctx, pool, func(tx pgx.Tx) error {
 		_, e := tx.Exec(ctx, `CREATE TABLE zz (x int)`)

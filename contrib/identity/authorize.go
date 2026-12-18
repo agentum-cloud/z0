@@ -243,9 +243,12 @@ func busyPage(w http.ResponseWriter, err error) {
 }
 
 // storeRequest keeps the request. window, when not nil, is the age in seconds past which a login does not answer it (not_before is now minus it).
+// A blind INSERT of a fresh digest at READ COMMITTED: it reads nothing, so there is no read-then-write anomaly to rule out (the request was checked
+// before, and issueCode reads the client and the redirect address again in its own transaction). No SERIALIZABLE transaction reads auth_request
+// but by its digest or by the prune's expires_at <= now(), which a fresh row never matches (TestAuthRequestIsReadByDigestOrByThePruneOnly).
 func (m *Module) storeRequest(ctx context.Context, a areq, window *float64) (id string, err error) {
 	id = randomID(32)
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+	err = m.readCommitted(ctx, func(tx pgx.Tx) error {
 		_, e := tx.Exec(ctx, `INSERT INTO auth_request (digest, client_id, redirect_uri, scopes, audience, code_challenge, state, nonce, expires_at,
 				prompt_none, reconsent, not_before, max_age, hint_sub, acr_mfa)
 			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), now() + $9::float8 * interval '1 second',

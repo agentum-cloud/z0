@@ -463,6 +463,9 @@ func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended
 	if found, err := m.hasRow(ctx, tokenRead, digest); err != nil || !found { // no such token: no transaction (answered 200 and counted by the caller, RFC 7009 2.2)
 		return false, err
 	}
+	// SERIALIZABLE, never lower: at READ COMMITTED the family's end (revokeFamily, by family) misses the successor a concurrent rotation inserts,
+	// and the family keeps a live row after a 200 (W6-ISO part 2, I3).
+	// Law: Tokens.rc_family_end_misses_successor
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		ended = false
 		var owner *string

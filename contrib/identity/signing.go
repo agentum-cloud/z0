@@ -409,7 +409,8 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 // that reads its keys, so an answer that announced a value is preceded by the sight of it; addNextKey and rotateKey ask too. The trigger of
 // signing_keys reads the row (the value last seen and the horizon) to give a next key its not_before and to hold a rotate. The first
 // sight (the table is new) starts the horizon at now plus the value seen: the answers sent before the table existed announced it too.
-// The one row is written only when the value changes. It runs in tx.
+// The one row is written only when the value changes. It runs in tx, which must be SERIALIZABLE and read the keys a fetch lists: the read-only
+// fetch of jwks relies on it, and it is the one writer of the row (TestEveryWriterOfTheHorizonIsSerializableAndReadsTheKeys).
 func (m *Module) horizon(ctx context.Context, tx pgx.Tx, age time.Duration) (err error) {
 	ms := age.Milliseconds()
 	var seen int64
@@ -606,10 +607,36 @@ func (m *Module) Sign(ctx context.Context, claims []byte, typ string) (string, e
 // jwks serves the public keys. A client may cache it for the setting identity.keys.jwks_max_age; the ETag is the digest of the body. The
 // stored value (its one row, not this instance's snapshot) is seen before it is announced, a 304 included (the 304 renews the client's
 // answer for the max-age it gives), in the transaction that reads the keys: a key committed after that read waits for the value seen.
+//
+// When the stored value is the one announced, the fetch writes nothing: the horizon row and the keys are read in ONE REPEATABLE READ READ ONLY
+// snapshot (no predicate lock, no abort; a public GET adds no SERIALIZABLE committer). Otherwise the SERIALIZABLE transaction writes the horizon
+// and then reads the keys. The read-only fetch is sound because every writer of signing_horizon is SERIALIZABLE and reads the keys a fetch lists
+// (this fetch's second branch, addNextKey and rotateKey, each through horizon), and every key insert reads the horizon in its transaction (the
+// trigger signing_key_life): a create that read the old horizon and a horizon write that missed the create's key cannot both commit, so no
+// snapshot sees the new horizon without that key (TestEveryWriterOfTheHorizonIsSerializableAndReadsTheKeys).
 func (m *Module) jwks(w http.ResponseWriter, r *http.Request) {
 	var keys []jose.Public
 	age, err := m.keys.maxAge.Committed(r.Context())
+	seen := false
 	if err == nil {
+		err = m.serializable(r.Context(), true, func(tx pgx.Tx) error {
+			var ms int64
+			switch e := tx.QueryRow(r.Context(), `SELECT max_age_ms FROM signing_horizon`).Scan(&ms); {
+			case errors.Is(e, pgx.ErrNoRows):
+				seen = false
+				return nil
+			case e != nil:
+				return e
+			}
+			if seen = ms == age.Milliseconds(); !seen {
+				return nil
+			}
+			var e error
+			keys, e = keysIn(r.Context(), tx)
+			return e
+		})
+	}
+	if err == nil && !seen {
 		err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
 			if err := m.horizon(r.Context(), tx, age); err != nil {
 				return err

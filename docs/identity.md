@@ -273,7 +273,7 @@ An invitation asks a person to prove an address: they get a mailed token, and th
 
 ## Throttle
 
-A request of `/token` (a refused refresh) or `/revoke` (one that ends nothing) that names no client is counted by the address, in one bucket the two share: `identity.token.address_rate` (setting: 1000 per `identity.throttle.window` by default, 10 to 100000, live); past it the refusal is 429, and a request that refreshes or revokes is never refused. Every attempt of a password route is counted before the password is checked, a good one too: a pair (email, address) 5 per 15 minutes, an address 50 per 15 minutes, an
+A request of `/token` (a refused refresh) or `/revoke` (one that ends nothing) that names no client, and a refresh token or a code of a public client at `/token` that is no row at all, is counted by the address, in one bucket the two share: `identity.token.address_rate` (setting: 1000 per `identity.throttle.window` by default, 10 to 100000, live); past it the refusal is 429, and a request that refreshes or revokes is never refused. Every attempt of a password route is counted before the password is checked, a good one too: a pair (email, address) 5 per 15 minutes, an address 50 per 15 minutes, an
 account 100 per hour (charged only for an attempt that passed the first two). Sends of a code are limited per pair (5 per hour), per email (20 per hour) and per address (50
 per 15 minutes), and a guess at a code per pair (5). The address is `RemoteAddr`; behind a proxy set `Config.TrustedProxies`, or every client shares one. A refused attempt costs no
 hash, but still writes rows, so put an ordinary rate limiter in front of the routes.

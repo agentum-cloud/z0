@@ -28,6 +28,9 @@ func (s *Store) ClaimForTest(ctx context.Context, tx pgx.Tx, runner, handler str
 // ClaimSQLForTest is the statement of Claim, with its parameters $1 runner, $2 lease end, $3 now, $4 handler, $5 the instance.
 func ClaimSQLForTest() string { return claimSQL }
 
+// ChunkInsertForTest is the statement of a chunk of Files.Put, with its parameters $1 the file id, $2 the sequence and $3 the bytes.
+func ChunkInsertForTest() string { return chunkInsert }
+
 // InstanceForTest is the id of the instance of s in z0_outbox_instances.
 func (s *Store) InstanceForTest() string { return s.instance }
 

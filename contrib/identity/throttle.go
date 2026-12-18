@@ -38,8 +38,10 @@ type keyed struct {
 // READ COMMITTED, committed (no read, a fresh UUID v4 id: nothing to conflict with, [throttle.autocommit]), and then a read-only count of the rows of each key in the window
 // `at >= now() - window` (closed: an attempt exactly one window old still counts). The attempt is admitted iff every count is at most
 // the limit; a count that fails refuses (fail closed). The caller verifies a password only after an admission, so at most the limit
-// are verified under any interleaving: the k-th row to commit is counted by every count that starts after it, its own included. The
-// success of a login writes nothing here and reads nothing here.
+// are verified under any interleaving: the k-th row to commit is counted by every count that starts after it, its own included. A
+// success takes back only the rows its own attempt inserted, by their ids, after its verification ([throttle.forgive]); a failure never
+// takes a row back, so at most the limit of attempts that no forgive took back are admitted.
+// Law: Throttle.unforgiven_at_most_L
 type throttle struct{ m *Module }
 
 // countAttempts reads the newest limit+1 rows of a key inside the window, newest first, with the seconds each has left. The window is

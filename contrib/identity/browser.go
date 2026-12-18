@@ -40,8 +40,11 @@ const browserSQL = `SELECT t.actor_id::text, t.auth_time, t.amr, t.principal_kin
 
 // touchSQL writes the use of a browser session ($1 its digest) only while it is live under the idle limit ($2) read in the use's own transaction:
 // a session that timed out between the read and the write, or whose limit was lowered, is not revived. The trigger identity.session_settle writes the
-// record's last use in the same transaction.
+// record's last use in the same transaction. It runs at READ COMMITTED: session_live reads users at the statement's snapshot, and every writer
+// that takes a session's liveness through users (a disable, end_sessions, a reset: users_cut_tokens) also ends its token row, which the touch
+// waits for and reads again at its latest version, so a touch blocked by such an end writes nothing.
 // Law: IdentityPredicates.touch_unchecked_revives
+// Law: IdentityPredicates.touch_rc_check_sound
 const touchSQL = `UPDATE token t SET used_at = now() WHERE t.digest = $1 AND t.kind = 'browser' AND identity.session_live(t, $2)`
 
 // endBrowserSQL is the ONE end of a browser session by its digest ($1): a logout, and a login that replaces the session of the request.
@@ -74,7 +77,7 @@ func (m *Module) browser(r *http.Request) (bs bsession, ok bool, err error) {
 	}
 	if stale {
 		var used bool
-		if e := m.serializable(ctx, false, func(tx pgx.Tx) error {
+		if e := m.readCommitted(ctx, func(tx pgx.Tx) error {
 			tag, e := tx.Exec(ctx, touchSQL, bs.digest, m.idle(ctx))
 			used = tag.RowsAffected() == 1
 			return e

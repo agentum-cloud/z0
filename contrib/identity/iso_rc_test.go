@@ -1,0 +1,396 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
+)
+
+// W6-ISO part 2 (inventory I5, I7, I20): the logout, the touch of a browser session and the store of an authorization request run at READ
+// COMMITTED, each one statement that reads nothing it decides by, or re-checks its row on the row's latest version.
+
+// waitingOn returns once a backend of pool's database waits for a lock; it fails when done ends first (the statement under test did not wait).
+func waitingOn(t *testing.T, pool *pgxpool.Pool, done <-chan struct{}) {
+	t.Helper()
+	for deadline := time.Now().Add(pgtest.Patience); ; time.Sleep(10 * time.Millisecond) {
+		var n int
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		select {
+		case <-done:
+			t.Fatal("it ended without waiting for the row's lock")
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nothing waits for the row's lock")
+		}
+	}
+}
+
+// heldTx begins a transaction at iso on pool, runs q in it and leaves it open; it answers the transaction's now(). The test commits it.
+func heldTx(t *testing.T, pool *pgxpool.Pool, iso pgx.TxIsoLevel, q string, args ...any) (pgx.Tx, time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: iso})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	var at time.Time
+	if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if ct, err := tx.Exec(ctx, q, args...); err != nil || ct.RowsAffected() == 0 {
+		t.Fatalf("%s: %d rows, %v", q, ct.RowsAffected(), err)
+	}
+	return tx, at
+}
+
+// endedAt is the instant the browser token of digest was ended (zero while it is live).
+func endedAt(t *testing.T, pool *pgxpool.Pool, digest string) (at time.Time) {
+	t.Helper()
+	var ended *time.Time
+	if err := pool.QueryRow(context.Background(), `SELECT deleted_at FROM token WHERE digest = $1`, digest).Scan(&ended); err != nil {
+		t.Fatal(err)
+	}
+	if ended != nil {
+		at = *ended
+	}
+	return at
+}
+
+// signOutOf runs the logout of the browser that holds cookie: its status and whether the page says signed out.
+func signOutOf(m *Module, cookie string) (int, bool) {
+	w := httptest.NewRecorder()
+	m.signOut(w, withCookie(cookie), logoutReq{})
+	return w.Code, strings.Contains(w.Body.String(), "You are signed out")
+}
+
+// Each runs at READ COMMITTED, named by its BEGIN (the database's default is serializable here): a trigger notes the level of every write of
+// token and auth_request.
+func TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the test changes a setting of the database and adds a trigger
+	m, pool, _ := pm(t)
+	ctx := context.Background()
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	for _, q := range []string{
+		`DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET default_transaction_isolation = serializable', current_database()); END $$`,
+		`CREATE TABLE identity.iso_log (op text, iso text)`,
+		`CREATE FUNCTION identity.iso_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			INSERT INTO identity.iso_log VALUES (TG_TABLE_NAME || ' ' || TG_OP, current_setting('transaction_isolation')); RETURN NULL; END $$`,
+		`CREATE TRIGGER iso_note AFTER UPDATE ON token FOR EACH ROW EXECUTE FUNCTION identity.iso_note()`,
+		`CREATE TRIGGER iso_note AFTER INSERT ON auth_request FOR EACH ROW EXECUTE FUNCTION identity.iso_note()`,
+	} {
+		exec(t, pool, q)
+	}
+	pool.Reset() // the new connections take the database's default
+	step := func(name string, fn func()) {
+		t.Helper()
+		exec(t, pool, `DELETE FROM identity.iso_log`)
+		fn()
+		rows, err := pool.Query(ctx, `SELECT op, iso FROM identity.iso_log`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ops, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ Op, Iso string }])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ops) == 0 {
+			t.Errorf("%s wrote nothing", name)
+		}
+		for _, o := range ops {
+			if o.Iso != "read committed" {
+				t.Errorf("%s: a %s ran at %s, want read committed", name, o.Op, o.Iso)
+			}
+		}
+	}
+	cookie, d, _ := browserOf(t, m, uid)
+	exec(t, pool, `UPDATE token SET used_at = now() - interval '90 seconds' WHERE digest = $1`, d)
+	step("the touch", func() {
+		if _, live, err := m.browser(withCookie(cookie)); !live || err != nil {
+			t.Fatalf("the touch: live %v, %v", live, err)
+		}
+	})
+	step("the logout", func() {
+		if code, out := signOutOf(m, cookie); code != 200 || !out || endedAt(t, pool, d).IsZero() {
+			t.Fatalf("the logout: %d %v", code, out)
+		}
+	})
+	step("the store of a request", func() {
+		if _, err := m.storeRequest(ctx, areq{client: "c-1", redirect: "https://app.example.com/cb", scopes: []string{"openid"}, audience: []string{"https://api.example.com"}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// Anomaly ruled out (Logout Go-must 3, SessionAsk.ends_keep_cut): a session ended twice, or a logout that fails because another end raced it. In
+// both orders against an end of the user's sessions (a mark: users_cut_tokens, at SERIALIZABLE), both commit: a logout blocked by the mark
+// reads the row again at its latest version, finds it ended, writes nothing and answers signed out; a mark blocked by the logout runs again
+// (40001) and ends what is left. The token is ended once, by the first to commit.
+func TestALogoutRacingAnEndOfTheSessionEndsItOnce(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	const mark = `UPDATE users SET sessions_valid_after = now() WHERE id = $1`
+
+	t.Run("the end first", func(t *testing.T) {
+		cookie, d, fam := browserOf(t, m, uid)
+		end, at := heldTx(t, pool, pgx.Serializable, mark, uid)
+		done := make(chan struct{})
+		var code int
+		var out bool
+		go func() { defer close(done); code, out = signOutOf(m, cookie) }()
+		waitingOn(t, pool, done)
+		if err := end.Commit(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		if code != 200 || !out {
+			t.Fatalf("a logout that waited for the end: %d, want 200 signed out", code)
+		}
+		if got := endedAt(t, pool, d); !got.Equal(at) || !recordEnded(t, pool, fam) {
+			t.Errorf("the token ended at %v, want the end's %v (the logout writes nothing); record ended %v", got, at, recordEnded(t, pool, fam))
+		}
+	})
+
+	t.Run("the logout first", func(t *testing.T) {
+		_, d, fam := browserOf(t, m, uid)
+		logout, at := heldTx(t, pool, pgx.ReadCommitted, endBrowserSQL, d)
+		done := make(chan struct{})
+		var err error
+		go func() {
+			defer close(done)
+			err = m.serializable(context.Background(), false, func(tx pgx.Tx) error { _, e := tx.Exec(context.Background(), mark, uid); return e })
+		}()
+		waitingOn(t, pool, done)
+		if err := logout.Commit(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		if err != nil {
+			t.Fatalf("an end that waited for the logout: %v", err)
+		}
+		if got := endedAt(t, pool, d); !got.Equal(at) || !recordEnded(t, pool, fam) {
+			t.Errorf("the token ended at %v, want the logout's %v; record ended %v", got, at, recordEnded(t, pool, fam))
+		}
+	})
+}
+
+// Anomaly ruled out (SessionAsk.ends_keep_cut): an end that undoes an issue. A logout of the old session, open while a login of the same user
+// issues a new one, ends the old family only: both commit, and the new session is live.
+func TestALogoutRacingALoginOfTheSameUserEndsOnlyTheOld(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	_, old, oldFam := browserOf(t, m, uid)
+	logout, _ := heldTx(t, pool, pgx.ReadCommitted, endBrowserSQL, old)
+	type login struct {
+		cookie string
+		err    error
+	}
+	issued := make(chan login, 1)
+	go func() { // the login of the pages (browserOf), with no t in this goroutine
+		write, set := m.newBrowser(httptest.NewRequest("GET", "/", nil))
+		err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(dtx z0.Tx) error { return write(dtx, uid, []string{amrPassword}) })
+		w := httptest.NewRecorder()
+		set(w)
+		var l login
+		for _, c := range w.Result().Cookies() {
+			if c.Name == cookieSession {
+				l.cookie = c.Value
+			}
+		}
+		l.err = err
+		issued <- l
+	}()
+	var cookie string
+	select {
+	case l := <-issued:
+		if l.err != nil {
+			t.Fatal(l.err)
+		}
+		cookie = l.cookie
+	case <-time.After(pgtest.Patience):
+		t.Fatal("the login waited for the logout of another session")
+	}
+	if err := logout.Commit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if endedAt(t, pool, old).IsZero() || !recordEnded(t, pool, oldFam) {
+		t.Error("the old session is live after its logout")
+	}
+	if _, live, err := m.browser(withCookie(cookie)); !live || err != nil {
+		t.Errorf("the new session after the logout of the old one: live %v, %v", live, err)
+	}
+}
+
+// Anomaly ruled out (IdentityPredicates.touch_rc_check_sound): a use that revives a session an end has just ended. The touch reads users at its
+// statement's snapshot, but every writer that ends a session through users ends its token row too: a touch blocked on that row by an
+// uncommitted end_sessions (the mark), which then commits, checks session_live again on the row's latest version, writes nothing, and the
+// session is not live.
+func TestATouchBlockedByAnEndWritesNothing(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	cookie, d, _ := browserOf(t, m, uid)
+	exec(t, pool, `UPDATE token SET used_at = now() - interval '90 seconds' WHERE digest = $1`, d)
+	var before time.Time
+	if err := pool.QueryRow(context.Background(), `SELECT used_at FROM token WHERE digest = $1`, d).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	end, _ := heldTx(t, pool, pgx.Serializable, `UPDATE users SET sessions_valid_after = now() WHERE id = $1`, uid)
+	done := make(chan struct{})
+	var live bool
+	var err error
+	go func() { defer close(done); _, live, err = m.browser(withCookie(cookie)) }()
+	waitingOn(t, pool, done)
+	if err := end.Commit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if live || err != nil {
+		t.Fatalf("a touch that waited for the end: live %v, %v", live, err)
+	}
+	var after time.Time
+	if err := pool.QueryRow(context.Background(), `SELECT used_at FROM token WHERE digest = $1`, d).Scan(&after); err != nil || !after.Equal(before) {
+		t.Errorf("the touch wrote the use of an ended session: %v, was %v (%v)", after, before, err)
+	}
+}
+
+// The logout's end also runs identity.session_settle at its COMMIT (a deferred trigger), which locks the session's record after the token row;
+// a writer that locks the record first and the token after deadlocks with it (40P01). The logout is the victim here (the other one waits ten
+// seconds before it looks for a deadlock), and is run again: it answers signed out, not 503, once the other one has committed.
+func TestALogoutThatDeadlocksIsRunAgain(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	ctx := context.Background()
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	cookie, d, fam := browserOf(t, m, uid)
+	other, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = other.Rollback(ctx) })
+	if _, err := other.Exec(ctx, `SET LOCAL deadlock_timeout = '10s'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Exec(ctx, `UPDATE sessions SET last_used_at = now() WHERE id = $1::uuid`, fam); err != nil { // the record first
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	var code int
+	var out bool
+	go func() { defer close(done); code, out = signOutOf(m, cookie) }()
+	waitingOn(t, pool, done) // the logout's settle waits for the record
+	otherDone := make(chan error, 1)
+	go func() { // then the token, which the logout holds: a cycle
+		_, err := other.Exec(ctx, `UPDATE token SET used_at = now() WHERE digest = $1`, d)
+		if err == nil {
+			err = other.Commit(ctx)
+		}
+		otherDone <- err
+	}()
+	if err := <-otherDone; err != nil {
+		var pe *pgconn.PgError
+		if errors.As(err, &pe) && pe.Code == "40P01" {
+			t.Fatalf("the other writer was the deadlock's victim, not the logout: %v", err)
+		}
+		t.Fatal(err)
+	}
+	<-done
+	if code != 200 || !out {
+		t.Fatalf("a logout that was a deadlock's victim: %d, want 200 signed out (run again)", code)
+	}
+	if endedAt(t, pool, d).IsZero() || !recordEnded(t, pool, fam) {
+		t.Error("the session is live after the logout ran again")
+	}
+}
+
+// authRequestSQL is what a statement may read of auth_request: by its digest, the blind insert's column list, or the prune's expiry.
+var authRequestSQL = regexp.MustCompile(`^(?:INTO auth_request \(digest,|(?:FROM|UPDATE) auth_request (?:SET consumed_at = now\(\) )?WHERE digest = \$1\b|FROM auth_request WHERE expires_at <= now\(\)$)`)
+
+// Fence (I7, OAuth Go-must): storeRequest inserts at READ COMMITTED, so no SERIALIZABLE transaction may read auth_request by a predicate a fresh
+// row can match (PostgreSQL would not see the conflict with a READ COMMITTED writer). Every statement of the module that names the table reads it
+// by its digest (the consume, the peek), inserts it, or is the prune's DELETE … WHERE expires_at <= now(), which a row younger than its life never
+// matches. Core never reads the table but by id (an erase of a deleted row; the prune deletes them for good, so there are none).
+func TestAuthRequestIsReadByDigestOrByThePruneOnly(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(x ast.Node) bool {
+			lit, ok := x.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			s, err := strconv.Unquote(lit.Value)
+			if err != nil || !strings.Contains(s, " ") { // a statement, not the resource's name
+				return true
+			}
+			s = strings.Join(strings.Fields(s), " ")
+			for i := strings.Index(s, "auth_request"); i >= 0; i = next(s, i) {
+				n++
+				kw := strings.Fields(s[:i]) // the keyword before the table: FROM, INTO, UPDATE
+				if len(kw) == 0 || !authRequestSQL.MatchString(kw[len(kw)-1]+" "+s[i:]) {
+					t.Errorf("%s: a statement reads auth_request by something else than its digest or the prune's expiry: %s", path, s)
+				}
+			}
+			return true
+		})
+	}
+	if n < 4 { // the insert, the peek, the two consumes and the prune
+		t.Fatalf("the scan found %d statements on auth_request: it finds nothing", n)
+	}
+	sql, err := os.ReadFile("identity.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sql), "auth_request") {
+		t.Error("identity.sql names auth_request: the fence above does not read its functions")
+	}
+}
+
+// next is the index of the next "auth_request" in s after the one at i, -1 for none.
+func next(s string, i int) int {
+	j := strings.Index(s[i+1:], "auth_request")
+	if j < 0 {
+		return -1
+	}
+	return i + 1 + j
+}

@@ -1,4 +1,4 @@
-# s3storage: the files of a z0 app in S3 or MinIO
+# s3storage: the files of a z0 app in an S3-compatible service
 
 ```go
 s, err := s3storage.New(ctx, s3storage.Config{Bucket: "files"})
@@ -13,7 +13,8 @@ claim and the sweep stay in `z0_files`, and the core's file semantics do not cha
 
 - **AWS**: `Config{Bucket: "files", Region: "eu-central-1"}`. The bucket must exist; the credentials need `s3:GetObject`,
   `s3:PutObject`, `s3:DeleteObject` and `s3:ListBucket` on it. `New` checks the bucket once and fails fast.
-- **MinIO or another S3 service**: `Config{Bucket: "files", Endpoint: "https://minio.example.com", PathStyle: true}`. The
+- **Another S3-compatible service**: `Config{Bucket: "files", Endpoint: "https://s3.example.com", PathStyle: true}`. The tests
+  of this module run against Versity Gateway; AWS and MinIO are not tested. The
   endpoint is a scheme, a host and a port (no path, query or fragment) and must be `https`, except for a loopback host
   (`http://127.0.0.1:9000`), and holds no user name or password. `AWS_ENDPOINT_URL` and `AWS_ENDPOINT_URL_S3`, which the AWS SDK
   reads when `Endpoint` is empty, are held to the same rule.

@@ -119,7 +119,9 @@ type Plugin struct {
 	Storage Storage
 	// Start runs once after the store is open and the seeds are in force, and before the app serves or delivers a message (Experimental).
 	// Its context is [App.Context]'s, so it may call [Do], and it carries the start's retry budget (a minute, not a request's 2 s): a module
-	// must not keep it for work after the start, which would get the minute too. An error stops the start: New and Run return it. Given by several plugins, in
+	// must not keep it for work after the start, which would get the minute too. Each transaction under it is the app's background work: at most
+	// ten minutes long (transaction_timeout, docs/schema.md "Operations: the timeouts of the role"), so a backfill longer than that is done in
+	// several transactions. An error stops the start: New and Run return it. Given by several plugins, in
 	// the order given. The start checks of the Needs of the handlers run first.
 	Start func(ctx context.Context) error
 	// SQL is the plugin's one SQL file (Experimental): the functions and triggers its rules need where a Hook cannot hold them (a rule that its

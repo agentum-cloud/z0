@@ -13,18 +13,29 @@ import (
 
 var _ model.FileStore = (*Store)(nil)
 
-// NewFile writes the row of an upload pending, with no bytes: the chunks and the sum come after.
+// readCommitted runs fn as one transaction at READ COMMITTED: Run with RunOptions.ReadCommitted, a deadlock run again, the refusals mapped. The
+// statements of an upload (NewFile, a chunk of Files.Put, StoreFile, DropFile) and the wipe (Files.Delete) run in it, one statement each; the
+// claim, the release, the doom and DeleteDoomed stay SERIALIZABLE. A SERIALIZABLE transaction reads z0_files only by id or by the sweep's age,
+// which no fresh row matches (TestNoSerializableReadOfTheFilesMatchesAFreshRow).
+// Law: Files.stale_put_outlives_wipe
+func (s *Store) readCommitted(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	return s.runWith(ctx, RunOptions{ReadCommitted: true}, fn)
+}
+
+// NewFile writes the row of an upload pending, with no bytes: the chunks and the sum come after. A blind insert of a fresh id (UUID v4), at
+// READ COMMITTED: it reads nothing, so there is no read-then-write anomaly to rule out.
 func (s *Store) NewFile(ctx context.Context, f model.FileRow) error {
-	return s.run(ctx, func(tx pgx.Tx) error {
+	return s.readCommitted(ctx, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO z0_files (id, name, content_type, size, sha256, created_by, created_at, state) VALUES ($1, $2, $3, 0, '', $4, $5, 'pending')`,
 			f.ID, f.Name, f.ContentType, f.CreatedBy, f.CreatedAt)
 		return err
 	})
 }
 
-// StoreFile sets the row stored, only while it is pending.
+// StoreFile sets the row stored, only while it is pending: one conditional UPDATE of its own row at READ COMMITTED, whose WHERE PostgreSQL checks
+// again on the row's latest version, so a StoreFile that waited for a doom of the row finds it doomed and writes nothing (ErrFileNotPending).
 func (s *Store) StoreFile(ctx context.Context, id string, size int64, sum string) error {
-	return s.run(ctx, func(tx pgx.Tx) error {
+	return s.readCommitted(ctx, func(tx pgx.Tx) error {
 		ct, err := tx.Exec(ctx, `UPDATE z0_files SET state = 'stored', size = $2, sha256 = $3 WHERE id = $1 AND state = 'pending'`, id, size, sum)
 		if err == nil && ct.RowsAffected() == 0 {
 			err = model.ErrFileNotPending
@@ -33,9 +44,10 @@ func (s *Store) StoreFile(ctx context.Context, id string, size int64, sum string
 	})
 }
 
-// DropFile deletes the row; its chunks go with it (the foreign key cascades).
+// DropFile deletes the row; its chunks go with it (the foreign key cascades). It is the undo of a failed upload only, its own row by id: one
+// statement at READ COMMITTED.
 func (s *Store) DropFile(ctx context.Context, id string) error {
-	return s.run(ctx, func(tx pgx.Tx) error {
+	return s.readCommitted(ctx, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM z0_files WHERE id = $1`, id)
 		return err
 	})

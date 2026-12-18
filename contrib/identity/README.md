@@ -250,12 +250,15 @@ Each attempt writes one row per key to `identity.attempt` in a statement of its 
 counts the rows of each key in the window (`at >= now() - window`, closed); the attempt is admitted iff the count is at most the limit, so
 under any interleaving at most the limit are judged. Keys: (email, address) 5 per 15 minutes; address 50 per 15 minutes (an IPv4 address as is,
 an IPv6 cut to its /64); account 100 per hour, charged only for an attempt that passed the first two, so a stranger already refused
-cannot use up the owner's budget. A refused attempt costs no hash; a good login is counted like a bad one (the row is written before the password is known: 5 logins per 15 minutes for one email and address, a sixth is a 429), and after it the success writes and reads nothing more here. The two reads of a login (the count and the account) are `REPEATABLE READ READ ONLY`: one snapshot, taken after the insert committed, and they wait for nothing (a
+cannot use up the owner's budget. A refused attempt costs no hash; a good login is counted like a bad one while it is judged (the row is written before the password is known), and once its password is verified the success deletes the rows it wrote, by their ids (one statement at `READ COMMITTED`): a success is not counted, and a failure never takes a row back. The two reads of a login (the count and the account) are `REPEATABLE READ READ ONLY`: one snapshot, taken after the insert committed, and they wait for nothing (a
 `DEFERRABLE` read would wait for every open serializable write of the whole server, and a `SERIALIZABLE` one would fill PostgreSQL's SSI conflict pool under a flood).
 The module chooses the isolation of each transaction for its case, and each choice names the anomaly it rules out and has a test. A write that decides by
 reading across rows (an issue of tokens, a redemption or rotation, a revoke, a sign-up, a credential change: they read the table of session, the
 family, the grant, the user) is `SERIALIZABLE`, retried after a serialization failure or a deadlock and once after a unique or exclusion violation. A
-page or a count that writes nothing (this count, `GET /account`) is `REPEATABLE READ READ ONLY`. A token, a code or a key that is no row at all (a
+page or a count that writes nothing (this count, `GET /account`, and `GET /jwks` when the max-age it announces is the one last seen) is `REPEATABLE READ READ ONLY`.
+A write that reads nothing it decides by is `READ COMMITTED`, begun by name and run again after a deadlock: the logout (one end of the session's
+token by its digest), the touch of a browser session (one conditional update that re-checks the session on the row's latest version) and the
+store of an authorization request (a blind insert of a fresh digest). A token, a code or a key that is no row at all (a
 guess) begins no transaction: one point read says so, and the miss is counted. The writes of this table run below `SERIALIZABLE`: the insert, the delete that takes a success's rows back and the prune each run
 as one statement at `READ COMMITTED`, with `synchronous_commit` on for the insert. The insert reads nothing, so there is no read-then-write anomaly
 for `SERIALIZABLE` to rule out, and run at `SERIALIZABLE` a flood of them made PostgreSQL abort other users' writes as pivots (40001) while a long

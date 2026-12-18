@@ -503,6 +503,8 @@ type Principal struct {
 
 func PrincipalFrom(ctx context.Context) (Principal, bool)
 
+func ReadCommittedTx() TxOption
+
 func ReadOnlyTx() TxOption
 
 type Reader = model.Reader

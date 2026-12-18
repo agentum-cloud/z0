@@ -68,7 +68,7 @@ func newThrottleSettings() throttleSettings {
 		window:   dur("identity.throttle.window", "The window of the attempts of a pair of an email and an address.", 15*time.Minute, time.Minute, day),
 		revokeRate: num("identity.revoke.rate", "How many revocations (POST /revoke, every attempt counted, a good one too) one client may make from one address within identity.throttle.window; an address may make ten times as many (RFC 7009 5).",
 			100, 1, 100000),
-		addressRate: num("identity.token.address_rate", "How many requests that name no client and end or refresh nothing (a refused refresh at POST /token, a POST /revoke of no live token) one address may make within identity.throttle.window, the two routes together; one that refreshes or revokes is never refused.",
+		addressRate: num("identity.token.address_rate", "How many requests that name no client and end or refresh nothing (a refused refresh at POST /token, a POST /revoke of no live token), and token or code misses of a public client at POST /token, one address may make within identity.throttle.window, the two routes together; one that refreshes or revokes is never refused.",
 			1000, 10, 100000),
 		// at most 100 (NIST SP 800-63B 5.2.2)
 		maxFailures: num("identity.mfa.max_failures", "How many authenticator (TOTP) codes of one person may be wrong before no authenticator code is judged any more (RFC 4226 7.2). The count halves for every full hour since the last wrong code (a locked factor admits about half of this many more tries an hour); a right authenticator code keeps it and a recovery code clears it at once.",

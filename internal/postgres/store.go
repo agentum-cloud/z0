@@ -8,7 +8,9 @@
 // default. A read (Store.View) and a write that decides nothing, such as a count, run at REPEATABLE READ READ ONLY (Run with
 // RunOptions.ReadOnly). A write that reads nothing it decides by runs at READ COMMITTED (Store.ReadCommitted, RunOptions.ReadCommitted):
 // the claim, the end and the purge of z0_outbox rows, Requeue and Discard, and the heartbeat, the leave and the prune of the registry
-// z0_outbox_instances; no SERIALIZABLE transaction reads either table, and a test keeps it so. Every transaction Run and View begin also
+// z0_outbox_instances; no SERIALIZABLE transaction reads either table, and a test keeps it so. The statements of an upload run there too (the
+// pending row, each chunk under FOR SHARE of its file row, the stored update, the undo and the wipe): a SERIALIZABLE transaction reads z0_files
+// only by id or by the sweep's age, which no fresh row matches (TestNoSerializableReadOfTheFilesMatchesAFreshRow). Every transaction Run and View begin also
 // carries two bounds, local to the transaction (so they hold behind a pooler): idle_in_transaction_session_timeout and
 // transaction_timeout (see Run).
 package postgres
@@ -18,6 +20,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -70,12 +73,13 @@ const (
 
 // limits are the two server-side bounds of a transaction, as set_config(..., true) calls for withActor's BEGIN: the idle time inside it, and, when
 // withLength, its whole length: timeout when that is positive, else the time left to the deadline of ctx (a request: it ends with its client) or
-// HousekeepingTimeout under [WithHousekeeping], whichever is shorter, else none. A length of 0 would turn the timeout off, so the least is 1 ms.
+// HousekeepingTimeout under [WithHousekeeping], whichever is shorter, else none. A length of 0 would turn the timeout off, so the least is 1 ms;
+// both settings are an int of milliseconds, so the most is maxBound (24.8 days): a longer one would fail the BEGIN with 22023.
 func limits(ctx context.Context, idle, timeout time.Duration, withLength bool) []string {
 	if idle <= 0 {
 		idle = DefaultIdleInTransaction
 	}
-	sets := []string{fmt.Sprintf("set_config('idle_in_transaction_session_timeout', '%dms', true)", max(idle.Milliseconds(), 1))}
+	sets := []string{fmt.Sprintf("set_config('idle_in_transaction_session_timeout', '%dms', true)", min(max(idle.Milliseconds(), 1), maxBound))}
 	if !withLength {
 		return sets
 	}
@@ -93,8 +97,11 @@ func limits(ctx context.Context, idle, timeout time.Duration, withLength bool) [
 	if !bounded {
 		return sets
 	}
-	return append(sets, fmt.Sprintf("set_config('transaction_timeout', '%dms', true)", max((bound+time.Millisecond-1)/time.Millisecond, 1)))
+	return append(sets, fmt.Sprintf("set_config('transaction_timeout', '%dms', true)", min(max(int64((bound+time.Millisecond-1)/time.Millisecond), 1), maxBound)))
 }
+
+// maxBound is the largest value, in milliseconds, of idle_in_transaction_session_timeout and transaction_timeout: an int of PostgreSQL.
+const maxBound = math.MaxInt32
 
 // Store keeps the records of the resources it was built with.
 type Store struct {
@@ -392,7 +399,8 @@ type RunOptions struct {
 	// ReadOnly runs fn as REPEATABLE READ READ ONLY, which cannot abort and waits for nothing: a read of one snapshot that still carries z0.actor.
 	ReadOnly bool
 	// ReadCommitted runs fn at READ COMMITTED, for a write that reads nothing it decides by: the outbox rows and the registry of the instances
-	// (Store.ReadCommitted); the retry of a deadlock and the outcome-unknown rule stay.
+	// (Store.ReadCommitted), the statements of an upload (files.go, filerows.go), a module's by z0.ReadCommittedTx; the retry of a deadlock and
+	// the outcome-unknown rule stay.
 	ReadCommitted bool
 	// Budget is how long a failed serialization is run again; 0 is the budget the context carries ([WithBudget]: the start's), else RetryBudget.
 	// The context's deadline cuts it.

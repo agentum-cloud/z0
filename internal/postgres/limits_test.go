@@ -51,6 +51,8 @@ func TestRunBeginsWithItsBounds(t *testing.T) {
 		{"an explicit bound beats the deadline", deadline, postgres.RunOptions{Timeout: 7 * time.Second, Idle: 2 * time.Second}, [2]float64{2, 2}, [2]float64{7, 7}},
 		{"read committed", house, postgres.RunOptions{ReadCommitted: true}, [2]float64{5, 5}, [2]float64{600, 600}},
 		{"read only", deadline, postgres.RunOptions{ReadOnly: true}, [2]float64{5, 5}, [2]float64{19, 20}},
+		{"bounds past an int of milliseconds are its most", context.Background(), postgres.RunOptions{Timeout: 30 * 24 * time.Hour, Idle: 30 * 24 * time.Hour},
+			[2]float64{2147483, 2147484}, [2]float64{2147483, 2147484}},
 	} {
 		var level string
 		var idle, length float64
@@ -174,6 +176,17 @@ func TestLimitsOfAContext(t *testing.T) {
 	}
 	if got := postgres.LimitsForTest(context.Background(), 0, 0, true); len(got) != 1 {
 		t.Errorf("a context with no deadline and no housekeeping: %v, want the idle bound alone", got)
+	}
+	// both settings are an int of milliseconds: a bound past 24.8 days is the most PostgreSQL takes, never a BEGIN that fails with 22023
+	month, cancel3 := context.WithTimeout(context.Background(), 30*24*time.Hour)
+	defer cancel3()
+	for name, got := range map[string][]string{
+		"an idle bound and a timeout of 30 days": postgres.LimitsForTest(context.Background(), 30*24*time.Hour, 30*24*time.Hour, true),
+		"a deadline 30 days away":                postgres.LimitsForTest(month, 30*24*time.Hour, 0, true),
+	} {
+		if len(got) != 2 || !strings.Contains(got[0], "'2147483647ms'") || !strings.Contains(got[1], "'2147483647ms'") {
+			t.Errorf("%s: %v, want both at 2147483647ms", name, got)
+		}
 	}
 }
 

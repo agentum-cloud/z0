@@ -91,9 +91,10 @@ func TestABogusTokenBeginsNoSerializableTransaction(t *testing.T) {
 	}
 }
 
-// Rank 2 and the count: each kind of miss is counted, by the throttle's own keys, and answered 429 over the limit (400 invalid_grant, 200 for a
-// revoke, before it); a hit from the same address is never refused for throttling (a stranger's junk in a public client's name must not stop its real
-// request: the id of a public client is public).
+// Rank 2 and the count: each kind of miss is counted by the address, a public client's as a login's (identity.token.address_rate, not the five of a
+// failed client authentication: W6-ISO part 1, L3), and answered 429 over the limit (400 invalid_grant, 200 for a revoke, before it); a hit from the
+// same address is never refused for throttling (a stranger's junk in a public client's name must not stop its real request: the id of a public
+// client is public).
 func TestAMissIsCountedAndAHitIsNeverRefused(t *testing.T) {
 	t.Parallel()
 	v, chal := pkce()
@@ -145,7 +146,9 @@ func TestAMissIsCountedAndAHitIsNeverRefused(t *testing.T) {
 					if out["error"] != "temporarily_unavailable" {
 						t.Errorf("the 429 of a miss: %v", out)
 					}
-					limited = i > 0
+					if limited = i >= 1000; !limited { // a public client's miss is no failed authentication: not refused at five
+						t.Fatalf("miss %d refused 429 before the address's 1000", i)
+					}
 					break
 				}
 				if st != 400 || out["error"] != "invalid_grant" {

@@ -227,6 +227,9 @@ func (m *Module) otp(w http.ResponseWriter, r *http.Request) {
 	}
 	ch := m.challenge(r.Context())
 	var uid, to *string
+	// SERIALIZABLE, never lower (FOR SHARE of the user row does not repair it): at READ COMMITTED a send for the old address, racing a change of
+	// address that deletes the user's open challenges, inserts a challenge bound to the user whose code goes to the old mailbox (W6-ISO part 2, I8).
+	// Law: Otp.rc_send_survives_change
 	err = m.serializable(r.Context(), false, func(tx pgx.Tx) error {
 		uid, to = nil, nil
 		return tx.QueryRow(r.Context(), otpSQL, ch.id, ch.digest, key, purpose, ch.ttl.Seconds(), z0.At(r.Context())).Scan(&uid, &to)

@@ -508,19 +508,28 @@ func (w *flowWorld) writes(run string) (n int64) {
 // whileMoving waits for done as long as the run moves: it fails only when no row of the run was written for pgtest.Patience. A run of 100 steps is
 // some 300 writes forward and 400 to compensate, each after the driver read every row of the run again (two pages of them): on a loaded machine
 // under -race the compensation took more than one Patience in all (nightly 2026-12-18, "never: the run is compensated"), though no write waited
-// long. A run that stops moving still fails after one Patience.
+// long. A run that stops moving still fails after one Patience, and one that keeps writing without end (a driver that makes undo or retry rows in a
+// loop) fails at maxRunWrites or after ten Patiences in all, not at the package's timeout.
 func (w *flowWorld) whileMoving(run, what string, done func() bool) {
 	w.t.Helper()
-	last, since := w.writes(run), time.Now()
+	start := time.Now()
+	last, since := w.writes(run), start
 	for !done() {
 		if n := w.writes(run); n != last {
 			last, since = n, time.Now()
 		} else if time.Since(since) > pgtest.Patience {
 			w.t.Fatalf("never: %s (no write of the run for %s; the run %v)", what, pgtest.Patience, w.run(run))
 		}
+		if last > maxRunWrites || time.Since(start) > 10*pgtest.Patience {
+			w.t.Fatalf("never: %s (the run keeps writing: %d writes in %s; the run %v)", what, last, time.Since(start).Round(time.Second), w.run(run))
+		}
 		time.Sleep(25 * time.Millisecond)
 	}
 }
+
+// maxRunWrites is the most writes of a run's rows whileMoving waits through: about four times the 711 of the whole of
+// TestCompensateWithMoreThanAPageOfRows.
+const maxRunWrites = 3000
 
 // TestCompensateWithMoreThanAPageOfRows: a run of 100 steps whose undo is refused twice has 201 rows (100 forward, 99 undone and 2 refused undos): more
 // than the 200 a page holds. The driver and the plan read all of them, so the compensation ends compensated, each effect is undone once, and none is made again.

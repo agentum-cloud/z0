@@ -546,7 +546,9 @@ func TestNoSerializableTransactionReadsTheOutbox(t *testing.T) {
 	// and its reset (a TRUNCATE) keeps the tables' oids; a committed SERIALIZABLE transaction keeps its SIRead locks while any SERIALIZABLE
 	// transaction of the server that overlaps it is open (another test's, on another database). So the locks of an earlier test's transactions
 	// and of this test's setup can still be there, and counting them made the fence red on a loaded gate (nightly 2026-12-18: 38 locks). A lock
-	// moved into PostgreSQL's summary of old committed transactions (virtualtransaction -1/0, when its table of them is full) is no one's.
+	// moved into PostgreSQL's summary of old committed transactions (virtualtransaction -1/0, when its table of them is full) has lost its holder
+	// and is not counted: a blind spot, since it may be a lock of the runner's own transaction if that one is summarized before locks() runs (it
+	// takes the server's whole table of finished SERIALIZABLE transactions, some 3,000 at the gate's max_connections, inside about a second).
 	const siRead = `FROM pg_locks l WHERE l.mode = 'SIReadLock' AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())`
 	var before []string
 	if err := a.db.QueryRow(t.Context(), `SELECT coalesce(array_agg(DISTINCT l.virtualtransaction), '{}') `+siRead).Scan(&before); err != nil {
