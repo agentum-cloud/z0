@@ -220,7 +220,7 @@ func TestAClientThatAsksNoScopeIsStoredUnderALongDeclaredList(t *testing.T) {
 		m, pool, _ := pmWith(t, declared...)
 		r := docRigOf(t, m, pool, true)
 		_, chal := pkce()
-		w := get(r.m, authz(r.client(), chal))
+		w := get(r.m, authz(r.client(), chal, "scope", declared[0]))
 		if w.Code != http.StatusSeeOther || reqID(w) == "" {
 			t.Fatalf("/authorize of a document with no scope: %d %s", w.Code, w.Body)
 		}
