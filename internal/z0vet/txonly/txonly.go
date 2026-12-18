@@ -67,7 +67,12 @@ var allowedFuncs = map[string]string{
 	z0Module + "/internal/postgres.Run":        "the one runner of z0's transactions (z0.Serializable): it begins the transaction at SERIALIZABLE, or at REPEATABLE READ READ ONLY or READ COMMITTED when its options say so, each case with its own test",
 	z0Module + "/internal/postgres.Store.View": "the read of a request: one REPEATABLE READ READ ONLY transaction, one snapshot for every read of it, a write fails in the database",
 	// a table written below SERIALIZABLE that no SERIALIZABLE transaction reads is fenced by a test, as z0_outbox is (TestNoSerializableTransactionReadsTheOutbox)
-	z0Module + "/contrib/identity.throttle.autocommit": "the writes of the throttle's table attempt (insert, forgive, prune), one statement each at READ COMMITTED: the insert reads nothing, so no read-then-write anomaly exists, and a SERIALIZABLE insert there aborted unrelated writes as pivots; fenced by TestNoSerializableTransactionReadsTheAttempts",
+	// the three writes of the throttle's table attempt, each its own constant statement at READ COMMITTED (no function takes a statement as an
+	// argument, so no other write borrows the level): the insert reads nothing, so no read-then-write anomaly exists, and a SERIALIZABLE insert
+	// there aborted unrelated writes as pivots; fenced by TestNoSerializableTransactionReadsTheAttempts and TestOnlyTheThrottleNamesTheAttempts
+	z0Module + "/contrib/identity.throttle.insertAttempts":  "the throttle's insert of attempt rows, one constant statement at READ COMMITTED: it reads nothing",
+	z0Module + "/contrib/identity.throttle.forgiveAttempts": "the throttle's delete of a success's own attempt rows by id, one constant statement at READ COMMITTED",
+	z0Module + "/contrib/identity.throttle.pruneAttempts":   "the throttle's prune of attempt rows no window counts, one constant statement at READ COMMITTED",
 }
 
 // allowedPkgs are the packages that are not the library at run time, by path, with the reason.

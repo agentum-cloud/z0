@@ -933,7 +933,7 @@ func s2(v any) string { s, _ := v.(string); return s }
 
 // outOfLoad says a write gave up for want of time, nothing written: z0.ErrContention (the retry budget is spent). The caller asks again. A
 // class 53 error (53200, the SSI bookkeeping full) is no load to retry away: round table 103 made the test server's max_pred_locks_per_transaction
-// the answer, and TestSIReadLocksOfARequest keeps what a request holds.
+// the answer, and TestASessionsRequestsHoldFewSIReadLocks keeps what a request holds.
 func outOfLoad(err error) bool { return errors.Is(err, z0.ErrContention) }
 
 // askAgain runs f, and again while it gives up out of load ([outOfLoad]: nothing written), as a client of a 503 would, at most 20 times with a short

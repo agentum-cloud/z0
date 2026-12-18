@@ -5,11 +5,18 @@ package identity
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -139,5 +146,53 @@ func TestNoSerializableTransactionReadsTheAttempts(t *testing.T) {
 	}
 	if locks() == 0 {
 		t.Error("the control: a SERIALIZABLE read of the attempts left no SIRead lock, so the test above proves nothing")
+	}
+}
+
+// The fence of attempt, structurally (review F4 of 18.8-P1b): no other statement of the module names the table (a read of it inside a
+// SERIALIZABLE write would decide by rows the READ COMMITTED inserts change unseen, a write skew on a rate counter), the module's SQL file names
+// it nowhere, and core refuses a read of it through the engine: a Do's Get and List (the Reader a Hook and a rule read through answers the same,
+// engine reader.peer: a Private table is read by its module's SQL alone).
+func TestOnlyTheThrottleNamesTheAttempts(t *testing.T) {
+	t.Parallel()
+	names := regexp.MustCompile(`(?i)\b(from|into|update|join|table)\s+(public\.)?"?attempt"?\b`)
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	seen := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		af, err := parser.ParseFile(fset, f, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(af, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && names.MatchString(lit.Value) {
+				seen++
+				if f != "throttle.go" {
+					t.Errorf("%s names the table attempt: only the throttle's statements may (they run at READ COMMITTED or REPEATABLE READ READ ONLY)", fset.Position(lit.Pos()))
+				}
+			}
+			return true
+		})
+	}
+	if seen != 4 { // the insert, the count, the forgive and the prune
+		t.Errorf("the throttle names the table attempt in %d statements, want 4: a new statement on it is fenced here first", seen)
+	}
+	if names.MatchString(identitySQL) {
+		t.Error("identity.sql names the table attempt")
+	}
+	m := newModule(t, newDB(t, nil), nil)
+	for name, read := range map[string]func(z0.Tx) error{
+		"get":  func(tx z0.Tx) error { _, _, e := tx.Get("attempt", newUUID()); return e },
+		"list": func(tx z0.Tx) error { _, e := tx.List("attempt", 1); return e },
+	} {
+		if err := z0.Do(appCtx(m), z0.AsHandler(m.self), read); err == nil || !strings.Contains(err.Error(), "Private") {
+			t.Errorf("a Do's %s of attempt: %v, want the refusal of a Private table", name, err)
+		}
 	}
 }

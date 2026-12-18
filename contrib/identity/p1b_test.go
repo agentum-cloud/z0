@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -130,11 +131,19 @@ type raceGate struct {
 	late             bool
 	attempts         int
 	snapped, deleted chan struct{}
+	once             sync.Once
 }
 
-func newRaceGate(late bool) *raceGate {
-	return &raceGate{late: late, snapped: make(chan struct{}), deleted: make(chan struct{})}
+// newRaceGate is a gate whose writer is released when the test ends, whatever stops it: a t.Fatal while the writer is parked would otherwise
+// leave its transaction open, and the pool's cleanup would wait for that connection until the package's timeout.
+func newRaceGate(t *testing.T, late bool) *raceGate {
+	g := &raceGate{late: late, snapped: make(chan struct{}), deleted: make(chan struct{})}
+	t.Cleanup(g.release)
+	return g
 }
+
+// release lets the parked writer go on; once, from the test or from its cleanup.
+func (g *raceGate) release() { g.once.Do(func() { close(g.deleted) }) }
 
 func (g *raceGate) park() { close(g.snapped); <-g.deleted }
 
@@ -262,7 +271,7 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 				m, pool, _ := pm(t)
 				uid := signed(t, m, "ann@example.com", goodPassword, true)
 				r := mk(t, m, pool, uid)
-				g := newRaceGate(late)
+				g := newRaceGate(t, late)
 				ctx := appCtx(m)
 				done := make(chan error, 1)
 				go func() { done <- r.write(ctx, g) }()
@@ -305,7 +314,7 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 						t.Fatal("the delete of the parent did not end")
 					}
 				}
-				close(g.deleted)
+				g.release()
 				err := <-done
 				if waits {
 					delErr = <-delDone

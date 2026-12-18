@@ -49,7 +49,8 @@ type pair struct {
 // its client's row. Under SERIALIZABLE an issue and a parent's delete (its cascade into token) conflict, and the one that runs again finds the
 // other's commit. The answer with no row is errCannotAct (see wrote). created_at is the instant of the request (z0.At): the one clock of the marks,
 // so a login right after a mark is above it whatever the database's clock says; expiry stays on now(). A refresh token ends at the idle limit, or,
-// at the latest, absolute after the login (auth_time is copied by every refresh): its expiry is capped by both (Tokens hexp).
+// at the latest, absolute after the login (auth_time is copied by every refresh): its expiry is capped by both, and never NULL (the hypothesis
+// hex of Tokens.erase_window_keeps_reuse: core's retention keeps the row until that expiry, so a reuse is still found).
 const (
 	// a login's pair: $4 its session record
 	insAccess = `INSERT INTO token (digest, kind, family, actor_id, session_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, created_at)

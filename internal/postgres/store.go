@@ -458,7 +458,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 	for {
 		opts.BeginQuery = withActor(ctx, begin, limits(ctx, o.Idle, o.Timeout, true)...) // each try: the time left to the deadline is shorter
 		committing := false                                                              // fn is done: what fails next is COMMIT
-		kept := &keepLatest{readCommitted: o.ReadCommitted && !o.ReadOnly}
+		kept := &keepLatest{}
 		err := pgx.BeginTxFunc(ctx, pool, opts, func(tx pgx.Tx) error {
 			kept.Tx = tx
 			if err := fn(kept); err != nil {
@@ -516,15 +516,20 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 // ponytail: Exec, Query, QueryRow, SendBatch and their rows watch; Begin, CopyFrom and Prepare do not (no caller); add them when one appears.
 type keepLatest struct {
 	pgx.Tx
-	last          atomic.Pointer[pgconn.PgError]
-	readCommitted bool // Run began it at READ COMMITTED (RunOptions.ReadCommitted)
+	last atomic.Pointer[pgconn.PgError]
 }
 
-// IsReadCommitted says tx is a transaction [Run] began at READ COMMITTED: one in which no read may decide a write that a concurrent writer can
-// make stale, so z0.AllowedIn refuses it. It asks the database nothing; a transaction Run did not begin is false.
-func IsReadCommitted(tx pgx.Tx) bool {
-	k, ok := tx.(*keepLatest)
-	return ok && k.readCommitted
+// HoldsAQuestion asks the database, in tx, whether a read in it may decide what it is asked for: a SERIALIZABLE transaction (a write's), or a
+// REPEATABLE READ READ ONLY one (a read's one snapshot). Any other (READ COMMITTED, where each statement sees another snapshot and a writer
+// that takes an allowance away commits beside the read unseen; REPEATABLE READ that writes, the write skew) is false, whoever began it: [Run],
+// a savepoint inside one (which runs at its top transaction's level), an app's own pgx transaction or a wrapper around one (W6-ISO part 2,
+// DL1). One statement, no lock. The error is the database's.
+func HoldsAQuestion(ctx context.Context, tx pgx.Tx) (bool, error) {
+	var level, readOnly string
+	if err := tx.QueryRow(ctx, `SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')`).Scan(&level, &readOnly); err != nil {
+		return false, err
+	}
+	return level == "serializable" || level == "repeatable read" && readOnly == "on", nil
 }
 
 func (k *keepLatest) note(err error) error {

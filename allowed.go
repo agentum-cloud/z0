@@ -90,7 +90,8 @@ func Allowed(ctx context.Context, req Request, p Principal) error {
 // [Do] opened: a transaction of another pool or database reads another database's rows); it is SERIALIZABLE when the answer decides a write
 // of the same transaction (at REPEATABLE READ the question and the write can both commit next to a writer that takes the allowance away: write
 // skew), and REPEATABLE READ READ ONLY when it decides only what a read shows; and it is used from one goroutine, as the pgx transaction is. A nil tx,
-// and a transaction Serializable began with [ReadCommittedTx], are a refusal (an error that matches [ErrForbidden]), never a panic.
+// and a transaction that runs at any other level (asked of the database, once: one begun with [ReadCommittedTx], a savepoint of one, an app's own
+// pgx transaction at READ COMMITTED or REPEATABLE READ that writes) are a refusal (an error that matches [ErrForbidden]), never a panic.
 // Law: SessionAsk.asked_keeps_cut
 func AllowedIn(ctx context.Context, tx pgx.Tx, req Request, p Principal) error {
 	a, _ := ctx.Value(appKey{}).(*App)
@@ -101,8 +102,13 @@ func AllowedIn(ctx context.Context, tx pgx.Tx, req Request, p Principal) error {
 	if st == nil || tx == nil {
 		return &model.Refusal{Resource: req.Resource}
 	}
-	if postgres.IsReadCommitted(tx) { // the judge's read at READ COMMITTED: a writer that takes the allowance away commits beside it unseen
-		return fmt.Errorf("%w: z0.AllowedIn: a transaction begun with ReadCommittedTx cannot hold the question (ask in a SERIALIZABLE one, or a ReadOnlyTx one for a read)", model.ErrForbidden)
+	// the judge's read at READ COMMITTED (or in a REPEATABLE READ write): a writer that takes the allowance away commits beside it unseen. The level
+	// is the database's answer, never the Go type of tx: a savepoint, a wrapper and an app's own transaction are judged by what they run at
+	switch ok, err := postgres.HoldsAQuestion(ctx, tx); {
+	case err != nil:
+		return err
+	case !ok:
+		return fmt.Errorf("%w: z0.AllowedIn: the transaction is neither SERIALIZABLE nor REPEATABLE READ READ ONLY, so it cannot hold the question (ask in a Serializable one, or a ReadOnlyTx one for a read)", model.ErrForbidden)
 	}
 	reads := st.On(ctx, tx)
 	return Allowed(model.WithAsker(ctx, func(c context.Context, q Request) error { return engine.AllowedIn(c, reads, a.peers, q) }), req, p)

@@ -482,6 +482,42 @@ func TestAllowedInRefusesAReadCommittedTransaction(t *testing.T) {
 			t.Errorf("%s: AllowedIn answered %v, want yes %v (a no matching ErrForbidden)", name, asked, c.yes)
 		}
 	}
+	// the level is asked of the database, never read from the Go type of tx (W6-ISO part 2, DL1): a savepoint of a READ COMMITTED transaction,
+	// and a transaction the app began on the pool with pgx at READ COMMITTED or at REPEATABLE READ that writes, are refused; the app's own
+	// SERIALIZABLE one is a yes
+	var asked error
+	if err := Serializable(ctx, pool, func(tx pgx.Tx) error {
+		sp, err := tx.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = sp.Rollback(ctx) }()
+		asked = AllowedIn(ctx, sp, req, ann)
+		return nil
+	}, ReadCommittedTx()); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(asked, ErrForbidden) {
+		t.Errorf("a savepoint of a ReadCommittedTx transaction: AllowedIn answered %v, want a no matching ErrForbidden", asked)
+	}
+	for name, c := range map[string]struct {
+		opts pgx.TxOptions
+		yes  bool
+	}{
+		"own read committed":  {pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, false},
+		"own repeatable read": {pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, false},
+		"own serializable":    {pgx.TxOptions{IsoLevel: pgx.Serializable}, true},
+	} {
+		tx, err := pool.BeginTx(ctx, c.opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		asked := AllowedIn(ctx, tx, req, ann)
+		_ = tx.Rollback(ctx)
+		if c.yes != (asked == nil) || !c.yes && !errors.Is(asked, ErrForbidden) {
+			t.Errorf("%s: AllowedIn answered %v, want yes %v (a no matching ErrForbidden)", name, asked, c.yes)
+		}
+	}
 }
 
 // A read of a Tx that fails (an unknown resource, a field the resource has not) fails the Do whatever fn does with the error, and commits no

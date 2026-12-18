@@ -29,11 +29,16 @@ import (
 // SessionAsk.lean), so the reads of the judge (the decisions list, the version, the rows' counts) leave SIRead locks, which they did not when they
 // ran in a snapshot of a second connection (13 then 17). Those locks are what make the writer that takes the allowance away conflict with the
 // issue; without them the question is read stale. A login's question was in its Do's transaction before, so its count is as it was.
+//
+// The counts hold at max_pred_locks_per_transaction = measuredPredLocks (the gate's server); on another server the test is skipped.
 var siReadBound = map[string]int{
 	"login":       18,
 	"refresh":     20,
 	"user delete": 30,
 }
+
+// measuredPredLocks is the max_pred_locks_per_transaction the bounds were measured at.
+const measuredPredLocks = "1024"
 
 // siReadOf runs request while a SERIALIZABLE transaction is open on pool, and returns the SIRead locks of the database that the request's
 // transactions left: by lock type, and in all.
@@ -134,6 +139,15 @@ func TestASessionsRequestsHoldFewSIReadLocks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m, pool, _ := pm(t)
+			// the bounds were measured at the gate's max_pred_locks_per_transaction (tools/gate-pg.compose.yaml): PostgreSQL promotes a
+			// transaction's locks to coarser ones by that setting, so another server (Z0_TEST_PG) counts differently and proves nothing here
+			var perTx string
+			if err := pool.QueryRow(context.Background(), `SELECT current_setting('max_pred_locks_per_transaction')`).Scan(&perTx); err != nil {
+				t.Fatal(err)
+			}
+			if perTx != measuredPredLocks {
+				t.Skipf("max_pred_locks_per_transaction is %s; the bounds were measured at %s", perTx, measuredPredLocks)
+			}
 			servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"user": {After(deletesUsers)}}))
 			request := setup(t, m, pool)
 			n, by := siReadOf(t, pool, request)

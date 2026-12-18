@@ -35,7 +35,7 @@ type keyed struct {
 }
 
 // throttle limits what a stranger can try. An attempt is two steps on the primary: a blind INSERT of one row per key, one statement at
-// READ COMMITTED, committed (no read, a fresh UUID v4 id: nothing to conflict with, [throttle.autocommit]), and then a read-only count of the rows of each key in the window
+// READ COMMITTED, committed (no read, a fresh UUID v4 id: nothing to conflict with, [throttle.insertAttempts]), and then a read-only count of the rows of each key in the window
 // `at >= now() - window` (closed: an attempt exactly one window old still counts). The attempt is admitted iff every count is at most
 // the limit; a count that fails refuses (fail closed). The caller verifies a password only after an admission, so at most the limit
 // are verified under any interleaving: the k-th row to commit is counted by every count that starts after it, its own included. A
@@ -62,11 +62,7 @@ func (t *throttle) passIDs(ctx context.Context, ks ...keyed) (ok bool, retry tim
 	for i, k := range ks {
 		keys[i] = k.key
 	}
-	// synchronous_commit is on for these rows: with it off a crash can drop acknowledged attempts and grant the limit again. The
-	// set_config rides the INSERT as a cross join (its LOCAL effect lasts to the commit of the transaction, so the COMMIT is synchronous).
-	// autocommit returns after the COMMIT: the count below begins after the insert is committed.
-	ids, err = t.autocommit(ctx, `INSERT INTO attempt (id, key, at)
-		SELECT gen_random_uuid(), k, now() FROM unnest($1::text[]) AS k, (SELECT set_config('synchronous_commit', 'on', true)) s RETURNING id::text`, keys)
+	ids, err = t.insertAttempts(ctx, keys) // it returns after the COMMIT: the count below begins after the insert is committed
 	if err != nil {
 		return false, 0, nil, err
 	}
@@ -102,19 +98,33 @@ func (t *throttle) passIDs(ctx context.Context, ks ...keyed) (ok bool, retry tim
 	return ok, retry, ids, nil
 }
 
-// autocommit runs one statement in a transaction of its own at READ COMMITTED, named explicitly as z0_outbox's claim does (Store.ReadCommitted):
-// a pool's implicit transaction would take the database's default_transaction_isolation, and on a database whose default is serializable the
-// write would be SERIALIZABLE again with no retry. It returns the first column of every row the statement returns (its RETURNING ids). It is for
-// the writes of the table attempt, which only the throttle touches: the insert reads nothing, so no read-then-write anomaly exists to rule out
-// (there is no SSI pivot, no 40001), and the two deletes (forgive, prune) read only the rows they delete. No SERIALIZABLE transaction reads
-// attempt (TestNoSerializableTransactionReadsTheAttempts), and the count is REPEATABLE READ READ ONLY, which takes no predicate locks: the
-// table is fenced from SERIALIZABLE the way z0_outbox is. A flood of these writes aborted unrelated SERIALIZABLE writes as pivots (SQLSTATE
-// 40001, measured 1,131 in 36 runs, 5 failed) while any long transaction was open. It is in txonly's allowedFuncs for that reason. A lost
-// answer is an error, and every caller refuses on an error.
-func (t *throttle) autocommit(ctx context.Context, sql string, args ...any) (ids []string, err error) {
-	opts := pgx.TxOptions{IsoLevel: pgx.ReadCommitted, BeginQuery: "BEGIN ISOLATION LEVEL READ COMMITTED"}
-	err = pgx.BeginTxFunc(ctx, t.m.pool, opts, func(tx pgx.Tx) error {
-		rows, e := tx.Query(ctx, sql, args...)
+// The three writes of the table attempt, the only statements that touch it (TestOnlyTheThrottleNamesTheAttempts): each runs alone in a transaction
+// of its own at READ COMMITTED, named explicitly as z0_outbox's claim does (Store.ReadCommitted): a pool's implicit transaction would take the
+// database's default_transaction_isolation, and on a database whose default is serializable the write would be SERIALIZABLE again with no retry.
+// The insert reads nothing, so no read-then-write anomaly exists to rule out (there is no SSI pivot, no 40001), and the two deletes (forgive,
+// prune) read only the rows they delete. No SERIALIZABLE transaction reads attempt (TestNoSerializableTransactionReadsTheAttempts; core refuses a
+// Reader's, a Hook's, a Do's and a rule's read of a Private table), and the count is REPEATABLE READ READ ONLY, which takes no predicate locks:
+// the table is fenced from SERIALIZABLE the way z0_outbox is. A flood of these writes aborted unrelated SERIALIZABLE writes as pivots (SQLSTATE
+// 40001, measured 1,131 in 36 runs, 5 failed) while any long transaction was open. Each function holds its own constant statement and is in
+// txonly's allowedFuncs by name, so no other write can borrow the level (review F3 of 18.8-P1b). A lost answer is an error, and every caller
+// refuses on an error.
+const (
+	// insertAttemptsSQL: one row per key ($1). synchronous_commit is on for these rows: with it off a crash can drop acknowledged attempts and
+	// grant the limit again. The set_config rides the INSERT as a cross join (its LOCAL effect lasts to the commit of the transaction, so the
+	// COMMIT is synchronous).
+	insertAttemptsSQL = `INSERT INTO attempt (id, key, at)
+		SELECT gen_random_uuid(), k, now() FROM unnest($1::text[]) AS k, (SELECT set_config('synchronous_commit', 'on', true)) s RETURNING id::text`
+	forgiveAttemptsSQL = `DELETE FROM attempt WHERE id = ANY($1::uuid[])`
+	pruneAttemptsSQL   = `DELETE FROM attempt WHERE at < now() - interval '2 hours'`
+)
+
+// attemptTx is the level of the three writes: READ COMMITTED, said in the BEGIN itself.
+var attemptTx = pgx.TxOptions{IsoLevel: pgx.ReadCommitted, BeginQuery: "BEGIN ISOLATION LEVEL READ COMMITTED"}
+
+// insertAttempts writes one row per key and returns their ids, after the COMMIT answered.
+func (t *throttle) insertAttempts(ctx context.Context, keys []string) (ids []string, err error) {
+	err = pgx.BeginTxFunc(ctx, t.m.pool, attemptTx, func(tx pgx.Tx) error {
+		rows, e := tx.Query(ctx, insertAttemptsSQL, keys)
 		if e != nil {
 			return e
 		}
@@ -124,10 +134,20 @@ func (t *throttle) autocommit(ctx context.Context, sql string, args ...any) (ids
 	return ids, err
 }
 
-// drop is autocommit of a DELETE: the statement runs to its end and its error, if any, is returned.
-func (t *throttle) drop(ctx context.Context, sql string, args ...any) error {
-	_, err := t.autocommit(ctx, sql, args...)
-	return err
+// forgiveAttempts deletes the rows of the ids.
+func (t *throttle) forgiveAttempts(ctx context.Context, ids []string) error {
+	return pgx.BeginTxFunc(ctx, t.m.pool, attemptTx, func(tx pgx.Tx) error {
+		_, e := tx.Exec(ctx, forgiveAttemptsSQL, ids)
+		return e
+	})
+}
+
+// pruneAttempts deletes the rows no window counts any more.
+func (t *throttle) pruneAttempts(ctx context.Context) error {
+	return pgx.BeginTxFunc(ctx, t.m.pool, attemptTx, func(tx pgx.Tx) error {
+		_, e := tx.Exec(ctx, pruneAttemptsSQL)
+		return e
+	})
 }
 
 // forgive deletes the rows of an attempt that turned out to be a success: a login that proved the password is not a failure to count. A
@@ -138,7 +158,7 @@ func (t *throttle) forgive(ctx context.Context, ids []string) {
 	}
 	// READ COMMITTED, one statement: the rows are this attempt's own (ids it just inserted) and nothing reads them to decide a write, so no
 	// read-then-write anomaly exists; a prune that deletes one of them first leaves this statement nothing to do.
-	if err := t.drop(context.WithoutCancel(ctx), `DELETE FROM attempt WHERE id = ANY($1::uuid[])`, ids); err != nil {
+	if err := t.forgiveAttempts(context.WithoutCancel(ctx), ids); err != nil {
 		slog.Warn("identity: a successful login's attempts were not taken back", "error", err)
 	}
 }
@@ -174,7 +194,7 @@ func (t *throttle) prune(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			err := t.drop(ctx, `DELETE FROM attempt WHERE at < now() - interval '2 hours'`)
+			err := t.pruneAttempts(ctx)
 			if err != nil && ctx.Err() == nil {
 				slog.Warn("identity: pruning the attempts failed", "error", err)
 			}

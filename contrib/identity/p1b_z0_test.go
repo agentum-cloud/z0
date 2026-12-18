@@ -111,7 +111,7 @@ func TestTheEndOfAFamilysLastRowEndsItsRecord(t *testing.T) {
 	}
 }
 
-// Go-must 8 (review L9, the hypothesis hexp of Tokens.erase_window_keeps_reuse): a refresh token ends at its idle limit, or at the latest its
+// Go-must 8 (review L9, the hypothesis hex of Tokens.erase_window_keeps_reuse: the row has an expiry): a refresh token ends at its idle limit, or at the latest its
 // family's absolute lifetime after the login, whichever comes first, at the login and at every rotation. The erase window needs no check against
 // these settings: core's retention keeps a Private row until its expires_at (TestAPrivateRowIsKeptUntilItsExpiresAt in the root).
 // Law: Tokens.erase_window_keeps_reuse

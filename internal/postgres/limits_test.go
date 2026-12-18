@@ -75,19 +75,56 @@ func TestRunBeginsWithItsBounds(t *testing.T) {
 }
 
 // Each level is the option's and nothing else's: the default is SERIALIZABLE, ReadOnly is REPEATABLE READ READ ONLY (and wins over ReadCommitted),
-// ReadCommitted READ COMMITTED; IsReadCommitted tells the last one alone, with no statement.
+// ReadCommitted READ COMMITTED; HoldsAQuestion is false for the last one alone.
 func TestRunLevelsAreTheOptions(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, Resources())
 	for o, want := range map[string]string{"": "serializable", "ro": "repeatable read", "rc": "read committed", "ro+rc": "repeatable read"} {
 		opts := postgres.RunOptions{ReadOnly: strings.HasPrefix(o, "ro"), ReadCommitted: strings.HasSuffix(o, "rc")}
 		var level, ro string
-		var rc bool
-		if err := postgres.Run(context.Background(), pool, opts, func(tx pgx.Tx) error {
-			rc = postgres.IsReadCommitted(tx)
+		var holds bool
+		if err := postgres.Run(context.Background(), pool, opts, func(tx pgx.Tx) (e error) {
+			if holds, e = postgres.HoldsAQuestion(context.Background(), tx); e != nil {
+				return e
+			}
 			return tx.QueryRow(context.Background(), `SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')`).Scan(&level, &ro)
-		}); err != nil || level != want || (ro == "on") != opts.ReadOnly || rc != (want == "read committed") {
-			t.Errorf("option %q: level %q, read only %q, IsReadCommitted %v (%v), want %q", o, level, ro, rc, err, want)
+		}); err != nil || level != want || (ro == "on") != opts.ReadOnly || holds == (want == "read committed") {
+			t.Errorf("option %q: level %q, read only %q, HoldsAQuestion %v (%v), want %q", o, level, ro, holds, err, want)
+		}
+	}
+	// what Run did not begin is asked of the database too: a savepoint of a READ COMMITTED transaction, and a transaction an app began with pgx
+	// at READ COMMITTED or at REPEATABLE READ that writes, hold no question; an app's SERIALIZABLE one does (W6-ISO part 2, DL1)
+	ctx := context.Background()
+	if err := postgres.Run(ctx, pool, postgres.RunOptions{ReadCommitted: true}, func(tx pgx.Tx) error {
+		sp, err := tx.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = sp.Rollback(ctx) }()
+		if holds, err := postgres.HoldsAQuestion(ctx, sp); err != nil || holds {
+			t.Errorf("a savepoint of a READ COMMITTED transaction: holds %v (%v), want false", holds, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		opts pgx.TxOptions
+		want bool
+	}{
+		{pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, false},
+		{pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, false},
+		{pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, true},
+		{pgx.TxOptions{IsoLevel: pgx.Serializable}, true},
+	} {
+		tx, err := pool.BeginTx(ctx, c.opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		holds, err := postgres.HoldsAQuestion(ctx, tx)
+		_ = tx.Rollback(ctx)
+		if err != nil || holds != c.want {
+			t.Errorf("an app's own transaction %+v: holds %v (%v), want %v", c.opts, holds, err, c.want)
 		}
 	}
 }
