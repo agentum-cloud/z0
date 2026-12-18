@@ -178,10 +178,18 @@ func TestSecondFactorEventsAreLogged_Spec_ASVS_16_3(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(old) })
 	r.second(t, r.password(t), "code", r.code(t, r.secret, 3), 401)
 	r.remove(t, r.login, r.code(t, r.secret, 3), 403, "invalid_code")
+	// a wrong code that reaches the cap logs the lock too, after its commit, at both callers
+	r.setFailures(t, 9)
+	r.second(t, r.password(t), "code", r.code(t, r.secret, 3), 401)
+	r.setFailures(t, 9)
+	r.remove(t, r.login, r.code(t, r.secret, 3), 403, "invalid_code")
 	r.second(t, r.password(t), "recovery_code", r.codes[0], 200)
 	log := buf.String()
-	if n := strings.Count(log, "event=second_factor outcome=refused"); n != 2 {
+	if n := strings.Count(log, "event=second_factor outcome=refused"); n != 4 {
 		t.Errorf("%d refusals in:\n%s", n, log)
+	}
+	if n := strings.Count(log, "event=mfa_locked"); n != 2 {
+		t.Errorf("%d locks logged, want 2, in:\n%s", n, log)
 	}
 	if !strings.Contains(log, "event=second_factor outcome=ok") || !strings.Contains(log, "factor=recovery") || strings.Contains(log, r.codes[0]) {
 		t.Errorf("%s", log)

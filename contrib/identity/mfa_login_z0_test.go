@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
@@ -26,8 +28,14 @@ type mfaRig struct {
 // enrolledUser is a user with a confirmed factor whose confirming step is forgotten, so that the current code is not spent.
 func enrolledUser(t *testing.T) *mfaRig {
 	t.Helper()
+	return enrolledTraced(t, nil)
+}
+
+// enrolledTraced is enrolledUser on a pool whose statements tr sees (nil: none).
+func enrolledTraced(t *testing.T, tr pgx.QueryTracer) *mfaRig {
+	t.Helper()
 	mails := make(inbox, 20)
-	r := &mfaRig{tokRig: newMailRig(t, mails.send), mails: mails, email: "ann@example.com", pw: "correct horse battery"}
+	r := &mfaRig{tokRig: newTracedRig(t, tr, nil, mails.send, nil), mails: mails, email: "ann@example.com", pw: "correct horse battery"}
 	id, tk := r.user(t, r.email)
 	<-mails // the mail of the signup
 	r.id, r.login = id, s(tk, "access_token")

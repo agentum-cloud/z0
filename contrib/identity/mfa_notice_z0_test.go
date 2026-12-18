@@ -9,8 +9,14 @@ package identity_test
 // again without it.
 
 import (
+	"context"
 	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
@@ -204,5 +210,43 @@ func TestAFactorResetAndItsNoticeCommitTogether(t *testing.T) {
 	}
 	if left() != 0 || notices() != 1 {
 		t.Errorf("the committed reset left %d rows of the factor and %d notices, want 0 and 1", left(), notices())
+	}
+	// a user that is not there is not found, whichever run of the transaction reads it
+	if c, out, _ := o.r.do(t, "POST", "/users/6f9619ff-8b86-4011-b42d-00c04fc964ff/factor_reset", o.bobTok, `{}`); c != 404 {
+		t.Errorf("factor_reset of no user: %d %v, want 404", c, out)
+	}
+}
+
+// onStatement runs fn once, at the first statement whose SQL holds match, before it is sent.
+type onStatement struct {
+	match string
+	fn    atomic.Value // func()
+	once  sync.Once
+}
+
+func (o *onStatement) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if f, _ := o.fn.Load().(func()); f != nil && strings.Contains(d.SQL, o.match) {
+		o.once.Do(f)
+	}
+	return ctx
+}
+
+func (*onStatement) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// The transaction of a remove_factor reads the freshness of the caller's login again (callerTell's needFresh, credentialOK): a login that goes
+// stale after the check of the caller (reauth, whose read of the password is the moment) and before the transaction is the 401 step-up, and
+// nothing is removed.
+func TestARemoveReadsTheFreshnessOfTheLoginAgainInItsTransaction(t *testing.T) {
+	t.Parallel()
+	tr := &onStatement{match: "LEFT JOIN password w ON w.user_id = u.id"}
+	r := enrolledTraced(t, tr)
+	tr.fn.Store(func() {
+		if _, err := r.pool.Exec(context.Background(), `UPDATE token SET auth_time = now() - interval '11 minutes' WHERE kind = 'access'`); err != nil {
+			t.Error(err)
+		}
+	})
+	r.remove(t, r.login, r.code(t, r.secret, 0), 401, "insufficient_user_authentication")
+	if n := r.count(t, `SELECT count(*) FROM mfa WHERE confirmed_at IS NOT NULL`); n != 1 {
+		t.Errorf("the remove of a login that went stale left %d factors on, want 1", n)
 	}
 }

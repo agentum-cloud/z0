@@ -502,7 +502,7 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var judgment *judged // nil until a code was judged
-	removed, refused := m.callerTell(w, r, c, true, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, t tokenRow, tell func(Message) error) (*factorNo, error) {
+	removed, refused := m.callerTell(w, r, c, true, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, t tokenRow, tell func(Message) error) (*factorNo, error) { //mutant:equivalent negate-bool credentialOK below reads the same token row's freshness in this transaction and answers the same step-up, before any write
 		tx := dtx.SQL()
 		if err := lockUser(ctx, tx, c.id); err != nil {
 			return nil, err
