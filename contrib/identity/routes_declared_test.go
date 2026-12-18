@@ -24,7 +24,7 @@ func publicPathsOf(m *Module) []string {
 }
 
 // The routes the module declares are the public paths it served before they were routes (Plugin.PublicPaths), and the two of a passkey's
-// sign-in (18.8-PK), but for K3: a token endpoint is served once, under Prefix without the provider and at the root of the host with it, never both.
+// sign-in and, with the provider, its two page routes (18.8-PK), but for K3: a token endpoint is served once, under Prefix without the provider and at the root of the host with it, never both.
 func TestTheDeclaredRoutesAreTheOldPublicPathsOfEachMode(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
@@ -32,7 +32,7 @@ func TestTheDeclaredRoutesAreTheOldPublicPathsOfEachMode(t *testing.T) {
 	m, _, _ := pm(t)
 	sign := []string{"/signup", "/login", "/login/mfa", "/login/mfa/enrol", "/login/mfa/enrol/confirm", "/login/passkey/options", "/login/passkey", "/otp", "/otp/verify", "/invitations/accept"}
 	wantOff := []string{"/auth/token", "/auth/revoke"}
-	wantOn := []string{"/authorize", "/login", "/mfa", "/mfa/enrol", "/consent", "/logout", "/token", "/revoke", "/register", "/introspect", "/end_session", "/account", "/account/revoke", "/account/end"}
+	wantOn := []string{"/authorize", "/login", "/login/passkey", "/mfa", "/mfa/enrol", "/mfa/passkey", "/consent", "/logout", "/token", "/revoke", "/register", "/introspect", "/end_session", "/account", "/account/revoke", "/account/end"}
 	for _, c := range []struct {
 		name string
 		m    *Module

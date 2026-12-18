@@ -784,6 +784,98 @@ func TestSimpleWebAuthnsJSONIsTakenUnchanged(t *testing.T) {
 	}
 }
 
+// 18.8-PK review M3: the person's own delete of their account deletes their passkeys, the only way in of a passwordless one included: the cascade's
+// delete of a passkey whose user is gone asks nothing of the deleter (the session record the check would read is ended by the same cascade), and
+// the passkey verifies nothing after it. The administrator's delete is TestAUsersDeleteEndsWhatIsTheirs.
+func TestAPersonsOwnDeleteEndsTheirPasskeys(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	ann, _, a, _ := passkeyUser(t, r, "ann@example.com")
+	r.sql(t, `DELETE FROM password WHERE user_id = $1`, ann) // the passkey is her one way in
+	_, out := r.passkeyLogin(t, a, "")
+	mfa := s(out, "access_token")
+	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleReadsUsers, moduleEndsOthers, anyAdminRow("own-delete", ann, `"get","delete"`)))
+	_, _, h := r.do(t, "GET", "/users/"+ann, mfa, "")
+	if c, out, _ := r.do(t, "DELETE", "/users/"+ann, mfa, "", "If-Match", h.Get("ETag")); c != http.StatusNoContent {
+		t.Fatalf("ann's delete of her own account with a passkey: %d %v, want 204", c, out)
+	}
+	if n := r.count(t, `SELECT count(*) FROM passkeys WHERE deleted_at IS NULL`); n != 0 {
+		t.Errorf("%d live passkeys after the user's delete", n)
+	}
+	if c, _ := r.passkeyLogin(t, a, ""); c != 401 {
+		t.Errorf("a passkey of a deleted user: %d", c)
+	}
+}
+
+// 18.8-PK review M4: the options of a sign-in are anonymous and each writes a challenge, so an address gets at most the address limit of the
+// password routes (ten times identity.throttle.attempts, 50) within the window; the next is 429 too_many_attempts and writes nothing.
+func TestPasskeyOptionsAreCountedPerAddress(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	r.sql(t, `DELETE FROM attempt`)
+	for i := range 50 {
+		if c, out := r.passkeyOptions(t, ""); c != 200 {
+			t.Fatalf("the options %d: %d %v", i+1, c, out)
+		}
+	}
+	if c, out := r.passkeyOptions(t, ""); c != 429 || s(out, "code") != "too_many_attempts" {
+		t.Errorf("the 51st options of one address: %d %v, want 429", c, out)
+	}
+	if n := r.count(t, `SELECT count(*) FROM passkey_challenge`); n != 50 {
+		t.Errorf("%d challenges written, want 50", n)
+	}
+}
+
+// 18.8-PK review L2: the route-level refusals of the credential-write check. While a factor is on, a login of one factor (the password login
+// from before the passkey, fresh) deletes no passkey and changes no credential: change_password, remove_factor and enrol_factor answer 403
+// mfa_login_required, the passkey's DELETE (core's route, refused by the Hook) 422 hook_refused; a login of two factors older than reauthWindow
+// deletes no passkey (the 401 step-up, read from the session record). The passkey stays.
+func TestTheCredentialCheckRefusesAtTheRoutes(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	id, onePwd, a, pk := passkeyUser(t, r, "ann@example.com")
+	for name, body := range map[string]string{"change_password": `{"new":"another correct horse"}`, "remove_factor": `{"code":"123456"}`, "enrol_factor": `{}`} {
+		if c, out, _ := r.do(t, "POST", "/users/"+id+"/"+name, onePwd, body); c != 403 || !strings.Contains(jsonAny(out), "mfa_login_required") {
+			t.Errorf("%s from a login of one factor: %d %v, want 403 mfa_login_required", name, c, out)
+		}
+	}
+	if c, out := r.deletePasskey(t, pk, onePwd); c != 422 || s(out, "code") != "hook_refused" || !strings.Contains(s(out, "detail"), "must have used one") {
+		t.Errorf("a passkey's delete from a login of one factor: %d %v, want the Hook's 422", c, out)
+	}
+	_, out := r.passkeyLogin(t, a, "")
+	mfa := s(out, "access_token")
+	r.stale(t, id)
+	r.sql(t, `UPDATE sessions SET auth_time = now() - interval '1 hour' WHERE user_id = $1`, id)
+	if c, out := r.deletePasskey(t, pk, mfa); c != 401 || s(out, "code") != "insufficient_user_authentication" {
+		t.Errorf("a passkey's delete from a login of an hour ago: %d %v, want the 401 step-up", c, out)
+	}
+	if n := r.count(t, `SELECT count(*) FROM passkeys WHERE deleted_at IS NULL`); n != 1 {
+		t.Errorf("%d live passkeys after the refused deletes, want 1", n)
+	}
+}
+
+// 18.8-PK review L5: a passkey's name counts characters (code points) in the handler and in the schema alike: 100 characters of two bytes each are
+// taken, 101 are the route's 400 and nothing is written.
+func TestAPasskeysNameCountsCharacters(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	id, tk := r.user(t, "ann@example.com")
+	token := s(tk, "access_token")
+	for _, n := range []int{101, 100} {
+		a := webauthntest.New(webauthntest.ES256, handleOf(t, id))
+		_, opts := r.beginPasskey(t, id, token)
+		reg := a.RegistrationJSON(s(opts, "challenge"), pkOrigin, pkRP)
+		reg["name"] = strings.Repeat("é", n)
+		c, out, _ := r.do(t, "POST", "/users/"+id+"/add_passkey", token, jsonAny(reg))
+		if want := map[int]int{101: 400, 100: 201}[n]; c != want {
+			t.Errorf("a name of %d characters: %d %v, want %d", n, c, out, want)
+		}
+	}
+	if n := r.count(t, `SELECT count(*) FROM passkeys WHERE name = '`+strings.Repeat("é", 100)+`'`); n != 1 {
+		t.Errorf("%d passkeys of the 100-character name, want 1", n)
+	}
+}
+
 // uuidOf writes 16 bytes as a UUID.
 func uuidOf(b []byte) string {
 	h := hex.EncodeToString(b)

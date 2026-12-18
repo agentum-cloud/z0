@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn/webauthntest"
 )
 
 // G5e: what belongs to a person points to the account and goes with it. A user's delete ends their sessions, links, keys and grants, each judged by its own
@@ -103,6 +104,7 @@ func newDeleteWorld(t *testing.T) *deleteWorld {
 	w.key = s(l.r.mint(t, l.annTok, `{"name":"k","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key")
 	_, w.grantAccess, _ = l.grant(t, l.ann)
 	w.clientTok = l.orphan(t, l.ann, l.client)
+	l.r.mustAddPasskey(t, l.ann, l.annTok, webauthntest.New(webauthntest.ES256, handleOf(t, l.ann))) // last: a factor is on from here
 	return w
 }
 
@@ -131,7 +133,8 @@ func (w *deleteWorld) clientTokenOf(t *testing.T, user, scopes string) string {
 	return tok
 }
 
-// The administrator whose rows let them delete a user deletes one who has sessions, a link, a key and a grant: 204, and every kid is deleted by its own delete,
+// The administrator whose rows let them delete a user deletes one who has sessions, a link, a key, a grant and a passkey (18.8-PK review M3: the
+// passkey's Hook asks nothing of the deleter of a gone user's passkey): 204, and every kid is deleted by its own delete,
 // judged by its own rows, with an outbox row whose actor is the administrator. Ann's tokens (both logins, the key, the consent's, the client's) are 401,
 // her Linked sign-in acts as nobody, and the link keeps who made it. Run twice: with the administrator's own fresh login, and with a token issued to an
 // OAuth client (not fresh, with a Via): the step-up of a session's delete is for a record of a live user, and the user is gone when the record is judged.
@@ -148,9 +151,10 @@ func TestAUsersDeleteEndsWhatIsTheirs(t *testing.T) {
 					t.Fatalf("%s does not open the notes before the delete: the test would prove nothing", name)
 				}
 			}
-			kids := map[string]int{"session": 2, "login_identity": 1, "api_key": 1, "oauth_grant": 1}
+			kids := map[string]int{"session": 2, "login_identity": 1, "api_key": 1, "oauth_grant": 1, "passkey": 1}
 			live := map[string]string{"session": `SELECT count(*) FROM sessions WHERE user_id = $1 AND deleted_at IS NULL`, "login_identity": `SELECT count(*) FROM login_identities WHERE user_id = $1 AND deleted_at IS NULL`,
-				"api_key": `SELECT count(*) FROM api_keys WHERE actor_id = $1 AND deleted_at IS NULL`, "oauth_grant": `SELECT count(*) FROM oauth_grants WHERE actor_id = $1 AND deleted_at IS NULL`}
+				"api_key": `SELECT count(*) FROM api_keys WHERE actor_id = $1 AND deleted_at IS NULL`, "oauth_grant": `SELECT count(*) FROM oauth_grants WHERE actor_id = $1 AND deleted_at IS NULL`,
+				"passkey": `SELECT count(*) FROM passkeys WHERE user_id = $1 AND deleted_at IS NULL`}
 			count := func(q string) (n int) {
 				if err := l.r.pool.QueryRow(context.Background(), q, l.ann).Scan(&n); err != nil {
 					t.Fatal(err)
@@ -173,9 +177,13 @@ func TestAUsersDeleteEndsWhatIsTheirs(t *testing.T) {
 				if n := count(live[res]); n != 0 {
 					t.Errorf("%d live %s of ann after her delete", n, res)
 				}
+				want := kids[res] // one row each, for the handler that hears every write
+				if res == "passkey" {
+					want++ // and the module's own, which tells the person of a deleted passkey (it finds the user gone and tells nobody)
+				}
 				var outbox int
-				if err := l.r.pool.QueryRow(context.Background(), `SELECT count(*) FROM z0_outbox WHERE resource = $1 AND op = 'delete' AND actor = $2`, res, l.bob).Scan(&outbox); err != nil || outbox != kids[res] {
-					t.Errorf("%d outbox rows of the %s deletes made by the administrator (%v), want %d", outbox, res, err, kids[res])
+				if err := l.r.pool.QueryRow(context.Background(), `SELECT count(*) FROM z0_outbox WHERE resource = $1 AND op = 'delete' AND actor = $2`, res, l.bob).Scan(&outbox); err != nil || outbox != want {
+					t.Errorf("%d outbox rows of the %s deletes made by the administrator (%v), want %d", outbox, res, err, want)
 				}
 			}
 			for name, tok := range w.bearers() {

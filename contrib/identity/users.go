@@ -150,31 +150,33 @@ func (m *Module) endCredentialsOf(dtx z0.Tx, userID, action string, set map[stri
 	if _, err = dtx.SQL().Exec(dtx.Context(), `SELECT identity.end_credentials($1::uuid, $2)`, userID, proof); err != nil {
 		return err
 	}
-	return m.cutRows(dtx, userID)
+	_, err = m.cutRows(dtx, userID)
+	return err
 }
 
 // cutRows deletes, in the transaction of a cut (after its stamp), every key of the user (a pending one too), every link, every passkey and, for a provider, every
 // grant, with the engine's set delete as the Do's authority, the module's handler: each judged by the rows for $request.handler = identity (the
 // module's Needs), with its Hook and its outbox row, whatever their number. By the floor of the stamp (identity.issued_max) the user's rows and the rows
 // at or below the cut are one set, so the cut leaves none live and the lists show none from its commit. A refusal of one (a row of the app, a Hook,
-// a record that names one) fails the cut whole, its stamp included: a setup fault, which z0 logs as an error.
+// a record that names one) fails the cut whole, its stamp included: a setup fault, which z0 logs as an error. passkeys is how many live passkeys
+// it deleted, for the notice of a change that removed them.
 // Law: Offboard.cut_is_set_delete, Offboard.cut_all_or_nothing, Offboard.cut_ends_all
-func (m *Module) cutRows(dtx z0.Tx, userID string) error {
-	if _, err := dtx.DeleteWhere("api_key", z0.Eq("actor_id", userID)); err != nil {
-		return err
+func (m *Module) cutRows(dtx z0.Tx, userID string) (passkeys int, err error) {
+	if _, err = dtx.DeleteWhere("api_key", z0.Eq("actor_id", userID)); err != nil {
+		return 0, err
 	}
-	if _, err := dtx.DeleteWhere("login_identity", z0.Eq("user_id", userID)); err != nil {
-		return err
+	if _, err = dtx.DeleteWhere("login_identity", z0.Eq("user_id", userID)); err != nil {
+		return 0, err
 	}
 	// the passkeys: each made at or below the cut by its floor, so none is the last way in that passkey_keeps_signin keeps (PK-14)
-	if _, err := dtx.DeleteWhere("passkey", z0.Eq("user_id", userID)); err != nil {
-		return err
+	if passkeys, err = dtx.DeleteWhere("passkey", z0.Eq("user_id", userID)); err != nil {
+		return 0, err
 	}
 	if !m.provider() {
-		return nil // the grants are the provider's
+		return passkeys, nil // the grants are the provider's
 	}
-	_, err := endGrants(dtx, z0.Eq("actor_id", userID))
-	return err
+	_, err = endGrants(dtx, z0.Eq("actor_id", userID))
+	return passkeys, err
 }
 
 // errAtCut refuses the issue of a grant or a link stamped at or below its user's cut (cutK): it could never act, and a cut that commits first has

@@ -127,5 +127,6 @@ func (m *Module) resetFactor(dtx z0.Tx, id string) (had bool, err error) {
 	if _, err = dtx.SQL().Exec(dtx.Context(), `DELETE FROM recovery WHERE user_id = $1`, id); err != nil {
 		return false, err
 	}
-	return had, m.cutRows(dtx, id)
+	_, err = m.cutRows(dtx, id)
+	return had, err
 }

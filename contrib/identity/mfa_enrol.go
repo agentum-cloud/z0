@@ -107,10 +107,17 @@ var (
 	errFactorOn  = errors.New("identity: a second factor was confirmed meanwhile: this challenge is for a login that no longer needs it")
 )
 
+// factorOnSQL reads whether a factor of the user's set ($1) is on: the authenticator or a passkey. The forced enrolment is for a user who has none,
+// so its two steps read it in their own transaction: a challenge issued before a passkey was registered enrols nothing after it (the TOTP's own
+// state, identity.totp_on, stays the guard of the authenticator's row).
+// Law: IdentityPredicates.factor_on_set
+const factorOnSQL = `SELECT identity.factor_on($1)`
+
 // enrolSecret makes the unconfirmed factor of the user the challenge is for (it replaces an older unconfirmed one) and returns its secret in
 // letters and as an otpauth link. With reuse an unconfirmed factor that is still within confirm_ttl is kept and shown again (the page shows
 // what the person scanned after a wrong code). It is a Do as the module's handler: core seals and opens the secret for it alone (Tx.Seal, Tx.Open).
-// The errors: errEnrolGone (no live challenge), errFactorOn, or the database's.
+// The errors: errEnrolGone (no live challenge), errFactorOn (a factor of the set is on: the authenticator, or a passkey registered since the
+// challenge), or the database's.
 func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) (userID, text, uri string, err error) {
 	userID, email, ok, err := m.enrolUser(ctx, challenge)
 	switch {
@@ -128,6 +135,9 @@ func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) 
 		tx := dtx.SQL()
 		live, enabled, secret = false, false, fresh
 		if e := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM token t WHERE t.digest = $1 AND`+liveEnrol+`)`, d, tries).Scan(&live); e != nil || !live { // #nosec G202 -- constants only
+			return e
+		}
+		if e := tx.QueryRow(ctx, factorOnSQL, userID).Scan(&enabled); e != nil || enabled { // a factor of the set came on since the challenge (a passkey)
 			return e
 		}
 		if reuse {
@@ -191,7 +201,8 @@ type enrolled struct {
 // confirmEnrol judges the first code of the new authenticator against the challenge. A right code, in the window of the factor's own secret (as
 // POST /mfa/totp/confirm), spends the challenge, turns the factor on and calls issue, in the same transaction, with the methods `pwd otp mfa`;
 // issue asks the rows of session first. Nothing of it is kept when issue refuses (loginForbidden: the transaction rolls back). A wrong code
-// counts a try on the challenge (loginRefused), and the throttle of the account counts it too (loginThrottled).
+// counts a try on the challenge (loginRefused), and the throttle of the account counts it too (loginThrottled). A user who has a factor of the
+// set on by now (a passkey registered since the challenge) enrols nothing: loginRefused, nothing written.
 func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue func(dtx z0.Tx, userID string, amr []string) error) (out enrolled, st loginStatus, wait time.Duration, err error) {
 	ctx := r.Context()
 	userID, _, ok, err := m.enrolUser(ctx, challenge)
@@ -223,6 +234,10 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 		if e != nil {
 			return e
 		}
+		var on bool // a factor of the set came on since the challenge (a passkey): the login it was for no longer enrols
+		if e = tx.QueryRow(ctx, factorOnSQL, userID).Scan(&on); e != nil || on {
+			return cmp.Or(e, errFactorOn)
+		}
 		// only the factor made for THIS challenge: not another challenge's, not one of POST /mfa/totp (its challenge is NULL)
 		step, right, _, e := m.matchFactor(ctx, dtx, userID, code, pendingSQL+` AND challenge = $3`, m.acct.confirmTTL.Get(ctx).Seconds(), d)
 		if e != nil {
@@ -250,7 +265,7 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 	case errors.Is(err, errSessionRefused):
 		m.event(r, "enrol", "denied", "user", userID)
 		return out, loginForbidden, 0, nil
-	case errors.Is(err, errSpent), errors.Is(err, errCannotAct), err == nil && !done:
+	case errors.Is(err, errSpent), errors.Is(err, errCannotAct), errors.Is(err, errFactorOn), err == nil && !done:
 		m.event(r, "enrol", "refused", "user", userID)
 		return out, loginRefused, 0, nil
 	case err != nil:

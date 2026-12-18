@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn/webauthntest"
 )
 
 // SET2 S07: a person the rows of session refuse at the password, who has no factor and whom the rows would let in with one, gets no token but a
@@ -285,6 +286,30 @@ func TestEnrolConfirmRowReadsFactorJustWritten(t *testing.T) {
 	out := r.confirmWith(t, ch, r.code(t, secret, 0), 200, "")
 	if s(out, "access_token") == "" {
 		t.Errorf("the confirm: %v", out)
+	}
+}
+
+// 18.8-PK review M2 (the reviewer's probe): the forced enrolment is for a user with no factor of the set, read in each of its two steps. A
+// challenge issued before the person registered a passkey asks no secret after it (409 mfa_enabled), and a secret asked before it confirms
+// nothing (401 invalid_code): no authenticator is turned on, no recovery code is made and no login of pwd otp mfa is issued from the password
+// alone while the passkey is on (IdentityPredicates.factor_on_set).
+func TestAStaleEnrolChallengeServesNothingAfterAPasskey(t *testing.T) {
+	t.Parallel()
+	r := forcedRig(t)
+	r.midStep(t)
+	early := r.forced(t, enrolPW)
+	secret := r.secretOf(t, early) // asked while no factor was on
+	r.midStep(t)
+	late := r.forced(t, enrolPW)
+	r.mustAddPasskey(t, r.id, r.login, webauthntest.New(webauthntest.ES256, handleOf(t, r.id)))
+	if !r.copyIsTheFold(t, r.id) {
+		t.Fatal("no factor on after the passkey: the test would prove nothing")
+	}
+	r.call(t, "POST", "/auth/login/mfa/enrol", "", `{"challenge":"`+late+`"}`, 409, "mfa_enabled")
+	before := r.count(t, issuedSQL)
+	r.confirmWith(t, early, r.code(t, secret, 0), 401, "invalid_code")
+	if n := r.count(t, `SELECT count(*) FROM mfa WHERE confirmed_at IS NOT NULL`) + r.count(t, `SELECT count(*) FROM recovery`); n != 0 || r.count(t, issuedSQL) != before {
+		t.Errorf("a stale challenge enrolled: %d confirmed factors or recovery codes, %d issued", n, r.count(t, issuedSQL)-before)
 	}
 }
 

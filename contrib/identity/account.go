@@ -242,8 +242,14 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 		if e = deleteOpenCodes(ctx, tx, c.id); e != nil {
 			return nil, e
 		}
-		if e = m.cutRows(dtx, c.id); e != nil { // the keys, consents and links of before, deleted at the commit of the stamp
+		passkeys, e := m.cutRows(dtx, c.id) // the keys, consents, links and passkeys of before, deleted at the commit of the stamp
+		if e != nil {
 			return nil, e
+		}
+		if passkeys > 0 { // the passkeys went with the change: the person is told, as of a factor's removal
+			if e = m.notice(dtx, Message{To: c.email, Purpose: PurposeFactorRemoved, Locale: locale(r)}); e != nil {
+				return nil, e
+			}
 		}
 		return nil, m.notice(dtx, Message{To: c.email, Purpose: PurposePasswordChanged, Locale: locale(r)}) // in the transaction of the change: it is never lost
 	}); !done {

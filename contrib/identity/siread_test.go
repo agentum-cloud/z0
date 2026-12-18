@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn/webauthntest"
 )
 
 // The ratchet of round table 103, item 6. PostgreSQL keeps the SIRead locks of a committed SERIALIZABLE transaction while a transaction that
@@ -30,14 +31,15 @@ import (
 // ran in a snapshot of a second connection (13 then 17). Those locks are what make the writer that takes the allowance away conflict with the
 // issue; without them the question is read stale. A login's question was in its Do's transaction before, so its count is as it was.
 //
-// 18.8-PK raised the user delete's bound by two, once, on purpose: the cascade of a user reaches its passkeys and their credentials, two more
-// tables it reads (30 then 31).
+// 18.8-PK raised the user delete's bound twice, on purpose. First by two (the bound 30 then 32, measured 31): the cascade of a user reaches the
+// tables of the passkeys and of their credentials. Then by one (the bound 33, measured 33), when its review (M3) gave the deleted user a passkey
+// of their own: the cascade now deletes it, and its Hook reads the user's row.
 //
 // The counts hold at max_pred_locks_per_transaction = measuredPredLocks (the gate's server); on another server the test is skipped.
 var siReadBound = map[string]int{
 	"login":       18,
 	"refresh":     20,
-	"user delete": 32,
+	"user delete": 33,
 }
 
 // measuredPredLocks is the max_pred_locks_per_transaction the bounds were measured at.
@@ -129,7 +131,8 @@ func TestASessionsRequestsHoldFewSIReadLocks(t *testing.T) {
 					t.Fatalf("the login: %d %s", c, body)
 				}
 			}
-			seedFamily(t, m, pool, uid, confidential(t, pool)) // a grant and a family of a client
+			seedFamily(t, m, pool, uid, confidential(t, pool))                          // a grant and a family of a client
+			passkeyOf(t, m, uid, webauthntest.New(webauthntest.ES256, userHandle(uid))) // a passkey, which the cascade deletes with its credential
 			return func() {
 				err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) error { _, e := tx.Delete("user", uid); return e })
 				if err != nil {

@@ -16,10 +16,8 @@ package webauthn
 import (
 	"bytes"
 	"crypto"
-	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
-	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -27,8 +25,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"slices"
+
+	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
 )
 
 // The COSE algorithms a credential's key may have (IANA COSE Algorithms), in the order the creation options offer them.
@@ -52,8 +51,6 @@ const (
 	MaxCredentialID = 1023
 	// MaxKey is the longest credential public key, in COSE bytes: an RSA key of 4096 bits is about 550.
 	MaxKey = 1024
-	// minRSABits is the shortest RSA modulus taken.
-	minRSABits = 2048
 )
 
 // ErrRefused is wrapped by every refusal of a response.
@@ -206,7 +203,7 @@ const (
 
 // ParseKey reads a COSE_Key (one CBOR map, nothing after it) of an algorithm of [Algorithms]: an EC2 key on P-256 for ES256 (the point must
 // be on the curve), an OKP key on Ed25519 for EdDSA, an RSA key of at least 2048 bits for RS256. The key type, the curve and the algorithm must
-// agree.
+// agree. The key itself is made by internal/jose ([jose.ECKey], [jose.RSAKey]), the module's one reader of a public key.
 func ParseKey(cose []byte) (PublicKey, error) {
 	if len(cose) > MaxKey {
 		return PublicKey{}, refused("the credential public key is too long")
@@ -223,13 +220,9 @@ func ParseKey(cose []byte) (PublicKey, error) {
 	crv, _ := num(coseCrv)
 	switch {
 	case alg == ES256 && kty == ktyEC2 && crv == crvP256:
-		x, y := octets(coseX), octets(coseY)
-		if len(x) != 32 || len(y) != 32 {
-			return PublicKey{}, refused("the P-256 key is not two coordinates of 32 bytes")
-		}
-		k, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), slices.Concat([]byte{4}, x, y))
+		k, err := jose.ECKey(elliptic.P256(), octets(coseX), octets(coseY))
 		if err != nil {
-			return PublicKey{}, refused("the P-256 key is not a point of the curve")
+			return PublicKey{}, refused("the P-256 key is not a point of the curve of two coordinates of 32 bytes")
 		}
 		return PublicKey{ES256, k}, nil
 	case alg == EdDSA && kty == ktyOKP && crv == crvEd25519:
@@ -239,28 +232,30 @@ func ParseKey(cose []byte) (PublicKey, error) {
 		}
 		return PublicKey{EdDSA, ed25519.PublicKey(slices.Clone(x))}, nil
 	case alg == RS256 && kty == ktyRSA:
-		n, e := octets(coseN), octets(coseE)
-		mod, exp := new(big.Int).SetBytes(n), new(big.Int).SetBytes(e)
-		if len(n) == 0 || n[0] == 0 || mod.BitLen() < minRSABits || !exp.IsInt64() || exp.Int64() < 3 || exp.Int64() > 1<<31-1 || exp.Bit(0) == 0 {
+		k, err := jose.RSAKey(octets(coseN), octets(coseE))
+		if err != nil {
 			return PublicKey{}, refused("the RSA key is shorter than 2048 bits or its exponent is not an odd number below 2^31")
 		}
-		return PublicKey{RS256, &rsa.PublicKey{N: mod, E: int(exp.Int64())}}, nil
+		return PublicKey{RS256, k}, nil
 	}
 	return PublicKey{}, refused("the credential public key is of an algorithm, a key type or a curve that is not offered")
 }
 
-// Verify says sig is k's signature of msg: ASN.1 DER for ES256 (§6.5.6), the 64 bytes of RFC 8032 for EdDSA, PKCS #1 v1.5 for RS256.
+// joseAlg is the JOSE name of each COSE algorithm a key may have.
+var joseAlg = map[int64]string{ES256: jose.ES256, EdDSA: "EdDSA", RS256: jose.RS256}
+
+// Verify says sig is k's signature of msg, by the module's one signature check ([jose.VerifySig]): ASN.1 DER for ES256 (§6.5.6, turned to the r ‖ s
+// of JOSE by [jose.RawES256]), the 64 bytes of RFC 8032 for EdDSA, PKCS #1 v1.5 for RS256.
 func (k PublicKey) Verify(msg, sig []byte) bool {
-	h := sha256.Sum256(msg)
-	switch p := k.key.(type) {
-	case *ecdsa.PublicKey:
-		return k.Alg == ES256 && ecdsa.VerifyASN1(p, h[:], sig)
-	case ed25519.PublicKey:
-		return k.Alg == EdDSA && ed25519.Verify(p, msg, sig)
-	case *rsa.PublicKey:
-		return k.Alg == RS256 && rsa.VerifyPKCS1v15(p, crypto.SHA256, h[:], sig) == nil
+	if k.Alg == ES256 {
+		raw, err := jose.RawES256(sig)
+		if err != nil {
+			return false
+		}
+		sig = raw
 	}
-	return false
+	alg, ok := joseAlg[k.Alg]
+	return ok && jose.VerifySig(k.key, alg, msg, sig)
 }
 
 // Credential is what a registration that passed gives the relying party to store (§4, "Credential Record"; uvInitialized is true, as every

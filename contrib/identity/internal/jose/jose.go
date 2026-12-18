@@ -9,6 +9,7 @@
 package jose
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -197,9 +198,9 @@ func ParseJWK(b []byte) (Public, error) {
 	var err error
 	switch {
 	case j.Kty == "RSA" && j.Alg == RS256:
-		out.key, err = rsaKey(dec(j.N), dec(j.E))
+		out.key, err = RSAKey(dec(j.N), dec(j.E))
 	case j.Kty == "EC" && j.Alg == ES256 && j.Crv == "P-256":
-		out.key, err = ecKey(elliptic.P256(), dec(j.X), dec(j.Y))
+		out.key, err = ECKey(elliptic.P256(), dec(j.X), dec(j.Y))
 	default:
 		err = errors.New("jose: a JWK of kty RSA with alg RS256 or EC P-256 with alg ES256")
 	}
@@ -212,8 +213,8 @@ func ParseJWK(b []byte) (Public, error) {
 // privateMembers are the members of a JWK that hold a private or a secret key.
 var privateMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
 
-// rsaKey is the RSA public key of a modulus and an exponent: at least 2048 bits, an exponent that is odd and at least 3.
-func rsaKey(n, e []byte) (*rsa.PublicKey, error) {
+// RSAKey is the RSA public key of a modulus and an exponent: at least 2048 bits, an exponent that is odd and at least 3.
+func RSAKey(n, e []byte) (*rsa.PublicKey, error) {
 	if len(n) == 0 || len(e) == 0 || len(e) > 4 || new(big.Int).SetBytes(n).BitLen() < 2048 {
 		return nil, errors.New("jose: an RSA key under 2048 bits")
 	}
@@ -224,8 +225,8 @@ func rsaKey(n, e []byte) (*rsa.PublicKey, error) {
 	return &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: int(ev)}, nil
 }
 
-// ecKey is the point x, y of curve, each coordinate at the full width of the curve (RFC 7518 section 6.2.1).
-func ecKey(curve elliptic.Curve, x, y []byte) (*ecdsa.PublicKey, error) {
+// ECKey is the point x, y of curve, each coordinate at the full width of the curve (RFC 7518 section 6.2.1).
+func ECKey(curve elliptic.Curve, x, y []byte) (*ecdsa.PublicKey, error) {
 	if size := (curve.Params().BitSize + 7) / 8; len(x) != size || len(y) != size {
 		return nil, errors.New("jose: a coordinate of the wrong length")
 	}
@@ -281,7 +282,7 @@ func (p *Private) Sign(claims []byte, typ string) (string, error) {
 	case *ecdsa.PrivateKey:
 		var der []byte
 		if der, err = ecdsa.SignASN1(rand.Reader, k, d[:]); err == nil {
-			sig, err = rawES256(der)
+			sig, err = RawES256(der)
 		}
 	}
 	if err != nil {
@@ -292,10 +293,16 @@ func (p *Private) Sign(claims []byte, typ string) (string, error) {
 
 type rs struct{ R, S *big.Int }
 
-// rawES256 turns the DER signature of the standard library into the 64 bytes r || s of RFC 7518.
-func rawES256(der []byte) ([]byte, error) {
+// RawES256 turns an ASN.1 DER signature of P-256 (the standard library's, and a WebAuthn authenticator's, §6.5.6) into the 64 bytes r || s of
+// RFC 7518, which [VerifySig] takes: r and s positive and of at most 32 bytes, the encoding canonical DER with nothing after it, so the
+// conversion admits no signature ecdsa.VerifyASN1 would refuse.
+func RawES256(der []byte) ([]byte, error) {
 	var v rs
-	if rest, err := asn1.Unmarshal(der, &v); err != nil || len(rest) != 0 {
+	rest, err := asn1.Unmarshal(der, &v)
+	if err != nil || len(rest) != 0 || v.R.Sign() <= 0 || v.S.Sign() <= 0 || v.R.BitLen() > 256 || v.S.BitLen() > 256 {
+		return nil, errors.New("jose: signature")
+	}
+	if canon, err := asn1.Marshal(v); err != nil || !bytes.Equal(canon, der) {
 		return nil, errors.New("jose: signature")
 	}
 	out := make([]byte, 64)
@@ -320,8 +327,9 @@ func fits(pub crypto.PublicKey, alg string) bool {
 	return false
 }
 
-// verifySig checks the signature of input under pub and alg, which the caller has pinned: the header alone decides nothing.
-func verifySig(pub crypto.PublicKey, alg string, input, sig []byte) bool {
+// VerifySig checks the signature of input under pub and alg, which the caller has pinned: the header alone decides nothing. It is the module's one
+// signature check: a token's here, a passkey's assertion in internal/webauthn (an ES256 one turned to r || s by [RawES256] first).
+func VerifySig(pub crypto.PublicKey, alg string, input, sig []byte) bool {
 	if !fits(pub, alg) {
 		return false
 	}
@@ -408,7 +416,7 @@ func (s Set) Verify(token string, allowed ...string) (header, payload []byte, er
 		return nil, nil, ErrInvalid
 	}
 	key, ok := s.keys[kid]
-	if !ok || alg != key.Alg || !slices.Contains(allowed, alg) || !verifySig(key.key, alg, j.input, j.sig) {
+	if !ok || alg != key.Alg || !slices.Contains(allowed, alg) || !VerifySig(key.key, alg, j.input, j.sig) {
 		return nil, nil, ErrInvalid
 	}
 	return j.header, j.payload, nil

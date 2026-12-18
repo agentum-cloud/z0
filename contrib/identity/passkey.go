@@ -61,11 +61,19 @@ func (Passkey) Edges() []z0.Edge {
 // condition 4 is the trigger passkeys_keep_signin): the principal is a person's own access token, the passkey's user (read from the row, never
 // the caller's) is the actor, and the login the token belongs to (its session record, the sid) is live, fresh and, when a factor is on, of two
 // factors. A login too old is the 401 step-up; any other refusal is the Hook's. The module's own delete (a cut: a factor reset, a password change
-// or reset, the proof of an address) passes, judged by the rows; another handler's is refused.
+// or reset, the proof of an address) passes, judged by the rows; another handler's is refused. The delete of a passkey whose user is gone (the
+// cascade of the user's delete, by an administrator or by the person) asks nothing of the deleter: the user's delete is stored before its cascade
+// runs, a gone user's passkey verifies nothing (selCredential reads can_act), and the rows judged the user's delete and judge this one
+// (ends-with-user), as a session's Hook does.
 func (Passkey) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
-		switch {
-		case req.Op != z0.OpDelete, req.Handler == moduleName:
+		if req.Op != z0.OpDelete || req.Handler == moduleName {
+			return nil
+		}
+		switch gone, err := userGone(ctx, asString(req.Old["user_id"])); {
+		case err != nil:
+			return err
+		case gone:
 			return nil
 		case req.Handler != "":
 			return errNotOwnLogin
@@ -82,6 +90,16 @@ func (Passkey) Hook() z0.Hook {
 		}
 		return nil
 	}
+}
+
+// userGone says the user uid is deleted, read raw through the write's own transaction (the user's own delete is stored when its cascade runs). A
+// row that names no user is no row of a deleted one: false, so the check runs and fails closed.
+func userGone(ctx context.Context, uid string) (bool, error) {
+	if uid == "" {
+		return false, nil
+	}
+	_, live, err := z0.ReaderFrom(ctx).Get("user", uid)
+	return err == nil && !live, err
 }
 
 // passkeyDeleter reads, through the delete's own transaction, what the check asks of a person's delete: the passkey's user from the stored row,
@@ -411,13 +429,25 @@ var passkeyOptionsBody = z0.Body{
 // passkeyOptions is POST {Prefix}/login/passkey/options: the PublicKeyCredentialRequestOptionsJSON (§5.5, §5.1.9) of an authentication, the
 // same for everybody but its challenge (no allowCredentials: a discoverable credential names its user, M6), user verification required. The
 // challenge is kept (its digest) for passkeyTTL, bound to the pending login the body names (its second step) or to none. A pending challenge
-// that is not live is the 401 invalid_code of the second step.
+// that is not live is the 401 invalid_code of the second step. The route is anonymous and each answer writes a row, so it is counted per address
+// first, as /authorize is (the address limit of the password routes, ten times identity.throttle.attempts within identity.throttle.window: 429
+// too_many_attempts): one address keeps at most that many challenges live. The insert stays SERIALIZABLE: Z0laws/Passkey.lean models the options
+// as one SERIALIZABLE event and states no lower level for them (no Go-must as OAuth's for /authorize's blind insert, W6-ISO I7).
 func (m *Module) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 	b, ok := readCapped(passkeyOptionsBody, w, r)
 	if !ok {
 		return
 	}
 	ctx, bound := r.Context(), ""
+	_, perAddr, _ := m.limits(ctx)
+	switch ok, retry, err := m.thr.pass(ctx, keyed{keyOf("passkey-options", m.addr(r)), perAddr}); {
+	case err != nil:
+		busy(w, "the options could not be made", err)
+		return
+	case !ok:
+		problem(w, http.StatusTooManyRequests, "too_many_attempts", "too many attempts: try again later", retry)
+		return
+	}
 	if pending := asString(b["challenge"]); pending != "" {
 		live := false
 		if shaped(pending, prefixPending) {
@@ -581,6 +611,20 @@ func (m *Module) passkeyFirst(r *http.Request, a assertion, issue func(dtx z0.Tx
 	return userID, loginOK, 0, nil
 }
 
+// passkeyAuth judges the assertion a and calls issue for its user, the one path of a passkey's sign-in (the API's and the provider's pages): with
+// pending "" a login by the passkey alone ([Module.passkeyFirst]), else the second step of that pending login ([Module.secondStep]: the passkey must be
+// the password user's own, and the methods are the first factor's with hwk and mfa).
+func (m *Module) passkeyAuth(r *http.Request, a assertion, pending string, issue func(dtx z0.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
+	if pending == "" {
+		return m.passkeyFirst(r, a, issue)
+	}
+	bound := digestOf(pending)
+	return m.secondStep(r, pending, "passkey", func(ctx context.Context, dtx z0.Tx, userID string) (judged, error) {
+		_, ok, e := m.passkeyFactor(ctx, dtx, a, bound, userID)
+		return judged{ok: ok}, e
+	}, passkeyAMR, issue)
+}
+
 // passkeyLogin is POST {Prefix}/login/passkey: an AuthenticationResponseJSON of the options of login/passkey/options, answered with the tokens
 // of a login (hwk and mfa). With challenge, the pending login of a password's first step, it is that login's second step: the passkey must be the
 // password user's own, and the login's methods are the first factor's with hwk and mfa. Every refusal of the passkey is the same 401
@@ -597,18 +641,7 @@ func (m *Module) passkeyLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	fam := newUUID()
 	var p pair
-	var st loginStatus
-	var wait time.Duration
-	var err error
-	if in.Challenge != "" {
-		bound := digestOf(in.Challenge)
-		_, st, wait, err = m.secondStep(r, in.Challenge, "passkey", func(ctx context.Context, dtx z0.Tx, userID string) (judged, error) {
-			_, ok, e := m.passkeyFactor(ctx, dtx, a, bound, userID)
-			return judged{ok: ok}, e
-		}, passkeyAMR, m.pairWriter(fam, &p))
-	} else {
-		_, st, wait, err = m.passkeyFirst(r, a, m.pairWriter(fam, &p))
-	}
+	_, st, wait, err := m.passkeyAuth(r, a, in.Challenge, m.pairWriter(fam, &p))
 	switch st {
 	case loginOK:
 		writeJSON(w, http.StatusOK, p.json())
@@ -620,6 +653,46 @@ func (m *Module) passkeyLogin(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusForbidden, "access_denied", "the rules of this application do not let this login in", 0)
 	default:
 		problem(w, http.StatusUnauthorized, "invalid_passkey", "the passkey is not accepted", 0)
+	}
+}
+
+// passkeySubmit is POST /login/passkey (second false) and POST /mfa/passkey (second true) of the provider: the passkey ceremony of the login page,
+// as the first factor (no user is named before it, M6) or as the second step of a password login (the form's challenge), through the same
+// judge, throttle and session question as the API's POST {Prefix}/login/passkey ([Module.passkeyAuth]). The form is the page's own (the CSRF
+// token, the request) and carries credential, the AuthenticationResponseJSON the page's script ([passkeyScript]) made from the options of
+// POST {Prefix}/login/passkey/options. A success makes the browser session and goes on as a password's does; a refusal shows the page again (401).
+func (m *Module) passkeySubmit(second bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, areqd, ok := m.postedRequest(w, r)
+		if !ok {
+			return
+		}
+		name, pending := "login", ""
+		if second {
+			name, pending = "mfa", r.PostFormValue("challenge")
+		}
+		user, st, wait, err := "", loginRefused, time.Duration(0), error(nil)
+		write, set := m.newBrowser(r)
+		var in assertionIn
+		if json.Unmarshal([]byte(r.PostFormValue("credential")), &in) == nil && (!second || pending != "") { // the second step's form names its login
+			if a, decoded := decodeAssertion(in); decoded {
+				user, st, wait, err = m.passkeyAuth(r, a, pending, write)
+			}
+		}
+		switch st {
+		case loginOK:
+			set(w)
+			m.signedIn(w, r, areqd, id, user)
+		case loginThrottled:
+			w.Header().Set("Retry-After", retryAfter(wait))
+			errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
+		case loginBusy:
+			busyPage(w, err)
+		case loginForbidden:
+			errorPage(w, http.StatusForbidden, "this application does not let you sign in")
+		default:
+			m.page(w, r, Page{Name: name, Status: http.StatusUnauthorized, Request: id, Challenge: pending, CSRF: csrf(w), Failed: true})
+		}
 	}
 }
 

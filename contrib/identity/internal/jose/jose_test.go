@@ -7,6 +7,7 @@ import (
 	"crypto/hmac"
 	"crypto/rsa"
 	"crypto/sha256"
+	"encoding/asn1"
 	"encoding/json"
 	"math/big"
 	"strings"
@@ -38,11 +39,43 @@ func TestTheRFC7515AppendixSignaturesVerify(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		p := strings.Split(c[1], ".")
-		if !verifySig(k.key, k.Alg, []byte(p[0]+"."+p[1]), dec(p[2])) {
+		if !VerifySig(k.key, k.Alg, []byte(p[0]+"."+p[1]), dec(p[2])) {
 			t.Fatalf("%s: the signature of the RFC does not verify", name)
 		}
-		if verifySig(k.key, k.Alg, []byte(p[0]+"."+p[1]+"x"), dec(p[2])) {
+		if VerifySig(k.key, k.Alg, []byte(p[0]+"."+p[1]+"x"), dec(p[2])) {
 			t.Fatalf("%s: a changed input verified", name)
+		}
+	}
+}
+
+// RawES256 reads what an authenticator sends (WebAuthn §6.5.6) before VerifySig: canonical DER of two positive integers of at most 32 bytes,
+// and nothing else, so the turn to r || s takes no signature ecdsa.VerifyASN1 would refuse (a negative r, a padded integer, a byte after it) and
+// no integer FillBytes could not hold.
+func TestRawES256TakesCanonicalDEROnly(t *testing.T) {
+	t.Parallel()
+	der := func(r, s *big.Int) []byte {
+		b, err := asn1.Marshal(rs{r, s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	one, s := big.NewInt(1), big.NewInt(7)
+	good := der(one, s)
+	if raw, err := RawES256(good); err != nil || len(raw) != 64 || raw[31] != 1 || raw[63] != 7 {
+		t.Fatalf("a good signature: %x %v", raw, err)
+	}
+	padded := []byte{0x30, 0x07, 0x02, 0x02, 0x00, 0x01, 0x02, 0x01, 0x07} // r as 00 01: not minimal
+	for name, b := range map[string][]byte{
+		"negative r":    der(big.NewInt(-1), s),
+		"zero s":        der(one, big.NewInt(0)),
+		"r of 33 bytes": der(new(big.Int).Lsh(one, 256), s),
+		"trailing":      append(append([]byte(nil), good...), 0),
+		"padded r":      padded,
+		"empty":         nil,
+	} {
+		if raw, err := RawES256(b); err == nil {
+			t.Errorf("%s: taken as %x", name, raw)
 		}
 	}
 }

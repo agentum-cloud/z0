@@ -5,7 +5,9 @@ package identity
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -69,20 +71,27 @@ func secure(h http.Handler) http.Handler {
 	})
 }
 
-// The pages: html/template escapes every value, there is no script and no external asset. The ids and the words below are a contract (the
-// OpenID conformance suite and browser tests find the fields by them): username, password, submit_button, deny_button, "Login Form".
+// The pages: html/template escapes every value, and there is no external asset. The one script is passkeyScript, on the login and the second-step
+// pages only, allowed by its hash (pageCSP). The ids and the words below are a contract (the OpenID conformance suite and browser tests find the
+// fields by them): username, password, submit_button, deny_button, "Login Form".
 var pages = template.Must(template.New("").Funcs(template.FuncMap{"otpauth": otpauthLink}).Parse(`
 {{define "login"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Login Form</title></head><body><h1>Login Form</h1>
-{{if .Failed}}<p id="error">The email or the password is wrong.</p>{{end}}
+{{if .Failed}}<p id="error">The sign-in failed: the email or the password is wrong, or the passkey was not accepted.</p>{{end}}
 <form method="post" action="/login"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>Email <input id="username" name="username" type="email" autocomplete="username" required></label>
 <label>Password <input id="password" name="password" type="password" autocomplete="current-password" required></label>
-<button id="submit_button" type="submit">Log in</button></form></body></html>{{end}}
+<button id="submit_button" type="submit">Log in</button></form>
+<form id="passkey_form" method="post" action="/login/passkey" data-options="{{.Options}}" hidden><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="credential">
+<button id="passkey_button" type="submit">Sign in with a passkey</button></form><p id="passkey_error" hidden>The passkey could not be used. Try again, or sign in with your password.</p>
+<script>` + passkeyScript + `</script></body></html>{{end}}
 {{define "mfa"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Second factor</title></head><body><h1>Second factor</h1>
-{{if .Locked}}<p id="locked">Too many codes of your authenticator were wrong. Use a recovery code.</p>{{else if .Failed}}<p id="error">The code is wrong, used or expired. After a while, start again from the application.</p>{{end}}
+{{if .Locked}}<p id="locked">Too many codes of your authenticator were wrong. Use a recovery code.</p>{{else if .Failed}}<p id="error">The code is wrong, used or expired, or the passkey was not accepted. After a while, start again from the application.</p>{{end}}
 <form method="post" action="/mfa"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}">
 <label>Code of your authenticator, or a recovery code <input id="code" name="code" type="text" autocomplete="one-time-code" required></label>
-<button id="submit_button" type="submit">Continue</button></form></body></html>{{end}}
+<button id="submit_button" type="submit">Continue</button></form>
+<form id="passkey_form" method="post" action="/mfa/passkey" data-options="{{.Options}}" hidden><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}"><input type="hidden" name="credential">
+<button id="passkey_button" type="submit">Use a passkey</button></form><p id="passkey_error" hidden>The passkey could not be used. Try again, or use a code.</p>
+<script>` + passkeyScript + `</script></body></html>{{end}}
 {{define "mfa_enroll"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Set up a second factor</title></head><body><h1>Set up a second factor</h1>
 <p>This application asks for a second factor. Add this key to an authenticator app on your phone, then type the code the app shows.</p>
 {{if .Failed}}<p id="error">The code is wrong, used or expired. Check the key in the app and try the next code.</p>{{end}}
@@ -128,6 +137,26 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{"otpauth": otp
 {{define "error"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Error</title></head><body><h1>Error</h1><p id="message">{{.}}</p></body></html>{{end}}
 `))
 
+// passkeyScript is the passkey ceremony of the login and the second-step pages (round table 102, A6): where the browser has WebAuthn it shows the
+// form passkey_form, and on its submit posts the form's challenge (the second step's) or nothing to the options of data-options, asks the
+// authenticator (navigator.credentials.get: no account named, user verification required, as the options say), writes the
+// AuthenticationResponseJSON into the field credential and submits the form, whose request and CSRF token are the page's. A failure shows
+// passkey_error. It names no user and reads nothing of the page but the form. No comment: html/template drops them, and the hash is of these
+// bytes.
+const passkeyScript = `(function(){var f=document.getElementById("passkey_form");if(!f||!window.PublicKeyCredential||!navigator.credentials){return}
+var b64=function(b){var s="",a=new Uint8Array(b);for(var i=0;i<a.length;i++){s+=String.fromCharCode(a[i])}return btoa(s).split("+").join("-").split("/").join("_").split("=")[0]};
+var bin=function(s){var r=atob(s.split("-").join("+").split("_").join("/")),a=new Uint8Array(r.length);for(var i=0;i<r.length;i++){a[i]=r.charCodeAt(i)}return a};
+f.hidden=false;
+f.addEventListener("submit",function(e){e.preventDefault();var p=f.elements.namedItem("challenge");
+fetch(f.dataset.options,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p?{challenge:p.value}:{})}).then(function(r){if(!r.ok){throw r.status}return r.json()}).then(function(o){return navigator.credentials.get({publicKey:{challenge:bin(o.challenge),rpId:o.rpId,timeout:o.timeout,userVerification:o.userVerification,allowCredentials:[]}})}).then(function(c){var a=c.response;f.elements.namedItem("credential").value=JSON.stringify({id:c.id,rawId:b64(c.rawId),type:c.type,response:{clientDataJSON:b64(a.clientDataJSON),authenticatorData:b64(a.authenticatorData),signature:b64(a.signature),userHandle:a.userHandle?b64(a.userHandle):""}});f.submit()}).catch(function(){document.getElementById("passkey_error").hidden=false})})})();`
+
+// pageCSP is the policy of the login and the second-step pages: secure's, with passkeyScript allowed by its SHA-256 (no other script, inline or
+// not, runs) and the fetch of its options from the page's own origin.
+var pageCSP = func() string {
+	h := sha256.Sum256([]byte(passkeyScript))
+	return "default-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(h[:]) + "'; connect-src 'self'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+}()
+
 // otpauthLink lets the page link to the otpauth address of an authenticator app (html/template refuses every scheme but http, https and mailto);
 // anything that is not one becomes a dead link.
 func otpauthLink(s string) template.URL {
@@ -156,6 +185,12 @@ func render(w http.ResponseWriter, status int, name string, data any) {
 // write: 200, or 401 after a wrong login. Locked, with Failed, says the authenticator of the second factor is locked and only a recovery
 // code is taken. The security headers are already set; the handler adds nothing that loosens them.
 //
+// The pages "login" and "mfa" also sign in with a passkey (WebAuthn Level 3): a script asks Options for the options (POST, JSON: {} on the login
+// page, {"challenge": Challenge} on the second-step page), runs navigator.credentials.get with them and posts the AuthenticationResponseJSON as the
+// field credential, with request and csrf (and challenge on the second-step page), to /login/passkey or /mfa/passkey. The module's pages run its own
+// script, which their Content-Security-Policy allows by its hash and nothing else; a handler that writes these pages runs its own ceremony and sets
+// the policy its script needs.
+//
 // The page "mfa_enroll" is shown to a person the rules of the application ask a second factor of and who has none. The module's page shows the
 // secret as letters (the id totp_secret), a link that an authenticator app on the same device opens (totp_link; URI is its otpauth address) and a
 // field of the first code (totp_code, name code) with the button enroll_button. It draws no QR code: an application that wants one writes this
@@ -170,7 +205,8 @@ type Page struct {
 	Status           int
 	Request, CSRF    string
 	Failed           bool
-	Challenge        string   // mfa, mfa_enroll: the pending login, posted back with code (to /mfa, to /mfa/enrol)
+	Challenge        string   // mfa, mfa_enroll: the pending login, posted back with code (to /mfa, to /mfa/enrol) or credential (to /mfa/passkey)
+	Options          string   // login, mfa: the address ({Prefix}/login/passkey/options) a passkey ceremony asks its options of, with the body {} or {"challenge"}
 	Secret, URI      string   // mfa_enroll: the new authenticator's secret in letters (base32), and its otpauth address
 	Locked           bool     // mfa: ask for a recovery code
 	Client, Acts     string   // consent: the name of the client as registered, and what it will be, in words
@@ -197,8 +233,13 @@ func PageFrom(r *http.Request) (Page, bool) {
 // shown (no script, no external asset). A handler that does not carry the fields above breaks the login of its application, never its security.
 func WithPageHandler(h http.Handler) Option { return func(o *options) { o.pages = h } }
 
-// page writes a page: the application's handler when it gave one, the module's template otherwise.
+// page writes a page: the application's handler when it gave one, the module's template otherwise. The login and the second-step pages carry the
+// address of a passkey's options (Options) and the policy that lets passkeyScript run (pageCSP).
 func (m *Module) page(w http.ResponseWriter, r *http.Request, p Page) {
+	if p.Name == "login" || p.Name == "mfa" {
+		p.Options = m.cfg.Prefix + "/login/passkey/options"
+		w.Header().Set("Content-Security-Policy", pageCSP)
+	}
 	if m.opt.pages != nil {
 		m.opt.pages.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), pageKey{}, p)))
 		return

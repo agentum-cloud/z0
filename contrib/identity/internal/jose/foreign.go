@@ -110,13 +110,13 @@ func foreignKey(raw json.RawMessage) (Public, bool) {
 	var err error
 	switch {
 	case kty == "RSA":
-		out.key, err = rsaKey(dec(str("n")), dec(str("e")))
+		out.key, err = RSAKey(dec(str("n")), dec(str("e")))
 	case kty == "EC" && crv == "P-256":
-		out.key, err = ecKey(elliptic.P256(), dec(str("x")), dec(str("y")))
+		out.key, err = ECKey(elliptic.P256(), dec(str("x")), dec(str("y")))
 	case kty == "EC" && crv == "P-384":
-		out.key, err = ecKey(elliptic.P384(), dec(str("x")), dec(str("y")))
+		out.key, err = ECKey(elliptic.P384(), dec(str("x")), dec(str("y")))
 	case kty == "EC" && crv == "P-521":
-		out.key, err = ecKey(elliptic.P521(), dec(str("x")), dec(str("y")))
+		out.key, err = ECKey(elliptic.P521(), dec(str("x")), dec(str("y")))
 	case kty == "OKP" && crv == "Ed25519":
 		out.key = ed25519.PublicKey(dec(str("x"))) // fits checks the length
 	default:
@@ -134,7 +134,7 @@ func (s Keys) Verify(token string, allowed []string) (header, payload []byte, er
 		return nil, nil, ErrInvalid
 	}
 	for _, k := range s.keys {
-		if (h.KID == "" || k.KID == h.KID) && (k.Alg == "" || k.Alg == h.Alg) && verifySig(k.key, h.Alg, j.input, j.sig) {
+		if (h.KID == "" || k.KID == h.KID) && (k.Alg == "" || k.Alg == h.Alg) && VerifySig(k.key, h.Alg, j.input, j.sig) {
 			return j.header, j.payload, nil
 		}
 	}

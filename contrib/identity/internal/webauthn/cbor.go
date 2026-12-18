@@ -20,6 +20,10 @@ import (
 // output may nest a little more.
 const maxDepth = 8
 
+// maxPrealloc is the most room an array or a map is made with before its items are read: a length is trusted only as far as the bytes left, and
+// each of maxDepth levels could claim them all, so the room beyond it grows as the items are read (a COSE key has 4 or 5 members).
+const maxPrealloc = 16 //mutant:equivalent const-swap only the first room changes: append grows it, every answer is the same
+
 // errCBOR is every refusal of the decoder.
 var errCBOR = errors.New("webauthn: malformed CBOR")
 
@@ -77,7 +81,7 @@ func decodeItem(b []byte, depth int) (any, []byte, error) {
 		if n > uint64(len(b)) { // each item takes at least one byte
 			return nil, nil, errCBOR
 		}
-		out := make([]any, 0, n)
+		out := make([]any, 0, min(n, maxPrealloc))
 		for range n {
 			var v any
 			if v, b, err = decodeItem(b, depth+1); err != nil {
@@ -90,7 +94,7 @@ func decodeItem(b []byte, depth int) (any, []byte, error) {
 		if n > uint64(len(b))/2 { // each pair takes at least two bytes
 			return nil, nil, errCBOR
 		}
-		out := make(map[any]any, n)
+		out := make(map[any]any, min(n, maxPrealloc))
 		for range n {
 			var k, v any
 			if k, b, err = decodeItem(b, depth+1); err != nil {

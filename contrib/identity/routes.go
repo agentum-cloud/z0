@@ -196,6 +196,8 @@ func (m *Module) pageRoutes() []z0.Route {
 		public(post, loginPath, "login_submit", "The login form", 0, write(m.loginSubmit), "create_session"),
 		public(post, mfaPath, "mfa_submit", "The form of the second step of a login", 0, write(m.mfaSubmit), "create_session"),
 		public(post, mfaPath+"/enrol", "mfa_enrol_submit", "The form that turns on the second factor of a login", 0, write(m.enrolSubmit), "confirm_factor_user", "create_session"),
+		public(post, loginPath+"/passkey", "login_passkey_submit", "The login page's sign-in with a passkey (the AuthenticationResponseJSON its script made)", 0, write(m.passkeySubmit(false)), "create_session"),
+		public(post, mfaPath+"/passkey", "mfa_passkey_submit", "The second step of a login answered with a passkey (the AuthenticationResponseJSON the page's script made)", 0, write(m.passkeySubmit(true)), "create_session"),
 		public(get, consentPath, "consent_page", "The consent page of an authorization request", 0, read(m.consentPage)),
 		public(post, consentPath, "consent_submit", "The consent form: approve or deny", 0, write(m.consentSubmit), "create_oauth_grant", "widen_oauth_grant"),
 		public(post, logoutPath, "logout", "Sign out of this browser", 0, write(m.logout)),

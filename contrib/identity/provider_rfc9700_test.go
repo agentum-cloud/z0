@@ -120,8 +120,8 @@ var (
 	anyOrigin   = regexp.MustCompile(`(?i)access-control-`)
 )
 
-// RFC 9700 4.16 and 4.2.4: every answer of the provider, the error ones too, refuses framing and carries no referrer; no page has a script, a
-// link or an asset of another origin; no answer has a CORS header (RFC 9700 2.6, for the endpoint a browser is sent to).
+// RFC 9700 4.16 and 4.2.4: every answer of the provider, the error ones too, refuses framing and carries no referrer; no page has a script (but
+// the module's own passkey ceremony, allowed by its hash), a link or an asset of another origin; no answer has a CORS header (RFC 9700 2.6, for the endpoint a browser is sent to).
 func TestEveryAnswerOfTheProviderRefusesFramingAndLeaksNoReferrer_Spec_RFC9700_4_16_and_4_2_4(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
@@ -154,7 +154,8 @@ func TestEveryAnswerOfTheProviderRefusesFramingAndLeaksNoReferrer_Spec_RFC9700_4
 				t.Errorf("%s: %s", name, k)
 			}
 		}
-		if body := w.Body.String(); attrAddress.MatchString(body) {
+		// the one script a page carries is the module's passkey ceremony, inline and allowed by its hash alone (18.8-PK, A6): no other, and no asset
+		if body := strings.Replace(w.Body.String(), "<script>"+passkeyScript+"</script>", "", 1); attrAddress.MatchString(body) {
 			t.Errorf("%s: the page has a script, a link or an asset: %s", name, body)
 		}
 	}
