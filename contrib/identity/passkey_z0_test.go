@@ -10,6 +10,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"maps"
+	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -744,6 +746,22 @@ func TestSimpleWebAuthnsJSONIsTakenUnchanged(t *testing.T) {
 	if rp, _ := opts["rp"].(map[string]any); s(rp, "id") != pkRP {
 		t.Errorf("rp: %v", opts["rp"])
 	}
+	// the options of the fixture SimpleWebAuthn's own browser calls ran on (internal/webauthn/testdata/simplewebauthn.json, whose answers the
+	// verifier takes: TestSimpleWebAuthnsAnswersVerify) are the ones the module answers, member for member
+	raw, err := os.ReadFile("internal/webauthn/testdata/simplewebauthn.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct{ Creation, Request map[string]any }
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	_, lopts := r.passkeyOptions(t, "")
+	keys := func(m map[string]any) []string { return slices.Sorted(maps.Keys(m)) }
+	if !slices.Equal(keys(fixture.Creation), keys(opts)) || !slices.Equal(keys(fixture.Request), keys(lopts)) ||
+		!slices.Equal(keys(fixture.Creation["authenticatorSelection"].(map[string]any)), keys(sel)) {
+		t.Errorf("the options differ from the ones SimpleWebAuthn ran on:\n%v\n%v\n%v\n%v", keys(fixture.Creation), keys(opts), keys(fixture.Request), keys(lopts))
+	}
 	a := webauthntest.New(webauthntest.RS256, handleOf(t, id))
 	if s(user, "id") != base64.RawURLEncoding.EncodeToString(handleOf(t, id)) {
 		t.Errorf("user.id is not the handle the assertion carries: %s", s(user, "id"))
@@ -759,5 +777,43 @@ func TestSimpleWebAuthnsJSONIsTakenUnchanged(t *testing.T) {
 	}
 	if n := r.count(t, `SELECT count(*) FROM passkeys WHERE transports = 'internal hybrid'`); n != 1 {
 		t.Errorf("the transports of the answer: %d", n)
+	}
+	var aaguid string
+	if err := r.pool.QueryRow(context.Background(), `SELECT aaguid FROM passkeys`).Scan(&aaguid); err != nil || aaguid != uuidOf(a.AAGUID) {
+		t.Errorf("the AAGUID: %q %v, want %q", aaguid, err, uuidOf(a.AAGUID))
+	}
+}
+
+// uuidOf writes 16 bytes as a UUID.
+func uuidOf(b []byte) string {
+	h := hex.EncodeToString(b)
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
+// A provider serves the Passkey Endpoints document (enroll and manage: its account page); a challenge nobody answered goes at the prune, a live
+// one stays; a ceremony's answer that is not JSON is a 415.
+func TestPasskeyEndpointsAndTheEndOfAChallenge(t *testing.T) {
+	t.Parallel()
+	r := buildRig(t, rigSpec{edit: func(c *identity.Config) { c.Issuer = "http://localhost" }})
+	c, out, h := r.do(t, "GET", "/.well-known/passkey-endpoints", "", "")
+	if c != 200 || s(out, "enroll") != "http://localhost/account" || s(out, "manage") != "http://localhost/account" || !strings.HasPrefix(h.Get("Content-Type"), "application/json") {
+		t.Errorf("passkey-endpoints: %d %v %v", c, out, h)
+	}
+	r.passkeyOptions(t, "")
+	r.passkeyOptions(t, "")
+	r.sql(t, `UPDATE passkey_challenge SET expires_at = now() - interval '1 second' WHERE id = (SELECT id FROM passkey_challenge LIMIT 1)`)
+	if _, err := r.m.Prune(r.app.Context(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM passkey_challenge`); n != 1 {
+		t.Errorf("%d challenges after the prune, want the live one", n)
+	}
+	res, err := http.Post(r.srv.URL+"/auth/login/passkey", "text/plain", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != 415 {
+		t.Errorf("a ceremony's answer as text: %d", res.StatusCode)
 	}
 }

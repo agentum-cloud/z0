@@ -6,7 +6,9 @@ package webauthn
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -238,6 +240,54 @@ func TestAKeyIsOfTheAlgorithmItsTypeAndCurveSay(t *testing.T) {
 	refusedErr(t, "RSA 1024", err)
 	if _, err := ParseKey(bytes.Repeat([]byte{0}, MaxKey+1)); err == nil || !strings.Contains(err.Error(), "too long") {
 		t.Errorf("a key over MaxKey: %v", err)
+	}
+}
+
+// Interop (A6): the answers SimpleWebAuthn 13.3's startRegistration and startAuthentication return (testdata/simplewebauthn.json, made by
+// testdata/simplewebauthn.mjs from options shaped as the module answers them) pass the verifier unchanged: the registration's key verifies the
+// authentication's signature, and the userHandle is the options' user.id.
+func TestSimpleWebAuthnsAnswersVerify(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("testdata/simplewebauthn.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		ID, RawID string
+		Response  struct{ ClientDataJSON, AttestationObject, AuthenticatorData, Signature, UserHandle string }
+	}
+	var f struct {
+		Origin, RP string
+		Creation   struct {
+			Challenge string
+			User      struct{ ID string }
+		}
+		Request                      struct{ Challenge string }
+		Registration, Authentication answer
+	}
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	dec := func(s string) []byte {
+		b, err := Base64(s)
+		if err != nil {
+			t.Fatalf("%q: %v", s, err)
+		}
+		return b
+	}
+	c, err := VerifyRegistration(Expect{Type: TypeCreate, Challenge: f.Creation.Challenge, Origins: []string{f.Origin}, RPID: f.RP},
+		dec(f.Registration.Response.ClientDataJSON), dec(f.Registration.Response.AttestationObject), Algorithms)
+	if err != nil || Text(c.ID) != f.Registration.RawID || c.Alg != ES256 {
+		t.Fatalf("SimpleWebAuthn's registration: %+v %v", c, err)
+	}
+	k, err := ParseKey(c.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := f.Authentication.Response
+	got, err := VerifyAssertion(Expect{Type: TypeGet, Challenge: f.Request.Challenge, Origins: []string{f.Origin}, RPID: f.RP}, dec(a.ClientDataJSON), dec(a.AuthenticatorData), dec(a.Signature), k)
+	if err != nil || !CountOK(c.SignCount, got.SignCount) || a.UserHandle != f.Creation.User.ID || f.Authentication.RawID != f.Registration.RawID {
+		t.Fatalf("SimpleWebAuthn's authentication: %+v %v", got, err)
 	}
 }
 
