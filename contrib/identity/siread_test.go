@@ -35,11 +35,16 @@ import (
 // tables of the passkeys and of their credentials. Then by one (the bound 33, measured 33), when its review (M3) gave the deleted user a passkey
 // of their own: the cascade now deletes it, and its Hook reads the user's row.
 //
+// W6-IL raised the user delete's bound by two (the bound 35, measured 35, from 33), on purpose and with no new read: the shipped table of
+// client_metadata grew (the module's rows identity-writes-documents and identity-erases-documents, its input consents), so the rows of
+// decision_versions the judge reads lie on other pages, and PostgreSQL keeps four tuple locks where it kept one page lock and one tuple lock
+// (the same reads: decision_versions, its key, decisions and its index; measured by relation at b8f70f6e and 0a97a3d6).
+//
 // The counts hold at max_pred_locks_per_transaction = measuredPredLocks (the gate's server); on another server the test is skipped.
 var siReadBound = map[string]int{
 	"login":       18,
 	"refresh":     20,
-	"user delete": 33,
+	"user delete": 35,
 }
 
 // measuredPredLocks is the max_pred_locks_per_transaction the bounds were measured at.
