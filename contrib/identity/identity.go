@@ -13,6 +13,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -79,6 +80,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	}
 	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, askIn: z0.AllowedIn, hash: newHasher()}
 	m.thr = &throttle{m: m}
+	own, err := m.ownScopes()
+	if err != nil {
+		return nil, err
+	}
+	m.opt.scopes = append(m.opt.scopes, slices.DeleteFunc(own, func(s string) bool { return slices.Contains(m.opt.scopes, s) })...)
 	m.self, m.plug = z0.WithPlugin(m.plugin())
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {
@@ -237,3 +243,26 @@ var oidcScopes = []string{"openid", "email", "profile", "offline_access"}
 // and /userinfo, which is no resource operation, still answers it. A client's scopes are cut to them at the Hook of its row and again
 // at every issue.
 func (m *Module) declaredScopes() []string { return slices.Concat(m.opt.scopes, oidcScopes) }
+
+// ownScopes are the scope names of the module's own resources and of its routes behind the token, as z0 derives them (z0.Operations: one name
+// for each operation, routes:<ID> for a route that overrides no action), in the order of the operations. [New] adds them to the scopes of
+// WithScopes (by the founding rule one action is one scope, so a resource of the module whose names no login holds is a gap), never the names
+// of the app's resources or of core's, which the module cannot know: those come by WithScopes alone.
+func (m *Module) ownScopes() ([]string, error) {
+	own := map[string]bool{}
+	for _, s := range m.Resources() {
+		own[z0.ResourceName(s)] = true
+	}
+	_, routes := z0.WithPlugin(z0.Plugin{Name: moduleName, Routes: m.routes()}) // a probe: only its routes are read, never given to an app
+	ops, err := z0.Operations(m.Resources(), routes)
+	if err != nil {
+		return nil, fmt.Errorf("identity: the scopes of the module's resources: %w", err)
+	}
+	var out []string
+	for _, o := range ops {
+		if (o.Route || own[o.Resource]) && o.Scope != "" && !slices.Contains(out, o.Scope) {
+			out = append(out, o.Scope)
+		}
+	}
+	return out, nil
+}

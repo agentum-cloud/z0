@@ -72,7 +72,7 @@ second answers 503. An unknown email, a user with no password and a disabled use
 Three kinds, told apart by the prefix: `z0at_` access (1 hour), `z0rt_` refresh (30 days unused, 90 days from the login) and `z0k_` key (a
 token a user makes for a script or an MCP client), each followed by 32 random bytes in base64url. Only `sha256` of the whole token is stored.
 `POST /login` answers `{"access_token","token_type":"Bearer","expires_in","refresh_token","scope"}`; the token names `Config.Resource`
-and `Config.Resource/mcp` in its audience, and carries every scope of the module: the ones of `WithScopes(...)` (an app that passes none has a login with no scope to give, so no key can be made). They
+and `Config.Resource/mcp` in its audience, and carries every scope of the module: the ones of `WithScopes(...)` and the names of the module's own resources and routes, which `New` adds (an app that passes none has a login with the module's scopes alone, so a key of it carries no name of the app's resources). They
 become `Principal.Scopes` as they are, so a row reads them as `$request.scopes` and z0 never checks them for you. The row also keeps
 `auth_time` (the login) and `amr` (how it was proven: `["pwd"]`, `["email"]`, `["pwd","otp","mfa"]`, `["email","otp"]`), in `Claims["auth_time"]` (Unix seconds) and `Claims["amr"]`.
 

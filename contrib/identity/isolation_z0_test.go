@@ -10,7 +10,9 @@ import (
 )
 
 // The account routes take the token of a login only: a token issued to an OAuth client is refused there, with the audience and every scope of
-// a login. The cookie of the browser session is no credential of the API.
+// a login but the names of session. Those are the scopes of core's list, get and delete of the resource session, which a client given them by a
+// consent passes like any resource's (the rows judge whose records), so GET /sessions is refused here by its scope. The cookie of the browser
+// session is no credential of the API.
 func TestAnOAuthClientTokenIsRefusedOnEveryAccountRoute(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
@@ -18,7 +20,8 @@ func TestAnOAuthClientTokenIsRefusedOnEveryAccountRoute(t *testing.T) {
 	login := s(tk, "access_token")
 	clientTok := "z0at_" + strings.Repeat("Q", 43)
 	r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id)
-		SELECT encode(sha256(convert_to($1, 'UTF8')), 'hex'), 'access', gen_random_uuid()::text, actor_id, scopes, audience, now(), amr, now() + interval '1 hour', 'person', 'client-1', 'client-1'
+		SELECT encode(sha256(convert_to($1, 'UTF8')), 'hex'), 'access', gen_random_uuid()::text, actor_id,
+		       (SELECT coalesce(string_agg(x, ' '), '') FROM unnest(string_to_array(scopes, ' ')) x WHERE x NOT LIKE 'sessions:%'), audience, now(), amr, now() + interval '1 hour', 'person', 'client-1', 'client-1'
 		FROM token WHERE kind = 'access' AND client_id IS NULL LIMIT 1`, clientTok)
 	if p, err := r.m.Verify(context.Background(), clientTok); err != nil || p.Claims["client_id"] != "client-1" {
 		t.Fatalf("the client token does not verify: %+v %v", p, err)

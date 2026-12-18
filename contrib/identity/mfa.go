@@ -31,8 +31,8 @@ const (
 // failed_at is no decay (greatest ignores a NULL).
 const decayedFailures = `(failures >> least(31, greatest(0, floor(extract(epoch FROM now() - failed_at) / 3600))::int))`
 
-// factorNo is a refusal a transaction of the second factor decided on; it wrote nothing but the count of a wrong code (the notice that this
-// code reached the cap follows the commit, [Module.lockedNotice]).
+// factorNo is a refusal a transaction of the second factor decided on; it wrote nothing but the count of a wrong code (and the notice that this
+// code reached the cap, [lockedNotice]).
 type factorNo struct {
 	status       int
 	code, detail string
@@ -60,9 +60,14 @@ var callerStale = &factorNo{}
 // when fn's refusal (its factorNo) was COMMITTED (what it wrote, a wrong code's count, is kept): a transaction that failed, a token that is gone
 // or stale and a refusal of the rows are neither, so a record that says "refused" is true.
 func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, what string, auth z0.Authority, fn func(z0.Tx, tokenRow) (*factorNo, error)) (done, refused bool) {
+	return m.callerTell(w, r, c, needFresh, what, auth, func(dtx z0.Tx, t tokenRow, _ func(Message) error) (*factorNo, error) { return fn(dtx, t) })
+}
+
+// callerTell is callerTx whose fn may queue, by tell, the notice of a write that must commit whatever its notice does ([Module.tellDo]).
+func (m *Module) callerTell(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, what string, auth z0.Authority, fn func(z0.Tx, tokenRow, func(Message) error) (*factorNo, error)) (done, refused bool) {
 	var gone, stale bool
 	var no *factorNo
-	err := z0.Do(r.Context(), auth, func(dtx z0.Tx) error {
+	err := m.tellDo(r.Context(), auth, func(dtx z0.Tx, tell func(Message) error) error {
 		gone, stale, no = false, false, nil
 		t, found, err := tokenOf(r.Context(), dtx.SQL(), c.tokenID, c.id)
 		switch {
@@ -73,7 +78,7 @@ func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, need
 		case needFresh && !c.viaCurrent && !t.fresh:
 			stale = true
 		default:
-			if no, err = fn(dtx, t); no == callerStale {
+			if no, err = fn(dtx, t, tell); no == callerStale {
 				no, stale = nil, true
 			}
 		}
@@ -256,8 +261,8 @@ func (m *Module) confirmFactor(ctx context.Context, dtx z0.Tx, user string, step
 }
 
 // judged is what [Module.secondFactor] decided: ok when the code was accepted and spent; locked when a TOTP code was not judged because
-// the factor has too many failures; tell, the user's address, when this refusal is the one that reached the cap (told after the commit by
-// [Module.lockedNotice]); used, the user's address, when the code accepted was a recovery code (told in the same transaction by [Module.usedNotice]).
+// the factor has too many failures; tell, the user's address, when this refusal is the one that reached the cap (told in the same transaction by
+// [lockedNotice]); used, the user's address, when the code accepted was a recovery code (told in the same transaction by [Module.usedNotice]).
 type judged struct {
 	ok, locked bool
 	tell, used string
@@ -266,8 +271,8 @@ type judged struct {
 // secondFactor judges a second factor of the user in dtx, a Do as the module's handler (the secret opens for it alone): a recovery code when
 // recovery is not empty, else a TOTP code of the confirmed factor. What it accepts it spends by ONE conditional UPDATE, and a success of either
 // kind ends the count of failures. A TOTP code that was compared and refused (a right code of a spent step too) adds one failure, up to
-// identity.mfa.max_failures, from where no TOTP code is judged (RFC 4226 7.2); the caller must commit the Do for a refusal too, whatever a notice does
-// ([Module.lockedNotice], [Module.usedNotice]). A factor whose seal does not open counts nothing, or a deployment with a wrong key would lock every
+// identity.mfa.max_failures, from where no TOTP code is judged (RFC 4226 7.2); the caller must commit the Do for a refusal too, whatever the notice
+// of the lock does ([lockedNotice] in a [Module.tellDo]). A factor whose seal does not open counts nothing, or a deployment with a wrong key would lock every
 // person. The caller has passed the throttle (kind "mfa", keyed by the user) and commits what the factor was for in the same transaction.
 func (m *Module) secondFactor(ctx context.Context, dtx z0.Tx, userID, code, recovery string) (judged, error) {
 	tx := dtx.SQL()
@@ -330,17 +335,21 @@ func (m *Module) usedNotice(dtx z0.Tx, j judged, loc string) error {
 	return m.notice(dtx, Message{To: j.used, Purpose: PurposeRecoveryCodeUsed, Locale: loc})
 }
 
-// lockedNotice logs, AFTER the commit of the count that judged j, that the factor reached its cap, and tells its owner. The count and the lock
-// commit on their own: a notice that fails (the rows, the address) never rolls back the lock it reports, as it could not if a client could make it
-// fail. A failure is an error in the log.
-func (m *Module) lockedNotice(ctx context.Context, userID string, j judged, loc string) {
+// lockedNotice tells the owner, by tell in the transaction of the count that judged j ([Module.tellDo]), that this refusal reached the cap of
+// the factor. The count and the lock commit whatever the notice does: a notice that fails (the rows, the address) never rolls back the lock it
+// reports, as it could not if a client could make it fail.
+func lockedNotice(tell func(Message) error, j judged, loc string) error {
 	if j.tell == "" {
-		return
+		return nil
 	}
-	slog.Warn("identity: a second factor is locked: too many wrong codes", "event", "mfa_locked", "user", userID)
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute) // the client may be gone: the owner is still told
-	defer cancel()
-	m.noticeAfter(ctx, Message{To: j.tell, Purpose: PurposeFactorLocked, Locale: loc})
+	return tell(Message{To: j.tell, Purpose: PurposeFactorLocked, Locale: loc})
+}
+
+// logLocked logs, after the commit of the count that judged j, that the factor reached its cap.
+func logLocked(userID string, j judged) {
+	if j.tell != "" {
+		slog.Warn("identity: a second factor is locked: too many wrong codes", "event", "mfa_locked", "user", userID)
+	}
 }
 
 // matchFactor reads the factor of the user that satisfies where (a constant; $2 and on are args) and compares code with the codes of its OWN
@@ -493,7 +502,7 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var judgment *judged // nil until a code was judged
-	removed, refused := m.callerTx(w, r, c, true, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
+	removed, refused := m.callerTell(w, r, c, true, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, t tokenRow, tell func(Message) error) (*factorNo, error) {
 		tx := dtx.SQL()
 		if err := lockUser(ctx, tx, c.id); err != nil {
 			return nil, err
@@ -513,7 +522,7 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 		case j.locked:
 			return factorLocked, nil
 		case !j.ok:
-			return factorBadCode, nil
+			return factorBadCode, lockedNotice(tell, j, locale(r)) // in the count's transaction; a refused notice runs it again without (tellDo)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM recovery WHERE user_id = $1`, c.id); err != nil {
 			return nil, err
@@ -527,7 +536,7 @@ func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
 		return nil, m.notice(dtx, Message{To: c.email, Purpose: PurposeFactorRemoved, Locale: locale(r)})
 	})
 	if removed || refused { // only a judgment that was committed is an event: a transaction that failed, or a token gone or stale, judged nothing
-		m.lockedNotice(ctx, c.id, *judgment, locale(r)) // after the commit of the count: the lock never waits for its notice
+		logLocked(c.id, *judgment)
 		o := "refused"
 		switch {
 		case judgment.ok:

@@ -54,7 +54,8 @@ func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error 
 // as core's route does), else 403, or the 401 of a step-up (a login too old, of too few methods) or the 403 insufficient_scope the API gives.
 // Then [Module.resetFactor] makes the whole reset in
 // that transaction; any refusal of its writes (a row of the app that refuses or hides from the module the delete of a key, a grant or a link) fails
-// it whole, the mark included, answers 403 and is logged as an error (a setup fault). The person is told after the commit. 204.
+// it whole, the mark included, answers 403 and is logged as an error (a setup fault). The person is told by a mail row of the same transaction,
+// and a refused notice never rolls the reset back ([Module.tellDo]). 204.
 func (m *Module) factorReset(w http.ResponseWriter, r *http.Request) {
 	p, ok := z0.PrincipalFrom(r.Context())
 	if !ok {
@@ -64,9 +65,8 @@ func (m *Module) factorReset(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var refused error
 	var found bool
-	var address string
-	err := z0.Do(ctx, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx) error {
-		refused, found, address = nil, false, ""
+	err := m.tellDo(ctx, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, tell func(Message) error) error {
+		refused, found = nil, false
 		rec, live, err := dtx.Get("user", r.PathValue("id"))
 		if err != nil || !live {
 			return err
@@ -86,10 +86,10 @@ func (m *Module) factorReset(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		had, err := m.resetFactor(dtx, asString(rec["id"]))
-		if had {
-			address = asString(rec["email"])
+		if err != nil || !had {
+			return err
 		}
-		return err
+		return tell(Message{To: asString(rec["email"]), Purpose: PurposeFactorReset}) // in the reset's transaction; a refused notice runs it again without (tellDo)
 	})
 	switch {
 	case errors.Is(err, z0.ErrForbidden), errors.Is(err, z0.ErrNotFound), z0.Code(err) != "": // the rows refused or hid a write of the module's own
@@ -104,9 +104,6 @@ func (m *Module) factorReset(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you do this", 0)
 		}
 	default:
-		if address != "" { // after the commit: the reset is kept whatever the notice does (a failure is an error in the log)
-			m.noticeAfter(ctx, Message{To: address, Purpose: PurposeFactorReset})
-		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	}

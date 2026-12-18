@@ -4,7 +4,9 @@
 package identity_test
 
 // W5-M delta review DH1, DL1 and DL2: a notice never rolls back the security write it reports when that write tightens security. The count of a
-// wrong second-factor code, its lock and the cleanup of a factor reset commit on their own; the notice follows in a Do of its own.
+// wrong second-factor code, its lock and the cleanup of a factor reset commit whatever their notice does. W6-IL (deferred D2L1): the notice is a
+// row of the same transaction, so a committed lock has it and a failure before the COMMIT leaves neither; a refused notice runs the transaction
+// again without it.
 
 import (
 	"strconv"
@@ -113,4 +115,94 @@ func TestAFactorResetCleanupCommitsWhenItsNoticeFails(t *testing.T) {
 	eventually(t, "the factor and the recovery codes of ann are left", func() bool {
 		return o.r.count(t, `SELECT count(*) FROM mfa WHERE user_id = '`+o.ann+`'`)+o.r.count(t, `SELECT count(*) FROM recovery WHERE user_id = '`+o.ann+`'`) == 0
 	})
+}
+
+// crashAtCommit makes every COMMIT that inserted a row of mails fail (a deferred trigger that raises): a failure after the lock's statement and its
+// notice's, before the COMMIT. undo drops the trigger; the end of the test drops the function, so the database is lent again as it was.
+func (r *tokRig) crashAtCommit(t *testing.T) (undo func()) {
+	t.Helper()
+	r.sql(t, `CREATE FUNCTION crash_at_commit() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'a crash before the commit'; END$$`)
+	t.Cleanup(func() { r.sql(t, `DROP FUNCTION crash_at_commit() CASCADE`) })
+	r.sql(t, `CREATE CONSTRAINT TRIGGER crash_at_commit AFTER INSERT ON mails DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION crash_at_commit()`)
+	return func() { r.sql(t, `DROP TRIGGER crash_at_commit ON mails`) }
+}
+
+// D2L1: the wrong code that reaches the cap writes the count, the lock and the notice in one transaction, at both callers of the judge. A failure
+// after the lock's statement and before the COMMIT leaves neither the lock nor the notice (the count is still 9); the same code once the failure
+// is gone commits the lock with its notice row.
+func TestALockAndItsNoticeCommitTogether(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"remove_factor", "login_mfa"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			r := enrolledUser(t)
+			r.setFailures(t, 9)
+			wrong := func(status int) {
+				t.Helper()
+				if path == "remove_factor" {
+					code := "invalid_code"
+					if status != 403 {
+						code = ""
+					}
+					r.remove(t, r.login, r.code(t, r.secret, 3), status, code)
+					return
+				}
+				r.second(t, r.password(t), "code", r.code(t, r.secret, 3), status)
+			}
+			undo := r.crashAtCommit(t)
+			wrong(503)
+			if n := r.failures(t); n != 9 {
+				t.Errorf("the transaction that failed before its COMMIT left %d failures, want 9", n)
+			}
+			if r.locked(t, r.login) {
+				t.Error("the transaction that failed before its COMMIT left the lock")
+			}
+			if n := r.count(t, `SELECT count(*) FROM mails WHERE purpose = '`+identity.PurposeFactorLocked+`'`); n != 0 {
+				t.Errorf("the transaction that failed before its COMMIT left %d notices", n)
+			}
+			undo()
+			status := 403
+			if path == "login_mfa" {
+				status = 401
+			}
+			wrong(status)
+			if n := r.failures(t); n != 10 || !r.locked(t, r.login) {
+				t.Errorf("the committed wrong code: %d failures, locked %v", n, r.locked(t, r.login))
+			}
+			if n := r.count(t, `SELECT count(*) FROM mails WHERE purpose = '`+identity.PurposeFactorLocked+`' AND "to" = '`+r.email+`'`); n != 1 {
+				t.Errorf("the committed lock has %d notice rows, want 1", n)
+			}
+			if m := r.mails.next(t); m.Purpose != identity.PurposeFactorLocked {
+				t.Errorf("the notice sent: %q", m.Purpose)
+			}
+		})
+	}
+}
+
+// D2L1 for the cleanup of a factor reset: a failure before the COMMIT leaves the factor and no notice; without it the cleanup commits with its
+// notice row.
+func TestAFactorResetAndItsNoticeCommitTogether(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	o.r.confirmed(t, o.annTok)
+	left := func() int {
+		return o.r.count(t, `SELECT count(*) FROM mfa WHERE user_id = '`+o.ann+`'`) + o.r.count(t, `SELECT count(*) FROM recovery WHERE user_id = '`+o.ann+`'`)
+	}
+	notices := func() int {
+		return o.r.count(t, `SELECT count(*) FROM mails WHERE purpose = '`+identity.PurposeFactorReset+`'`)
+	}
+	undo := o.r.crashAtCommit(t)
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 503 {
+		t.Fatalf("factor_reset that fails before its COMMIT: %d, want 503", c)
+	}
+	if left() == 0 || notices() != 0 {
+		t.Errorf("the reset that failed before its COMMIT left %d rows of the factor and %d notices", left(), notices())
+	}
+	undo()
+	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
+		t.Fatalf("factor_reset: %d", c)
+	}
+	if left() != 0 || notices() != 1 {
+		t.Errorf("the committed reset left %d rows of the factor and %d notices, want 0 and 1", left(), notices())
+	}
 }

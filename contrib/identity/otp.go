@@ -161,13 +161,26 @@ func (m *Module) notice(tx z0.Tx, msg Message) error {
 	return err
 }
 
-// noticeAfter writes msg as [Module.notice] does, in a [z0.Do] of its own, for a notice that follows the commit of the security write it reports
-// (a wrong code's count, a lock, the garbage of a factor reset): that write never rolls back for its notice. A failure is an error in the log.
-func (m *Module) noticeAfter(ctx context.Context, msg Message) {
-	err := z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error { return m.notice(dtx, msg) })
-	if err != nil {
-		slog.Error("identity: the notice was not queued (does a row let the module create a mail: $request.handler = identity, create, on mail?)", "purpose", msg.Purpose, "error", err)
+// tellDo runs fn in one [z0.Do] as auth, for a security write that a notice reports and that must never roll back for it (a wrong code's count
+// and its lock, the cleanup of a factor reset: W5-M DH1, DL1, DL2). fn queues the notice by tell, which writes it as [Module.notice] does, in
+// the same transaction: a write that commits has its notice row and a failure before the COMMIT leaves neither (D2L1), with one commit. When
+// the notice fails (a refusal of the rows, an error of its write) the Do fails with it, and fn runs once more in a Do of its own with tell
+// writing nothing, so the write commits without its notice; the failure is an error in the log.
+func (m *Module) tellDo(ctx context.Context, auth z0.Authority, fn func(dtx z0.Tx, tell func(Message) error) error) error {
+	var failed error
+	var purpose string
+	err := z0.Do(ctx, auth, func(dtx z0.Tx) error {
+		failed = nil
+		return fn(dtx, func(msg Message) error {
+			failed, purpose = m.notice(dtx, msg), msg.Purpose
+			return failed
+		})
+	})
+	if failed == nil { // a notice that failed failed the Do (a refused or failed write ends it, whatever fn returns)
+		return err
 	}
+	slog.Error("identity: the notice was not queued, the write it reports is kept (does a row let the module create a mail: $request.handler = identity, create, on mail?)", "purpose", purpose, "error", failed)
+	return z0.Do(ctx, auth, func(dtx z0.Tx) error { return fn(dtx, func(Message) error { return nil }) })
 }
 
 // mail writes msg, a code to an address that is not proven yet (a sign-in, a sign-up), as a record of the resource mail, as the module itself,

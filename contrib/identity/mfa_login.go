@@ -107,7 +107,7 @@ func (m *Module) secondStep(r *http.Request, challenge, factor string, judge ste
 	}
 	var done bool
 	var j judged
-	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
+	err = m.tellDo(ctx, z0.AsHandler(m.self), func(dtx z0.Tx, tell func(Message) error) error {
 		tx := dtx.SQL()
 		done, j = false, judged{}
 		var amr string
@@ -126,8 +126,10 @@ func (m *Module) secondStep(r *http.Request, challenge, factor string, judge ste
 			return e
 		}
 		if !j.ok {
-			_, e = tx.Exec(ctx, `UPDATE token t SET attempts = attempts + 1 WHERE t.digest = $1 AND`+livePending, d, tries) // #nosec G202 -- constants only
-			return e
+			if _, e = tx.Exec(ctx, `UPDATE token t SET attempts = attempts + 1 WHERE t.digest = $1 AND`+livePending, d, tries); e != nil { // #nosec G202 -- constants only
+				return e
+			}
+			return lockedNotice(tell, j, locale(r)) // in the count's transaction; a refused notice runs it again without (tellDo)
 		}
 		// the pending row is spent: its use ends it (as a rotation's does)
 		tag, e := tx.Exec(ctx, `UPDATE token t SET used_at = now(), `+endStamp+` WHERE t.digest = $1 AND`+livePending, d, tries) // #nosec G202 -- constants only
@@ -141,7 +143,7 @@ func (m *Module) secondStep(r *http.Request, challenge, factor string, judge ste
 		return issue(dtx, userID, amrOf(strings.Fields(amr)))
 	})
 	if err == nil {
-		m.lockedNotice(ctx, userID, j, locale(r)) // the count is committed: the lock never waits for its notice
+		logLocked(userID, j)
 	}
 	switch {
 	case errors.Is(err, errSessionRefused): // rolled back: the challenge, the code and the recovery code are as they were
