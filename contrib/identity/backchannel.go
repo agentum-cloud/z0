@@ -36,13 +36,17 @@ import (
 //     delay a retransmission so as not to overwhelm the RP);
 //   - waits for the post in flight while the client has one and is suspect: that post began bclSlow or more ago, or the client failed and has not
 //     answered since (one probe after the pause), or a post to it took bclSlow or more less than bclPause ago;
+//   - waits bclSlow while the client is slow or failing and the instance has bclRunners/2 posts in flight to slow or failing clients (a post
+//     admitted to such a client, or one in flight for bclSlow or more: the review's M-D5), and the client stays known slow meanwhile;
 //   - is posted otherwise, beside any other post to the client: a client that answers within bclSlow is posted to by every runner that claims
 //     its rows, once per row.
 //
 // So a client holds a runner only for its posts that began within bclSlow of its oldest one in flight, each at most fetchTimeout; once it is slow
-// or failing, at most one runner at a time, and none during a pause. A row lives bclLife from its end, whatever its attempts: a client paused
-// for ever has its rows end. The state is the process's own (a map under one mutex, held for no I/O): no lock of the database, and each instance
-// judges its own posts.
+// or failing, at most one runner at a time, and none during a pause; and all the slow or failing clients together get a new post only while
+// fewer than half the runners are theirs, so the other half stays for the fast clients and the notices, whatever the number of client ids. A row
+// lives bclLife from its end, whatever its attempts: a client paused for ever has its rows end. The state is the process's own (a map and the
+// list of the posts in flight, at most one per runner, under one mutex held for no I/O): no lock of the database, and each instance judges its
+// own posts.
 const (
 	logoutAction = "backchannel_logout"                                 // the action of a delivery row (identity.session_ended)
 	logoutEvent  = "http://schemas.openid.net/event/backchannel-logout" // the member of events that makes a JWT a logout token (§2.4)
@@ -153,36 +157,53 @@ func (m *Module) deliverLogout(ctx context.Context, e z0.Event) error {
 	return nil
 }
 
-// bclClient is what an instance knows of its posts to one client: the starts of its posts in flight (the oldest first), the end of its last
-// failed post (zero once a post to it was answered) and the end of its last post that took bclSlow or more.
-type bclClient struct {
-	posts        []time.Time
-	failed, slow time.Time
+// bclClient is what an instance remembers of one client besides its posts in flight: the end of its last failed post (zero once a post to it was
+// answered) and the last instant it was known slow (the end of a post that took bclSlow or more, or a row that waited for the runners of the
+// slow clients).
+type bclClient struct{ failed, slow time.Time }
+
+// bclPost is a post in flight (Module.bclFlight, at most one per runner): its client, its start, and whether it was admitted to a client that was
+// slow or failing.
+type bclPost struct {
+	client string
+	start  time.Time
+	held   bool
 }
 
 // bclAdmit says whether a row of client may be posted at now (its start is then recorded, for bclEnd), or else the instant the row waits for:
-// the end of the client's pause, or the instant its oldest post in flight turns slow (bclSlow after its start) or, once slow, reaches its time
-// limit (fetchTimeout). A row that waits spends no runner and, by z0.RetryAt, no attempt.
+// the end of the client's pause; the instant its oldest post in flight turns slow (bclSlow after its start) or, once slow, reaches its time
+// limit (fetchTimeout); or, for a slow or failing client with no post in flight while half the runners post to slow or failing clients, bclSlow
+// later. A row that waits spends no runner and, by z0.RetryAt, no attempt.
 func (m *Module) bclAdmit(client string, now time.Time) (wait time.Time, ok bool) {
 	m.bclMu.Lock()
 	defer m.bclMu.Unlock()
-	c := m.bcl[client]
-	switch {
-	case c == nil:
-		if m.bcl == nil {
-			m.bcl = map[string]*bclClient{}
+	var oldest time.Time
+	mine, slow := false, 0 // slow: the posts in flight to slow or failing clients, admitted to one or in flight for bclSlow or more
+	for _, p := range m.bclFlight {
+		if p.client == client && (!mine || p.start.Before(oldest)) {
+			mine, oldest = true, p.start
 		}
-		c = &bclClient{}
-		m.bcl[client] = c
-	case !c.failed.IsZero() && now.Before(c.failed.Add(bclPause)):
+		if p.held || now.Sub(p.start) >= bclSlow {
+			slow++
+		}
+	}
+	c := m.bcl[client]
+	known := c != nil && (!c.failed.IsZero() || now.Before(c.slow.Add(bclPause))) // failed and not answered since, or slow within bclPause
+	switch {
+	case c != nil && !c.failed.IsZero() && now.Before(c.failed.Add(bclPause)):
 		return c.failed.Add(bclPause), false
-	case len(c.posts) > 0 && (!c.failed.IsZero() || now.Before(c.slow.Add(bclPause)) || now.Sub(c.posts[0]) >= bclSlow):
-		if turns := c.posts[0].Add(bclSlow); turns.After(now) {
+	case mine && (known || now.Sub(oldest) >= bclSlow):
+		if turns := oldest.Add(bclSlow); turns.After(now) {
 			return turns, false
 		}
-		return c.posts[0].Add(fetchTimeout), false
+		return oldest.Add(fetchTimeout), false
+	case known && slow >= bclRunners/2:
+		if c.failed.IsZero() { // turned away, it has shown nothing faster: it stays slow (a failed one stays failed until it answers)
+			c.slow = now
+		}
+		return now.Add(bclSlow), false
 	}
-	c.posts = append(c.posts, now)
+	m.bclFlight = append(m.bclFlight, bclPost{client: client, start: now, held: known})
 	return now, true
 }
 
@@ -192,12 +213,19 @@ func (m *Module) bclAdmit(client string, now time.Time) (wait time.Time, ok bool
 func (m *Module) bclEnd(client string, start, now time.Time, posted, failed bool) {
 	m.bclMu.Lock()
 	defer m.bclMu.Unlock()
+	if i := slices.IndexFunc(m.bclFlight, func(p bclPost) bool { return p.client == client && p.start.Equal(start) }); i >= 0 {
+		m.bclFlight = slices.Delete(m.bclFlight, i, i+1)
+	}
 	c := m.bcl[client]
+	if c == nil && (failed || posted && now.Sub(start) >= bclSlow) {
+		if m.bcl == nil {
+			m.bcl = map[string]*bclClient{}
+		}
+		c = &bclClient{}
+		m.bcl[client] = c
+	}
 	if c == nil {
 		return
-	}
-	if i := slices.Index(c.posts, start); i >= 0 {
-		c.posts = slices.Delete(c.posts, i, i+1)
 	}
 	switch {
 	case failed:
@@ -213,13 +241,13 @@ func (m *Module) bclEnd(client string, start, now time.Time, posted, failed bool
 
 // bclForget drops the entry of client when it holds nothing at now: no post in flight, no pause and no slow post within bclPause (under bclMu).
 func (m *Module) bclForget(client string, c *bclClient, now time.Time) {
-	if len(c.posts) == 0 && !now.Before(c.failed.Add(bclPause)) && !now.Before(c.slow.Add(bclPause)) {
+	if !slices.ContainsFunc(m.bclFlight, func(p bclPost) bool { return p.client == client }) && !now.Before(c.failed.Add(bclPause)) && !now.Before(c.slow.Add(bclPause)) {
 		delete(m.bcl, client)
 	}
 }
 
 // forgetLogoutClients drops, at the hourly Prune, the entries that hold nothing at now (a client that failed or was slow and was never posted to
-// again): the map holds the clients with a post in flight and those that failed or were slow within the hour.
+// again): the map holds the clients that failed or were slow within the hour, and those with a post in flight.
 func (m *Module) forgetLogoutClients(now time.Time) {
 	m.bclMu.Lock()
 	defer m.bclMu.Unlock()

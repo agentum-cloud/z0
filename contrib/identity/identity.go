@@ -45,8 +45,9 @@ type Module struct {
 	prov      providerSettings
 	reg       registrationSettings
 	fetch     *fetcher                                       // the one fetch of a client metadata document (cimdfetch.go)
-	bclMu     sync.Mutex                                     // guards bcl, held for no I/O
-	bcl       map[string]*bclClient                          // client -> this instance's posts of back-channel logouts to it (backchannel.go: bclAdmit)
+	bclMu     sync.Mutex                                     // guards bcl and bclFlight, held for no I/O
+	bcl       map[string]*bclClient                          // client -> what this instance remembers of its posts of back-channel logouts to it (backchannel.go: bclAdmit)
+	bclFlight []bclPost                                      // this instance's posts of back-channel logouts in flight: at most one per runner
 	mailSlots chan struct{}                                  // the mails being queued: at most cap(mailSlots) goroutines of otp.go mail
 	cimdSlots chan struct{}                                  // the fetches in flight
 	cimdNew   atomic.Int64                                   // of them, the fetches of a document that is not cached: at most cap(cimdSlots) minus the reserved ones
@@ -164,7 +165,8 @@ func (m *Module) plugin() z0.Plugin {
 		// person a passkey they deleted (passkey.go); Match gives it those. It also delivers the back-channel logouts (backchannel.go), whose rows the
 		// end of a session record writes itself (identity.session_ended): Resources names no session, so no engine write of one leaves a second
 		// row. A provider's handler has bclRunners runners: a client that answers fast is posted to by as many as claim its rows, and a slow or
-		// failing one holds at most one at a time, none during its pause after a failure (bclAdmit), so it delays neither another client nor the notices.
+		// failing one holds at most one at a time, none during its pause after a failure, and all of those together get a new post only while they
+		// hold fewer than half the runners (bclAdmit), so they delay neither another client nor the notices.
 		Handler:      z0.Handler{Needs: m.needs(), Only: only, Confirms: slices.Concat(userConfirms, inviteOnly), Func: m.collect, Resources: []string{"user", "passkey"}, Match: matchOffboard},
 		OwnerKey:     ownerKey,
 		OwnerResolve: m.resolveOwner,
