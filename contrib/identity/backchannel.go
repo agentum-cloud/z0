@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,16 +25,28 @@ import (
 // identity.session_ended leaves one row in the outbox for each listed client that has a backchannel_logout_uri: the handler identity, the action
 // backchannel_logout, the session as the record and the client and the user as the tags, nothing else. The module's handler delivers each row
 // (deliverLogout): it reads the client's address again, signs a NEW logout token (a token signed at the end would have expired by a retry), and
-// posts it through the one client of the addresses a stranger chose (cimdfetch.go). A 200 (or the 204 some frameworks answer for it) or a 400
-// ends the row (§2.8: a 400 is the client's final answer); any other answer, a time limit or a refused address is a failed try, and the row is
-// dead after the handler's attempts.
+// posts it through the one client of the addresses a stranger chose (cimdfetch.go). A 200 (or the 204 some frameworks answer for it) ends the row,
+// and so does a 400, a 404 or a 405 (§2.8: a 400 is the client's final answer; a 404 or a 405 says the address takes no logout token, and another
+// try gets the same answer); any other answer, a time limit or a refused address is a failed try, and the row is dead after the handler's attempts.
+//
+// The handler's runners are shared by every client and by the module's notices, so one client must not hold them (the BCL review's M1): a client
+// has at most one post in flight (another row of it waits for that post's end, its attempt given back), and while its last post failed less than
+// bclPause ago its rows fail at once with no request (an attempt spent, not 5 s of a runner). What a client costs is then its own failures, at most
+// one try of 5 s a minute, never its number of rows. The state is the process's own (two sync.Maps keyed by the client): no lock of the database,
+// and each instance of the app judges its own posts.
 const (
 	logoutAction = "backchannel_logout"                                 // the action of a delivery row (identity.session_ended)
 	logoutEvent  = "http://schemas.openid.net/event/backchannel-logout" // the member of events that makes a JWT a logout token (§2.4)
 	logoutTyp    = "logout+jwt"                                         // the header typ of a logout token (§2.4): never an ID token's, nor an application's (Sign refuses it)
 	logoutLife   = 2 * time.Minute                                      // exp is iat plus this (§2.4: at most two minutes RECOMMENDED)
 	maxLogoutURI = 2000
+	bclPause     = time.Minute // how long a client whose post failed is sent nothing
+	bclRunners   = 16          // the runners of a provider's handler: core's most
 )
+
+// logoutEnds are the answers that end a delivery row besides a 200 or a 204 (§2.8): the client refused the token (400), or its address takes none
+// (404, 405: a mistyped address, a page); another try of the same token gets the same answer.
+var logoutEnds = []int{http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed}
 
 // checkLogoutURI judges a backchannel_logout_uri (§2.2) wherever a client gives one (the API's write, a registration, a document): an absolute https
 // address with a host, no user and no fragment, on the one port the delivery's dialer connects to (port: 443; a test server has another), so a
@@ -95,6 +108,13 @@ func (m *Module) deliverLogout(ctx context.Context, e z0.Event) error {
 	if uri == "" || checkLogoutURI(uri, m.fetch.port) != nil { // nothing to tell, or an address written past the checks: no request
 		return nil
 	}
+	if at, failed := m.bclFailed.Load(client); failed && time.Since(at.(time.Time)) < bclPause {
+		return errors.New("the client's last back-channel logout failed less than a minute ago: no request")
+	}
+	if _, busy := m.bclBusy.LoadOrStore(client, struct{}{}); busy { // another runner is posting to the client: this row waits for that post's end
+		return z0.RetryAt(time.Now().Add(fetchTimeout))
+	}
+	defer m.bclBusy.Delete(client)
 	claims, err := mintLogout(m.cfg.Issuer, client, e.RecordID, sub, now)
 	if err != nil {
 		return err
@@ -104,14 +124,23 @@ func (m *Module) deliverLogout(ctx context.Context, e z0.Event) error {
 		return err
 	}
 	status, err := m.fetch.post(ctx, uri, url.Values{"logout_token": {tok}})
-	switch {
-	case err != nil:
-		return err
-	case status == http.StatusOK || status == http.StatusNoContent:
-		return nil
-	case status == http.StatusBadRequest: // §2.8: the client refused the token; another try of the same session gets the same answer
-		slog.Warn("identity: a client answered 400 to a back-channel logout", "client_id", client)
-		return nil
+	if err != nil || status != http.StatusOK && status != http.StatusNoContent && !slices.Contains(logoutEnds, status) {
+		m.bclFailed.Store(client, time.Now())
+		return cmp.Or(err, fmt.Errorf("the client answered %d to the back-channel logout", status))
 	}
-	return fmt.Errorf("the client answered %d to the back-channel logout", status)
+	m.bclFailed.Delete(client)
+	if status != http.StatusOK && status != http.StatusNoContent {
+		slog.Warn("identity: a client refused a back-channel logout", "client_id", client, "status", status)
+	}
+	return nil
+}
+
+// forgetLogoutFailures drops the failures older than bclPause (the hourly Prune): a client that is never posted to again leaves no entry behind.
+func (m *Module) forgetLogoutFailures() {
+	m.bclFailed.Range(func(client, at any) bool {
+		if time.Since(at.(time.Time)) >= bclPause {
+			m.bclFailed.CompareAndDelete(client, at)
+		}
+		return true
+	})
 }

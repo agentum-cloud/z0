@@ -35,10 +35,11 @@ import (
 // BCL-8. Each test names the Go-must it holds and the laws it stands for.
 
 // relyingParty is a client's backchannel_logout_uri: a TLS server of the test that keeps every logout token posted to it, the path it was posted
-// to and its Content-Type, and answers status.
+// to and its Content-Type, and answers status; a post to /hold is only counted and never answered (the client's time limit ends it).
 type relyingParty struct {
 	srv    *httptest.Server
 	status atomic.Int32
+	held   atomic.Int32
 	mu     sync.Mutex
 	posts  []rpPost
 }
@@ -68,6 +69,15 @@ func newBCL(t *testing.T) *bclWorld {
 	rp := &relyingParty{}
 	rp.status.Store(http.StatusOK)
 	rp.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/hold" {
+			rp.held.Add(1)
+			_ = r.ParseForm() // the body read, the server watches the connection: the client's time limit closes it and ends this
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * fetchTimeout):
+			}
+			return
+		}
 		_ = r.ParseForm()
 		rp.mu.Lock()
 		rp.posts = append(rp.posts, rpPost{r.PostForm.Get("logout_token"), r.URL.Path, r.Header.Get("Content-Type"), r.Header.Get("User-Agent")})
@@ -261,6 +271,7 @@ func TestARefreshAfterALogoutOrTheIdlePruneHasNoSid(t *testing.T) {
 				t.Fatalf("the end: record ended %v, %d delivery rows for c", recordEnded(t, w.pool, sid), w.rows(t, sid, w.c.id))
 			}
 			all := countWhere(t, w.pool, "z0_outbox", "action = 'backchannel_logout'")
+			time.Sleep(1100 * time.Millisecond) // a second later than the code's ID token: its iat is the refresh's own
 			st, out = w.refresh(t, w.c, s2(out["refresh_token"]))
 			if st != http.StatusOK || s2(out["id_token"]) == "" {
 				t.Fatalf("the refresh after %s: %d %v, want 200 with an ID token", end, st, out)
@@ -271,6 +282,14 @@ func TestARefreshAfterALogoutOrTheIdlePruneHasNoSid(t *testing.T) {
 			_, cl := claimsOf(t, s2(out["id_token"]))
 			if cl["aud"] != w.c.id || cl["sub"] != w.ann || cl["nonce"] != nil || cl["at_hash"] != atHash(s2(out["access_token"])) {
 				t.Errorf("the refresh's ID token: %v", cl)
+			}
+			// OpenID Core 12.2: iss and auth_time are the code's ID token's, iat is the refresh's own
+			_, first := claimsOf(t, s2(outs[0]["id_token"]))
+			if cl["iss"] != "https://id.example.com" || cl["iss"] != first["iss"] || cl["auth_time"] == nil || cl["auth_time"] != first["auth_time"] {
+				t.Errorf("the refresh's iss %v and auth_time %v, the code's %v and %v", cl["iss"], cl["auth_time"], first["iss"], first["auth_time"])
+			}
+			if iat, was := cl["iat"].(float64), first["iat"].(float64); iat <= was || iat > float64(time.Now().Unix()+1) {
+				t.Errorf("the refresh's iat %v, the code's %v: a new instant", iat, was)
 			}
 			if got := w.clients(t, sid); got != w.c.id {
 				t.Errorf("clients %q after the refresh, want c alone", got)
@@ -680,12 +699,13 @@ func (w *bclWorld) rowState(t *testing.T, sid, client string) (status string, at
 	return status, attempts
 }
 
-// BCL-5 (Logout.tries_bounded, synthesis A7, matrix OIDC-BCL-2.5 and 2.8): a 200, a 204 or a 400 ends the row after one POST; any other answer
-// is a failed try, and a client that answers 500 gets exactly the handler's attempts (10) and the row is dead. The runner's back-off is cut
-// short by the test (the due time of a pending row is moved to now), never its count.
+// BCL-5 (Logout.tries_bounded, synthesis A7, matrix OIDC-BCL-2.5 and 2.8): a 200, a 204, a 400, a 404 or a 405 ends the row after one POST (the
+// BCL review's L2: an address that takes no logout token is not posted to ten times); any other answer is a failed try, and a client that
+// answers 500 gets exactly the handler's attempts (10) and the row is dead. The runner's back-off and the client's pause after a failure
+// (bclPause) are cut short by the test (the due time of a pending row is moved to now, once its try has ended), never the count.
 func TestADeliveryEndsOnA200OrA400AndIsDeadAfterItsAttempts(t *testing.T) {
 	t.Parallel()
-	for _, status := range []int{http.StatusOK, http.StatusNoContent, http.StatusBadRequest} {
+	for _, status := range []int{http.StatusOK, http.StatusNoContent, http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			t.Parallel()
 			w := newBCL(t)
@@ -710,7 +730,8 @@ func TestADeliveryEndsOnA200OrA400AndIsDeadAfterItsAttempts(t *testing.T) {
 			if status == "dead" {
 				break
 			}
-			if status == "pending" {
+			if status == "pending" && countWhere(t, w.pool, "z0_outbox", "action = 'backchannel_logout' AND record_id = $1::uuid AND claimed_by IS NULL", sid) == 1 {
+				w.m.bclFailed.Clear() // the try has ended (its failure is stored before its row is retried): the pause is cut short with the back-off
 				exec(t, w.pool, `UPDATE z0_outbox SET due_at = now() - interval '1 second' WHERE action = 'backchannel_logout' AND record_id = $1::uuid AND status = 'pending'`, sid)
 			}
 			if time.Now().After(end) {
@@ -935,4 +956,129 @@ func formThroughJSON(m *Module, body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	served(m).ServeHTTP(w, req)
 	return w
+}
+
+// The BCL review's M1: a client whose address never answers holds no runner another client needs. Three sessions of c, whose address holds every
+// post until the time limit of a try (fetchTimeout, 5 s), end before one of quiet, whose address answers at once. The bound: quiet is told before c's
+// first try has ended, within fetchTimeout of the ends (with one runner it waited 5 s for each row of c ahead of it: 10.9 s for two). Meanwhile c's
+// address gets one post: c's other rows wait for its end (z0.RetryAt, their attempts given back), and once it has failed they fail at once with no
+// request (bclPause), each an attempt and no runner's 5 s.
+func TestASlowClientDelaysNoOtherClientsLogout(t *testing.T) {
+	t.Parallel()
+	w := newBCL(t)
+	exec(t, w.pool, `UPDATE oauth_clients SET backchannel_logout_uri = $2 WHERE client_id = $1`, w.c.id, strings.Replace(w.uri, "/bcl", "/hold", 1))
+	exec(t, w.pool, `UPDATE oauth_clients SET backchannel_logout_uri = $2 WHERE client_id = $1`, w.quiet.id, w.uri)
+	var slow []*agent
+	for range 3 {
+		a, _, _ := w.signIn(t, false, w.c)
+		slow = append(slow, a)
+	}
+	b, sid, _ := w.signIn(t, false, w.quiet)
+	start := time.Now()
+	for _, a := range slow {
+		w.logout(t, a)
+	}
+	w.logout(t, b)
+	until(t, "quiet is told", func() bool { return len(w.rp.got()) > 0 })
+	if took := time.Since(start); took >= fetchTimeout {
+		t.Errorf("quiet was told %s after the ends, behind c's held post (bound %s)", took, fetchTimeout)
+	}
+	if s, _ := sidOfToken(w.rp.got()[0].token); s != sid {
+		t.Errorf("the post told session %q, want quiet's %s", s, sid)
+	}
+	until(t, "c's other rows fail with no request", func() bool {
+		return countWhere(t, w.pool, "z0_outbox", "action = 'backchannel_logout' AND tags[1] = $1 AND last_error LIKE '%less than a minute ago: no request'", w.c.id) == 2
+	})
+	if n := w.rp.held.Load(); n != 1 {
+		t.Errorf("c's address got %d posts, want 1: one in flight at a time, none in the pause after it failed", n)
+	}
+}
+
+// The BCL review's M1, the pause: a post to a client that failed (an answer that ends nothing, a time limit, a refused address) leaves the client
+// sent nothing for bclPause: its next row fails at once, with no request; another client is not paused. Once the pause has passed the client is
+// posted to again, and a success forgets the failure; the hourly Prune drops the failures older than the pause.
+func TestAFailingClientIsSentNothingForAMinute(t *testing.T) {
+	t.Parallel()
+	w := newBCL(t)
+	w.rp.status.Store(http.StatusInternalServerError)
+	_, sid, _ := w.signIn(t, false, w.c, w.quiet)
+	ctx := appCtx(w.m)
+	if err := w.m.collect(ctx, nil, w.logoutEventOf(sid, w.c.id)); err == nil || len(w.rp.got()) != 1 {
+		t.Fatalf("a 500: %v, %d posts", err, len(w.rp.got()))
+	}
+	start := time.Now()
+	if err := w.m.collect(ctx, nil, w.logoutEventOf(sid, w.c.id)); err == nil || len(w.rp.got()) != 1 || time.Since(start) >= time.Second {
+		t.Errorf("a row of c within the pause: %v, %d posts, %s", err, len(w.rp.got()), time.Since(start))
+	}
+	w.rp.status.Store(http.StatusOK)
+	exec(t, w.pool, `UPDATE oauth_clients SET backchannel_logout_uri = $2 WHERE client_id = $1`, w.quiet.id, w.uri)
+	if err := w.m.collect(ctx, nil, w.logoutEventOf(sid, w.quiet.id)); err != nil || len(w.rp.got()) != 2 {
+		t.Errorf("another client during c's pause: %v, %d posts", err, len(w.rp.got()))
+	}
+	w.m.bclFailed.Store(w.c.id, time.Now().Add(-bclPause)) // the pause has passed
+	if err := w.m.collect(ctx, nil, w.logoutEventOf(sid, w.c.id)); err != nil || len(w.rp.got()) != 3 {
+		t.Errorf("a row of c after the pause: %v, %d posts", err, len(w.rp.got()))
+	}
+	if _, kept := w.m.bclFailed.Load(w.c.id); kept {
+		t.Error("a success keeps the failure")
+	}
+	w.m.bclFailed.Store("old", time.Now().Add(-bclPause))
+	w.m.bclFailed.Store("new", time.Now())
+	w.m.forgetLogoutFailures()
+	if _, old := w.m.bclFailed.Load("old"); old {
+		t.Error("a failure older than the pause is kept")
+	}
+	if _, recent := w.m.bclFailed.Load("new"); !recent {
+		t.Error("a failure within the pause is dropped")
+	}
+}
+
+// The BCL review's L1: an empty backchannel_logout_uri (the empty string rather than NULL: the API's write and a document can store one) is no address, for a
+// registered client and for a document client: an end writes no delivery row for it, as for none.
+func TestAnEmptyLogoutAddressWritesNoRow(t *testing.T) {
+	t.Parallel()
+	w := newBCL(t)
+	empty := oidcClient(t, w.pool, nil)
+	exec(t, w.pool, `UPDATE oauth_clients SET backchannel_logout_uri = '' WHERE client_id = $1`, empty.id)
+	doc := "https://doc.example.com/empty.json"
+	exec(t, w.pool, `INSERT INTO client_metadata (id, version, created_at, updated_at, url, name, redirect_uris, post_logout_redirect_uris, scopes, fetched_at, expires_at, stale_until, backchannel_logout_uri)
+		VALUES (gen_random_uuid(), 1, now(), now(), $1, 'Doc', '[]', '[]', 'openid', now(), now() + interval '1 hour', now() + interval '1 hour', '')`, doc)
+	a, sid, _ := w.signIn(t, false, w.c, w.quiet, empty)
+	exec(t, w.pool, `UPDATE sessions SET clients = clients || ' ' || $2 WHERE id = $1::uuid`, sid, doc)
+	w.logout(t, a)
+	if c, q, e, d := w.rows(t, sid, w.c.id), w.rows(t, sid, w.quiet.id), w.rows(t, sid, empty.id), w.rows(t, sid, doc); c != 1 || q != 0 || e != 0 || d != 0 {
+		t.Errorf("delivery rows: %d for c (want 1), %d for no address, %d for '', %d for a document's '' (want 0 each)", c, q, e, d)
+	}
+}
+
+// The BCL review's L6: a password change from another session (changePassword's revokeOthers, which keeps the caller's family, and
+// revokeClientTokens, in one transaction) ends the user's other browser session, which tells each listed client with an address once, and leaves
+// the caller's own session live and untold.
+func TestAPasswordChangeFromAnotherSessionTellsEachListedClientOnce(t *testing.T) {
+	t.Parallel()
+	w := newBCL(t)
+	_, other, _ := w.signIn(t, false, w.c, w.quiet)
+	mine, own, _ := w.signIn(t, false, w.c)
+	var family string
+	if err := w.pool.QueryRow(context.Background(), `SELECT family FROM token WHERE digest = $1`, digestOf(mine.cookies[cookieSession])).Scan(&family); err != nil {
+		t.Fatal(err)
+	}
+	ctx := appCtx(w.m)
+	if err := z0.Do(ctx, z0.AsHandler(w.m.self), func(dtx z0.Tx) error {
+		if _, err := revokeOthers(ctx, dtx.SQL(), w.ann, family, w.m.idle(ctx)); err != nil {
+			return err
+		}
+		return revokeClientTokens(ctx, dtx.SQL(), w.ann)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if c, q := w.rows(t, other, w.c.id), w.rows(t, other, w.quiet.id); !recordEnded(t, w.pool, other) || c != 1 || q != 0 {
+		t.Errorf("the other session: ended %v, %d delivery rows for c (want 1), %d for quiet (want 0)", recordEnded(t, w.pool, other), c, q)
+	}
+	if recordEnded(t, w.pool, own) || w.rows(t, own, w.c.id) != 0 {
+		t.Errorf("the caller's session: ended %v, %d delivery rows", recordEnded(t, w.pool, own), w.rows(t, own, w.c.id))
+	}
+	until(t, "c is told of the other session", func() bool {
+		return slices.ContainsFunc(w.rp.got(), func(p rpPost) bool { s, _ := sidOfToken(p.token); return s == other })
+	})
 }

@@ -655,3 +655,31 @@ func FuzzForeignVerifyMutated(f *testing.F) {
 		_, _ = ParseHeader(string(m), every)
 	})
 }
+
+// The BCL review's L3: the fewest-octets rule of RSAKey is z0's own (its JWKS, a passkey's COSE key: TestAnRSAKeyIsWrittenInTheFewestOctets and
+// internal/webauthn). Another issuer's key whose n or e has a leading zero octet is read as before, and verifies its tokens, while ParseJWK refuses
+// the same key; padded or not, one under 2048 bits is still skipped.
+func TestAForeignRSAKeyWithALeadingZeroOctetIsRead(t *testing.T) {
+	t.Parallel()
+	k := rsaKeys[0]()
+	tok := sign(t, k, "RS256", `{"alg":"RS256","kid":"z"}`, `{}`)
+	for name, pad := range map[string]map[string]any{
+		"n": {"n": b64.EncodeToString(append([]byte{0}, k.N.Bytes()...))},
+		"e": {"e": "AAEAAQ"},
+	} {
+		jwk := jwkOf(t, k, pad)
+		jwk["kid"], jwk["alg"], jwk["use"] = "z", "RS256", "sig"
+		verifies(t, parsed(t, jwk), tok)
+		b, _ := json.Marshal(jwk)
+		if _, err := ParseJWK(b); err == nil {
+			t.Errorf("ParseJWK took z0's own form of a key whose %s has a leading zero octet", name)
+		}
+	}
+	small, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	padded := make([]byte, 256) // 2048 bits of octets, 1024 of key
+	small.N.FillBytes(padded)
+	unusable(t, "a 1024 bit key padded to 256 octets", jwkOf(t, small, map[string]any{"n": b64.EncodeToString(padded)}))
+}

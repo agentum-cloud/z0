@@ -213,14 +213,21 @@ func ParseJWK(b []byte) (Public, error) {
 // privateMembers are the members of a JWK that hold a private or a secret key.
 var privateMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
 
-// RSAKey is the RSA public key of a modulus and an exponent: at least 2048 bits, an exponent that is odd and at least 3, each written in the
-// fewest octets that hold it (no leading zero octet: RFC 7518 section 6.3.1.1 for a JWK, RFC 8230 section 4 for a COSE key).
+// RSAKey is the RSA public key of a modulus and an exponent where z0 decides the form (its own JWKS, a passkey's COSE key): [foreignRSAKey], each
+// also written in the fewest octets that hold it (no leading zero octet: RFC 7518 section 6.3.1.1 for a JWK, RFC 8230 section 4 for a COSE key).
 func RSAKey(n, e []byte) (*rsa.PublicKey, error) {
+	if len(n) > 0 && n[0] == 0 || len(e) > 0 && e[0] == 0 {
+		return nil, errors.New("jose: an RSA modulus or exponent with a leading zero octet")
+	}
+	return foreignRSAKey(n, e)
+}
+
+// foreignRSAKey is the RSA public key of a modulus and an exponent of another issuer's key set: at least 2048 bits, an exponent that is odd and
+// at least 3. A leading zero octet is read as the number it pads: some issuers publish one, and refusing it would refuse every token they sign
+// while saying nothing of the key's strength, which the bit length bounds.
+func foreignRSAKey(n, e []byte) (*rsa.PublicKey, error) {
 	if len(n) == 0 || len(e) == 0 || len(e) > 4 || new(big.Int).SetBytes(n).BitLen() < 2048 {
 		return nil, errors.New("jose: an RSA key under 2048 bits")
-	}
-	if n[0] == 0 || e[0] == 0 {
-		return nil, errors.New("jose: an RSA modulus or exponent with a leading zero octet")
 	}
 	ev := new(big.Int).SetBytes(e).Int64()
 	if ev < 3 || ev > math.MaxInt32 || ev%2 == 0 {

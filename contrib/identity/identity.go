@@ -45,6 +45,8 @@ type Module struct {
 	prov      providerSettings
 	reg       registrationSettings
 	fetch     *fetcher                                       // the one fetch of a client metadata document (cimdfetch.go)
+	bclBusy   sync.Map                                       // client -> struct{}: the clients a back-channel logout is being posted to now (backchannel.go)
+	bclFailed sync.Map                                       // client -> time.Time: when the last post to the client failed, kept for bclPause
 	mailSlots chan struct{}                                  // the mails being queued: at most cap(mailSlots) goroutines of otp.go mail
 	cimdSlots chan struct{}                                  // the fetches in flight
 	cimdNew   atomic.Int64                                   // of them, the fetches of a document that is not cached: at most cap(cimdSlots) minus the reserved ones
@@ -161,7 +163,8 @@ func (m *Module) plugin() z0.Plugin {
 		// Func deletes the open codes an administrator's disable, end_sessions or factor_reset ended, after its commit (useractions.go), and tells the
 		// person a passkey they deleted (passkey.go); Match gives it those. It also delivers the back-channel logouts (backchannel.go), whose rows the
 		// end of a session record writes itself (identity.session_ended): Resources names no session, so no engine write of one leaves a second
-		// row. One runner: a client that answers slowly holds it for at most the 5 s of a try.
+		// row. A provider's handler has bclRunners runners: a client that answers slowly holds one for at most the 5 s of a try, and a client holds
+		// at most one at a time and one try a minute while it fails (deliverLogout), so a slow client delays neither another client nor the notices.
 		Handler:      z0.Handler{Needs: m.needs(), Only: only, Confirms: slices.Concat(userConfirms, inviteOnly), Func: m.collect, Resources: []string{"user", "passkey"}, Match: matchOffboard},
 		OwnerKey:     ownerKey,
 		OwnerResolve: m.resolveOwner,
@@ -171,9 +174,10 @@ func (m *Module) plugin() z0.Plugin {
 	}
 	p.Seed = identitySeed
 	p.SQL = SQL
-	p.Prune = func(ctx context.Context) error { _, err := m.prune(ctx); return err }
+	p.Prune = func(ctx context.Context) error { m.forgetLogoutFailures(); _, err := m.prune(ctx); return err }
 	if m.provider() {
 		p.Start = m.start
+		p.Handler.Runners = bclRunners
 	}
 	return p
 }

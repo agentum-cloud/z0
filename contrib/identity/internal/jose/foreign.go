@@ -110,7 +110,7 @@ func foreignKey(raw json.RawMessage) (Public, bool) {
 	var err error
 	switch {
 	case kty == "RSA":
-		out.key, err = RSAKey(dec(str("n")), dec(str("e")))
+		out.key, err = foreignRSAKey(dec(str("n")), dec(str("e")))
 	case kty == "EC" && crv == "P-256":
 		out.key, err = ECKey(elliptic.P256(), dec(str("x")), dec(str("y")))
 	case kty == "EC" && crv == "P-384":
