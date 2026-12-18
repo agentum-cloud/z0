@@ -541,8 +541,20 @@ func TestNoSerializableTransactionReadsTheOutbox(t *testing.T) {
 	if _, err := app.Exec(t.Context(), `SELECT txid_current()`); err != nil { // a snapshot, and a read-write transaction, so the locks of the others stay
 		t.Fatal(err)
 	}
+	// locks counts the SIRead locks on z0_outbox and z0_outbox_instances (and their indexes) of the transactions this test runs from here on:
+	// those of a transaction that held no SIRead lock of this database before. The database is one of pgtest's pool, lent to other tests before,
+	// and its reset (a TRUNCATE) keeps the tables' oids; a committed SERIALIZABLE transaction keeps its SIRead locks while any SERIALIZABLE
+	// transaction of the server that overlaps it is open (another test's, on another database). So the locks of an earlier test's transactions
+	// and of this test's setup can still be there, and counting them made the fence red on a loaded gate (nightly 2026-12-18: 38 locks). A lock
+	// moved into PostgreSQL's summary of old committed transactions (virtualtransaction -1/0, when its table of them is full) is no one's.
+	const siRead = `FROM pg_locks l WHERE l.mode = 'SIReadLock' AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())`
+	var before []string
+	if err := a.db.QueryRow(t.Context(), `SELECT coalesce(array_agg(DISTINCT l.virtualtransaction), '{}') `+siRead).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
 	locks := func() (n int) {
-		if err := a.db.QueryRow(t.Context(), `SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE l.mode = 'SIReadLock' AND c.relname LIKE 'z0_outbox%' AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&n); err != nil {
+		if err := a.db.QueryRow(t.Context(), `SELECT count(*) `+siRead+` AND l.relation IN (SELECT oid FROM pg_class WHERE relname LIKE 'z0_outbox%')
+			AND l.virtualtransaction <> ALL($1::text[]) AND l.virtualtransaction <> '-1/0'`, before).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n

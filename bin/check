@@ -36,7 +36,7 @@
 # Every test runs fresh (-count=1): Go's test cache does not see a PostgreSQL that changed, the clock, or code that a test
 # compiles through the go command (go build, go vet, go run), so a cached pass could hide a failure.
 set -eu
-# MinIO (compose.yaml, 127.0.0.1:9464; Z0_TEST_S3 overrides) for contrib/storage-s3: a missing server fails the gate, never skips.
+# The S3 server (compose.yaml's s3, 127.0.0.1:9464; Z0_TEST_S3 overrides) for contrib/storage-s3: a missing server fails the gate, never skips.
 export Z0_REQUIRE_S3=1
 # Mailpit (the gate compose, 127.0.0.1:1025 and :8025; Z0_TEST_SMTP and Z0_TEST_MAILPIT override) for examples/identity: a missing one fails the gate, never skips.
 export Z0_REQUIRE_MAIL=1

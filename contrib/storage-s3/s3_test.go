@@ -35,9 +35,9 @@ func endpoint() string {
 	return "http://127.0.0.1:9464"
 }
 
-// minio gives the credentials of the test server to the SDK's default chain (as a deployment would) and the client that makes and
+// testServer gives the credentials of the test server to the SDK's default chain (as a deployment would) and the client that makes and
 // empties the buckets. No server: the test is skipped, and fails when Z0_REQUIRE_S3 is set (bin/check sets it).
-func minio(t *testing.T) *s3.Client {
+func testServer(t *testing.T) *s3.Client {
 	t.Helper()
 	u, err := url.Parse(endpoint())
 	if err != nil {
@@ -45,9 +45,9 @@ func minio(t *testing.T) *s3.Client {
 	}
 	if c, err := net.DialTimeout("tcp", u.Host, time.Second); err != nil {
 		if os.Getenv("Z0_REQUIRE_S3") != "" {
-			t.Fatalf("no S3 server at %s: %v (docker compose up -d minio)", u.Host, err)
+			t.Fatalf("no S3 server at %s: %v (docker compose up -d s3)", u.Host, err)
 		}
-		t.Skipf("no S3 server at %s (docker compose up -d minio): %v", u.Host, err)
+		t.Skipf("no S3 server at %s (docker compose up -d s3): %v", u.Host, err)
 	} else {
 		_ = c.Close()
 	}
@@ -65,7 +65,7 @@ func minio(t *testing.T) *s3.Client {
 // bucket makes a bucket of its own, emptied and removed at the end of the test.
 func bucket(t *testing.T) (string, *s3.Client) {
 	t.Helper()
-	c := minio(t)
+	c := testServer(t)
 	var b [6]byte
 	_, _ = rand.Read(b[:])
 	name := "z0s3-" + hex.EncodeToString(b[:])
@@ -112,7 +112,7 @@ func newStorage(t *testing.T) (*s3storage.Storage, string, *s3.Client) {
 	return s, name, c
 }
 
-// the contract every z0.Storage passes, against MinIO
+// the contract every z0.Storage passes, against the S3 server of compose.yaml
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestContract(t *testing.T) {
@@ -196,7 +196,7 @@ func TestOpenReadsOnlyTheRangeAsked(t *testing.T) {
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestNewRefusesWhatItShould(t *testing.T) {
-	minio(t)
+	testServer(t)
 	for name, cfg := range map[string]s3storage.Config{
 		"no bucket":         {Endpoint: endpoint(), PathStyle: true},
 		"http off loopback": {Bucket: "b", Endpoint: "http://s3.example.com:9000"},

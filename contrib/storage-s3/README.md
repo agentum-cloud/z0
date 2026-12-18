@@ -26,8 +26,9 @@ so a failed upload leaves no object. `Open` reads by range, so a `Range` downloa
 
 ## Tests
 
-The tests use MinIO (`compose.yaml`, `127.0.0.1:9464`, test credentials; `Z0_TEST_S3` overrides). Without one they skip;
-`bin/check` sets `Z0_REQUIRE_S3=1`, and then a missing MinIO fails the gate.
+The tests use the S3 server of `compose.yaml` (Versity Gateway, `docker compose up -d s3`, `127.0.0.1:9464`, test
+credentials; `Z0_TEST_S3` overrides). Without one they skip; `bin/check` sets `Z0_REQUIRE_S3=1`, and then a missing server
+fails the gate.
 
 ## What this does not do
 

@@ -496,8 +496,35 @@ func (w *flowWorld) stepCount(run string) (n int) {
 	}
 }
 
+// writes is how many writes the rows of the run have had: the sum of the versions of the run and of its steps, which every write raises.
+func (w *flowWorld) writes(run string) (n int64) {
+	w.t.Helper()
+	if err := w.pool.QueryRow(w.t.Context(), `SELECT (SELECT version FROM flow_runs WHERE id = $1) + (SELECT coalesce(sum(version), 0)::bigint FROM flow_steps WHERE flow_run_id = $1)`, run).Scan(&n); err != nil {
+		w.t.Fatal(err)
+	}
+	return n
+}
+
+// whileMoving waits for done as long as the run moves: it fails only when no row of the run was written for pgtest.Patience. A run of 100 steps is
+// some 300 writes forward and 400 to compensate, each after the driver read every row of the run again (two pages of them): on a loaded machine
+// under -race the compensation took more than one Patience in all (nightly 2026-12-18, "never: the run is compensated"), though no write waited
+// long. A run that stops moving still fails after one Patience.
+func (w *flowWorld) whileMoving(run, what string, done func() bool) {
+	w.t.Helper()
+	last, since := w.writes(run), time.Now()
+	for !done() {
+		if n := w.writes(run); n != last {
+			last, since = n, time.Now()
+		} else if time.Since(since) > pgtest.Patience {
+			w.t.Fatalf("never: %s (no write of the run for %s; the run %v)", what, pgtest.Patience, w.run(run))
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
 // TestCompensateWithMoreThanAPageOfRows: a run of 100 steps whose undo is refused twice has 201 rows (100 forward, 99 undone and 2 refused undos): more
 // than the 200 a page holds. The driver and the plan read all of them, so the compensation ends compensated, each effect is undone once, and none is made again.
+// Each wait lasts as long as the run moves (whileMoving), not a fixed time: the work grows with the square of the steps.
 func TestCompensateWithMoreThanAPageOfRows(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -508,12 +535,18 @@ func TestCompensateWithMoreThanAPageOfRows(t *testing.T) {
 		for i := 1; i <= 99; i++ {
 			steps = append(steps, reserve("s"+strconv.Itoa(1000+i), 1))
 		}
-		run := w.incidentAfter(steps...)
+		fid, vid := w.flow("undo", defOf(append(steps, refused(w.paidRefund()))...))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		w.whileMoving(run, "the run is an incident", func() bool { return w.run(run)["status"] != fl.RunRunning })
+		if r := w.run(run); r["status"] != fl.RunIncident {
+			t.Fatalf("the run ended %v, want an incident", r["status"])
+		}
 		for _, n := range []int{2, 3} { // the first undo is refused under try 2, and under try 3
 			if code := w.move(run, "compensate"); code != 200 {
 				t.Fatalf("compensate: %d", code)
 			}
-			eventually(t, "the refused undo is an incident", func() bool {
+			w.whileMoving(run, "the refused undo is an incident", func() bool {
 				r := w.run(run)
 				return r["try"] == float64(n) && r["status"] == fl.RunIncident && r["planned"] == true
 			})
@@ -522,7 +555,9 @@ func TestCompensateWithMoreThanAPageOfRows(t *testing.T) {
 		if code := w.move(run, "compensate"); code != 200 {
 			t.Fatalf("compensate: %d", code)
 		}
-		eventually(t, "the run is compensated", func() bool { return w.run(run)["status"] == fl.RunCompensated })
+		start := time.Now()
+		w.whileMoving(run, "the run is compensated", func() bool { return w.run(run)["status"] == fl.RunCompensated })
+		t.Logf("compensated in %s, %d writes of the run's rows", time.Since(start).Round(time.Millisecond), w.writes(run))
 		if n := w.stepCount(run); n != 201 {
 			t.Errorf("the run has %d rows, want 201", n)
 		}

@@ -20,13 +20,13 @@ services:
       - "127.0.0.1:6432:6432"
     depends_on:
       - postgres
-  # MinIO, the S3 server of the tests of contrib/storage-s3 (Z0_TEST_S3, default http://127.0.0.1:9464): test credentials only,
-  # bin/check exports Z0_REQUIRE_S3=1 so a missing MinIO fails the gate. Each test makes a bucket of its own and empties it.
-  minio:
-    image: minio/minio:RELEASE.2025-07-18T21-56-31Z@sha256:da0fe26595711d0fb93dd28e24552520f68897195f4a23f5a17ffa9924ec3fac
-    command: ["server", "/data"]
-    environment:
-      MINIO_ROOT_USER: z0test
-      MINIO_ROOT_PASSWORD: z0test-secret
+  # Versity Gateway over a POSIX directory, the S3 server of the tests of contrib/storage-s3 (Z0_TEST_S3, default
+  # http://127.0.0.1:9464): test credentials only, bin/check exports Z0_REQUIRE_S3=1 so a missing server fails the gate. Each test
+  # makes a bucket of its own and empties it. (MinIO's image no longer pulls from Docker Hub, 2026-12-16.)
+  s3:
+    image: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+    command: ["--access", "z0test", "--secret", "z0test-secret", "--port", ":9000", "posix", "/data"]
+    tmpfs:
+      - /data
     ports:
       - "127.0.0.1:9464:9000"
