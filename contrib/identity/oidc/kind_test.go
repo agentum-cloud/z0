@@ -77,7 +77,8 @@ func TestKindClaimReachesTheRule(t *testing.T) {
 		want int
 	}{"person": {[]any{"kind", "person"}, 201}, "agent": {[]any{"kind", "agent"}, 403}, "service": {[]any{"kind", "service"}, 403},
 		"missing": {nil, 403}, "a number": {[]any{"kind", 1}, 403}} {
-		if w := call(app, "POST", "/verdicts", `{"text":"ok"}`, k.sign(t, p.claims(c.kv...))); w.Code != c.want {
+		// the token holds the name of the create: every token of the issuer is checked (no login client)
+		if w := call(app, "POST", "/verdicts", `{"text":"ok"}`, k.sign(t, p.claims(append([]any{"scope", "verdicts:create"}, c.kv...)...))); w.Code != c.want {
 			t.Errorf("%s: %d %s, want %d", name, w.Code, w.Body.String(), c.want)
 		}
 	}

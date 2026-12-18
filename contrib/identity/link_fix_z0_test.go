@@ -221,7 +221,7 @@ func newRealIdP(t *testing.T, client string) *realIdP {
 		_, _ = w.Write(jwks)
 	}))
 	t.Cleanup(p.srv.Close)
-	p.verify, err = oidc.New(context.Background(), p.srv.URL, oidc.WithJWKS(p.srv.URL+"/jwks"), oidc.WithIDTokens(), oidc.WithAudience(client),
+	p.verify, err = oidc.New(context.Background(), p.srv.URL, oidc.WithJWKS(p.srv.URL+"/jwks"), oidc.WithIDTokens(), oidc.WithAudience(client), oidc.WithLoginClient(client),
 		oidc.WithClaims(func(_ map[string]any, pr z0.Principal) (z0.Principal, error) {
 			pr.Audience = []string{resource}
 			return pr, nil
@@ -236,7 +236,8 @@ func newRealIdP(t *testing.T, client string) *realIdP {
 // the other tests).
 func (p *realIdP) idToken(aud, sub, nonce string) string {
 	now := time.Now()
-	c := map[string]any{"iss": p.srv.URL, "sub": sub, "aud": aud, "iat": now.Add(2 * time.Second).Unix(), "exp": now.Add(time.Hour).Unix()}
+	// azp: the login client of the verifier, so the token is the person's login (judged by the rows alone)
+	c := map[string]any{"iss": p.srv.URL, "sub": sub, "aud": aud, "azp": p.client, "iat": now.Add(2 * time.Second).Unix(), "exp": now.Add(time.Hour).Unix()}
 	if nonce != "" {
 		c["nonce"] = nonce
 	}

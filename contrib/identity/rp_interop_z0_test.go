@@ -34,13 +34,13 @@ func TestTheIDTokenVerifiesWithTheRelyingParty(t *testing.T) {
 		p, err := v(context.Background(), idt)
 		return p.Actor, err
 	}
-	if actor, err := verifier(oidc.WithIDTokens(), oidc.WithAudience(c.id)); err != nil || actor != uid {
+	if actor, err := verifier(oidc.WithIDTokens(), oidc.WithAudience(c.id), oidc.WithLoginClient(c.id)); err != nil || actor != uid {
 		t.Errorf("actor %q: %v", actor, err)
 	}
 	if _, err := verifier(oidc.WithAudience(c.id)); err == nil {
 		t.Error("an ID token passed as an access token")
 	}
-	if _, err := verifier(oidc.WithIDTokens(), oidc.WithAudience("another")); err == nil {
+	if _, err := verifier(oidc.WithIDTokens(), oidc.WithAudience("another"), oidc.WithLoginClient("another")); err == nil {
 		t.Error("the ID token of one client passed for another")
 	}
 }

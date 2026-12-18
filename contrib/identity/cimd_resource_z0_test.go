@@ -125,7 +125,7 @@ func TestARowThatRefusesTheEvictionLeavesTheDocumentUsable(t *testing.T) {
 }
 
 // Go test: no write but the eviction reaches the cache through the API, whatever the rows admit (the resource is Immutable: no row can name an update, a
-// patch or a restore, and the engine refuses them for a Do as well; the one write a row can admit besides the delete is a create, which the Hook refuses),
+// patch or a restore, and the engine refuses them for a Do as well; the create and the erase are the module's handler's alone, metadataOnly),
 // and the row is as it was.
 func TestTheCacheIsNeverWrittenThroughTheAPI(t *testing.T) {
 	t.Parallel()

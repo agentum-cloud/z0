@@ -45,6 +45,7 @@ curl -si localhost:8181/orders | head -4     # no token: 401 and the address of 
 Only `orders:read` and `orders:write` are optional client scopes: a token has one only when it asks (`scope=`) and the user has the matching realm role
 (`realm.json`: a role scope mapping per scope). Asking for both as `bob` gives `orders:read` only. The other names of the catalogue (`orders:list`, `orders:create`,
 `orders:update`, `orders:patch`, `orders:delete`, `orders:restore`, and the seven `memberships:*`) are default client scopes with no role mapping: every token of `z0-cli` and `z0-short` and of a dynamically registered client holds them (`z0-other` holds `basic` only).
+The verifier names no login client (`oidc.WithLoginClient`), so every token is held to its scopes; `z0-cli` serves the CLI and MCP and must never be named the login client.
 
 ## What was checked in a real token
 

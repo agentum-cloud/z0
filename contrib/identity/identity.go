@@ -153,7 +153,7 @@ func (m *Module) Plugin() z0.Option { return m.plug }
 func (m *Module) plugin() z0.Plugin {
 	only := slices.Concat(userOnly, inviteOnly, linkOnly, passkeyOnly)
 	if m.provider() {
-		only = slices.Concat(only, grantOnly)
+		only = slices.Concat(only, grantOnly, metadataOnly)
 	}
 	p := z0.Plugin{
 		Name:    moduleName,

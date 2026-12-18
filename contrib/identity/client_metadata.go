@@ -3,12 +3,7 @@
 
 package identity
 
-import (
-	"context"
-	"errors"
-
-	"github.com/agentum-cloud/z0"
-)
+import "github.com/agentum-cloud/z0"
 
 // ClientMetadata is the resource of the cache of the Client ID Metadata Documents (CIMD, the table client_metadata): what the provider read from the
 // document of a client whose client_id is an https address, kept for the time its cache headers allow within the settings' bounds. The module
@@ -24,8 +19,8 @@ type ClientMetadata struct{ z0.Schema }
 // Plural: the resource is the cache of many documents, and "metadata" has no plural.
 func (ClientMetadata) Plural() string { return "client_metadata" }
 
-// Fields of a cache row: url is the client_id of the document. Every other member is the module's (its fetch writes it by SQL, and the Hook refuses
-// a write of the API), so the columns keep the NOT NULL the cache has always had.
+// Fields of a cache row: url is the client_id of the document. Every other member is the module's (its fetch writes it by SQL, and no write of the API
+// reaches it: metadataOnly and Immutable), so the columns keep the NOT NULL the cache has always had.
 func (ClientMetadata) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("url").MaxLen(255).Unique().Immutable().Comment("The address of the document: the client_id of the client, as a Client Identifier URL."),
@@ -48,15 +43,12 @@ func (ClientMetadata) Indexes() []z0.Index {
 }
 
 // Immutable: the one write of the API is the eviction, so the catalogue has no update, patch or restore of a row (no route, scope or control for what
-// cannot happen), and an evicted row is never restored: the next fetch of its document brings it back. Its create stays in the catalogue, and the Hook refuses it.
+// cannot happen), and an evicted row is never restored: the next fetch of its document brings it back. Its create and its erase stay in the catalogue,
+// and the module's handler claims both (metadataOnly).
 func (ClientMetadata) Immutable() bool { return true }
 
-// Hook refuses a create: the cache is the module's, written by SQL, and only the eviction is the API's.
-func (ClientMetadata) Hook() z0.Hook {
-	return func(_ context.Context, req z0.Request, _ map[string]any) error {
-		if req.Op == z0.OpDelete {
-			return nil
-		}
-		return errors.New("a cached client metadata document is made by the module's fetch and ended by a delete (an eviction): it is never written")
-	}
-}
+// metadataOnly are the writes of a cache row the module's handler alone makes (z0.Handler.Only): the create, and the erase of an evicted row, which
+// would remove the record of the last redirect addresses and scopes the consents were given to. A row of the app that admits them, allow-all included,
+// admits neither; the eviction (the delete) stays with the rows.
+// Law: ModuleWrite.only_write_by_handler
+var metadataOnly = []z0.Need{{Resource: "client_metadata", Op: z0.OpCreate}, {Resource: "client_metadata", Op: z0.OpErase}}

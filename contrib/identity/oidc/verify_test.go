@@ -497,7 +497,7 @@ func TestAnIDTokenWithTheClientIDAsAudience(t *testing.T) {
 		return pr, nil
 	}))
 	refuse(t, v, k.sign(t, p.claims("aud", client, "scope", nil, "nonce", "n"))) // as an ID token it is refused ...
-	v, _ = verifierOf(t, p, WithIDTokens(), WithAudience(client), WithClaims(func(_ map[string]any, pr z0.Principal) (z0.Principal, error) {
+	v, _ = verifierOf(t, p, WithIDTokens(), WithAudience(client), WithLoginClient(client), WithClaims(func(_ map[string]any, pr z0.Principal) (z0.Principal, error) {
 		pr.Audience = []string{"https://api.example.com"}
 		return pr, nil
 	}))
@@ -515,10 +515,10 @@ func TestIDTokensNeedTheAudienceOfTheClient(t *testing.T) {
 	t.Parallel()
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
-	if _, err := New(context.Background(), p.srv.URL, WithIDTokens()); err == nil {
+	if _, err := New(context.Background(), p.srv.URL, WithIDTokens(), WithLoginClient("mine")); err == nil {
 		t.Fatal("WithIDTokens without WithAudience was accepted")
 	}
-	v, _ := verifierOf(t, p, WithIDTokens(), WithAudience("mine"), WithClaims(func(_ map[string]any, pr z0.Principal) (z0.Principal, error) {
+	v, _ := verifierOf(t, p, WithIDTokens(), WithAudience("mine"), WithLoginClient("mine"), WithClaims(func(_ map[string]any, pr z0.Principal) (z0.Principal, error) {
 		pr.Audience = []string{"https://api.example.com"}
 		return pr, nil
 	}))
@@ -565,7 +565,7 @@ func TestAnIDTokenIsToldByItsClaims(t *testing.T) {
 	}
 	accept(t, v, k.sign(t, p.claims("scope", nil))) // no scope and no marker: still an access token
 
-	ids, _ := verifierOf(t, p, WithIDTokens(), WithAudience("https://api.example.com"))
+	ids, _ := verifierOf(t, p, WithIDTokens(), WithAudience("https://api.example.com"), WithLoginClient("https://api.example.com"))
 	accept(t, ids, k.sign(t, p.claims("scope", nil, "nonce", "x")))
 	accept(t, ids, k.signTyp(t, "id_token+jwt", p.claims()))
 	refuse(t, ids, k.signTyp(t, "logout+jwt", p.claims())) // the others stay refused

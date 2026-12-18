@@ -11,10 +11,11 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity/oidc"
 )
 
-// A Keycloak realm: the roles of the realm become the scopes a rule reads.
+// A Keycloak realm: a token of the app's own login client (azp "web") is the person's login, judged by the rows alone, and every other token is held
+// to its scopes; the roles of the realm become names a rule reads, under a prefix outside the catalogue (a role is never a scope name).
 func Example() {
 	const issuer = "https://idp.example.com/realms/acme"
-	verify, err := oidc.New(context.Background(), issuer, oidc.WithClaims(
+	verify, err := oidc.New(context.Background(), issuer, oidc.WithLoginClient("web"), oidc.WithClaims(
 		func(claims map[string]any, p z0.Principal) (z0.Principal, error) {
 			access, _ := claims["realm_access"].(map[string]any)
 			roles, _ := access["roles"].([]any)

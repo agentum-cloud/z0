@@ -49,8 +49,9 @@ decision, flow and approval resources and nothing else; every other table is the
 Scopes and rows are two layers. A scope says which operation a token may ask for: one exact name per operation, derived from the
 schema (`orders:read`, `orders:pay`; `z0.Scopes` lists them). A row says who may act on which records. The scope check runs after the
 table, only when it allowed, and only for a token that holds a name of the catalogue or whose verifier sets `Principal.CheckScopes`
-(a key of contrib/identity always is): such a token without the scope gets `403 insufficient_scope`. A token of an outside IdP that holds none of those names
-is judged by the rows alone. A scope never grants what the table denies, and no scope implies another.
+(a key of contrib/identity always is, and so is every token of an outside IdP under `contrib/identity/oidc`, except one issued to the app's login
+client, `oidc.WithLoginClient`): such a token without the scope gets `403 insufficient_scope`. A token that holds none of those names and is not
+checked (a person's own login) is judged by the rows alone. A scope never grants what the table denies, and no scope implies another.
 
 ## Reads: the rows filter, the fields mask
 

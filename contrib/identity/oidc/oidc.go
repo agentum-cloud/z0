@@ -41,6 +41,13 @@ type config struct {
 	claims   func(map[string]any, z0.Principal) (z0.Principal, error)
 	kindName string
 	now      func() time.Time
+	login    *loginClient // WithLoginClient: nil without it
+}
+
+// loginClient is the app's login client at the issuer (WithLoginClient): its id and the claim that names it there, "" for azp and client_id only.
+type loginClient struct {
+	id     string
+	claims []string
 }
 
 // WithJWKS gives the address of the key set of a provider that has no discovery document: New then makes no request.
@@ -82,10 +89,34 @@ func WithAudience(audience string) Option { return func(c *config) { c.audience 
 func WithRequireTokenType(typ string) Option { return func(c *config) { c.typ, c.typSet = typ, true } }
 
 // WithIDTokens lets through what looks like an ID token (a nonce, at_hash or c_hash claim and no scope, or the typ id_token+jwt), which
-// is refused by default: for a provider whose tokens for an API are ID tokens, Google's. It needs [WithAudience] (the client id): New refuses
-// it without, since the aud of an ID token names the client it was issued to, and the check runs on the token's own aud, before any
-// [WithClaims] mapper can replace it.
+// is refused by default. Use it for an IdP whose ID tokens are told so (the typ id_token+jwt, or a nonce, at_hash or c_hash: Google, Apple,
+// Microsoft), and only where that IdP gives no JWT access token for the API: OpenID Connect and RFC 9700 advise against an ID token as a
+// bearer token. It needs [WithAudience] (the client id), since the aud of an ID token names the client it was issued to and the check runs
+// on the token's own aud, before any [WithClaims] mapper can replace it, and [WithLoginClient]: New refuses it without either. Such an ID
+// token with no azp, no client_id, no declared claim and no appid or cid, whose one aud is the login client, is taken as issued to the
+// login client (judged by the rows alone): turn the option on only for a provider that signs no access token of that shape.
 func WithIDTokens() Option { return func(c *config) { c.idTokens = true } }
+
+// WithLoginClient names the app's own login client at this issuer: a token issued to it is the person's own login, judged by the rows
+// alone, and every other token of the issuer is held to its scopes (Principal.CheckScopes): it passes an operation only when it holds that
+// operation's name. The client a token was issued to is read from its signed claims, before any [WithClaims] mapper runs: claim, when given
+// (the one the IdP names the client with, from its documentation: Okta cid, Entra v1 appid), azp and client_id (RFC 9068 2.2). Each of them that
+// is present must be a string naming id, and one must be; with none present, only an ID token under [WithIDTokens] whose one aud is id, and
+// which carries no appid or cid. A claim that is not a string (null included), two that disagree or none at all: checked. Never aud membership,
+// the kind claim or the scopes. claim cannot be a registered or protocol claim (iss, sub, aud, exp, nbf, iat, jti, azp, client_id, scope,
+// scp, nonce, at_hash, c_hash) nor the [WithKindClaim] name, and an empty id or claim is refused by New, as is more than one claim.
+//
+// The exemption assumes every token naming the client came from a person's interactive login, so harden the client at the IdP: a
+// confidential one, or a web client with https redirects only; no client_credentials grant (a service account), no device grant, no password
+// grant, no token exchange into it, no webOrigins wildcard; never a CLI or an MCP client; one per surface. A native app asks its IdP for the
+// API's scopes instead (a custom-scheme redirect proves nothing, RFC 8252 8.6). Without the option every token of the issuer is checked.
+func WithLoginClient(id string, claim ...string) Option {
+	return func(c *config) { c.login = &loginClient{id: id, claims: claim} }
+}
+
+// notClientClaims are the claims [WithLoginClient] cannot declare as the one naming the client: registered and protocol claims. Declaring aud
+// would exempt any token whose one aud is the login client.
+var notClientClaims = []string{"iss", "sub", "aud", "exp", "nbf", "iat", "jti", "azp", "client_id", "scope", "scp", "nonce", "at_hash", "c_hash"}
 
 // WithKindClaim names the claim that says what kind of caller a token is: its string value "person", "agent" or "service" gives the
 // Principal that Kind (z0.ParseKind). Without the option, a missing claim, a value that is not a string or any other word ("system" included), the kind is z0.KindUnknown,
@@ -126,6 +157,12 @@ func New(ctx context.Context, issuer string, opts ...Option) (z0.Verifier, error
 	case c.idTokens && c.audience == "":
 		// An ID token's aud is the client it was issued to: with no WithAudience a token minted for ANY client of the provider passes (OIDC Core 3.1.3.7, RFC 8725 3.9).
 		return nil, errors.New("oidc: WithIDTokens needs WithAudience(the client id)")
+	case c.idTokens && c.login == nil:
+		// every token is checked without a login client, and an ID token holds no scope of the API: each call would be refused
+		return nil, errors.New("oidc: WithIDTokens needs WithLoginClient(the client id)")
+	}
+	if err := c.login.check(c.kindName); err != nil {
+		return nil, err
 	}
 	known := []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512", "EdDSA"}
 	for _, a := range c.algs {
@@ -159,6 +196,28 @@ func New(ctx context.Context, issuer string, opts ...Option) (z0.Verifier, error
 	}
 	v := &verifier{c: c, issuer: issuer, keys: &remote{url: jwks, client: &keys, algs: c.algs, every: c.refresh, maxAge: c.maxAge, now: c.now}}
 	return v.verify, nil
+}
+
+// check refuses a login client with no id, or whose declared claim is empty, one of several, a registered or protocol claim, or the kind
+// claim (kind, "" without WithKindClaim). A nil one is no option.
+func (l *loginClient) check(kind string) error {
+	switch {
+	case l == nil:
+		return nil
+	case l.id == "":
+		return errors.New("oidc: WithLoginClient needs the client id")
+	case len(l.claims) > 1:
+		return errors.New("oidc: WithLoginClient takes one claim that names the client")
+	case len(l.claims) == 0:
+		return nil
+	}
+	switch n := l.claims[0]; {
+	case n == "":
+		return errors.New("oidc: WithLoginClient: the claim that names the client is not empty")
+	case slices.Contains(notClientClaims, n) || n == kind:
+		return fmt.Errorf("oidc: WithLoginClient: %q is a registered or protocol claim, not one that names the client (Okta cid, Entra v1 appid)", n)
+	}
+	return nil
 }
 
 // discover asks the issuer for its discovery document (OpenID Connect Discovery section 4), whose issuer must be issuer exactly, and
@@ -237,7 +296,13 @@ func (v *verifier) verify(ctx context.Context, raw string) (z0.Principal, error)
 	case err != nil: // the key set could not be had: not a verdict on the token
 		return z0.Principal{}, fmt.Errorf("oidc: key set: %w", err)
 	}
-	return v.principal(payload)
+	return v.principal(payload, typName(h.Typ))
+}
+
+// typName is the typ of a JWS header in lower case without "application/", "" when absent or not a string.
+func typName(h any) string {
+	typ, _ := h.(string)
+	return strings.TrimPrefix(strings.ToLower(typ), "application/")
 }
 
 // nested is a cty header member that names a JWT, or one that is not a string.
@@ -251,11 +316,10 @@ var notAccess = []string{"logout+jwt", "secevent+jwt", "refresh+jwt", "dpop+jwt"
 
 // typeOK is the typ of the JWS header (nil when absent): with WithRequireTokenType the one asked for, else anything but another kind of token.
 func (v *verifier) typeOK(h any) bool {
-	typ, isString := h.(string)
-	if h != nil && !isString {
+	if _, isString := h.(string); h != nil && !isString {
 		return false
 	}
-	typ = strings.TrimPrefix(strings.ToLower(typ), "application/")
+	typ := typName(h)
 	if v.c.typ != "" {
 		return typ == strings.TrimPrefix(strings.ToLower(v.c.typ), "application/")
 	}

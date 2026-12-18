@@ -125,6 +125,7 @@ type rig struct {
 	t    *testing.T
 	pool *pgxpool.Pool
 	h    http.Handler
+	m    *identity.Module
 }
 
 // newRig starts the app. The tables in force are those of testdata/seed.json after edit changed the list (nil: as it is).
@@ -172,7 +173,7 @@ func newRigScopes(t *testing.T, edit func(tables []any) []any, scopes ...string)
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	r := &rig{t: t, pool: pool, h: app}
+	r := &rig{t: t, pool: pool, h: app, m: m}
 	for _, mail := range []string{annMail, bobMail} {
 		a, err := m.CreateUser(app.Context(ctx), mail, true)
 		if err != nil {

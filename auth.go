@@ -30,7 +30,8 @@ import (
 // checks them itself against the names of the schema ([Scopes]) whenever the token holds at least one name of the catalogue (the names the
 // schemas derive and the ones they declare with Scopes()) or CheckScopes is true (Experimental), after the table and only for a
 // request that has a Principal: such a token was issued for this API, so notes:read never deletes. A token whose names are all outside the
-// catalogue (an outside IdP's openid, profile) is judged by the table alone. A name is derived by this release of this app: a verifier whose
+// catalogue (openid, profile) and with no CheckScopes is judged by the table alone; contrib/identity/oidc sets CheckScopes on every token of an
+// outside IdP except one issued to the app's login client. A name is derived by this release of this app: a verifier whose
 // tokens outlive a schema change, or whose tokens must always be held to their scopes (as the identity module's keys are), sets CheckScopes
 // on each Principal it returns. Audience is what the token was issued for; z0 requires its own
 // address in it. Claims is what else the verifier keeps, except the claims of a flow's run, which the engine alone sets: z0 drops a token_kind

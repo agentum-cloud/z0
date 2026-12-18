@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
@@ -44,5 +45,21 @@ func TestTheDiscoveryOfTheExampleAdvertisesTheScopesZ0Derives(t *testing.T) {
 	}
 	if slices.Contains(got, "notes:write") {
 		t.Error("the discovery advertises notes:write, a name no operation has")
+	}
+	// the module's resources reach the app through its plugin (Plugin.Schemas): every name z0 derives for them is among the scopes main gives the
+	// module, so a login carries it and a key or a client may (deferred "G7 P2–P4 leftovers"); a route's own name (routes:<ID>) is not a resource's
+	withPlugin, err := z0.Scopes(resources(), r.m.Plugin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range withPlugin {
+		if !strings.HasPrefix(name, "routes:") && !slices.Contains(scopes, name) {
+			t.Errorf("the module's scope %s is not among the scopes the example derives", name)
+		}
+	}
+	for _, name := range []string{"api_keys:create", "passkeys:delete", "sessions:list", "invitations:create", "login_identities:delete"} {
+		if !slices.Contains(scopes, name) {
+			t.Errorf("the example derives no %s", name)
+		}
 	}
 }

@@ -47,7 +47,7 @@ func newECIdP(t *testing.T, client string) *ecIdP {
 		_, _ = w.Write(jwks)
 	}))
 	t.Cleanup(p.srv.Close)
-	p.verify, err = oidc.New(context.Background(), p.srv.URL, oidc.WithJWKS(p.srv.URL+"/jwks"), oidc.WithIDTokens(), oidc.WithAudience(client),
+	p.verify, err = oidc.New(context.Background(), p.srv.URL, oidc.WithJWKS(p.srv.URL+"/jwks"), oidc.WithIDTokens(), oidc.WithAudience(client), oidc.WithLoginClient(client),
 		oidc.WithClaims(func(_ map[string]any, pr z0.Principal) (z0.Principal, error) {
 			pr.Audience = []string{resource}
 			return pr, nil
@@ -62,7 +62,8 @@ func newECIdP(t *testing.T, client string) *ecIdP {
 // (r, n-s), the other encoding that ecdsa.VerifyASN1 takes.
 func (p *ecIdP) idToken(sub string) (token, other string) {
 	now := time.Now()
-	c := map[string]any{"iss": p.srv.URL, "sub": sub, "aud": p.client, "iat": now.Add(2 * time.Second).Unix(), "exp": now.Add(time.Hour).Unix()}
+	// azp: the login client of the verifier, so the token is the person's login (judged by the rows alone)
+	c := map[string]any{"iss": p.srv.URL, "sub": sub, "aud": p.client, "azp": p.client, "iat": now.Add(2 * time.Second).Unix(), "exp": now.Add(time.Hour).Unix()}
 	h, _ := json.Marshal(map[string]any{"alg": "ES256", "kid": "k", "typ": "JWT"})
 	payload, _ := json.Marshal(c)
 	enc := base64.RawURLEncoding.EncodeToString
