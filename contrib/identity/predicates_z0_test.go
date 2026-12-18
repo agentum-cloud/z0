@@ -105,8 +105,7 @@ func TestAnInvitationKeepsOnlyAVerifiedUsersFactor(t *testing.T) {
 			r.count(t, `SELECT count(*) FROM mfa WHERE user_id = '`+uid+`'`) + r.count(t, `SELECT count(*) FROM recovery WHERE user_id = '`+uid+`' AND used_at IS NULL`)
 	}
 	for _, uid := range []string{verified, unverified} {
-		r.sql(t, `INSERT INTO mfa (user_id, secret) VALUES ($1, 'sealed')`, uid)
-		r.sql(t, `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`, uid)
+		r.sql(t, `INSERT INTO mfa (user_id, secret, confirmed_at) VALUES ($1, 'sealed', now())`, uid)
 		r.sql(t, `INSERT INTO recovery (user_id, digest) VALUES ($1, encode(sha256('a code'::bytea), 'hex'))`, uid)
 		if n := factor(uid); n != 3 {
 			t.Fatalf("the factor of %s before the accept: %d", uid, n)

@@ -17,6 +17,7 @@ import (
 const (
 	ruleMinterGone    = "Z0I01" // key_minter_check: the minting token is ended, expired, another user's or no login's
 	ruleKeyAtCut      = "Z0I02" // key_minter_check: the key is stamped at or below its user's cut K
+	ruleLastSignIn    = "Z0I03" // passkey_keeps_signin: the delete of a live passkey leaves its user no way to sign in
 	ruleKeyDeleted    = "Z0S01" // signing_key_life: a key row is deleted
 	ruleKeySoftDelete = "Z0S02" // signing_key_life: a key row is soft-deleted
 	ruleKeyShape      = "Z0S03" // signing_key_life: an algorithm, a status or a retire_at that is not one
@@ -27,7 +28,7 @@ const (
 )
 
 // ruleCodes are the SQLSTATEs above: the one list a test of each walks.
-var ruleCodes = []string{ruleMinterGone, ruleKeyAtCut, ruleKeyDeleted, ruleKeySoftDelete, ruleKeyShape, ruleKeyFixed, ruleKeyRetireAt, ruleKeyBack, ruleNotPublished}
+var ruleCodes = []string{ruleMinterGone, ruleKeyAtCut, ruleLastSignIn, ruleKeyDeleted, ruleKeySoftDelete, ruleKeyShape, ruleKeyFixed, ruleKeyRetireAt, ruleKeyBack, ruleNotPublished}
 
 // ruleCode is the SQLSTATE of the rule of identity.sql that refused err, and its message; "" when no rule of the module did.
 func ruleCode(err error) (code, msg string) {

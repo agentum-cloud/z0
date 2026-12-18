@@ -65,24 +65,28 @@ func ownPerson(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID 
 // reauthWindow is how recent a login (auth_time) must be for a password or email change without the current password (ASVS 6.2.3).
 const reauthWindow = 10 * time.Minute
 
-// tokenRow is the caller's access token as tokenOf reads it: its family and whether its login (auth_time, which a refresh copies and never
-// renews) is within reauthWindow.
+// tokenRow is the caller's access token as tokenOf reads it: its family, whether its login (auth_time, which a refresh copies and never
+// renews) is within reauthWindow, and the methods of that login (amr), read from the same row: the credential-write check takes the login's
+// age and methods from the login row, never from the request (Passkey Go-must PK-12).
 type tokenRow struct {
 	family string
 	fresh  bool
+	amr    []string
 }
 
-// tokenOf is the one read, in tx, of the access token tokenID of the user actor, for the routes of a caller: a live row (identity.session_live), and
-// whether its login is fresh (identity.login_fresh, at most reauthWindow old). found is false for a token that is revoked, expired, not the actor's, of
-// a user who is disabled or deleted, or at or below the user's cut S.
+// tokenOf is the one read, in tx, of the access token tokenID of the user actor, for the routes of a caller: a live row (identity.session_live),
+// whether its login is fresh (identity.login_fresh, at most reauthWindow old) and its methods. found is false for a token that is revoked, expired,
+// not the actor's, of a user who is disabled or deleted, or at or below the user's cut S.
 // Law: IdentityPredicates.reauth_boundary
 func tokenOf(ctx context.Context, tx pgx.Tx, tokenID, actor string) (t tokenRow, found bool, err error) {
-	err = tx.QueryRow(ctx, `SELECT t.family, identity.login_fresh(t, NULL, $2) FROM token t
+	var amr string
+	err = tx.QueryRow(ctx, `SELECT t.family, identity.login_fresh(t, NULL, $2), t.amr FROM token t
 		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor_id::text = $3 AND identity.session_live(t, NULL)`,
-		tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh)
+		tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh, &amr)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return tokenRow{}, false, nil
 	}
+	t.amr = strings.Fields(amr)
 	return t, err == nil, err
 }
 
@@ -213,6 +217,9 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 		// the token is read before this lock by a plain SELECT, which takes none: the order of deleteOpenCodes holds
 		if _, e := tx.Exec(ctx, `SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE`, c.id); e != nil {
 			return nil, e
+		}
+		if no, e := credentialOK(dtx, c, p, t); no != nil || e != nil { // A.3: a person's own fresh login, with the second factor when one is on
+			return no, e
 		}
 		// ONE patch of the user, as a reset makes it: the instant of the credential change (credentials_changed_at), which at the commit ends the
 		// person's keys, consents and links of before (cutK); the rows judge the action first, so a refused one has written nothing

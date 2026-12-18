@@ -226,8 +226,11 @@ func TestAnAppUserHookCannotOpenAMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.pool.Exec(context.Background(), `UPDATE users SET mfa_confirmed_at = now(), credentials_changed_at = now() WHERE id = $1`, ann.ID); err != nil {
-		t.Fatal(err)
+	// the stamp first: its write folds the factor set again (users_mfa_fields), and the copy is then set by hand, so a PATCH of null is a change
+	for _, q := range []string{`UPDATE users SET credentials_changed_at = now() WHERE id = $1`, `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`} {
+		if _, err := r.pool.Exec(context.Background(), q, ann.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	tok := "p-" + ann.ID
 	etag := func() string { _, _, h := r.do(t, "GET", "/users/"+ann.ID, tok, ""); return h.Get("ETag") }

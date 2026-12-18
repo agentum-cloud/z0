@@ -111,8 +111,9 @@ func (OTP) Fields() []z0.Field {
 }
 func (OTP) Edges() []z0.Edge { return []z0.Edge{z0.To("user", User{}).Optional().Cascade()} }
 
-// MFA is the second factor of a user (the table mfa): one row each, its TOTP secret sealed by core at the address of the row (the module seals
-// and opens it through z0.Tx.Seal and Tx.Open as its handler), the last step accepted, the count of wrong codes and the enrolment's challenge.
+// MFA is the TOTP authenticator of a user (the table mfa): one row each, its secret sealed by core at the address of the row (the module seals
+// and opens it through z0.Tx.Seal and Tx.Open as its handler), the last step accepted, the count of wrong codes, the enrolment's challenge and
+// the instant its first code confirmed it (confirmed_at: the TOTP is on while that is above the user's cut F, identity.totp_on).
 type MFA struct{ z0.Schema }
 
 func (MFA) Private() bool  { return true }
@@ -126,9 +127,54 @@ func (MFA) Fields() []z0.Field {
 		z0.Time("failed_at").Optional(),
 		z0.Time("locked_until").Optional(),
 		z0.Time("pending_until").Optional(),
+		z0.Time("confirmed_at").Optional(),
 	}
 }
-func (MFA) Edges() []z0.Edge { return []z0.Edge{z0.To("user", User{}).Unique().Cascade()} }
+
+// PasskeyCredential is what the module keeps of a passkey's credential (the table passkey_credential), the Level 3 credential record (§4) beside
+// the passkey's own record: the credential id and its digest (unique over every row, a deleted one's included: an id is registered once, §7.1
+// step 26; the digest is the key, an id of 1023 bytes is longer than an index entry), the public key as COSE and its algorithm, the signature
+// counter, BE (written once, never updated: §6.1.3) and uvInitialized (true: every ceremony requires UV). The public key is no secret and is not
+// sealed (it grants nothing without its private key) and is shown to nobody.
+type PasskeyCredential struct{ z0.Schema }
+
+func (PasskeyCredential) Private() bool  { return true }
+func (PasskeyCredential) Plural() string { return "passkey_credential" }
+func (PasskeyCredential) Fields() []z0.Field {
+	return []z0.Field{
+		digestField("credential_digest").Unique().Comment("The digest of the credential id (credentialDigest): what a ceremony finds the credential by."),
+		z0.String("credential_id").MaxLen(1366).Comment("The credential id, base64url (at most 1023 bytes)."),
+		z0.String("public_key").MaxLen(1366).Comment("The credential public key, a COSE_Key in base64url."),
+		z0.Int("alg"),
+		z0.Int("sign_count").Default(0),
+		z0.Bool("backup_eligible"),
+		z0.Bool("uv_initialized"),
+	}
+}
+func (PasskeyCredential) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("passkey", Passkey{}).Unique().Cascade(), z0.To("user", User{}).Cascade()}
+}
+
+// PasskeyChallenge is a challenge of a passkey ceremony (the table passkey_challenge): its digest (never the value), its purpose (reg, a
+// registration; auth, an authentication), the principal it is bound to (a registration's user; at an authentication the pending login a second
+// step answers, or none: the challenge is the attempt), the session record that began a registration, the RP ID, and its end. A ceremony
+// deletes it by digest, purpose, binding and session, whatever its outcome, so it serves once.
+type PasskeyChallenge struct{ z0.Schema }
+
+func (PasskeyChallenge) Private() bool  { return true }
+func (PasskeyChallenge) Plural() string { return "passkey_challenge" }
+func (PasskeyChallenge) Fields() []z0.Field {
+	return []z0.Field{
+		digestField("digest").Unique(),
+		z0.Enum("purpose").Values(purposeRegister, purposeAuthenticate),
+		z0.String("bound").MaxLen(64),
+		z0.String("session").MaxLen(36),
+		z0.String("rp_id").MaxLen(255),
+		z0.Time("expires_at"),
+	}
+}
+func (PasskeyChallenge) Indexes() []z0.Index { return []z0.Index{z0.Fields("expires_at")} }
+func (MFA) Edges() []z0.Edge                 { return []z0.Edge{z0.To("user", User{}).Unique().Cascade()} }
 
 // Recovery is one recovery code of a user's second factor (the table recovery): its digest, and when it was spent.
 type Recovery struct{ z0.Schema }
@@ -230,7 +276,7 @@ func (SigningHorizon) Fields() []z0.Field {
 // privateSchemas are the Private resources of the module: the provider's three only with it.
 func (m *Module) privateSchemas() []z0.Interface {
 	n := len(strings.Join(m.declaredScopes(), " "))
-	out := []z0.Interface{Token{provider: m.provider(), scopeLen: n}, OTP{}, MFA{}, Recovery{}, Password{}, Attempt{}, ProofUsed{}}
+	out := []z0.Interface{Token{provider: m.provider(), scopeLen: n}, OTP{}, MFA{}, Recovery{}, Password{}, Attempt{}, ProofUsed{}, PasskeyCredential{}, PasskeyChallenge{}}
 	if m.provider() {
 		out = append(out, AuthRequest{scopeLen: n}, Registration{}, SigningHorizon{})
 	}
@@ -243,7 +289,7 @@ func (m *Module) privateSchemas() []z0.Interface {
 // version, a deny row that reads the principal alone (a Private table reads nothing else).
 func privateSeed() string {
 	var b strings.Builder
-	for i, res := range []string{"token", "otp", "mfa", "recovery", "password"} {
+	for i, res := range []string{"token", "otp", "mfa", "recovery", "password", "passkey_credential"} {
 		if i > 0 {
 			b.WriteString(",")
 		}

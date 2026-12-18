@@ -392,8 +392,9 @@ func TestALoginIsNeverLiveUnderATableThatNowRefuses(t *testing.T) {
 }
 
 // The control of Go-must 3 (skew_needs_ssi, snapshot_isolation_breaks): the same race with the issue at REPEATABLE READ commits both, and leaves a live
-// family the table refuses (write skew, which only SSI sees); at SERIALIZABLE the issue fails with 40001. It asks through z0.AllowedIn on a
-// transaction of the test's own, as the module does, so the test shows what the seam makes of the isolation level.
+// family the table refuses (write skew, which only SSI sees); at SERIALIZABLE the issue fails with 40001. At SERIALIZABLE it asks through
+// z0.AllowedIn on a transaction of the test's own, as the module does; at REPEATABLE READ the seam refuses to ask (it reads the level from the
+// database: W6-ISO part 2, DL1), so the control reads there what the table's input reads (the user's live links), in the issue's snapshot.
 func TestTheIssueAtRepeatableReadIsWriteSkew(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
@@ -410,8 +411,18 @@ func TestTheIssueAtRepeatableReadIsWriteSkew(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
-		if err := z0.AllowedIn(ctx, tx, req, who); err != nil {
-			t.Fatalf("the question before the writer: %v", err)
+		if iso == pgx.Serializable {
+			if err := z0.AllowedIn(ctx, tx, req, who); err != nil {
+				t.Fatalf("the question before the writer: %v", err)
+			}
+		} else {
+			if err := z0.AllowedIn(ctx, tx, req, who); !errors.Is(err, z0.ErrForbidden) {
+				t.Fatalf("the seam at REPEATABLE READ: %v, want a refusal of the level", err)
+			}
+			var links int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM login_identities WHERE user_id = $1 AND deleted_at IS NULL`, uid).Scan(&links); err != nil || links == 0 {
+				t.Fatalf("the read the table makes, in the issue's snapshot: %d %v", links, err)
+			}
 		}
 		if err := sweepOf(ctx, pool, uid); err != nil {
 			t.Fatal(err)

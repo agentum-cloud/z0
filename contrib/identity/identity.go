@@ -10,6 +10,7 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -70,6 +71,9 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if err != nil {
 		return nil, err
 	}
+	if err := opt.passkeyParty(cmp.Or(cfg.Issuer, cfg.Resource)); err != nil {
+		return nil, err
+	}
 	if cfg.SignupOpen && cfg.Issuer != "" {
 		return nil, errors.New("identity: Config.SignupOpen is the global switch of a module without the provider: with Config.Issuer the mode of each client (the field signup of oauth_clients, which a static client's seed record gives) decides who may sign up")
 	}
@@ -100,7 +104,7 @@ func (m *Module) Close() {
 // Resources are the schema types the module declares. [Module.Plugin] brings them to the app (z0.Plugin.Schemas), so the app need not list them; one
 // it lists, or declares as its own User that embeds [User], is the app's and replaces the module's.
 func (m *Module) Resources() []z0.Interface {
-	own := []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}, LoginIdentity{}}
+	own := []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}, LoginIdentity{}, Passkey{}}
 	if m.provider() {
 		own = append(own, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{}, ClientMetadata{})
 	}
@@ -115,7 +119,8 @@ func (m *Module) needs() []z0.Need {
 		{Resource: "session", Op: z0.OpDelete},                                                       // the hourly prune of the records whose family lapsed
 		{Resource: "user", Op: z0.OpGet},                                                             // check A of every write of the module that names a user (a session, a link, a consent, a machine client) reads the target as the module: the edge's target is read as itself
 		{Resource: "user", Op: "factor_reset"},                                                       // the override of an administrator's factor reset, after the rows judged the administrator (z0.Allowed)
-		{Resource: "login_identity", Op: z0.OpCreate}, {Resource: "login_identity", Op: z0.OpDelete}} // the link the action link makes; the links a credential change ends after its commit
+		{Resource: "login_identity", Op: z0.OpCreate}, {Resource: "login_identity", Op: z0.OpDelete}, // the link the action link makes; the links a credential change ends after its commit
+		{Resource: "passkey", Op: z0.OpDelete}} // the passkeys a cut deletes (a factor reset, a password change or reset, the proof of an address)
 	if !m.provider() {
 		return own // the grants and the rest are the provider's
 	}
@@ -146,15 +151,16 @@ func (m *Module) Plugin() z0.Option { return m.plug }
 // provider, with the start (the first key of each algorithm and the rewrap, after the app checked the rows of the module, before it serves) and with
 // the Prune of the hourly loop (the expired rows, the scheduled rotation of the keys). A test that runs an app with no table of session, or with no first key, clears them (export_test.go).
 func (m *Module) plugin() z0.Plugin {
-	only := slices.Concat(userOnly, inviteOnly, linkOnly)
+	only := slices.Concat(userOnly, inviteOnly, linkOnly, passkeyOnly)
 	if m.provider() {
 		only = slices.Concat(only, grantOnly)
 	}
 	p := z0.Plugin{
 		Name:    moduleName,
 		Schemas: m.Resources(), // the plugin declares its resources: the maker of a seed record is the plugin that declares the resource (an app that lists a type of them, or embeds it, replaces it)
-		// Func deletes the open codes an administrator's disable, end_sessions or factor_reset ended, after its commit (useractions.go); Match gives it those three.
-		Handler:      z0.Handler{Needs: m.needs(), Only: only, Confirms: slices.Concat(userConfirms, inviteOnly), Func: m.collect, Resources: []string{"user"}, Match: matchOffboard},
+		// Func deletes the open codes an administrator's disable, end_sessions or factor_reset ended, after its commit (useractions.go), and tells the
+		// person a passkey they deleted (passkey.go); Match gives it those.
+		Handler:      z0.Handler{Needs: m.needs(), Only: only, Confirms: slices.Concat(userConfirms, inviteOnly), Func: m.collect, Resources: []string{"user", "passkey"}, Match: matchOffboard},
 		OwnerKey:     ownerKey,
 		OwnerResolve: m.resolveOwner,
 		LoginMethods: loginMethods,
@@ -213,10 +219,11 @@ const (
 	amrPassword = "pwd"   // the password
 	amrEmail    = "email" // a code mailed to the address
 	amrOTP      = "otp"   // a one-time code of an authenticator, or a recovery code: the second factor
-	amrMFA      = "mfa"   // a login of two factors: a password and an authenticator
+	amrMFA      = "mfa"   // a login of two factors: a password and an authenticator, or a passkey with its user verified
+	amrHWK      = "hwk"   // a passkey: the proof of a key an authenticator holds
 )
 
-var loginMethods = []string{amrPassword, amrEmail, amrOTP, amrMFA}
+var loginMethods = []string{amrPassword, amrEmail, amrOTP, amrMFA, amrHWK}
 
 // oidcScopes are the scopes of OpenID Connect the provider knows without the application declaring them.
 var oidcScopes = []string{"openid", "email", "profile", "offline_access"}

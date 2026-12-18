@@ -63,10 +63,22 @@ func joinedAMR(first []string) []string {
 
 var errSpent = errors.New("identity: the pending login was spent meanwhile")
 
-// secondStep judges the second factor of a pending login and, when it is right, spends the row and calls issue in the same transaction.
-// loginRefused is every refusal of a challenge or a code but a TOTP code of a locked factor (loginLocked). The throttle is counted by the account before the code is judged, so a new
-// challenge does not reset it (RFC 4226 7.3). A wrong code is counted on the row; a success forgives its throttle rows.
-func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, issue func(dtx z0.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
+// stepJudge judges the second factor of a pending login of userID, in dtx, the transaction that spends the login: a code of the authenticator or
+// a recovery code ([Module.codeJudge]), or a passkey ([Module.passkeyFactor]).
+type stepJudge func(ctx context.Context, dtx z0.Tx, userID string) (judged, error)
+
+// codeJudge is the stepJudge of a code of the authenticator, or of a recovery code when recovery is not empty.
+func (m *Module) codeJudge(code, recovery string) stepJudge {
+	return func(ctx context.Context, dtx z0.Tx, userID string) (judged, error) {
+		return m.secondFactor(ctx, dtx, userID, code, recovery)
+	}
+}
+
+// secondStep judges the second factor of a pending login (factor names it in the record: totp, recovery or passkey) and, when it is right, spends
+// the row and calls issue in the same transaction with the methods amrOf makes of the first factor's. loginRefused is every refusal of a challenge
+// or a factor but a TOTP code of a locked factor (loginLocked). The throttle is counted by the account before the factor is judged, so a new
+// challenge does not reset it (RFC 4226 7.3). A wrong factor is counted on the row; a success forgives its throttle rows.
+func (m *Module) secondStep(r *http.Request, challenge, factor string, judge stepJudge, amrOf func([]string) []string, issue func(dtx z0.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
 	ctx := r.Context()
 	if !shaped(challenge, prefixPending) {
 		return "", loginRefused, 0, nil
@@ -83,7 +95,7 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 	who := userID // a refusal answers no user, the record names the one it was for
 	defer func() {
 		if o := outcomes[st]; o != "" {
-			m.event(r, "second_factor", o, "user", who, "factor", factorName(recovery))
+			m.event(r, "second_factor", o, "user", who, "factor", factor)
 		}
 	}()
 	ok, retry, ids, err := m.thr.attempt(ctx, "mfa", userID, m.addr(r), true)
@@ -106,7 +118,7 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 		if e != nil {
 			return e
 		}
-		j, e = m.secondFactor(ctx, dtx, userID, code, recovery)
+		j, e = judge(ctx, dtx, userID)
 		if e != nil {
 			return e
 		}
@@ -126,7 +138,7 @@ func (m *Module) secondStep(r *http.Request, challenge, code, recovery string, i
 			return errSpent // rolls the use of the code back
 		}
 		done = true
-		return issue(dtx, userID, joinedAMR(strings.Fields(amr)))
+		return issue(dtx, userID, amrOf(strings.Fields(amr)))
 	})
 	if err == nil {
 		m.lockedNotice(ctx, userID, j, locale(r)) // the count is committed: the lock never waits for its notice
@@ -172,7 +184,7 @@ func (m *Module) loginMFA(w http.ResponseWriter, r *http.Request) {
 	}
 	fam := newUUID()
 	var p pair
-	_, st, wait, err := m.secondStep(r, challenge, code, recovery, m.pairWriter(fam, &p))
+	_, st, wait, err := m.secondStep(r, challenge, factorName(recovery), m.codeJudge(code, recovery), joinedAMR, m.pairWriter(fam, &p))
 	switch st {
 	case loginOK:
 		writeJSON(w, http.StatusOK, p.json())
@@ -201,7 +213,7 @@ func (m *Module) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 		code, recovery = "", code
 	}
 	write, set := m.newBrowser(r)
-	user, st, wait, err := m.secondStep(r, challenge, code, recovery, write)
+	user, st, wait, err := m.secondStep(r, challenge, factorName(recovery), m.codeJudge(code, recovery), joinedAMR, write)
 	switch st {
 	case loginOK:
 		set(w)

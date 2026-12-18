@@ -64,7 +64,7 @@ func TestTheFloorOfAMarkIsAboveTheFactorAndTheCodeOfAClockThatLeads(t *testing.T
 		uid := signed(t, m, "ann@example.com", goodPassword, true)
 		recovery := strings.Repeat("R", recoveryChars)
 		factorOf(t, m, pool, uid, true, recovery)
-		exec(t, pool, `UPDATE users SET mfa_confirmed_at = now() + interval '1 second' WHERE id = $1`, uid)
+		exec(t, pool, `UPDATE mfa SET confirmed_at = now() + interval '1 second' WHERE user_id = $1`, uid) // the trigger copies it onto the user
 		live := func() (factor, codes int) {
 			return countWhere(t, pool, "users", "id = $1 AND identity.factor_on(id)", uid), countWhere(t, pool, "recovery", "user_id = $1 AND used_at IS NULL AND identity.factor_on(user_id)", uid)
 		}

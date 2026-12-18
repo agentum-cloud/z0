@@ -56,9 +56,11 @@ func (m *Module) routes() []z0.Route {
 		Summary: "An administrator removes the user's second factor and recovery codes: the user's keys, consents and links of before are deleted with them",
 		Status:  http.StatusNoContent,
 		Handler: http.HandlerFunc(m.factorReset),
-	}}, m.factorRoutes(), m.linkRoutes(), m.signInRoutes(), m.tokenRoutes())
+	}}, m.factorRoutes(), m.passkeyRoutes(), m.linkRoutes(), m.signInRoutes(), m.tokenRoutes())
 	if m.provider() {
 		rs = slices.Concat(rs, m.pageRoutes(), m.protocolRoutes())
+		rs = append(rs, z0.Route{Method: http.MethodGet, Path: passkeyEndpointsPath, ID: "passkey_endpoints", Summary: "The Passkey Endpoints document: where a passkey is made and managed",
+			Public: true, CrossOrigin: true, Handler: publicDocument(m.passkeyEndpoints)})
 	}
 	for i, p := range m.providerPaths() { // the public documents (discovery, the JWKS): a script of any origin reads them
 		d := z0.Route{Method: http.MethodGet, Path: p, ID: fmt.Sprintf("discovery_%d", i), Summary: "The discovery document (RFC 8414, OpenID Connect Discovery)",
@@ -92,6 +94,26 @@ func (m *Module) factorRoutes() []z0.Route {
 		Method: post, Path: "/users/{id}/regenerate_recovery", ID: "regenerate_recovery_user",
 		Summary: "Make new recovery codes, the old ones void: they are answered once as recovery_codes, from a login that used the second factor",
 		Body:    enrolBody, Answer: z0.Body{z0.Strings("recovery_codes")}, Handler: http.HandlerFunc(m.mfaRegenerate),
+	}}
+}
+
+// passkeyEndpointsPath is the well-known address of the Passkey Endpoints document (W3C Editor's Draft).
+const passkeyEndpointsPath = "/.well-known/passkey-endpoints"
+
+// passkeyRoutes are the overrides that register a passkey, each on the caller's own record (a person's own fresh login, no Via): begin_passkey
+// answers PublicKeyCredentialCreationOptionsJSON, add_passkey takes the RegistrationResponseJSON (WebAuthn Level 3 §5.1; the bodies of
+// SimpleWebAuthn's browser calls, unchanged) and makes the passkey. The two JSON forms are nested objects, which a z0.Body does not declare: the
+// handlers read and answer them themselves.
+func (m *Module) passkeyRoutes() []z0.Route {
+	post := http.MethodPost
+	return []z0.Route{{
+		Method: post, Path: "/users/{id}/begin_passkey", ID: "begin_passkey_user",
+		Summary: "Ask for the options of a new passkey: WebAuthn PublicKeyCredentialCreationOptionsJSON, whose challenge serves this session for five minutes",
+		Handler: http.HandlerFunc(m.beginPasskey),
+	}, {
+		Method: post, Path: "/users/{id}/add_passkey", ID: "add_passkey_user", Status: http.StatusCreated,
+		Summary: "Register a passkey with the answer of the authenticator (WebAuthn RegistrationResponseJSON, and an optional name of at most 100 characters)",
+		Answer:  z0.Body{z0.String("passkey_id").NotEdge().Comment("The id of the passkey made.")}, Handler: http.HandlerFunc(m.addPasskey),
 	}}
 }
 
@@ -131,6 +153,8 @@ func (m *Module) signInRoutes() []z0.Route {
 		withBody(signupBody, public(post, p+"/signup", "signup", "Sign up (when the application, or the client the body names, allows it) with a password or another provider's proof; the answer is the same for a new and a known address", http.StatusAccepted, m.signup, "create_user")),
 		withBody(credentialsBody, public(post, p+"/login", "login", "Log in with an email and a password; a user with a second factor is answered 401 mfa_required with a challenge", 0, m.login, "create_session")),
 		withBody(mfaLoginBody, public(post, p+"/login/mfa", "login_mfa", "The second step of a login: the challenge with a code of the authenticator or with a recovery code", 0, m.loginMFA, "create_session")),
+		withBody(passkeyOptionsBody, public(post, p+"/login/passkey/options", "login_passkey_options", "The options of a sign-in with a passkey (WebAuthn PublicKeyCredentialRequestOptionsJSON), the same for everybody but the challenge; with the challenge of a login's second step, for that step", 0, m.passkeyOptions)),
+		public(post, p+"/login/passkey", "login_passkey", "Sign in with a passkey (WebAuthn AuthenticationResponseJSON), or, with the challenge of a login's second step, answer it", 0, m.passkeyLogin, "create_session"),
 		withBody(enrolChallengeBody, public(post, p+"/login/mfa/enrol", "login_mfa_enrol", "Set up the second factor a login is refused for: the secret of a new authenticator and its otpauth link", http.StatusCreated, m.loginEnrol)),
 		withBody(enrolConfirmBody, public(post, p+"/login/mfa/enrol/confirm", "login_mfa_enrol_confirm", "Confirm the new authenticator with its first code: the pair of the login and the recovery codes, shown once", 0, m.loginEnrolConfirm, "confirm_factor_user", "create_session")),
 		withBody(otpBody, public(post, p+"/otp", "otp", "Ask for a code by mail, to verify an address or to reset a password; the answer is the same for every address", http.StatusAccepted, m.otp)),

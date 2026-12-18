@@ -481,6 +481,13 @@ func (m *Module) Judge(ctx context.Context, userID, code, recovery string) (ok b
 	return ok, err
 }
 
+// ResetFactor is the whole factor reset of the user as the module makes it in the override's transaction (after the rows judged the
+// administrator), and says whether the user had a factor, which the person is told of.
+func (m *Module) ResetFactor(ctx context.Context, user string) (had bool, err error) {
+	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) (e error) { had, e = m.resetFactor(dtx, user); return e })
+	return had, err
+}
+
 // TOTPCode is the code of a step, and TOTPStepSQL the step of the database's clock.
 func TOTPCode(secret []byte, step int64) string { return hotp(secret, uint64(step), totpDigits) } // #nosec G115 -- a test's step
 

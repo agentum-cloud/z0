@@ -583,6 +583,8 @@ func (m *Module) prune(ctx context.Context) (total int64, err error) {
 		{"tokens", `UPDATE token SET ` + endStamp + ` WHERE expires_at <= now() AND deleted_at IS NULL`},
 		// a proof of a door whose end has passed is refused by its own end: its digest is no more needed
 		{"proofs", `DELETE FROM proof_used WHERE expires_at <= now()`},
+		// a passkey ceremony's challenge that was never answered: its end refuses it already
+		{"passkey challenges", `DELETE FROM passkey_challenge WHERE expires_at <= now()`},
 	}
 	if m.provider() {
 		rows = append(rows, []struct{ name, query string }{

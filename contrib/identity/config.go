@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -103,6 +104,49 @@ type options struct {
 	algs                   []string
 	jwksAge, retiredWindow time.Duration
 	pages                  http.Handler
+	rpID                   string   // the RP ID of the passkeys ("": the host of Issuer, else of Resource)
+	origins                []string // the origins whose passkey ceremonies are taken (nil: the origin of Issuer, else of Resource)
+}
+
+// WithPasskeys sets the relying party of the passkeys (W3C WebAuthn Level 3): rpID, the RP ID a passkey is bound to (a host, such as
+// example.com), and origins, the origins of the pages that call navigator.credentials (such as https://app.example.com), each https (http for
+// localhost only) on rpID or a host below it (§5.1.4.1, §13.4.9). Without it the RP ID is the host of Config.Issuer (else of Config.Resource)
+// and the one origin is that address's: a single-origin app needs no option. A passkey works only at the RP ID it was made for: changing it
+// leaves every passkey made before unusable.
+func WithPasskeys(rpID string, origins ...string) Option {
+	return func(o *options) { o.rpID, o.origins = rpID, append([]string(nil), origins...) }
+}
+
+// passkeyParty checks the relying party of the passkeys against the address the module serves (from: Issuer, else Resource) and fills the
+// defaults: the RP ID is a host with no port, every origin an https origin (http for localhost) with no path whose host is the RP ID or below it.
+func (o *options) passkeyParty(from string) error {
+	u, err := url.Parse(from)
+	if err != nil {
+		return err
+	}
+	if o.rpID == "" {
+		o.rpID = u.Hostname()
+	}
+	if len(o.origins) == 0 {
+		o.origins = []string{u.Scheme + "://" + u.Host}
+	}
+	if o.rpID == "" || strings.ContainsAny(o.rpID, "/:@?#% ") || o.rpID != strings.ToLower(o.rpID) {
+		return errors.New("identity: WithPasskeys: the RP ID is a host in lower case with no scheme, port or path, such as example.com")
+	}
+	for _, s := range o.origins {
+		ou, err := url.Parse(s)
+		host := ""
+		if err == nil {
+			host = ou.Hostname()
+		}
+		local := host == "localhost" || host == "127.0.0.1" || host == "::1"
+		secure := err == nil && (ou.Scheme == "https" || ou.Scheme == "http" && local)
+		if !secure || ou.User != nil || ou.Path != "" || ou.RawQuery != "" || ou.Fragment != "" ||
+			s != ou.Scheme+"://"+ou.Host || host != o.rpID && !strings.HasSuffix(host, "."+o.rpID) {
+			return fmt.Errorf("identity: WithPasskeys: %q is not an https origin (http for localhost) on the RP ID %s or a host below it", s, o.rpID)
+		}
+	}
+	return nil
 }
 
 // WithScopes lists the scopes the module may carry. An app passes z0.Scopes(schemas): the one

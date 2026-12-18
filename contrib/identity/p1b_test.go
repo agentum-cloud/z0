@@ -396,6 +396,8 @@ func TestEveryRuleRaisesItsOwnCode(t *testing.T) {
 	cases := []struct{ code, setup, sql string }{
 		{ruleMinterGone, "", key("00000000-0000-4000-8000-000000000001", "now()")},
 		{ruleKeyAtCut, `UPDATE users SET credentials_changed_at = now() WHERE id = '` + uid + `'`, key(minter, "now() - interval '1 hour'")},
+		{ruleLastSignIn, `INSERT INTO passkeys (id, version, created_at, updated_at, name, user_id) VALUES (gen_random_uuid(), 1, now(), now(), 'p', '` + uid + `');
+			DELETE FROM password WHERE user_id = '` + uid + `'`, `UPDATE passkeys SET deleted_at = now() WHERE user_id = '` + uid + `'`},
 		{ruleKeyDeleted, "", `DELETE FROM signing_keys WHERE status = 'active'`},
 		{ruleKeySoftDelete, "", `UPDATE signing_keys SET deleted_at = now() WHERE status = 'active'`},
 		{ruleKeyShape, "", `UPDATE signing_keys SET status = 'lost' WHERE status = 'active'`},

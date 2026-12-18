@@ -317,6 +317,32 @@ CREATE INDEX "client_metadata_stale_until_idx" ON "client_metadata" ("stale_unti
 
 CREATE INDEX "client_metadata_requester_idx" ON "client_metadata" ("requester") WHERE (deleted_at IS NULL);
 
+CREATE TABLE "passkeys" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "name" text NOT NULL,
+  "aaguid" text NULL,
+  "transports" text NULL,
+  "backup_state" boolean NULL,
+  "last_used_at" timestamptz NULL,
+  "user_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "passkeys_created_at_id_idx" ON "passkeys" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "passkeys_updated_at_id_idx" ON "passkeys" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "passkeys_user_id_created_at_id_idx" ON "passkeys" ("user_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
 CREATE TABLE "token" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid(),
   "version" bigint NOT NULL DEFAULT 1,
@@ -430,6 +456,7 @@ CREATE TABLE "mfa" (
   "failed_at" timestamptz NULL,
   "locked_until" timestamptz NULL,
   "pending_until" timestamptz NULL,
+  "confirmed_at" timestamptz NULL,
   "user_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "mfa_challenge_check" CHECK (challenge ~ '^(?:[0-9a-f]{64})$'::text)
@@ -536,6 +563,70 @@ CREATE INDEX "proof_used_created_at_id_idx" ON "proof_used" ("created_at", "id")
 CREATE INDEX "proof_used_updated_at_id_idx" ON "proof_used" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "proof_used_expires_at_idx" ON "proof_used" ("expires_at") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "passkey_credential" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "version" bigint NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "credential_digest" text NOT NULL,
+  "credential_id" text NOT NULL,
+  "public_key" text NOT NULL,
+  "alg" bigint NOT NULL,
+  "sign_count" bigint NOT NULL DEFAULT 0,
+  "backup_eligible" boolean NOT NULL,
+  "uv_initialized" boolean NOT NULL,
+  "passkey_id" uuid NOT NULL,
+  "user_id" uuid NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "passkey_credential_credential_digest_check" CHECK (credential_digest ~ '^(?:[0-9a-f]{64})$'::text)
+);
+
+CREATE UNIQUE INDEX "passkey_credential_credential_digest_key" ON "passkey_credential" ("credential_digest");
+
+CREATE UNIQUE INDEX "passkey_credential_passkey_id_key" ON "passkey_credential" ("passkey_id");
+
+CREATE INDEX "passkey_credential_created_at_id_idx" ON "passkey_credential" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "passkey_credential_updated_at_id_idx" ON "passkey_credential" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "passkey_credential_user_id_created_at_id_idx" ON "passkey_credential" ("user_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "passkey_challenge" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "version" bigint NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "digest" text NOT NULL,
+  "purpose" text NOT NULL,
+  "bound" text NOT NULL,
+  "session" text NOT NULL,
+  "rp_id" text NOT NULL,
+  "expires_at" timestamptz NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "passkey_challenge_digest_check" CHECK (digest ~ '^(?:[0-9a-f]{64})$'::text),
+  CONSTRAINT "passkey_challenge_purpose_check" CHECK (purpose = ANY (ARRAY['reg'::text, 'auth'::text]))
+);
+
+CREATE UNIQUE INDEX "passkey_challenge_digest_key" ON "passkey_challenge" ("digest");
+
+CREATE INDEX "passkey_challenge_created_at_id_idx" ON "passkey_challenge" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "passkey_challenge_updated_at_id_idx" ON "passkey_challenge" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "passkey_challenge_expires_at_idx" ON "passkey_challenge" ("expires_at") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "auth_request" (
   "id" uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -1072,6 +1163,9 @@ CONSTRAINT "sessions_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("
 ALTER TABLE "login_identities" ADD
 CONSTRAINT "login_identities_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 
+ALTER TABLE "passkeys" ADD
+CONSTRAINT "passkeys_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
 ALTER TABLE "oauth_clients" ADD
 CONSTRAINT "oauth_clients_actor_id_fkey" FOREIGN KEY ("actor_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 
@@ -1099,6 +1193,10 @@ CONSTRAINT "recovery_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("
 
 ALTER TABLE "password" ADD
 CONSTRAINT "password_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "passkey_credential" ADD
+CONSTRAINT "passkey_credential_passkey_id_fkey" FOREIGN KEY ("passkey_id") REFERENCES "passkeys" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "passkey_credential_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 
 ALTER TABLE "decisions" ADD
 CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
@@ -1165,9 +1263,23 @@ CREATE OR REPLACE FUNCTION identity.cut(k text, uid uuid) RETURNS timestamptz LA
               ELSE 'infinity' END
 $$;
 
--- factor_on: a second factor of the user is on: the one copy, users.mfa_confirmed_at, above the user's cut F.
+-- factor_on: a second factor of the user is on: the one copy, users.mfa_confirmed_at (the rollup factor_copy keeps), above the user's cut F.
 CREATE OR REPLACE FUNCTION identity.factor_on(uid uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (SELECT 1 FROM public.users u WHERE u.id = uid AND u.mfa_confirmed_at > identity.cut('F', uid))
+$$;
+
+-- totp_on: the user's TOTP authenticator is on: confirmed above the user's cut F.
+CREATE OR REPLACE FUNCTION identity.totp_on(uid uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM public.mfa f WHERE f.user_id = uid AND f.deleted_at IS NULL AND f.confirmed_at > identity.cut('F', uid))
+$$;
+
+-- factor_copy: the newest confirmation of the user's live factors, the TOTP confirmed above the cut F and every passkey not deleted made above the
+-- cut K; NULL for none: what users.mfa_confirmed_at holds (mfa_summary writes it after each write of a factor or a mark).
+-- Law: IdentityPredicates.factor_on_set
+CREATE OR REPLACE FUNCTION identity.factor_copy(uid uuid) RETURNS timestamptz LANGUAGE sql STABLE AS $$
+  SELECT greatest(
+    (SELECT max(f.confirmed_at) FROM public.mfa f WHERE f.user_id = uid AND f.deleted_at IS NULL AND f.confirmed_at > identity.cut('F', uid)),
+    (SELECT max(p.created_at) FROM public.passkeys p WHERE p.user_id = uid AND p.deleted_at IS NULL AND p.created_at > identity.cut('K', uid)))
 $$;
 
 -- session_live: a token row is live: not ended (deleted_at: a revoke, a use, the cut, a cascade, the prune), not expired, a browser session
@@ -1199,6 +1311,14 @@ CREATE OR REPLACE FUNCTION identity.holds_credential(uid uuid, idle float8) RETU
     OR EXISTS (SELECT 1 FROM public.login_identities l WHERE l.user_id = uid AND l.deleted_at IS NULL AND l.created_at > identity.cut('K', uid))
 $$;
 
+-- signs_in: the user has a way to sign in: a password, a live passkey or a live link above the cut K (the TOTP is a second factor only; a live
+-- login is no way in again, which is why a delete reads this and not holds_credential).
+CREATE OR REPLACE FUNCTION identity.signs_in(uid uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM public.password p WHERE p.user_id = uid AND p.deleted_at IS NULL)
+    OR EXISTS (SELECT 1 FROM public.passkeys k WHERE k.user_id = uid AND k.deleted_at IS NULL AND k.created_at > identity.cut('K', uid))
+    OR EXISTS (SELECT 1 FROM public.login_identities l WHERE l.user_id = uid AND l.deleted_at IS NULL AND l.created_at > identity.cut('K', uid))
+$$;
+
 -- end_credentials: the one end of a user's credentials (a reset, the proof of an address): every token ended, the open codes deleted, and, for
 -- a proof, the password, the second factor and its codes.
 CREATE OR REPLACE FUNCTION identity.end_credentials(uid uuid, proof boolean) RETURNS void LANGUAGE sql AS $$
@@ -1209,8 +1329,8 @@ CREATE OR REPLACE FUNCTION identity.end_credentials(uid uuid, proof boolean) RET
   DELETE FROM public.mfa WHERE user_id = uid AND proof;
 $$;
 
--- issued_max: the newest instant a row of the user was issued at (a live token, a code, a key, a link, a factor, a live grant), which a mark
--- is raised above (mark_floor) and a credential change is stamped above.
+-- issued_max: the newest instant a row of the user was issued at (a live token, a code, a key, a link, a factor and its confirmation, a live
+-- passkey, a live grant), which a mark is raised above (mark_floor) and a credential change is stamped above.
 CREATE OR REPLACE FUNCTION identity.issued_max(uid uuid) RETURNS timestamptz LANGUAGE plpgsql AS $$
 DECLARE g timestamptz;
 BEGIN
@@ -1222,12 +1342,13 @@ BEGIN
     (SELECT max(created_at) FROM public.otp WHERE user_id = uid),
     (SELECT max(created_at) FROM public.api_keys WHERE actor_id = uid AND deleted_at IS NULL),
     (SELECT max(created_at) FROM public.login_identities WHERE user_id = uid AND deleted_at IS NULL),
-    (SELECT max(created_at) FROM public.mfa WHERE user_id = uid),
+    (SELECT max(greatest(created_at, confirmed_at)) FROM public.mfa WHERE user_id = uid),
+    (SELECT max(created_at) FROM public.passkeys WHERE user_id = uid AND deleted_at IS NULL),
     (SELECT mfa_confirmed_at FROM public.users WHERE id = uid));
 END $$;
 
--- mark_floor: a revocation mark (sessions_valid_after, factors_reset_at) rises above every row issued for the user, by one microsecond, and a
--- factor reset clears mfa_confirmed_at in the same write.
+-- mark_floor: a revocation mark (sessions_valid_after, factors_reset_at) rises above every row issued for the user, by one microsecond. A
+-- factor reset leaves every factor below its cut, and mfa_summary writes the copy of the factor set again after it (users_mfa_fields).
 -- Law: Offboard.raise
 CREATE OR REPLACE FUNCTION identity.mark_floor() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE f timestamptz;
@@ -1238,7 +1359,6 @@ BEGIN
   END IF;
   IF NEW.factors_reset_at IS DISTINCT FROM OLD.factors_reset_at THEN
     NEW.factors_reset_at := greatest(OLD.factors_reset_at, NEW.factors_reset_at, f);
-    NEW.mfa_confirmed_at := NULL;
   END IF;
   RETURN NEW;
 END $$;
@@ -1260,19 +1380,24 @@ CREATE OR REPLACE TRIGGER users_cut_tokens AFTER UPDATE OF sessions_valid_after,
   WHEN (OLD.sessions_valid_after IS DISTINCT FROM NEW.sessions_valid_after OR OLD.factors_reset_at IS DISTINCT FROM NEW.factors_reset_at)
   EXECUTE FUNCTION identity.users_cut_tokens();
 
--- mfa_summary: the Generated fields of the second factor on the user (recovery_left, mfa_pending_until, mfa_locked_until), from the live
--- factor and codes; mfa_fields calls it after each write of them.
+-- mfa_summary: the Generated fields of the second factor on the user from the live factors and codes: mfa_confirmed_at, the one copy of the
+-- factor set (factor_copy: the TOTP and the passkeys), and the TOTP's recovery_left, mfa_pending_until and mfa_locked_until; mfa_fields calls it
+-- after each write of a factor, a code or a mark of the user. No statement writes the copy by hand.
+-- Law: IdentityPredicates.factor_on_set
 CREATE OR REPLACE FUNCTION identity.mfa_summary(uid uuid) RETURNS void LANGUAGE sql AS $$
-  UPDATE public.users u SET recovery_left = v.recovery_left, mfa_pending_until = v.mfa_pending_until, mfa_locked_until = v.mfa_locked_until
+  UPDATE public.users u SET mfa_confirmed_at = v.mfa_confirmed_at, recovery_left = v.recovery_left, mfa_pending_until = v.mfa_pending_until,
+      mfa_locked_until = v.mfa_locked_until
   FROM (
     SELECT
-      CASE WHEN identity.factor_on(uid) THEN nullif((SELECT count(*) FROM public.recovery r WHERE r.user_id = uid AND r.used_at IS NULL AND r.deleted_at IS NULL), 0) END AS recovery_left,
-      CASE WHEN NOT identity.factor_on(uid) AND f.created_at > identity.cut('F', uid) THEN f.pending_until END AS mfa_pending_until,
-      CASE WHEN identity.factor_on(uid) THEN f.locked_until END AS mfa_locked_until
+      identity.factor_copy(uid) AS mfa_confirmed_at,
+      CASE WHEN identity.totp_on(uid) THEN nullif((SELECT count(*) FROM public.recovery r WHERE r.user_id = uid AND r.used_at IS NULL AND r.deleted_at IS NULL), 0) END AS recovery_left,
+      CASE WHEN NOT identity.totp_on(uid) AND f.created_at > identity.cut('F', uid) THEN f.pending_until END AS mfa_pending_until,
+      CASE WHEN identity.totp_on(uid) THEN f.locked_until END AS mfa_locked_until
     FROM public.users x LEFT JOIN public.mfa f ON f.user_id = x.id AND f.deleted_at IS NULL
     WHERE x.id = uid
   ) v
-  WHERE u.id = uid AND (u.recovery_left, u.mfa_pending_until, u.mfa_locked_until) IS DISTINCT FROM (v.recovery_left, v.mfa_pending_until, v.mfa_locked_until)
+  WHERE u.id = uid AND (u.mfa_confirmed_at, u.recovery_left, u.mfa_pending_until, u.mfa_locked_until)
+    IS DISTINCT FROM (v.mfa_confirmed_at, v.recovery_left, v.mfa_pending_until, v.mfa_locked_until)
 $$;
 
 CREATE OR REPLACE FUNCTION identity.mfa_fields() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1289,9 +1414,16 @@ END $$;
 
 CREATE OR REPLACE TRIGGER mfa_fields_rows AFTER INSERT OR DELETE ON public.mfa FOR EACH ROW EXECUTE FUNCTION identity.mfa_fields();
 
-CREATE OR REPLACE TRIGGER mfa_fields_change AFTER UPDATE OF created_at, locked_until, pending_until, deleted_at ON public.mfa FOR EACH ROW
+CREATE OR REPLACE TRIGGER mfa_fields_change AFTER UPDATE OF created_at, locked_until, pending_until, deleted_at, confirmed_at ON public.mfa FOR EACH ROW
   WHEN (OLD.created_at IS DISTINCT FROM NEW.created_at OR OLD.locked_until IS DISTINCT FROM NEW.locked_until
-        OR OLD.pending_until IS DISTINCT FROM NEW.pending_until OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at)
+        OR OLD.pending_until IS DISTINCT FROM NEW.pending_until OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at
+        OR OLD.confirmed_at IS DISTINCT FROM NEW.confirmed_at)
+  EXECUTE FUNCTION identity.mfa_fields();
+
+CREATE OR REPLACE TRIGGER passkeys_fields_rows AFTER INSERT OR DELETE ON public.passkeys FOR EACH ROW EXECUTE FUNCTION identity.mfa_fields();
+
+CREATE OR REPLACE TRIGGER passkeys_fields_change AFTER UPDATE OF created_at, deleted_at ON public.passkeys FOR EACH ROW
+  WHEN (OLD.created_at IS DISTINCT FROM NEW.created_at OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at)
   EXECUTE FUNCTION identity.mfa_fields();
 
 CREATE OR REPLACE TRIGGER recovery_fields_rows AFTER INSERT OR DELETE ON public.recovery FOR EACH ROW EXECUTE FUNCTION identity.mfa_fields();
@@ -1300,9 +1432,25 @@ CREATE OR REPLACE TRIGGER recovery_fields_used AFTER UPDATE OF used_at, deleted_
   WHEN (OLD.used_at IS DISTINCT FROM NEW.used_at OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at)
   EXECUTE FUNCTION identity.mfa_fields();
 
-CREATE OR REPLACE TRIGGER users_mfa_fields AFTER UPDATE OF factors_reset_at, mfa_confirmed_at ON public.users FOR EACH ROW
-  WHEN (OLD.factors_reset_at IS DISTINCT FROM NEW.factors_reset_at OR OLD.mfa_confirmed_at IS DISTINCT FROM NEW.mfa_confirmed_at)
+CREATE OR REPLACE TRIGGER users_mfa_fields AFTER UPDATE OF factors_reset_at, credentials_changed_at ON public.users FOR EACH ROW
+  WHEN (OLD.factors_reset_at IS DISTINCT FROM NEW.factors_reset_at OR OLD.credentials_changed_at IS DISTINCT FROM NEW.credentials_changed_at)
   EXECUTE FUNCTION identity.mfa_fields();
+
+-- passkey_keeps_signin: the delete of a live passkey (made above its user's cut K) of a user who can act never leaves that user without a way to
+-- sign in (signs_in, read after the delete in its own transaction): condition 4 of the credential-write check (round table 102, A3). A passkey a
+-- cut has already ended (a factor reset, a password change or reset, the proof of an address: each deletes the passkeys it ended) and a passkey
+-- of a user who is gone are no way in, and their delete is not asked.
+-- Law: Passkey.last_signin_kept
+CREATE OR REPLACE FUNCTION identity.passkey_keeps_signin() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.created_at > identity.cut('K', NEW.user_id) AND identity.can_act(NEW.user_id) AND NOT identity.signs_in(NEW.user_id) THEN
+    RAISE EXCEPTION 'identity: a passkey that is the last way to sign in is not deleted' USING ERRCODE = 'Z0I03';
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE TRIGGER passkeys_keep_signin AFTER UPDATE OF deleted_at ON public.passkeys FOR EACH ROW
+  WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION identity.passkey_keeps_signin();
 
 -- session_made: a session record is made before the tokens of its family (they name it, token.session_id); its last use is its making.
 CREATE OR REPLACE FUNCTION identity.session_made() RETURNS trigger LANGUAGE plpgsql AS $$

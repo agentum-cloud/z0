@@ -16,10 +16,14 @@ import (
 // collectedActions are the actions of an administrator the module's handler collects after: enable ends nothing, so it has no garbage.
 var collectedActions = []string{"disable", "end_sessions", "factor_reset"}
 
-// matchOffboard is the Match of the module's handler: a write of the resource user that is one of the actions it collects after.
+// matchOffboard is the Match of the module's handler: a write of the resource user that is one of the actions it collects after, and a person's
+// own delete of a passkey (no handler's: a cut's delete is told by the cut), which the person is told of.
 func matchOffboard(_ context.Context, r z0.Request) []string {
-	if r.Resource == "user" && slices.Contains(collectedActions, r.Action) {
+	switch {
+	case r.Resource == "user" && slices.Contains(collectedActions, r.Action):
 		return []string{r.Action}
+	case r.Resource == "passkey" && r.Op == z0.OpDelete && r.Handler == "":
+		return []string{"passkey_removed"}
 	}
 	return nil
 }
@@ -30,6 +34,9 @@ func matchOffboard(_ context.Context, r z0.Request) []string {
 // its codes, the keys, the grants and the links in it too ([Module.resetFactor]). This only deletes the open codes under the marks, read now, never
 // from the event's action, so a repeated, late or reordered delivery removes only what is dead at that moment and a newer code stays.
 func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error {
+	if e.Resource == "passkey" {
+		return m.passkeyRemoved(ctx, e)
+	}
 	return z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		_, err := dtx.SQL().Exec(ctx, `DELETE FROM otp WHERE user_id = $1 AND used_at IS NULL AND created_at <= identity.cut('S', $1::uuid)`, e.RecordID)
 		return err
@@ -104,18 +111,21 @@ func (m *Module) factorReset(w http.ResponseWriter, r *http.Request) {
 // resetFactor is the whole factor reset of the user id in dtx, the transaction of the action: the action (the Hook raises factors_reset_at above
 // every row of the user), then the factor and its recovery codes deleted, then the user's keys, grants and links ([Module.cutRows]). The user row is
 // written first: the triggers of mfa and recovery write it too, so every writer of a user's factor takes it first (lockUser). It
-// says whether the user had a factor (an enrolment or a confirmed one): the person is told then.
+// says whether the user had a factor (an enrolment of the authenticator, or a factor on: the authenticator or a passkey): the person is told then.
+// The passkeys go with the keys, the grants and the links (cutRows), each below the cut by its floor.
 // Law: Offboard.cut_is_set_delete, Offboard.cut_all_or_nothing
 func (m *Module) resetFactor(dtx z0.Tx, id string) (had bool, err error) {
+	if err = dtx.SQL().QueryRow(dtx.Context(), `SELECT identity.factor_on($1) OR EXISTS (SELECT 1 FROM mfa WHERE user_id = $1)`, id).Scan(&had); err != nil {
+		return false, err
+	}
 	if err = actUser(dtx, id, "factor_reset", nil); err != nil {
 		return false, err
 	}
-	tag, err := dtx.SQL().Exec(dtx.Context(), `DELETE FROM mfa WHERE user_id = $1`, id)
-	if err != nil {
+	if _, err = dtx.SQL().Exec(dtx.Context(), `DELETE FROM mfa WHERE user_id = $1`, id); err != nil {
 		return false, err
 	}
 	if _, err = dtx.SQL().Exec(dtx.Context(), `DELETE FROM recovery WHERE user_id = $1`, id); err != nil {
 		return false, err
 	}
-	return tag.RowsAffected() > 0, m.cutRows(dtx, id)
+	return had, m.cutRows(dtx, id)
 }

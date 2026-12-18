@@ -575,7 +575,7 @@ func TestTheStartNeedsTheStampColumn(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the test drops a column
 	pool := identity.NewDB(t, nil)
-	if _, err := pool.Exec(context.Background(), `ALTER TABLE users DROP COLUMN credentials_changed_at`); err != nil {
+	if _, err := pool.Exec(context.Background(), `ALTER TABLE users DROP COLUMN credentials_changed_at CASCADE`); err != nil { // with the trigger of the factor set that reads it
 		t.Fatal(err)
 	}
 	m, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource})

@@ -35,10 +35,8 @@ func factorOf(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, confirmed
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec(t, pool, `INSERT INTO mfa (id, user_id, secret) VALUES ($1, $2, $3)`, id, uid, sealed)
-	if confirmed { // the one copy of "a factor is on" (F11)
-		exec(t, pool, `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`, uid)
-	}
+	// a confirmed one carries its confirmation, which the trigger folds into the one copy of "a factor is on" (F11, factor_copy)
+	exec(t, pool, `INSERT INTO mfa (id, user_id, secret, confirmed_at) VALUES ($1, $2, $3, CASE WHEN $4 THEN now() END)`, id, uid, sealed, confirmed)
 	for _, c := range recovery {
 		exec(t, pool, `INSERT INTO recovery (user_id, digest) VALUES ($1, $2)`, uid, z0.DigestOf(c))
 	}
@@ -317,7 +315,7 @@ func TestMFAConfirmAgainstLogins(t *testing.T) {
 		})
 	}
 	if err := m.serializable(context.Background(), false, func(tx pgx.Tx) error {
-		_, e := tx.Exec(context.Background(), `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`, uid)
+		_, e := tx.Exec(context.Background(), `UPDATE mfa SET confirmed_at = now() WHERE user_id = $1`, uid) // its trigger writes the copy in this transaction
 		return e
 	}); err != nil {
 		t.Fatal(err)

@@ -30,11 +30,14 @@ import (
 // ran in a snapshot of a second connection (13 then 17). Those locks are what make the writer that takes the allowance away conflict with the
 // issue; without them the question is read stale. A login's question was in its Do's transaction before, so its count is as it was.
 //
+// 18.8-PK raised the user delete's bound by two, once, on purpose: the cascade of a user reaches its passkeys and their credentials, two more
+// tables it reads (30 then 31).
+//
 // The counts hold at max_pred_locks_per_transaction = measuredPredLocks (the gate's server); on another server the test is skipped.
 var siReadBound = map[string]int{
 	"login":       18,
 	"refresh":     20,
-	"user delete": 30,
+	"user delete": 32,
 }
 
 // measuredPredLocks is the max_pred_locks_per_transaction the bounds were measured at.

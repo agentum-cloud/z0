@@ -202,8 +202,9 @@ func TestEmailChangeEvent(t *testing.T) {
 	}
 }
 
-// A factor confirmed by POST /users/{id}/confirm_factor: one row, a patch whose New has mfa_confirmed_at and whose Old has none; a factor only enrolled
-// (not confirmed) leaves the one row of the action enrol_factor (the person's own, judged by the rows), with no stamp.
+// A factor confirmed by POST /users/{id}/confirm_factor: one row, the action confirm_factor, after which mfa_confirmed_at is set (the database's
+// copy, written by the trigger of the factor's row in the same transaction); a factor only enrolled (not confirmed) leaves the one row of the action
+// enrol_factor (the person's own, judged by the rows), with no stamp.
 func TestMFAConfirmEvent(t *testing.T) {
 	t.Parallel()
 	ev := &userEvents{}
@@ -219,8 +220,8 @@ func TestMFAConfirmEvent(t *testing.T) {
 	r.call(t, "POST", "/auth/mfa/totp/confirm", access, `{"code":"`+r.code(t, secret, 0)+`"}`, 200, "")
 	r.newest(t, before+1, "patch", id, 4, "")
 	req := ev.last(t, z0.OpPatch)
-	if req.Old["mfa_confirmed_at"] != nil || req.New["mfa_confirmed_at"] == nil || req.Actor != "" {
-		t.Errorf("Match was given old %v new %v actor %q", req.Old, req.New, req.Actor)
+	if req.Action != "confirm_factor" || req.Actor != "" {
+		t.Errorf("Match was given the action %q actor %q", req.Action, req.Actor)
 	}
 	var on bool // the one copy of "a factor is on" (F11): the column, read by identity.factor_on
 	if err := r.pool.QueryRow(context.Background(), `SELECT identity.factor_on($1)`, id).Scan(&on); err != nil || !on {
@@ -228,7 +229,8 @@ func TestMFAConfirmEvent(t *testing.T) {
 	}
 }
 
-// A factor removed by POST /users/{id}/remove_factor: one row, a patch whose Old has mfa_confirmed_at and whose New has none; the field is null.
+// A factor removed by POST /users/{id}/remove_factor: one row, the action remove_factor; the field is null (the database's copy, written again
+// when the factor's row went).
 func TestMFARemoveEvent(t *testing.T) {
 	t.Parallel()
 	ev := &userEvents{}
@@ -241,8 +243,8 @@ func TestMFARemoveEvent(t *testing.T) {
 	r.remove(t, access, r.code(t, secret, 0), 204, "")
 	r.newest(t, before, "patch", id, 5, "") // the sign-up and its proof (2), the enrol_factor (3), the confirm (4)
 	req := ev.last(t, z0.OpPatch)
-	if req.Old["mfa_confirmed_at"] == nil || req.New["mfa_confirmed_at"] != nil {
-		t.Errorf("Match was given old %v new %v", req.Old, req.New)
+	if req.Action != "remove_factor" {
+		t.Errorf("Match was given the action %q", req.Action)
 	}
 	if n := r.count(t, `SELECT count(*) FROM users WHERE mfa_confirmed_at IS NOT NULL`); n != 0 {
 		t.Errorf("%d users still have mfa_confirmed_at", n)
@@ -268,8 +270,8 @@ func TestForcedEnrolEvent(t *testing.T) {
 	secret := r.secretOf(t, ch)
 	r.confirmWith(t, ch, r.code(t, secret, 0), 200, "")
 	r.newest(t, before, "patch", id, 2, "")
-	if req := ev.last(t, z0.OpPatch); req.Old["mfa_confirmed_at"] != nil || req.New["mfa_confirmed_at"] == nil {
-		t.Errorf("Match was given old %v new %v", req.Old, req.New)
+	if req := ev.last(t, z0.OpPatch); req.Action != "confirm_factor" || r.count(t, `SELECT count(*) FROM users WHERE mfa_confirmed_at IS NOT NULL`) != 1 {
+		t.Errorf("Match was given the action %q, or the copy is not set", req.Action)
 	}
 }
 

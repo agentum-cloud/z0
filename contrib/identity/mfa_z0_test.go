@@ -69,7 +69,8 @@ func (r *tokRig) enroll(t *testing.T, token string) []byte {
 	return secret
 }
 
-// confirmed enrols and confirms, and returns the secret and the recovery codes.
+// confirmed enrols and confirms, and returns the secret and the recovery codes. The login of token then stands for one made again with the
+// factor (twoFactor): a credential write of a person with a factor on needs a login that used one (A3), and these tests change credentials in it.
 func (r *tokRig) confirmed(t *testing.T, token string) ([]byte, []string) {
 	t.Helper()
 	secret := r.enroll(t, token)
@@ -82,7 +83,16 @@ func (r *tokRig) confirmed(t *testing.T, token string) ([]byte, []string) {
 	if len(codes) != 10 {
 		t.Fatalf("recovery codes: %v", out)
 	}
+	r.twoFactor(t, token)
 	return secret, codes
+}
+
+// twoFactor writes the methods of a login of two factors (pwd otp mfa) on the rows of token's login, its tokens and its session record, which
+// the credential-write check reads (never the request's claims).
+func (r *tokRig) twoFactor(t *testing.T, token string) {
+	t.Helper()
+	r.sql(t, `UPDATE token SET amr = 'pwd otp mfa' WHERE family = (SELECT family FROM token WHERE digest = $1)`, z0.DigestOf(token))
+	r.sql(t, `UPDATE sessions SET amr = 'pwd otp mfa' WHERE id::text = (SELECT family FROM token WHERE digest = $1)`, z0.DigestOf(token))
 }
 
 func (r *tokRig) judge(t *testing.T, userID, code, recovery string) bool {
@@ -214,8 +224,7 @@ func TestMFASecretAtRest(t *testing.T) {
 		t.Fatalf("the row holds %q", sealed)
 	}
 	bob, _ := r.user(t, "bob@example.com")
-	r.sql(t, `INSERT INTO mfa (user_id, secret) VALUES ($1, $2)`, bob, sealed)
-	r.sql(t, `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`, bob)
+	r.sql(t, `INSERT INTO mfa (user_id, secret, confirmed_at) VALUES ($1, $2, now())`, bob, sealed)
 	r.sql(t, `UPDATE mfa SET last_step = 0`)
 	if r.judge(t, bob, r.code(t, secret, 0), "") {
 		t.Error("a row moved to another user verifies a code")
@@ -261,7 +270,8 @@ func TestMFARecovery(t *testing.T) {
 		t.Errorf("1000 uses of one code won %d times", won.Load())
 	}
 
-	// a new set: only from a login with the second factor
+	// a new set: only from a login with the second factor (the methods read from the login's row)
+	r.sql(t, `UPDATE token SET amr = 'pwd'`)
 	r.call(t, "POST", "/auth/mfa/recovery", tok, `{}`, 403, "mfa_login_required")
 	r.sql(t, `UPDATE token SET amr = 'email otp'`)
 	r.call(t, "POST", "/auth/mfa/recovery", tok, `{}`, 403, "mfa_login_required")

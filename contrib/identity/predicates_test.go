@@ -810,9 +810,9 @@ func TestAUseThatWritesNothingIsNotLive(t *testing.T) {
 	}
 }
 
-// confirmIn is the confirm of the factor of uid at the instant at, as confirmFactor and the Hook of confirm_factor write it in one transaction: the row
-// proved by confirmSQL, then the one copy of "on", users.mfa_confirmed_at, only when the row was.
-const confirmIn = `WITH f AS (` + confirmSQL + `) UPDATE users SET mfa_confirmed_at = $3 WHERE id = $1 AND EXISTS (SELECT 1 FROM f)`
+// confirmIn is the confirm of the factor of uid at the instant at, as confirmFactor writes it: the row proved by confirmSQL, stamped with its
+// confirmation, which the trigger folds into the one copy of "on", users.mfa_confirmed_at, in the same statement.
+const confirmIn = confirmSQL
 
 // Go-must 8: a pre-hijacker's confirm racing the owner's proof: one aborts with 40001, and after both, in both orders, no factor is on.
 // Law: IdentityPredicates.proofNew_clears_holds
@@ -827,8 +827,8 @@ func TestAConfirmRacingTheProofLeavesTheFactorOff(t *testing.T) {
 		uid := signed(t, m, "pre"+newUUID()[:8]+"@example.com", goodPassword, false)
 		factorOf(t, m, pool, uid, false)
 		confirm := func(q execer) error { _, e := q.Exec(ctx, confirmIn, uid, int64(1), time.Now()); return e }
-		proof := func(q execer) error { // the SQL of markVerified: the patch of the user (the Hook clears mfa_confirmed_at in it), then the end of the credentials
-			if _, e := q.Exec(ctx, `UPDATE users SET email_verified_at = now(), credentials_changed_at = now(), mfa_confirmed_at = NULL WHERE id = $1`, uid); e != nil {
+		proof := func(q execer) error { // the SQL of markVerified: the patch of the user (its stamp folds the factors again), then the end of the credentials
+			if _, e := q.Exec(ctx, `UPDATE users SET email_verified_at = now(), credentials_changed_at = now() WHERE id = $1`, uid); e != nil {
 				return e
 			}
 			_, e := q.Exec(ctx, `SELECT identity.end_credentials($1, true)`, uid)

@@ -38,7 +38,7 @@ func (User) Fields() []z0.Field {
 		z0.String("email_key").MaxLen(maxEmail).Unique().Immutable().Comment("The address in lower case: what a login matches."),
 		z0.Time("email_verified_at").Optional().Immutable(),
 		z0.Time("disabled_at").Optional().Immutable().Comment("Set: the user cannot log in. The module's actions disable and enable set and clear it."),
-		z0.Time("mfa_confirmed_at").Optional().HookSet().Comment("Set when a second factor is confirmed, empty when it is removed or reset: the Hook sets it on the actions confirm_factor and remove_factor and clears it at the first proof of the address, read-only to the API. A row of session reads it with count(user ...)."),
+		z0.Time("mfa_confirmed_at").Generated().Comment("The newest confirmation of the user's live second factors (the authenticator confirmed, each passkey not deleted), empty when none is on: kept by a trigger of the database after every write of a factor and every mark, read-only to the API. A row of session reads it with count(user ...)."),
 		z0.Int("recovery_left").Generated().Comment("How many recovery codes of the second factor are unused: kept by a trigger of the database; empty when none is left."),
 		z0.Time("mfa_pending_until").Generated().Comment("The instant an enrolled and not yet confirmed authenticator stops waiting for its code (identity.mfa.confirm_ttl from the enrolment): kept by a trigger of the database; empty when no enrolment is half done. An instant that has passed means not pending: compare it with now."),
 		z0.Time("mfa_locked_until").Generated().Comment("The instant the authenticator's codes stop being refused, after too many wrong ones: kept by a trigger of the database; empty when never locked. An instant that has passed means not locked: compare it with now (a recovery code clears it at once)."),
@@ -50,7 +50,7 @@ func (User) Fields() []z0.Field {
 
 // Actions are the module's writes of a user: proof (a code proved: the address verified, and the instant of a credential change), change (the
 // address swapped for the one a code proved), confirm_factor and remove_factor (a second factor confirmed or removed, the two Confirms); the
-// person's own change_password, change_email, enrol_factor, regenerate_recovery, start_link and link, with end_other_sessions (overrides, judged by the rows); and the four an administrator does:
+// person's own change_password, change_email, enrol_factor, regenerate_recovery, start_link, link, begin_passkey and add_passkey, with end_other_sessions (overrides, judged by the rows); and the four an administrator does:
 // end_sessions, disable and enable through core's route POST /users/{id}/{action}, no Only of the module, and factor_reset, the module's override
 // ([Module.factorReset]), which deletes the factor, the codes, the keys, the grants and the links in its own transaction. The rows of the application
 // judge the administrator of each (the age and the methods of the login, the kind, the scopes), an app with no row for one has it closed, and the Hook writes
@@ -59,8 +59,10 @@ func (User) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("proof").Input("email_verified_at", "credentials_changed_at"),
 		z0.Act("change").Input("email", "email_key", "email_verified_at"),
-		z0.Act("confirm_factor").Comment("A second factor was confirmed with its first code: the Hook stamps mfa_confirmed_at. The module's route POST /users/{id}/confirm_factor (an override, Only) and the confirmation of a login's enrolment make it; it is a fact the module checked (Confirms), so no row judges it."),
-		z0.Act("remove_factor").Comment("The second factor was removed, against a code or a recovery code: the Hook clears mfa_confirmed_at. The module's route POST /users/{id}/remove_factor (an override, Only); a fact the module checked (Confirms), so no row judges it."),
+		z0.Act("confirm_factor").Comment("An authenticator was confirmed with its first code (mfa_confirmed_at follows it). The module's route POST /users/{id}/confirm_factor (an override, Only) and the confirmation of a login's enrolment make it; it is a fact the module checked (Confirms), so no row judges it."),
+		z0.Act("remove_factor").Comment("The authenticator was removed, against a code or a recovery code (mfa_confirmed_at follows it). The module's route POST /users/{id}/remove_factor (an override, Only); a fact the module checked (Confirms), so no row judges it."),
+		z0.Act("begin_passkey").Comment("A person asked for the options of a new passkey (WebAuthn Level 3 PublicKeyCredentialCreationOptionsJSON): the module's route POST /users/{id}/begin_passkey (an override, Only), judged by the rows. The challenge is bound to the user and to the session that asked."),
+		z0.Act("add_passkey").Comment("A person registered a passkey with the answer of their authenticator (RegistrationResponseJSON): the module's route POST /users/{id}/add_passkey (an override, Only), judged by the rows. The module makes the passkey."),
 		z0.Act("enrol_factor").Comment("A person asked for a new authenticator: the module's route POST /users/{id}/enrol_factor (an override, Only), judged by the rows. The secret is answered once and is in no record."),
 		z0.Act("regenerate_recovery").Comment("A person asked for new recovery codes, the old ones void: the module's route POST /users/{id}/regenerate_recovery (an override, Only), judged by the rows. The codes are answered once and are in no record."),
 		z0.Act("end_sessions").Input("sessions_valid_after").Comment("An administrator ended every login of the user: tokens, sessions and open codes, not the keys and not the consents."),
@@ -85,7 +87,7 @@ var userConfirms = []z0.Need{{Resource: "user", Op: "proof"}, {Resource: "user",
 // the rows of the action itself, which the override asks with z0.Allowed).
 var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: "user", Op: "end_other_sessions"}, {Resource: "user", Op: "change_password"}, {Resource: "user", Op: "change_email"},
 	{Resource: "user", Op: "enrol_factor"}, {Resource: "user", Op: "regenerate_recovery"}, {Resource: "user", Op: "start_link"}, {Resource: "user", Op: "link"},
-	{Resource: "user", Op: "factor_reset"}}, userConfirms...)
+	{Resource: "user", Op: "factor_reset"}, {Resource: "user", Op: "begin_passkey"}, {Resource: "user", Op: "add_passkey"}}, userConfirms...)
 
 // The predicates of the module are SQL functions of identity.sql (the module's one SQL file, [SQL]), one each, which every statement calls (Law:
 // IdentityPredicates.cut_spellings): identity.cut(k, user) is the instant at or below which a row of kind k of the user is dead ('S' a login row: a token,
@@ -151,7 +153,7 @@ func (m *Module) endCredentialsOf(dtx z0.Tx, userID, action string, set map[stri
 	return m.cutRows(dtx, userID)
 }
 
-// cutRows deletes, in the transaction of a cut (after its stamp), every key of the user (a pending one too), every link and, for a provider, every
+// cutRows deletes, in the transaction of a cut (after its stamp), every key of the user (a pending one too), every link, every passkey and, for a provider, every
 // grant, with the engine's set delete as the Do's authority, the module's handler: each judged by the rows for $request.handler = identity (the
 // module's Needs), with its Hook and its outbox row, whatever their number. By the floor of the stamp (identity.issued_max) the user's rows and the rows
 // at or below the cut are one set, so the cut leaves none live and the lists show none from its commit. A refusal of one (a row of the app, a Hook,
@@ -162,6 +164,10 @@ func (m *Module) cutRows(dtx z0.Tx, userID string) error {
 		return err
 	}
 	if _, err := dtx.DeleteWhere("login_identity", z0.Eq("user_id", userID)); err != nil {
+		return err
+	}
+	// the passkeys: each made at or below the cut by its floor, so none is the last way in that passkey_keeps_signin keeps (PK-14)
+	if _, err := dtx.DeleteWhere("passkey", z0.Eq("user_id", userID)); err != nil {
 		return err
 	}
 	if !m.provider() {
@@ -210,28 +216,16 @@ func wrote(tag pgconn.CommandTag, err error) error {
 // NoRestore: a user that was deleted is not restored.
 func (User) NoRestore() bool { return true }
 
-// Hook keeps what the fields cannot: an address and its key kept together on every write that sets or changes them, and a create with no second factor and no credential change (Immutable lets a create set any member). The rest is the engine's: the create and
+// Hook keeps what the fields cannot: an address and its key kept together on every write that sets or changes them, and a create with no credential change and no revocation mark (Immutable lets a create set any member; mfa_confirmed_at is the database's, Generated). The rest is the engine's: the create and
 // the actions are the module's alone (Only), the members of the module change only by those actions (Immutable). An application that wraps this Hook must call it and keep its refusal.
 func (User) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
 		case z0.OpCreate:
-			if rec["mfa_confirmed_at"] != nil || rec["credentials_changed_at"] != nil || rec["sessions_valid_after"] != nil || rec["factors_reset_at"] != nil {
-				return errors.New("a user is made with no second factor, no credential change and no revocation mark")
+			if rec["credentials_changed_at"] != nil || rec["sessions_valid_after"] != nil || rec["factors_reset_at"] != nil {
+				return errors.New("a user is made with no credential change and no revocation mark")
 			}
 		case z0.OpUpdate, z0.OpPatch:
-			switch req.Action { // the instant of the Do, never the caller's: the factor row of the same transaction holds the same one
-			case "confirm_factor":
-				rec["mfa_confirmed_at"] = stamp(z0.At(ctx))
-				return nil
-			case "remove_factor":
-				rec["mfa_confirmed_at"] = nil
-				return nil
-			case "proof": // the first proof of an address ends a factor set before it, in the engine's one write of the proof (a factor is enrolled only on a verified address)
-				if req.Old["email_verified_at"] == nil {
-					rec["mfa_confirmed_at"] = nil
-				}
-			}
 			if marks, admin := marksOf[req.Action]; admin || req.Action == "enable" {
 				now := z0.At(ctx) // a body value is overwritten: the instant of the commit is the request's, never the caller's
 				at := stamp(now)

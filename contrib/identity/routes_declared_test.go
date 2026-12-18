@@ -11,11 +11,11 @@ import (
 	"testing"
 )
 
-// publicPathsOf are the distinct paths of the public routes of m but its documents (discovery and the JWKS), sorted.
+// publicPathsOf are the distinct paths of the public routes of m but its documents (discovery, the JWKS and the passkey endpoints), sorted.
 func publicPathsOf(m *Module) []string {
 	var out []string
 	for _, d := range publicRoutes(m) {
-		if !strings.HasPrefix(d.ID, "discovery_") && d.ID != "jwks" && !slices.Contains(out, d.Path) {
+		if !strings.HasPrefix(d.ID, "discovery_") && d.ID != "jwks" && d.ID != "passkey_endpoints" && !slices.Contains(out, d.Path) {
 			out = append(out, d.Path)
 		}
 	}
@@ -23,14 +23,14 @@ func publicPathsOf(m *Module) []string {
 	return out
 }
 
-// The routes the module declares are the public paths it served before they were routes (Plugin.PublicPaths), but for K3: a token endpoint
-// is served once, under Prefix without the provider and at the root of the host with it, never both.
+// The routes the module declares are the public paths it served before they were routes (Plugin.PublicPaths), and the two of a passkey's
+// sign-in (18.8-PK), but for K3: a token endpoint is served once, under Prefix without the provider and at the root of the host with it, never both.
 func TestTheDeclaredRoutesAreTheOldPublicPathsOfEachMode(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	off := newModule(t, pool, nil)
 	m, _, _ := pm(t)
-	sign := []string{"/signup", "/login", "/login/mfa", "/login/mfa/enrol", "/login/mfa/enrol/confirm", "/otp", "/otp/verify", "/invitations/accept"}
+	sign := []string{"/signup", "/login", "/login/mfa", "/login/mfa/enrol", "/login/mfa/enrol/confirm", "/login/passkey/options", "/login/passkey", "/otp", "/otp/verify", "/invitations/accept"}
 	wantOff := []string{"/auth/token", "/auth/revoke"}
 	wantOn := []string{"/authorize", "/login", "/mfa", "/mfa/enrol", "/consent", "/logout", "/token", "/revoke", "/register", "/introspect", "/end_session", "/account", "/account/revoke", "/account/end"}
 	for _, c := range []struct {
@@ -47,8 +47,8 @@ func TestTheDeclaredRoutesAreTheOldPublicPathsOfEachMode(t *testing.T) {
 			t.Errorf("%s:\n got %v\nwant %v", c.name, got, want)
 		}
 	}
-	if n := len(publicRoutes(off)); n != 10 {
-		t.Errorf("provider off: %d public routes, want 10", n)
+	if n := len(publicRoutes(off)); n != 12 {
+		t.Errorf("provider off: %d public routes, want 12", n)
 	}
 	for _, d := range publicRoutes(m) { // the pair of the provider answers a script of a registered origin, and each reads the client's Authorization
 		if d.ID == "token" || d.ID == "revoke" {

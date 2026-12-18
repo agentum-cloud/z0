@@ -70,25 +70,40 @@ var factorBodies = map[string]string{
 	"remove_factor":  `{"mfa_confirmed_at":null}`,
 }
 
-// The Q7 stop test: the action confirm_factor stamps mfa_confirmed_at (the Hook's, from the clock of the request) and remove_factor clears it, with no input.
-func TestTheFactorActionsStampAndClearMfaConfirmedAt(t *testing.T) {
+// The Q7 stop test, as 18.8-PK made the copy the database's (IdentityPredicates.factor_on_set): the actions confirm_factor and remove_factor
+// write no mfa_confirmed_at, with no input; the column follows the rows of the factors alone (a confirmed authenticator here), whatever action
+// is made (the control clear_on_remove_breaks: the old Hook cleared it on remove_factor while a factor was on).
+func TestTheFactorActionsLeaveTheCopyToTheRows(t *testing.T) {
 	t.Parallel()
 	r := newAppRig(t, nil, nil, nil)
 	narrow(t, r.srv.URL, tableOf("user", "", allowAllRow))
 	id, _ := r.user(t, "ann@example.com")
 	ctx := r.app.Context(context.Background())
-	for _, action := range []string{"confirm_factor", "remove_factor"} {
-		if err := r.m.ActUser(ctx, id, action, nil); err != nil {
-			t.Fatalf("%s: %v", action, err)
+	copyOf := func() (null, fold bool) {
+		t.Helper()
+		if err := r.pool.QueryRow(ctx, `SELECT mfa_confirmed_at IS NULL, mfa_confirmed_at IS NOT DISTINCT FROM identity.factor_copy(id) FROM users WHERE id = $1`, id).Scan(&null, &fold); err != nil {
+			t.Fatal(err)
 		}
-		var null bool
-		if err := r.pool.QueryRow(ctx, `SELECT mfa_confirmed_at IS NULL FROM users WHERE id = $1`, id).Scan(&null); err != nil || null != (action == "remove_factor") {
-			t.Errorf("after %s: mfa_confirmed_at is null %v (%v)", action, null, err)
-		}
+		return null, fold
+	}
+	if err := r.m.ActUser(ctx, id, "confirm_factor", nil); err != nil {
+		t.Fatal(err)
+	}
+	if null, fold := copyOf(); !null || !fold {
+		t.Errorf("confirm_factor with no authenticator: null %v, the fold %v", null, fold)
+	}
+	if _, err := r.pool.Exec(ctx, `INSERT INTO mfa (user_id, secret, confirmed_at) VALUES ($1, 'sealed', now())`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.ActUser(ctx, id, "remove_factor", nil); err != nil {
+		t.Fatal(err)
+	}
+	if null, fold := copyOf(); null || !fold {
+		t.Errorf("remove_factor while an authenticator is on: null %v, the fold %v", null, fold)
 	}
 }
 
-// mfa_confirmed_at is the Hook's alone (HookSet): a person's PATCH of it and a create that names it are refused, and the record keeps it empty.
+// mfa_confirmed_at is the database's alone (Generated): a person's PATCH of it and a create that names it are refused, and the record keeps it empty.
 func TestAPersonCannotSetMfaConfirmedAt(t *testing.T) {
 	t.Parallel()
 	r, id, access := guardRig(t)

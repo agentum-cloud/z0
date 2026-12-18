@@ -149,8 +149,10 @@ func TestMFAEveryAPILoginPathAsksTheSecondStep(t *testing.T) {
 	}
 	r.pw = "a brand new password"
 	r.second(t, older, "recovery_code", r.codes[2], 401)
-	out = r.second(t, ch, "recovery_code", r.codes[2], 200)
-	access := s(out, "access_token")
+	r.second(t, ch, "recovery_code", r.codes[2], 200)
+	// the reset's login is the mail's code and a recovery code (no mfa: a mail is no authenticator), and a credential write of a person with a
+	// factor on needs a login that used one (A3): the change of password below is made from a password login and its second step
+	access := s(r.second(t, r.password(t), "recovery_code", r.codes[3], 200), "access_token")
 
 	// a change of password keeps the factor
 	r.pw = "yet another password"

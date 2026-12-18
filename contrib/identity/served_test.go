@@ -144,9 +144,9 @@ func registrationOpen(m *Module, opts ...z0.Option) {
 	servedWith(m, append([]z0.Option{shippedFor(m, map[string][]func([]Row) []Row{"oauth_grant": anyKind["oauth_grant"], "oauth_client": {After(openRegistrationRow)}})}, opts...)...)
 }
 
-// linkOpt is the table of login_identity the module seeds (linkSeed), for an app made of the module's options with no Plugin (m.options, which
-// carry no seed): the module's own create and delete of a link, and a person's own.
-func linkOpt() z0.Option { return z0.WithSeed([]byte("[" + linkSeed + "]")) }
+// linkOpt is the tables of login_identity and passkey the module seeds (linkSeed, passkeySeed), for an app made of the module's options with no
+// Plugin (m.options, which carry no seed): the module's own create and delete of a link and a passkey, and a person's own.
+func linkOpt() z0.Option { return z0.WithSeed([]byte("[" + linkSeed + "," + passkeySeed + "]")) }
 
 // userEntry is the seed entry of the table of user whose rows are the given ones (the test's subject: the rows the module needs).
 func userEntry(rows ...string) string { return ShippedEntry("user", Rows(rows...)) }
