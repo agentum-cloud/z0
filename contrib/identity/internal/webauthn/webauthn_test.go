@@ -242,6 +242,18 @@ func TestAKeyIsOfTheAlgorithmItsTypeAndCurveSay(t *testing.T) {
 	small := webauthntest.Encode(map[any]any{int64(1): int64(3), int64(3): RS256, int64(-1): bytes.Repeat([]byte{0xff}, 128), int64(-2): []byte{1, 0, 1}})
 	_, err := ParseKey(small)
 	refusedErr(t, "RSA 1024", err)
+	// RFC 8230 4: n and e in the fewest octets; a leading zero octet refuses the key (the same check as a JWK's, jose.RSAKey)
+	modulus := append([]byte{0xc1}, bytes.Repeat([]byte{0xff}, 255)...)
+	rsaKey := func(n, e []byte) []byte {
+		return webauthntest.Encode(map[any]any{int64(1): int64(3), int64(3): RS256, int64(-1): n, int64(-2): e})
+	}
+	if _, err := ParseKey(rsaKey(modulus, []byte{1, 0, 1})); err != nil {
+		t.Fatalf("a minimal RSA 2048 key: %v", err)
+	}
+	for name, b := range map[string][]byte{"n with a leading zero": rsaKey(append([]byte{0}, modulus...), []byte{1, 0, 1}), "e with a leading zero": rsaKey(modulus, []byte{0, 1, 0, 1})} {
+		_, err := ParseKey(b)
+		refusedErr(t, name, err)
+	}
 	if _, err := ParseKey(bytes.Repeat([]byte{0}, MaxKey+1)); err == nil || !strings.Contains(err.Error(), "too long") {
 		t.Errorf("a key over MaxKey: %v", err)
 	}

@@ -302,6 +302,37 @@ func TestJWKSHasNoPrivateMember(t *testing.T) {
 	}
 }
 
+// RFC 7518 6.3.1.1 (and RFC 8230 4, for COSE: internal/webauthn's test): n and e are written in the fewest octets that hold them. A modulus or an
+// exponent with a leading zero octet is refused, by RSAKey and so by a JWK; the same key written minimally is taken.
+func TestAnRSAKeyIsWrittenInTheFewestOctets_Spec_RFC7518_6_3_1_1(t *testing.T) {
+	t.Parallel()
+	r, _, _ := keys(t)
+	pub := r.key.Public().(*rsa.PublicKey)
+	n, e := pub.N.Bytes(), big.NewInt(int64(pub.E)).Bytes()
+	if _, err := RSAKey(n, e); err != nil {
+		t.Fatalf("the minimal key: %v", err)
+	}
+	for name, ne := range map[string][2][]byte{"n": {append([]byte{0}, n...), e}, "e": {n, append([]byte{0}, e...)}} {
+		if _, err := RSAKey(ne[0], ne[1]); err == nil {
+			t.Errorf("RSAKey: %s with a leading zero octet was taken", name)
+		}
+	}
+	good, _ := r.Public().JWK()
+	var m map[string]any
+	_ = json.Unmarshal(good, &m)
+	for name, v := range map[string]string{"n": b64.EncodeToString(append([]byte{0}, n...)), "e": "AAEAAQ"} {
+		c := map[string]any{}
+		for k, x := range m {
+			c[k] = x
+		}
+		c[name] = v
+		b, _ := json.Marshal(c)
+		if _, err := ParseJWK(b); err == nil {
+			t.Errorf("a JWK whose %s has a leading zero octet was taken", name)
+		}
+	}
+}
+
 // A new RSA key has 3072 bits (ASVS V11.2.3); a stored key of 2048 is still read.
 func TestNewRSAKeysAre3072Bits_Spec_ASVS_11_2_3(t *testing.T) {
 	t.Parallel()

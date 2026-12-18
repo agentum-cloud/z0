@@ -1,0 +1,938 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
+)
+
+// OpenID Connect Back-Channel Logout 1.0 (story 18.8-BCL): the test list of z0-laws Logout.lean, "The world the Go must make true", BCL-1 to
+// BCL-8. Each test names the Go-must it holds and the laws it stands for.
+
+// relyingParty is a client's backchannel_logout_uri: a TLS server of the test that keeps every logout token posted to it, the path it was posted
+// to and its Content-Type, and answers status.
+type relyingParty struct {
+	srv    *httptest.Server
+	status atomic.Int32
+	mu     sync.Mutex
+	posts  []rpPost
+}
+
+type rpPost struct{ token, path, contentType string }
+
+func (rp *relyingParty) got() []rpPost {
+	rp.mu.Lock()
+	defer rp.mu.Unlock()
+	return slices.Clone(rp.posts)
+}
+
+// bclWorld is a provider whose client c registered a backchannel_logout_uri at rp (reached through the module's one client of the addresses a
+// stranger chose, its address rules lifted for the loopback the server is on) and whose client quiet registered none, with ann signed up.
+type bclWorld struct {
+	m        *Module
+	pool     *pgxpool.Pool
+	ann      string
+	c, quiet cfx
+	rp       *relyingParty
+	uri      string
+}
+
+func newBCL(t *testing.T) *bclWorld {
+	t.Helper()
+	m, pool, _ := pm(t)
+	rp := &relyingParty{}
+	rp.status.Store(http.StatusOK)
+	rp.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		rp.mu.Lock()
+		rp.posts = append(rp.posts, rpPost{r.PostForm.Get("logout_token"), r.URL.Path, r.Header.Get("Content-Type")})
+		rp.mu.Unlock()
+		w.WriteHeader(int(rp.status.Load()))
+	}))
+	t.Cleanup(rp.srv.Close)
+	certs := x509.NewCertPool()
+	certs.AddCert(rp.srv.Certificate())
+	_, port, _ := net.SplitHostPort(rp.srv.Listener.Addr().String())
+	m.fetch = &fetcher{port: port, tlsConf: &tls.Config{RootCAs: certs}, dialOK: func(netip.Addr, string) bool { return true }, // before any app: no runner reads it yet
+		lookup: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		}}
+	w := &bclWorld{m: m, pool: pool, rp: rp, ann: signed(t, m, "ann@example.com", goodPassword, true), c: oidcClient(t, pool, nil), quiet: oidcClient(t, pool, nil),
+		uri: "https://rp.example.com:" + port + "/bcl"}
+	exec(t, pool, `UPDATE oauth_clients SET backchannel_logout_uri = $2 WHERE client_id = $1`, w.c.id, w.uri)
+	return w
+}
+
+// redeem gets a code for client c at the browser a (signing ann in first when a holds no session) and redeems it: the status and the answer.
+func (w *bclWorld) redeem(t *testing.T, a *agent, c cfx, scope string) (int, map[string]any) {
+	t.Helper()
+	v, chal := pkce()
+	code, last := a.code(c, "ann@example.com", chal, "scope", scope)
+	if code == "" {
+		t.Fatalf("no code for %s: %d %v", c.id, last.Code, last.Header())
+	}
+	st, out, _ := a.token(exchange(code, v, c))
+	return st, out
+}
+
+// signIn is a browser of ann that redeemed a code of each client given (scope openid, with offline_access when offline): the browser, the id of
+// its session record and the answers of the redemptions.
+func (w *bclWorld) signIn(t *testing.T, offline bool, cs ...cfx) (*agent, string, []map[string]any) {
+	t.Helper()
+	scope := "openid"
+	if offline {
+		scope += " offline_access"
+	}
+	a := newAgent(t, w.m)
+	var outs []map[string]any
+	for _, c := range cs {
+		st, out := w.redeem(t, a, c, scope)
+		if st != http.StatusOK {
+			t.Fatalf("the redemption for %s: %d %v", c.id, st, out)
+		}
+		outs = append(outs, out)
+	}
+	return a, w.sessionOf(t, a), outs
+}
+
+// sessionOf is the id of the session record of the browser a.
+func (w *bclWorld) sessionOf(t *testing.T, a *agent) (sid string) {
+	t.Helper()
+	if err := w.pool.QueryRow(context.Background(), `SELECT session_id::text FROM token WHERE digest = $1`, digestOf(a.cookies[cookieSession])).Scan(&sid); err != nil {
+		t.Fatal(err)
+	}
+	return sid
+}
+
+// rows are the delivery rows of session sid for client (every one, whatever its state).
+func (w *bclWorld) rows(t *testing.T, sid, client string) int {
+	t.Helper()
+	return countWhere(t, w.pool, "z0_outbox", "action = 'backchannel_logout' AND record_id = $1::uuid AND tags[1] = $2", sid, client)
+}
+
+// clients is the field clients of the record sid.
+func (w *bclWorld) clients(t *testing.T, sid string) (list string) {
+	t.Helper()
+	if err := w.pool.QueryRow(context.Background(), `SELECT coalesce(clients, '') FROM sessions WHERE id = $1::uuid`, sid).Scan(&list); err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+// refresh presents a refresh token of client c.
+func (w *bclWorld) refresh(t *testing.T, c cfx, refresh string) (int, map[string]any) {
+	t.Helper()
+	st, out, _ := newAgent(t, w.m).token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {c.id}})
+	return st, out
+}
+
+// logout signs the browser a out.
+func (w *bclWorld) logout(t *testing.T, a *agent) {
+	t.Helper()
+	if code, out := signOutOf(w.m, a.cookies[cookieSession]); code != http.StatusOK || !out {
+		t.Fatalf("the logout: %d", code)
+	}
+}
+
+// sidOf is the sid of an ID token, and whether it has one.
+func sidOf(t *testing.T, idToken string) (string, bool) {
+	t.Helper()
+	_, cl := claimsOf(t, idToken)
+	s, ok := cl["sid"].(string)
+	return s, ok
+}
+
+// until waits for ok, for at most pgtest.Patience.
+func until(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(pgtest.Patience); !ok(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("never: %s", what)
+		}
+	}
+}
+
+// BCL-1 (Logout.issued_sid_listed): the redemption of a code lists its client in the record of the code's browser session, once, and its ID token's
+// sid is that record's id.
+func TestARedemptionListsItsClientOnceAndItsSidIsTheRecord(t *testing.T) {
+	t.Parallel()
+	w := newBCL(t)
+	a, sid, outs := w.signIn(t, false, w.c, w.quiet)
+	for i, out := range outs {
+		if got, ok := sidOf(t, s2(out["id_token"])); !ok || got != sid {
+			t.Errorf("redemption %d: sid %q, want the session record %s", i, got, sid)
+		}
+	}
+	if got := w.clients(t, sid); got != w.c.id+" "+w.quiet.id {
+		t.Fatalf("clients %q, want both, in order", got)
+	}
+	if st, out := w.redeem(t, a, w.c, "openid"); st != http.StatusOK {
+		t.Fatalf("a second redemption of c: %d %v", st, out)
+	}
+	if got := w.clients(t, sid); got != w.c.id+" "+w.quiet.id {
+		t.Errorf("after a second redemption of c, clients %q: a client is listed once", got)
+	}
+}
+
+// BCL-1 (Logout.issue_needs_live, control join_unchecked_strands): a code redeemed after its browser session ended, or once it is idle past its
+// limit, is invalid_grant: nothing is issued, the client is not listed, the code is not spent.
+func TestACodeRedeemedAfterItsSessionEndedIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, end := range []string{"a logout", "idle past its limit"} {
+		t.Run(end, func(t *testing.T) {
+			t.Parallel()
+			w := newBCL(t)
+			a, sid, _ := w.signIn(t, false, w.quiet)
+			v, chal := pkce()
+			code, last := a.code(w.c, "ann@example.com", chal, "scope", "openid")
+			if code == "" {
+				t.Fatalf("no code: %d", last.Code)
+			}
+			if end == "a logout" {
+				w.logout(t, a)
+			} else {
+				exec(t, w.pool, `UPDATE token SET used_at = now() - interval '3 hours' WHERE session_id = $1::uuid AND kind = 'browser'`, sid)
+			}
+			st, out, _ := a.token(exchange(code, v, w.c))
+			if st != http.StatusBadRequest || out["error"] != "invalid_grant" {
+				t.Fatalf("the redemption: %d %v, want 400 invalid_grant", st, out)
+			}
+			if got := w.clients(t, sid); got != w.quiet.id {
+				t.Errorf("clients %q, want quiet alone", got)
+			}
+			if n := countWhere(t, w.pool, "token", "client_id = $1 AND kind <> 'code'", w.c.id); n != 0 {
+				t.Errorf("%d tokens issued to c", n)
+			}
+			if n := countWhere(t, w.pool, "token", "client_id = $1 AND kind = 'code' AND used_at IS NULL", w.c.id); n != 1 {
+				t.Errorf("the code is spent (%d unspent): a refusal writes nothing", n)
+			}
+		})
+	}
+}
+
+// BCL-1 (Logout.refresh_survives_end, refresh_after_end_no_sid, refresh_appends_nothing, refresh_writes_no_row; control
+// strict_refresh_breaks_offline): while the session lives the refresh's ID token carries its sid; after a logout or the idle prune (neither revokes
+// an offline_access token: S2b) the refresh is 200 with an ID token without sid, the record's clients unchanged and no new delivery row.
+func TestARefreshAfterALogoutOrTheIdlePruneHasNoSid(t *testing.T) {
+	t.Parallel()
+	for _, end := range []string{"a logout", "the idle prune"} {
+		t.Run(end, func(t *testing.T) {
+			t.Parallel()
+			w := newBCL(t)
+			a, sid, outs := w.signIn(t, true, w.c)
+			st, out := w.refresh(t, w.c, s2(outs[0]["refresh_token"]))
+			if got, ok := sidOf(t, s2(out["id_token"])); st != http.StatusOK || !ok || got != sid {
+				t.Fatalf("a refresh while the session lives: %d sid %q, want %s", st, got, sid)
+			}
+			if end == "a logout" {
+				w.logout(t, a)
+			} else {
+				exec(t, w.pool, `UPDATE token SET used_at = now() - interval '3 hours' WHERE session_id = $1::uuid AND kind = 'browser'`, sid)
+				if _, err := w.m.prune(appCtx(w.m)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !recordEnded(t, w.pool, sid) || w.rows(t, sid, w.c.id) != 1 {
+				t.Fatalf("the end: record ended %v, %d delivery rows for c", recordEnded(t, w.pool, sid), w.rows(t, sid, w.c.id))
+			}
+			all := countWhere(t, w.pool, "z0_outbox", "action = 'backchannel_logout'")
+			st, out = w.refresh(t, w.c, s2(out["refresh_token"]))
+			if st != http.StatusOK || s2(out["id_token"]) == "" {
+				t.Fatalf("the refresh after %s: %d %v, want 200 with an ID token", end, st, out)
+			}
+			if got, ok := sidOf(t, s2(out["id_token"])); ok {
+				t.Errorf("the ID token of a refresh after the end carries sid %q", got)
+			}
+			_, cl := claimsOf(t, s2(out["id_token"]))
+			if cl["aud"] != w.c.id || cl["sub"] != w.ann || cl["nonce"] != nil || cl["at_hash"] != atHash(s2(out["access_token"])) {
+				t.Errorf("the refresh's ID token: %v", cl)
+			}
+			if got := w.clients(t, sid); got != w.c.id {
+				t.Errorf("clients %q after the refresh, want c alone", got)
+			}
+			if n := countWhere(t, w.pool, "z0_outbox", "action = 'backchannel_logout'"); n != all {
+				t.Errorf("%d delivery rows after the refresh, %d before", n, all)
+			}
+		})
+	}
+}
+
+// BCL-1 (Logout.refresh_refused_after_mark, mark_revokes_all, refresh_rotates; control mark_refuses_refresh): end_sessions, a disable, a factor
+// reset, a password reset, end_credentials of a proof and a reuse each revoke the client's family, so its refresh is invalid_grant with no ID
+// token; a refresh token presented again after its accepted refresh is invalid_grant, with no ID token and no delivery row.
+func TestARefreshAfterAMarkOrAReuseIsRefused(t *testing.T) {
+	t.Parallel()
+	ends := map[string]func(*bclWorld) error{
+		"end_sessions": func(w *bclWorld) error {
+			_, err := w.pool.Exec(context.Background(), `UPDATE users SET sessions_valid_after = now() WHERE id = $1`, w.ann)
+			return err
+		},
+		"a disable": func(w *bclWorld) error {
+			_, err := w.pool.Exec(context.Background(), `UPDATE users SET disabled_at = now(), sessions_valid_after = now() WHERE id = $1`, w.ann)
+			return err
+		},
+		"a factor reset": func(w *bclWorld) error {
+			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { _, err := w.m.resetFactor(tx, w.ann); return err })
+		},
+		"a password reset": func(w *bclWorld) error {
+			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { return w.m.endCredentialsOf(tx, w.ann, "proof", nil, false) })
+		},
+		"end_credentials of a proof": func(w *bclWorld) error {
+			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { return w.m.endCredentialsOf(tx, w.ann, "proof", nil, true) })
+		},
+	}
+	for name, end := range ends {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newBCL(t)
+			_, _, outs := w.signIn(t, true, w.c)
+			if err := end(w); err != nil {
+				t.Fatal(err)
+			}
+			if st, out := w.refresh(t, w.c, s2(outs[0]["refresh_token"])); st != http.StatusBadRequest || out["error"] != "invalid_grant" || out["id_token"] != nil {
+				t.Errorf("the refresh after %s: %d %v, want 400 invalid_grant", name, st, out)
+			}
+		})
+	}
+	t.Run("a reuse", func(t *testing.T) {
+		t.Parallel()
+		w := newBCL(t)
+		_, sid, outs := w.signIn(t, true, w.c)
+		first := s2(outs[0]["refresh_token"])
+		if st, out := w.refresh(t, w.c, first); st != http.StatusOK {
+			t.Fatalf("the first refresh: %d %v", st, out)
+		}
+		if st, out := w.refresh(t, w.c, first); st != http.StatusBadRequest || out["error"] != "invalid_grant" || out["id_token"] != nil {
+			t.Errorf("the same refresh token again: %d %v, want 400 invalid_grant", st, out)
+		}
+		// a reuse revokes the client's family, which has no record of its own and lists no client: no delivery row, the browser session lives
+		if n := w.rows(t, sid, w.c.id); n != 0 || recordEnded(t, w.pool, sid) {
+			t.Errorf("after the reuse: %d delivery rows, record ended %v", n, recordEnded(t, w.pool, sid))
+		}
+	})
+}
+
+// BCL-1 (review lows L-c and L-d of the Lean verdict): the sid of a refresh is bound to its row's client and user. The refresh token of c is
+// refused to quiet (its row's client); a refresh token of bob whose row names ann's session (which lists c) gets an ID token with no sid.
+func TestTheSidOfARefreshIsBoundToItsRowsClientAndUser(t *testing.T) {
+	t.Parallel()
+	w := newBCL(t)
+	_, sid, outs := w.signIn(t, true, w.c)
+	if st, out := w.refresh(t, w.quiet, s2(outs[0]["refresh_token"])); st != http.StatusBadRequest || out["error"] != "invalid_grant" {
+		t.Errorf("c's refresh token presented by quiet: %d %v", st, out)
+	}
+	bob := signed(t, w.m, "bob@example.com", goodPassword, true)
+	b := newAgent(t, w.m)
+	v, chal := pkce()
+	code, _ := b.code(w.c, "bob@example.com", chal, "scope", "openid offline_access")
+	st, bobs, _ := b.token(exchange(code, v, w.c))
+	if st != http.StatusOK {
+		t.Fatalf("bob's redemption: %d %v", st, bobs)
+	}
+	exec(t, w.pool, `UPDATE token SET sid = $1 WHERE actor_id = $2::uuid AND client_id = $3`, sid, bob, w.c.id)
+	st, out := w.refresh(t, w.c, s2(bobs["refresh_token"]))
+	if st != http.StatusOK {
+		t.Fatalf("bob's refresh: %d %v", st, out)
+	}
+	if got, ok := sidOf(t, s2(out["id_token"])); ok {
+		t.Errorf("bob's ID token carries ann's session %q", got)
+	}
+}
+
+// BCL-1 (Lean verdict L1: refresh_writes_no_row and refresh_after_end_no_sid assume it; control dup_id_rotation_ends): token.id is the primary
+// key, so a second row of an id is refused.
+func TestATokenIDIsThePrimaryKey(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, nil)
+	if n := countRows(t, pool, `SELECT count(*) FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+		WHERE i.indrelid = 'public.token'::regclass AND i.indisprimary AND i.indnatts = 1 AND a.attname = 'id'`); n != 1 {
+		t.Fatalf("token.id is not the primary key (%d)", n)
+	}
+	uid := newUUID()
+	exec(t, pool, `INSERT INTO users (id, version, created_at, updated_at, email, email_key) VALUES ($1, 1, now(), now(), 'pk@example.com', 'pk@example.com')`, uid)
+	ins := `INSERT INTO token (id, digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at)
+		VALUES ('00000000-0000-4000-8000-00000000c0de', encode(sha256(gen_random_uuid()::text::bytea), 'hex'), 'refresh', gen_random_uuid()::text, $1, '', '', now(), '', now() + interval '1 hour')`
+	exec(t, pool, ins, uid)
+	_, err := pool.Exec(context.Background(), ins, uid)
+	if pe := (*pgconn.PgError)(nil); !errors.As(err, &pe) || pe.Code != "23505" {
+		t.Errorf("a second token row of one id: %v, want 23505", err)
+	}
+}
+
+// BCL-2 (Logout.logout_once_per_end, no_edge_repeats; control engine_events_miss_cut): every way a session ends writes exactly one delivery row for
+// each listed client with a backchannel_logout_uri (c) and none for a client without one (quiet), and the client is told; a later write of the
+// ended record writes no other.
+func TestEveryEndOfASessionTellsEachListedClientOnce(t *testing.T) {
+	t.Parallel()
+	prune := func(w *bclWorld, sid, set string) error {
+		if _, err := w.pool.Exec(context.Background(), `UPDATE token SET `+set+` WHERE session_id = $1::uuid AND kind = 'browser'`, sid); err != nil {
+			return err
+		}
+		_, err := w.m.prune(appCtx(w.m))
+		return err
+	}
+	moduleDeletesUsers := `{"key":"module-deletes-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
+	ends := map[string]struct {
+		before func(*bclWorld)
+		end    func(*bclWorld, *agent, string) error
+	}{
+		"a logout": {end: func(w *bclWorld, a *agent, _ string) error {
+			if code, out := signOutOf(w.m, a.cookies[cookieSession]); code != http.StatusOK || !out {
+				return errors.New("the logout failed")
+			}
+			return nil
+		}},
+		"the engine's delete (DELETE /sessions/{id})": {end: func(w *bclWorld, _ *agent, sid string) error {
+			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { _, err := tx.Delete("session", sid); return err })
+		}},
+		"end_sessions": {end: func(w *bclWorld, _ *agent, _ string) error {
+			_, err := w.pool.Exec(context.Background(), `UPDATE users SET sessions_valid_after = now() WHERE id = $1`, w.ann)
+			return err
+		}},
+		"a disable": {end: func(w *bclWorld, _ *agent, _ string) error {
+			_, err := w.pool.Exec(context.Background(), `UPDATE users SET disabled_at = now(), sessions_valid_after = now() WHERE id = $1`, w.ann)
+			return err
+		}},
+		"a factor reset": {end: func(w *bclWorld, _ *agent, _ string) error {
+			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { _, err := w.m.resetFactor(tx, w.ann); return err })
+		}},
+		"a password reset": {end: func(w *bclWorld, _ *agent, _ string) error {
+			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { return w.m.endCredentialsOf(tx, w.ann, "proof", nil, false) })
+		}},
+		"end_credentials of a proof": {end: func(w *bclWorld, _ *agent, _ string) error {
+			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { return w.m.endCredentialsOf(tx, w.ann, "proof", nil, true) })
+		}},
+		"the user's delete": {
+			before: func(w *bclWorld) {
+				servedWith(w.m, shippedFor(w.m, map[string][]func([]Row) []Row{"user": {After(moduleDeletesUsers)}}))
+			},
+			end: func(w *bclWorld, _ *agent, _ string) error {
+				return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { _, err := tx.Delete("user", w.ann); return err })
+			}},
+		"the prune of an idle session": {end: func(w *bclWorld, _ *agent, sid string) error {
+			return prune(w, sid, `used_at = now() - interval '3 hours'`)
+		}},
+		"the prune of an expired session": {end: func(w *bclWorld, _ *agent, sid string) error {
+			return prune(w, sid, `expires_at = now() - interval '1 second'`)
+		}},
+	}
+	for name, e := range ends {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newBCL(t)
+			if e.before != nil {
+				e.before(w)
+			}
+			a, sid, _ := w.signIn(t, false, w.c, w.quiet)
+			if n := w.rows(t, sid, w.c.id); n != 0 {
+				t.Fatalf("%d delivery rows before the end", n)
+			}
+			if err := e.end(w, a, sid); err != nil {
+				t.Fatal(err)
+			}
+			if !recordEnded(t, w.pool, sid) {
+				t.Fatal("the record is not ended")
+			}
+			if c, q := w.rows(t, sid, w.c.id), w.rows(t, sid, w.quiet.id); c != 1 || q != 0 {
+				t.Errorf("%d delivery rows for c (want 1), %d for quiet (want 0)", c, q)
+			}
+			exec(t, w.pool, `UPDATE sessions SET deleted_at = now(), last_used_at = now(), version = version + 1 WHERE id = $1::uuid`, sid)
+			if n := w.rows(t, sid, w.c.id); n != 1 {
+				t.Errorf("a write of the ended record: %d delivery rows for c, want still 1", n)
+			}
+			until(t, "the relying party is told", func() bool {
+				return slices.ContainsFunc(w.rp.got(), func(p rpPost) bool { s, _ := sidOfToken(p.token); return s == sid })
+			})
+		})
+	}
+}
+
+// sidOfToken is the sid of a compact JWS, unchecked.
+func sidOfToken(tok string) (string, bool) {
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		return "", false
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	var cl map[string]any
+	if err != nil || json.Unmarshal(b, &cl) != nil {
+		return "", false
+	}
+	s, ok := cl["sid"].(string)
+	return s, ok
+}
+
+// BCL-2 (Lean verdict L5): a session record that has not ended is never removed: the statement is refused (Z0I04) and the record stays; once it
+// has ended (and its rows are written) it may go.
+func TestALiveSessionRecordIsNeverRemoved(t *testing.T) {
+	t.Parallel()
+	w := newBCL(t)
+	_, sid, _ := w.signIn(t, false, w.c)
+	exec(t, w.pool, `DELETE FROM token WHERE session_id = $1::uuid`, sid) // its tokens first: the foreign key is not what refuses
+	_, err := w.pool.Exec(context.Background(), `DELETE FROM sessions WHERE id = $1::uuid`, sid)
+	if code, _ := ruleCode(err); code != ruleSessionKept {
+		t.Fatalf("the removal of a live record: %v, want %s", err, ruleSessionKept)
+	}
+	if n := countWhere(t, w.pool, "sessions", "id = $1::uuid", sid); n != 1 || w.rows(t, sid, w.c.id) != 0 {
+		t.Fatalf("the record is gone (%d) or told (%d)", n, w.rows(t, sid, w.c.id))
+	}
+	exec(t, w.pool, `UPDATE sessions SET deleted_at = now() WHERE id = $1::uuid`, sid)
+	exec(t, w.pool, `DELETE FROM sessions WHERE id = $1::uuid`, sid)
+	if n := w.rows(t, sid, w.c.id); n != 1 {
+		t.Errorf("%d delivery rows for the ended and removed record, want 1", n)
+	}
+}
+
+// BCL-3 (Logout.logout_once_per_end under concurrency, W6-ISO part 2): a logout racing end_sessions, in both orders, writes exactly one delivery row
+// for the listed client with an address and none for the other.
+func TestALogoutRacingEndSessionsTellsEachClientOnce(t *testing.T) {
+	t.Parallel()
+	const mark = `UPDATE users SET sessions_valid_after = now() WHERE id = $1`
+	for _, order := range []string{"the end first", "the logout first"} {
+		t.Run(order, func(t *testing.T) {
+			t.Parallel()
+			w := newBCL(t)
+			a, sid, _ := w.signIn(t, false, w.c, w.quiet)
+			cookie := a.cookies[cookieSession]
+			done := make(chan struct{})
+			if order == "the end first" {
+				end, _ := heldTx(t, w.pool, pgx.Serializable, mark, w.ann)
+				var code int
+				go func() { defer close(done); code, _ = signOutOf(w.m, cookie) }()
+				waitingOn(t, w.pool, done)
+				if err := end.Commit(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				<-done
+				if code != http.StatusOK {
+					t.Fatalf("the logout: %d", code)
+				}
+			} else {
+				logout, _ := heldTx(t, w.pool, pgx.ReadCommitted, endBrowserSQL, digestOf(cookie))
+				var err error
+				go func() {
+					defer close(done)
+					err = w.m.serializable(context.Background(), false, func(tx pgx.Tx) error { _, e := tx.Exec(context.Background(), mark, w.ann); return e })
+				}()
+				waitingOn(t, w.pool, done)
+				if err := logout.Commit(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				<-done
+				if err != nil {
+					t.Fatalf("the end: %v", err)
+				}
+			}
+			if c, q := w.rows(t, sid, w.c.id), w.rows(t, sid, w.quiet.id); !recordEnded(t, w.pool, sid) || c != 1 || q != 0 {
+				t.Errorf("%d delivery rows for c (want 1), %d for quiet (want 0), record ended %v", c, q, recordEnded(t, w.pool, sid))
+			}
+		})
+	}
+}
+
+// BCL-3 (Logout.issued_sid_listed and logout_once_per_end under concurrency): a logout racing the redemption that appends a client. The redemption
+// held first: the logout's end waits for the record, reads it again with the client listed, and writes its row. The logout held first (its end
+// written): the redemption waits for the record, runs again after 40001, finds it ended and is refused. Never a missing or a doubled row.
+func TestALogoutRacingARedemptionTellsTheClientOrRefusesIt(t *testing.T) {
+	t.Parallel()
+	t.Run("the redemption first", func(t *testing.T) {
+		t.Parallel()
+		w := newBCL(t)
+		a, sid, _ := w.signIn(t, false, w.quiet)
+		ctx := context.Background()
+		join, err := w.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = join.Rollback(ctx) })
+		var live int
+		if err := join.QueryRow(ctx, joinSQL, sid, w.c.id, w.m.idle(ctx)).Scan(&live); err != nil || live != 1 {
+			t.Fatalf("the append: %d %v", live, err)
+		}
+		done := make(chan struct{})
+		var code int
+		go func() { defer close(done); code, _ = signOutOf(w.m, a.cookies[cookieSession]) }()
+		waitingOn(t, w.pool, done) // the logout's end of the record waits for the append's
+		if err := join.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		if code != http.StatusOK {
+			t.Fatalf("the logout: %d", code)
+		}
+		if c := w.rows(t, sid, w.c.id); !recordEnded(t, w.pool, sid) || c != 1 {
+			t.Errorf("%d delivery rows for the client the redemption listed, want 1 (record ended %v)", c, recordEnded(t, w.pool, sid))
+		}
+	})
+	t.Run("the logout first", func(t *testing.T) {
+		t.Parallel()
+		w := newBCL(t)
+		a, sid, _ := w.signIn(t, false, w.quiet)
+		v, chal := pkce()
+		code, _ := a.code(w.c, "ann@example.com", chal, "scope", "openid")
+		ctx := context.Background()
+		logout, err := w.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = logout.Rollback(ctx) })
+		for _, q := range []string{endBrowserSQL, `SET CONSTRAINTS ALL IMMEDIATE`} { // the end of the record written now, not at the commit
+			args := []any{digestOf(a.cookies[cookieSession])}
+			if !strings.HasPrefix(q, "UPDATE") {
+				args = nil
+			}
+			if _, err := logout.Exec(ctx, q, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		done := make(chan struct{})
+		var st int
+		var out map[string]any
+		go func() { defer close(done); st, out, _ = a.token(exchange(code, v, w.c)) }()
+		waitingOn(t, w.pool, done) // the append waits for the logout's end of the record
+		if err := logout.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		<-done
+		if st != http.StatusBadRequest || out["error"] != "invalid_grant" {
+			t.Errorf("the redemption after the logout: %d %v, want 400 invalid_grant", st, out)
+		}
+		if c, list := w.rows(t, sid, w.c.id), w.clients(t, sid); c != 0 || list != w.quiet.id {
+			t.Errorf("%d delivery rows for the refused client, clients %q", c, list)
+		}
+	})
+}
+
+// endedReadsOutbox is a statement of a function body that reads z0_outbox, or writes it otherwise than by a plain insert.
+var endedReadsOutbox = regexp.MustCompile(`(?i)(from|join|update|delete\s+from)\s+(public\.)?z0_outbox|on\s+conflict`)
+
+// BCL-4 (Logout.step_reads_no_outbox, RT44): the end's rows are a plain INSERT. A SERIALIZABLE end of a listed session holds no predicate lock on
+// z0_outbox, and the trigger's function reads nothing of it (no SELECT, no ON CONFLICT); core's fence (internal/postgres
+// TestNoSerializableTransactionReadsTheOutbox) stays as it is.
+func TestAnEndWritesItsRowsWithNoReadOfTheOutbox(t *testing.T) {
+	t.Parallel()
+	w := newBCL(t)
+	_, sid, _ := w.signIn(t, false, w.c)
+	ctx := context.Background()
+	tx, err := w.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET deleted_at = now() WHERE id = $1::uuid AND deleted_at IS NULL`, sid); err != nil {
+		t.Fatal(err)
+	}
+	var locks int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+		WHERE l.pid = pg_backend_pid() AND l.mode = 'SIReadLock' AND c.relname LIKE 'z0_outbox%'`).Scan(&locks); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if locks != 0 {
+		t.Errorf("the end holds %d predicate locks on z0_outbox", locks)
+	}
+	if n := w.rows(t, sid, w.c.id); n != 1 {
+		t.Errorf("%d delivery rows, want 1", n)
+	}
+	var body string
+	if err := w.pool.QueryRow(ctx, `SELECT prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'identity' AND p.proname = 'session_ended'`).Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, "INSERT INTO public.z0_outbox") || endedReadsOutbox.MatchString(body) {
+		t.Errorf("the trigger's function reads the outbox or is no plain insert:\n%s", body)
+	}
+}
+
+// rowState is the status and the attempts of the delivery row of session sid for client.
+func (w *bclWorld) rowState(t *testing.T, sid, client string) (status string, attempts int) {
+	t.Helper()
+	if err := w.pool.QueryRow(context.Background(), `SELECT status, attempts FROM z0_outbox WHERE action = 'backchannel_logout' AND record_id = $1::uuid AND tags[1] = $2`,
+		sid, client).Scan(&status, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	return status, attempts
+}
+
+// BCL-5 (Logout.tries_bounded, synthesis A7, matrix OIDC-BCL-2.5 and 2.8): a 200, a 204 or a 400 ends the row after one POST; any other answer
+// is a failed try, and a client that answers 500 gets exactly the handler's attempts (10) and the row is dead. The runner's back-off is cut
+// short by the test (the due time of a pending row is moved to now), never its count.
+func TestADeliveryEndsOnA200OrA400AndIsDeadAfterItsAttempts(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusOK, http.StatusNoContent, http.StatusBadRequest} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+			w := newBCL(t)
+			w.rp.status.Store(int32(status))
+			a, sid, _ := w.signIn(t, false, w.c)
+			w.logout(t, a)
+			until(t, "the row is delivered", func() bool { s, _ := w.rowState(t, sid, w.c.id); return s == "delivered" })
+			if _, n := w.rowState(t, sid, w.c.id); n != 1 || len(w.rp.got()) != 1 {
+				t.Errorf("%d attempts and %d posts, want 1 each", n, len(w.rp.got()))
+			}
+		})
+	}
+	t.Run("Internal Server Error", func(t *testing.T) {
+		t.Parallel()
+		w := newBCL(t)
+		w.rp.status.Store(http.StatusInternalServerError)
+		a, sid, _ := w.signIn(t, false, w.c)
+		w.logout(t, a)
+		end := time.Now().Add(4 * pgtest.Patience)
+		for {
+			status, _ := w.rowState(t, sid, w.c.id)
+			if status == "dead" {
+				break
+			}
+			if status == "pending" {
+				exec(t, w.pool, `UPDATE z0_outbox SET due_at = now() - interval '1 second' WHERE action = 'backchannel_logout' AND record_id = $1::uuid AND status = 'pending'`, sid)
+			}
+			if time.Now().After(end) {
+				t.Fatalf("the row is %s after %d posts", status, len(w.rp.got()))
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if _, n := w.rowState(t, sid, w.c.id); n != 10 || len(w.rp.got()) != 10 {
+			t.Errorf("%d attempts and %d posts before the row was dead, want 10 each", n, len(w.rp.got()))
+		}
+	})
+}
+
+// logoutEventOf is the delivery event of session sid of ann for client, as the runner hands it to the module's handler.
+func (w *bclWorld) logoutEventOf(sid, client string) z0.Event {
+	return z0.Event{ID: newUUID(), Resource: "session", Op: z0.OpDelete, RecordID: sid, Action: logoutAction, Tags: []string{client, w.ann}}
+}
+
+// BCL-6 (Logout.minted_accepted, mint_shape, aud_binds, jti_per_try, id_token_not_logout; controls signed_at_end_expires, same_jti_retry_refused):
+// each try signs a NEW logout token with the active key, and it passes the relying party's checks of Back-Channel Logout 2.6: the signature by the
+// JWKS, typ logout+jwt, iss, aud the client, iat now, exp two minutes later, a jti that differs at each try, events with the logout member as a
+// JSON object, sid and sub, no nonce; posted as a form. An ID token of the provider has no events (an RP never takes it for a logout token). The
+// client's address is read at each try (a change is followed; none: no request), and a document's address too, while documents are on.
+func TestALogoutTokenIsSignedAtEachTryAndPassesTheRPsChecks_Spec_OIDC_BCL_2_4_2_6(t *testing.T) {
+	t.Parallel()
+	w := newBCL(t)
+	_, sid, outs := w.signIn(t, false, w.c)
+	ctx := appCtx(w.m)
+	for range 2 {
+		before := time.Now().Add(-2 * time.Second)
+		if err := w.m.collect(ctx, nil, w.logoutEventOf(sid, w.c.id)); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(w.rp.got()); n == 0 {
+			t.Fatal("nothing was posted")
+		}
+		p := w.rp.got()[len(w.rp.got())-1]
+		if p.contentType != "application/x-www-form-urlencoded" || p.path != "/bcl" {
+			t.Errorf("posted as %q to %q", p.contentType, p.path)
+		}
+		if !verifiedBy(t, w.m, p.token, "RS256") {
+			t.Fatal("the logout token does not verify with the JWKS")
+		}
+		h, cl := claimsOf(t, p.token)
+		iat, exp := int64(cl["iat"].(float64)), int64(cl["exp"].(float64))
+		ev, _ := cl["events"].(map[string]any)
+		member, isObject := ev[logoutEvent].(map[string]any)
+		if h["typ"] != "logout+jwt" || s2(h["kid"]) == "" || cl["iss"] != "https://id.example.com" || cl["aud"] != w.c.id || cl["sub"] != w.ann || cl["sid"] != sid ||
+			s2(cl["jti"]) == "" || cl["nonce"] != nil || !isObject || len(member) != 0 || len(ev) != 1 || exp-iat != 120 || iat < before.Unix() || iat > time.Now().Unix()+1 {
+			t.Errorf("header %v claims %v", h, cl)
+		}
+	}
+	got := w.rp.got()
+	if len(got) != 2 {
+		t.Fatalf("%d posts", len(got))
+	}
+	_, first := claimsOf(t, got[0].token)
+	_, second := claimsOf(t, got[1].token)
+	if first["jti"] == second["jti"] {
+		t.Error("two tries carry one jti")
+	}
+	// an ID token is no logout token: typ JWT and no events
+	h, idc := claimsOf(t, s2(outs[0]["id_token"]))
+	if _, has := idc["events"]; has || h["typ"] != "JWT" {
+		t.Errorf("an ID token %v %v", h, idc)
+	}
+	// the address is read at each try
+	exec(t, w.pool, `UPDATE oauth_clients SET backchannel_logout_uri = $2 WHERE client_id = $1`, w.c.id, strings.Replace(w.uri, "/bcl", "/moved", 1))
+	if err := w.m.collect(ctx, nil, w.logoutEventOf(sid, w.c.id)); err != nil || w.rp.got()[2].path != "/moved" {
+		t.Errorf("after a change of the address: %v %v", err, w.rp.got())
+	}
+	exec(t, w.pool, `UPDATE oauth_clients SET backchannel_logout_uri = NULL WHERE client_id = $1`, w.c.id)
+	if err := w.m.collect(ctx, nil, w.logoutEventOf(sid, w.c.id)); err != nil || len(w.rp.got()) != 3 {
+		t.Errorf("a client with no address: %v, %d posts", err, len(w.rp.got()))
+	}
+	// a document client: its cached address, while documents are on
+	doc := "https://doc.example.com/c.json"
+	exec(t, w.pool, `INSERT INTO client_metadata (id, version, created_at, updated_at, url, name, redirect_uris, post_logout_redirect_uris, scopes, fetched_at, expires_at, stale_until, backchannel_logout_uri)
+		VALUES (gen_random_uuid(), 1, now(), now(), $1, 'Doc', '[]', '[]', 'openid', now(), now() + interval '1 hour', now() + interval '1 hour', $2)`, doc, w.uri)
+	if err := w.m.collect(ctx, nil, w.logoutEventOf(sid, doc)); err != nil || len(w.rp.got()) != 3 {
+		t.Errorf("a document's address with documents off: %v, %d posts", err, len(w.rp.got()))
+	}
+	w.m.reg.cimd.Default = true
+	if err := w.m.collect(ctx, nil, w.logoutEventOf(sid, doc)); err != nil || len(w.rp.got()) != 4 {
+		t.Errorf("a document's address with documents on: %v, %d posts", err, len(w.rp.got()))
+	} else if _, cl := claimsOf(t, w.rp.got()[3].token); cl["aud"] != doc {
+		t.Errorf("the document client's token: aud %v", cl["aud"])
+	}
+}
+
+// BCL-7 (Logout.dial_only_public; controls check_then_dial_rebinds, redirect_followed): the post goes through the CIMD fetcher's one client. A name
+// that resolves to the loopback, 10/8, 169.254.169.254 or ::1, one that answers public then private, and a client that answers 302 to another
+// address: no connection to a private address, nothing followed, and the try fails.
+func TestTheLogoutPostNeverReachesAPrivateAddress(t *testing.T) {
+	t.Parallel()
+	var hits, target atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/target" {
+			target.Add(1)
+			return
+		}
+		hits.Add(1)
+	}))
+	defer srv.Close()
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	certs := x509.NewCertPool()
+	certs.AddCert(srv.Certificate())
+	real := newFetcher()
+	real.tlsConf = &tls.Config{RootCAs: certs}
+	form := url.Values{"logout_token": {"x"}}
+	for name, ips := range map[string][]string{"loopback": {"127.0.0.1"}, "ten": {"10.1.2.3"}, "metadata": {"169.254.169.254"}, "v6 loopback": {"::1"}, "mixed": {"93.184.216.34", "127.0.0.1"}} {
+		f := *real
+		f.lookup = func(context.Context, string) ([]netip.Addr, error) {
+			var as []netip.Addr
+			for _, s := range ips {
+				as = append(as, netip.MustParseAddr(s))
+			}
+			return as, nil
+		}
+		f.dialOK = func(a netip.Addr, _ string) bool { return !forbidden(a) } // the test server's port is not 443: the address rule is under test
+		if _, err := f.post(t.Context(), "https://rp.example.com:"+port+"/bcl", form); err == nil {
+			t.Errorf("%s: posted", name)
+		}
+	}
+	var calls atomic.Int32 // a rebinding name: public at the lookup's check, private at the connect
+	f := *real
+	f.lookup = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+	}
+	f.dialOK = func(a netip.Addr, _ string) bool { return calls.Add(1) == 1 || !forbidden(a) }
+	if _, err := f.post(t.Context(), "https://rp.example.com:"+port+"/bcl", form); err == nil {
+		t.Error("a name that changed its answer was posted to")
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("a private address was reached %d times", hits.Load())
+	}
+	// a client that answers 302: the status is the answer, the redirect is not followed, and the delivery's try fails
+	redirect := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", srv.URL+"/target")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer redirect.Close()
+	_, rport, _ := net.SplitHostPort(redirect.Listener.Addr().String())
+	certs.AddCert(redirect.Certificate())
+	open := *real
+	open.lookup = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+	}
+	open.dialOK = func(netip.Addr, string) bool { return true }
+	if st, err := open.post(t.Context(), "https://rp.example.com:"+rport+"/bcl", form); err != nil || st != http.StatusFound || target.Load() != 0 {
+		t.Errorf("a 302: %d %v, the target reached %d times", st, err, target.Load())
+	}
+	w := newBCL(t)
+	open.port = rport
+	w.m.fetch = &open
+	exec(t, w.pool, `UPDATE oauth_clients SET backchannel_logout_uri = $2 WHERE client_id = $1`, w.c.id, "https://rp.example.com:"+rport+"/bcl")
+	if err := w.m.collect(appCtx(w.m), nil, w.logoutEventOf(newUUID(), w.c.id)); err == nil || target.Load() != 0 {
+		t.Errorf("a delivery answered 302: %v (a failed try, want an error), the target reached %d times", err, target.Load())
+	}
+}
+
+// BCL-8 (Back-Channel Logout 2.2, the Lean verdict's L4): a backchannel_logout_uri is an absolute https address on port 443 with no fragment, at a
+// registration (DCR), in a document (CIMD) and at the API's write (the Hook of oauth_client): http, a fragment, a relative address, another port
+// and a user are each refused as invalid_client_metadata; a good one is kept and a registration answers it.
+func TestALogoutAddressIsHTTPSOn443WithNoFragment_Spec_OIDC_BCL_2_2(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	hook := OAuthClient{}.Hook()
+	admin := func(v string) error {
+		return hook(context.Background(), z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "a"}, map[string]any{"redirect_uris": []any{cb}, "token_endpoint_auth_method": authNone,
+			"pkce_required": true, "trusted": false, "kind_ceiling": "agent", "signup": modeClosed, "backchannel_logout_uri": v})
+	}
+	meta := func(v any, cimd bool) *metaError {
+		_, err := m.checkMeta(map[string]any{"redirect_uris": []any{cb}, "client_name": "RP", "backchannel_logout_uri": v}, cimd)
+		return err
+	}
+	for _, bad := range []string{"http://rp.example/logout", "https://rp.example/logout#f", "/logout", "rp.example/logout", "https://rp.example:8443/logout",
+		"https://u@rp.example/logout", "https:///logout", "HTTPS://rp.example/logout", "https://rp.example/a b"} {
+		var fe z0.FieldError
+		if err := admin(bad); !errors.As(err, &fe) || fe.Field != "/backchannel_logout_uri" || fe.Code != "invalid_client_metadata" {
+			t.Errorf("the API's write of %q: %v", bad, err)
+		}
+		for _, cimd := range []bool{false, true} {
+			if err := meta(bad, cimd); err == nil || err.code != "invalid_client_metadata" {
+				t.Errorf("%q (document %v): %v", bad, cimd, err)
+			}
+		}
+	}
+	if err := meta(true, false); err == nil || err.code != "invalid_client_metadata" {
+		t.Errorf("a uri that is no string: %v", err)
+	}
+	if _, err := m.checkMeta(map[string]any{"redirect_uris": []any{cb}, "backchannel_logout_session_required": "yes"}, false); err == nil {
+		t.Error("a backchannel_logout_session_required that is no boolean")
+	}
+	for _, good := range []string{"https://rp.example/logout", "https://rp.example:443/logout?x=1"} {
+		if err := admin(good); err != nil {
+			t.Errorf("the API's write of %q: %v", good, err)
+		}
+		if err := meta(good, false); err != nil {
+			t.Errorf("%q: %v", good, err)
+		}
+	}
+	m.SetRegistration(true, 10, 100)
+	registrationOpen(m)
+	w := formThroughJSON(m, `{"redirect_uris":["`+cb+`"],"backchannel_logout_uri":"https://rp.example/logout","backchannel_logout_session_required":true}`)
+	var out map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusCreated || out["backchannel_logout_uri"] != "https://rp.example/logout" || out["backchannel_logout_session_required"] != true {
+		t.Fatalf("a registration: %d %s", w.Code, w.Body)
+	}
+	if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND backchannel_logout_uri = 'https://rp.example/logout' AND backchannel_logout_session_required", out["client_id"]); n != 1 {
+		t.Errorf("the registered client keeps its address (%d)", n)
+	}
+	if w := formThroughJSON(m, `{"redirect_uris":["`+cb+`"],"backchannel_logout_uri":"https://rp.example:8443/logout"}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_client_metadata") {
+		t.Errorf("a registration on another port: %d %s", w.Code, w.Body)
+	}
+}
+
+// formThroughJSON posts a registration to the assembled app.
+func formThroughJSON(m *Module, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("POST", registerPath, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	served(m).ServeHTTP(w, req)
+	return w
+}

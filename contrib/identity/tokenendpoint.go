@@ -258,7 +258,8 @@ func (m *Module) refreshGrant(w http.ResponseWriter, r *http.Request, c *client,
 	if c != nil {
 		clientID = c.id
 	}
-	p, refused, err := m.rotate(r.Context(), rt, normalResource(f.Get("resource")), clientID, strings.Fields(f.Get("scope")), c != nil && c.method != authNone)
+	ctx := r.Context()
+	p, refused, err := m.rotate(ctx, rt, normalResource(f.Get("resource")), clientID, strings.Fields(f.Get("scope")), c != nil && c.method != authNone)
 	switch {
 	case err != nil:
 		unavailable(w, err)
@@ -266,8 +267,19 @@ func (m *Module) refreshGrant(w http.ResponseWriter, r *http.Request, c *client,
 	case refused != "":
 		oauthError(w, http.StatusBadRequest, refused)
 	default:
+		out := p.json()
+		if p.id.sub != "" {
+			p.id.access = p.access
+			idt, err := m.issueID(ctx, p.id)
+			if err != nil { // the token is rotated and nothing was delivered: end the family, as a redemption does
+				_ = m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := tx.Exec(ctx, revokeFamily, p.family); return e })
+				unavailable(w, err)
+				return
+			}
+			out["id_token"] = idt
+		}
 		w.Header().Set("Pragma", "no-cache")
-		writeJSON(w, http.StatusOK, p.json())
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 
@@ -279,7 +291,17 @@ const redeemSQL = `UPDATE token t SET used_at = now(), ` + endStamp + `
 	  AND t.client_id = $2 AND t.redirect_uri = $3 AND t.code_challenge IS NOT DISTINCT FROM NULLIF($4::text, '')
 	  AND identity.session_live(t, NULL)
 	RETURNING t.family, t.actor_id::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.grant_id::text, ''),
-	  coalesce(t.oauth_client_id::text, ''), coalesce(t.nonce, ''), now()`
+	  coalesce(t.oauth_client_id::text, ''), coalesce(t.nonce, ''), now(), coalesce(t.sid, '')`
+
+// joinSQL appends the client ($2) to the clients of the session record $1, once, in the transaction of the redemption whose ID token names that
+// record as its sid, and only while the record is live: not ended, its browser session live (identity.session_live, $3 the idle limit). It answers
+// 1 when the record is live (the client is listed now) and 0 when it is not: the redemption is then refused and writes nothing. The append and an
+// end write the same row, so under SERIALIZABLE one of them runs again (and a READ COMMITTED end that waited for it reads the client listed).
+// Law: Logout.issued_sid_listed, Logout.issue_needs_live
+const joinSQL = `WITH s AS (SELECT r.id, coalesce(r.clients, '') AS clients FROM sessions r WHERE r.id = NULLIF($1, '')::uuid AND r.deleted_at IS NULL
+		AND EXISTS (SELECT 1 FROM token b WHERE b.session_id = r.id AND b.kind = 'browser' AND identity.session_live(b, $3))),
+	u AS (UPDATE sessions r SET clients = ltrim(s.clients || ' ' || $2) FROM s WHERE r.id = s.id AND NOT $2 = ANY (string_to_array(s.clients, ' ')) RETURNING 1)
+	SELECT count(*) FROM s`
 
 // usedCodeSQL finds the family of a code that was used and is presented again with a valid binding, whatever its end mark (its use ended it).
 const usedCodeSQL = `SELECT family FROM token
@@ -320,7 +342,7 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 		g := grant{client: c.id}
 		var at time.Time
 		var scopes, aud, amr string
-		e := tx.QueryRow(ctx, redeemSQL, d, c.id, ru, chal).Scan(&g.family, &g.actor, &scopes, &aud, &at, &amr, &g.kind, &g.grantID, &g.clientRow, &in.nonce, &in.iat)
+		e := tx.QueryRow(ctx, redeemSQL, d, c.id, ru, chal).Scan(&g.family, &g.actor, &scopes, &aud, &at, &amr, &g.kind, &g.grantID, &g.clientRow, &in.nonce, &in.iat, &g.sid)
 		g.scopes, g.aud, g.amr = strings.Fields(scopes), strings.Fields(aud), strings.Fields(amr)
 		if errors.Is(e, pgx.ErrNoRows) {
 			var fam string // a used code presented again with a valid binding: its family was stolen or raced; the revoke commits although the answer is a refusal
@@ -358,10 +380,22 @@ func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f u
 			}
 			return e
 		}
+		// OpenID Core 3.1.3.3: an ID token answers a request that held openid; its sid is the code's browser session, which lists the client from
+		// this transaction on, or nothing is issued
+		openid := slices.Contains(g.scopes, "openid")
+		if openid {
+			var live int
+			if e = tx.QueryRow(ctx, joinSQL, g.sid, c.id, m.idle(ctx)).Scan(&live); e != nil {
+				return e
+			}
+			if live == 0 {
+				return errRefused // the session ended since the code: rolls the use of the code back, nothing is issued
+			}
+		}
 		p, e = m.insertPair(ctx, tx, g, g.aud)
 		won = e == nil
-		if won && slices.Contains(g.scopes, "openid") { // OpenID Core 3.1.3.3: an ID token answers a request that held openid
-			in.sub, in.client, in.alg, in.authTime, in.amr, family = g.actor, c.id, cur.idAlg, at, g.amr, g.family
+		if won && openid {
+			in.sub, in.client, in.alg, in.authTime, in.amr, in.sid, family = g.actor, c.id, cur.idAlg, at, g.amr, g.sid, g.family
 		} else {
 			in = idInput{}
 		}

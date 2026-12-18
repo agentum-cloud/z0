@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -33,15 +34,19 @@ type grant struct {
 	// the parents the rows name besides the user: a login's session record (session, its family), a client's row (clientRow, "" for a client of a
 	// metadata document, which has none)
 	session, clientRow string
+	sid                string   // a client's family made from a code: the session record of the browser session of the code ("" none)
 	public             bool     // the client has no secret: its tokens live shorter
 	narrowed           []string // a refresh that asked for fewer scopes: the access token carries these, the new refresh token keeps scopes (RFC 6749 6)
 }
 
-// pair is an access and a refresh token, as the client gets them.
+// pair is an access and a refresh token, as the client gets them; a refresh of a client's family that holds openid also knows its ID token (id,
+// signed after the commit) and the family it ends when that cannot be signed.
 type pair struct {
 	access, refresh string
 	expiresIn       time.Duration
 	scopes          []string
+	id              idInput
+	family          string
 }
 
 // The issuing statements insert only for a user who can act, at an instant above the user's cut S (see errCannotAct), and only while every parent
@@ -63,13 +68,13 @@ const (
 		WHERE identity.can_act($3::uuid) AND $13::timestamptz > identity.cut('S', $3::uuid)
 		  AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = $4::uuid AND s.deleted_at IS NULL)`
 	// a client's pair (the provider's): $4 its grant and $5 its client's row, each NULL for none (client credentials have no grant, a client of a
-	// metadata document no row); $13 the client's public id
-	insClientAccess = `INSERT INTO token (digest, kind, family, actor_id, grant_id, oauth_client_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, created_at)
-		SELECT $1, 'access', $2, $3, $4, $5, $6, $7, COALESCE($8::timestamptz, now()), $9, now() + $10::float8 * interval '1 second', $11, NULLIF($12::text, ''), $13, $14
+	// metadata document no row); $13 the client's public id; the last parameter the sid of its code ("" none), which every rotation copies
+	insClientAccess = `INSERT INTO token (digest, kind, family, actor_id, grant_id, oauth_client_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, created_at, sid)
+		SELECT $1, 'access', $2, $3, $4, $5, $6, $7, COALESCE($8::timestamptz, now()), $9, now() + $10::float8 * interval '1 second', $11, NULLIF($12::text, ''), $13, $14, NULLIF($15::text, '')
 		WHERE identity.can_act($3::uuid) AND $14::timestamptz > identity.cut('S', $3::uuid) AND ` + parentsLive
-	insClientRefresh = `INSERT INTO token (digest, kind, family, actor_id, grant_id, oauth_client_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, created_at)
+	insClientRefresh = `INSERT INTO token (digest, kind, family, actor_id, grant_id, oauth_client_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, created_at, sid)
 		SELECT $1, 'refresh', $2, $3, $4, $5, $6, $7, COALESCE($8::timestamptz, now()), $9,
-		  LEAST(now() + $10::float8 * interval '1 second', COALESCE($8::timestamptz, now()) + $11::float8 * interval '1 second'), $12, NULLIF($13::text, ''), $14, $15
+		  LEAST(now() + $10::float8 * interval '1 second', COALESCE($8::timestamptz, now()) + $11::float8 * interval '1 second'), $12, NULLIF($13::text, ''), $14, $15, NULLIF($16::text, '')
 		WHERE identity.can_act($3::uuid) AND $15::timestamptz > identity.cut('S', $3::uuid) AND ` + parentsLive
 	// parentsLive reads the grant ($4) and the client's row ($5) a client's token names, live
 	parentsLive = `($4::uuid IS NULL OR EXISTS (SELECT 1 FROM oauth_grants g WHERE g.id = $4::uuid AND g.revoked_at IS NULL AND g.deleted_at IS NULL))
@@ -92,7 +97,7 @@ const (
 		WHERE t.digest = $1 AND t.kind = 'refresh' AND t.used_at IS NULL AND t.client_id IS NOT DISTINCT FROM NULLIF($2::text, '')
 		  AND identity.session_live(t, NULL)
 		RETURNING t.id::text, t.family, t.actor_id::text, t.scopes, t.audience, t.auth_time, t.amr,
-		  t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), coalesce(t.session_id::text, '')`
+		  t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), coalesce(t.session_id::text, ''), coalesce(t.sid, '')`
 	// rotateParents is what a client's rotated pair copies of its parent ($1 the id): the grant and the client's row (the provider's columns).
 	rotateParents = `SELECT coalesce(grant_id::text, ''), coalesce(oauth_client_id::text, '') FROM token WHERE id = $1`
 	// A token that is used and still unexpired was presented again: its family is stolen, or a client raced itself (RFC 9700 4.14.2, ASVS 5.0
@@ -139,14 +144,14 @@ func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []strin
 		err = wrote(tx.Exec(ctx, insAccess, accD, g.family, g.actor, g.session, list(accScopes), list(aud), g.authTime, list(g.amr), ttl.Seconds(), g.kind, g.via, at))
 	} else {
 		err = wrote(tx.Exec(ctx, insClientAccess, accD, g.family, g.actor, orNull(g.grantID), orNull(g.clientRow), list(accScopes), list(aud), g.authTime, list(g.amr),
-			ttl.Seconds(), g.kind, g.via, g.client, at))
+			ttl.Seconds(), g.kind, g.via, g.client, at, g.sid))
 	}
 	if err != nil {
 		return pair{}, err
 	}
 	// A client's token comes with a refresh token only when the grant holds offline_access (RFC 9700 4.14.2, OIDC Core 11); a login's always does.
 	if g.client != "" && !offlineConsented(g) {
-		return pair{acc, "", ttl, accScopes}, nil
+		return pair{access: acc, expiresIn: ttl, scopes: accScopes}, nil
 	}
 	ref, refD := newToken(prefixRefresh)
 	idle, abs := m.capped(ctx, m.refreshIdle(ctx), g.public, m.life.publicIdle), m.capped(ctx, m.refreshAbsolute(ctx), g.public, m.life.publicAbsolute)
@@ -154,12 +159,12 @@ func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []strin
 		err = wrote(tx.Exec(ctx, insRefresh, refD, g.family, g.actor, g.session, list(g.scopes), list(g.aud), g.authTime, list(g.amr), idle.Seconds(), abs.Seconds(), g.kind, g.via, at))
 	} else {
 		err = wrote(tx.Exec(ctx, insClientRefresh, refD, g.family, g.actor, orNull(g.grantID), orNull(g.clientRow), list(g.scopes), list(g.aud), g.authTime, list(g.amr),
-			idle.Seconds(), abs.Seconds(), g.kind, g.via, g.client, at))
+			idle.Seconds(), abs.Seconds(), g.kind, g.via, g.client, at, g.sid))
 	}
 	if err != nil {
 		return pair{}, err
 	}
-	return pair{acc, ref, ttl, accScopes}, nil
+	return pair{access: acc, refresh: ref, expiresIn: ttl, scopes: accScopes}, nil
 }
 
 func (m *Module) audiences() []string { return []string{m.cfg.Resource, m.cfg.Resource + "/mcp"} }
@@ -258,20 +263,22 @@ func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string,
 		var g grant
 		var at time.Time
 		var parent, scopes, aud, amr string
-		e := tx.QueryRow(ctx, rotateSQL, d, clientID).Scan(&parent, &g.family, &g.actor, &scopes, &aud, &at, &amr, &g.kind, &g.via, &g.client, &g.session)
+		e := tx.QueryRow(ctx, rotateSQL, d, clientID).Scan(&parent, &g.family, &g.actor, &scopes, &aud, &at, &amr, &g.kind, &g.via, &g.client, &g.session, &g.sid)
 		if e == nil && g.client != "" { // a client's family: its grant and its client's row, which the pair names as the parent did
 			e = tx.QueryRow(ctx, rotateParents, parent).Scan(&g.grantID, &g.clientRow)
 		}
 		if e == nil {
 			g.scopes, g.aud, g.amr = strings.Fields(scopes), strings.Fields(aud), strings.Fields(amr)
 			g.authTime = &at // a refresh is not a login: the instant and the methods of the parent stay
+			alg := ""        // the client's algorithm of its ID tokens: a client's family is the one that gets one
 			if g.grantID != "" {
 				// A client's family is judged again, in THIS transaction, by what the client and the grant are now: the ceiling that was
 				// lowered, a scope the client or the grant lost, a client or a grant that is gone. Nothing of the first issue is trusted.
-				_, live, e := m.reconsider(ctx, tx, &g)
+				cur, live, e := m.reconsider(ctx, tx, &g)
 				if e != nil {
 					return e
 				}
+				alg = cmp.Or(cur.idAlg, rs256)
 				if !live { // the family is dead: it is revoked, and the answer is a refusal that commits
 					refused = "invalid_grant"
 					_, e = tx.Exec(ctx, revokeFamily, g.family)
@@ -303,7 +310,10 @@ func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string,
 				}
 				aud = []string{resource}
 			}
-			p, e = m.insertPair(ctx, tx, g, aud)
+			if p, e = m.insertPair(ctx, tx, g, aud); e == nil && alg != "" && slices.Contains(p.scopes, "openid") {
+				p.family = g.family
+				p.id, e = m.refreshID(ctx, tx, g, alg)
+			}
 			return e
 		}
 		if !errors.Is(e, pgx.ErrNoRows) {
@@ -336,6 +346,28 @@ func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string,
 		return pair{}, "invalid_scope", nil
 	}
 	return p, refused, err
+}
+
+// refreshSidSQL reads, in the transaction of a refresh, the instant of its ID token and whether that token carries the sid of its family's code
+// ($1): the session record is not ended, its browser session is live (identity.session_live, $4 the idle limit), it is a session of the token's own
+// user ($2) and it already lists the client ($3). A refresh never appends to clients: after the session ended its ID token has no sid.
+// Law: Logout.refresh_survives_end, Logout.refresh_after_end_no_sid, Logout.refresh_appends_nothing
+const refreshSidSQL = `SELECT now(), EXISTS (SELECT 1 FROM sessions s JOIN token b ON b.session_id = s.id AND b.kind = 'browser'
+	WHERE s.id = NULLIF($1, '')::uuid AND s.deleted_at IS NULL AND s.user_id = $2::uuid AND $3 = ANY (string_to_array(coalesce(s.clients, ''), ' '))
+	  AND identity.session_live(b, $4))`
+
+// refreshID is what the ID token of a refresh of the client's family g says (OpenID Core 12.2): the subject, the client, the instant and the
+// methods of the login (never rewritten), no nonce, and the sid of the code only while refreshSidSQL says so. It is signed after the commit.
+func (m *Module) refreshID(ctx context.Context, tx pgx.Tx, g grant, alg string) (in idInput, err error) {
+	var listed bool
+	if err = tx.QueryRow(ctx, refreshSidSQL, g.sid, g.actor, g.client, m.idle(ctx)).Scan(&in.iat, &listed); err != nil {
+		return idInput{}, err
+	}
+	if listed {
+		in.sid = g.sid
+	}
+	in.sub, in.client, in.alg, in.authTime, in.amr = g.actor, g.client, alg, *g.authTime, g.amr
+	return in, nil
 }
 
 // oauthError answers as RFC 6749 §5.2 says.

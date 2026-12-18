@@ -28,14 +28,18 @@ func matchOffboard(_ context.Context, r z0.Request) []string {
 	return nil
 }
 
-// collect is the Func of the module's handler for an action of an administrator on a user (disable, end_sessions or factor_reset), run after its commit
+// collect is the Func of the module's handler: the delivery of a back-channel logout (deliverLogout), the notice of a removed passkey, and for an
+// action of an administrator on a user (disable, end_sessions or factor_reset), run after its commit
 // (at least once). The action ended its credentials AT the commit, by the marks every verifier reads (sessions_valid_after, factors_reset_at), and the
 // trigger users_cut_tokens revoked the tokens (and so ended the records of their sessions) in the same transaction; a factor reset deleted the factor,
 // its codes, the keys, the grants and the links in it too ([Module.resetFactor]). This only deletes the open codes under the marks, read now, never
 // from the event's action, so a repeated, late or reordered delivery removes only what is dead at that moment and a newer code stays.
 func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error {
-	if e.Resource == "passkey" {
+	switch {
+	case e.Resource == "passkey":
 		return m.passkeyRemoved(ctx, e)
+	case e.Resource == "session" && e.Action == logoutAction: // a row identity.session_ended wrote: no engine write of session comes here
+		return m.deliverLogout(ctx, e)
 	}
 	return z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		_, err := dtx.SQL().Exec(ctx, `DELETE FROM otp WHERE user_id = $1 AND used_at IS NULL AND created_at <= identity.cut('S', $1::uuid)`, e.RecordID)

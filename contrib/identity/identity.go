@@ -159,7 +159,9 @@ func (m *Module) plugin() z0.Plugin {
 		Name:    moduleName,
 		Schemas: m.Resources(), // the plugin declares its resources: the maker of a seed record is the plugin that declares the resource (an app that lists a type of them, or embeds it, replaces it)
 		// Func deletes the open codes an administrator's disable, end_sessions or factor_reset ended, after its commit (useractions.go), and tells the
-		// person a passkey they deleted (passkey.go); Match gives it those.
+		// person a passkey they deleted (passkey.go); Match gives it those. It also delivers the back-channel logouts (backchannel.go), whose rows the
+		// end of a session record writes itself (identity.session_ended): Resources names no session, so no engine write of one leaves a second
+		// row. One runner: a client that answers slowly holds it for at most the 5 s of a try.
 		Handler:      z0.Handler{Needs: m.needs(), Only: only, Confirms: slices.Concat(userConfirms, inviteOnly), Func: m.collect, Resources: []string{"user", "passkey"}, Match: matchOffboard},
 		OwnerKey:     ownerKey,
 		OwnerResolve: m.resolveOwner,

@@ -31,11 +31,12 @@ type bsession struct {
 	authTime time.Time
 	amr      []string
 	digest   string
+	session  string // the id of its session record: the sid of the ID tokens of the codes made from it
 }
 
 // browserSQL reads a browser session by its digest ($1): live (identity.session_live, $2 the idle limit in seconds), and whether its last use is a
 // minute old.
-const browserSQL = `SELECT t.actor_id::text, t.auth_time, t.amr, t.principal_kind, t.used_at IS NULL OR t.used_at < now() - interval '1 minute'
+const browserSQL = `SELECT t.actor_id::text, t.auth_time, t.amr, t.principal_kind, t.used_at IS NULL OR t.used_at < now() - interval '1 minute', coalesce(t.session_id::text, '')
 	FROM token t WHERE t.digest = $1 AND t.kind = 'browser' AND identity.session_live(t, $2)`
 
 // touchSQL writes the use of a browser session ($1 its digest) only while it is live under the idle limit ($2) read in the use's own transaction:
@@ -63,7 +64,7 @@ func (m *Module) browser(r *http.Request) (bs bsession, ok bool, err error) {
 	bs.digest = digestOf(ck.Value)
 	var kind, amr string
 	var stale bool
-	err = m.pool.QueryRow(ctx, browserSQL, bs.digest, m.idle(ctx)).Scan(&bs.actor, &bs.authTime, &amr, &kind, &stale)
+	err = m.pool.QueryRow(ctx, browserSQL, bs.digest, m.idle(ctx)).Scan(&bs.actor, &bs.authTime, &amr, &kind, &stale, &bs.session)
 	bs.amr = strings.Fields(amr)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bs, false, nil
@@ -166,7 +167,7 @@ func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, amr
 func browserLive(ctx context.Context, tx pgx.Tx, digest string, idle float64) (bs bsession, live bool, err error) {
 	var kind, amr string
 	var stale bool
-	err = tx.QueryRow(ctx, browserSQL, digest, idle).Scan(&bs.actor, &bs.authTime, &amr, &kind, &stale)
+	err = tx.QueryRow(ctx, browserSQL, digest, idle).Scan(&bs.actor, &bs.authTime, &amr, &kind, &stale, &bs.session)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return bs, false, nil
 	}

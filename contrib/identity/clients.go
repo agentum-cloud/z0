@@ -98,6 +98,8 @@ func (OAuthClient) Fields() []z0.Field {
 		z0.Enum("source").Values(sourceStatic, sourceAPI, sourceDynamic).Default(sourceAPI).Immutable().Comment("How the client was made: static by the operator, api through the API (written by the module, never by the request), dynamic by the client itself. A dynamic client never carries trusted or pkce_required false."),
 		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the module's own write; a registrant's rows leave it out."),
 		z0.Enum("signup").Values(modeClosed, modeInvitation, modeOpen).Optional().Filter().Comment("What a sign-in through this client may do for a person with no account: closed admits nothing, invitation admits the accept of an invitation, open admits that and a sign-up. Required at a create, with no default: the admin (or the deploy) picks it; a registrant's rows admit closed only. A registered client has none, which admits nothing; clearing it fails closed."),
+		z0.String("backchannel_logout_uri").MaxLen(maxLogoutURI).Optional().Comment("Where the provider posts a logout token when a browser session the client got an ID token of ends (OpenID Connect Back-Channel Logout 1.0): an absolute https address on port 443, with no fragment and no user."),
+		z0.Bool("backchannel_logout_session_required").Optional().Comment("The client asks that its logout tokens carry sid (Back-Channel Logout 2.2): every logout token of this provider does."),
 	}
 }
 
@@ -176,6 +178,11 @@ func (o OAuthClient) Hook() z0.Hook {
 		}
 		if a, _ := rec["id_token_alg"].(string); a != "" && o.algs != nil && !slices.Contains(o.algs, a) {
 			return z0.FieldError{Field: "/id_token_alg", Code: "unsupported_alg", Detail: "the module signs ID tokens with " + strings.Join(o.algs, ", ") + " only (never none or an HMAC)"}
+		}
+		if u, _ := rec["backchannel_logout_uri"].(string); u != "" {
+			if err := checkLogoutURI(u, "443"); err != nil {
+				return z0.FieldError{Field: "/backchannel_logout_uri", Code: "invalid_client_metadata", Detail: err.Error()}
+			}
 		}
 		return nil
 	}

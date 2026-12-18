@@ -586,9 +586,9 @@ func TestDisabledAndDeletedUsers(t *testing.T) {
 	_, err := m.Verify(ctx, acc)
 	refused(t, err, "a soft-deleted user")
 	// a record names its user by a foreign key, NO ACTION: an erase takes the rows that name it first (core's retention erases them in its
-	// windows, a token's no longer than its user's)
+	// windows, a token's no longer than its user's), and a session record only once it has ended (session_kept)
 	for _, q := range []string{`DELETE FROM token WHERE actor_id = $1`, `DELETE FROM password WHERE user_id = $1`, `DELETE FROM otp WHERE user_id = $1`,
-		`DELETE FROM sessions WHERE user_id = $1`, `DELETE FROM api_keys WHERE actor_id = $1`} {
+		`UPDATE sessions SET deleted_at = now() WHERE user_id = $1 AND deleted_at IS NULL`, `DELETE FROM sessions WHERE user_id = $1`, `DELETE FROM api_keys WHERE actor_id = $1`} {
 		if _, err := pool.Exec(ctx, q, id); err != nil {
 			t.Fatal(err)
 		}

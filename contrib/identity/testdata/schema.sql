@@ -84,6 +84,7 @@ CREATE TABLE "sessions" (
   "amr" text NULL,
   "last_used_at" timestamptz NULL,
   "expires_at" timestamptz NULL,
+  "clients" text NULL,
   "user_id" uuid NOT NULL,
   PRIMARY KEY ("id")
 );
@@ -204,6 +205,8 @@ CREATE TABLE "oauth_clients" (
   "source" text NOT NULL,
   "resource" text NULL,
   "signup" text NULL,
+  "backchannel_logout_uri" text NULL,
+  "backchannel_logout_session_required" boolean NULL,
   "actor_id" uuid NULL,
   PRIMARY KEY ("id")
 );
@@ -303,6 +306,7 @@ CREATE TABLE "client_metadata" (
   "expires_at" timestamptz NOT NULL,
   "stale_until" timestamptz NOT NULL,
   "failed_at" timestamptz NULL,
+  "backchannel_logout_uri" text NULL,
   "requester" text NULL,
   PRIMARY KEY ("id")
 );
@@ -370,6 +374,7 @@ CREATE TABLE "token" (
   "code_challenge" text NULL,
   "nonce" text NULL,
   "attempts" bigint NOT NULL DEFAULT 0,
+  "sid" text NULL,
   "actor_id" uuid NOT NULL,
   "session_id" uuid NULL,
   "grant_id" uuid NULL,
@@ -1593,3 +1598,33 @@ END $$;
 
 CREATE OR REPLACE TRIGGER oauth_grants_revoked BEFORE UPDATE OF deleted_at ON public.oauth_grants FOR EACH ROW
   WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION identity.grant_revoked();
+
+-- session_ended: the end of a session record (deleted_at from NULL to set, whoever writes it: core's delete, the prune, session_settle and every
+-- write it follows, the cascade of the user's delete) leaves, in the ending transaction, one delivery row of OpenID Connect Back-Channel Logout for
+-- each client of the record's clients that has a backchannel_logout_uri then: for the handler identity, the action backchannel_logout, the
+-- session as record_id and only the client and the user as tags (the delivery reads the address again and signs the logout token then). A plain
+-- INSERT: nothing of z0_outbox is read, so no SERIALIZABLE end takes a predicate lock on it (RT44); the edge in WHEN writes a record's rows once.
+-- Law: Logout.logout_once_per_end
+CREATE OR REPLACE FUNCTION identity.session_ended() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO public.z0_outbox (id, handler, resource, record_id, op, version, actor, created_at, status, attempts, due_at, action, tags)
+    SELECT gen_random_uuid(), 'identity', 'session', NEW.id, 'delete', NEW.version, NULLIF(current_setting('z0.actor', true), ''), now(), 'pending', 0, now(),
+      'backchannel_logout', ARRAY[c, NEW.user_id::text]
+    FROM unnest(string_to_array(NEW.clients, ' ')) AS c
+    WHERE EXISTS (SELECT 1 FROM public.oauth_clients o WHERE o.client_id = c AND o.deleted_at IS NULL AND o.backchannel_logout_uri IS NOT NULL)
+       OR EXISTS (SELECT 1 FROM public.client_metadata d WHERE d.url = c AND d.deleted_at IS NULL AND d.backchannel_logout_uri IS NOT NULL);
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE TRIGGER sessions_ended AFTER UPDATE OF deleted_at ON public.sessions FOR EACH ROW
+  WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION identity.session_ended();
+
+-- session_kept: a session record leaves the table only once it has ended: its end is what tells its clients (session_ended), so a record that has
+-- not ended is never removed with no delivery row (core's erase and a purge take ended records only).
+-- Law: Logout.logout_once_per_end
+CREATE OR REPLACE FUNCTION identity.session_kept() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'identity: a session record that has not ended is not removed' USING ERRCODE = 'Z0I04';
+END $$;
+
+CREATE OR REPLACE TRIGGER sessions_kept BEFORE DELETE ON public.sessions FOR EACH ROW WHEN (OLD.deleted_at IS NULL) EXECUTE FUNCTION identity.session_kept();

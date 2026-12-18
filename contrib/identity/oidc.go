@@ -10,7 +10,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -25,7 +24,8 @@ import (
 )
 
 // OpenID Connect on top of the code grant: the ID token, /userinfo and the parameters of the authorization request that only OpenID defines
-// (prompt, max_age, id_token_hint, nonce). The ID token is made at the token endpoint when the scope openid was granted; refresh makes none.
+// (prompt, max_age, id_token_hint, nonce). The ID token is made at the token endpoint when the scope openid was granted: at the redemption of a
+// code and at each refresh of its family (OpenID Core 12.2).
 const (
 	userinfoPath       = "/userinfo"
 	openidMetadataName = "/.well-known/openid-configuration"
@@ -51,7 +51,7 @@ type idToken struct {
 	AtHash   string   `json:"at_hash"`
 	AMR      []string `json:"amr,omitempty"`
 	ACR      string   `json:"acr,omitempty"`
-	Sid      string   `json:"sid"`
+	Sid      string   `json:"sid,omitempty"`
 }
 
 // acrOf is the acr of a login whose methods are amr: acrMFA when it was multi-factor, none otherwise.
@@ -62,17 +62,13 @@ func acrOf(amr []string) string {
 	return ""
 }
 
-// sessionID is the sid of an ID token: one browser session, named by its user and the instant of its login to the microsecond (auth_time in
-// the token has whole seconds, which two logins can share). Every code of a session carries that instant, so nothing more is stored.
-func sessionID(sub string, authTime time.Time) string {
-	return atHash(fmt.Sprint(sub, " ", authTime.UnixMicro()))
-}
-
-// idInput is what the redemption of a code knows. iat is the database clock of the redemption, the same clock as auth_time.
+// idInput is what the redemption of a code, or a refresh of its family, knows. iat is the database clock of the transaction that issued, the
+// same clock as auth_time. sid is the id of the session record of the browser session the code was made from, listed with the client in that
+// transaction (Logout.issued_sid_listed); "" for a refresh after that session ended, whose token carries no sid (Logout.refresh_after_end_no_sid).
 type idInput struct {
-	sub, client, nonce, access, alg string
-	authTime, iat                   time.Time
-	amr                             []string
+	sub, client, nonce, access, alg, sid string
+	authTime, iat                        time.Time
+	amr                                  []string
 }
 
 // atHash is OpenID Core 3.1.3.6: the left half of the SHA-256 of the access token (RS256 and ES256 both hash with SHA-256), base64url.
@@ -84,10 +80,10 @@ func atHash(access string) string {
 // idClaims makes the claims of the ID token of in. ttl is its lifetime.
 func idClaims(issuer string, in idInput, ttl time.Duration) ([]byte, error) {
 	return json.Marshal(idToken{Iss: issuer, Sub: in.sub, Aud: in.client, Exp: in.iat.Add(ttl).Unix(), Iat: in.iat.Unix(), AuthTime: in.authTime.Unix(),
-		Nonce: in.nonce, AtHash: atHash(in.access), AMR: in.amr, ACR: acrOf(in.amr), Sid: sessionID(in.sub, in.authTime)})
+		Nonce: in.nonce, AtHash: atHash(in.access), AMR: in.amr, ACR: acrOf(in.amr), Sid: in.sid})
 }
 
-// issueID signs the ID token of a code redemption with the algorithm of the client (RS256 when it registered none).
+// issueID signs the ID token of a code redemption or a refresh with the algorithm of the client (RS256 when it registered none).
 func (m *Module) issueID(ctx context.Context, in idInput) (string, error) {
 	claims, err := idClaims(m.cfg.Issuer, in, m.prov.idToken.Get(ctx))
 	if err != nil {

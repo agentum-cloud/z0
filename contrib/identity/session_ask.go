@@ -46,8 +46,12 @@ func (Session) Fields() []z0.Field {
 		z0.String("amr").MaxLen(100).Generated().Comment("The methods of the login, separated by spaces (RFC 8176), as the newest token of the family says."),
 		z0.Time("last_used_at").Generated().Comment("When the session was made."),
 		z0.Time("expires_at").Generated().Comment("When the family's tokens end: the longest of them at the login, raised by each refresh to the end of its new token, lowered to the instant the last live token is revoked."),
+		z0.String("clients").MaxLen(maxClientsList).Generated().Comment("Of a browser session: the OAuth clients given an ID token whose sid is this session, by their client_id, separated by spaces, each once. Each of them that has a backchannel_logout_uri is told when the session ends (OpenID Connect Back-Channel Logout)."),
 	}
 }
+
+// maxClientsList is the stated bound of a session's clients: the list grows only by a code the person redeems for a client they consented to.
+const maxClientsList = 16000
 
 // Edges: user is the account the login is for (the column user_id). A delete of the user deletes its records, each judged by the rows of
 // session (the rule ends-with-user of the seed): the cascade of a user's delete ends the family of every login of the user.

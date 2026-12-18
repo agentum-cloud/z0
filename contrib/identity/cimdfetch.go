@@ -21,8 +21,9 @@ import (
 	"unicode"
 )
 
-// The fetch of a client metadata document is the one place where the provider makes a request to an address a stranger chose, so it is the
-// one place with its own rules (draft-ietf-oauth-client-id-metadata-document 6, 10.7, 10.11; ASVS V1.3.6): https on port 443 only; every
+// The fetch of a client metadata document and the post of a logout token to a client's backchannel_logout_uri (backchannel.go) are the two
+// requests the provider makes to an address a stranger chose, and both go through the one client of this file (fetcher.client), with its own
+// rules (draft-ietf-oauth-client-id-metadata-document 6, 10.7, 10.11; ASVS V1.3.6; round table 102, H3): https on port 443 only; every
 // address the name resolves to is checked, and the connection is made to the checked address, which is checked again by the dialer at the
 // moment of the connect (a name cannot change its answer between the check and the connection); no redirect is followed; no proxy, no cookie, no
 // credential; at most maxDocBytes read; one total time limit; a User-Agent that names no operator.
@@ -216,4 +217,24 @@ func (f *fetcher) get(ctx context.Context, rawURL string) ([]byte, cacheDirectiv
 		return nil, cacheDirectives{}, terminal("the document is longer than %d bytes", maxDocBytes)
 	}
 	return body, parseCacheControl(resp.Header.Get("Cache-Control")), nil
+}
+
+// post sends form to rawURL (the caller has checked its shape with checkLogoutURI) by the same client as get, as
+// application/x-www-form-urlencoded, and answers the status: a redirect is a status like any other, never followed, and at most maxDocBytes of
+// the answer are read. The error of a request that did not get an answer says no address (it is stored as the row's last error).
+// Law: Logout.dial_only_public
+func (f *fetcher) post(ctx context.Context, rawURL string, form url.Values) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, strings.NewReader(form.Encode())) // #nosec G704 -- checked by checkLogoutURI; the dialer refuses every non-public address
+	if err != nil {
+		return 0, errors.New("the address is not valid")
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded") // Back-Channel Logout 2.5
+	req.Header.Set("User-Agent", "z0-identity-backchannel-logout")
+	resp, err := f.client().Do(req) // #nosec G704 -- the connection goes to an address checked after DNS by the dialer, and a redirect is never followed
+	if err != nil {
+		return 0, errors.New("the logout token could not be posted")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDocBytes))
+	return resp.StatusCode, nil
 }

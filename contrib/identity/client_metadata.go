@@ -37,6 +37,7 @@ func (ClientMetadata) Fields() []z0.Field {
 		z0.Time("expires_at").Comment("When the cache ends the use without a fetch."),
 		z0.Time("stale_until").Comment("When the row stops being served at all (a document that cannot be fetched is used until then)."),
 		z0.Time("failed_at").Optional().Comment("When the last fetch failed for a reason of the server of the document; none when it succeeded."),
+		z0.String("backchannel_logout_uri").MaxLen(maxLogoutURI).Optional().Comment("The backchannel_logout_uri of the document as last accepted: where a logout token of the client is posted."),
 		z0.String("requester").Digest("").HookSet().Comment("The SHA-256, in hex, of the key of the address (an IPv4 address, an IPv6 /64) whose request caused the fetch: the limit on the rows one address may have. It pseudonymises the address: not keyed, it is reversed by trying every address."),
 	}
 }

@@ -213,10 +213,14 @@ func ParseJWK(b []byte) (Public, error) {
 // privateMembers are the members of a JWK that hold a private or a secret key.
 var privateMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
 
-// RSAKey is the RSA public key of a modulus and an exponent: at least 2048 bits, an exponent that is odd and at least 3.
+// RSAKey is the RSA public key of a modulus and an exponent: at least 2048 bits, an exponent that is odd and at least 3, each written in the
+// fewest octets that hold it (no leading zero octet: RFC 7518 section 6.3.1.1 for a JWK, RFC 8230 section 4 for a COSE key).
 func RSAKey(n, e []byte) (*rsa.PublicKey, error) {
 	if len(n) == 0 || len(e) == 0 || len(e) > 4 || new(big.Int).SetBytes(n).BitLen() < 2048 {
 		return nil, errors.New("jose: an RSA key under 2048 bits")
+	}
+	if n[0] == 0 || e[0] == 0 {
+		return nil, errors.New("jose: an RSA modulus or exponent with a leading zero octet")
 	}
 	ev := new(big.Int).SetBytes(e).Int64()
 	if ev < 3 || ev > math.MaxInt32 || ev%2 == 0 {

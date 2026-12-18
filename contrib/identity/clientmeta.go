@@ -26,6 +26,8 @@ type regMeta struct {
 	grantTypes []string
 	appType    string
 	idAlg      string // id_token_signed_response_alg: empty is RS256
+	logoutURI  string // backchannel_logout_uri (Back-Channel Logout 2.2): empty for none
+	sidNeeded  bool   // backchannel_logout_session_required: every logout token carries sid anyway
 }
 
 // metaError is a refusal with its RFC 7591 3.2.2 code: invalid_redirect_uri or invalid_client_metadata.
@@ -192,6 +194,25 @@ func (m *Module) checkMeta(doc map[string]any, cimd bool) (rm regMeta, _ *metaEr
 			return rm, bad("invalid_client_metadata", "id_token_signed_response_alg is an algorithm this server signs ID tokens with (RS256 for a client metadata document)")
 		}
 		rm.idAlg = s
+	}
+	// Back-Channel Logout 2.2: an absolute https address with no fragment, on the one port the delivery's dialer connects to (BCL-8: refused here
+	// rather than accepted and never delivered); a session_required that is no boolean is refused, a true one changes nothing (every token has sid)
+	if v, ok := doc["backchannel_logout_uri"]; ok && v != nil {
+		s, isStr := v.(string)
+		if !isStr {
+			return rm, bad("invalid_client_metadata", "backchannel_logout_uri is a string")
+		}
+		if err := checkLogoutURI(s, m.fetch.port); err != nil {
+			return rm, bad("invalid_client_metadata", "backchannel_logout_uri: %s", err.Error())
+		}
+		rm.logoutURI = s
+	}
+	if v, ok := doc["backchannel_logout_session_required"]; ok && v != nil {
+		b, isBool := v.(bool)
+		if !isBool {
+			return rm, bad("invalid_client_metadata", "backchannel_logout_session_required is a boolean")
+		}
+		rm.sidNeeded = b
 	}
 	if !slices.Contains(grants, "refresh_token") { // no refresh grant: a refresh token is issued only with offline_access (S1b), which the client does not get
 		rm.scopes = slices.DeleteFunc(rm.scopes, func(s string) bool { return s == "offline_access" })

@@ -405,7 +405,7 @@ func TestTheIssueAtRepeatableReadIsWriteSkew(t *testing.T) {
 	who := z0.Principal{Actor: uid, Kind: z0.KindPerson, Claims: map[string]any{"amr": []string{"pwd"}, "auth_time": time.Now().Unix()}}
 	race := func(iso pgx.TxIsoLevel) error {
 		exec(t, pool, `UPDATE login_identities SET deleted_at = NULL WHERE user_id = $1`, uid)
-		exec(t, pool, `DELETE FROM sessions WHERE user_id = $1`, uid)
+		exec(t, pool, `UPDATE sessions SET deleted_at = now() WHERE user_id = $1 AND deleted_at IS NULL`, uid) // ended, never removed live (session_kept)
 		tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: iso})
 		if err != nil {
 			t.Fatal(err)

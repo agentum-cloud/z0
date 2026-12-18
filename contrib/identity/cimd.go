@@ -193,7 +193,7 @@ func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) 
 	}
 	rj, _ := json.Marshal(rm.redirects)
 	scopes := strings.Join(rm.scopes, " ")
-	pj := jsonList(rm.postLogout)              // where a logout may return is no part of what a consent was given to: a change revokes nothing
+	pj := jsonList(rm.postLogout)              // where a logout may return, or is told, is no part of what a consent was given to: a change revokes nothing
 	changed := func(tx pgx.Tx) (bool, error) { // what the client may do changed: the consents were given to another document
 		var oldRedirects []byte
 		var oldScopes string
@@ -211,12 +211,12 @@ func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) 
 		if _, err := tx.Exec(ctx, `UPDATE client_metadata SET deleted_at = NULL, deleted_by = NULL WHERE url = $1 AND deleted_at IS NOT NULL`, id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO client_metadata (id, version, created_at, updated_at, url, name, redirect_uris, scopes, fetched_at, expires_at, stale_until, requester, post_logout_redirect_uris)
-			VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, now(), now() + make_interval(secs => $5), now() + make_interval(secs => $6), $7, $8::jsonb)
+		_, err := tx.Exec(ctx, `INSERT INTO client_metadata (id, version, created_at, updated_at, url, name, redirect_uris, scopes, fetched_at, expires_at, stale_until, requester, post_logout_redirect_uris, backchannel_logout_uri)
+			VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, now(), now() + make_interval(secs => $5), now() + make_interval(secs => $6), $7, $8::jsonb, NULLIF($9, ''))
 			ON CONFLICT (url) WHERE deleted_at IS NULL DO UPDATE SET name = EXCLUDED.name, redirect_uris = EXCLUDED.redirect_uris, scopes = EXCLUDED.scopes,
 			  fetched_at = EXCLUDED.fetched_at, expires_at = EXCLUDED.expires_at, stale_until = EXCLUDED.stale_until, failed_at = NULL, post_logout_redirect_uris = EXCLUDED.post_logout_redirect_uris,
-			  version = client_metadata.version + 1, updated_at = now()`,
-			id, rm.name, string(rj), scopes, ttl.Seconds(), stale.Seconds(), who, pj)
+			  backchannel_logout_uri = EXCLUDED.backchannel_logout_uri, version = client_metadata.version + 1, updated_at = now()`,
+			id, rm.name, string(rj), scopes, ttl.Seconds(), stale.Seconds(), who, pj, rm.logoutURI)
 		return err
 	})
 }

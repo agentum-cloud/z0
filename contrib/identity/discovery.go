@@ -81,6 +81,8 @@ func (m *Module) metadata(ctx context.Context) []byte {
 		// RFC 9470 6.2: the one acr a login meets; a provider always has the key encryption key its factor needs (New refuses an Issuer without one)
 		"acr_values_supported":       []string{acrMFA},
 		"claims_parameter_supported": false, "request_parameter_supported": false, "request_uri_parameter_supported": false,
+		// Back-Channel Logout 2.1: a client may register a backchannel_logout_uri, and every logout token carries sid
+		"backchannel_logout_supported": true, "backchannel_logout_session_supported": true,
 	}
 	if m.reg.dcr.Get(ctx) {
 		doc["registration_endpoint"] = origin + registerPath

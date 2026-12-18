@@ -205,7 +205,7 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 	clientToken := func(c cfx, uid, grantID, clientRow string) func(context.Context, pgx.Tx) error {
 		return func(ctx context.Context, tx pgx.Tx) error {
 			_, digest := newToken(prefixAccess)
-			return wrote(tx.Exec(ctx, insClientAccess, digest, newUUID(), uid, orNull(grantID), orNull(clientRow), "notes:read", apiRes, nil, "pwd", 60.0, "person", "", c.id, z0.At(ctx)))
+			return wrote(tx.Exec(ctx, insClientAccess, digest, newUUID(), uid, orNull(grantID), orNull(clientRow), "notes:read", apiRes, nil, "pwd", 60.0, "person", "", c.id, z0.At(ctx), ""))
 		}
 	}
 	liveOf := func(t *testing.T, pool *pgxpool.Pool, table, col, id string) func() int {
@@ -398,6 +398,7 @@ func TestEveryRuleRaisesItsOwnCode(t *testing.T) {
 		{ruleKeyAtCut, `UPDATE users SET credentials_changed_at = now() WHERE id = '` + uid + `'`, key(minter, "now() - interval '1 hour'")},
 		{ruleLastSignIn, `INSERT INTO passkeys (id, version, created_at, updated_at, name, user_id) VALUES (gen_random_uuid(), 1, now(), now(), 'p', '` + uid + `');
 			DELETE FROM password WHERE user_id = '` + uid + `'`, `UPDATE passkeys SET deleted_at = now() WHERE user_id = '` + uid + `'`},
+		{ruleSessionKept, "", `DELETE FROM sessions WHERE user_id = '` + uid + `' AND deleted_at IS NULL`}, // the login's record, live
 		{ruleKeyDeleted, "", `DELETE FROM signing_keys WHERE status = 'active'`},
 		{ruleKeySoftDelete, "", `UPDATE signing_keys SET deleted_at = now() WHERE status = 'active'`},
 		{ruleKeyShape, "", `UPDATE signing_keys SET status = 'lost' WHERE status = 'active'`},

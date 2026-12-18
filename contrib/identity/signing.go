@@ -598,14 +598,15 @@ func keysIn(ctx context.Context, tx pgx.Tx) ([]jose.Public, error) {
 }
 
 // Sign makes the compact JWS of claims (JSON) with the active key of the first signing algorithm. typ is required and is the application's own
-// (at+jwt, for example): JWT, and no typ, are refused, because JWT is the typ of the module's ID tokens and no application token may pass for one
-// (RFC 8725 3.12). The key is read from its row at each call (no write), opened with the key encryption key, and kept in memory by kid.
+// (at+jwt, for example): JWT, logout+jwt and no typ are refused, because JWT is the typ of the module's ID tokens and logout+jwt of its logout
+// tokens, and no application token may pass for one (RFC 8725 3.12). The key is read from its row at each call (no write), opened with the key
+// encryption key, and kept in memory by kid.
 func (m *Module) Sign(ctx context.Context, claims []byte, typ string) (string, error) {
 	if !m.provider() {
 		return "", errNoProvider
 	}
-	if t := strings.TrimPrefix(strings.ToLower(typ), "application/"); t == "" || t == "jwt" {
-		return "", errors.New("identity: an application token needs a typ of its own (at+jwt, for example): JWT is the ID token's")
+	if t := strings.TrimPrefix(strings.ToLower(typ), "application/"); t == "" || t == "jwt" || t == logoutTyp {
+		return "", errors.New("identity: an application token needs a typ of its own (at+jwt, for example): JWT is the ID token's, logout+jwt the logout token's")
 	}
 	return m.signWith(ctx, m.algs()[0], claims, typ)
 }

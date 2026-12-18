@@ -97,6 +97,9 @@ func (m *Module) register(w http.ResponseWriter, r *http.Request) {
 	if rm.appType != "" {
 		out["application_type"] = rm.appType
 	}
+	if rm.logoutURI != "" {
+		out["backchannel_logout_uri"], out["backchannel_logout_session_required"] = rm.logoutURI, rm.sidNeeded
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Pragma", "no-cache") // Cache-Control: no-store is set by secure() on every route of the provider
 	w.WriteHeader(http.StatusCreated)
@@ -110,7 +113,11 @@ func registrationRecord(id string, rm regMeta) map[string]any {
 		redirects[i] = u
 	}
 	rec := map[string]any{"client_id": id, "name": rm.name, "redirect_uris": redirects, "allowed_scopes": strings.Join(rm.scopes, " "), "kind_ceiling": "agent",
-		"token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceDynamic, "id_token_alg": rm.idAlg}
+		"token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceDynamic, "id_token_alg": rm.idAlg,
+		"backchannel_logout_session_required": rm.sidNeeded}
+	if rm.logoutURI != "" {
+		rec["backchannel_logout_uri"] = rm.logoutURI
+	}
 	if rm.postLogout != nil {
 		l := make([]any, len(rm.postLogout))
 		for i, u := range rm.postLogout {

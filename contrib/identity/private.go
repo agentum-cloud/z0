@@ -67,6 +67,7 @@ func (t Token) Fields() []z0.Field {
 		z0.String("code_challenge").MaxLen(128).Optional(),
 		z0.String("nonce").MaxLen(512).Optional(),
 		z0.Int("attempts").Default(0),
+		z0.String("sid").MaxLen(36).Optional().Comment("Of a code and a client's family: the session record of the browser session the code was made from (the sid of the ID tokens), copied to every rotation. A value, not a parent: the end of that session ends no client token (Back-Channel Logout 2.7)."),
 	}
 }
 

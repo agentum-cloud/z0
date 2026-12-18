@@ -45,6 +45,8 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 		"claims_supported": `["sub","iss","aud","exp","iat","auth_time","nonce","at_hash","amr","acr","sid","email","email_verified"]`,
 		// RFC 9470 6.2, OIDC-Disc-3: the one acr a login can meet; a provider always has a KEK (New refuses an Issuer without one), which the factor needs
 		"acr_values_supported": `["http://schemas.openid.net/pape/policies/2007/06/multi-factor"]`,
+		// Back-Channel Logout 2.1 (row OIDC-BCL-2.1): a client may register a backchannel_logout_uri, and every logout token carries sid
+		"backchannel_logout_supported": `true`, "backchannel_logout_session_supported": `true`,
 	}
 	for k, v := range want {
 		if b, _ := json.Marshal(doc[k]); string(b) != v {

@@ -16,7 +16,8 @@ import (
 
 // Logout: the sign-out of the pages (POST /logout) and OpenID Connect RP-Initiated Logout 1.0 (GET and POST /end_session). Both end the BROWSER
 // session of the request and nothing else: no token of a client is revoked, because a client holds a refresh token only with offline_access,
-// which Back-Channel Logout 2.7 says a logout keeps.
+// which Back-Channel Logout 2.7 says a logout keeps. The end of the session's record tells each client listed in it that has a
+// backchannel_logout_uri (identity.session_ended, backchannel.go).
 const endSessionPath = "/end_session"
 
 // logoutParams are the members of a logout request this module reads (logout_hint and ui_locales are accepted and ignored).
@@ -30,9 +31,9 @@ type logoutReq struct {
 	trusted bool   // the client of to is the operator's own or trusted
 }
 
-// of says the hint names this very session: its user and its login.
+// of says the hint names this very session: its user and its session record (the sid of its ID tokens).
 func (l logoutReq) of(bs bsession) bool {
-	return l.sub == bs.actor && l.sid == sessionID(bs.actor, bs.authTime)
+	return l.sub == bs.actor && l.sid != "" && l.sid == bs.session
 }
 
 // dest is where the logout of this request may send the browser, empty for the module's own page: THE rule of every redirect of a logout.

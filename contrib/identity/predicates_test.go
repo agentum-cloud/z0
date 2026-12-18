@@ -599,7 +599,7 @@ func TestARefreshRacingARevokeEndsTheFamily(t *testing.T) {
 		var g grant
 		var at time.Time
 		var id, scopes, aud, amr string
-		if err = tx.QueryRow(ctx, rotateSQL, digestOf(refresh), "").Scan(&id, &g.family, &g.actor, &scopes, &aud, &at, &amr, &g.kind, &g.via, &g.client, &g.session); err != nil {
+		if err = tx.QueryRow(ctx, rotateSQL, digestOf(refresh), "").Scan(&id, &g.family, &g.actor, &scopes, &aud, &at, &amr, &g.kind, &g.via, &g.client, &g.session, &g.sid); err != nil {
 			return "", err
 		}
 		g.scopes, g.aud, g.amr, g.authTime = strings.Fields(scopes), strings.Fields(aud), strings.Fields(amr), &at
