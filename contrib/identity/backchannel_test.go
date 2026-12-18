@@ -43,7 +43,7 @@ type relyingParty struct {
 	posts  []rpPost
 }
 
-type rpPost struct{ token, path, contentType string }
+type rpPost struct{ token, path, contentType, userAgent string }
 
 func (rp *relyingParty) got() []rpPost {
 	rp.mu.Lock()
@@ -70,7 +70,7 @@ func newBCL(t *testing.T) *bclWorld {
 	rp.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		rp.mu.Lock()
-		rp.posts = append(rp.posts, rpPost{r.PostForm.Get("logout_token"), r.URL.Path, r.Header.Get("Content-Type")})
+		rp.posts = append(rp.posts, rpPost{r.PostForm.Get("logout_token"), r.URL.Path, r.Header.Get("Content-Type"), r.Header.Get("User-Agent")})
 		rp.mu.Unlock()
 		w.WriteHeader(int(rp.status.Load()))
 	}))
@@ -748,8 +748,8 @@ func TestALogoutTokenIsSignedAtEachTryAndPassesTheRPsChecks_Spec_OIDC_BCL_2_4_2_
 			t.Fatal("nothing was posted")
 		}
 		p := w.rp.got()[len(w.rp.got())-1]
-		if p.contentType != "application/x-www-form-urlencoded" || p.path != "/bcl" {
-			t.Errorf("posted as %q to %q", p.contentType, p.path)
+		if p.contentType != "application/x-www-form-urlencoded" || p.path != "/bcl" || p.userAgent != "z0-identity-backchannel-logout" { // a User-Agent that names no operator
+			t.Errorf("posted as %q to %q by %q", p.contentType, p.path, p.userAgent)
 		}
 		if !verifiedBy(t, w.m, p.token, "RS256") {
 			t.Fatal("the logout token does not verify with the JWKS")

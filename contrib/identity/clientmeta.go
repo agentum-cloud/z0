@@ -149,16 +149,8 @@ func (m *Module) checkMeta(doc map[string]any, cimd bool) (rm regMeta, _ *metaEr
 	if rm.appType == "web" && slices.ContainsFunc(rm.redirects, func(r string) bool { return !strings.HasPrefix(r, "https://") }) {
 		return rm, bad("invalid_redirect_uri", "a web client has https redirect addresses only")
 	}
-	if v := doc["post_logout_redirect_uris"]; v != nil {
-		if err := checkPostLogout(v, true); err != nil {
-			return rm, bad("invalid_client_metadata", "post_logout_redirect_uris: %s", err.Error())
-		}
-		for _, r := range v.([]any) {
-			rm.postLogout = append(rm.postLogout, r.(string))
-		}
-		if rm.appType == "web" && slices.ContainsFunc(rm.postLogout, func(r string) bool { return !strings.HasPrefix(r, "https://") }) {
-			return rm, bad("invalid_client_metadata", "a web client has https post_logout_redirect_uris only")
-		}
+	if err := m.logoutMeta(doc, &rm); err != nil {
+		return rm, err
 	}
 	// the name: plain text; shown only after the host of the client
 	if n, ok := doc["client_name"]; ok {
@@ -195,29 +187,46 @@ func (m *Module) checkMeta(doc map[string]any, cimd bool) (rm regMeta, _ *metaEr
 		}
 		rm.idAlg = s
 	}
-	// Back-Channel Logout 2.2: an absolute https address with no fragment, on the one port the delivery's dialer connects to (BCL-8: refused here
-	// rather than accepted and never delivered); a session_required that is no boolean is refused, a true one changes nothing (every token has sid)
+	if !slices.Contains(grants, "refresh_token") { // no refresh grant: a refresh token is issued only with offline_access (S1b), which the client does not get
+		rm.scopes = slices.DeleteFunc(rm.scopes, func(s string) bool { return s == "offline_access" })
+	}
+	return rm, nil
+}
+
+// logoutMeta reads the members of the two logouts into rm (its appType read already): post_logout_redirect_uris (RP-Initiated Logout 3.1, judged
+// as redirect_uris are, https only for a web client), backchannel_logout_uri (Back-Channel Logout 2.2: an absolute https address with no fragment
+// on the one port the delivery's dialer connects to; BCL-8: refused here rather than accepted and never delivered) and
+// backchannel_logout_session_required, a boolean (a true one changes nothing: every logout token has sid).
+func (m *Module) logoutMeta(doc map[string]any, rm *regMeta) *metaError {
+	if v := doc["post_logout_redirect_uris"]; v != nil {
+		if err := checkPostLogout(v, true); err != nil {
+			return bad("invalid_client_metadata", "post_logout_redirect_uris: %s", err.Error())
+		}
+		for _, r := range v.([]any) {
+			rm.postLogout = append(rm.postLogout, r.(string))
+		}
+		if rm.appType == "web" && slices.ContainsFunc(rm.postLogout, func(r string) bool { return !strings.HasPrefix(r, "https://") }) {
+			return bad("invalid_client_metadata", "a web client has https post_logout_redirect_uris only")
+		}
+	}
 	if v, ok := doc["backchannel_logout_uri"]; ok && v != nil {
 		s, isStr := v.(string)
 		if !isStr {
-			return rm, bad("invalid_client_metadata", "backchannel_logout_uri is a string")
+			return bad("invalid_client_metadata", "backchannel_logout_uri is a string")
 		}
 		if err := checkLogoutURI(s, m.fetch.port); err != nil {
-			return rm, bad("invalid_client_metadata", "backchannel_logout_uri: %s", err.Error())
+			return bad("invalid_client_metadata", "backchannel_logout_uri: %s", err.Error())
 		}
 		rm.logoutURI = s
 	}
 	if v, ok := doc["backchannel_logout_session_required"]; ok && v != nil {
 		b, isBool := v.(bool)
 		if !isBool {
-			return rm, bad("invalid_client_metadata", "backchannel_logout_session_required is a boolean")
+			return bad("invalid_client_metadata", "backchannel_logout_session_required is a boolean")
 		}
 		rm.sidNeeded = b
 	}
-	if !slices.Contains(grants, "refresh_token") { // no refresh grant: a refresh token is issued only with offline_access (S1b), which the client does not get
-		rm.scopes = slices.DeleteFunc(rm.scopes, func(s string) bool { return s == "offline_access" })
-	}
-	return rm, nil
+	return nil
 }
 
 // jsonList is a list of strings as a JSON array, never null.

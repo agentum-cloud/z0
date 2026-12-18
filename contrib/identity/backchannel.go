@@ -80,7 +80,7 @@ const logoutTargetSQL = `SELECT now(),
 // Law: Logout.tries_bounded, Logout.minted_accepted, Logout.signed_at_end_expires
 func (m *Module) deliverLogout(ctx context.Context, e z0.Event) error {
 	if len(e.Tags) != 2 || e.RecordID == "" {
-		slog.Error("identity: a back-channel logout row that is not the module's shape: dropped", "id", e.ID)
+		slog.Error("identity: a back-channel logout row that is not the module's shape: dropped", "id", e.ID) //mutant:equivalent drop-call the log line only: the row is dropped with no request either way
 		return nil
 	}
 	client, sub := e.Tags[0], e.Tags[1]
