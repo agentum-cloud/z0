@@ -274,9 +274,12 @@ func (SigningHorizon) Fields() []z0.Field {
 	}
 }
 
+// scopeLen is the length of the declared scopes joined by spaces: what a login stores, and what a client that asks no scope holds.
+func (m *Module) scopeLen() int { return len(strings.Join(m.declaredScopes(), " ")) }
+
 // privateSchemas are the Private resources of the module: the provider's three only with it.
 func (m *Module) privateSchemas() []z0.Interface {
-	n := len(strings.Join(m.declaredScopes(), " "))
+	n := m.scopeLen()
 	out := []z0.Interface{Token{provider: m.provider(), scopeLen: n}, OTP{}, MFA{}, Recovery{}, Password{}, Attempt{}, ProofUsed{}, PasskeyCredential{}, PasskeyChallenge{}}
 	if m.provider() {
 		out = append(out, AuthRequest{scopeLen: n}, Registration{}, SigningHorizon{})

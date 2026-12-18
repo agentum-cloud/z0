@@ -21,20 +21,23 @@ import (
 // address that caused the fetch, keyOf) is a Digest the module sets: no answer, event or audit row holds it. It pseudonymises the address and does no
 // more: a plain SHA-256, not keyed, of a key drawn from a small space (2^32 IPv4 addresses, the /64 of an IPv6 one), so a reader of the column or a
 // dump finds the address by trying every candidate. Who reads and who evicts is for the rows of the policy.
-type ClientMetadata struct{ z0.Schema }
+type ClientMetadata struct {
+	z0.Schema
+	scopeLen int // as Token's: a document that asks no scope holds every declared one, so the bound of `scopes` is never below their length
+}
 
 // Plural: the resource is the cache of many documents, and "metadata" has no plural.
 func (ClientMetadata) Plural() string { return "client_metadata" }
 
 // Fields of a cache row: url is the client_id of the document. Every other member is the module's (its fetch writes it, and no write of the API
 // reaches it: metadataOnly), so the columns keep the NOT NULL the cache has always had.
-func (ClientMetadata) Fields() []z0.Field {
+func (c ClientMetadata) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("url").MaxLen(255).Unique().Immutable().Comment("The address of the document: the client_id of the client, as a Client Identifier URL."),
 		z0.String("name").MaxLen(100).Comment("What the consent page calls the client: the client_name of the document."),
 		z0.JSON("redirect_uris").Comment("The redirect addresses of the document as last accepted: a document that returns is compared with them."),
 		z0.JSON("post_logout_redirect_uris").Comment("The addresses a logout the client asked for may return to, as last accepted."),
-		z0.String("scopes").MaxLen(2000).Comment("The scopes of the document as last accepted, separated by spaces."),
+		z0.String("scopes").MaxLen(listMax(c.scopeLen)).Comment("The scopes of the document as last accepted, separated by spaces."),
 		z0.Time("fetched_at").Comment("When the document was fetched last: the last use of the row."),
 		z0.Time("expires_at").Comment("When the cache ends the use without a fetch."),
 		z0.Time("stale_until").Comment("When the row stops being served at all (a document that cannot be fetched is used until then)."),

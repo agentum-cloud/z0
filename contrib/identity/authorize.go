@@ -584,19 +584,19 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 	who.Kind = kind
 	op := z0.OpCreate
 	err := z0.Do(ctx, z0.AsHandlerFor(m.self, who), func(tx z0.Tx) error {
-		// the client is read live, in this transaction (a client's row is a Hook-ended record: the delete of the client ends every grant it can see, and a
-		// consent racing it conflicts with it at SERIALIZABLE and runs again, finding the client gone); a document client is no row
-		edge := ""
-		if c.source != sourceCIMD {
-			switch cl, found, err := readClient(tx.Context(), tx.SQL(), clientID); {
-			case err != nil:
-				return err
-			case !found:
-				return errNotAllowed
-			default:
-				edge = cl.row
-			}
+		// the client is read live, in this transaction: a client's row (a Hook-ended record: the delete of the client ends every grant it can see), or
+		// a document client's live cache row (the cache's drop erases a row no grant stands on). A consent racing either conflicts with it at
+		// SERIALIZABLE (it reads the target, the drop reads the grants) and runs again, finding the client gone: never a grant without its client
+		// Law: Reference.write_skew_breaks_inv
+		cl, found, err := m.client(tx.Context(), tx.SQL(), clientID)
+		switch {
+		case err != nil:
+			return err
+		case !found:
+			return errNotAllowed
 		}
+		edge := cl.row // "" for a document client: no row of oauth_clients
+
 		if err := refuseAtCut(tx, actor); err != nil { // a create or a widen at or below the cut: it could never act
 			return err
 		}
@@ -628,7 +628,7 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 			_, err := tx.Action("oauth_grant", gid, "widen", rec)
 			return err
 		}
-		_, err := tx.Create("oauth_grant", rec)
+		_, err = tx.Create("oauth_grant", rec)
 		return err
 	})
 	if errors.Is(err, z0.ErrForbidden) || errors.Is(err, z0.ErrNotFound) {

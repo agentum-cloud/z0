@@ -360,7 +360,7 @@ const oldestDocument = `DELETE FROM client_metadata WHERE id = (SELECT c.id FROM
 // storeDocument runs, as the module itself (z0.AsHandler), the change of a client's cache row in ONE transaction: changed says whether the consents
 // given to the client end, and then every grant of it ends ([endGrants]: the engine's set delete, whatever their number), every token that carries
 // its client_id is revoked, and store writes the row through core. A refusal of the rows (of the cache row's write, or of a grant's delete) or a grant
-// they hide is an ERROR (it matches z0.ErrForbidden or z0.ErrNotFound) and is logged: nothing is written, the grants and their tokens are still live,
+// or cache row they hide is an ERROR (it matches z0.ErrForbidden or z0.ErrNotFound) and is logged: nothing is written, the grants and their tokens are still live,
 // and the document is not stored.
 func (m *Module) storeDocument(ctx context.Context, id string, changed func(pgx.Tx) (bool, error), store func(z0.Tx) error) error {
 	err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
@@ -380,8 +380,8 @@ func (m *Module) storeDocument(ctx context.Context, id string, changed func(pgx.
 		return store(tx)
 	}, z0.RetryFor(startupBudget)) // the deletes of many grants take seconds on a loaded machine, and core's 2 s lets one clash end them: a bound, not a wait
 	switch {
-	case errors.Is(err, z0.ErrNotFound): // z0 logs a refusal; a row that hides the grant from the module is told here
-		slog.Error("identity: the rows of oauth_grant hide a grant from the module, so it was not ended", "module", moduleName, "resource", "oauth_grant", "op", z0.OpDelete)
+	case errors.Is(err, z0.ErrNotFound): // z0 logs a refusal; a row that hides a record the transaction writes from the module is told here
+		slog.Error("identity: the rows hide from the module a grant of the client (oauth_grant) or its cache row (client_metadata), so nothing was written", "module", moduleName, "client_id", id, "error", err)
 		fallthrough
 	case errors.Is(err, z0.ErrForbidden):
 		return fmt.Errorf("identity: the client's document was NOT stored, and its grants, if it changed, were NOT ended: they and their tokens are still live: %w", err)

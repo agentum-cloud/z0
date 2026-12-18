@@ -53,8 +53,14 @@ func (a *asker) MayManage(_ context.Context, who z0.Principal, _ z0.Op, _ map[st
 // pm starts a provider module over a fresh database with a double that lets persons consent.
 func pm(t *testing.T) (*Module, *pgxpool.Pool, *asker) {
 	t.Helper()
+	return pmWith(t, "notes:read", "notes:write")
+}
+
+// pmWith is pm with the scopes the module declares.
+func pmWith(t *testing.T, scopes ...string) (*Module, *pgxpool.Pool, *asker) {
+	t.Helper()
 	pool := newDB(t, nil)
-	m := provider(t, pool, "https://id.example.com", WithScopes("notes:read", "notes:write"))
+	m := provider(t, pool, "https://id.example.com", WithScopes(scopes...))
 	a := &asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}}
 	m.grantsBy(a)
 	m.Spy(a.heard)

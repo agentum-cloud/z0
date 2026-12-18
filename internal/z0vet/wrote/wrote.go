@@ -49,11 +49,8 @@ var tables = map[string]string{
 var exceptions = map[string]exception{
 	"contrib/identity/tokens.go: (package): api_keys":  {"stays", "touchKey: the usage tracking of a key (last_used_at), one statement on the path of every request, not a write of a person's"},
 	"contrib/identity/passkey.go: (package): passkeys": {"stays", "passkeyFlags and passkeyUsed: the Generated members of a passkey (backup_state, last_used_at) the authenticator reports at a ceremony, as touchKey's, not a write of a person's"},
-	// the cache of the client metadata documents: the module's fetch, refresh and prune write it (a cache row is no record anybody edits; the API reads it and evicts one)
-	"contrib/identity/cimd.go: refreshClient: client_metadata": {"stays", "the fetch stores a document (the upsert; an evicted row of the address comes back): a cache, written on the path of /authorize and /token, outside any transaction of a request's write"},
-	"contrib/identity/cimd.go: staleOr: client_metadata":       {"stays", "the cache notes a failed fetch (failed_at): a cache, no record of a person's"},
-	"contrib/identity/cimd.go: dropDocument: client_metadata":  {"stays", "the cache ends the use of a document that went bad: a cache, no record of a person's"},
-	"contrib/identity/cimd.go: (package): client_metadata":     {"stays", "deadDocuments and oldestDocument: the cache's own deletes that make room (a row nothing stands on); the API's delete is an eviction, a soft one"},
+	// the cache of the client metadata documents: fetch, refresh and drop go through core; only the garbage erase stays SQL
+	"contrib/identity/cimd.go: (package): client_metadata": {"stays", "deadDocuments and oldestDocument: the cache's garbage, erased at once (W6-IL ruling); the API's delete is an eviction, a soft one"},
 }
 
 // write finds the statements: the verb, then the table, with the schema public or none.

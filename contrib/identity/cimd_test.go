@@ -62,6 +62,12 @@ func metaDoc(id string, edit map[string]any) string {
 func newDocRig(t *testing.T, enabled bool, app ...func(clientID string) z0.Option) (*docRig, *asker) {
 	t.Helper()
 	m, pool, a := pm(t)
+	return docRigOf(t, m, pool, enabled, app...), a
+}
+
+// docRigOf is newDocRig over the module m of pool.
+func docRigOf(t *testing.T, m *Module, pool *pgxpool.Pool, enabled bool, app ...func(clientID string) z0.Option) *docRig {
+	t.Helper()
 	m.reg.cimd.Default = enabled
 	r := &docRig{m: m, pool: pool, status: 200}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
@@ -97,7 +103,7 @@ func newDocRig(t *testing.T, enabled bool, app ...func(clientID string) z0.Optio
 	} else {
 		servedWith(m, opts...)
 	}
-	return r, a
+	return r
 }
 
 func (r *docRig) set(body string, status int, cc string) {

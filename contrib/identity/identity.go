@@ -106,7 +106,7 @@ func (m *Module) Close() {
 func (m *Module) Resources() []z0.Interface {
 	own := []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}, LoginIdentity{}, Passkey{}}
 	if m.provider() {
-		own = append(own, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{}, ClientMetadata{})
+		own = append(own, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{}, ClientMetadata{scopeLen: m.scopeLen()})
 	}
 	return append(own, m.privateSchemas()...)
 }

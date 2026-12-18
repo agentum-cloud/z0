@@ -37,8 +37,8 @@ import (
 //
 // W6-IL raised the user delete's bound by two (the bound 35, measured 35, from 33), on purpose and with no new read: the shipped table of
 // client_metadata grew (the module's rows identity-writes-documents and identity-erases-documents, its input consents), so the rows of
-// decision_versions the judge reads lie on other pages, and PostgreSQL keeps four tuple locks where it kept one page lock and one tuple lock
-// (the same reads: decision_versions, its key, decisions and its index; measured by relation at b8f70f6e and 0a97a3d6).
+// decision_versions the judge reads lie on other pages, and on decision_versions two page locks and one tuple lock become one page lock and
+// four tuple locks (the same reads; every other relation keeps its locks, lock for lock; measured by relation at cd2df70b and 01b94b84).
 //
 // The counts hold at max_pred_locks_per_transaction = measuredPredLocks (the gate's server); on another server the test is skipped.
 var siReadBound = map[string]int{

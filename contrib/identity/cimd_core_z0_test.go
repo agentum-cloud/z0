@@ -9,9 +9,14 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // W6-IL 2b: the module writes the cache of the client metadata documents through core, as its handler (z0.Do(AsHandler)): the fetch is a create, the
@@ -190,4 +195,150 @@ func TestTheConsentsInputHoldsARowAConsentStandsOn(t *testing.T) {
 	if !strings.Contains(ShippedRow("client_metadata", "identity-erases-documents"), `{"field":"$input.consents","eq":0}`) {
 		t.Error("the shipped erase of the module is not held by the input consents")
 	}
+}
+
+// manyScopes are n declared names, more than 4000 bytes joined for n = 400: past the 2000 the cache and a client's row were bounded by, and past
+// listMax's floor, so only a bound sized from the declared list holds them.
+func manyScopes(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("res%03d:read", i)
+	}
+	return out
+}
+
+// W6-IL review M2: a client that asks no scope holds every declared one (checkMeta), so the rows that store them are bounded by the declared list, as a
+// token's are. A document with no scope under a list of more than 4000 bytes is stored and reaches the login page; a registration with none is stored.
+func TestAClientThatAsksNoScopeIsStoredUnderALongDeclaredList(t *testing.T) {
+	t.Parallel()
+	declared := manyScopes(400)
+	if n := len(strings.Join(declared, " ")); n <= 4000 {
+		t.Fatalf("the declared list is %d bytes, want more than 4000", n)
+	}
+	t.Run("document", func(t *testing.T) {
+		t.Parallel()
+		m, pool, _ := pmWith(t, declared...)
+		r := docRigOf(t, m, pool, true)
+		_, chal := pkce()
+		w := get(r.m, authz(r.client(), chal))
+		if w.Code != http.StatusSeeOther || reqID(w) == "" {
+			t.Fatalf("/authorize of a document with no scope: %d %s", w.Code, w.Body)
+		}
+		if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND deleted_at IS NULL AND length(scopes) > 4000", r.id); n != 1 {
+			t.Errorf("%d live rows of the document holding the declared list, want 1", n)
+		}
+		if w = get(r.m, w.Header().Get("Location")); w.Code != http.StatusOK {
+			t.Errorf("the login page: %d", w.Code)
+		}
+	})
+	t.Run("registration", func(t *testing.T) {
+		t.Parallel()
+		m, pool, _ := pmWith(t, declared...)
+		registrationOpen(m)
+		c := dynamicClient(t, m, "Notes", cb)
+		if n := countWhere(t, pool, "oauth_clients", "client_id = $1 AND length(allowed_scopes) > 4000", c.id); n != 1 {
+			t.Errorf("%d rows of the registered client holding the declared list, want 1", n)
+		}
+	})
+}
+
+// W6-IL review M3: the consent to a document client and the cache's drop of its row (oldestDocument, the erase of a row no grant stands on) race in
+// two SERIALIZABLE transactions. The consent reads the live row (check A), the drop reads the grants (check B), so whichever commits first, the other
+// fails and runs again: the drop first, the consent finds no client and writes nothing; the consent first, the drop finds a grant and keeps the row.
+// Never a live grant without its document's row.
+// Law: Reference.write_skew_breaks_inv
+func TestAConsentRacingTheDropOfItsDocumentLeavesNoGrantWithoutItsRow(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) (*docRig, bsession, client) {
+		t.Helper()
+		r, _ := newDocRig(t, true)
+		signed(t, r.m, "ann@example.com", goodPassword, true)
+		a := browse(t, r.m)
+		_, chal := pkce()
+		w := a.do("GET", authz(r.client(), chal), nil)
+		if w = a.login(reqID(w), "ann@example.com", goodPassword); w.Code != http.StatusSeeOther {
+			t.Fatalf("the login: %d", w.Code)
+		}
+		cl, ok, err := r.m.client(t.Context(), r.pool, r.id)
+		if err != nil || !ok {
+			t.Fatalf("the document client: %v %v", ok, err)
+		}
+		return r, a.bs(), cl
+	}
+	drop := func(r *docRig, tx pgx.Tx) (int64, error) {
+		tag, err := tx.Exec(context.Background(), oldestDocument, "")
+		return tag.RowsAffected(), err
+	}
+	orphans := func(t *testing.T, r *docRig) int {
+		return countWhere(t, r.pool, "oauth_grants", clientLiveGrants+" AND NOT EXISTS (SELECT 1 FROM client_metadata c WHERE c.url = oauth_grants.client_id AND c.deleted_at IS NULL)", r.id)
+	}
+	t.Run("the drop commits first", func(t *testing.T) {
+		t.Parallel()
+		r, bs, cl := setup(t)
+		var once sync.Once
+		var dropped int64
+		var derr error
+		r.m.Spy(func(z0.Request, z0.Principal) { // inside the consent's transaction, after its reads: the drop commits beside it
+			once.Do(func() {
+				derr = r.m.serializable(context.Background(), false, func(tx pgx.Tx) (e error) { dropped, e = drop(r, tx); return e })
+			})
+		})
+		err := r.m.writeGrant(appCtx(r.m), bs, cl, []string{"notes:read"}, []string{apiRes})
+		if derr != nil || dropped != 1 {
+			t.Fatalf("the drop: %d rows, %v", dropped, derr)
+		}
+		if !errors.Is(err, errNotAllowed) {
+			t.Errorf("the consent after its document was dropped: %v, want errNotAllowed", err)
+		}
+		if n := countWhere(t, r.pool, "oauth_grants", "client_id = $1", r.id); n != 0 {
+			t.Errorf("%d grants written for a dropped document", n)
+		}
+		if n := orphans(t, r); n != 0 {
+			t.Errorf("%d live grants without their document's row", n)
+		}
+	})
+	t.Run("the consent commits first", func(t *testing.T) {
+		t.Parallel()
+		r, bs, cl := setup(t)
+		deleted, release := make(chan struct{}), make(chan struct{})
+		var tries int
+		var dropped int64
+		done := make(chan error, 1)
+		go func() {
+			done <- r.m.serializable(context.Background(), false, func(tx pgx.Tx) (e error) {
+				tries++
+				if dropped, e = drop(r, tx); e != nil || tries > 1 {
+					return e
+				}
+				close(deleted) // the row is deleted, not committed: the consent runs now
+				<-release
+				return nil
+			})
+		}()
+		select {
+		case <-deleted:
+		case <-time.After(pgtest.Patience):
+			t.Fatal("the drop never ran")
+		}
+		err := r.m.writeGrant(appCtx(r.m), bs, cl, []string{"notes:read"}, []string{apiRes})
+		close(release)
+		var derr error
+		select {
+		case derr = <-done:
+		case <-time.After(pgtest.Patience):
+			t.Fatal("the drop never ended")
+		}
+		if err != nil {
+			t.Fatalf("the consent that commits first: %v", err)
+		}
+		if derr != nil || tries != 2 || dropped != 0 {
+			t.Errorf("the drop: %d tries, %d rows at the last, %v; want its first try refused and the second to find the grant", tries, dropped, derr)
+		}
+		if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND deleted_at IS NULL", r.id); n != 1 {
+			t.Errorf("%d live rows of the document a consent stands on, want 1", n)
+		}
+		if n := orphans(t, r); n != 0 {
+			t.Errorf("%d live grants without their document's row", n)
+		}
+	})
 }
