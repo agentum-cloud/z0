@@ -409,8 +409,11 @@ func (m *Module) firstKey(ctx context.Context, alg string) error {
 // that reads its keys, so an answer that announced a value is preceded by the sight of it; addNextKey and rotateKey ask too. The trigger of
 // signing_keys reads the row (the value last seen and the horizon) to give a next key its not_before and to hold a rotate. The first
 // sight (the table is new) starts the horizon at now plus the value seen: the answers sent before the table existed announced it too.
-// The one row is written only when the value changes. It runs in tx, which must be SERIALIZABLE and read the keys a fetch lists: the read-only
-// fetch of jwks relies on it, and it is the one writer of the row (TestEveryWriterOfTheHorizonIsSerializableAndReadsTheKeys).
+// The one row is written only when the value changes. It runs in tx, which must be SERIALIZABLE, and before it writes it reads the keys a
+// fetch lists (keysIn, the same predicate), whatever its caller reads: the read-only fetch of jwks relies on it, and it is the one writer of the
+// row (TestEveryWriterOfTheHorizonIsSerializableAndReadsTheKeys). So a create of a key of any algorithm (POST /signing_keys, firstKey) that
+// read the old horizon and this write cannot both commit: the cycle is on the predicate the law names, not on the granularity of a lock.
+// Law: SigningKeys.signs_after_published
 func (m *Module) horizon(ctx context.Context, tx pgx.Tx, age time.Duration) (err error) {
 	ms := age.Milliseconds()
 	var seen int64
@@ -419,6 +422,9 @@ func (m *Module) horizon(ctx context.Context, tx pgx.Tx, age time.Duration) (err
 	case err == nil && seen == ms:
 		return nil
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
+		return err
+	}
+	if _, err = keysIn(ctx, tx); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO signing_horizon AS s (singleton, max_age_ms, horizon) VALUES ('one', $1::bigint, now() + $1::bigint * interval '1 millisecond')
@@ -611,7 +617,7 @@ func (m *Module) Sign(ctx context.Context, claims []byte, typ string) (string, e
 // When the stored value is the one announced, the fetch writes nothing: the horizon row and the keys are read in ONE REPEATABLE READ READ ONLY
 // snapshot (no predicate lock, no abort; a public GET adds no SERIALIZABLE committer). Otherwise the SERIALIZABLE transaction writes the horizon
 // and then reads the keys. The read-only fetch is sound because every writer of signing_horizon is SERIALIZABLE and reads the keys a fetch lists
-// (this fetch's second branch, addNextKey and rotateKey, each through horizon), and every key insert reads the horizon in its transaction (the
+// (horizon, its one writer, reads them itself; it is called by this fetch's second branch, addNextKey and rotateKey), and every key insert reads the horizon in its transaction (the
 // trigger signing_key_life): a create that read the old horizon and a horizon write that missed the create's key cannot both commit, so no
 // snapshot sees the new horizon without that key (TestEveryWriterOfTheHorizonIsSerializableAndReadsTheKeys).
 func (m *Module) jwks(w http.ResponseWriter, r *http.Request) {

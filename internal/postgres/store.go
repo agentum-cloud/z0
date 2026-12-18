@@ -97,7 +97,11 @@ func limits(ctx context.Context, idle, timeout time.Duration, withLength bool) [
 	if !bounded {
 		return sets
 	}
-	return append(sets, fmt.Sprintf("set_config('transaction_timeout', '%dms', true)", min(max(int64((bound+time.Millisecond-1)/time.Millisecond), 1), maxBound)))
+	ms := bound.Milliseconds() // rounded up below, never by adding to bound: a deadline ~292 years away saturates time.Until at MaxInt64
+	if bound%time.Millisecond > 0 {
+		ms++
+	}
+	return append(sets, fmt.Sprintf("set_config('transaction_timeout', '%dms', true)", min(max(ms, 1), maxBound)))
 }
 
 // maxBound is the largest value, in milliseconds, of idle_in_transaction_session_timeout and transaction_timeout: an int of PostgreSQL.
@@ -454,7 +458,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 	for {
 		opts.BeginQuery = withActor(ctx, begin, limits(ctx, o.Idle, o.Timeout, true)...) // each try: the time left to the deadline is shorter
 		committing := false                                                              // fn is done: what fails next is COMMIT
-		kept := &keepLatest{}
+		kept := &keepLatest{readCommitted: o.ReadCommitted && !o.ReadOnly}
 		err := pgx.BeginTxFunc(ctx, pool, opts, func(tx pgx.Tx) error {
 			kept.Tx = tx
 			if err := fn(kept); err != nil {
@@ -512,7 +516,15 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 // ponytail: Exec, Query, QueryRow, SendBatch and their rows watch; Begin, CopyFrom and Prepare do not (no caller); add them when one appears.
 type keepLatest struct {
 	pgx.Tx
-	last atomic.Pointer[pgconn.PgError]
+	last          atomic.Pointer[pgconn.PgError]
+	readCommitted bool // Run began it at READ COMMITTED (RunOptions.ReadCommitted)
+}
+
+// IsReadCommitted says tx is a transaction [Run] began at READ COMMITTED: one in which no read may decide a write that a concurrent writer can
+// make stale, so z0.AllowedIn refuses it. It asks the database nothing; a transaction Run did not begin is false.
+func IsReadCommitted(tx pgx.Tx) bool {
+	k, ok := tx.(*keepLatest)
+	return ok && k.readCommitted
 }
 
 func (k *keepLatest) note(err error) error {

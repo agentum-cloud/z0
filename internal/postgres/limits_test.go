@@ -6,6 +6,7 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -73,17 +74,20 @@ func TestRunBeginsWithItsBounds(t *testing.T) {
 	}
 }
 
-// Each level is the option's and nothing else's: the default is SERIALIZABLE, ReadOnly is REPEATABLE READ READ ONLY, ReadCommitted READ COMMITTED.
+// Each level is the option's and nothing else's: the default is SERIALIZABLE, ReadOnly is REPEATABLE READ READ ONLY (and wins over ReadCommitted),
+// ReadCommitted READ COMMITTED; IsReadCommitted tells the last one alone, with no statement.
 func TestRunLevelsAreTheOptions(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, Resources())
-	for o, want := range map[string]string{"": "serializable", "ro": "repeatable read", "rc": "read committed"} {
-		opts := postgres.RunOptions{ReadOnly: o == "ro", ReadCommitted: o == "rc"}
+	for o, want := range map[string]string{"": "serializable", "ro": "repeatable read", "rc": "read committed", "ro+rc": "repeatable read"} {
+		opts := postgres.RunOptions{ReadOnly: strings.HasPrefix(o, "ro"), ReadCommitted: strings.HasSuffix(o, "rc")}
 		var level, ro string
+		var rc bool
 		if err := postgres.Run(context.Background(), pool, opts, func(tx pgx.Tx) error {
+			rc = postgres.IsReadCommitted(tx)
 			return tx.QueryRow(context.Background(), `SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only')`).Scan(&level, &ro)
-		}); err != nil || level != want || (ro == "on") != (o == "ro") {
-			t.Errorf("option %q: level %q, read only %q (%v), want %q", o, level, ro, err, want)
+		}); err != nil || level != want || (ro == "on") != opts.ReadOnly || rc != (want == "read committed") {
+			t.Errorf("option %q: level %q, read only %q, IsReadCommitted %v (%v), want %q", o, level, ro, rc, err, want)
 		}
 	}
 }
@@ -183,9 +187,14 @@ func TestLimitsOfAContext(t *testing.T) {
 	// both settings are an int of milliseconds: a bound past 24.8 days is the most PostgreSQL takes, never a BEGIN that fails with 22023
 	month, cancel3 := context.WithTimeout(context.Background(), 30*24*time.Hour)
 	defer cancel3()
+	// a deadline past ~292 years saturates time.Until at MaxInt64: rounding it up must not wrap to a bound of 1 ms that ends every transaction
+	far, cancel4 := context.WithDeadline(context.Background(), time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC))
+	defer cancel4()
 	for name, got := range map[string][]string{
 		"an idle bound and a timeout of 30 days": postgres.LimitsForTest(context.Background(), 30*24*time.Hour, 30*24*time.Hour, true),
 		"a deadline 30 days away":                postgres.LimitsForTest(month, 30*24*time.Hour, 0, true),
+		"a deadline in the year 9999":            postgres.LimitsForTest(far, 30*24*time.Hour, 0, true),
+		"a timeout of the longest Duration":      postgres.LimitsForTest(context.Background(), 30*24*time.Hour, time.Duration(math.MaxInt64), true),
 	} {
 		if len(got) != 2 || !strings.Contains(got[0], "'2147483647ms'") || !strings.Contains(got[1], "'2147483647ms'") {
 			t.Errorf("%s: %v, want both at 2147483647ms", name, got)

@@ -38,7 +38,8 @@ func ReadOnlyTx() TxOption { return TxOption{func(o *postgres.RunOptions) { o.Re
 // nothing it decides by, such as a blind insert of a fresh key or one conditional statement on a row it names, whose WHERE PostgreSQL checks
 // again on the row's latest version. Its caller names the anomaly it rules out and has a test, and a table it writes that a SERIALIZABLE
 // transaction must not read by a predicate is fenced by a test. A deadlock (40P01) is run again as at SERIALIZABLE; PostgreSQL gives no 40001
-// at this level.
+// at this level. It is for [Serializable] only: a judged write is SERIALIZABLE, so [Do] refuses it, and [AllowedIn] refuses a transaction
+// Serializable began with it (a question read at READ COMMITTED could decide a write that a concurrent writer has made stale).
 func ReadCommittedTx() TxOption {
 	return TxOption{func(o *postgres.RunOptions) { o.ReadCommitted = true }}
 }

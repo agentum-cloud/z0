@@ -83,16 +83,19 @@ func TestAFetchThatSeesTheMaxAgeWritesNothing(t *testing.T) {
 }
 
 // Review M1 of the Lean phase: the read-only fetch is sound only while every writer of signing_horizon is SERIALIZABLE and reads the keys a
-// fetch lists, and every key insert reads the horizon in its transaction. The writers are listed here from the source: the one statement that
-// writes the row is in horizon, and horizon is called by the SERIALIZABLE branch of jwks, by addNextKey and by rotateKey, each of which reads
-// the keys in the same transaction (z0.Do and Module.serializable are SERIALIZABLE). A new writer fails this test until it is shown to keep it.
+// fetch lists, and every key insert reads the horizon in its transaction. The writers are listed here from the source, every declaration of
+// every file (a function, and a package-level const or var, where this package keeps much of its SQL): the one statement that writes the row is
+// in horizon, which reads the keys itself (keysIn, the predicate a fetch lists) before it writes; and horizon is called (or taken as a value)
+// by the SERIALIZABLE branch of jwks, by addNextKey and by rotateKey alone (z0.Do and Module.serializable(false) are SERIALIZABLE; Do refuses
+// ReadCommittedTx). A new writer or caller fails this test until it is shown to keep it.
 func TestEveryWriterOfTheHorizonIsSerializableAndReadsTheKeys(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var writers, callers []string
+	var writers, callers, readers []string
+	keysRead := false // horizon calls keysIn
 	for _, path := range files {
 		if strings.HasSuffix(path, "_test.go") {
 			continue
@@ -102,19 +105,27 @@ func TestEveryWriterOfTheHorizonIsSerializableAndReadsTheKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, d := range f.Decls {
-			fd, ok := d.(*ast.FuncDecl)
-			if !ok || fd.Body == nil {
-				continue
-			}
-			ast.Inspect(fd.Body, func(n ast.Node) bool {
+			name := declName(d)
+			ast.Inspect(d, func(n ast.Node) bool {
 				switch x := n.(type) {
 				case *ast.BasicLit:
-					if s, err := strconv.Unquote(x.Value); err == nil && writesHorizon(s) {
-						writers = append(writers, fd.Name.Name)
+					s, err := strconv.Unquote(x.Value)
+					if err != nil || !strings.Contains(s, "signing_horizon") {
+						return true
+					}
+					if writesHorizon(s) {
+						writers = append(writers, name)
+					}
+					if strings.Contains(s, " ") { // a statement, not the resource's name (Plural, SQL)
+						readers = append(readers, name)
+					}
+				case *ast.SelectorExpr:
+					if x.Sel.Name == "horizon" {
+						callers = append(callers, name)
 					}
 				case *ast.CallExpr:
-					if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "horizon" {
-						callers = append(callers, fd.Name.Name)
+					if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "keysIn" && name == "horizon" {
+						keysRead = true
 					}
 				}
 				return true
@@ -124,9 +135,16 @@ func TestEveryWriterOfTheHorizonIsSerializableAndReadsTheKeys(t *testing.T) {
 	if !slices.Equal(writers, []string{"horizon"}) {
 		t.Errorf("the statements that write signing_horizon are in %v, want in horizon alone", writers)
 	}
+	if !keysRead {
+		t.Error("horizon does not read the keys a fetch lists (keysIn) before it writes: the read-only fetch rests on it")
+	}
 	slices.Sort(callers)
 	if !slices.Equal(callers, []string{"addNextKey", "jwks", "rotateKey"}) {
-		t.Errorf("horizon is called by %v, want addNextKey, jwks and rotateKey: each new caller must be SERIALIZABLE and read the keys", callers)
+		t.Errorf("horizon is called by %v, want addNextKey, jwks and rotateKey: each new caller must be SERIALIZABLE", callers)
+	}
+	slices.Sort(readers)
+	if readers = slices.Compact(readers); !slices.Equal(readers, []string{"firstKey", "horizon", "jwks"}) {
+		t.Errorf("the statements that name signing_horizon are in %v, want firstKey (its log), horizon and jwks: a new one must be read here", readers)
 	}
 	sql, err := os.ReadFile("identity.sql")
 	if err != nil {
@@ -135,6 +153,25 @@ func TestEveryWriterOfTheHorizonIsSerializableAndReadsTheKeys(t *testing.T) {
 	if writesHorizon(string(sql)) {
 		t.Error("identity.sql writes signing_horizon: a writer the fence above does not see")
 	}
+}
+
+// declName is the name of a top-level declaration: a function's, or the names of the consts, vars or types it declares.
+func declName(d ast.Decl) string {
+	if fd, ok := d.(*ast.FuncDecl); ok {
+		return fd.Name.Name
+	}
+	var names []string
+	for _, s := range d.(*ast.GenDecl).Specs {
+		switch s := s.(type) {
+		case *ast.ValueSpec:
+			for _, n := range s.Names {
+				names = append(names, n.Name)
+			}
+		case *ast.TypeSpec:
+			names = append(names, s.Name.Name)
+		}
+	}
+	return strings.Join(names, ",")
 }
 
 // writesHorizon says s holds a statement that writes signing_horizon.

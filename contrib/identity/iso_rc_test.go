@@ -250,6 +250,154 @@ func TestALogoutRacingALoginOfTheSameUserEndsOnlyTheOld(t *testing.T) {
 	}
 }
 
+// lockedOrDone returns once a backend of pool's database waits for a lock, or once done is closed (the statement under test did not wait).
+func lockedOrDone(t *testing.T, pool *pgxpool.Pool, done <-chan struct{}) {
+	t.Helper()
+	for deadline := time.Now().Add(pgtest.Patience); ; time.Sleep(10 * time.Millisecond) {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		var n int
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("it neither ended nor waits for a lock")
+		}
+	}
+}
+
+// The other order of the test above (SessionAsk.ends_keep_cut, Logout Go-must I5): a login of the same user holds its transaction open, its new
+// session written and not committed, while the logout of the old session runs. The logout ends the old family only (it waits for the login,
+// if at all, never ends what the login made); the login then commits, and its session is live.
+func TestALoginHeldWhileALogoutOfTheSameUserRunsEndsOnlyTheOld(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	oldCookie, old, oldFam := browserOf(t, m, uid)
+	type login struct {
+		cookie string
+		err    error
+	}
+	written, release, issued := make(chan struct{}), make(chan struct{}), make(chan login, 1)
+	go func() { // the login of the pages (browserOf), held after its writes on its first run; no t in this goroutine
+		write, set := m.newBrowser(httptest.NewRequest("GET", "/", nil))
+		first := true
+		err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(dtx z0.Tx) error {
+			if err := write(dtx, uid, []string{amrPassword}); err != nil {
+				return err
+			}
+			if first {
+				first = false
+				close(written)
+				<-release
+			}
+			return nil
+		})
+		w := httptest.NewRecorder()
+		set(w)
+		var l login
+		for _, c := range w.Result().Cookies() {
+			if c.Name == cookieSession {
+				l.cookie = c.Value
+			}
+		}
+		l.err = err
+		issued <- l
+	}()
+	select {
+	case <-written:
+	case l := <-issued:
+		t.Fatalf("the login ended before it was held: %v", l.err)
+	case <-time.After(pgtest.Patience):
+		t.Fatal("the login never wrote")
+	}
+	done := make(chan struct{})
+	var code int
+	var out bool
+	go func() { defer close(done); code, out = signOutOf(m, oldCookie) }()
+	lockedOrDone(t, pool, done)
+	close(release)
+	<-done
+	l := <-issued
+	if l.err != nil || l.cookie == "" {
+		t.Fatalf("the login held while the logout ran: %v (cookie %q)", l.err, l.cookie)
+	}
+	if code != 200 || !out {
+		t.Errorf("the logout of the old session beside a login: %d, want 200 signed out", code)
+	}
+	if endedAt(t, pool, old).IsZero() || !recordEnded(t, pool, oldFam) {
+		t.Error("the old session is live after its logout")
+	}
+	if _, live, err := m.browser(withCookie(l.cookie)); !live || err != nil {
+		t.Errorf("the new session after a logout of the old one ran beside it: live %v, %v", live, err)
+	}
+}
+
+// Anomaly ruled out (Otp.rc_send_survives_change, OTP Go-must I8): a code bound to a user and sent to the address that user has just left. A
+// send of a reset code for the old address runs while a change of the address (the user's open challenges deleted, then the address swapped, at
+// SERIALIZABLE) is open; the change then commits, run again once if it is the one PostgreSQL aborted (40001), as Run would. After both, no open
+// challenge of the user names the old address: the send read the user row the change writes and the change's delete missed the send's insert,
+// so at SERIALIZABLE one of the two runs again; at READ COMMITTED the send's challenge, bound to the user, would outlive the delete.
+func TestASendRacingAChangeOfAddressLeavesNoCodeForTheOldAddress(t *testing.T) {
+	t.Parallel()
+	m, _ := mailedModule(t, nil)
+	pool, ctx := m.pool, context.Background()
+	uid := signed(t, m, "old@example.com", goodPassword, true)
+	change := func(tx pgx.Tx) error {
+		for _, q := range []string{`DELETE FROM otp WHERE user_id = $1 AND used_at IS NULL`,
+			`UPDATE users SET email = 'new@example.com', email_key = 'new@example.com' WHERE id = $1`} {
+			if _, err := tx.Exec(ctx, q, uid); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	held, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = held.Rollback(ctx) })
+	if err := change(held); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	var code int
+	go func() {
+		defer close(done)
+		code, _, _ = post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf("old@example.com", "reset"))
+	}()
+	lockedOrDone(t, pool, done)
+	if err := held.Commit(ctx); err != nil {
+		if pe := (*pgconn.PgError)(nil); !errors.As(err, &pe) || pe.Code != "40001" {
+			t.Fatalf("the change: %v", err)
+		}
+		if err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, change); err != nil { // the one PostgreSQL aborted, run again
+			t.Fatalf("the change run again: %v", err)
+		}
+	}
+	<-done
+	if code != 202 {
+		t.Fatalf("the send: %d, want 202", code)
+	}
+	var open int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM otp WHERE user_id = $1 AND used_at IS NULL AND email = 'old@example.com'`, uid).Scan(&open); err != nil {
+		t.Fatal(err)
+	}
+	if open != 0 {
+		t.Errorf("%d open challenges of the user for the old address after the change of address committed", open)
+	}
+	var key string
+	if err := pool.QueryRow(ctx, `SELECT email_key FROM users WHERE id = $1`, uid).Scan(&key); err != nil || key != "new@example.com" {
+		t.Errorf("the user's address after the change: %q %v", key, err)
+	}
+}
+
 // Anomaly ruled out (IdentityPredicates.touch_rc_check_sound): a use that revives a session an end has just ended. The touch reads users at its
 // statement's snapshot, but every writer that ends a session through users ends its token row too: a touch blocked on that row by an
 // uncommitted end_sessions (the mark), which then commits, checks session_live again on the row's latest version, writes nothing, and the

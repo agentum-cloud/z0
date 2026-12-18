@@ -103,7 +103,7 @@ func (s *doState) failed() error {
 // (Experimental, PostgreSQL only). The transaction is SERIALIZABLE, as core runs a write that decides by reading across rows (the judge reads
 // the table in force, the record and what its rules count), and is run again after 40001 and 40P01 while
 // [RetryFor] lasts, once after 23505 and 23P01, so fn can run many times: it must not hash, sleep, send a message or keep a result outside
-// itself. Every write of fn goes through the engine as a request of auth would: the same scope, rule, Hook (and the writes the Hook asks
+// itself. [ReadOnlyTx] and [ReadCommittedTx] are refused, with nothing run. Every write of fn goes through the engine as a request of auth would: the same scope, rule, Hook (and the writes the Hook asks
 // for, as auth, with [Request].Outer), Strict check of the actions, outbox rows and writers, judged in this transaction, so the policy in force
 // in it decides, including a version the Do itself activated. The outbox rows are written in the transaction: a run again leaves the rows of
 // its last run only, and a Do that fails leaves none. Every write is stamped [At]([Tx.Context]), one instant for all of them and for every run.
@@ -135,8 +135,8 @@ func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOpt
 			opt.apply(&o)
 		}
 	}
-	if o.ReadOnly {
-		return errors.New("z0.Do: ReadOnlyTx cannot hold writes")
+	if o.ReadOnly || o.ReadCommitted { // the judge reads the table in force, a rule's Exists and counts: SERIALIZABLE, never lower
+		return errors.New("z0.Do: ReadOnlyTx and ReadCommittedTx cannot hold judged writes")
 	}
 	actx, ok := auth.ctx(ctx)
 	if !ok {

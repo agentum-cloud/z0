@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -433,20 +434,52 @@ func TestDoWritesEveryOperationOfAClient(t *testing.T) {
 	}
 }
 
-// A Do on a context that is not an app's, with the zero Authority, or read-only, is refused with a plain error.
+// A Do on a context that is not an app's, with the zero Authority, read-only or at READ COMMITTED (its judge reads the table in force:
+// SERIALIZABLE, never lower), is refused with a plain error, and fn never runs.
 //
 //testhygiene:serial writes doSeen, package state other tests share
 func TestDoRefusesWhatItCannotRun(t *testing.T) {
 	a, _ := doApp(t)
-	nothing := func(Tx) error { return nil }
+	ran := false
+	nothing := func(Tx) error { ran = true; return nil }
 	for name, err := range map[string]error{
-		"no app":        Do(t.Context(), As(ann), nothing),
-		"zero auth":     Do(a.carry(t.Context()), Authority{}, nothing),
-		"read only":     Do(a.carry(t.Context()), As(ann), nothing, ReadOnlyTx()),
-		"bad principal": Do(a.carry(t.Context()), As(Principal{Kind: KindAgent}), nothing),
+		"no app":         Do(t.Context(), As(ann), nothing),
+		"zero auth":      Do(a.carry(t.Context()), Authority{}, nothing),
+		"read only":      Do(a.carry(t.Context()), As(ann), nothing, ReadOnlyTx()),
+		"read committed": Do(a.carry(t.Context()), As(ann), nothing, ReadCommittedTx()),
+		"bad principal":  Do(a.carry(t.Context()), As(Principal{Kind: KindAgent}), nothing),
 	} {
 		if err == nil {
 			t.Errorf("%s: no error", name)
+		}
+	}
+	if ran {
+		t.Error("fn ran in a Do that was refused")
+	}
+}
+
+// AllowedIn refuses a transaction Serializable began with ReadCommittedTx (a question read there could decide a write that a concurrent writer
+// made stale) with an error that matches ErrForbidden; the same question in a SERIALIZABLE and in a ReadOnlyTx transaction is a yes.
+//
+//testhygiene:serial writes doSeen, package state other tests share
+func TestAllowedInRefusesAReadCommittedTransaction(t *testing.T) {
+	a, pool := doApp(t)
+	ctx := a.carry(t.Context())
+	req := Request{Resource: "do_note", Op: OpCreate, New: map[string]any{"body": "q"}}
+	for name, c := range map[string]struct {
+		opts []TxOption
+		yes  bool
+	}{
+		"serializable":   {nil, true},
+		"read only":      {[]TxOption{ReadOnlyTx()}, true},
+		"read committed": {[]TxOption{ReadCommittedTx()}, false},
+	} {
+		var asked error
+		if err := Serializable(ctx, pool, func(tx pgx.Tx) error { asked = AllowedIn(ctx, tx, req, ann); return nil }, c.opts...); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if c.yes != (asked == nil) || !c.yes && !errors.Is(asked, ErrForbidden) {
+			t.Errorf("%s: AllowedIn answered %v, want yes %v (a no matching ErrForbidden)", name, asked, c.yes)
 		}
 	}
 }
