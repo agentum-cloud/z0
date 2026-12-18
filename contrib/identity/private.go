@@ -143,7 +143,7 @@ func (PasskeyCredential) Plural() string { return "passkey_credential" }
 func (PasskeyCredential) Fields() []z0.Field {
 	return []z0.Field{
 		digestField("credential_digest").Unique().Comment("The digest of the credential id (credentialDigest): what a ceremony finds the credential by."),
-		z0.String("credential_id").MaxLen(1366).Comment("The credential id, base64url (at most 1023 bytes)."),
+		z0.String("credential_id").MaxLen(1366).NotEdge().Comment("The credential id, base64url (at most 1023 bytes): WebAuthn's name of the credential, no record of z0."),
 		z0.String("public_key").MaxLen(1366).Comment("The credential public key, a COSE_Key in base64url."),
 		z0.Int("alg"),
 		z0.Int("sign_count").Default(0),
@@ -169,7 +169,7 @@ func (PasskeyChallenge) Fields() []z0.Field {
 		z0.Enum("purpose").Values(purposeRegister, purposeAuthenticate),
 		z0.String("bound").MaxLen(64),
 		z0.String("session").MaxLen(36),
-		z0.String("rp_id").MaxLen(255),
+		z0.String("rp_id").MaxLen(255).NotEdge().Comment("The RP ID the options named (WebAuthn §5.1.4.1): a host, no record of z0."),
 		z0.Time("expires_at"),
 	}
 }
