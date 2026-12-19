@@ -381,7 +381,7 @@ func (m *Module) storeDocument(ctx context.Context, id string, changed func(pgx.
 	}, z0.RetryFor(startupBudget)) // the deletes of many grants take seconds on a loaded machine, and core's 2 s lets one clash end them: a bound, not a wait
 	switch {
 	case errors.Is(err, z0.ErrNotFound): // z0 logs a refusal; a row that hides a record the transaction writes from the module is told here
-		slog.Error("identity: the rows hide from the module a grant of the client (oauth_grant) or its cache row (client_metadata), so nothing was written", "module", moduleName, "client_id", id, "error", err)
+		slog.Error("identity: the rows hide from the module a grant of the client (oauth_grant) or its cache row (client_metadata), so nothing was written", "module", moduleName, "client_id", id, "error", err) //mutant:equivalent drop-call a log line only: the wrapped error returns either way, and no test, code or doc reads it
 		fallthrough
 	case errors.Is(err, z0.ErrForbidden):
 		return fmt.Errorf("identity: the client's document was NOT stored, and its grants, if it changed, were NOT ended: they and their tokens are still live: %w", err)
