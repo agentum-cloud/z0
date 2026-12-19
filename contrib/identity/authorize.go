@@ -645,7 +645,8 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 		// the client is read live, in this transaction: a client's row (a Hook-ended record: the delete of the client ends every grant it can see), or
 		// a document client's live cache row (the cache's drop erases a row no grant stands on). A consent racing either conflicts with it at
 		// SERIALIZABLE (it reads the target, the drop reads the grants) and runs again, finding the client gone: never a grant without its client
-		// Law: Reference.write_skew_breaks_inv
+		// Law: Reference.step_preserves, Reference.reachable_inv
+		// The control, the same pair below SERIALIZABLE: Reference.write_skew_breaks_inv.
 		cl, found, err := m.client(tx.Context(), tx.SQL(), clientID)
 		switch {
 		case err != nil:

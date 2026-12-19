@@ -23,7 +23,7 @@ import (
 // To invite again is to revoke and create: a new record, a new token. A delete does not revoke (the digest stays) and a restore is refused.
 // Which people create, read and revoke an invitation is for the rows of the application: the module's seed holds the flow's rows only.
 //
-// Law: Invite.invite_once, Invite.invite_final, Invite.token_ni
+// Law: Invite.invite_once, Invite.final_stays, Invite.final_no_hash, Invite.token_ni
 type Invitation struct {
 	z0.Schema
 	ttl *z0.Setting[time.Duration] // identity.invite.ttl (Module.Resources gives it the module's setting)

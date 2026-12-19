@@ -58,7 +58,7 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 			t.Errorf("%s is an empty array", k)
 		}
 	}
-	if s, _ := json.Marshal(doc["scopes_supported"]); string(s) != `["email","notes:read","offline_access","openid","profile"]` { // openid is supported (OIDC-Disc-3-7); identity:keys never
+	if s, _ := json.Marshal(doc["scopes_supported"]); string(s) != `["email","notes:read","offline_access","openid"]` { // openid is supported (OIDC-Disc-3-7); identity:keys never; profile neither (no profile claim, OIDF-3)
 		t.Errorf("scopes %s", s)
 	}
 	// every URL the document names answers, not 404

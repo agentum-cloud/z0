@@ -181,6 +181,49 @@ func (o *offboard) hold(t *testing.T) held {
 	return h
 }
 
+// codeVerifier is the PKCE verifier of every code openCode makes.
+var codeVerifier = strings.Repeat("v", 43)
+
+// openCode writes an open code of ann's consent (hold or grant made it), for the client, with a challenge for codeVerifier, and returns it.
+func (o *offboard) openCode(t *testing.T) string {
+	t.Helper()
+	sum := sha256.Sum256([]byte(codeVerifier))
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	code := "z0cd_" + base64.RawURLEncoding.EncodeToString(b)
+	o.r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id, redirect_uri, code_challenge)
+		VALUES (encode(sha256(convert_to($1, 'UTF8')), 'hex'), 'code', gen_random_uuid()::text, $2::uuid, 'notes:read', $3 || ' ' || $4, now(), 'pwd', now() + interval '1 hour', 'person', $5,
+		(SELECT id FROM oauth_grants WHERE actor_id = $7::uuid LIMIT 1), 'http://127.0.0.1:8765/cb', $6)`, code, o.ann, resource, rsAddr, o.client, base64.RawURLEncoding.EncodeToString(sum[:]), o.ann)
+	return code
+}
+
+// redeem is the client's POST /token of a code openCode made.
+func (o *offboard) redeem(t *testing.T, code string) (int, map[string]any) {
+	t.Helper()
+	return o.form(t, "/token", url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"http://127.0.0.1:8765/cb"}, "code_verifier": {codeVerifier}, "client_id": {o.client}}, "", "")
+}
+
+// AF4 (OAuth.change_voids_codes): an unused code of an application, made before the person's change of password, ends at the commit of the change
+// (revokeClientTokens), and /token refuses it: invalid_grant. A code made before and redeemed before the change is the control.
+func TestAPasswordChangeEndsAnUnusedCodeOfAnApplication(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	o.grant(t, o.ann)
+	control, unused := o.openCode(t), o.openCode(t)
+	if c, out := o.redeem(t, control); c != 200 {
+		t.Fatalf("the control code before the change: %d %v", c, out)
+	}
+	if c, out, _ := o.r.do(t, "POST", "/users/"+o.ann+"/change_password", o.annTok, `{"new":"a brand new password"}`); c != 204 {
+		t.Fatalf("the change of password: %d %v", c, out)
+	}
+	if n := o.r.count(t, `SELECT count(*) FROM token WHERE digest = encode(sha256(convert_to('`+unused+`', 'UTF8')), 'hex') AND deleted_at IS NULL`); n != 0 {
+		t.Error("the unused code is live after the change")
+	}
+	if c, out := o.redeem(t, unused); c != 400 || out["error"] != "invalid_grant" {
+		t.Errorf("the code made before the change, redeemed after it: %d %v, want 400 invalid_grant", c, out)
+	}
+}
+
 // mailed reads the Transport's messages until one has the purpose.
 func (o *offboard) mailed(t *testing.T, purpose string) mail.Message {
 	t.Helper()
@@ -611,20 +654,8 @@ func TestWhatTheMarkCutPresentsIssuesNothing(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
 	h := o.hold(t)
-	verifier := strings.Repeat("v", 43)
-	sum := sha256.Sum256([]byte(verifier))
-	code := func() string { // an open code of the consent hold made, for the client, with a challenge for the verifier
-		b := make([]byte, 32)
-		_, _ = rand.Read(b)
-		code := "z0cd_" + base64.RawURLEncoding.EncodeToString(b)
-		o.r.exec(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id, redirect_uri, code_challenge)
-			VALUES (encode(sha256(convert_to($1, 'UTF8')), 'hex'), 'code', gen_random_uuid()::text, $2::uuid, 'notes:read', $3 || ' ' || $4, now(), 'pwd', now() + interval '1 hour', 'person', $5,
-			(SELECT id FROM oauth_grants WHERE actor_id = $7::uuid LIMIT 1), 'http://127.0.0.1:8765/cb', $6)`, code, o.ann, resource, rsAddr, o.client, base64.RawURLEncoding.EncodeToString(sum[:]), o.ann)
-		return code
-	}
-	redeem := func(code string) (int, map[string]any) {
-		return o.form(t, "/token", url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"http://127.0.0.1:8765/cb"}, "code_verifier": {verifier}, "client_id": {o.client}}, "", "")
-	}
+	code := func() string { return o.openCode(t) }
+	redeem := func(code string) (int, map[string]any) { return o.redeem(t, code) }
 	before, after := code(), code()
 	if c, out := redeem(before); c != 200 {
 		t.Fatalf("the control code before the mark: %d %v", c, out)

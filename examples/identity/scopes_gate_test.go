@@ -30,7 +30,7 @@ func TestTheDiscoveryOfTheExampleAdvertisesTheScopesZ0Derives(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil || w.Code != 200 {
 		t.Fatalf("discovery: %d %s %v", w.Code, w.Body, err)
 	}
-	oidc := []string{"openid", "email", "profile", "offline_access"}
+	oidc := []string{"openid", "email", "offline_access"}
 	got := slices.DeleteFunc(slices.Clone(doc.Scopes), func(s string) bool { return slices.Contains(oidc, s) })
 	want := slices.Clone(scopes)
 	slices.Sort(got)

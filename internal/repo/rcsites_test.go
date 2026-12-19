@@ -23,26 +23,27 @@ import (
 // site fails TestEveryReadCommittedSiteIsListed until it is named here with its fence (W6-ISO part 2, L4): txonly does not see the level inside
 // Run's options, so this list is the one machine check of where z0 leaves SERIALIZABLE.
 var rcSites = map[string]string{
-	"internal/postgres/store.go: Run":                "TestRunLevelsAreTheOptions",                  // the one runner: the level is the option's
-	"internal/postgres/store.go: ReadCommitted":      "TestNoSerializableTransactionReadsTheOutbox", // the outbox's claim, end and purge, the registry's prune
-	"internal/postgres/outbox.go: Beat":              "TestTheHeartbeatIsTheDatabaseClock",          // the instance registry (the outbox's)
-	"internal/postgres/outbox.go: Leave":             "TestARestartWithAnotherHandlerSet",
-	"internal/postgres/outbox_admin.go: OutboxSteps": "TestTheOutboxStatementsRunAtReadCommitted", // an operator's requeue and discard of one row
-	"internal/postgres/filerows.go: readCommitted":   "TestNoSerializableReadOfTheFilesMatchesAFreshRow",
-	"internal/postgres/filerows.go: NewFile":         "TestTheUploadStatementsRunAtReadCommitted",
-	"internal/postgres/filerows.go: StoreFile":       "TestAStoreFileBlockedByADoomWritesNothing",
-	"internal/postgres/filerows.go: DropFile":        "TestTheUploadStatementsRunAtReadCommitted",
-	"internal/postgres/files.go: Put":                "TestAChunkBlockedByADoomWritesNothing",
-	"internal/postgres/files.go: Delete":             "TestADoomWaitsForAChunkAndTheWipeDeletesIt",
-	"internal/outbox/outbox.go: claim":               "TestTwoBatchClaimsAtOnceTakeDisjointRows",    // a batch claim: SKIP LOCKED rows, one id each, the fence
-	"internal/outbox/outbox.go: run":                 "TestAStaleEndOfALostClaimChangesNothing",     // the end of a row: one UPDATE under the claim's own id
-	"internal/outbox/outbox.go: purge":               "TestNoSerializableTransactionReadsTheOutbox", // delivered rows (final) and the registry's prune
-	"contrib/identity/identity.go: readCommitted":    "TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted",
-	"contrib/identity/logout.go: signOut":            "TestALogoutRacingAnEndOfTheSessionEndsItOnce",
-	"contrib/identity/authorize.go: storeRequest":    "TestAuthRequestIsReadByDigestOrByThePruneOnly",
-	"contrib/identity/browser.go: browser":           "TestATouchBlockedByAnEndWritesNothing",         // the touch of a browser session
-	"contrib/identity/session.go: pruneCodes":        "TestThePruneOfCodesRunsAtReadCommitted",        // the prune's delete of expired codes
-	"contrib/identity/throttle.go: (package)":        "TestNoSerializableTransactionReadsTheAttempts", // attemptTx: the three writes of attempt
+	"internal/postgres/store.go: Run":                 "TestRunLevelsAreTheOptions",                  // the one runner: the level is the option's
+	"internal/postgres/store.go: ReadCommitted":       "TestNoSerializableTransactionReadsTheOutbox", // the outbox's claim, end and purge, the registry's prune
+	"internal/postgres/outbox.go: Beat":               "TestTheHeartbeatIsTheDatabaseClock",          // the instance registry (the outbox's)
+	"internal/postgres/outbox.go: Leave":              "TestARestartWithAnotherHandlerSet",
+	"internal/postgres/outbox_admin.go: OutboxSteps":  "TestTheOutboxStatementsRunAtReadCommitted", // an operator's requeue and discard of one row
+	"internal/postgres/filerows.go: readCommitted":    "TestNoSerializableReadOfTheFilesMatchesAFreshRow",
+	"internal/postgres/filerows.go: NewFile":          "TestTheUploadStatementsRunAtReadCommitted",
+	"internal/postgres/filerows.go: StoreFile":        "TestAStoreFileBlockedByADoomWritesNothing",
+	"internal/postgres/filerows.go: DropFile":         "TestTheUploadStatementsRunAtReadCommitted",
+	"internal/postgres/files.go: Put":                 "TestAChunkBlockedByADoomWritesNothing",
+	"internal/postgres/files.go: Delete":              "TestADoomWaitsForAChunkAndTheWipeDeletesIt",
+	"internal/outbox/outbox.go: claim":                "TestTwoBatchClaimsAtOnceTakeDisjointRows",    // a batch claim: SKIP LOCKED rows, one id each, the fence
+	"internal/outbox/outbox.go: run":                  "TestAStaleEndOfALostClaimChangesNothing",     // the end of a row: one UPDATE under the claim's own id
+	"internal/outbox/outbox.go: purge":                "TestNoSerializableTransactionReadsTheOutbox", // delivered rows (final) and the registry's prune
+	"contrib/identity/identity.go: readCommitted":     "TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted",
+	"contrib/identity/logout.go: signOut":             "TestALogoutRacingAnEndOfTheSessionEndsItOnce",
+	"contrib/identity/authorize.go: storeRequest":     "TestAuthRequestIsReadByDigestOrByThePruneOnly",
+	"contrib/identity/request_error.go: answerStored": "TestAuthRequestIsReadByDigestOrByThePruneOnly", // the consume of a stored error: one conditional UPDATE by digest (level: TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted)
+	"contrib/identity/browser.go: browser":            "TestATouchBlockedByAnEndWritesNothing",         // the touch of a browser session
+	"contrib/identity/session.go: pruneCodes":         "TestThePruneOfCodesRunsAtReadCommitted",        // the prune's delete of expired codes
+	"contrib/identity/throttle.go: (package)":         "TestNoSerializableTransactionReadsTheAttempts", // attemptTx: the three writes of attempt
 }
 
 // rcMarks are the ways a site asks for READ COMMITTED: the option of z0.Serializable, a module's or the store's runner, RunOptions.ReadCommitted

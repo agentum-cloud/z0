@@ -97,7 +97,7 @@ signatures of the allowed algorithms and curves, `{"keys":[]}` included; an RSA 
 | `Actor` | `sub`, as it is: it names no account until identity's `Linked` maps the pair (`iss`, `sub`) to the user a link holds |
 | `Scopes` | `scope` (a string of words, RFC 9068; Auth0 and Keycloak), else `scp` (a string or an array; Entra) |
 | `Audience` | `aud`, a string or an array, as it is |
-| `Claims` | every claim but `token_kind` and `token_id` (z0's own facts, never taken from an issuer; `WithClaims` may set them), so a rule reads `groups`, `roles` or `org_id` through `z0.PrincipalFrom(ctx)` |
+| `Claims` | every claim but the names of `OwnClaims`: `token_kind`, `token_id`, `sid` and a flow run's `run_id`, `key`, `node` and `trigger_key` (z0's own facts, never taken from an issuer; `WithClaims` may set them), so a rule reads `groups`, `roles` or `org_id` through `z0.PrincipalFrom(ctx)` |
 | `Kind` | `z0.KindUnknown`, unless `WithKindClaim(name)` is given: then the string value of that claim when it is exactly `person`, `agent` or `service` |
 | `CheckScopes` | true, except for a token issued to the client of `WithLoginClient` ("Scopes: checked by default, except the login client") |
 

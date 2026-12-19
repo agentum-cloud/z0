@@ -181,7 +181,7 @@ func TestRegistrationIsRefusedWhenNoRowAllowsIt_Spec_RFC7591_1_2(t *testing.T) {
 	}
 }
 
-// RFC7591-3-1, 3-2, 3.2.1-1..3, RFC6749-10.1-1, RFC6819-5.2.3.3-1, MCP-auth-sec-9, D6: whatever the body says, the client is public, PKCE-bound, untrusted, below
+// RFC7591-3-1, 3-2, 3.2.1-1..3, RFC6749-10.1-1, RFC6819-5.2.3.3-1, MCP-auth-sec-16, D6: whatever the body says, the client is public, PKCE-bound, untrusted, below
 // the service ceiling; the answer carries what was registered and what the server gave and no management credential (RFC7592-all).
 func TestARegistrationMakesAPublicUntrustedClientWhateverTheBodySays(t *testing.T) {
 	t.Parallel()

@@ -92,7 +92,8 @@ const logoutTargetSQL = `SELECT now(),
 
 // deliverLogout is one try of a delivery row e (the module's handler gives it the rows of logoutAction): one POST at most. nil ends the row; an
 // error is a failed try, which the outbox runs again later, at most the handler's attempts in all.
-// Law: Logout.tries_bounded, Logout.minted_accepted, Logout.signed_at_end_expires
+// Law: Logout.tries_bounded, Logout.minted_accepted, Logout.jti_per_try
+// The control, a token signed once and stored in the row: Logout.signed_at_end_expires.
 func (m *Module) deliverLogout(ctx context.Context, e z0.Event) error {
 	if len(e.Tags) != 2 || e.RecordID == "" {
 		slog.Error("identity: a back-channel logout row that is not the module's shape: dropped", "id", e.ID) //mutant:equivalent drop-call the log line only: the row is dropped with no request either way

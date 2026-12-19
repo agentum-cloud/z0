@@ -528,7 +528,8 @@ func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended
 	}
 	// SERIALIZABLE, never lower: at READ COMMITTED the family's end (revokeFamily, by family) misses the successor a concurrent rotation inserts,
 	// and the family keeps a live row after a 200 (W6-ISO part 2, I3).
-	// Law: Tokens.rc_family_end_misses_successor
+	// Law: Tokens.revocation_monotone
+	// The control, the end at READ COMMITTED: Tokens.rc_family_end_misses_successor.
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		ended = false
 		var owner *string
@@ -691,8 +692,11 @@ func (m *Module) pruneRows(ctx context.Context, q string) (n int64, err error) {
 // address gains no copy that outlives the user. A verified or deleted user's codes go, and so do the older codes of a client (each resend copies it).
 // Two marks keep their own value (identity.mark_floor reads OLD for sessions_valid_after and factors_reset_at, Offboard.raise), and the stamp of a
 // credential change reads its own (credentialsStamp): a code gone from issued_max lowers none.
-const codesToPrune = `DELETE FROM otp o WHERE o.expires_at <= now()
-	AND NOT (o.signup_client IS NOT NULL
+const codesToPrune = `DELETE FROM otp o WHERE o.expires_at <= now() AND ` + keepsSignupClient
+
+// keepsSignupClient is the one keep clause of every delete of codes (the prune, collect, deleteOpenCodes), on the row o: not the newest code that
+// holds the client of a sign-up while its user is live and unverified, the source of the client a resend copies (otpSQL reads it used or not).
+const keepsSignupClient = `NOT (o.signup_client IS NOT NULL
 	  AND EXISTS (SELECT 1 FROM users u WHERE u.id = o.user_id AND u.deleted_at IS NULL AND u.email_verified_at IS NULL)
 	  AND o.created_at = (SELECT max(s.created_at) FROM otp s WHERE s.user_id = o.user_id AND s.signup_client IS NOT NULL))`
 

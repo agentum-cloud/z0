@@ -244,7 +244,8 @@ const confirmSQL = `UPDATE mfa f SET last_step = $2, confirmed_at = $3 WHERE use
 // one copy of "a factor is on"), writes the first recovery codes and makes the action confirm_factor. A confirm stamped at or below the user's cut
 // F (a replica whose clock lags the enrolment's) is refused in its transaction, as a row made at or below it is. found is false when no
 // unconfirmed authenticator of the user is left.
-// Law: IdentityPredicates.lagging_confirm_splits
+// Law: IdentityPredicates.factor_column_exact
+// The control, a confirm stamped below the cut: IdentityPredicates.lagging_confirm_splits.
 func (m *Module) confirmFactor(ctx context.Context, dtx z0.Tx, user string, step int64, digests []string) (email string, found bool, err error) {
 	tx := dtx.SQL()
 	err = tx.QueryRow(ctx, confirmSQL, user, step, z0.At(dtx.Context())).Scan(&email)

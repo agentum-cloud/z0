@@ -48,7 +48,7 @@ func consentPage(t *testing.T, m *Module, c cfx, extra ...string) string {
 	return w.Body.String()
 }
 
-// v2.1-7.9-2, MCP-auth-sec-9, D6: the consent page of a client that registered itself says so, names the host it is known by (a document's address; a
+// v2.1-7.9-2, MCP-auth-sec-16, D6: the consent page of a client that registered itself says so, names the host it is known by (a document's address; a
 // registered client has none) and where the user is sent, and shows the name it gave only after, as text. A client of the operator is shown as before.
 func TestTheConsentPageSaysAClientRegisteredItself_Spec_v21_7_9_2(t *testing.T) {
 	t.Parallel()

@@ -44,8 +44,8 @@ const browserSQL = `SELECT t.actor_id::text, t.auth_time, t.amr, t.principal_kin
 // record's last use in the same transaction. It runs at READ COMMITTED: session_live reads users at the statement's snapshot, and every writer
 // that takes a session's liveness through users (a disable, end_sessions, a reset: users_cut_tokens) also ends its token row, which the touch
 // waits for and reads again at its latest version, so a touch blocked by such an end writes nothing.
-// Law: IdentityPredicates.touch_unchecked_revives
 // Law: IdentityPredicates.touch_rc_check_sound
+// The control, a touch that checks nothing: IdentityPredicates.touch_unchecked_revives.
 const touchSQL = `UPDATE token t SET used_at = now() WHERE t.digest = $1 AND t.kind = 'browser' AND identity.session_live(t, $2)`
 
 // endBrowserSQL is the ONE end of a browser session by its digest ($1): a logout, and a login that replaces the session of the request.

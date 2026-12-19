@@ -29,7 +29,7 @@ import (
 // oidcClient is a client that may ask for openid and email.
 func oidcClient(t *testing.T, pool *pgxpool.Pool, edit func(*cOpts)) cfx {
 	return newClient(t, pool, func(o *cOpts) {
-		o.scopes = "openid email profile notes:read offline_access"
+		o.scopes = "openid email notes:read offline_access"
 		if edit != nil {
 			edit(o)
 		}
@@ -616,11 +616,15 @@ func TestUserinfo_Spec_OIDC_Core_5_3(t *testing.T) {
 			t.Errorf("%s: %v", method, got)
 		}
 	}
-	// scope: without email, nothing but sub (5.3.2-2: omitted, not null); profile adds no claim the module does not have
+	// scope: without email, nothing but sub (5.3.2-2: omitted, not null); profile is no scope of the provider (it keeps no profile claim), so it
+	// is not granted (OIDF-3: a scope granted asks its claims at /userinfo, OpenID Core 5.4)
 	b := newAgent(t, m)
 	v, chal := pkce()
 	code, _ := b.code(c, "ann@example.com", chal, "scope", "openid profile")
 	_, o2, _ := b.token(exchange(code, v, c))
+	if o2["scope"] != "openid" {
+		t.Errorf("scope openid profile is granted %v, want openid", o2["scope"])
+	}
 	w := callUserinfo(h, "GET", o2["access_token"].(string), "")
 	if w.Body.String() != `{"sub":"`+uid+`"}`+"\n" {
 		t.Errorf("scope openid profile: %s", w.Body)

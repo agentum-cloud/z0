@@ -230,8 +230,9 @@ const (
 
 var loginMethods = []string{amrPassword, amrEmail, amrOTP, amrMFA, amrHWK}
 
-// oidcScopes are the scopes of OpenID Connect the provider knows without the application declaring them.
-var oidcScopes = []string{"openid", "email", "profile", "offline_access"}
+// oidcScopes are the scopes of OpenID Connect the provider knows without the application declaring them. profile is not one: the module keeps
+// no profile claim, so it neither advertises nor grants it (OpenID Core 5.4: a scope granted asks for its claims at /userinfo).
+var oidcScopes = []string{"openid", "email", "offline_access"}
 
 // declaredScopes are the scopes a client of this provider may be allowed: the ones the application declares (WithScopes, normally
 // z0.Scopes(schemas)) and the OIDC ones, which no operation asks for: a client token that holds only those is refused every operation,

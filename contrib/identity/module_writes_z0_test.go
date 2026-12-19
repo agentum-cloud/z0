@@ -7,7 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,6 +154,60 @@ func TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows(t *testing.T) 
 	}
 	if n := count(t, pool, `SELECT count(*) FROM oauth_clients WHERE trusted OR NOT pkce_required OR kind_ceiling = 'person' OR resource IS NOT NULL OR actor_id IS NOT NULL OR token_endpoint_auth_method <> 'none'`); n != 0 {
 		t.Errorf("%d clients carry a value only the module or an admin gives", n)
+	}
+}
+
+// AF4 (OAuthSpec.trusted_is_operator, person_ceiling_by_rows; LAWS-1), the positive half of the test above: a PATCH that a row admits
+// (patchesClients: the administrator, a person) sets trusted, then kind_ceiling person, on a client that registered itself (source dynamic), and
+// each takes effect. Trusted, the client gets S1's early answer: a visitor's request error is kept for after the login, where it was a page. With
+// a person ceiling, a person's consent is given at the person kind, where it was agent.
+func TestAPatchTheRowsAdmitWidensADynamicClient(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, nil)
+	app := rowsApp(t, pool, nil, []string{patchesClients})
+	ctx := app.Context(context.Background())
+	m := provider(t, pool, "https://id.example.com")
+	c := newClient(t, pool, func(o *cOpts) { o.source, o.ceiling = sourceDynamic, "agent" })
+	var rowID string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM oauth_clients WHERE client_id = $1`, c.id).Scan(&rowID); err != nil {
+		t.Fatal(err)
+	}
+	read := func() client {
+		t.Helper()
+		cl, found, err := readClient(ctx, pool, c.id)
+		if err != nil || !found {
+			t.Fatalf("the client: %v %v", found, err)
+		}
+		return cl
+	}
+	visitorError := func() *httptest.ResponseRecorder { // a request error of nobody signed in, judged against the client read now
+		w := httptest.NewRecorder()
+		m.requestError(w, httptest.NewRequest("GET", "/authorize", nil), read(), false, url.Values{"redirect_uri": {cb}, "state": {"st-1"}}, "request_not_supported", "")
+		return w
+	}
+	patch := func(set map[string]any) {
+		t.Helper()
+		admin := z0.Principal{Actor: "00000000-0000-4000-8000-0000000000ad", Kind: z0.KindPerson}
+		if err := z0.Do(ctx, z0.As(admin), func(tx z0.Tx) error { _, e := tx.Patch("oauth_client", rowID, set); return e }); err != nil {
+			t.Fatalf("the administrator's patch %v: %v", set, err)
+		}
+	}
+	if w := visitorError(); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
+		t.Fatalf("the control, the dynamic client before the patch: %d %v, want the page", w.Code, w.Header())
+	}
+	if k := consentKind(read(), z0.KindPerson); k != z0.KindAgent {
+		t.Fatalf("the control, a person's consent at the dynamic client: %v, want agent", k)
+	}
+	patch(map[string]any{"trusted": true})
+	if w := visitorError(); w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), loginPath+"?request=") {
+		t.Errorf("a visitor's request error at the client made trusted: %d %v, want the login page first", w.Code, w.Header())
+	}
+	patch(map[string]any{"kind_ceiling": "person"})
+	if k := consentKind(read(), z0.KindPerson); k != z0.KindPerson {
+		t.Errorf("a person's consent at the client given a person ceiling: %v, want person", k)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM oauth_clients WHERE client_id = '`+c.id+`' AND trusted AND kind_ceiling = 'person' AND source = 'dynamic'`); n != 1 {
+		t.Errorf("the stored client: %d rows trusted with a person ceiling, want 1", n)
 	}
 }
 

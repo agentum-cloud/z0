@@ -5,10 +5,16 @@ package identity
 
 import (
 	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"log/slog"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -141,6 +147,96 @@ func TestEveryOtherSecurityEventIsLogged_Spec_ASVS_16_3(t *testing.T) {
 	} {
 		if !has(log, want...) {
 			t.Errorf("no record with %v in:\n%s", want, log)
+		}
+	}
+}
+
+// PRIVACY-5 (ASVS V16.1.1): the table of docs/identity.md "Security events" is the inventory of what the module logs. Every event the code
+// names (m.event's name, m.logged's, a slog call's "event" attribute) is a row of the table, every outcome m.event is called with as a literal
+// is in its row, and every row names an event the code logs.
+func TestTheSecurityEventTableIsWhatTheModuleLogs_Spec_ASVS_16_1_1(t *testing.T) {
+	t.Parallel()
+	lit := func(e ast.Expr) (string, bool) {
+		b, ok := e.(*ast.BasicLit)
+		if !ok || b.Kind != token.STRING {
+			return "", false
+		}
+		s, err := strconv.Unquote(b.Value)
+		return s, err == nil
+	}
+	logged := map[string][]string{} // event: the literal outcomes it is logged with
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		tree, err := parser.ParseFile(token.NewFileSet(), f, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(tree, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "event" && len(call.Args) >= 3 {
+				if name, ok := lit(call.Args[1]); ok {
+					o, _ := lit(call.Args[2])
+					logged[name] = append(logged[name], o) // "" for an outcome of a variable: the event alone is checked
+				}
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "logged" && len(call.Args) > 0 {
+				if name, ok := lit(call.Args[0]); ok {
+					logged[name] = append(logged[name], "")
+				}
+			}
+			for i := 0; i+1 < len(call.Args); i++ { // slog.Warn(msg, "event", "<name>", ...)
+				if k, _ := lit(call.Args[i]); k == "event" {
+					if name, ok := lit(call.Args[i+1]); ok {
+						logged[name] = append(logged[name], "")
+					}
+				}
+			}
+			return true
+		})
+	}
+	doc, err := os.ReadFile("../../docs/identity.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(string(doc), "\n## Security events\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	rows := map[string]string{} // event: its row
+	for line := range strings.SplitSeq(section, "\n") {
+		cells := strings.Split(line, "|")
+		if len(cells) < 4 || !strings.HasPrefix(strings.TrimSpace(cells[1]), "`") || strings.TrimSpace(cells[2]) == "When" { // the head names the column `event`
+			continue
+		}
+		for _, name := range regexp.MustCompile("`([a-z_]+)`").FindAllStringSubmatch(cells[1], -1) {
+			rows[name[1]] = line
+		}
+	}
+	if len(logged) == 0 || len(rows) == 0 {
+		t.Fatalf("nothing read: %d events in the code, %d rows in the table", len(logged), len(rows))
+	}
+	for name, outs := range logged {
+		row, ok := rows[name]
+		if !ok {
+			t.Errorf("the event %q is logged and is not in the table", name)
+			continue
+		}
+		for _, o := range outs {
+			if o != "" && !strings.Contains(row, "`"+o+"`") {
+				t.Errorf("the event %q is logged with the outcome %q, which its row does not name: %s", name, o, row)
+			}
+		}
+	}
+	for name := range rows {
+		if _, ok := logged[name]; !ok {
+			t.Errorf("the table names the event %q, which the module never logs", name)
 		}
 	}
 }

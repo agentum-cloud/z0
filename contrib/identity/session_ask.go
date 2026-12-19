@@ -65,7 +65,7 @@ func (Session) Edges() []z0.Edge {
 // dead already and the step-up would guard nothing (the rows of user, which may ask auth_age, judged the deleter). The module's own page,
 // which checks its browser session's login time in code, passes.
 //
-// Law: SessionRecord.record_only_by_issue, Session.delete_stepup_after_scope, SessionRecord.user_delete_ends_records
+// Law: SessionRecord.record_only_by_issue, SessionRecord.delete_stepup_after_scope, SessionRecord.user_delete_ends_records
 func (Session) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
 		switch {
@@ -149,8 +149,9 @@ type sessionAsk struct {
 // callback of [Module.serializable], so every run asks again and the table is read after the BEGIN. The reads of the question (the active
 // version, its rows, the record, each Exists and $input count) are statements of tx itself ([z0.AllowedIn]): on its one connection, in its
 // SERIALIZABLE snapshot with its SIRead locks, so a writer that takes the allowance away and ends the user's families (a sweep) conflicts
-// with this issue, and no second connection is taken while tx is open. The instant of the question is the transaction's now(), the instant
-// the token rows are stamped with. It answers nil (the rows allow), an error that matches errSessionRefused (they refuse or decide nothing),
+// with this issue, and no second connection is taken while tx is open. The instant of the question is the transaction's now(): the token
+// rows of a login store it as their auth_time and count their expires_at from it, while their created_at (and the session record's auth_time) is
+// z0.At, the request's clock (IdentityPredicates models that one). It answers nil (the rows allow), an error that matches errSessionRefused (they refuse or decide nothing),
 // or the error of the question (never a yes).
 // Law: SessionAsk.asked_keeps_cut
 func (m *Module) askSession(ctx context.Context, tx pgx.Tx, a sessionAsk) error {

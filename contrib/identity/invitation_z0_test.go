@@ -22,7 +22,7 @@ import (
 )
 
 // The invitation: the seed flow identity_invite mails the token of a pending invitation and waits; POST /auth/invitations/accept makes the
-// verified user. Law: z0-laws Z0laws/Invite.lean (invite_once, invite_final, invite_answer_independent, token_ni).
+// verified user. Law: z0-laws Z0laws/Invite.lean (invite_once, final_stays, final_no_hash, step_ag, answer_independent_run, token_ni).
 
 // inviteFlowRows are the rows the module seeds for the flow (the app's table keeps them when it adds its own).
 var inviteFlowRows = identity.ShippedRow("invitation", "flow-sends-and-expires") + "," + identity.ShippedRow("invitation", "flow-reads")
@@ -238,7 +238,7 @@ func TestInviteMailCodeReadByTheHandlerOnly(t *testing.T) {
 	}
 }
 
-// Law: Invite.invite_answer_independent. A create answers the same for an address a live user holds, a disabled user holds and nobody holds,
+// Law: Invite.step_ag, Invite.answer_independent_run. A create answers the same for an address a live user holds, a disabled user holds and nobody holds,
 // and the table has no unique index on the address: the inviter learns nothing of who exists.
 func TestInviteCreateAnswerIndependentOfAddress(t *testing.T) {
 	t.Parallel()
@@ -429,7 +429,7 @@ func TestInviteDisabledUserRefusedWritesNothing(t *testing.T) {
 	}
 }
 
-// Law: Invite.invite_final. A revoke clears the digest and is final; the module's accept is its alone (core's route is 403 even for a person
+// Law: Invite.final_stays, Invite.final_no_hash. A revoke clears the digest and is final; the module's accept is its alone (core's route is 403 even for a person
 // whose rows allow every action); a delete does not revoke and a restore is refused.
 func TestInviteFinalStaysFinal(t *testing.T) {
 	t.Parallel()
@@ -466,7 +466,7 @@ func TestInviteFinalStaysFinal(t *testing.T) {
 	}
 }
 
-// Law: Invite.invite_final. The server sets the members it owns: a body that names state, token_hash, sent_at or expires_at is refused on a
+// Law: Invite.final_stays. The server sets the members it owns: a body that names state, token_hash, sent_at or expires_at is refused on a
 // create and on a patch, and nothing it named is stored.
 func TestInviteServerSetFieldsRefused(t *testing.T) {
 	t.Parallel()
@@ -577,7 +577,7 @@ func (r *invRig) revokeRaw(id string, v int) int {
 	return res.StatusCode
 }
 
-// Law: Invite.invite_final. An accept and a revoke of one invitation, started together (the revoke's If-Match read first), end in one of two
+// Law: Invite.final_stays, Invite.invite_once. An accept and a revoke of one invitation, started together (the revoke's If-Match read first), end in one of two
 // ways and never a mix: the accept wins (204, accepted, one verified user, the revoke refused) or the revoke wins (2xx, revoked, the accept 401, no user).
 func TestInviteAcceptRacesRevoke(t *testing.T) {
 	t.Parallel()

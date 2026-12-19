@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 // The review of G5a (VERDICT-w5-g5a): the proof of an outside identity at a door works once and while fresh (M1, ASVS 5.0 V10.5.1), a closed client
@@ -219,6 +221,75 @@ func TestAResendAfterThePruneStillAsksTheClient(t *testing.T) {
 	}
 	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+email+`' AND email_verified_at IS NULL`); n != 1 {
 		t.Error("the refused verify verified the address")
+	}
+}
+
+// Law: Accounts.account_through_admitted_door. AF3 D1, the reviewer's probe A: an administrator's end_sessions of an unverified user (collect deletes
+// the open codes under the mark) and the person's own change of password (AllowUnverifiedLogin: deleteOpenCodes) keep the code that holds the client of
+// the sign-up, so a code sent again copies the client, and a client closed since the sign-up still refuses the verify (401; it answered 200 before).
+// The kept code licenses nothing: it is under the mark, or spent by the change.
+func TestACutOrAPasswordChangeKeepsTheClientOfTheSignup(t *testing.T) {
+	t.Parallel()
+	for _, cut := range []string{"end_sessions", "change_password"} {
+		t.Run(cut, func(t *testing.T) {
+			t.Parallel()
+			r := newProviderInviteRigWith(t, func(c *identity.Config) { c.AllowUnverifiedLogin = true })
+			addModeClient(t, r.pool, "m-cut", "open")
+			const email = "dora@example.com"
+			c, out := r.signupVia(t, email, "m-cut")
+			if c != 202 {
+				t.Fatalf("the sign-up with a password: %d %v", c, out)
+			}
+			signupCode := r.mails.next(t).Code
+			id := r.userID(t, email)
+			ctx := r.app.Context(context.Background())
+			switch cut {
+			case "end_sessions": // the mark as the action's commit writes it (the trigger identity.mark_floor raises it above every row), then the collection
+				r.sql(t, `UPDATE users SET sessions_valid_after = now() WHERE id = '`+id+`'`)
+				if err := r.m.Collect(ctx, id, "end_sessions"); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				c, tk, _ := r.do(t, "POST", "/auth/login", "", jsonOf(map[string]string{"email": email, "password": modePassword}))
+				if c != 200 {
+					t.Fatalf("the login of the unverified user: %d %v", c, tk)
+				}
+				if c, ans, _ := r.do(t, "POST", "/users/"+id+"/change_password", s(tk, "access_token"), `{"new":"a brand new password"}`); c != 204 {
+					t.Fatalf("the change of password: %d %v", c, ans)
+				}
+				if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND signup_client = 'm-cut' AND used_at IS NULL`); n != 0 {
+					t.Errorf("%d codes of the sign-up still open after the change, want the kept one spent", n)
+				}
+			}
+			if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND signup_client = 'm-cut'`); n != 1 {
+				t.Fatalf("%d codes holding the sign-up's client after the %s, want the one kept", n, cut)
+			}
+			if c, out := r.patchClient(t, "m-cut", `{"signup":"open"}`); c != 200 { // the kept code is no way in, the client open or not
+				t.Fatalf("the patch to open: %d %v", c, out)
+			}
+			if c, ans := r.prove(t, s(out, "challenge"), email, "verify", signupCode, ""); c != 401 {
+				t.Errorf("the sign-up's own code after the %s: %d %v, want 401", cut, c, ans)
+			}
+			if c, out := r.patchClient(t, "m-cut", `{"signup":"closed"}`); c != 200 {
+				t.Fatalf("the patch to closed: %d %v", c, out)
+			}
+			c, out, _ = r.do(t, "POST", "/auth/otp", "", jsonOf(map[string]string{"email": email, "purpose": "verify"}))
+			if c != 202 {
+				t.Fatalf("the resend: %d %v", c, out)
+			}
+			code := ""
+			for code == "" { // a change of password tells the person first
+				if m := r.mails.next(t); m.Purpose == "verify" {
+					code = m.Code
+				}
+			}
+			if c, ans := r.prove(t, s(out, "challenge"), email, "verify", code, ""); c != 401 {
+				t.Errorf("the verify of a code sent again after the %s, the client closed: %d %v, want 401", cut, c, ans)
+			}
+			if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+email+`' AND email_verified_at IS NULL`); n != 1 {
+				t.Error("the refused verify verified the address")
+			}
+		})
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -104,7 +105,7 @@ func TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted(t *testing.T) {
 		`CREATE FUNCTION identity.iso_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 			INSERT INTO identity.iso_log VALUES (TG_TABLE_NAME || ' ' || TG_OP, current_setting('transaction_isolation')); RETURN NULL; END $$`,
 		`CREATE TRIGGER iso_note AFTER UPDATE ON token FOR EACH ROW EXECUTE FUNCTION identity.iso_note()`,
-		`CREATE TRIGGER iso_note AFTER INSERT ON auth_request FOR EACH ROW EXECUTE FUNCTION identity.iso_note()`,
+		`CREATE TRIGGER iso_note AFTER INSERT OR UPDATE ON auth_request FOR EACH ROW EXECUTE FUNCTION identity.iso_note()`,
 	} {
 		exec(t, pool, q)
 	}
@@ -145,6 +146,19 @@ func TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted(t *testing.T) {
 	step("the store of a request", func() {
 		if _, err := m.storeRequest(ctx, areq{client: "c-1", redirect: "https://app.example.com/cb", scopes: []string{"openid"}, audience: []string{"https://api.example.com"}}, nil); err != nil {
 			t.Fatal(err)
+		}
+	})
+	// AF2 L3: the consume of a request stored with its error (answerStored), one conditional UPDATE by digest
+	stored := areq{client: "c-1", redirect: "https://app.example.com/cb", state: "s", reqErr: "request_not_supported"}
+	id, err := m.storeRequest(ctx, stored, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step("the consume of a stored error", func() {
+		w := httptest.NewRecorder()
+		m.answerStored(w, httptest.NewRequest("GET", "/login", nil), id, stored, client{id: "c-1", source: sourceStatic})
+		if w.Code != http.StatusSeeOther || !strings.Contains(w.Header().Get("Location"), "error=request_not_supported") {
+			t.Fatalf("the consume: %d %v", w.Code, w.Header())
 		}
 	})
 }

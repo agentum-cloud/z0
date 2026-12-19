@@ -13,9 +13,9 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// MCP-auth-sec-9: a client a person creates through the resource API (the shipped template lets anyone) has the source api, whatever the body says about
-// source; a client of the operator (AddClient) is the only static one.
-func TestAClientCreatedByAPersonThroughTheAPIHasTheSourceAPI_Spec_MCPauthsec9(t *testing.T) {
+// MCP-auth-sec-15, MCP-auth-sec-16: a client a person creates through the resource API (the shipped template lets anyone) has the source api, whatever
+// the body says about source, so it is never redirected to as the operator's; a client of the operator (a seed record) is the only static one.
+func TestAClientCreatedByAPersonThroughTheAPIHasTheSourceAPI_Spec_MCPauthsec16(t *testing.T) {
 	t.Parallel()
 	r := newRegRig(t, false, 10, 100)
 	r.mode.Store("person")

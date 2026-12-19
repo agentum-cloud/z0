@@ -251,7 +251,9 @@ func (a AuthRequest) Fields() []z0.Field {
 }
 func (AuthRequest) Indexes() []z0.Index { return []z0.Index{z0.Fields("expires_at")} }
 
-// Registration says who registered a dynamic client (the table registration): the requester's key, for the cap of clients per address.
+// Registration says who registered a dynamic client (the table registration): the requester's key, for the cap of clients per address. The key
+// is the SHA-256 of the registrant's address (an IPv4 address, an IPv6 /64), not keyed: pseudonymous, not anonymous, since a reader of the table
+// finds the address by trying every candidate. It lives as long as the client (docs/identity.md, "Retention of identity data").
 type Registration struct{ z0.Schema }
 
 func (Registration) Private() bool  { return true }

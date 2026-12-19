@@ -21,9 +21,20 @@ import (
 // write (the tests patch a client's mode as its admin does). The rig has the open client of every rig of a provider, which its helpers send.
 func newProviderInviteRig(t *testing.T) *invRig {
 	t.Helper()
+	return newProviderInviteRigWith(t, nil)
+}
+
+// newProviderInviteRigWith is newProviderInviteRig with a change of the Config (nil: none).
+func newProviderInviteRigWith(t *testing.T, edit func(*identity.Config)) *invRig {
+	t.Helper()
 	mails := make(inbox, 20)
 	r := &invRig{mails: mails}
-	r.tokRig = newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, mails.send, nil)
+	r.tokRig = newAppRig(t, func(c *identity.Config) {
+		c.Issuer = "http://localhost"
+		if edit != nil {
+			edit(c)
+		}
+	}, mails.send, nil)
 	narrow(t, r.srv.URL, inviteMailTable, tableOf("oauth_client", "", allowAllRow, visitorRow))
 	_, tk := r.user(t, "admin@example.com")
 	r.admin = s(tk, "access_token")

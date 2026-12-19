@@ -204,7 +204,8 @@ func refuseAtCut(dtx z0.Tx, userID string) error {
 // identity.can_act(user) AND created_at > identity.cut('S', user), read in the transaction that inserts: a disable or a mark that commits between the read
 // and the commit of the issue makes a cycle of SERIALIZABLE and one of the two aborts, and a row stamped at or below the mark (a replica whose clock lags)
 // is not made. A statement that inserted no row was refused: [errCannotAct].
-// Law: IdentityPredicates.login_at_cut_breaks
+// Law: IdentityPredicates.listed_iff_live, Offboard.racing_issue_refused_or_revoked
+// The control, a login issued at the cut: IdentityPredicates.login_at_cut_breaks.
 
 // errCannotAct is an issue of a credential for a user who is disabled, gone or cut at the instant of the issue.
 var errCannotAct = errors.New("identity: the user is disabled or gone, or the issue is at or below the user's mark: nothing was issued")
@@ -436,9 +437,14 @@ func (m *Module) markVerified(dtx z0.Tx, userID string, signup bool) error {
 // reset and the proof of an address do it in identity.end_credentials). A transaction that calls it locks the user's row (FOR NO KEY
 // UPDATE) before anything else, so two of one user go one after the other: without it a proof holds its own code while the other
 // writer, who holds what the proof writes next, deletes that code: a deadlock, found only after deadlock_timeout, which spends half
-// the retry budget (409 contention under load).
+// the retry budget (409 contention under load). The newest code that holds the client of a sign-up of an unverified user is spent instead
+// (keepsSignupClient): a change of password raises no cut S, so a kept open code could still be judged; spent, it licenses nothing and a resend
+// still copies its client (AF3 D1).
 func deleteOpenCodes(ctx context.Context, tx pgx.Tx, userID string) error {
-	_, err := tx.Exec(ctx, `DELETE FROM otp WHERE user_id = $1 AND used_at IS NULL`, userID)
+	if _, err := tx.Exec(ctx, `DELETE FROM otp o WHERE o.user_id = $1 AND o.used_at IS NULL AND `+keepsSignupClient, userID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE otp SET used_at = now() WHERE user_id = $1 AND used_at IS NULL`, userID)
 	return err
 }
 

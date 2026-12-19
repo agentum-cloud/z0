@@ -198,6 +198,39 @@ func TestRequestErrorOfAVisitorIsAnsweredAfterTheLogin_Spec_RFC9700_4_11_2(t *te
 	}
 }
 
+// AF2 L2, Go-must 8 (every route that resumes a stored request): a visitor with a second factor at a static client goes through the login page,
+// the second step and /consent, and gets the stored error at the registered address; the request is used and no code is made.
+func TestRequestErrorOfAVisitorIsAnsweredAfterTheSecondStep(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	servedWith(m) // the first app: it carries the shipped table the second step's question meets
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	secret := factorOf(t, m, pool, uid, true)
+	static := newClient(t, pool, nil)
+	codes := countWhere(t, pool, "token", "kind = 'code'")
+	_, chal := pkce()
+	a := newAgent(t, m)
+	id := toLogin(t, "a visitor with a factor", a.do("GET", authz(static, chal, "request", "eyJ"), nil))
+	w := a.login(id, "ann@example.com", goodPassword)
+	f := mfaPage.FindStringSubmatch(w.Body.String())
+	if w.Code != 200 || f == nil || a.cookies[cookieSession] != "" {
+		t.Fatalf("the password alone: want the second-step page: %d %s", w.Code, w.Body)
+	}
+	if w = a.do("POST", "/mfa", url.Values{"request": {f[1]}, "csrf": {a.cookies[cookieCSRF]}, "challenge": {f[2]}, "code": {totpNow(t, pool, secret)}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("the second step: %d %s", w.Code, w.Body)
+	}
+	if loc := w.Header().Get("Location"); strings.HasPrefix(loc, consentPath) {
+		w = a.do("GET", loc, nil)
+	}
+	errorRedirect(t, "after the second step", w, "request_not_supported")
+	if n := countWhere(t, pool, "auth_request", "consumed_at IS NOT NULL AND request_error = 'request_not_supported' AND client_id = $1", static.id); n != 1 {
+		t.Errorf("%d used requests with the error, want 1", n)
+	}
+	if n := countWhere(t, pool, "token", "kind = 'code'"); n != codes {
+		t.Errorf("%d codes made for a request with an error", n-codes)
+	}
+}
+
 // W6-AF2 Go-must 8, 9 and 11 (OAuthSpec.request_error_page_unless_operator, prompt_none_no_ui): the same request at a dynamic client is a page with
 // no Location, signed in and signed out; with prompt=none under an asked openid it is a page for a visitor at a static client too; neither stores a row.
 func TestRequestErrorIsAPageForADynamicClientAndForPromptNone(t *testing.T) {
@@ -217,6 +250,10 @@ func TestRequestErrorIsAPageForADynamicClientAndForPromptNone(t *testing.T) {
 	page("a dynamic client, signed out", newAgent(t, m).do("GET", authz(dynamic, chal, "request", "eyJ"), nil))
 	page("prompt=none, signed out", newAgent(t, m).do("GET", authz(static, chal, "request", "eyJ", "prompt", "none", "scope", "openid"), nil))
 	page("prompt=none with another value, signed out", newAgent(t, m).do("GET", authz(static, chal, "prompt", "login none", "scope", "openid notes:read"), nil))
+	// AF2 L1, Go-must 9 "any copy": prompt=none in a second copy, prompt=none first with another copy after it, and openid in a second copy of scope
+	page("prompt=none in a second copy, signed out", newAgent(t, m).do("GET", authz(static, chal, "request", "eyJ", "scope", "openid", "prompt", "login")+"&prompt=none", nil))
+	page("prompt=none, then another copy, signed out", newAgent(t, m).do("GET", authz(static, chal, "request", "eyJ", "scope", "openid", "prompt", "none")+"&prompt=login", nil))
+	page("openid in a second copy of scope, signed out", newAgent(t, m).do("GET", authz(static, chal, "request", "eyJ", "scope", "notes:read", "prompt", "none")+"&scope=openid", nil))
 	if n := countWhere(t, pool, "auth_request", "true"); n != rows {
 		t.Errorf("%d rows stored for pages", n-rows)
 	}

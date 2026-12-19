@@ -121,7 +121,7 @@ func TestAnOpenIDOnlyClientTokenIsRefusedEveryOperationAndStillReadsUserinfo(t *
 	t.Parallel()
 	l := newLeaving(t)
 	id, etag := openNote(t, l, "n1")
-	tok := clientToken(t, l.r, l.ann, l.client, "openid", "email", "profile", "offline_access")
+	tok := clientToken(t, l.r, l.ann, l.client, "openid", "email", "offline_access")
 	for _, call := range []struct{ method, path, body, scope string }{
 		{"GET", "/notes", "", "notes:list"},
 		{"GET", "/notes/" + id, "", "notes:read"},

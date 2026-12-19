@@ -11,7 +11,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// MCP-auth-sec-9, MCP-auth-sec-19, RFC 8252 8.6: a client a person, an agent or a service created through the API is not the operator's: the Hook writes
+// MCP-auth-sec-16, MCP-auth-sec-19, RFC 8252 8.6: a client a person, an agent or a service created through the API is not the operator's: the Hook writes
 // the source api whatever the body says (static is the operator's alone, dynamic is made by POST /register), and the consent page presents such a client
 // as one that made itself known, with the warning when every redirect address is on the device; a client of the operator is presented as before.
 func TestAClientCreatedThroughTheAPIIsPresentedAsMadeByItself_Spec_MCPauthsec19(t *testing.T) {

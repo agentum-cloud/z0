@@ -311,7 +311,7 @@ func (m *Module) signWith(ctx context.Context, alg string, claims []byte, typ st
 // userinfo is GET and POST /userinfo (OpenID Core 5.3): the claims of the user an access token of a client was issued for. The routes
 // (userinfo, userinfo_post) are behind the token and their scope, which Verify gives a token that holds openid, so it takes a token that z0 verified:
 // the token must be a client's (a login's token is not an OpenID access token) and carry the scope openid. sub is always there and is the sub of
-// the ID token; email and email_verified come with the scope email; profile adds nothing, the module keeps no profile claim.
+// the ID token; email and email_verified come with the scope email. The module keeps no profile claim, so it grants no scope profile.
 func (m *Module) userinfo(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	p, ok := z0.PrincipalFrom(r.Context())

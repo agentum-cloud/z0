@@ -167,7 +167,7 @@ func otpauthLink(s string) template.URL {
 }
 
 // scopeWords says a scope in words where the module knows it; any other scope is shown by its name.
-var scopeWords = map[string]string{"openid": "know who you are", "email": "see your email address", "profile": "see your profile", "offline_access": "stay connected when you are away"}
+var scopeWords = map[string]string{"openid": "know who you are", "email": "see your email address", "offline_access": "stay connected when you are away"}
 
 func render(w http.ResponseWriter, status int, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
