@@ -677,7 +677,7 @@ func TestTheProofOfAnAddressEndsEveryCredential(t *testing.T) {
 		var tokens []string
 		if withPassword { // a password, a session, a key, a link, a confirmed factor and its codes
 			uid = signed(t, m, "pre"+newUUID()[:8]+"@example.com", goodPassword, false)
-			p, err := m.loginPair(ctx, uid, "", amrPassword)
+			p, err := m.loginPair(ctx, uid, storedHash(t, pool, uid), amrPassword)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -711,7 +711,7 @@ func TestTheProofOfAnAddressEndsEveryCredential(t *testing.T) {
 			}
 		}
 		exec(t, pool, `INSERT INTO password (user_id, hash, changed_at) VALUES ($1, $2, now())`, uid, hashedOnce(t, m, "owner's own password"))
-		if p, err := m.loginPair(ctx, uid, "", amrPassword); err != nil || p.access == "" {
+		if p, err := m.loginPair(ctx, uid, storedHash(t, pool, uid), amrPassword); err != nil || p.access == "" {
 			t.Errorf("password %v: the owner's login after the proof: %v", withPassword, err)
 		}
 	}

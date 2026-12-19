@@ -219,7 +219,7 @@ func (m *Module) checkLogin(r *http.Request, email, password string) (userID, ha
 	switch {
 	case err != nil:
 		slog.Error("identity: the throttle could not decide", "error", err)
-		return "", "", loginBusy, 0
+		return "", "", loginBusy, 0 //mutant:equivalent const-swap wait is read only for loginThrottled
 	case !ok:
 		return "", "", loginThrottled, retry
 	}
@@ -228,7 +228,7 @@ func (m *Module) checkLogin(r *http.Request, email, password string) (userID, ha
 	if valid {
 		if acct, stored, found, err = m.account(ctx, key); err != nil {
 			slog.Error("identity: reading the account failed", "error", err)
-			return "", "", loginBusy, 0
+			return "", "", loginBusy, 0 //mutant:equivalent const-swap wait is read only for loginThrottled
 		}
 	}
 	real := found && stored != ""
@@ -238,22 +238,22 @@ func (m *Module) checkLogin(r *http.Request, email, password string) (userID, ha
 	match, rehash, err := m.hash.check(ctx, password, stored)
 	if errors.Is(err, errBadHash) {
 		slog.Error("identity: a stored hash is refused", "user", acct.ID)
-		return "", "", loginRefused, 0
+		return "", "", loginRefused, 0 //mutant:equivalent const-swap wait is read only for loginThrottled
 	}
 	if err != nil {
 		if !errors.Is(err, errBusy) {
 			slog.Error("identity: hashing failed", "error", err)
 		}
-		return "", "", loginBusy, 0
+		return "", "", loginBusy, 0 //mutant:equivalent const-swap wait is read only for loginThrottled
 	}
 	if !real || !match || !acct.canAct || (!m.acct.allowUnverified.Get(ctx) && acct.EmailVerifiedAt == nil) {
-		return "", "", loginRefused, 0
+		return "", "", loginRefused, 0 //mutant:equivalent const-swap wait is read only for loginThrottled
 	}
 	if rehash {
 		m.rehash(ctx, acct.ID, stored, password)
 	}
 	m.thr.forgive(ctx, ids)
-	return acct.ID, stored, loginOK, 0
+	return acct.ID, stored, loginOK, 0 //mutant:equivalent const-swap wait is read only for loginThrottled
 }
 
 // login is POST {Prefix}/login: a password checked by checkLogin, answered with the tokens of a login. Every failure is the same 401.

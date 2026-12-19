@@ -1003,8 +1003,8 @@ func TestRevokeOthersKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *testin
 	ctx := context.Background()
 	c := newClient(t, pool, nil)
 	seedFamily(t, m, pool, uid, c)
-	login, _ := m.loginPair(appCtx(m), uid, "", "pwd")
-	mine, _ := m.loginPair(appCtx(m), uid, "", "pwd")
+	login, _ := m.loginPair(appCtx(m), uid, storedHash(t, pool, uid), "pwd")
+	mine, _ := m.loginPair(appCtx(m), uid, storedHash(t, pool, uid), "pwd")
 	_ = login
 	famOf := func(tok string) (f string) {
 		_ = pool.QueryRow(ctx, `SELECT family FROM token WHERE digest = $1`, digestOf(tok)).Scan(&f)

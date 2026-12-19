@@ -69,7 +69,7 @@ func held(t *testing.T, pool *pgxpool.Pool, body func(context.Context, pgx.Tx) e
 var issuePaths = map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) issueRun{
 	"login pair, refresh, exchange (insertPair)": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) issueRun {
 		// the pair names a live session record (Go-must 6): a login's, made before the race; the race is on the user
-		first, err := m.loginPair(appCtx(m), uid, "", "pwd")
+		first, err := m.loginPair(appCtx(m), uid, storedHash(t, pool, uid), "pwd")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -156,7 +156,7 @@ func TestAnIssueForADisabledUserWritesNothing(t *testing.T) {
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	exec(t, pool, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid)
-	if _, err := m.loginPair(appCtx(m), uid, "", "pwd"); err == nil {
+	if _, err := m.loginPair(appCtx(m), uid, storedHash(t, pool, uid), "pwd"); err == nil {
 		t.Error("a pair for a disabled user")
 	}
 	write, _ := m.newBrowser(httptest.NewRequest("GET", "/", nil))

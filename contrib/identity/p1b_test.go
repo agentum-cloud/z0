@@ -68,7 +68,7 @@ func TestALoginInsertRacingItsRecordsDeleteLeavesNoOrphan(t *testing.T) {
 	for _, early := range []bool{true, false} {
 		m, pool, _ := pm(t)
 		uid := signed(t, m, "ann@example.com", goodPassword, true)
-		first, err := m.loginPair(appCtx(m), uid, "", amrPassword)
+		first, err := m.loginPair(appCtx(m), uid, storedHash(t, pool, uid), amrPassword)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -379,7 +379,7 @@ func TestEveryRuleRaisesItsOwnCode(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
-	p, err := m.loginPair(appCtx(m), uid, "", amrPassword)
+	p, err := m.loginPair(appCtx(m), uid, storedHash(t, pool, uid), amrPassword)
 	if err != nil {
 		t.Fatal(err)
 	}

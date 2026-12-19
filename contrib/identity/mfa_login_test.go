@@ -295,13 +295,14 @@ func TestMFAConfirmAgainstLogins(t *testing.T) {
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	factorOf(t, m, pool, uid, false)
 	served(m) // the app first, once: the goroutines would race to make it (appCtx)
+	hash := storedHash(t, pool, uid)
 	var confirmed atomic.Bool
 	var wg sync.WaitGroup
 	for range 16 {
 		wg.Go(func() {
 			for range 20 {
 				after := confirmed.Load()
-				p, err := m.loginPair(appCtx(m), uid, "", "pwd")
+				p, err := m.loginPair(appCtx(m), uid, hash, "pwd")
 				var step pendingLogin
 				switch {
 				case errors.As(err, &step) && p.access == "":
@@ -323,7 +324,7 @@ func TestMFAConfirmAgainstLogins(t *testing.T) {
 	confirmed.Store(true)
 	wg.Wait()
 	var step pendingLogin
-	if p, err := m.loginPair(appCtx(m), uid, "", "pwd"); !errors.As(err, &step) || p.access != "" {
+	if p, err := m.loginPair(appCtx(m), uid, hash, "pwd"); !errors.As(err, &step) || p.access != "" {
 		t.Fatal(p, err)
 	}
 }

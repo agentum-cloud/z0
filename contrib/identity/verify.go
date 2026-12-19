@@ -138,16 +138,17 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	// A verify and a reset answer a login the code licenses, issued in the Do that spends the code, after the proof's writes: a cut that commits
 	// first deletes the code (the Do runs again and finds it used), and one that commits after ends the session. A refusal of the rows of session
-	// issues nothing and keeps the proof (refused, answered as the login's); any other error of the issue rolls the whole Do back, the spend included.
+	// issues nothing and keeps the proof (refused, answered as the login's); any other error of the issue rolls the whole Do back, the spend included,
+	// and is answered as the login's too (failed), never as an error of the proof's own writes.
 	// Law: CredTx.code_before_cut_issues_nothing
 	var p pair
 	write, ttl := m.pairWriter(newUUID(), &p), m.acct.pendingTTL.Get(r.Context())
 	var challenge, enrol string
-	var refused error
+	var refused, failed error
 	err = z0.Do(r.Context(), z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		tx := dtx.SQL()
 		out, userID, old, right = refusedCode, "", "", false
-		p, challenge, enrol, refused = pair{}, "", "", nil
+		p, challenge, enrol, refused, failed = pair{}, "", "", nil, nil
 		var signup bool
 		var uid, typed, linkIss, linkSub, client *string
 		if _, e := tx.Exec(r.Context(), lockSQL, idDigest(b.Challenge), key, b.Purpose, attempts); e != nil { // first
@@ -183,6 +184,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(e, errSessionRefused) || errors.Is(e, errPasswordLogin) || errors.Is(e, errUnverified) { // asked before any write of the issue
 			refused, e = e, nil
 		}
+		failed = e
 		return e
 	})
 	if err == nil {
@@ -193,11 +195,13 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 		m.event(r, "otp", o, "user", userID, "purpose", b.Purpose)
 	}
 	switch {
+	case failed != nil: // the issue of the login failed: the whole Do rolled back, the code included
+		m.session(w, r, userID, amrEmail, pair{}, err)
 	case errors.Is(err, errOtherPerson), errors.Is(err, errDoorClosed): // nothing is kept: the code stays as it was (a closed client admits no verify of a sign-up it admitted)
 		badCode(w)
 	case conflict(err): // the pair a sign-up's proof named was linked in between (the unique index): 409, nothing is written, the code stays as it was
 		problem(w, http.StatusConflict, "conflict", "a record with these values already exists", 0)
-	case errors.Is(err, errCannotAct): // the login could not be issued: the whole Do rolled back, the code included
+	case errors.Is(err, errCannotAct): // the reset's password could not be set (the user cannot act): the whole Do rolled back, the code included
 		invalidCredentials(w)
 	case z0.Code(err) != "": // a refusal of the body (core's code, no second copy of it here): the rows give the module no get of the user the link names (docs/identity.md "The rows the module needs"): not "try again"
 		slog.Error("identity: the rows of the application do not let the module get the user a link names: the link of a sign-up with a proof fails", "error", err)

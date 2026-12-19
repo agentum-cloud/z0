@@ -124,7 +124,7 @@ func TestRevokeIsOfTheClientsOwnTokensOnly_Spec_RFC7009_2_1(t *testing.T) {
 	accA, refA := issuedTo(t, m, a, "ann@example.com")
 	accB, refB := issuedTo(t, m, b, "ann@example.com")
 	bob := signed(t, m, "bob@example.com", goodPassword, true)
-	lp, err := m.loginPair(appCtx(m), bob, "", "pwd") // a login's tokens: no client
+	lp, err := m.loginPair(appCtx(m), bob, storedHash(t, m.pool, bob), "pwd") // a login's tokens: no client
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +309,7 @@ func TestRevocationAttemptsAreThrottledByClientNeverByAddressAlone_Spec_RFC7009_
 
 	// what a stranger at this address does to the others: junk with no client, and failed client authentications past the throttle of /token
 	bob := signed(t, m, "bob@example.com", goodPassword, true)
-	lp, err := m.loginPair(appCtx(m), bob, "", "pwd")
+	lp, err := m.loginPair(appCtx(m), bob, storedHash(t, m.pool, bob), "pwd")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func TestAKeyIsNotRevokedByAClient_Spec_RFC7009_2_1(t *testing.T) {
 	ctx := appCtx(m)
 	var uid, tokenID string
 	_ = pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email = 'ann@example.com'`).Scan(&uid)
-	lp, err := m.loginPair(ctx, uid, "", "pwd")
+	lp, err := m.loginPair(ctx, uid, storedHash(t, pool, uid), "pwd")
 	if err != nil {
 		t.Fatal(err)
 	}

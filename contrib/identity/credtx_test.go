@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -155,7 +156,9 @@ func TestAPageLoginAcrossACutMakesNoSession(t *testing.T) {
 }
 
 // T7 (CredTx.cut_leaves_no_old_password_session, a true pair with no hold; run it with -count=20): a login checked before and a reset run at once.
-// Either the issue is refused, or it committed first and the reset ended it: no live login of the user is left from the password of before.
+// Either the issue is refused, or it committed first and the reset ended it: no live login of the user is left from the password of before. Which
+// order happens is the scheduler's (the issue usually commits first), so this test alone may never meet the guard; its deterministic halves are
+// T1, T2, T3 and T9 (the cut commits first: the issue reads its password and is refused) and T10's reset (the issue commits first: the cut ends it).
 func TestALoginRacingAResetLeavesNoSessionOfTheOldPassword(t *testing.T) {
 	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
@@ -361,8 +364,8 @@ func TestAnEmailCodeLoginIssuesInTheDoThatSpendsTheCode(t *testing.T) {
 	release()
 	wg.Wait()
 	win := slices.Index(codes, 200)
-	if win < 0 || codes[1-win] != 401 && codes[1-win] != 409 && codes[1-win] != 503 {
-		t.Fatalf("two resets at once: %v", codes)
+	if win < 0 || codes[1-win] != 401 || !strings.Contains(bodies[1-win], invalidCodeBody) { // the loser runs again and finds its code deleted
+		t.Fatalf("two resets at once: %v %q, want 200 and the 401 of a used code", codes, bodies)
 	}
 	var families int
 	if err := m.pool.QueryRow(ctx, `SELECT count(DISTINCT family) FROM token WHERE actor_id = $1 AND client_id IS NULL AND deleted_at IS NULL`, uid).Scan(&families); err != nil || families != 1 {
@@ -438,5 +441,67 @@ func TestTheLoginOfAProofOrAResetLivesAndTheOldPasswordIssuesNothing(t *testing.
 	}
 	if _, err := m.Verify(ctx, before.access); err == nil {
 		t.Error("a login of before the reset still authenticates")
+	}
+}
+
+// Review L1: a password login that names no hash is refused before any read or write, so the guard never fails open by its shape (amr holds "pwd",
+// alone or beside another method); a login of another first factor names none and issues.
+func TestAPasswordIssueWithNoHashIssuesNothing(t *testing.T) {
+	t.Parallel()
+	m := newModule(t, newDB(t, nil), nil)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	for _, amr := range [][]string{{amrPassword}, {amrEmail, amrPassword}} {
+		err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(dtx z0.Tx) error {
+			_, _, e := m.issueLogin(dtx, uid, "", amr, time.Minute, m.pairWriter(newUUID(), new(pair)))
+			return e
+		})
+		if !errors.Is(err, errCannotAct) {
+			t.Errorf("an issue of %v with no hash: %v, want errCannotAct", amr, err)
+		}
+	}
+	if p, err := m.loginPair(appCtx(m), uid, "", amrPassword); !errors.Is(err, errCannotAct) || p.access != "" {
+		t.Errorf("a password login with no hash: %v %v, want errCannotAct", p.access != "", err)
+	}
+	if n := countWhere(t, m.pool, "token", "actor_id = $1::uuid", uid); n != 0 {
+		t.Errorf("%d token rows made by a password login with no hash", n)
+	}
+	if _, err := m.loginPair(appCtx(m), uid, "", amrEmail); err != nil {
+		t.Errorf("a login of a code of a mail, no hash: %v", err)
+	}
+}
+
+// Review L3: an error of the issue of a code's login (here a coded error of core, as a create of the session record that names a user the module
+// cannot get answers) is the login's: 503 as [Module.session] answers it, never the 403 of a sign-up's link. The whole Do rolled back, so the code
+// is still good, and the reset it carries was not written.
+func TestAFailedIssueOfACodesLoginIsAnsweredAsTheLogin(t *testing.T) {
+	t.Parallel()
+	m, b := mailedModule(t, nil)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	ch, code := askOTP(t, m, b, "192.0.2.1:1", "ann@example.com", "reset")
+	hash := storedHash(t, m.pool, uid)
+	coded := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) error {
+		_, e := tx.Create("session", map[string]any{"id": newUUID(), "user_id": newUUID(), "kind": sessionLogin})
+		return e
+	})
+	if z0.Code(coded) == "" {
+		t.Fatalf("the control: a create of a session for no user: %v, want a coded error", coded)
+	}
+	next := m.askIn
+	m.askIn = func(ctx context.Context, tx pgx.Tx, req z0.Request, who z0.Principal) error {
+		if req.Resource == "session" {
+			return coded
+		}
+		return next(ctx, tx, req, who)
+	}
+	c, body := prove(m, "192.0.2.2:1", ch, "ann@example.com", "reset", code, "a brand new password")
+	if c != http.StatusServiceUnavailable || strings.Contains(body, "sign-up") {
+		t.Errorf("a code whose login failed to issue: %d %s, want the 503 of the login", c, body)
+	}
+	if storedHash(t, m.pool, uid) != hash || liveLogins(t, m.pool, uid) != 0 {
+		t.Error("a code whose login failed to issue kept the reset or a login")
+	}
+	m.askIn = next
+	if c, body = prove(m, "192.0.2.3:1", ch, "ann@example.com", "reset", code, "a brand new password"); c != http.StatusOK {
+		t.Errorf("the code after its failed issue rolled back: %d %s, want 200", c, body)
 	}
 }

@@ -604,7 +604,7 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 		switch {
 		case err != nil:
 			return err
-		case !ok:
+		case !ok: //mutant:equivalent drop-cond the actor check refuses a row that is not live
 			return errNotAllowed
 		}
 		// the client is read live, in this transaction: a client's row (a Hook-ended record: the delete of the client ends every grant it can see), or
@@ -619,7 +619,7 @@ func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, 
 			return errNotAllowed
 		}
 		kind := consentKind(cl, live.kind)
-		if live.actor != who.Actor || kind != who.Kind { // a ceiling moved since the request read the client: the person sees the page again
+		if live.actor != who.Actor || kind != who.Kind { // a ceiling moved (lowered or raised) since the request read the client: errNotAllowed, the 403 page
 			return errNotAllowed
 		}
 		actor, edge := live.actor, cl.row // edge: "" for a document client, no row of oauth_clients

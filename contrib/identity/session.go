@@ -207,14 +207,18 @@ func loginIssued(challenge, enrol string, ttl time.Duration, err error) error {
 // the token rows the issue inserts), and the one that runs again sees the other's commit.
 // Law: CredTx.checked_before_cut_issues_nothing, CredTx.cut_leaves_no_old_password_session
 const passwordHeld = `SELECT EXISTS (SELECT 1 FROM password WHERE user_id = $1 AND deleted_at IS NULL
-	AND (hash = $2 OR rehashed_from = encode(sha256(convert_to($2, 'UTF8')), 'hex')))`
+	AND (hash = $2 OR rehashed_from = encode(sha256(convert_to($2, 'UTF8')), 'hex')))` // #nosec G101 -- a SQL query
 
-// issueLogin is the one body of every login that issues from a first factor, in the transaction that issues. A password login (hash, the stored
-// hash its check compared; "" for another first factor, whose caller read its credential in this transaction already: a code of a mail is spent in
-// it) reads its password first ([passwordHeld]): not held is [errCannotAct], the same 401 as a wrong password, and nothing is written. Then the
-// second step is asked (a challenge, and nothing else is written), then write makes the session or the tokens (it asks the rows of session first),
-// and a refusal of the rows that a factor would lift is answered with the enrolment's challenge (enrolStep, whose other errors it returns).
+// issueLogin is the one body of every login that issues from a first factor, in the transaction that issues. A password login (amr holds "pwd";
+// hash, the stored hash its check compared) reads its password first ([passwordHeld]): not held is [errCannotAct], the same 401 as a wrong
+// password, and nothing is written; a password login that names no hash is errCannotAct too, so the guard never fails open by its shape. Another
+// first factor passes "" (its caller read its credential in this transaction already: a code of a mail is spent in it). Then the second step is
+// asked (a challenge, and nothing else is written), then write makes the session or the tokens (it asks the rows of session first), and a refusal
+// of the rows that a factor would lift is answered with the enrolment's challenge (enrolStep, whose other errors it returns).
 func (m *Module) issueLogin(dtx z0.Tx, user, hash string, amr []string, ttl time.Duration, write func(z0.Tx, string, []string) error) (challenge, enrol string, err error) {
+	if hash == "" && slices.Contains(amr, amrPassword) {
+		return "", "", errCannotAct
+	}
 	if hash != "" {
 		var held bool
 		if err = dtx.SQL().QueryRow(dtx.Context(), passwordHeld, user, hash).Scan(&held); err != nil || !held {
