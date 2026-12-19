@@ -271,6 +271,13 @@ in the form a client sees: an `Int` is a number, a `Time` and a `Date` are strin
 A table that reads another record in a write conflicts with a concurrent write of that record (the transaction runs again): that is the
 invariant holding.
 
+A `Generated` field ([schema.md](schema.md#generated)) has its value from the database after the table judges a write, so the record a
+write is judged on holds the old value (or none, on a create). A row that may judge a write (any action but get, list, a read, delete,
+erase and restore: `$request.action` decides) and reads such a field is refused at save, code `kind` at `/rows/<j>/when`: the field bare,
+`$record.f` or `$new.f` (a value, or the field of an atom, in the `where` of a read too), or an input that reads one of them, directly or
+through another input. `$old.f` reads the stored value and is saved, and so is a get or list row. A table in force that a deploy makes such
+(a field turned `Generated`) closes its resource at start, as a field the release dropped does (Lean `Seams.judge_sees_stored`).
+
 A Hook that writes other records through `z0.WriterFrom(ctx)` ([schema.md](schema.md#hooks)) makes each write be judged as a write of its own, by
 the table of its resource, for the actor of the write that asked for it: a person who may submit an invoice and may not write the ledger gets the 403
 of the line, and the submit writes nothing. No row can tell that a write was asked for by another (`z0.Request.Outer` is not an atom), and

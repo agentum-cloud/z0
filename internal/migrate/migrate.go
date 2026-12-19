@@ -68,6 +68,9 @@ func table(mt model.Table) (*schema.Table, error) {
 		if d := mt.Defaults[c.Name]; d != "" {
 			cols[c.Name].SetDefault(&schema.RawExpr{X: d})
 		}
+		if x := mt.Generated[c.Name]; x != "" { // Atlas writes STORED (PostgreSQL 18's default is VIRTUAL, so never by hand)
+			cols[c.Name].AddAttrs(&schema.GeneratedExpr{Expr: x, Type: "STORED"})
+		}
 		t.AddColumns(cols[c.Name])
 	}
 	pk := schema.NewPrimaryKey()
@@ -158,7 +161,8 @@ func deferExclusions(changes []schema.Change) {
 // run with a migration tool; z0 never executes it.
 //
 // ponytail: only the first version of the tables (the change of a declaration is a diff against the database, made by the
-// migration commands, not by DDL). No CHECK for the semantic types, whose one home is Go; add them when something else writes the table.
+// migration commands, not by DDL). No CHECK for the semantic types, whose one home is Go; an app may declare one (z0.Check). The text of
+// a generated expression and a CHECK is z0's, not PostgreSQL's print of it: the diff and the drift check read the print (normalize).
 func DDL(rs []model.Resource, extra ...model.Table) (string, error) {
 	realm, err := Realm(rs, extra...)
 	if err != nil {

@@ -39,7 +39,7 @@ type Field struct {
 	Unique bool
 	// ponytail: Default, Enum, the length and the range are kept by the API and shown in
 	// the OpenAPI document; the DDL has no DEFAULT or CHECK for them, so a write that does
-	// not go through z0 can break them. Add the CHECKs when something else writes the table.
+	// not go through z0 can break them. An app that needs one in the database declares it (CheckExpr).
 	// Default is the value a create or an update gives the field when the body
 	// has none (or null). It is a Go value of the field's type: a string, a bool
 	// or an int. A patch does not use it; an absent field is kept as it is.
@@ -73,6 +73,14 @@ type Field struct {
 	// (CodeGenerated), z0 leaves its column out of the INSERT and the UPDATE and reads the stored row back, and a replace or a
 	// patch keeps it. It is Optional.
 	Generated bool
+	// GeneratedAs is the value of a Generated field as the grammar writes it (a JSON value over $record.f), "" for a field the database
+	// gives by its own means (a trigger, a default). The root binds it at build: GeneratedSQL is then its SQL, the expression of a STORED
+	// generated column; or, for the fold of one String field (fold has no SQL twin), FoldFrom names that field and z0 writes the column, as
+	// it writes the folded text of a Search field.
+	GeneratedAs, GeneratedSQL, FoldFrom string
+	// CheckExpr is a condition of the grammar over the fields of the record ($record.f, the bare names), "" for none; CheckSQL is its SQL,
+	// the CHECK constraint of the table that the root compiles at build. PostgreSQL alone judges it: a NULL passes, as in SQL.
+	CheckExpr, CheckSQL string
 	// HookSet means the client body never writes the field: the Hook of the resource (or the engine's queued writes) does. The check
 	// of the body before the hook leaves it out, a body that names it is refused (CodeGenerated), and a replace or a patch keeps it.
 	// Whether it may stay empty is as for any field: Optional may stay NULL, a Default is where it starts, neither is required after the hook.
@@ -316,6 +324,10 @@ func Violation(f Field, v any) (code, why string) {
 func (f Field) valueGiverFault() error {
 	if f.Generated && f.Default != nil {
 		return fmt.Errorf("a Generated field cannot have a Default: z0 would write it, and the database provides the value")
+	}
+	if f.GeneratedAs != "" && f.Type != String && f.Type != Text && f.Type != Int && f.Type != Decimal {
+		return fmt.Errorf("a GeneratedAs field is a String, a Text, an Int or a Decimal: the grammar computes no other kind, and a value z0 " +
+			"normalizes in Go (an Email, a Domain) would skip it")
 	}
 	return nil
 }

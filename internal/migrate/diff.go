@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -107,6 +108,9 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 		return nil, nil, err
 	}
 	defer ss.close()
+	if err := normalize(ctx, ss.db, realm.Schemas[0], declared(rs)); err != nil {
+		return nil, nil, err
+	}
 	dir, drv := ss.dir, ss.drv
 	// ponytail: the one schema "public", like Realm; take the schema from the Config when an app keeps its tables in another.
 	p, err := migrate.NewPlanner(concurrent{drv, generatedColumns(rs), fieldDefaults(rs)}, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
@@ -211,9 +215,18 @@ func (d concurrent) fillDefaults(changes []schema.Change) []*migrate.Change {
 func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOption) ([]schema.Change, error) {
 	matchGenerated(from, to, d.gen)
 	matchUniques(from, to) // an index or constraint written by hand that enforces the declared tuple is it, whatever its name
+	exprs := exprChanges(from, to)
+	for _, c := range exprs {
+		if c.plain {
+			return nil, fmt.Errorf("the column %q of the table %q holds values and is not generated: PostgreSQL cannot make an existing column generated, so declare a new field", c.column, c.table)
+		}
+	}
 	changes, err := d.Driver.SchemaDiff(from, to, opts...)
 	if err != nil {
 		return nil, err
+	}
+	for _, c := range exprs {
+		changes = append(changes, setExpression{exprChange: c})
 	}
 	for _, c := range changes {
 		if m, ok := c.(*schema.ModifyTable); ok {
@@ -230,13 +243,21 @@ func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOptio
 }
 
 func (d concurrent) PlanChanges(ctx context.Context, name string, changes []schema.Change, opts ...migrate.PlanOption) (*migrate.Plan, error) {
+	var sets []*migrate.Change
+	changes = slices.DeleteFunc(slices.Clone(changes), func(c schema.Change) bool {
+		s, is := c.(setExpression)
+		if is {
+			sets = append(sets, s.statement())
+		}
+		return is
+	})
 	deferExclusions(changes)
 	drops := d.fillDefaults(changes)
 	p, err := d.Driver.PlanChanges(ctx, name, changes, opts...)
 	if err != nil {
 		return nil, err
 	}
-	p.Changes = append(p.Changes, drops...)
+	p.Changes = append(append(p.Changes, sets...), drops...)
 	for _, c := range p.Changes {
 		if strings.HasPrefix(c.Cmd, "CREATE INDEX CONCURRENTLY") || strings.HasPrefix(c.Cmd, "CREATE UNIQUE INDEX CONCURRENTLY") {
 			p.AddDirectiveOnce("-- atlas:txmode none")

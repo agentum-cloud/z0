@@ -352,7 +352,9 @@ func union(rows []match) (model.Cond, bool) {
 	return model.CondAny(fs...), false
 }
 
-// parse reads the inputs and the conditions of the table, once.
+// parse reads the inputs and the conditions of the table, once. A row the save would refuse for reading a Generated field on a write
+// (readsGenerated: a deploy made the field Generated under a table in force) closes the plan, as a field the catalogue lost does.
+// Law: Seams.judge_sees_stored
 func (p *Plan) parse(t Table) error {
 	var inputs []condition.Input
 	if t.Inputs != nil {
@@ -367,6 +369,9 @@ func (p *Plan) parse(t Table) error {
 			c, err := parseWhen(r.When)
 			if err != nil {
 				return err
+			}
+			if field, action := readsGenerated(p.res, inputs, &c); field != "" {
+				return fmt.Errorf("the row %s: %s", r.Key, generatedFault(field, action))
 			}
 			row.when = &c
 		}

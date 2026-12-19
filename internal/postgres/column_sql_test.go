@@ -1,0 +1,162 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package postgres_test
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// outer is the open term of the field f of the record, as condition.RecordValue binds $record.f.
+func outer(f string, t model.Type) *model.Expr {
+	return &model.Expr{Op: model.ExprOuter, Type: t, Field: f}
+}
+
+func lit(t model.Type, v any) *model.Expr { return &model.Expr{Op: model.ExprLit, Type: t, Value: v} }
+
+var priced = model.Resource{Name: "sale", Plural: "sales", Fields: []model.Field{
+	{Name: "qty", Type: model.Int}, {Name: "price", Type: model.Decimal, Precision: 10, Scale: 2}, {Name: "title", Type: model.String, Optional: true}}}
+
+// A generation expression is the twin of a filter with every literal written in the text (a statement of DDL takes no parameter) and each
+// column of the row bare; where the value may not be computed (a division) it is a CASE, NULL there.
+func TestColumnSQLWritesLiteralsAndBareColumns(t *testing.T) {
+	t.Parallel()
+	got, err := postgres.ColumnSQL(priced, &model.Expr{Op: model.ExprMul, Type: model.Decimal, Args: []*model.Expr{outer("qty", model.Int), outer("price", model.Decimal)}})
+	if want := `("qty"::numeric * "price"::numeric::numeric)`; err != nil || got != want {
+		t.Errorf("qty * price: %q %v, want %q", got, err, want)
+	}
+	got, err = postgres.ColumnSQL(priced, &model.Expr{Op: model.ExprFn, Fn: model.FnConcat, Type: model.String, Args: []*model.Expr{outer("title", model.String), lit(model.String, `it's \`)}})
+	if want := `("title"::text || 'it''s \'::text::text)`; err != nil || got != want {
+		t.Errorf("concat: %q %v, want %q", got, err, want)
+	}
+	got, err = postgres.ColumnSQL(priced, &model.Expr{Op: model.ExprDiv, Type: model.Decimal, Args: []*model.Expr{outer("qty", model.Int), lit(model.Decimal, "4")}})
+	if err != nil || !strings.HasPrefix(got, "CASE WHEN ") || !strings.HasSuffix(got, " END") || !strings.Contains(got, "'4'::numeric") {
+		t.Errorf("a division: %q %v, want a CASE over the literal 4", got, err)
+	}
+	// split_part with a literal delimiter: no comparison of two texts (PostgreSQL refuses one in a generation expression), the empty one NULL
+	split := func(delim string) string {
+		got, err := postgres.ColumnSQL(priced, &model.Expr{Op: model.ExprFn, Fn: model.FnSplitPart, Type: model.String,
+			Args: []*model.Expr{outer("title", model.String), lit(model.String, delim), lit(model.Decimal, "2")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := split("@"); strings.Contains(got, "NULLIF") || strings.Contains(got, "<> ''") || !strings.Contains(got, `split_part("title"::text, '@'::text::text, `) {
+		t.Errorf("split_part at @: %s", got)
+	}
+	if got := split(""); !strings.HasPrefix(got, "CASE WHEN FALSE AND ") || !strings.Contains(got, "(CASE WHEN FALSE THEN ''::text::text END)") {
+		t.Errorf("split_part at the empty text: %s, want NULL", got)
+	}
+	if _, err := postgres.ColumnSQL(priced, outer("nothing", model.Int)); err == nil {
+		t.Error("a column the table lacks was written")
+	}
+}
+
+// A CHECK is the filter of its condition, each value a literal of SQL of its kind; a value no literal writes, or a condition of nothing, is
+// an error.
+func TestCheckSQLWritesEachKindAsALiteral(t *testing.T) {
+	t.Parallel()
+	r := model.Resource{Name: "k", Plural: "ks", Fields: []model.Field{{Name: "n", Type: model.Int}, {Name: "b", Type: model.Bool},
+		{Name: "at", Type: model.Time}, {Name: "day", Type: model.Date}, {Name: "ip", Type: model.IP}, {Name: "s", Type: model.String},
+		{Name: "ref", Type: model.Ref, Target: "k"}, {Name: "tags", Type: model.Strings}}}
+	got, err := postgres.CheckSQL(r, []model.Where{{Field: "n", Cmp: model.Gt, Value: json.Number("3")}, {Field: "b", Cmp: model.Eq, Value: true},
+		{Field: "at", Cmp: model.Lt, Value: "2026-01-02T03:04:05Z"}, {Field: "day", Cmp: model.Gte, Value: "2026-01-02"},
+		{Field: "ip", Cmp: model.Eq, Value: "10.0.0.1"}, {Field: "s", Cmp: model.Eq, Value: "o'k"},
+		{Field: "ref", Cmp: model.Eq, Value: "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c"},
+		{Field: "s", Cmp: model.Eq, Value: &model.Expr{Op: model.ExprOuter, Type: model.String, Field: "s"}}})
+	want := `"n" > 3 AND "b" = true AND "at" < '2026-01-02T03:04:05Z' AND "day" >= '2026-01-02T00:00:00Z' AND "ip" = '10.0.0.1/32' AND "s" = 'o''k' AND ` +
+		`"ref" = '3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c' AND "s" = "s"`
+	if err != nil || got != want {
+		t.Errorf("the check:\n%s %v\nwant\n%s", got, err, want)
+	}
+	if _, err := postgres.CheckSQL(r, []model.Where{{Field: "tags", Cmp: model.Eq, Value: []any{"a"}}}); err == nil || !strings.Contains(err.Error(), "cannot be written") {
+		t.Errorf("a list value: %v, want an error", err)
+	}
+	if _, err := postgres.CheckSQL(r, nil); err == nil {
+		t.Error("a check of nothing was written")
+	}
+}
+
+// A number past its column (SQLSTATE 22003: a generated total past numeric(p,s) or bigint) is a DatabaseRefusal in PostgreSQL's words, which
+// hold no value, as a CHECK is; never a 500.
+func TestANumberPastItsColumnIsARefusal(t *testing.T) {
+	t.Parallel()
+	pe := &pgconn.PgError{Code: "22003", Message: "numeric field overflow", Detail: "A field with precision 4, scale 0 must round to an absolute value less than 10^4."}
+	dr, ok := errors.AsType[*model.DatabaseRefusal](postgres.Refusal(pe))
+	if !ok || dr.Msg != "numeric field overflow" || !errors.Is(dr, pe) {
+		t.Fatalf("22003: %v, want a DatabaseRefusal of PostgreSQL's message", dr)
+	}
+}
+
+// A generated column stores what the grammar computes (the twin of each operation), NULL where it cannot be computed, and a value past the
+// column refuses the write as a rule of the database; a fold column holds the app's fold of its field, written with every write and filled
+// by the backfill for a row that lacks it, and refolded.
+func TestAGeneratedColumnStoresWhatTheGrammarComputes(t *testing.T) {
+	t.Parallel()
+	total := &model.Expr{Op: model.ExprFn, Fn: model.FnRound, Type: model.Decimal, Args: []*model.Expr{{Op: model.ExprDiv, Type: model.Decimal,
+		Args: []*model.Expr{{Op: model.ExprMul, Type: model.Decimal, Args: []*model.Expr{outer("qty", model.Int), outer("price", model.Decimal)}}, outer("parts", model.Int)}},
+		lit(model.Decimal, "2")}}
+	r := model.Resource{Name: "line", Plural: "lines", Fold: strings.ToUpper, Fields: []model.Field{
+		{Name: "qty", Type: model.Int}, {Name: "parts", Type: model.Int}, {Name: "price", Type: model.Decimal, Precision: 10, Scale: 2},
+		{Name: "title", Type: model.String, Optional: true},
+		{Name: "total", Type: model.Decimal, Precision: 4, Scale: 2, Optional: true, Generated: true, GeneratedAs: "x"},
+		{Name: "key", Type: model.String, Optional: true, Generated: true, GeneratedAs: "x", FoldFrom: "title"}}}
+	sql, err := postgres.ColumnSQL(r, total)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Fields[4].GeneratedSQL = sql
+	rs := model.Link([]model.Resource{r})
+	pool := newDB(t, rs)
+	store, err := postgres.New(t.Context(), pool, rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insert := func(id, qty, parts, price string) (model.Record, error) {
+		rec := model.StampCreate(model.Record{"id": "00000000-0000-4000-8000-00000000000" + id, "qty": json.Number(qty), "parts": json.Number(parts),
+			"price": price, "title": "abc", "key": "mine"}, model.Stamp{})
+		return rec, store.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("line", rec) })
+	}
+	for _, c := range []struct{ id, qty, parts, price, want string }{
+		{"1", "3", "2", "1.25", "1.88"}, // 3.75 / 2 = 1.875, half-even to 1.88
+		{"2", "3", "4", "1.25", "0.94"}, // 0.9375
+		{"3", "1", "0", "1.25", ""},     // a division by zero: NULL
+	} {
+		rec, err := insert(c.id, c.qty, c.parts, c.price)
+		if got, _ := rec["total"].(string); err != nil || got != c.want || rec["key"] != "ABC" {
+			t.Errorf("%s * %s / %s: total %v key %v (%v), want %q and the fold ABC", c.qty, c.price, c.parts, rec["total"], rec["key"], err, c.want)
+		}
+	}
+	_, err = insert("4", "1000", "1", "1.00")
+	if dr, ok := errors.AsType[*model.DatabaseRefusal](err); !ok || dr.Msg != "numeric field overflow" {
+		t.Errorf("a total past numeric(4,2): %v, want the refusal of a number past its column", err)
+	}
+	// the backfill fills a fold the row lacks; the refold writes it again
+	key := func() string {
+		var k *string
+		if err := pool.QueryRow(t.Context(), `SELECT "key" FROM lines WHERE "qty" = 3 AND "parts" = 2`).Scan(&k); err != nil || k == nil {
+			t.Fatalf("the key: %v", err)
+		}
+		return *k
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE lines SET "key" = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BackfillFolds(t.Context()); err != nil || key() != "ABC" {
+		t.Errorf("the backfill: %v, want ABC", err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE lines SET "key" = 'stale'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RefoldFolds(t.Context(), "line"); err != nil || key() != "ABC" {
+		t.Errorf("the refold: %v, want ABC", err)
+	}
+}

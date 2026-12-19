@@ -110,8 +110,12 @@ func resources(schemas []Interface) ([]model.Resource, error) {
 	for _, e := range own {
 		errs = append(errs, e...)
 	}
+	rs = model.Link(rs)
+	if len(errs) == 0 { // a field the declaration refused is not compiled: its fault says enough
+		errs = exprs(rs, wheres)
+	}
 	slices.SortStableFunc(errs, func(a, b error) int { return cmp.Compare(rank(a), rank(b)) })
-	return model.Link(rs), errors.Join(errs...)
+	return rs, errors.Join(errs...)
 }
 
 // flat is the errors inside err, which resourceOf returns as an errors.Join.

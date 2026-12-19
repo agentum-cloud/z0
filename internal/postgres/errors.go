@@ -50,7 +50,7 @@ func stillNamed(err error) error {
 func Refusal(err error) error { return refusal(err) }
 
 // refusal turns a RAISE EXCEPTION (P0001) of the app's trigger or function, a RAISE of a plugin's rule with an SQLSTATE of the class Z0 (its
-// code kept), or a CHECK (23514), into a DatabaseRefusal, and an exclusion
+// code kept), a CHECK (23514) or a number out of range (22003), into a DatabaseRefusal, and an exclusion
 // violation (23P01) into the ConflictError of its constraint; any other error is returned as it is, so the retry classes (40001, 40P01,
 // 23505) are never mapped here, and a 23P01 only when run has retried it (the error keeps the database's, so run still sees it). run calls it on the error of a whole
 // transaction too, for a rule that refuses at COMMIT (a deferred constraint trigger). Never pe.Detail or pe.Where: for a 23514 Detail is
@@ -68,6 +68,8 @@ func refusal(err error) error {
 		return &model.DatabaseRefusal{Msg: pe.Message, Code: pe.Code, Err: err}
 	case pe.Code == "23514": // the name of the constraint; one with none (a RAISE with that ERRCODE) has the author's message
 		return &model.DatabaseRefusal{Msg: cmp.Or(pe.ConstraintName, pe.Message), Err: err}
+	case pe.Code == "22003": // a number past its column (a generated total past bigint or numeric(p,s)): PostgreSQL's words, which hold no value
+		return &model.DatabaseRefusal{Msg: pe.Message, Err: err}
 	case pe.Code == "23P01": // an exclusion constraint of the app, still there after the retry: a clash like a unique index's, named by the constraint
 		return model.Conflict([]string{cmp.Or(pe.ConstraintName, pe.TableName, "record")}, err)
 	}

@@ -198,7 +198,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra ...
 		var cols, all, marks, sets []string
 		generated, asText, sealed := map[string]bool{}, map[string]bool{}, map[string]model.Field{}
 		for _, f := range r.Fields {
-			generated[f.Name] = f.Generated
+			generated[f.Name] = f.Generated && f.FoldFrom == ""  // a fold z0 writes, with the record (model.Resource.Values)
 			asText[f.Name] = f.Type == model.JSON && !f.Sealed() // read as text: pgx would decode a jsonb into float64s and lose digits
 			if f.Sealed() {
 				sealed[f.Name] = f

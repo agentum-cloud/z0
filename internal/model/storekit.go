@@ -60,6 +60,9 @@ type Table struct {
 	// Defaults is the DEFAULT of a column by its name, as PostgreSQL prints it (gen_random_uuid()): the one native way to fill a column of the
 	// rows that are there when it is added, and of an insert that does not name it (a statement of the store leaves such a column out).
 	Defaults map[string]string
+	// Generated is the expression of each STORED generated column, by its name (Field.GeneratedSQL): PostgreSQL computes the column from the
+	// others of its row at every write, and no statement of the store names it.
+	Generated map[string]string
 }
 
 // Check is one CHECK constraint: its name and its expression as PostgreSQL prints it (so a drift check compares equal).
@@ -161,6 +164,17 @@ func (r Resource) Table() Table {
 	if r.Private {
 		t.Defaults, t.Checks = r.privateRules()
 	}
+	for _, f := range r.Fields { // what the declaration asks of the database itself, compiled by the root (z0.GeneratedAs, z0.Check)
+		if f.GeneratedSQL != "" {
+			if t.Generated == nil {
+				t.Generated = map[string]string{}
+			}
+			t.Generated[f.Name] = f.GeneratedSQL
+		}
+		if f.CheckSQL != "" {
+			t.Checks = append(t.Checks, Check{r.CheckName(f.Name), f.CheckSQL})
+		}
+	}
 	index := func(cols ...string) {
 		t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + strings.Join(cols, "_") + "_idx"), Columns: cols, Live: true})
 	}
@@ -217,7 +231,7 @@ func (r Resource) privateRules() (map[string]string, []Check) {
 		case json.Number:
 			defaults[f.Name] = string(d)
 		}
-		name := indexName(r.Plural + "_" + f.Name + "_check")
+		name := r.CheckName(f.Name)
 		switch {
 		case f.Pattern != "":
 			checks = append(checks, Check{name, "(" + f.Name + " ~ " + lit(AnchoredPattern(f.Pattern)) + ")"})
@@ -231,6 +245,9 @@ func (r Resource) privateRules() (map[string]string, []Check) {
 	}
 	return defaults, checks
 }
+
+// CheckName is the name of the CHECK constraint of the field of r: of its Check, or of the Pattern or the Enum of a Private resource's field.
+func (r Resource) CheckName(field string) string { return indexName(r.Plural + "_" + field + "_check") }
 
 // JoinPair is the child and the parent field of a unique pair u of two edges to one resource: a join resource.
 func (r Resource) JoinPair(u []string) (child, parent string, ok bool) {
@@ -262,10 +279,16 @@ func (r Resource) Values(rec Record) []any {
 	if r.Writers {
 		put(WritersField, writersCodec)
 	}
-	for _, f := range r.Fields {
-		put(f.Name, Types[f.Type].codec)
-	}
 	fold := r.FoldOf()
+	for _, f := range r.Fields {
+		if f.FoldFrom == "" {
+			put(f.Name, Types[f.Type].codec)
+		} else if s, ok := rec[f.FoldFrom].(string); ok { // the fold z0 writes of its field, whatever the record holds of it
+			out = append(out, fold(s))
+		} else {
+			out = append(out, nil)
+		}
+	}
 	for _, f := range r.searchFields() { // the folded text of the value just written: the same write, so the same transaction
 		if s, ok := rec[f.Name].(string); ok {
 			out = append(out, fold(s))

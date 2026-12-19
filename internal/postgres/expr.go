@@ -228,7 +228,9 @@ func (s *Store) expr(e *model.Expr, root *table, arg func(any) string, n *latera
 		if root == nil || !root.cols[e.Field] {
 			return "", "", fmt.Errorf("postgres: no record judged has the field %q", e.Field)
 		}
-		v = root.name + `."` + e.Field + `"`
+		if v = `"` + e.Field + `"`; root.name != "" { // no name: a generation expression or a CHECK, which name the columns of their row bare
+			v = root.name + "." + v
+		}
 		if e.Type == model.Decimal { // an Int too: it is computed and compared as an exact number
 			v += "::numeric"
 		}
@@ -328,8 +330,17 @@ func (s *Store) call(e *model.Expr, root *table, arg func(any) string, n *latera
 	case model.FnSplitPart:
 		whole := x[2] + " >= 1 AND " + x[2] + " = floor(" + x[2] + ") AND " + x[2] + " <= 2147483647"
 		// a comparison reads v alone, so v is NULL where ok is false: NULLIF for the empty delimiter (the header's twin reads v through ok)
-		return "split_part(" + x[0] + ", NULLIF(" + x[1] + ", ''), (CASE WHEN " + whole + " THEN " + x[2] + " END)::int)",
-			both(both(ok, "("+x[1]+" IS NULL OR "+x[1]+" <> '')"), "("+x[2]+" IS NULL OR ("+whole+"))"), nil
+		delim, set := "NULLIF("+x[1]+", '')", "("+x[1]+" IS NULL OR "+x[1]+" <> '')"
+		if d, text := e.Args[1].Value.(string); text && e.Args[1].Op == model.ExprLit && model.TextOK(d) {
+			// a literal delimiter is known here: no test of it, which a generation expression could not hold (PostgreSQL folds a comparison
+			// of two texts there before it gives them a collation, and refuses it); the empty one cannot be computed, and is NULL
+			delim, set = x[1], "TRUE"
+			if d == "" {
+				delim, set = "(CASE WHEN FALSE THEN "+x[1]+" END)", "FALSE"
+			}
+		}
+		return "split_part(" + x[0] + ", " + delim + ", (CASE WHEN " + whole + " THEN " + x[2] + " END)::int)",
+			both(both(ok, set), "("+x[2]+" IS NULL OR ("+whole+"))"), nil
 	}
 	return "", "", fmt.Errorf("postgres: no function %q", e.Fn)
 }
