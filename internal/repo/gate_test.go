@@ -72,7 +72,8 @@ var excludedTags = map[string]string{}
 
 // untestedTags walks the tree under root and returns the build tags of its //go:build lines that bin/check (script) does not pass: a tag
 // must be after -tags in the compile loop and in the go vet of the full gate, or no step compiles that file. Operating system, architecture
-// and go1.N words are not tags of ours.
+// and go1.N words are not tags of ours, nor is race: the toolchain sets it under -race, which every go test of the full gate passes (the
+// racescale_race_test.go files), and --compile builds the !race side.
 func untestedTags(root, script string, excluded map[string]string) ([]string, error) {
 	var missing []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -102,7 +103,7 @@ func untestedTags(root, script string, excluded map[string]string) ([]string, er
 			}
 			x.Eval(func(tag string) bool {
 				_, ours := excluded[tag]
-				builtin := strings.HasPrefix(tag, "go1.") || slices.Contains([]string{"linux", "darwin", "windows", "freebsd", "amd64", "arm64", "unix", "cgo", "ignore"}, tag)
+				builtin := strings.HasPrefix(tag, "go1.") || slices.Contains([]string{"linux", "darwin", "windows", "freebsd", "amd64", "arm64", "unix", "cgo", "race", "ignore"}, tag)
 				if !ours && !builtin && (!strings.Contains(script, `tags="-tags `+tag+`"`) || !strings.Contains(script, "go vet -tags "+tag+" ")) && !slices.Contains(missing, tag) {
 					missing = append(missing, tag)
 				}
@@ -116,8 +117,8 @@ func untestedTags(root, script string, excluded map[string]string) ([]string, er
 }
 
 // TestEveryBuildTagIsCompiled: a file under a build tag is compiled only by a step that passes the tag, so a tag no step passes (a second
-// e2e-like tag in an example or a contrib) would break unseen. The real tree has only e2e, which bin/check passes; a temp tree shows the
-// rest: a new tag is reported, an excluded one is not.
+// e2e-like tag in an example or a contrib) would break unseen. The real tree has e2e, which bin/check passes, and the toolchain's race; a
+// temp tree shows the rest: a new tag is reported, an excluded one is not.
 func TestEveryBuildTagIsCompiled(t *testing.T) {
 	t.Parallel()
 	script, err := os.ReadFile("../../bin/check")
@@ -222,7 +223,7 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 		"gofmt . -l .", "go . vet ./...", "golangci-lint . run ./...", preflightCall, "deadcode . -test ./...",
 		"licenses . -check", "licenses . -check contrib/storage-s3",
 		"go examples/orders run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema",
-		"scan . --test", "go . test -race -count=1 -timeout 20m ./...", "scan .", buildVetCall,
+		"scan . --test", "go . test -race -count=1 -timeout 40m ./...", "scan .", buildVetCall,
 	}
 	want = append(want, vetCalls(".")...) // the preflight runs it over the root
 	for _, m := range strings.Fields(gateModules) {
@@ -233,7 +234,7 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 		case "examples/identity":
 			want = append(want, "go "+m+" vet -tags e2e ./...", "golangci-lint "+m+" run --build-tags e2e ./...", "go "+m+" test -tags e2e -count=1 .")
 		default:
-			want = append(want, "go "+m+" test -race -count=1 -timeout 20m ./...")
+			want = append(want, "go "+m+" test -race -count=1 -timeout 40m ./...")
 		}
 	}
 	log, _ := os.ReadFile(filepath.Join(dir, "log.calls"))
