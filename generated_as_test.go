@@ -262,13 +262,19 @@ func TestAGeneratedAsOrCheckThatPostgreSQLCannotKeepIsRefusedAtBuild(t *testing.
 		"an Int's scale":                    {Int("g").GeneratedAs(`{"*":[{"ref":"$record.n"},0.5]}`), "round(…, 0)"},
 		"a product's scale":                 {Decimal("g", 10, 2).GeneratedAs(`{"*":[{"ref":"$record.p"},{"ref":"$record.q"}]}`), "computes 4 digits"},
 		"a sum's scale":                     {Decimal("g", 10, 2).GeneratedAs(`{"-":[{"ref":"$record.p"},0.125]}`), "computes 3 digits"},
+		"a sum's scale on the left":         {Decimal("g", 10, 2).GeneratedAs(`{"+":[0.125,{"ref":"$record.n"}]}`), "computes 3 digits"},
+		"a max of a product first":          {Decimal("g", 10, 2).GeneratedAs(`{"max":[{"*":[{"ref":"$record.p"},{"ref":"$record.q"}]},{"ref":"$record.p"}]}`), "computes 4 digits"},
 		"a division":                        {Decimal("g", 10, 2).GeneratedAs(`{"/":[{"ref":"$record.p"},3]}`), "any number of digits"},
 		"a product of a division":           {Decimal("g", 10, 2).GeneratedAs(`{"*":[2,{"/":[{"ref":"$record.p"},3]}]}`), "any number of digits"},
+		"a division times a field":          {Decimal("g", 10, 2).GeneratedAs(`{"*":[{"/":[{"ref":"$record.p"},3]},{"ref":"$record.q"}]}`), "any number of digits"},
+		"a field times a division":          {Decimal("g", 10, 2).GeneratedAs(`{"*":[{"ref":"$record.q"},{"/":[{"ref":"$record.p"},3]}]}`), "any number of digits"},
+		"a division plus a field":           {Decimal("g", 10, 2).GeneratedAs(`{"+":[{"/":[{"ref":"$record.p"},3]},{"ref":"$record.q"}]}`), "any number of digits"},
+		"a field plus a division":           {Decimal("g", 10, 2).GeneratedAs(`{"+":[{"ref":"$record.q"},{"/":[{"ref":"$record.p"},3]}]}`), "any number of digits"},
 		"a min of a product":                {Decimal("g", 10, 2).GeneratedAs(`{"min":[{"ref":"$record.p"},{"*":[{"ref":"$record.p"},{"ref":"$record.q"}]}]}`), "round(…, 2)"},
 		"an abs of a division":              {Decimal("g", 10, 2).GeneratedAs(`{"abs":[{"/":[{"ref":"$record.p"},3]}]}`), "round(…, 2)"},
 		"a Check of the actor":              {Int("g").Check(`{"field":"$actor.id","eq":"x"}`), "no $record.f"},
 		"a Check of nothing":                {Int("g").Check(`{"field":"g","eq":{"/":[1,0]}}`), "tests no field"},
-		"a Check that does not parse":       {Int("g").Check(`{"field":"g"}`), "Check"},
+		"a Check that does not parse":       {Int("g").Check(`{"field":"g"}`), "Check: condition: missing_operator"},
 		"a GeneratedAs that does not parse": {Int("g").GeneratedAs(`{"+":[1]}`), "GeneratedAs"},
 	} {
 		_, err := resources([]Interface{genBad{fs: base(c.f)}})
@@ -284,7 +290,9 @@ func TestAGeneratedAsOrCheckThatPostgreSQLCannotKeepIsRefusedAtBuild(t *testing.
 		"length(a) - 1":  Int("g").GeneratedAs(`{"-":[{"length":[{"ref":"$record.a"}]},1]}`),
 		"max(abs(p), q)": Decimal("g", 10, 2).GeneratedAs(`{"max":[{"abs":[{"ref":"$record.p"}]},{"ref":"$record.q"}]}`),
 		"1 / 0":          Decimal("g", 10, 2).GeneratedAs(`{"/":[1,0]}`),
+		"1 / 0, an Int":  Int("g").GeneratedAs(`{"/":[1,0]}`),
 		"a Check":        Int("g").Check(`{"all":[{"field":"g","gt":0},{"field":"$record.g","lt":{"ref":"$record.n"}}]}`),
+		"a Check of a Pattern field, not Private": String("g").Pattern("[a-z]+").Check(`{"field":"g","ne":"x"}`),
 	} {
 		rs, err := resources([]Interface{genBad{fs: base(f)}})
 		if err != nil {
@@ -305,9 +313,18 @@ func (privChecked) Fields() []Field {
 }
 func (privChecked) Private() bool { return true }
 
+// A Check on a field of a Private resource with neither has no clash.
+type privFree struct{ Schema }
+
+func (privFree) Fields() []Field { return []Field{String("code").Check(`{"field":"code","ne":"x"}`)} }
+func (privFree) Private() bool   { return true }
+
 func TestACheckOnAPrivatePatternFieldIsRefused(t *testing.T) {
 	t.Parallel()
 	if _, err := resources([]Interface{privChecked{}}); err == nil || !strings.Contains(err.Error(), "Private resource has a check") {
 		t.Errorf("%v, want the clash refused", err)
+	}
+	if _, err := resources([]Interface{privFree{}}); err != nil {
+		t.Errorf("a Check of a Private field with no Pattern or Enum: %v", err)
 	}
 }

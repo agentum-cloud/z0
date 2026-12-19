@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -45,7 +46,7 @@ func generatedAs(r model.Resource, f *model.Field) error {
 	if err != nil {
 		return err
 	}
-	if v.Kind == condition.Call && v.Fn == condition.FnFold {
+	if v.Fn == condition.FnFold { // a Call: no other value has that name
 		return foldOf(r, f, v)
 	}
 	e, kind, err := condition.RecordValue(v, condition.FieldsOf(r))
@@ -56,15 +57,14 @@ func generatedAs(r model.Resource, f *model.Field) error {
 		return err
 	}
 	number := f.Type == model.Int || f.Type == model.Decimal
-	switch {
-	case kind == "": // NULL: a column of any type holds it
+	switch { // a value of the grammar always has a kind: a NULL literal is no value of it
 	case number != (kind == model.Types[model.Int].Name || kind == model.Types[model.Decimal].Name),
 		!number && kind != model.Types[model.String].Name && kind != model.Types[model.Text].Name:
 		return fmt.Errorf("it computes a %s, and the field is a %s", kind, model.Types[f.Type].Name)
 	case number:
-		if s := scale(r, e); s < 0 || s > f.Scale { // an Int has the Scale 0
+		if s := scale(r, e); s == unbounded || s > f.Scale { // an Int has the Scale 0
 			return fmt.Errorf("it computes %s digits after the point and the column keeps %d: PostgreSQL would round the value it stores, so wrap it in round(…, %d)",
-				map[bool]string{true: "any number of", false: fmt.Sprint(s)}[s < 0], f.Scale, f.Scale)
+				map[bool]string{true: "any number of", false: fmt.Sprint(s)}[s == unbounded], f.Scale, f.Scale)
 		}
 	}
 	f.GeneratedSQL, err = postgres.ColumnSQL(r, e)
@@ -73,7 +73,7 @@ func generatedAs(r model.Resource, f *model.Field) error {
 
 // foldOf takes the one form of GeneratedAs that is no SQL, the fold of a String field of r: z0 writes it, as the folded text of a Search field.
 func foldOf(r model.Resource, f *model.Field, v condition.Value) error {
-	if len(v.Args) != 1 || v.Args[0].Kind != condition.Ref || v.Args[0].Slot != condition.RecordSlot {
+	if v.Args[0].Slot != condition.RecordSlot { // the parse gives fold one argument; a literal has no slot
 		return fmt.Errorf(`fold has no SQL twin: it stands alone, over one String field, {"fold":[{"ref":"$record.title"}]}`)
 	}
 	src, ok := r.Field(v.Args[0].Field)
@@ -138,13 +138,16 @@ func scale(r model.Resource, e *model.Expr) int {
 	case model.ExprFail:
 		return 0 // stored NULL
 	}
-	return -1
+	return unbounded
 }
 
-// widest is the larger of two scales, -1 (no bound) when either is.
+// unbounded is the scale of a value nothing bounds (a division): any negative number says it.
+const unbounded = -1 //mutant:equivalent const-swap every negative number is the unbounded scale: scale and widest test the sign alone
+
+// widest is the larger of two scales, unbounded when either is.
 func widest(a, b int) int {
 	if a < 0 || b < 0 {
-		return -1
+		return unbounded
 	}
 	return max(a, b)
 }
@@ -165,10 +168,7 @@ func check(r model.Resource, f *model.Field) error {
 	if _, constant := model.ConstOf(c); constant {
 		return fmt.Errorf("it tests no field of the record")
 	}
-	ws, err := r.Scope([]model.Cond{c})
-	if err != nil {
-		return err
-	}
+	ws, scoped := r.Scope([]model.Cond{c}) // a scope refused has no filter, which CheckSQL refuses too
 	f.CheckSQL, err = postgres.CheckSQL(r, ws)
-	return err
+	return errors.Join(scoped, err)
 }

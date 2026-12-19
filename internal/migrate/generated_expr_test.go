@@ -105,6 +105,43 @@ func TestAGeneratedExpressionAndACheckMigrateOnceAndDriftClean(t *testing.T) {
 	}
 }
 
+// A changed Check of one of two goes to its own table, beside a new table and a change of another: the file drops and adds that check alone
+// on the table that holds it, and replays. A check written by hand (a Table's own, as PostgreSQL prints it) is matched by its name, as Atlas
+// does: only a check of the grammar is compared by its text.
+func TestAChangedCheckGoesToItsTable(t *testing.T) {
+	t.Parallel()
+	_, devURL := scratch(t)
+	cfg := migrate.Config{Dir: t.TempDir(), DevURL: devURL}
+	ctx := context.Background()
+	sale := func(qty string) model.Resource {
+		return model.Resource{Name: "sale", Plural: "sales", Fields: []model.Field{{Name: "qty", Type: model.Int, CheckExpr: "-", CheckSQL: qty},
+			{Name: "code", Type: model.String, CheckExpr: "-", CheckSQL: `"code" <> ''`}}}
+	}
+	buyer := model.Resource{Name: "buyer", Plural: "buyers", Fields: []model.Field{{Name: "n", Type: model.Int}}}
+	hand := model.Table{Name: "hand", Columns: []model.Column{{Name: "id", Type: "uuid"}, {Name: "n", Type: "bigint"}}, PrimaryKey: []string{"id"},
+		Checks: []model.Check{{Name: "hand_n_check", Expr: "(n > 0)"}}}
+	if _, err := migrate.Diff(ctx, cfg, []model.Resource{buyer, sale(`"qty" > 0`)}, "a_start", hand); err != nil {
+		t.Fatal(err)
+	}
+	grown := buyer
+	grown.Fields = append(slices.Clone(buyer.Fields), model.Field{Name: "m", Type: model.Int, Optional: true})
+	fresh := model.Resource{Name: "fresh", Plural: "freshes", Fields: []model.Field{{Name: "x", Type: model.Int}}}
+	hand.Checks[0].Expr = "(n > 1)" // a hand-written text that changed: not the grammar's, so not compared
+	rs := []model.Resource{fresh, grown, sale(`"qty" > 1`)}
+	f, err := migrate.Diff(ctx, cfg, rs, "b_check", hand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := fileOf(t, cfg, f)
+	if !strings.Contains(text, `ALTER TABLE "sales" DROP CONSTRAINT "sales_qty_check", ADD CONSTRAINT "sales_qty_check" CHECK (`) ||
+		strings.Contains(text, "sales_code_check") || strings.Contains(text, "hand_n_check") || !strings.Contains(text, `CREATE TABLE "freshes"`) {
+		t.Fatalf("the file: %s", text)
+	}
+	if again, err := migrate.Diff(ctx, cfg, rs, "again", hand); err != nil || again != "" {
+		t.Fatalf("a second diff wrote %q (%v), want nothing", again, err)
+	}
+}
+
 // T10: a column that exists plain cannot become a generated one: the diff is refused with what to do, and the drift check says it.
 func TestAPlainColumnCannotBecomeGenerated(t *testing.T) {
 	t.Parallel()

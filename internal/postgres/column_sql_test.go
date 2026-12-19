@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -67,12 +68,12 @@ func TestCheckSQLWritesEachKindAsALiteral(t *testing.T) {
 	r := model.Resource{Name: "k", Plural: "ks", Fields: []model.Field{{Name: "n", Type: model.Int}, {Name: "b", Type: model.Bool},
 		{Name: "at", Type: model.Time}, {Name: "day", Type: model.Date}, {Name: "ip", Type: model.IP}, {Name: "s", Type: model.String},
 		{Name: "ref", Type: model.Ref, Target: "k"}, {Name: "tags", Type: model.Strings}}}
-	got, err := postgres.CheckSQL(r, []model.Where{{Field: "n", Cmp: model.Gt, Value: json.Number("3")}, {Field: "b", Cmp: model.Eq, Value: true},
+	got, err := postgres.CheckSQL(r, []model.Where{{Field: "n", Cmp: model.Gt, Value: json.Number("12")}, {Field: "b", Cmp: model.Eq, Value: true},
 		{Field: "at", Cmp: model.Lt, Value: "2026-01-02T03:04:05Z"}, {Field: "day", Cmp: model.Gte, Value: "2026-01-02"},
 		{Field: "ip", Cmp: model.Eq, Value: "10.0.0.1"}, {Field: "s", Cmp: model.Eq, Value: "o'k"},
 		{Field: "ref", Cmp: model.Eq, Value: "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c"},
 		{Field: "s", Cmp: model.Eq, Value: &model.Expr{Op: model.ExprOuter, Type: model.String, Field: "s"}}})
-	want := `"n" > 3 AND "b" = true AND "at" < '2026-01-02T03:04:05Z' AND "day" >= '2026-01-02T00:00:00Z' AND "ip" = '10.0.0.1/32' AND "s" = 'o''k' AND ` +
+	want := `"n" > 12 AND "b" = true AND "at" < '2026-01-02T03:04:05Z' AND "day" >= '2026-01-02T00:00:00Z' AND "ip" = '10.0.0.1/32' AND "s" = 'o''k' AND ` +
 		`"ref" = '3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c' AND "s" = "s"`
 	if err != nil || got != want {
 		t.Errorf("the check:\n%s %v\nwant\n%s", got, err, want)
@@ -82,6 +83,9 @@ func TestCheckSQLWritesEachKindAsALiteral(t *testing.T) {
 	}
 	if _, err := postgres.CheckSQL(r, nil); err == nil {
 		t.Error("a check of nothing was written")
+	}
+	if got, err := postgres.CheckSQL(r, []model.Where{{Field: "n", Cmp: model.In, Value: []any{}}}); err == nil { // the top of a filter: no empty in
+		t.Errorf("an empty in at the top: %q", got)
 	}
 }
 
@@ -106,7 +110,7 @@ func TestAGeneratedColumnStoresWhatTheGrammarComputes(t *testing.T) {
 		lit(model.Decimal, "2")}}
 	r := model.Resource{Name: "line", Plural: "lines", Fold: strings.ToUpper, Fields: []model.Field{
 		{Name: "qty", Type: model.Int}, {Name: "parts", Type: model.Int}, {Name: "price", Type: model.Decimal, Precision: 10, Scale: 2},
-		{Name: "title", Type: model.String, Optional: true},
+		{Name: "title", Type: model.String, Optional: true, Filter: true, Search: true, MaxLength: 100},
 		{Name: "total", Type: model.Decimal, Precision: 4, Scale: 2, Optional: true, Generated: true, GeneratedAs: "x"},
 		{Name: "key", Type: model.String, Optional: true, Generated: true, GeneratedAs: "x", FoldFrom: "title"}}}
 	sql, err := postgres.ColumnSQL(r, total)
@@ -115,13 +119,14 @@ func TestAGeneratedColumnStoresWhatTheGrammarComputes(t *testing.T) {
 	}
 	r.Fields[4].GeneratedSQL = sql
 	rs := model.Link([]model.Resource{r})
+	pgtest.Own(t) // the test drops a column
 	pool := newDB(t, rs)
 	store, err := postgres.New(t.Context(), pool, rs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	insert := func(id, qty, parts, price string) (model.Record, error) {
-		rec := model.StampCreate(model.Record{"id": "00000000-0000-4000-8000-00000000000" + id, "qty": json.Number(qty), "parts": json.Number(parts),
+	insert := func(id, qty, parts, price string) (model.Record, error) { // ids near the top: the backfill's walk from a random id meets them first
+		rec := model.StampCreate(model.Record{"id": "ffffffff-ffff-4fff-bfff-fffffffffff" + id, "qty": json.Number(qty), "parts": json.Number(parts),
 			"price": price, "title": "abc", "key": "mine"}, model.Stamp{})
 		return rec, store.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("line", rec) })
 	}
@@ -139,24 +144,29 @@ func TestAGeneratedColumnStoresWhatTheGrammarComputes(t *testing.T) {
 	if dr, ok := errors.AsType[*model.DatabaseRefusal](err); !ok || dr.Msg != "numeric field overflow" {
 		t.Errorf("a total past numeric(4,2): %v, want the refusal of a number past its column", err)
 	}
-	// the backfill fills a fold the row lacks; the refold writes it again
-	key := func() string {
-		var k *string
-		if err := pool.QueryRow(t.Context(), `SELECT "key" FROM lines WHERE "qty" = 3 AND "parts" = 2`).Scan(&k); err != nil || k == nil {
-			t.Fatalf("the key: %v", err)
+	// the backfill fills a fold the row lacks, the field's own and the Search's; the refold writes them again
+	folds := func() string {
+		var k, s *string
+		if err := pool.QueryRow(t.Context(), `SELECT "key", "title_fold" FROM lines WHERE "qty" = 3 AND "parts" = 2`).Scan(&k, &s); err != nil || k == nil || s == nil {
+			t.Fatalf("the folds: %v", err)
 		}
-		return *k
+		return *k + " " + *s
 	}
-	if _, err := pool.Exec(t.Context(), `UPDATE lines SET "key" = NULL`); err != nil {
-		t.Fatal(err)
+	exec := func(sql string) {
+		if _, err := pool.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := store.BackfillFolds(t.Context()); err != nil || key() != "ABC" {
-		t.Errorf("the backfill: %v, want ABC", err)
+	exec(`UPDATE lines SET "key" = NULL, "title_fold" = NULL`)
+	if err := store.BackfillFolds(t.Context()); err != nil || folds() != "ABC ABC" {
+		t.Errorf("the backfill: %v, want ABC in both", err)
 	}
-	if _, err := pool.Exec(t.Context(), `UPDATE lines SET "key" = 'stale'`); err != nil {
-		t.Fatal(err)
+	exec(`UPDATE lines SET "key" = 'stale', "title_fold" = 'stale'`)
+	if err := store.RefoldFolds(t.Context(), "line"); err != nil || folds() != "ABC ABC" {
+		t.Errorf("the refold: %v, want ABC in both", err)
 	}
-	if err := store.RefoldFolds(t.Context(), "line"); err != nil || key() != "ABC" {
-		t.Errorf("the refold: %v, want ABC", err)
+	exec(`ALTER TABLE lines DROP COLUMN "key"`) // a fold the walk cannot write is the error of the backfill
+	if err := store.BackfillFolds(t.Context()); err == nil {
+		t.Error("the backfill of a column that is gone said nothing")
 	}
 }

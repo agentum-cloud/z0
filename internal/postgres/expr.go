@@ -331,9 +331,10 @@ func (s *Store) call(e *model.Expr, root *table, arg func(any) string, n *latera
 		whole := x[2] + " >= 1 AND " + x[2] + " = floor(" + x[2] + ") AND " + x[2] + " <= 2147483647"
 		// a comparison reads v alone, so v is NULL where ok is false: NULLIF for the empty delimiter (the header's twin reads v through ok)
 		delim, set := "NULLIF("+x[1]+", '')", "("+x[1]+" IS NULL OR "+x[1]+" <> '')"
-		if d, text := e.Args[1].Value.(string); text && e.Args[1].Op == model.ExprLit && model.TextOK(d) {
+		if d, text := e.Args[1].Value.(string); text {
 			// a literal delimiter is known here: no test of it, which a generation expression could not hold (PostgreSQL folds a comparison
-			// of two texts there before it gives them a collation, and refuses it); the empty one cannot be computed, and is NULL
+			// of two texts there before it gives them a collation, and refuses it); the empty one cannot be computed, and is NULL. One
+			// PostgreSQL cannot hold is the NULL of the loop above, and its FALSE is in ok already.
 			delim, set = x[1], "TRUE"
 			if d == "" {
 				delim, set = "(CASE WHEN FALSE THEN "+x[1]+" END)", "FALSE"

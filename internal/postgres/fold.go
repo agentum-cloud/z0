@@ -70,12 +70,8 @@ func (s *Store) foldTables(ctx context.Context, only string, all bool) error {
 			continue
 		}
 		for _, f := range t.r.Fields {
-			from, to := f.Name, f.Name+model.FoldSuffix // a Search field's folded text; a GeneratedAs fold is the field's own column
-			if f.FoldFrom != "" {
-				from, to = f.FoldFrom, f.Name
-			}
 			if f.Search || f.FoldFrom != "" {
-				if err := s.foldField(ctx, t, from, to, all); err != nil {
+				if err := s.foldField(ctx, t, f, all); err != nil {
 					return err
 				}
 			}
@@ -87,7 +83,7 @@ func (s *Store) foldTables(ctx context.Context, only string, all bool) error {
 // foldField walks the rows of the table by id, a batch to a transaction: each batch costs its own rows, not the rows done before it. The
 // walk starts at a random id and wraps round, so replicas that start together mostly write different rows (it does not stop their batches
 // from conflicting: fold runs the walk again for that).
-func (s *Store) foldField(ctx context.Context, t *table, from, to string, all bool) error {
+func (s *Store) foldField(ctx context.Context, t *table, f model.Field, all bool) error {
 	var start, top [16]byte
 	if _, err := rand.Read(start[:]); err != nil {
 		return err
@@ -95,16 +91,20 @@ func (s *Store) foldField(ctx context.Context, t *table, from, to string, all bo
 	for i := range top {
 		top[i] = 0xff
 	}
-	if err := s.foldRange(ctx, t, from, to, all, start, top); err != nil {
+	if err := s.foldRange(ctx, t, f, all, start, top); err != nil {
 		return err
 	}
-	return s.foldRange(ctx, t, from, to, all, [16]byte{}, start)
+	return s.foldRange(ctx, t, f, all, [16]byte{}, start)
 }
 
-// foldRange folds the column from into the column to in the rows with an id after after and up to upTo (a uuid of zeros is no record's).
-func (s *Store) foldRange(ctx context.Context, t *table, from, to string, all bool, after, upTo [16]byte) error {
+// foldRange folds the rows with an id after after and up to upTo (a uuid of zeros is no record's): the field into its folded text, or, of a
+// GeneratedAs fold, the field it reads into its own column.
+func (s *Store) foldRange(ctx context.Context, t *table, f model.Field, all bool, after, upTo [16]byte) error {
 	fold := t.r.FoldOf()
-	col, folded := `"`+from+`"`, `"`+to+`"`
+	col, folded := `"`+f.Name+`"`, `"`+f.Name+model.FoldSuffix+`"`
+	if f.FoldFrom != "" {
+		col, folded = `"`+f.FoldFrom+`"`, `"`+f.Name+`"`
+	}
 	todo, changed := ` AND `+folded+` IS NULL`, ``
 	if all {
 		todo, changed = ``, ` AND t.`+folded+` IS DISTINCT FROM v.f`
