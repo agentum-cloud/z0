@@ -366,8 +366,8 @@ func TestAStartThatFailsAfterItsFirstHeartbeatLeaves(t *testing.T) {
 }
 
 // W6-NIGHT2: the start sets every field of the Store before its first heartbeat and before the heartbeat goroutine starts, which reads them (a
-// field written after it raced each beat, under -race). A trigger refuses a beat whose transaction does not carry the app's idle timeout: the
-// first beat, then the beats of the goroutine, must all carry it.
+// field written after it raced each beat, under -race). A trigger appends the idle timeout of each beat's transaction to the handlers the beat
+// writes (the upsert's EXCLUDED carries it, so the entry holds the latest beat's): the first beat, then the beats of the goroutine, carry the app's.
 func TestEveryHeartbeatRunsWithTheAppsIdleTimeout(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the test adds a trigger
@@ -377,12 +377,11 @@ func TestEveryHeartbeatRunsWithTheAppsIdleTimeout(t *testing.T) {
 	opts := append([]Option{hearAll(), withTuning(tune), WithIdleInTransactionTimeout(7 * time.Second)}, allowAllSeed(schemas)...)
 	c := newConfig(append([]Option{pgStore(t, schemas, opts...)}, opts...))
 	if _, err := c.pool.Exec(t.Context(), `CREATE FUNCTION idle_of_beat() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
-		IF current_setting('idle_in_transaction_session_timeout') <> '7s' THEN
-			RAISE EXCEPTION 'a beat at idle_in_transaction_session_timeout %', current_setting('idle_in_transaction_session_timeout'); END IF;
-		RETURN NEW; END $$;
-		CREATE TRIGGER idle_of_beat BEFORE INSERT OR UPDATE ON z0_outbox_instances FOR EACH ROW EXECUTE FUNCTION idle_of_beat()`); err != nil {
+		NEW.handlers := NEW.handlers || current_setting('idle_in_transaction_session_timeout'); RETURN NEW; END $$;
+		CREATE TRIGGER idle_of_beat BEFORE INSERT ON z0_outbox_instances FOR EACH ROW EXECUTE FUNCTION idle_of_beat()`); err != nil {
 		t.Fatal(err)
 	}
+	want := []string{"hear_all", "7s"}
 	rs, err := c.resources(schemas)
 	if err != nil {
 		t.Fatal(err)
@@ -393,23 +392,26 @@ func TestEveryHeartbeatRunsWithTheAppsIdleTimeout(t *testing.T) {
 		t.Fatalf("the start (its first beat): %v", err)
 	}
 	t.Cleanup(a.Close)
-	var first time.Time
-	if err := c.pool.QueryRow(t.Context(), `SELECT beat_at FROM z0_outbox_instances`).Scan(&first); err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) { // a beat of the goroutine moves beat_at
-		var at time.Time
-		if err := c.pool.QueryRow(t.Context(), `SELECT beat_at FROM z0_outbox_instances`).Scan(&at); err != nil {
+	entry := func() (at time.Time, hs []string) {
+		if err := c.pool.QueryRow(t.Context(), `SELECT beat_at, handlers FROM z0_outbox_instances`).Scan(&at, &hs); err != nil {
 			t.Fatal(err)
 		}
+		return at, hs
+	}
+	first, hs := entry()
+	if !slices.Equal(hs, want) {
+		t.Errorf("the first beat wrote %v, want %v (the app's idle timeout)", hs, want)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) { // a beat of the goroutine moves beat_at
+		at, hs := entry()
 		if at.After(first) {
+			if !slices.Equal(hs, want) {
+				t.Errorf("a beat of the goroutine wrote %v, want %v", hs, want)
+			}
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("no beat of the heartbeat goroutine moved the entry in 10 s; stderr:\n%s", stderr.String())
 		}
-	}
-	if s := stderr.String(); strings.Contains(s, "heartbeat") {
-		t.Errorf("a beat failed:\n%s", s)
 	}
 }
