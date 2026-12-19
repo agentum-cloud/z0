@@ -17,6 +17,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // The settle of a step whose outcome is unknown (docs/flow.md, "Settle", FlowSettle) and the record of its sends: a send is stamped on the row, by
@@ -458,7 +459,7 @@ func TestAMoveNeverReopensASentTry(t *testing.T) {
 		}
 		w.sqlMove(run, fl.RunRunning, 2)
 		r := &flowRunner{e: w.app.flow, ctx: engine, api: w.app.engineAPI, id: run}
-		if again, err := r.makeRow(map[string]any{"flow_run_id": run, "node": "mk", "try": 2, "status": fl.StepActive}); again || err != nil {
+		if again, err := r.makeRow(map[string]any{"flow_run_id": run, "node": "mk", "try": 2, "status": fl.StepActive, fl.DecidedAtKey: model.TimeText(time.Now())}); again || err != nil {
 			t.Fatalf("the row of try 2: %v %v", again, err)
 		}
 		if got, rows := w.run(run), w.stepRows(run, "mk"); got["status"] != fl.RunIncident || got["why"] != fl.OutcomeUnknown || got["node"] != "mk" || len(rows) != 1 || rows[0]["status"] != fl.StepActive {
