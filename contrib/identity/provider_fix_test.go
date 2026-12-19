@@ -205,7 +205,11 @@ func TestARequestErrorIsRedirectedToAStaticClientOfASignedInUser_Spec_RFC9700_4_
 		"query too long":        {authz(c, chal, "state", strings.Repeat("s", 512), "x", strings.Repeat("p", 4096)), 414, "", false},
 	} {
 		anon, w := get(m, tc.q), a.do("GET", tc.q, nil)
-		if anon.Code != tc.status || anon.Header().Get("Location") != "" {
+		if tc.redirect && name != "state too long" { // W6-AF2: a visitor at a static client signs in first; a state too long to keep is a page at once
+			if anon.Code != http.StatusSeeOther || !strings.HasPrefix(anon.Header().Get("Location"), loginPath+"?request=") {
+				t.Errorf("%s, signed out: want the login page: %d %v", name, anon.Code, anon.Header().Get("Location"))
+			}
+		} else if anon.Code != tc.status || anon.Header().Get("Location") != "" {
 			t.Errorf("%s, signed out: want a %d page: %d %v", name, tc.status, anon.Code, anon.Header().Get("Location"))
 		} else if tc.err != "" && !strings.Contains(anon.Body.String(), "("+tc.err+")") {
 			t.Errorf("%s, signed out: the page does not name %s: %s", name, tc.err, anon.Body.String())

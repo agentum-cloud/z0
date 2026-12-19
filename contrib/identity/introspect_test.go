@@ -216,11 +216,11 @@ func TestATokenForAResourceServer_Spec_RFC8707(t *testing.T) {
 
 	// a public row that holds a resource (its method was lowered through the API) is no resource server
 	exec(t, pool, `UPDATE oauth_clients SET token_endpoint_auth_method = 'none' WHERE client_id = $1`, a.id)
-	unknown := func(resource string) {
+	unknown := func(resource string) { // invalid_target: a visitor at this static client gets it at the address after the login (W6-AF2)
 		t.Helper()
 		_, chal := pkce()
 		code, w := newAgent(t, m).code(c, "ann@example.com", chal, "resource", resource)
-		if code != "" || w.Code != 400 || !strings.Contains(w.Body.String(), "not one of this server") {
+		if code != "" || errorOf(w) != "invalid_target" {
 			t.Errorf("%q: %d %q %s", resource, w.Code, w.Header().Get("Location"), w.Body)
 		}
 	}

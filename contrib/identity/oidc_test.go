@@ -159,10 +159,11 @@ func TestTheNonceIsTheRequestsAndNoIDTokenComesWithoutOpenID_Spec_OIDC_Core_2_6(
 	if _, out, _ = b.token(exchange(code, v, c)); out["id_token"] != nil || out["access_token"] == nil {
 		t.Errorf("an OAuth request got an ID token: %v", out)
 	}
-	// an error of the request: a page for a visitor, an error at the registered address for the signed-in user of a static client (owner decision 1)
+	// an error of the request: an error at the registered address of a static client for the signed-in user (owner decision 1), after the login
+	// page for a visitor (W6-AF2)
 	long := authz(c, chal, "scope", "openid", "nonce", strings.Repeat("n", 513))
-	if got := get(m, long); got.Code != 400 || got.Header().Get("Location") != "" {
-		t.Errorf("a nonce of 513 bytes, a visitor: %d", got.Code)
+	if got := get(m, long); got.Code != http.StatusSeeOther || !strings.HasPrefix(got.Header().Get("Location"), loginPath+"?request=") {
+		t.Errorf("a nonce of 513 bytes, a visitor: %d %v", got.Code, got.Header())
 	}
 	if got := a.do("GET", long, nil); got.Code != http.StatusSeeOther || errorOf(got) != "invalid_request" {
 		t.Errorf("a nonce of 513 bytes, signed in: %d %v", got.Code, got.Header())
@@ -270,13 +271,16 @@ func TestPromptAndMaxAge_Spec_OIDC_Core_3_1_2_1(t *testing.T) {
 	}
 	_ = n
 	// the values: none with another, an unknown one, twice: refused as invalid requests, at the address of a static client for a signed-in user
-	// (owner decision 1), a page for a visitor
+	// (owner decision 1); for a visitor a page when a copy holds none (no login page for prompt=none), the login page first otherwise (W6-AF2)
 	for _, p := range []string{"none login", "none consent", "none select_account", "bogus", "login none"} {
 		if e, q := redirectError(b.do("GET", authz(c, chal, append(scope, "prompt", p)...), nil)); e != "invalid_request" || q.Get("state") != "st-1" {
 			t.Errorf("prompt %q, signed in: %q %v", p, e, q)
 		}
-		if w := a.do("GET", authz(c, chal, append(scope, "prompt", p)...), nil); w.Code != 400 || w.Header().Get("Location") != "" {
+		w := a.do("GET", authz(c, chal, append(scope, "prompt", p)...), nil)
+		if strings.Contains(p, "none") && (w.Code != 400 || w.Header().Get("Location") != "") {
 			t.Errorf("prompt %q, a visitor: %d %v", p, w.Code, w.Header())
+		} else if !strings.Contains(p, "none") && !strings.HasPrefix(w.Header().Get("Location"), loginPath+"?request=") {
+			t.Errorf("prompt %q, a visitor: want the login page: %d %v", p, w.Code, w.Header())
 		}
 	}
 	if e, _ := redirectError(b.do("GET", authz(c, chal, append(scope, "prompt", "login", "max_age", "5")...)+"&prompt=none", nil)); e != "invalid_request" {
@@ -849,7 +853,7 @@ func TestOpenIDParametersOfAClientWithoutTheScopeAreStillRead_Spec_OIDC_Core_3_1
 	if e := redirected(newAgent(t, m).do("GET", authz(c, chal, append(scope, "prompt", "none")...), nil)); e != "login_required" {
 		t.Errorf("prompt=none, no session: %q", e)
 	}
-	if w := newAgent(t, m).do("GET", authz(c, chal, "scope", "openid"), nil); w.Code != 400 || w.Header().Get("Location") != "" {
+	if w := newAgent(t, m).do("GET", authz(c, chal, "scope", "openid"), nil); !strings.HasPrefix(w.Header().Get("Location"), loginPath+"?request=") { // invalid_scope, after the login (W6-AF2)
 		t.Errorf("openid alone is not grantable to it: %d %v", w.Code, w.Header())
 	}
 	b := signedInFor(t, m, oidcClient(t, pool, func(o *cOpts) { o.trusted = true }), "ann@example.com")
