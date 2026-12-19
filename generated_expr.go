@@ -106,6 +106,7 @@ func ownFields(r model.Resource, e *model.Expr) error {
 // scale is the most digits after the point e computes (Seams.generated_scale_exact: what a cast to a column of that scale keeps exactly), -1
 // when nothing bounds it (a division). A literal has the places it is written with, a field its column's, + and - the more of two, * the sum,
 // round(x, S) S, length 0, abs, min and max those of their arguments.
+// Law: Seams.generated_scale_exact
 func scale(r model.Resource, e *model.Expr) int {
 	at := func(i int) int { return scale(r, e.Args[i]) }
 	switch e.Op {
