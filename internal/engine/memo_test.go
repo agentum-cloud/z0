@@ -42,11 +42,15 @@ func TestMemoKeyIsContent(t *testing.T) {
 	named := func(v string) model.Cond { // a fresh *model.Expr each call, as a rule that binds a value makes
 		return model.CondExpr("name", nil, model.Eq, &model.Expr{Op: model.ExprLit, Type: model.String, Value: v})
 	}
-	err = st.View(t.Context(), func(tx model.Tx) error {
-		ct := &countList{Tx: tx}
-		rd := &reader{tx: ct, peers: map[string]model.Resource{"doc": rs[0]}, memo: newMemo()}
-		for i := range 1000 {
-			want := []string{"a", "b"}[i%2]
+	// Each round reads in a View of its own and the GC runs between them: one View held across the 1000 GCs sat idle past PostgreSQL's
+	// idle_in_transaction_session_timeout under -race (25P03). The rows never change, so one memo over every View answers as over one.
+	m, reads := newMemo(), 0
+	for i := range 1000 {
+		want := []string{"a", "b"}[i%2]
+		err := st.View(t.Context(), func(tx model.Tx) error {
+			ct := &countList{Tx: tx}
+			defer func() { reads += ct.n }()
+			rd := &reader{tx: ct, peers: map[string]model.Resource{"doc": rs[0]}, memo: m}
 			recs, err := rd.List("doc", 10, named(want))
 			if err != nil {
 				return err
@@ -54,14 +58,14 @@ func TestMemoKeyIsContent(t *testing.T) {
 			if len(recs) != 1 || recs[0]["name"] != want {
 				t.Fatalf("round %d: asked for %q, got %v", i, want, recs)
 			}
-			runtime.GC()
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		if ct.n != 2 {
-			t.Errorf("1000 reads of two different questions made %d reads of the store, want 2", ct.n)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+		runtime.GC()
+	}
+	if reads != 2 {
+		t.Errorf("1000 reads of two different questions made %d reads of the store, want 2", reads)
 	}
 }
