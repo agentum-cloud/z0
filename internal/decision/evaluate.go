@@ -409,14 +409,17 @@ func (e *Evaluator) kinds(list []condition.Input) (map[string]string, error) {
 	return condition.InputKinds(decl, list)
 }
 
-// fitsParam says v is a value of the type of a caller input.
+// fitsParam says v is a value of the type of a caller input: a time as RFC 3339 (compared at the microsecond it is stored at), a date as
+// 2006-01-02, an id as the text of a UUID.
 func fitsParam(typ string, v any) bool {
 	switch x := v.(type) {
 	case json.Number:
 		_, err := x.Int64()
 		return typ == "decimal" || typ == "int" && err == nil
 	case string:
-		return typ == "string"
+		t := paramTypes[typ]
+		_, ok := model.ParamValue(t, x)
+		return typ == "string" || ok && (t == model.Time || t == model.Date || t == model.Ref)
 	case bool:
 		return typ == "bool"
 	}
@@ -439,7 +442,7 @@ func (e *Evaluator) inputs(ev *Evaluation) bool {
 				ev.bad("inputs/%s: a %s is required", in.Name, typ)
 				return false
 			}
-			list[i].Value = literal(typ, v)
+			list[i].Value = literal(kindOf(typ), v)
 		}
 	}
 	if len(list) == 0 {
@@ -485,7 +488,7 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 			ev.undetermined(e.readerOf(name), vid)
 			return false
 		}
-		val, err := inputValue(typ, v)
+		val, err := inputValue(kindOf(typ), v)
 		switch {
 		case err != nil:
 			ev.bad("inputs/%s: %v", name, err)
@@ -520,17 +523,64 @@ func (e *Evaluator) readerOf(name string) string {
 	return rowDefault
 }
 
-// row judges one row on rec.
-func (e *Evaluator) row(r Row, rec map[string]any) (model.Tri, error) {
+// env is what a row reads of the record rec: the facts of the request, the record in hand, the inputs and the resources they read.
+func (e *Evaluator) env(rec map[string]any) condition.Env {
 	env := FactsOf(e.res, e.req, e.cr).env(e.res)
 	inHand(env, e.res, rec)
+	env = withRelated(env, e.cat, e.computed)
+	env.Inputs = e.computed
+	return env
+}
+
+// row judges one row on rec.
+func (e *Evaluator) row(r Row, rec map[string]any) (model.Tri, error) {
 	anchor := rec
 	if e.vid != "" && e.res.Fields == nil {
 		anchor = map[string]any{"id": e.vid}
 	}
-	env = withRelated(env, e.cat, e.computed)
-	env.Inputs = e.computed
-	return rowTri(env, r.When, e.anchor, anchor, e.rd)
+	return rowTri(e.env(rec), r.When, e.anchor, anchor, e.rd)
+}
+
+// A computer computes a bound expression in the reader's snapshot, each read of it once, as the where of the resource anchor reads it: the
+// engine's Reader. A Reader with none (a test's, the reference evaluator's) computes only what needs no record.
+type computer interface {
+	Compute(anchor string, e *model.Expr) (v any, ok bool, err error)
+}
+
+// outputs are what row i of a value table gives: each literal as it is, each term computed on the inputs (a read of one through the Reader,
+// once for each distinct read). computed is false when a term cannot be computed or computes NULL: the table then gives no result, never the
+// default and never a later row.
+// Law: ValueOut.uncomputable_output_refuses
+func (e *Evaluator) outputs(i int) (map[string]any, bool, error) {
+	out := maps.Clone(e.t.Values[i])
+	for _, o := range e.t.Outputs {
+		term, isTerm := out[o.Name].(condition.Value)
+		if !isTerm {
+			continue
+		}
+		x, _, err := term.Bind(e.env(nil))
+		if err != nil {
+			return nil, false, err
+		}
+		v, computed := x.Value, x.Op == model.ExprLit
+		if !x.Closed() { // it reads a record: the store computes it
+			c, ok := e.rd.(computer)
+			if !ok {
+				return nil, false, errors.New("decision: an output term reads data, with a reader that computes it")
+			}
+			if v, computed, err = c.Compute(e.anchor, x); err != nil {
+				return nil, false, err
+			}
+		}
+		if !computed || v == nil {
+			return nil, false, nil
+		}
+		if s, isText := v.(string); isText && (o.Type == "int" || o.Type == "decimal") {
+			v = json.Number(s) // a number of the answer, as a literal output is one
+		}
+		out[o.Name] = v
+	}
+	return out, true, nil
 }
 
 // Permission is the answer evaluate gives of the permission table t on the records, asked as req with the token cr: the
@@ -619,7 +669,8 @@ func (e *Evaluator) value() (map[string]any, string, bool, error) {
 	case unsure >= 0 && (best < 0 || rank(unsure) < rank(best)):
 		return nil, e.t.Rows[unsure].Key, false, nil
 	case best >= 0:
-		return map[string]any{"outputs": e.t.Values[best]}, e.t.Rows[best].Key, true, nil
+		outs, computed, err := e.outputs(best)
+		return map[string]any{"outputs": outs}, e.t.Rows[best].Key, computed, err
 	case e.t.Default != nil:
 		return map[string]any{"outputs": e.t.Default}, rowDefault, true, nil
 	}

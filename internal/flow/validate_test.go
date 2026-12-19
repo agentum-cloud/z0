@@ -43,6 +43,10 @@ func TestEvaluateInputsAreBoundAndChecked(t *testing.T) {
 		"a step that is none":  {`{"amount":"$steps.zz.q"}`, "/requestBody/inputs/amount"},
 		"not an expression":    {`{"amount":"$input"}`, "/requestBody/inputs/amount"},
 		"not an object":        {`5`, "/requestBody/inputs"},
+		"a term":               {`{"amount":{"*":[{"ref":"$input.amount"},2]}}`, ""},
+		"a literal object":     {`{"amount":{"literal":{"ref":"x"}}}`, ""},
+		"a term of a read":     {`{"amount":{"count":{"resource":"payout"}}}`, "/requestBody/inputs/amount"},
+		"a term of a bad ref":  {`{"amount":{"ref":"$input.nope"}}`, "/requestBody/inputs/amount"},
 	} {
 		def := `{"trigger":{"type":"refund_request.create"},"steps":[{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"x"},"requestBody":{"inputs":` + c2.inputs + `}}]}`
 		_, _, errs := validate([]byte(def), c, time.Now(), found)
@@ -54,13 +58,20 @@ func TestEvaluateInputsAreBoundAndChecked(t *testing.T) {
 			t.Errorf("%s: faults %q, want %q", name, got, c2.fault)
 		}
 	}
-	rd := Reading{Input: map[string]any{"amount": 7}, Done: map[string]map[string]any{"a": {"k": "v"}}}
-	got, ok := Value(map[string]any{"x": "$input.amount", "y": map[string]any{"z": "$steps.a.k"}, "w": 3}, rd)
-	if want := map[string]any{"x": 7, "y": map[string]any{"z": "v"}, "w": 3}; !ok || !reflect.DeepEqual(got, want) {
-		t.Errorf("Value of an object: %v %v", got, ok)
+	// 18.54 (old: an object anywhere in a value was an object of values, read member by member): the inputs of an evaluate are the operation's
+	// object of values; any other object is a term, and {"literal": x} is x
+	env := condition.Env{At: time.Now(), Slots: map[string]condition.Slot{"input": {Rec: map[string]any{"amount": 7}}, "steps.a": {Rec: map[string]any{"k": "v"}},
+		"steps.later": {Skipped: true}}}
+	var o Ops
+	got, ok := o.Values(EvaluateID, map[string]any{"inputs": map[string]any{"x": "$input.amount", "y": "$steps.a.k", "l": map[string]any{"literal": map[string]any{"ref": "x"}}}, "action": "pay"}, env)
+	if want := map[string]any{"inputs": map[string]any{"x": 7, "y": "v", "l": map[string]any{"ref": "x"}}, "action": "pay"}; !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("the values of an evaluate: %v %v", got, ok)
 	}
-	if _, ok := Value(map[string]any{"x": "$steps.later.k"}, rd); ok {
-		t.Error("an object that reads a step that did not run is a value")
+	if _, ok := o.Values(EvaluateID, map[string]any{"inputs": map[string]any{"x": "$steps.later.k"}}, env); ok {
+		t.Error("inputs that read a step that did not run are a value")
+	}
+	if _, ok := o.Values("create_payout", map[string]any{"inputs": map[string]any{"x": 1}}, env); ok {
+		t.Error("an object of another operation's body is read as an object of values, not as a term")
 	}
 }
 

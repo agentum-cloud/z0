@@ -28,7 +28,6 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 			refuseOwners(f, v, fmt.Sprintf("%s/inputs/%d", tp, i))
 		})
 	}
-	env := withRelated(Facts{}.env(res), cat, inputs)
 	for _, rel := range related(inputs) {
 		if r, ok := cat.Resources[rel]; !ok {
 			f.add(tp+"/inputs", FaultUnknownName, "the app has no resource %q to read", rel)
@@ -39,11 +38,7 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 	if res.Private {
 		checkPrivate(f, t, tp)
 	}
-	decl := map[string][]condition.Field{}
-	for name, s := range env.Slots {
-		decl[name] = s.Fields
-	}
-	decl["request"] = slices.DeleteFunc(slices.Clone(decl["request"]), func(fi condition.Field) bool { return fi.Name == handlerRef })
+	decl := declOf(cat, res, inputs)
 	if t.Inputs != nil {
 		probe, err := condition.ParseNode([]byte(`{"field":"$request.action","eq":"get"}`)) // the inputs are checked once, with a condition that reads none of them
 		if err == nil {
@@ -80,6 +75,16 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 			refuseOwners(f, v, rp+"/when")
 		})
 	}
+}
+
+// declOf is what a row of a table of res reads, as its check declares it: the slots of a request, and the resources the inputs read.
+func declOf(cat App, res model.Resource, inputs []condition.Input) map[string][]condition.Field {
+	decl := map[string][]condition.Field{}
+	for name, s := range withRelated(Facts{}.env(res), cat, inputs).Slots {
+		decl[name] = s.Fields
+	}
+	decl["request"] = slices.DeleteFunc(slices.Clone(decl["request"]), func(fi condition.Field) bool { return fi.Name == handlerRef })
+	return decl
 }
 
 // checkPrivate refuses in the table t of a Private resource everything a row could read of a record: an input (a read of any table: an

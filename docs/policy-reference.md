@@ -105,6 +105,19 @@ gives (`action`, `record`, `old`, `new`, `inputs`), and reads no data. The answe
 cannot be computed is 422 `undetermined`. `$request.writers` is not read. Grant `evaluate` only to who may learn the outputs: the computed inputs read data as the real request
 does, and an answer can tell something of records the caller cannot get.
 
+**A value table** (no `resource`) has `hit` `FIRST` or `PRIORITY`, `outputs` (`{"name", "type"}` of `int`, `decimal`, `string` or `bool`, or
+`{"name", "values"}`, a closed list a `PRIORITY` table ranks), `inputs`, rows and an optional `default`. An input is computed (`{"name",
+"value"}`) or given by the caller of `evaluate` (`{"name", "type"}`: `int`, `decimal`, `string`, `bool`, `time` as RFC 3339, compared at the
+microsecond it is stored at, `date` as `2006-01-02`, or `id`, the text of a UUID, which takes `eq` and `in` only; a value of another form is
+400 `inputs/<name>: a time is required`). A row's `then` gives each output a literal of its type, or, for an output with no `values`, a term of
+the table's inputs, as a DMN output entry is: `{"+": [{"*": [{"-": [{"ref": "$input.gross"}, 10000]}, 0.2]}, 1500]}`. One rule tells the two
+apart: an object is a term of the [value grammar](#conditions-as-data), and a literal is never an object, so a `then` cannot be misread (a flow
+step writes an object as itself `{"literal": ...}`, [flow.md](flow.md#the-definition)). A term reads `$input.<name>` alone, and its kind fits
+the output's type (`wrong_type`: an `int` takes a whole term, with no division and no fraction). The winner's terms are computed once it is
+chosen: one that cannot be computed, or computes NULL, makes the table 422 `undetermined` with that row's key, never the default and never a
+later row. The `default` stays literals. The reads of each row's output terms count with its `when` in the 16 reads a save allows, every
+row's: a table that needs more takes what it reads as an input the caller gives, computed by a flow step before it.
+
 What some rows must say, because the code asks them:
 
 - **The trial row.** An allow row for a request with NO actor (`$actor.present` false) that is no visitor (`$request.anonymous` false)

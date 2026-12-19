@@ -36,8 +36,9 @@ func callKey(run string, s fl.Step, try int) string {
 // under its own key (its stored answer is replayed, or it lands, or it is refused: the call is taken while the run compensates and has no plan),
 // and then the plan is asked for (the Hook refuses it while such a step is left and makes it from the rows). With the plan, the undos go in its
 // order, each under its own key; a refused undo is an incident, and `compensate` again goes on from the plan with the next try. When every step is
-// undone the run is `compensated`. A plan that is empty (the step in flight was refused) is an incident, `nothing_to_undo`.
-func (r *flowRunner) undo(run map[string]any, tag string, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
+// undone the run is `compensated`. A plan that is empty (the step in flight was refused) is an incident, `nothing_to_undo`. An undo is decided
+// at the instant its row keeps, as a step is: every send of it carries the values bound at that instant.
+func (r *flowRunner) undo(run map[string]any, tag string, def any, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
 	in, _ := run["input"].(map[string]any)
 	rd := fl.Reading{Input: in, Done: map[string]map[string]any{}}
 	steps = fl.Flatten(steps, func(node string) map[string]any { return rows[node] }) // the steps of the items of an each are steps of the run
@@ -49,7 +50,7 @@ func (r *flowRunner) undo(run map[string]any, tag string, steps []fl.Step, rows 
 	if run["planned"] != true {
 		for _, s := range steps {
 			if row := rows[s.ID]; s.Operation != "" && flowStr(row, "status") == fl.StepActive {
-				return r.call(run, tag, s, row, fl.ItemReading(s, steps, rows, rd))
+				return r.call(run, tag, def, steps, s, row, fl.ItemReading(s, steps, rows, rd), fl.DecidedAt(row))
 			}
 		}
 		code, m, _ := r.do(r.ctx, "PATCH", "/flow_runs/"+r.id, map[string]any{"planned": true}, "If-Match", tag)
@@ -85,7 +86,7 @@ func (r *flowRunner) undo(run map[string]any, tag string, steps []fl.Step, rows 
 			}
 			urow = nil
 		}
-		return r.call(run, tag, us, urow, fl.ItemReading(steps[i], steps, rows, rd))
+		return r.call(run, tag, def, steps, us, urow, fl.ItemReading(steps[i], steps, rows, rd), stepInstant())
 	}
 	return false, r.settle(tag, fl.RunCompensated, "", "")
 }

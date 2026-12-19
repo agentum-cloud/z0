@@ -932,6 +932,7 @@ CREATE TABLE "flow_steps" (
   "status" text NOT NULL,
   "outcome" jsonb NULL,
   "if_match" text NULL,
+  "decided_at" timestamptz NULL,
   "sends" bigint NULL,
   "sent_at" timestamptz NULL,
   "last_sent_at" timestamptz NULL,
@@ -971,6 +972,7 @@ CREATE TABLE "flow_waits" (
   "until" jsonb NOT NULL,
   "deadline" timestamptz NOT NULL,
   "deadline_kind" text NOT NULL,
+  "decided_at" timestamptz NULL,
   "status" text NOT NULL,
   "woken_by" text NULL,
   "ended_code" text NULL,
@@ -1162,6 +1164,48 @@ CREATE TABLE "z0_owner" (
 
 CREATE UNIQUE INDEX "z0_owner_owners_key" ON "z0_owner" ("owners_key");
 
+ALTER TABLE "decisions" ADD
+CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "decision_versions" ADD
+CONSTRAINT "decision_versions_decision_id_fkey" FOREIGN KEY ("decision_id") REFERENCES "decisions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flows" ADD
+CONSTRAINT "flows_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_versions" ADD
+CONSTRAINT "flow_versions_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_runs" ADD
+CONSTRAINT "flow_runs_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "flow_runs_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_steps" ADD
+CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_waits" ADD
+CONSTRAINT "flow_waits_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_scans" ADD
+CONSTRAINT "flow_scans_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_tasks" ADD
+CONSTRAINT "flow_tasks_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "approvals" ADD
+CONSTRAINT "approvals_approval_request_id_fkey" FOREIGN KEY ("approval_request_id") REFERENCES "approval_requests" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+CREATE OR REPLACE VIEW outbox_messages AS SELECT
+  message_id AS id, revision AS version, created_at, created_at AS updated_at, actor AS created_by, kind AS created_kind, via AS created_via,
+  NULL::text AS updated_by, NULL::timestamptz AS deleted_at, NULL::text AS deleted_by,
+  handler, resource, record_id::text AS record_id, op, status, attempts::bigint AS attempts, due_at, last_error, action, request_id, id::text AS event_id
+FROM z0_outbox;
+
+CREATE OR REPLACE FUNCTION z0_outbox_revision() RETURNS trigger LANGUAGE plpgsql AS
+  'BEGIN NEW.revision := OLD.revision + 1; RETURN NEW; END';
+
+CREATE OR REPLACE TRIGGER z0_outbox_revision BEFORE UPDATE ON z0_outbox FOR EACH ROW EXECUTE FUNCTION z0_outbox_revision();
+
 ALTER TABLE "api_keys" ADD
 CONSTRAINT "api_keys_actor_id_fkey" FOREIGN KEY ("actor_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 
@@ -1206,63 +1250,12 @@ ALTER TABLE "passkey_credential" ADD
 CONSTRAINT "passkey_credential_passkey_id_fkey" FOREIGN KEY ("passkey_id") REFERENCES "passkeys" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
 CONSTRAINT "passkey_credential_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 
-ALTER TABLE "decisions" ADD
-CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "decision_versions" ADD
-CONSTRAINT "decision_versions_decision_id_fkey" FOREIGN KEY ("decision_id") REFERENCES "decisions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "flows" ADD
-CONSTRAINT "flows_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "flow_versions" ADD
-CONSTRAINT "flow_versions_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "flow_runs" ADD
-CONSTRAINT "flow_runs_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
-CONSTRAINT "flow_runs_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "flow_steps" ADD
-CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "flow_waits" ADD
-CONSTRAINT "flow_waits_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "flow_scans" ADD
-CONSTRAINT "flow_scans_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "flow_tasks" ADD
-CONSTRAINT "flow_tasks_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-ALTER TABLE "approvals" ADD
-CONSTRAINT "approvals_approval_request_id_fkey" FOREIGN KEY ("approval_request_id") REFERENCES "approval_requests" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
-
-CREATE OR REPLACE VIEW outbox_messages AS SELECT
-  message_id AS id, revision AS version, created_at, created_at AS updated_at, actor AS created_by, kind AS created_kind, via AS created_via,
-  NULL::text AS updated_by, NULL::timestamptz AS deleted_at, NULL::text AS deleted_by,
-  handler, resource, record_id::text AS record_id, op, status, attempts::bigint AS attempts, due_at, last_error, action, request_id, id::text AS event_id
-FROM z0_outbox;
-
-CREATE OR REPLACE FUNCTION z0_outbox_revision() RETURNS trigger LANGUAGE plpgsql AS
-  'BEGIN NEW.revision := OLD.revision + 1; RETURN NEW; END';
-
-CREATE OR REPLACE TRIGGER z0_outbox_revision BEFORE UPDATE ON z0_outbox FOR EACH ROW EXECUTE FUNCTION z0_outbox_revision();
-
--- The one SQL file of the module identity (identity.SQL, z0.Plugin.SQL): the predicates every statement of the module calls, one function
--- each (IdentityPredicates.cut_spellings), and the state rules of its tables, which hold for every writer: the module's raw SQL on its Private
--- tables, the parents' one-statement cascade into them, and the engine (round table 102, B2: Offboard.raise, IdentityPredicates.post_sound,
--- SigningKeys.inv_step). `<app> migrate diff` writes it into the app's migrations after the tables; the start refuses a database whose
--- functions or triggers are not these. Each RAISE has an SQLSTATE of the class Z0 of its own and interpolates no value: core answers it as a
--- refusal of the database and the module reads it by its code (codes.go).
 CREATE SCHEMA IF NOT EXISTS identity;
 
--- can_act: the user is enabled and not deleted.
 CREATE OR REPLACE FUNCTION identity.can_act(uid uuid) RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
   SELECT EXISTS (SELECT 1 FROM public.users u WHERE u.id = uid AND u.disabled_at IS NULL AND u.deleted_at IS NULL)
 $$;
 
--- cut: the instant at or below which a row of kind k of the user is dead: 'S' a login row (a token, a browser session, a pending step, an
--- open code), 'K' a key, a grant or a link, 'F' a second factor; any other kind is never live.
 CREATE OR REPLACE FUNCTION identity.cut(k text, uid uuid) RETURNS timestamptz LANGUAGE sql STABLE PARALLEL SAFE AS $$
   SELECT CASE WHEN k IN ('S', 'K', 'F') THEN coalesce((SELECT CASE k WHEN 'S' THEN greatest(u.sessions_valid_after, u.factors_reset_at)
                                                                    WHEN 'K' THEN greatest(u.credentials_changed_at, u.factors_reset_at)
@@ -1271,45 +1264,34 @@ CREATE OR REPLACE FUNCTION identity.cut(k text, uid uuid) RETURNS timestamptz LA
               ELSE 'infinity' END
 $$;
 
--- factor_on: a second factor of the user is on: the one copy, users.mfa_confirmed_at (the rollup factor_copy keeps), above the user's cut F.
 CREATE OR REPLACE FUNCTION identity.factor_on(uid uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (SELECT 1 FROM public.users u WHERE u.id = uid AND u.mfa_confirmed_at > identity.cut('F', uid))
 $$;
 
--- totp_on: the user's TOTP authenticator is on: confirmed above the user's cut F.
 CREATE OR REPLACE FUNCTION identity.totp_on(uid uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (SELECT 1 FROM public.mfa f WHERE f.user_id = uid AND f.deleted_at IS NULL AND f.confirmed_at > identity.cut('F', uid))
 $$;
 
--- factor_copy: the newest confirmation of the user's live factors, the TOTP confirmed above the cut F and every passkey not deleted made above the
--- cut K; NULL for none: what users.mfa_confirmed_at holds (mfa_summary writes it after each write of a factor or a mark).
--- Law: IdentityPredicates.factor_on_set
 CREATE OR REPLACE FUNCTION identity.factor_copy(uid uuid) RETURNS timestamptz LANGUAGE sql STABLE AS $$
   SELECT greatest(
     (SELECT max(f.confirmed_at) FROM public.mfa f WHERE f.user_id = uid AND f.deleted_at IS NULL AND f.confirmed_at > identity.cut('F', uid)),
     (SELECT max(p.created_at) FROM public.passkeys p WHERE p.user_id = uid AND p.deleted_at IS NULL AND p.created_at > identity.cut('K', uid)))
 $$;
 
--- session_live: a token row is live: not ended (deleted_at: a revoke, a use, the cut, a cascade, the prune), not expired, a browser session
--- used within the idle limit (seconds; NULL: none), of a user who can act, made above the user's cut S.
--- Law: IdentityPredicates.live_iff
 CREATE OR REPLACE FUNCTION identity.session_live(t public.token, idle float8) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT coalesce(t.deleted_at IS NULL AND t.expires_at > now()
     AND (t.kind <> 'browser' OR coalesce(t.used_at, t.created_at) > now() - idle * interval '1 second')
     AND identity.can_act(t.actor_id) AND t.created_at > identity.cut('S', t.actor_id), false)
 $$;
 
--- login_fresh: a live token whose login is at most w seconds old.
 CREATE OR REPLACE FUNCTION identity.login_fresh(t public.token, idle float8, w float8) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT identity.session_live(t, idle) AND coalesce(now() <= t.auth_time + w * interval '1 second', false)
 $$;
 
--- session_listed: a session record a list shows: not deleted, not expired, a browser session used within the idle limit.
 CREATE OR REPLACE FUNCTION identity.session_listed(s public.sessions, idle float8) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT coalesce(s.deleted_at IS NULL AND s.expires_at > now() AND (s.kind <> 'browser' OR s.last_used_at > now() - idle * interval '1 second'), false)
 $$;
 
--- holds_credential: the user holds a way in: a password, a factor, a live login, a live key or a link above the cut K.
 CREATE OR REPLACE FUNCTION identity.holds_credential(uid uuid, idle float8) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (SELECT 1 FROM public.password p WHERE p.user_id = uid AND p.deleted_at IS NULL)
     OR identity.factor_on(uid)
@@ -1319,16 +1301,12 @@ CREATE OR REPLACE FUNCTION identity.holds_credential(uid uuid, idle float8) RETU
     OR EXISTS (SELECT 1 FROM public.login_identities l WHERE l.user_id = uid AND l.deleted_at IS NULL AND l.created_at > identity.cut('K', uid))
 $$;
 
--- signs_in: the user has a way to sign in: a password, a live passkey or a live link above the cut K (the TOTP is a second factor only; a live
--- login is no way in again, which is why a delete reads this and not holds_credential).
 CREATE OR REPLACE FUNCTION identity.signs_in(uid uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (SELECT 1 FROM public.password p WHERE p.user_id = uid AND p.deleted_at IS NULL)
     OR EXISTS (SELECT 1 FROM public.passkeys k WHERE k.user_id = uid AND k.deleted_at IS NULL AND k.created_at > identity.cut('K', uid))
     OR EXISTS (SELECT 1 FROM public.login_identities l WHERE l.user_id = uid AND l.deleted_at IS NULL AND l.created_at > identity.cut('K', uid))
 $$;
 
--- end_credentials: the one end of a user's credentials (a reset, the proof of an address): every token ended, the open codes deleted, and, for
--- a proof, the password, the second factor and its codes.
 CREATE OR REPLACE FUNCTION identity.end_credentials(uid uuid, proof boolean) RETURNS void LANGUAGE sql AS $$
   UPDATE public.token SET deleted_at = now(), deleted_by = NULLIF(current_setting('z0.actor', true), '') WHERE actor_id = uid AND deleted_at IS NULL;
   DELETE FROM public.otp WHERE user_id = uid AND used_at IS NULL;
@@ -1337,8 +1315,6 @@ CREATE OR REPLACE FUNCTION identity.end_credentials(uid uuid, proof boolean) RET
   DELETE FROM public.mfa WHERE user_id = uid AND proof;
 $$;
 
--- issued_max: the newest instant a row of the user was issued at (a live token, a code, a key, a link, a factor and its confirmation, a live
--- passkey, a live grant), which a mark is raised above (mark_floor) and a credential change is stamped above.
 CREATE OR REPLACE FUNCTION identity.issued_max(uid uuid) RETURNS timestamptz LANGUAGE plpgsql AS $$
 DECLARE g timestamptz;
 BEGIN
@@ -1355,9 +1331,6 @@ BEGIN
     (SELECT mfa_confirmed_at FROM public.users WHERE id = uid));
 END $$;
 
--- mark_floor: a revocation mark (sessions_valid_after, factors_reset_at) rises above every row issued for the user, by one microsecond. A
--- factor reset leaves every factor below its cut, and mfa_summary writes the copy of the factor set again after it (users_mfa_fields).
--- Law: Offboard.raise
 CREATE OR REPLACE FUNCTION identity.mark_floor() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE f timestamptz;
 BEGIN
@@ -1375,8 +1348,6 @@ CREATE OR REPLACE TRIGGER users_marks BEFORE UPDATE OF sessions_valid_after, fac
   WHEN (OLD.sessions_valid_after IS DISTINCT FROM NEW.sessions_valid_after OR OLD.factors_reset_at IS DISTINCT FROM NEW.factors_reset_at)
   EXECUTE FUNCTION identity.mark_floor();
 
--- users_cut_tokens: a mark that cuts the logins of a user ends the tokens it cuts, in the transaction of the mark (session_settle then ends
--- their session records).
 CREATE OR REPLACE FUNCTION identity.users_cut_tokens() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   UPDATE public.token SET deleted_at = now(), deleted_by = NULLIF(current_setting('z0.actor', true), '')
@@ -1388,10 +1359,6 @@ CREATE OR REPLACE TRIGGER users_cut_tokens AFTER UPDATE OF sessions_valid_after,
   WHEN (OLD.sessions_valid_after IS DISTINCT FROM NEW.sessions_valid_after OR OLD.factors_reset_at IS DISTINCT FROM NEW.factors_reset_at)
   EXECUTE FUNCTION identity.users_cut_tokens();
 
--- mfa_summary: the Generated fields of the second factor on the user from the live factors and codes: mfa_confirmed_at, the one copy of the
--- factor set (factor_copy: the TOTP and the passkeys), and the TOTP's recovery_left, mfa_pending_until and mfa_locked_until; mfa_fields calls it
--- after each write of a factor, a code or a mark of the user. No statement writes the copy by hand.
--- Law: IdentityPredicates.factor_on_set
 CREATE OR REPLACE FUNCTION identity.mfa_summary(uid uuid) RETURNS void LANGUAGE sql AS $$
   UPDATE public.users u SET mfa_confirmed_at = v.mfa_confirmed_at, recovery_left = v.recovery_left, mfa_pending_until = v.mfa_pending_until,
       mfa_locked_until = v.mfa_locked_until
@@ -1444,11 +1411,6 @@ CREATE OR REPLACE TRIGGER users_mfa_fields AFTER UPDATE OF factors_reset_at, cre
   WHEN (OLD.factors_reset_at IS DISTINCT FROM NEW.factors_reset_at OR OLD.credentials_changed_at IS DISTINCT FROM NEW.credentials_changed_at)
   EXECUTE FUNCTION identity.mfa_fields();
 
--- passkey_keeps_signin: the delete of a live passkey (made above its user's cut K) of a user who can act never leaves that user without a way to
--- sign in (signs_in, read after the delete in its own transaction): condition 4 of the credential-write check (round table 102, A3). A passkey a
--- cut has already ended (a factor reset, a password change or reset, the proof of an address: each deletes the passkeys it ended) and a passkey
--- of a user who is gone are no way in, and their delete is not asked.
--- Law: Passkey.last_signin_kept
 CREATE OR REPLACE FUNCTION identity.passkey_keeps_signin() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.created_at > identity.cut('K', NEW.user_id) AND identity.can_act(NEW.user_id) AND NOT identity.signs_in(NEW.user_id) THEN
@@ -1460,7 +1422,6 @@ END $$;
 CREATE OR REPLACE TRIGGER passkeys_keep_signin AFTER UPDATE OF deleted_at ON public.passkeys FOR EACH ROW
   WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION identity.passkey_keeps_signin();
 
--- session_made: a session record is made before the tokens of its family (they name it, token.session_id); its last use is its making.
 CREATE OR REPLACE FUNCTION identity.session_made() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   NEW.last_used_at := now();
@@ -1469,11 +1430,6 @@ END $$;
 
 CREATE OR REPLACE TRIGGER sessions_made BEFORE INSERT ON public.sessions FOR EACH ROW EXECUTE FUNCTION identity.session_made();
 
--- session_settle: the session record is the fold of its family's live tokens. After each write of a token of a login family (its insert, its
--- end, its use, its expiry), at the commit of the writing transaction (a deferred trigger: a rotation ends its presented row before it inserts the
--- new pair, and the record must not end in between): the record ends when no live token names it, else it takes their latest expiry, the methods
--- of the login that made it (its first token's: a later token of a step-up does not rewrite them) and the last use of a browser session.
--- Law: IdentityPredicates.cascade_is_revoke
 CREATE OR REPLACE FUNCTION identity.session_settle() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE e timestamptz;
 BEGIN
@@ -1500,9 +1456,6 @@ DROP TRIGGER IF EXISTS token_session_settle ON public.token; -- a constraint tri
 CREATE CONSTRAINT TRIGGER token_session_settle AFTER INSERT OR UPDATE OF deleted_at, expires_at, used_at ON public.token
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.session_id IS NOT NULL) EXECUTE FUNCTION identity.session_settle();
 
--- key_minter_check: a key's scopes and audience are within its minter's live access token at the mint, and an activate needs that token live;
--- a mint or an activate at or below the user's cut K is refused. The minting token is a value of the key, read here once, never an edge: no
--- record can make a revoke refusable (IdentityPredicates, Go-must 9).
 CREATE OR REPLACE FUNCTION identity.key_minter_check() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.minted_by_token <> '' THEN
@@ -1537,11 +1490,6 @@ CREATE OR REPLACE TRIGGER api_keys_minter_check BEFORE INSERT ON public.api_keys
 CREATE OR REPLACE TRIGGER api_keys_activator_check BEFORE UPDATE ON public.api_keys FOR EACH ROW
   WHEN (OLD.status = 'pending' AND NEW.status = 'active') EXECUTE FUNCTION identity.key_minter_check();
 
--- The provider's rules: an app without the provider (no SigningKey) has none of what follows (identity.SQL cuts the file here).
-
--- signing_key_life: a signing key row is never deleted, goes next, active, retired and never back, never changes its id, algorithm, public key
--- or not_before, keeps its retire_at once set, and a next key becomes active only once it was published for the JWKS max-age (the horizon).
--- Law: SigningKeys.inv_step
 CREATE OR REPLACE FUNCTION identity.signing_key_life() RETURNS trigger LANGUAGE plpgsql AS $$
   DECLARE
     ms bigint;
@@ -1590,9 +1538,6 @@ CREATE OR REPLACE TRIGGER signing_key_life BEFORE INSERT OR UPDATE ON public.sig
 
 CREATE OR REPLACE TRIGGER signing_key_kept BEFORE DELETE ON public.signing_keys FOR EACH ROW EXECUTE FUNCTION identity.signing_key_life();
 
--- grant_revoked: a deleted grant is a withdrawn one (revoked_at), whoever deletes it: the Hook refuses its restore, and a consent of the same client
--- and resource is a new grant. Its tokens end by the cascade of the edge token.grant in the delete's own statement (IdentityWrites
--- .grant_cascade_refines_unconsent), not here.
 CREATE OR REPLACE FUNCTION identity.grant_revoked() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   NEW.revoked_at := coalesce(NEW.revoked_at, now());
@@ -1602,12 +1547,6 @@ END $$;
 CREATE OR REPLACE TRIGGER oauth_grants_revoked BEFORE UPDATE OF deleted_at ON public.oauth_grants FOR EACH ROW
   WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION identity.grant_revoked();
 
--- session_ended: the end of a session record (deleted_at from NULL to set, whoever writes it: core's delete, the prune, session_settle and every
--- write it follows, the cascade of the user's delete) leaves, in the ending transaction, one delivery row of OpenID Connect Back-Channel Logout for
--- each client of the record's clients that has a backchannel_logout_uri then (not empty: '' is none, as NULL is): for the handler identity, the action backchannel_logout, the
--- session as record_id and only the client and the user as tags (the delivery reads the address again and signs the logout token then). A plain
--- INSERT: nothing of z0_outbox is read, so no SERIALIZABLE end takes a predicate lock on it (RT44); the edge in WHEN writes a record's rows once.
--- Law: Logout.logout_once_per_end
 CREATE OR REPLACE FUNCTION identity.session_ended() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   INSERT INTO public.z0_outbox (id, handler, resource, record_id, op, version, actor, created_at, status, attempts, due_at, action, tags)
@@ -1622,9 +1561,6 @@ END $$;
 CREATE OR REPLACE TRIGGER sessions_ended AFTER UPDATE OF deleted_at ON public.sessions FOR EACH ROW
   WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION identity.session_ended();
 
--- session_kept: a session record leaves the table only once it has ended: its end is what tells its clients (session_ended), so a record that has
--- not ended is never removed with no delivery row (core's erase and a purge take ended records only).
--- Law: Logout.logout_once_per_end
 CREATE OR REPLACE FUNCTION identity.session_kept() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'identity: a session record that has not ended is not removed' USING ERRCODE = 'Z0I04';

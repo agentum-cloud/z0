@@ -220,34 +220,99 @@ func (o Ops) Until(n *condition.Node, resource string, rec map[string]any, at ti
 	return Judge(n, at, res.FoldOf(), map[string]condition.Slot{condition.Subject: slot, condition.RecordSlot: slot})
 }
 
-// Value is what a value of a step (a parameter, a member of the requestBody) is: a literal as it is, a reference as it reads; ok is false for a
-// reference to a step that did not complete, which cannot be sent.
-func Value(v any, rd Reading) (value any, ok bool) {
-	if obj, isObject := v.(map[string]any); isObject { // the inputs of an evaluate: an object of values, each read as a value is
-		out := make(map[string]any, len(obj))
-		for k, x := range obj {
-			if out[k], ok = Value(x, rd); !ok {
-				return nil, false
-			}
+// LiteralKey is the one member of {"literal": x}: a value of a step that is x as written, whatever its JSON form. It is how an object, a list
+// or a string that starts with $ is given as itself: any other object is a term (docs/flow.md, "Values").
+const LiteralKey = "literal"
+
+// DecidedAtKey is the field of a step row, and of a wait row, that holds the instant the step was decided at, written once with the row: its
+// `when`, its values (their `now`), the rules' check of its call and its `end` read it on every drive, never a later clock.
+// Law: FlowSteps.redrive_extends
+const DecidedAtKey = "decided_at"
+
+// DecidedAt is the instant a row of a step or a wait was decided at (DecidedAtKey).
+func DecidedAt(row map[string]any) time.Time { return instant(row[DecidedAtKey]) }
+
+// Env is what a condition and a value of a step read at the instant at: the slots of the run as rd reads them (Slots), and the fold of def.
+func (o Ops) Env(def any, steps []Step, rd Reading, at time.Time) condition.Env {
+	return condition.Env{At: at, Fold: o.FoldOf(def), Slots: o.Slots(def, steps, rd)}
+}
+
+// Value is what a value of a step (a parameter, a member of the requestBody, an input of an evaluate) is in env (docs/flow.md, "Values"):
+//   - {"literal": x} is x as written;
+//   - any other object is a term of the one grammar on the slots, its now env.At: a number goes as a JSON number, or as the text of a decimal
+//     when decimal says the field it goes to is one; a term that computes NULL goes as null;
+//   - a string $input.f, $steps.id.f or $item.f reads that value as it is stored;
+//   - anything else is itself.
+//
+// ok is false for a value that cannot be computed, which is never sent and never replaced by a default: it reads a step that did not
+// complete or an item outside a body, or its term cannot be computed (a division by zero, a value of another kind).
+// Law: FlowSteps.uncomputable_value_is_incident
+func Value(x any, decimal bool, env condition.Env) (value any, ok bool) {
+	switch v := x.(type) {
+	case map[string]any:
+		if lit, has := v[LiteralKey]; has && len(v) == 1 {
+			return lit, true
 		}
-		return out, true
+		return term(v, decimal, env)
+	case string:
+		if !strings.HasPrefix(v, "$") {
+			return v, true
+		}
+		m := reference.FindStringSubmatch(v)
+		if m == nil {
+			return nil, false
+		}
+		s, found := env.Slots[m[1]] // the item: outside a body there is none to read
+		return s.Rec[m[3]], found && !s.Skipped
 	}
-	s, isString := v.(string)
-	if !isString || !strings.HasPrefix(s, "$") {
-		return v, true
+	return x, true
+}
+
+// Values are the values vals of a call of operation (its parameters, its requestBody, an each's filters) bound in env by Value, each as the
+// field it goes to takes it; the inputs of an evaluate are an object of values, the operation's shape, never a term. ok is false when one of
+// them cannot be computed.
+func (o Ops) Values(operation string, vals map[string]any, env condition.Env) (map[string]any, bool) {
+	_, res, _ := o.Find(operation)
+	out := make(map[string]any, len(vals))
+	for k, x := range vals {
+		var v any
+		ok := false
+		if in, isObject := x.(map[string]any); isObject && operation == EvaluateID && k == "inputs" {
+			v, ok = o.Values("", in, env)
+		} else {
+			f, _ := res.Field(k)
+			v, ok = Value(x, f.Type == model.Decimal, env)
+		}
+		if !ok {
+			return nil, false
+		}
+		out[k] = v
 	}
-	m := reference.FindStringSubmatch(s)
-	if m == nil {
+	return out, true
+}
+
+// term is the value of the term t (Value): it reads only what env holds, no record and no clock but env.At.
+// Law: FlowSteps.value_reads_not_run_incident
+func term(t map[string]any, decimal bool, env condition.Env) (any, bool) {
+	b, _ := json.Marshal(t) // a decoded definition marshals
+	v, err := condition.ParseValue(b)
+	if err != nil {
 		return nil, false
 	}
-	if m[1] == "input" {
-		return rd.Input[m[3]], true
+	ran := true
+	v.Each(func(x *condition.Value) { // a step that did not complete cannot be read, as a NULL of one that did can
+		if s, found := env.Slots["steps."+x.Step]; x.Kind == condition.Ref && x.Slot == "steps" {
+			ran = ran && found && !s.Skipped
+		}
+	})
+	e, kind, err := v.Bind(env)
+	if !ran || err != nil || e.Op != model.ExprLit { // a fault, one that cannot be computed, or a read of a record (the save refuses it)
+		return nil, false
 	}
-	if m[1] == "item" { // a field the item does not have is NULL; outside a body there is no item to read
-		return rd.Item[m[3]], rd.Item != nil
+	if s, isText := e.Value.(string); isText && !decimal && (kind == model.Types[model.Int].Name || kind == model.Types[model.Decimal].Name) {
+		return json.Number(s), true
 	}
-	rec, ran := rd.Done[m[2]]
-	return rec[m[3]], ran
+	return e.Value, true
 }
 
 // Trigger is what starts a version: the event type, the criteria on the record written, and for an update or a patch the fields one of which

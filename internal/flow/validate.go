@@ -700,8 +700,8 @@ func (v *checker) body(at string, x any, op operation) {
 	}
 }
 
-// inputs checks what an evaluate is given as the inputs of a table: an object whose members are literals (the table checks their type) or
-// references that name what the step can read.
+// inputs checks what an evaluate is given as the inputs of a table: an object whose members are literals (the table checks their type),
+// references that name what the step can read, or terms over it; the object itself is the operation's shape, never a term.
 func (v *checker) inputs(at string, x any) {
 	m, ok := x.(map[string]any)
 	if !ok {
@@ -709,11 +709,22 @@ func (v *checker) inputs(at string, x any) {
 		return
 	}
 	for _, k := range keys(m) {
+		p := at + "/" + model.PointerToken(k)
+		if t, isTerm := m[k].(map[string]any); isTerm {
+			if _, literal := t[LiteralKey]; !literal || len(t) != 1 {
+				b, _ := json.Marshal(t) // a decoded definition marshals
+				val, err := condition.ParseValue(b)
+				if err == nil {
+					_, err = val.Check(v.decl())
+				}
+				v.condFaults(p, err, true)
+			}
+			continue
+		}
 		s, isRef := m[k].(string)
 		if !isRef || !strings.HasPrefix(s, "$") {
 			continue
 		}
-		p := at + "/" + model.PointerToken(k)
 		if !reference.MatchString(s) {
 			v.fail(p, "bad_expression", "allowed: $input.<field> or $steps.<step>.<output>")
 			continue
@@ -728,7 +739,9 @@ func (v *checker) inputs(at string, x any) {
 }
 
 // value checks what a step gives to a field of a resource as the condition "the field is equal to the value" is checked: a literal that fits
-// the field's kind, or a reference that names what the step can read, of the same kind.
+// the field's kind, a reference that names what the step can read, of the same kind, or a term of the one grammar over what the step can read
+// whose kind fits (no read of records: an aggregate, values, a path, a field of a record). {"literal": x} is x as written: an object or a list
+// is a value of a JSON field alone.
 func (v *checker) value(at string, val any, r model.Resource, field string) {
 	switch t := val.(type) {
 	case string:
@@ -739,9 +752,24 @@ func (v *checker) value(at string, val any, r model.Resource, field string) {
 			}
 			val = map[string]any{"ref": t}
 		}
+	case map[string]any:
+		lit, literal := t[LiteralKey]
+		if !literal || len(t) != 1 {
+			break // a term
+		}
+		if f, ok := r.Field(field); ok && f.Type == model.JSON {
+			return // any JSON value: the operation's own validation reads it
+		}
+		switch lit.(type) {
+		case string, bool, json.Number:
+			val = lit
+		default:
+			v.fail(at, faultSchema, "allowed: a literal object, list or null is the value of a JSON field alone")
+			return
+		}
 	case bool, json.Number:
 	default:
-		v.fail(at, faultSchema, "allowed: a string, a number, a boolean or a reference")
+		v.fail(at, faultSchema, "allowed: a string, a number, a boolean, a reference, a term or {\"literal\": value}")
 		return
 	}
 	d := v.decl()

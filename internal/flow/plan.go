@@ -34,7 +34,7 @@ func planning(ctx context.Context, req model.Request, rec map[string]any) error 
 	if versionlife.Str(req.Old, "status") != RunCompensating || versionlife.Str(rec, "status") != RunCompensating {
 		return model.FieldError{Field: "/planned", Code: "not_compensating", Detail: "a plan is made for a run that compensates"}
 	}
-	steps, rows, err := stepsAndRows(ctx, req.Old)
+	_, steps, rows, err := stepsAndRows(ctx, req.Old)
 	if err != nil {
 		return err
 	}
@@ -65,20 +65,20 @@ func planning(ctx context.Context, req model.Request, rec map[string]any) error 
 	return nil
 }
 
-// stepsAndRows are the steps of the definition of the run's version and every row of the steps of the run, as this transaction reads them. A version
+// stepsAndRows are the definition of the run's version, its steps and every row of the steps of the run, as this transaction reads them. A version
 // that is not there is a fault, never no steps: the effects would be left in place and the run called compensated.
-func stepsAndRows(ctx context.Context, run map[string]any) ([]Step, []map[string]any, error) {
+func stepsAndRows(ctx context.Context, run map[string]any) (any, []Step, []map[string]any, error) {
 	rd := model.ReaderFrom(ctx)
 	ver, found, err := rd.Get(ResVersion, versionlife.Str(run, "flow_version_id"))
 	switch {
 	case err != nil:
-		return nil, nil, err
+		return nil, nil, nil, err
 	case !found:
-		return nil, nil, model.FieldError{Field: "/flow_version_id", Code: "not_found", Detail: "the version of the run is not there: no plan can be made"}
+		return nil, nil, nil, model.FieldError{Field: "/flow_version_id", Code: "not_found", Detail: "the version of the run is not there: no plan can be made"}
 	}
 	steps, err := StepsOf(ver["definition"])
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	rows, err := allSteps(rd, versionlife.Str(run, "id"))
 	snaps := map[string]map[string]any{} // the rows of the lists of the eaches: the steps of their items are steps of the run (Flatten)
@@ -87,7 +87,7 @@ func stepsAndRows(ctx context.Context, run map[string]any) ([]Step, []map[string
 			snaps[n] = r
 		}
 	}
-	return Flatten(steps, func(node string) map[string]any { return snaps[node] }), rows, err
+	return ver["definition"], Flatten(steps, func(node string) map[string]any { return snaps[node] }), rows, err
 }
 
 // allSteps are every row of the steps of a run that meets more, a page at a time: oldest first, the next page from the time of the last row (an id
@@ -186,7 +186,7 @@ func sentRow(r map[string]any) bool {
 // nothingToUndo refuses `compensate` of a run with no target: the run stays as it was.
 // Law: FlowMoves.compensate_needs_a_target
 func nothingToUndo(ctx context.Context, run map[string]any) error {
-	steps, rows, err := stepsAndRows(ctx, run)
+	_, steps, rows, err := stepsAndRows(ctx, run)
 	if err != nil || len(undoTargets(steps, rows)) > 0 {
 		return err
 	}

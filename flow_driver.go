@@ -408,6 +408,10 @@ func flowStr(m map[string]any, k string) string { s, _ := m[k].(string); return 
 // wall is the real clock of a run's waits and steps: a schedule test moves the engine's now, never this.
 func wall() time.Time { return time.Now() }
 
+// stepInstant is the instant a step is decided at, as its row keeps it (fl.DecidedAtKey, to the microsecond of the column): the drive that decides it
+// reads the very instant every later drive reads back.
+func stepInstant() time.Time { return wall().Truncate(time.Microsecond) }
+
 // later is the retry of what could not be answered now: one poll of the app away.
 func (r *flowRunner) later() error { return RetryAt(time.Now().Add(r.e.tune.poll())) }
 
@@ -569,9 +573,7 @@ func (r *flowRunner) drive() error {
 		}
 		next := r.advance
 		if status == fl.RunCompensating {
-			next = func(run map[string]any, tag string, _ any, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
-				return r.undo(run, tag, steps, rows)
-			}
+			next = r.undo
 		}
 		if again, err := next(run, tag, ver["definition"], steps, rows); err != nil || !again {
 			return err
@@ -628,8 +630,10 @@ func remade(row map[string]any, try int) bool {
 }
 
 // advance does the next step of the run; it answers whether the rows changed so that they are read again. The steps go in order, each decided
-// once: a step that is over is read back (and its `end` judged again, as it gives the same answer), a step with no row is judged on `when` (a
-// row that exists is never judged again), then called or waited for.
+// once, at one instant its row keeps (fl.DecidedAtKey): a step that is over is read back and its `end` judged at that instant, so it gives the
+// answer it gave whatever the clock of this drive; a step with no row is judged on `when` at a new instant (a row that exists is never judged
+// again), then called or delayed; a wait judges its `when` when it registers, and never while its row stands (wait).
+// Law: FlowSteps.redrive_extends
 func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
 	in, _ := run["input"].(map[string]any)
 	rd := fl.Reading{Input: in, Done: map[string]map[string]any{}}
@@ -644,7 +648,7 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			if s.End == nil {
 				continue
 			}
-			switch t, err := fl.Judge(s.End, wall(), r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
+			switch t, err := fl.Judge(s.End, fl.DecidedAt(row), r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyEnd, s.ID)
 			case t == model.TriTrue:
@@ -662,29 +666,30 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			}
 			row, retried = nil, true
 		}
+		if s.Wait != nil {
+			return r.wait(tag, def, steps, s, rd, try, retried)
+		}
+		at := stepInstant()
 		if s.When != nil && row == nil && !retried { // a row that is there decides: it was made when `when` was TRUE, and is never judged again
-			switch t, err := fl.Judge(s.When, wall(), r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
+			switch t, err := fl.Judge(s.When, at, r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyWhen, s.ID)
 			case t == model.TriFalse:
-				return r.skip(s, try)
+				return r.skip(s, try, at)
 			}
 		}
-		if s.Wait != nil {
-			return r.wait(tag, s, rd, try)
-		}
 		if s.Operation == "" {
-			return r.delay(s, row, try)
+			return r.delay(s, row, try, at)
 		}
-		return r.call(run, tag, s, row, rd)
+		return r.call(run, tag, def, steps, s, row, rd, at)
 	}
 	return false, r.settle(tag, fl.RunDone, "", "")
 }
 
-// skip makes the row of a step whose `when` is FALSE, already skipped: one write, so that no crash leaves an active row for a step that was
+// skip makes the row of a step whose `when` is FALSE at at, already skipped: one write, so that no crash leaves an active row for a step that was
 // skipped (the replay would find the row and send).
-func (r *flowRunner) skip(s fl.Step, try int) (bool, error) {
-	b := stepBody(r.id, s, try, "")
+func (r *flowRunner) skip(s fl.Step, try int, at time.Time) (bool, error) {
+	b := stepBody(r.id, s, try, "", at)
 	b["status"], b["outcome"] = fl.StepSkipped, map[string]any{"skipped": map[string]any{}}
 	return r.makeRow(b)
 }
@@ -716,8 +721,9 @@ func (r *flowRunner) bookkeeping(code int) (again bool, err error) {
 	return false, r.later()
 }
 
-func stepBody(run string, s fl.Step, try int, ifMatch string) map[string]any {
-	b := map[string]any{"flow_run_id": run, "node": s.ID, "try": try, "status": fl.StepActive}
+// stepBody is the row of a step decided at the instant at, which the row keeps (fl.DecidedAtKey).
+func stepBody(run string, s fl.Step, try int, ifMatch string, at time.Time) map[string]any {
+	b := map[string]any{"flow_run_id": run, "node": s.ID, "try": try, "status": fl.StepActive, fl.DecidedAtKey: model.TimeText(at)}
 	if ifMatch != "" {
 		b["if_match"] = ifMatch
 	}
@@ -726,9 +732,9 @@ func stepBody(run string, s fl.Step, try int, ifMatch string) map[string]any {
 
 // delay makes the row of a delay step the first time the step is reached, and ends it when the instant of the row plus the delay has come: the
 // row is the timer, so a runner that starts later counts from the first one's instant.
-func (r *flowRunner) delay(s fl.Step, row map[string]any, try int) (bool, error) {
+func (r *flowRunner) delay(s fl.Step, row map[string]any, try int, at time.Time) (bool, error) {
 	if row == nil {
-		return r.makeRow(stepBody(r.id, s, try, ""))
+		return r.makeRow(stepBody(r.id, s, try, "", at))
 	}
 	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
 	if due := made.Add(s.Delay); wall().Before(due) {
@@ -764,23 +770,25 @@ func (r *flowRunner) answer(row map[string]any, status string, outcome map[strin
 // call sends the call of a step as the account of the run's flow. The first time, the record it acts on is read as that account, the rules are
 // asked once whether it may send, and only then the row of the step is made, with the version of the record. A call refused before it is sent (the
 // rules say no, the record cannot be read, the operation is gone) is made as a failed row with its code (refused): the run then ends in an incident
-// like any refused call, and nothing was sent.
-func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[string]any, rd fl.Reading) (bool, error) {
+// like any refused call, and nothing was sent. The values are bound at the instant the step is decided at: at for a step with no row, which the
+// row keeps, and the row's own for a step that has one, so every send carries the body the rules judged.
+// Law: FlowSteps.redrive_same_body
+func (r *flowRunner) call(run map[string]any, tag string, def any, steps []fl.Step, s fl.Step, row map[string]any, rd fl.Reading, at time.Time) (bool, error) {
+	if row != nil {
+		at = fl.DecidedAt(row)
+	}
 	op, res, found := r.e.ops.Find(s.Operation)
 	if !found {
 		if row != nil { // made before: it may have been sent, so its row stays as it is
 			return false, r.incident(tag, fl.CallOperationGone, s.ID)
 		}
-		return r.refused(s, tryOf(run), http.StatusNotFound, fl.CallOperationGone)
+		return r.refused(s, tryOf(run), http.StatusNotFound, fl.CallOperationGone, at)
 	}
-	for _, v := range []*map[string]any{&s.Parameters, &s.Body} { // the values as they read now: a reference to a step that did not complete cannot be sent
-		bound := make(map[string]any, len(*v))
-		for k, x := range *v {
-			val, ok := fl.Value(x, rd)
-			if !ok {
-				return false, r.incident(tag, fl.WhyValue, s.ID)
-			}
-			bound[k] = val
+	env := r.e.ops.Env(def, steps, rd, at)
+	for _, v := range []*map[string]any{&s.Parameters, &s.Body} { // a value that cannot be computed (it reads a step that did not complete) is never sent
+		bound, ok := r.e.ops.Values(s.Operation, *v, env)
+		if !ok {
+			return false, r.incident(tag, fl.WhyValue, s.ID)
 		}
 		*v = bound
 	}
@@ -801,7 +809,7 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 					ifMatch = etag
 				}
 			case code >= 400 && code < 500 && code != 408 && code != 429: // the account may not read it, or it is gone: no row, no send
-				return r.refused(s, try, code, fl.CallReadRefused)
+				return r.refused(s, try, code, fl.CallReadRefused, at)
 			default:
 				return false, r.later()
 			}
@@ -809,11 +817,11 @@ func (r *flowRunner) call(run map[string]any, tag string, s fl.Step, row map[str
 		switch err := Allowed(r.ctx, callRequest(op, res, id, s.Body, old), pr); {
 		case err == nil:
 		case errors.Is(err, ErrForbidden):
-			return r.refused(s, try, http.StatusForbidden, fl.CallNotAllowed)
+			return r.refused(s, try, http.StatusForbidden, fl.CallNotAllowed, at)
 		default:
 			return false, r.later()
 		}
-		return r.makeRow(stepBody(r.id, s, try, ifMatch))
+		return r.makeRow(stepBody(r.id, s, try, ifMatch, at))
 	}
 	try = tryOf(row)
 	row, again, err := r.sent(row)
@@ -854,10 +862,10 @@ func (r *flowRunner) sent(row map[string]any) (map[string]any, bool, error) {
 	return nil, again, err
 }
 
-// refused makes the row of a step whose call was refused before it was sent: failed, with the status and the code, in one write.
-func (r *flowRunner) refused(s fl.Step, try, status int, code string) (bool, error) {
+// refused makes the row of a step decided at at whose call was refused before it was sent: failed, with the status and the code, in one write.
+func (r *flowRunner) refused(s fl.Step, try, status int, code string, at time.Time) (bool, error) {
 	slog.Warn("flow: a call was refused before it was sent", "run", r.id, "step", s.ID, "code", code)
-	b := stepBody(r.id, s, try, "")
+	b := stepBody(r.id, s, try, "", at)
 	b["status"], b["outcome"] = fl.StepFailed, map[string]any{"no": map[string]any{"status": status, "code": code}}
 	return r.makeRow(b)
 }

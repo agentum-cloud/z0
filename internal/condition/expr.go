@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
@@ -25,9 +26,13 @@ type Input struct {
 	Value Value
 }
 
-// MarshalJSON writes {"name": ..., "value": ...}.
+// MarshalJSON writes {"name": ..., "value": ...}, and an input the caller gives (a NULL of a kind) {"name": ..., "type": kind}.
 func (in Input) MarshalJSON() ([]byte, error) {
 	var b bytes.Buffer
+	if in.Value.Kind == Nil && in.Value.Typ != "" {
+		b.WriteString(`{"name":` + quote(in.Name) + `,"type":` + quote(in.Value.Typ) + `}`)
+		return b.Bytes(), nil
+	}
 	b.WriteString(`{"name":` + quote(in.Name) + `,"value":`)
 	in.Value.appendJSON(&b)
 	b.WriteByte('}')
@@ -59,12 +64,52 @@ func ParseInputs(data []byte) ([]Input, error) {
 	return out, f.err()
 }
 
+// ParseValue reads one value alone, as a value of a flow's step or an output of a value table writes it: a literal, a ref, a now, an
+// arithmetic, a function or the size of a set. A read of records (an aggregate, values, a path) is the value of an input only. Every fault
+// of the document is in the error, each at its pointer.
+func ParseValue(data []byte) (Value, error) {
+	var f faults
+	doc, ok := readDoc(data, &f)
+	if !ok {
+		return Value{}, f.err()
+	}
+	v := (&builder{f: &f}).value(doc)
+	return v, f.err()
+}
+
+// Bind computes v in env as the value of an input is computed: the inputs of env read, every now at env.At. It answers the expression and
+// the kind of what it computes ("" for NULL): a constant (its Value nil for NULL), model.ExprFail for a value that cannot be computed, or,
+// when v reads an input that reads records, an expression a Store computes. A fault is the error.
+func (v Value) Bind(env Env) (*model.Expr, string, error) {
+	if env.At.IsZero() {
+		return nil, "", errors.New("condition: the environment has no instant")
+	}
+	w := walker{slots: env.Slots, at: env.At, worst: env.Worst, fold: env.Fold}
+	w.define(env.Inputs)
+	o, _ := w.expr(v, Field{})
+	if err := w.f.err(); err != nil {
+		return nil, "", err
+	}
+	if o.e == nil { // read with no fault and no expression: none is computed
+		o.e = &failed
+	}
+	return o.e, o.kind, nil
+}
+
+// Check is the kind v computes against the slots decl declares and the inputs, as Check reads a condition; the error is every fault.
+func (v Value) Check(decl map[string][]Field, inputs ...Input) (string, error) {
+	w := checking(decl)
+	w.define(inputs)
+	o, _ := w.expr(v, Field{})
+	return o.kind, w.f.err()
+}
+
 func (b *builder) inputOf(v JSON) (in Input) {
 	if v.Kind != ObjectValue {
 		b.f.add(FaultWrongType, "an input is an object, not %s", v.Kind)
 		return in
 	}
-	named, valued := false, false
+	named, valued, typed := false, false, false
 	for _, m := range v.Members {
 		switch m.Name {
 		case "name":
@@ -73,12 +118,17 @@ func (b *builder) inputOf(v JSON) (in Input) {
 			b.f.push("value")
 			in.Value, valued = b.operand(m.Value), true
 			b.f.pop()
+		case "type": // a value the caller gives when the table is computed: a NULL of that kind until then
+			in.Value, typed = Value{Kind: Nil, Typ: b.name(m, "type")}, true
+			if in.Value.Typ != "" && !knownKind(in.Value.Typ) {
+				b.f.addAt("type", FaultWrongType, "%q is no kind of a value", in.Value.Typ)
+			}
 		default:
 			b.f.addAt(m.Name, FaultUnknownKey, "the member %q is not part of an input", cut(m.Name, maxTokenLen))
 		}
 	}
-	if !named || !valued {
-		b.f.add(FaultMissingField, "an input has a name and a value")
+	if !named || valued == typed {
+		b.f.add(FaultMissingField, "an input has a name and one of a value and a type")
 	}
 	return in
 }
@@ -426,8 +476,8 @@ func (w *walker) computed(v Value, want Field) (operand, bool) {
 	case Values, Path, Items:
 		w.f.add(FaultNotScalar, "a list is the value of an input, never a part of another value")
 		return operand{}, false
-	case Nil:
-		return operand{e: constant("", nil)}, true
+	case Nil: // of a kind when it stands for a value the caller gives (Typ): a NULL fits any comparison
+		return operand{e: constant(v.Typ, nil), kind: v.Typ}, true
 	case Arith:
 		return w.arith(v)
 	case Call:

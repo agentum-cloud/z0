@@ -105,7 +105,7 @@ func settledOutputs(ctx context.Context, run map[string]any, node string, claim 
 		}
 		return map[string]any{}, nil
 	}
-	steps, rows, err := stepsAndRows(ctx, run)
+	def, steps, rows, err := stepsAndRows(ctx, run)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +137,7 @@ func settledOutputs(ctx context.Context, run map[string]any, node string, claim 
 			rd.Done[x.ID] = out
 		}
 	}
-	v, ok := Value(s.Parameters["id"], ItemReading(s, steps, latest, rd))
+	v, ok := Value(s.Parameters["id"], false, ops.Env(def, steps, ItemReading(s, steps, latest, rd), DecidedAt(latest[node]))) // as its row sent it
 	id, _ := v.(string)
 	if !ok || id == "" {
 		return nil, errors.New("flow: the record a settled step acts on cannot be read from its run") // it was sent with it: a fault, not a claim

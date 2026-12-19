@@ -212,7 +212,9 @@ func TestBoundsAValueTableCountsItsReadsAtSave(t *testing.T) {
 	count := func(name, where string) string {
 		return `,{"name":"` + name + `","value":{"count":{"resource":"refund","where":` + where + `}}}`
 	}
-	fault := func(err error) bool { return err != nil && strings.Contains(err.Error(), "the rows read core") }
+	fault := func(err error) bool {
+		return err != nil && strings.Contains(err.Error(), "the rows and their output terms read core")
+	} // 18.54: was "the rows read core"
 	for _, c := range []struct {
 		name, inputs, when string
 		saves, refused     int // the most rows that save, and the fewest refused

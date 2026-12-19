@@ -64,10 +64,30 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   starts only when one of them changed. A `delete` trigger's run starts from the deleted record, which the flow's account reads as a client's get of a deleted record does (the table asked as for a live record, then with `IncludeDeleted`): a table that refuses it makes no run, as for an update whose record the flow cannot read. A start by hand and a date follow no write, so `$old` is undetermined there (and a date trigger refuses `$old` at save, `unknown_path`): a flow whose criteria need it
   is refused 422 `criteria_not_met`. A flow that starts when an amount crosses a level reads both rows ("A threshold" below). With no trigger only a person starts it. A trigger has exactly one of `type`, `schedule` and `at`: the
   last two are "Schedules" and "Dates" below.
-- **a call**: `operationId`, `parameters`, `requestBody` (literals, `$input.<field>`, `$steps.<step>.<output>`), `outputs` (the only thing a step
+- **a call**: `operationId`, `parameters`, `requestBody` (values, below), `outputs` (the only thing a step
   keeps and a later step reads: `$response.body#/<field>`), `expect`, and `compensate`, the call that undoes the step ("Compensate" below).
+- **Values** (of `parameters`, `requestBody`, a table's `inputs`, an each's `parameters`, `compensate`) are written by one rule, so a term and a
+  literal object are never mistaken for each other:
+  - a string, a number or a boolean is itself, but a string that starts with `$` is a reference (`$input.<field>`, `$steps.<step>.<output>`,
+    `$item.<field>`), read as it is stored;
+  - an object is always a term of the [value grammar](policy-reference.md#conditions-as-data): `{"ref": ...}`, `{"now": "24h"}`, `+ - * /` and the
+    built-in functions, as in `{"*": [{"ref": "$input.qty"}, {"ref": "$steps.p.price"}]}`; no term reads a record (an aggregate, `values`,
+    `path` and `$record` are refused at the save), so it has no effect;
+  - `{"literal": x}` is x as written, whatever it is: how an object or a list is given to a `json` field (the only field that takes one), or a
+    string that starts with `$` is sent as text. `{"ref": "x"}` in a `json` field is a term (refused at the save: `x` is no reference);
+    `{"literal": {"ref": "x"}}` sends that object. A table's `inputs` member itself is the operation's object of values, not a term.
+
+  A value that cannot be computed (it reads a step that did not complete, a division by zero, a value of another kind) is an incident `value` at
+  the step: nothing is sent and no default takes its place. A term over an empty field of a step that completed is NULL and is sent as `null`;
+  the operation's own validation answers it (a required field: its 422, an incident `call`). A computed number is sent as a JSON number, or as
+  the text of a decimal to a decimal field.
+- **One instant for each step.** A step is decided once, at one instant its row keeps (`decided_at`; a wait's row in `flow_waits` keeps it
+  while it waits). Its `when`, the `now` of its values, the rules' check of its call, every send of it and its `end` read that instant, never
+  the clock of a later drive: a resend after a crash carries the same body, an `end` read back gives the answer it gave, and a wait whose
+  `when` reads `now` is not judged again while it waits. A retried try is a new row, decided anew; an undo and each item of an each are rows
+  of their own, each with its instant, and an each's join keeps the instant of its list.
 - **a table**: `evaluate_decision` with the name of a table (its id is fixed when the version is saved). A permission table is asked for
-  `record_id` and `action`; a value table for `inputs`, an object whose references are read like parameters. Its outputs are kept as
+  `record_id` and `action`; a value table for `inputs`, an object whose members are values, read like parameters. Its outputs are kept as
   `$response.body#/outputs/<name>` and read as text; the step keeps the id of the row that answered and of the version, never the table.
 - **`each`** runs its `steps` once for each record of a list, one item at a time in the order of the list, the steps of an item before the next item:
 

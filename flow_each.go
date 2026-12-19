@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -27,15 +28,16 @@ func (r *flowRunner) each(run map[string]any, tag string, def any, steps []fl.St
 	try := tryOf(run)
 	snap := rows[fl.SnapshotNode(s.ID)]
 	if snap == nil || flowStr(snap, "status") == fl.StepFailed && tryOf(snap) < try { // none, or one an operator retried past: the list is made again
+		at := stepInstant()               // the instant of the each: its `when`, its filters, and the snapshot and the join that keep it
 		if snap == nil && s.When != nil { // the snapshot is the row that is there: `when` is judged once, before it
-			switch t, err := fl.Judge(s.When, wall(), r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
+			switch t, err := fl.Judge(s.When, at, r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyWhen, s.ID)
 			case t == model.TriFalse:
-				return r.skip(s, try)
+				return r.skip(s, try, at)
 			}
 		}
-		return r.snapshot(run, tag, s, rd, steps, rows)
+		return r.snapshot(run, tag, def, s, rd, steps, rows, at)
 	}
 	if flowStr(snap, "status") == fl.StepFailed { // the failure of this try: the run stops, the rows stay
 		return false, r.incident(tag, cmp.Or(flowStr(outcomeOf(snap, "no"), "code"), fl.WhyCall), s.ID)
@@ -56,29 +58,33 @@ func (r *flowRunner) each(run map[string]any, tag string, def any, steps []fl.St
 			failed++
 		}
 	}
-	b := stepBody(r.id, s, try, "")
+	b := stepBody(r.id, s, try, "", fl.DecidedAt(snap)) // the each's own instant, which its `end` reads
 	b["status"], b["outcome"] = fl.StepCompleted, map[string]any{"ok": map[string]any{"count": len(items), "failed": failed}}
 	return r.makeRow(b)
 }
 
 // snapshot lists the records of the each as the run's account and makes the row of the list: the items (the id and the fields the body names), or
 // the incident that the list has more records than z0.flow.each_max or more bytes than a JSON value may hold, or that the plan of the compensation of the
-// run (every each of it and every step with a compensate) would. Never a prefix: no item runs on a cut list.
-func (r *flowRunner) snapshot(run map[string]any, tag string, s fl.Step, rd fl.Reading, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
-	at, try := fl.Step{ID: fl.SnapshotNode(s.ID)}, tryOf(run)
+// run (every each of it and every step with a compensate) would. Never a prefix: no item runs on a cut list. The filters are bound at at, which
+// the row keeps.
+func (r *flowRunner) snapshot(run map[string]any, tag string, def any, s fl.Step, rd fl.Reading, steps []fl.Step, rows map[string]map[string]any, at time.Time) (bool, error) {
+	node, try := fl.Step{ID: fl.SnapshotNode(s.ID)}, tryOf(run)
 	_, res, found := r.e.ops.Find(s.Each.Operation)
 	if !found {
-		return r.refused(at, try, http.StatusNotFound, fl.CallOperationGone)
+		return r.refused(node, try, http.StatusNotFound, fl.CallOperationGone, at)
 	}
+	bound, ok := r.e.ops.Values(s.Each.Operation, s.Each.Parameters, r.e.ops.Env(def, steps, rd, at))
 	q := url.Values{}
-	for k, x := range s.Each.Parameters {
-		v, ok := fl.Value(x, rd)
-		if !ok || v == nil {
-			return false, r.incident(tag, fl.WhyValue, s.ID)
+	for k, v := range bound {
+		if v == nil { // a filter on NULL lists nothing it means
+			ok = false
 		}
 		q.Set(k, fmt.Sprint(v))
 	}
-	_, auth := runCall(run, fl.KeyForward, at.ID, "") // a list: no write, so no row to fence
+	if !ok {
+		return false, r.incident(tag, fl.WhyValue, s.ID)
+	}
+	_, auth := runCall(run, fl.KeyForward, node.ID, "") // a list: no write, so no row to fence
 	as := WithAuthority(context.WithoutCancel(r.ctx), auth)
 	most := flowEachMax.Get(r.ctx)
 	recs, code := r.listAll(as, "/"+res.Plural, q, most+1)
@@ -89,11 +95,11 @@ func (r *flowRunner) snapshot(run map[string]any, tag string, s fl.Step, rd fl.R
 		if code == http.StatusForbidden {
 			why = fl.CallNotAllowed
 		}
-		return r.refused(at, try, code, why)
+		return r.refused(node, try, code, why, at)
 	default:
 		return false, r.later()
 	}
-	b := stepBody(r.id, at, try, "")
+	b := stepBody(r.id, node, try, "", at)
 	items := make([]any, len(recs))
 	for i, rec := range recs {
 		it := map[string]any{}
@@ -158,9 +164,9 @@ func (r *flowRunner) item(run map[string]any, tag string, def any, steps []fl.St
 				}
 				row, retried = nil, true
 			}
-			skip := false
+			skip, at := false, stepInstant() // the instant of this item's step; a row that is there keeps its own (call)
 			if b.When != nil && row == nil && !retried {
-				switch t, err := fl.Judge(b.When, wall(), r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
+				switch t, err := fl.Judge(b.When, at, r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
 				case err != nil || t == model.TriUnknown:
 					return failed, false, r.incident(tag, fl.WhyWhen, sub.ID)
 				case t == model.TriFalse:
@@ -170,9 +176,9 @@ func (r *flowRunner) item(run map[string]any, tag string, def any, steps []fl.St
 			r.wrote = nil
 			var again bool
 			if skip {
-				again, err = r.skip(sub, try)
+				again, err = r.skip(sub, try, at)
 			} else {
-				again, err = r.call(run, tag, sub, row, rd)
+				again, err = r.call(run, tag, def, steps, sub, row, rd, at)
 			}
 			if err != nil || !again {
 				return failed, false, err

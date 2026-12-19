@@ -505,6 +505,29 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 	return rd.cutAll(r, cloneAll(out)), nil
 }
 
+// Compute is the value of the bound expression e as the where of the resource anchor reads it, in the transaction of the rule: the output term
+// of a value table over its inputs. Each distinct read of it is asked once (the memo of the probe, else one of this call); ok is false when it
+// cannot be computed.
+func (rd *reader) Compute(anchor string, e *model.Expr) (any, bool, error) {
+	r, err := rd.peer(anchor)
+	if err != nil {
+		return nil, false, err
+	}
+	fs, err := r.Scope([]model.Cond{model.CondExpr("", e, model.IsNull)}) // checked as one side of a comparison is
+	if err != nil {
+		return nil, false, err
+	}
+	m := rd.memo
+	if m == nil {
+		m = newMemo()
+	}
+	v, ok, err := fs[0].Left.Compute(memoTx{rd.tx, m})
+	if err != nil {
+		rd.fail(err)
+	}
+	return v, ok, err
+}
+
 // cutAll is cut of each record of recs, in place in the slice.
 func (rd *reader) cutAll(r model.Resource, recs []map[string]any) []map[string]any {
 	for i, rec := range recs {
