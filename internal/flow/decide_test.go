@@ -136,15 +136,16 @@ func TestDecideReadsTheWholeKey(t *testing.T) {
 	mayCreate := func(context.Context, model.Request, map[string]any) error { return nil }
 	want := []model.Cond{model.CondEq("flow_run_id", "r"), model.CondEq("node", "a"), model.CondEq("try", int64(3))}
 	for name, c := range map[string]struct {
-		h   hook
-		res string
+		h      hook
+		res    string
+		status any
 	}{
-		"step": {stepHook(mayCreate, func() Sending { return Sending{} }), ResWait},
-		"wait": {waitHook(mayCreate, Ops{}, nil, nil), ResStep},
+		"step": {stepHook(mayCreate, func() Sending { return Sending{} }), ResWait, StepActive},
+		"wait": {waitHook(mayCreate, Ops{}, nil, nil), ResStep, nil},
 	} {
 		rd := &keyReader{&txReader{recs: map[string]map[string]any{"r": {"status": RunRunning}}}, map[string][]model.Cond{}}
 		ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: rd})
-		_ = c.h(ctx, model.Request{Op: model.OpCreate, Handler: HandlerName}, map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("3"), "status": StepActive})
+		_ = c.h(ctx, model.Request{Op: model.OpCreate, Handler: HandlerName}, map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("3"), "status": c.status})
 		if got := rd.asked[c.res]; !reflect.DeepEqual(got, want) {
 			t.Errorf("the %s Hook read %s by %v, want the whole key %v", name, c.res, got, want)
 		}
