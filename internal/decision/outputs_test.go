@@ -303,6 +303,20 @@ func TestTimeDateAndIdInputs(t *testing.T) {
 			t.Errorf("%s = %v: %d %v, want 400 %q", name, bad, status, got, want)
 		}
 	}
+	// with version_id (nothing read: every input is given), a caller input of another form, or none, is 400 too (L5: "an id")
+	for name, c := range map[string]struct {
+		in   map[string]any
+		want string
+	}{
+		"good":    {good, ""},
+		"an id":   {map[string]any{"x": good["x"], "d": good["d"], "who": "ann", "s": "hi"}, "inputs/who: an id is required"},
+		"no date": {map[string]any{"x": good["x"], "who": good["who"], "s": "hi"}, "inputs/d: a date is required"},
+	} {
+		status, got, err := j.Evaluate(context.Background(), rd, model.Request{Actor: "ann", At: time.Now()}, "d1", EvaluateBody{VersionID: "v1", Inputs: c.in})
+		if err != nil || c.want == "" && (status != 200 || got["row"] != "late") || c.want != "" && (status != 400 || got["detail"] != c.want) {
+			t.Errorf("version_id, %s: %d %v %v, want %q", name, status, got, err, c.want)
+		}
+	}
 	lt := outputDoc(`{"name":"who","type":"id"}`, `{"name":"n","type":"int"}`, `{"n":0}`, `{"key":"r","when":{"field":"$input.who","lt":"x"},"then":{"n":1}}`)
 	if f, ok := faultOf(func() error { _, err := CheckDecisionTable(cat, "", lt); return err }()); !ok || f.Field != "/rows/0/when" {
 		t.Errorf("an id under lt: %+v %v, want refused at the row", f, ok)

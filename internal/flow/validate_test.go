@@ -116,6 +116,45 @@ func TestAnEvaluatesRecordAndActionAreValues(t *testing.T) {
 	}
 }
 
+// 18.54: the filters of an each, the path id of a call and the record a wait waits on are values checked at the save as the body's are (their
+// kind fits the field), and a call that needs a path id and names none is refused; each fault at its pointer.
+func TestAnEachsFiltersAndAPathIdAreValues(t *testing.T) {
+	t.Parallel()
+	c := newCatalogue([]model.Resource{
+		{Name: "refund_request", Plural: "refund_requests", Fields: []model.Field{{Name: "amount", Type: model.Int}, {Name: "status", Type: model.String}}},
+		{Name: "payout", Plural: "payouts", Fields: []model.Field{{Name: "amount", Type: model.Int, Filter: true}}},
+	}, nil)
+	each := func(filter string) string {
+		return `{"stepId":"e","each":{"operationId":"list_payouts","parameters":{"amount":` + filter + `}},"steps":[{"stepId":"p","operationId":"create_payout","requestBody":{"amount":"$item.amount"}}]}`
+	}
+	wait := func(id string) string {
+		return `{"stepId":"w","wait":{"record":{"resource":"refund_request","id":` + id + `},"until":{"field":"status","eq":"x"},"timeout":"1h"}}`
+	}
+	for name, x := range map[string]struct{ step, fault, at string }{
+		"a filter of its kind":   {each(`"$input.amount"`), "", ""},
+		"a filter term":          {each(`{"*":[{"ref":"$input.amount"},2]}`), "", ""},
+		"a filter of a text":     {each(`"$input.status"`), condition.FaultKindMismatch, "/each/parameters/amount"},
+		"a path id of its kind":  {`{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$input.id"}}`, "", ""},
+		"a path id of a number":  {`{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$input.amount"}}`, condition.FaultKindMismatch, "/parameters/id"},
+		"no path id":             {`{"stepId":"g","operationId":"get_refund_request"}`, "missing_parameter", ""},
+		"a parameter that is no": {`{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$input.id","x":1}}`, "unknown_parameter", "/parameters/x"},
+		"a wait on an id":        {wait(`"$input.id"`), "", ""},
+		"a wait on a number":     {wait(`"$input.amount"`), condition.FaultKindMismatch, "/wait/record/id"},
+	} {
+		def := `{"trigger":{"type":"refund_request.create"},"steps":[` + x.step + `]}`
+		_, _, errs := validate([]byte(def), c, time.Now(), none)
+		if x.fault == "" {
+			if len(errs) > 0 {
+				t.Errorf("%s: refused %v", name, errs)
+			}
+			continue
+		}
+		if len(errs) != 1 || errs[0].Code != x.fault || errs[0].Field != base+"/steps/0"+x.at {
+			t.Errorf("%s: %+v, want %s at %s", name, errs, x.fault, x.at)
+		}
+	}
+}
+
 // TestOutputOfATable: a step that asks a table keeps one of the outputs it computed, `$response.body#/outputs/<name>`; a call of a record has no such
 // path.
 func TestOutputOfATable(t *testing.T) {
