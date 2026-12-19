@@ -575,8 +575,8 @@ func (e *Evaluator) outputs(i int) (map[string]any, bool, error) {
 		if !computed || v == nil {
 			return nil, false, nil
 		}
-		if s, isText := v.(string); isText && (o.Type == "int" || o.Type == "decimal") {
-			v = json.Number(s) // a number of the answer, as a literal output is one
+		if o.Type == "int" || o.Type == "decimal" {
+			v = json.Number(fmt.Sprint(v)) // a number of the answer, as a literal output is one (a computed number is its text)
 		}
 		out[o.Name] = v
 	}

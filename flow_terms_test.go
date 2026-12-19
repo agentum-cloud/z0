@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -51,11 +52,18 @@ func (w *flowWorld) bookings() []map[string]any {
 	return out
 }
 
-// runOf makes a flow of the steps, started by the update of a refund, grants it, and starts a run of it on the input.
+// flowOf makes a flow of the steps, started by the update of a refund, and grants it.
+func (w *flowWorld) flowOf(name string, steps ...string) (fid, vid string) {
+	w.t.Helper()
+	fid, vid = w.flow(name, defT(steps...))
+	w.grant(fid)
+	return fid, vid
+}
+
+// runOf is flowOf and a run of the flow on the input.
 func (w *flowWorld) runOf(name string, input map[string]any, steps ...string) string {
 	w.t.Helper()
-	fid, vid := w.flow(name, defT(steps...))
-	w.grant(fid)
+	fid, vid := w.flowOf(name, steps...)
 	return w.startIn(input, fid, vid, "bob", "", "k-"+name)
 }
 
@@ -208,10 +216,10 @@ func TestAnEndReadBackKeepsItsAnswer(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := termWorld(t, mk)
-		x := time.Now().Add(1500 * time.Millisecond)
 		a := `{"stepId":"a","operationId":"create_refund","requestBody":{"amount":1},"end":{"field":"$input.created_at","lt":{"now":"0s"}}}`
-		run := w.runOf("end", map[string]any{"amount": 3, "created_at": model.TimeText(x)}, a, `{"stepId":"b","delay":"2s"}`,
-			`{"stepId":"c","operationId":"create_refund","requestBody":{"amount":2}}`)
+		fid, vid := w.flowOf("end", a, `{"stepId":"b","delay":"3s"}`, `{"stepId":"c","operationId":"create_refund","requestBody":{"amount":2}}`)
+		x := time.Now().Add(2 * time.Second) // after the set-up, which may take a while on a loaded machine
+		run := w.startIn(map[string]any{"amount": 3, "created_at": model.TimeText(x)}, fid, vid, "bob", "", "k1")
 		if s := w.ends(run); s != fl.RunDone {
 			t.Fatalf("%s: %v", s, w.steps(run))
 		}
@@ -274,10 +282,11 @@ func TestAWaitIsNotJudgedAgainWhileItWaits(t *testing.T) {
 		quickPoll(t)
 		w := termWorld(t, mk)
 		refund := w.refund(`{"amount":1}`)
-		x := time.Now().Add(time.Second)
 		wait := `{"stepId":"approval","when":{"field":"$input.created_at","gt":{"now":"0s"}},` +
-			`"wait":{"record":{"resource":"refund","id":"$input.id"},"until":` + paidUntil + `,"timeout":"3s"}}`
-		run := w.runOf("wait", map[string]any{"id": refund, "created_at": model.TimeText(x)}, wait, mkStep)
+			`"wait":{"record":{"resource":"refund","id":"$input.id"},"until":` + paidUntil + `,"timeout":"5s"}}`
+		fid, vid := w.flowOf("wait", wait, mkStep)
+		x := time.Now().Add(3 * time.Second) // after the set-up, which may take a while on a loaded machine
+		run := w.startIn(map[string]any{"id": refund, "created_at": model.TimeText(x)}, fid, vid, "bob", refund, "k1")
 		if s := w.ends(run); s != fl.RunIncident || w.run(run)["why"] != fl.IncidentWaitTimeout || time.Now().Before(x) {
 			t.Fatalf("%s %v: %v", s, w.run(run)["why"], w.steps(run))
 		}
@@ -354,6 +363,38 @@ func TestAnUndoAndARetryReadTheirOwnInstant(t *testing.T) {
 		want = model.TimeText(fl.DecidedAt(rows[len(rows)-1]).Add(time.Hour))
 		if len(creates) != 2 || creates[0] == creates[1] || !strings.Contains(creates[1], want) || len(rows) != 2 {
 			t.Errorf("the tries %q, want the second with the due %s of its own row; rows %v", creates, want, rows)
+		}
+	})
+}
+
+// 18.54: an each's filters are values too. A term computes its filter at the each's instant ("b" and the note of a step: the batch b1); one that
+// reads a step that did not complete is an incident `value` at the each, and so is one that is NULL (a filter on NULL lists nothing it means):
+// neither makes the list.
+func TestAnEachFilterIsAValue(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := eachWorld(t, mk, "100")
+		w.eachRows("b1", 5, 6)
+		each := func(batch string) string {
+			return `{"stepId":"e","each":{"operationId":"list_each_rows","parameters":{"batch":` + batch + `}},"steps":[` + itemMk + `]}`
+		}
+		noted := func(note string) string {
+			return `{"stepId":"p","operationId":"create_refund","requestBody":{"amount":1` + note + `},"outputs":{"note":"$response.body#/note","amount":"$response.body#/amount"}}`
+		}
+		b1 := `{"concat":["b",{"ref":"$steps.p.note"}]}`
+		run := w.eachRun(defOf(noted(`,"note":"1"`), each(b1)), "k1")
+		if s := w.ends(run); s != fl.RunDone || !slices.Equal(snapAmounts(w, run), []int{5, 6}) {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		skipped := `{"stepId":"q","when":{"field":"$steps.p.amount","gt":100},"operationId":"create_refund","requestBody":{"amount":2},"outputs":{"note":"$response.body#/note"}}`
+		for key, def := range map[string]string{
+			"null":    defOf(noted(""), each(`{"ref":"$steps.p.note"}`)),
+			"skipped": defOf(noted(`,"note":"1"`), skipped, each(`{"concat":["b",{"ref":"$steps.q.note"}]}`)),
+		} {
+			run := w.eachRun(def, key)
+			if s := w.ends(run); s != fl.RunIncident || w.run(run)["why"] != fl.WhyValue || w.run(run)["node"] != "e" || w.steps(run)["e:items"] != nil {
+				t.Errorf("%s: %s %v at %v, rows %v", key, s, w.run(run)["why"], w.run(run)["node"], w.steps(run))
+			}
 		}
 	})
 }

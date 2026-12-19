@@ -28,7 +28,7 @@ func TestAnOutputTermIsCheckedAtTheSave(t *testing.T) {
 	t.Parallel()
 	cat := AppOf([]model.Resource{meter})
 	ins := `{"name":"a","type":"int"},{"name":"d","type":"decimal"},{"name":"s","type":"string"},{"name":"c","value":{"count":{"resource":"meter"}}},` +
-		`{"name":"h","value":{"/":[{"ref":"$input.a"},2]}}`
+		`{"name":"h","value":{"/":[{"ref":"$input.a"},2]}},{"name":"z","value":null}`
 	outs := `{"name":"n","type":"int"},{"name":"x","type":"decimal"},{"name":"t","type":"string"},{"name":"b","type":"bool"},{"name":"v","values":["lo","hi"]}`
 	then := func(n, x, s string) string {
 		return `{"key":"r","then":{"n":` + n + `,"x":` + x + `,"t":` + s + `,"b":true,"v":"lo"}}`
@@ -37,6 +37,11 @@ func TestAnOutputTermIsCheckedAtTheSave(t *testing.T) {
 	for name, c := range map[string]struct{ row, fault, at string }{
 		"whole terms":                 {then(`{"*":[{"ref":"$input.a"},{"ref":"$input.c"}]}`, `{"/":[{"ref":"$input.d"},3]}`, `{"concat":[{"ref":"$input.s"},"x"]}`), "", ""},
 		"a NULL term":                 {then(`{"+":[{"ref":"$input.a"},null]}`, `0`, `""`), "", ""},
+		"an int into a decimal":       {then(`0`, `{"ref":"$input.a"}`, `""`), "", ""},
+		"a NULL input into each":      {then(`{"ref":"$input.z"}`, `{"ref":"$input.z"}`, `{"ref":"$input.z"}`), "", ""},
+		"a decimal times 2 to an int": {then(`{"*":[{"ref":"$input.d"},2]}`, `0`, `""`), condition.FaultWrongType, "/rows/0/then/n"},
+		"a function into an int":      {then(`{"abs":[{"ref":"$input.d"}]}`, `0`, `""`), condition.FaultWrongType, "/rows/0/then/n"},
+		"a text literal into an int":  {then(`"x"`, `0`, `""`), FaultBadValue, "/rows/0/then/n"},
 		"a division into an int":      {then(`{"/":[{"ref":"$input.a"},2]}`, `0`, `""`), condition.FaultWrongType, "/rows/0/then/n"},
 		"a fraction into an int":      {then(`{"*":[{"ref":"$input.a"},1.5]}`, `0`, `""`), condition.FaultWrongType, "/rows/0/then/n"},
 		"a decimal input into an int": {then(`{"ref":"$input.d"}`, `0`, `""`), condition.FaultWrongType, "/rows/0/then/n"},
@@ -59,6 +64,9 @@ func TestAnOutputTermIsCheckedAtTheSave(t *testing.T) {
 		var ce *condition.Error
 		if !errors.As(err, &ce) || ce.Faults[0].Code != c.fault || ce.Faults[0].Field != c.at {
 			t.Errorf("%s: %v, want %s at %s", name, err, c.fault, c.at)
+		}
+		if name == "a read in the term" && (ce == nil || !strings.Contains(ce.Faults[0].Detail, condition.FaultNotScalar)) { // the parse's own fault
+			t.Errorf("%s: %v, want the parse's fault", name, err)
 		}
 	}
 	if _, err := CheckDecisionTable(cat, "", outputDoc(ins, outs, `{"n":{"ref":"$input.a"},"x":0,"t":"","b":false,"v":"lo"}`, then(`1`, `1`, `""`))); err == nil {
@@ -131,6 +139,12 @@ func taxDoc() []byte {
 		`{"key":"low","then":{"tax":0}}`)
 }
 
+// mustOut is the outputs of an answer, none for a refusal.
+func mustOut(got map[string]any) map[string]any {
+	out, _ := got["outputs"].(map[string]any)
+	return out
+}
+
 // computes is a Reader of one value table in force whose engine computes an output term as told, and says what it was asked.
 type computes struct {
 	inForceReads
@@ -195,6 +209,7 @@ func TestAnOutputTermIsComputedOnceItWins(t *testing.T) {
 	}{
 		{"40", true, nil, 200, json.Number("40")},
 		{nil, false, nil, 422, nil},
+		{"40", false, nil, 422, nil},
 		{nil, true, nil, 422, nil},
 	} {
 		asked = nil
@@ -211,6 +226,39 @@ func TestAnOutputTermIsComputedOnceItWins(t *testing.T) {
 	if _, _, err := ask(valueInForce(t, counts), nil); err == nil {
 		t.Error("a term that reads records is answered with no Reader that computes it")
 	}
+	// outputs itself: an error is never a computed answer, whatever raised it (the bind, the Reader, a Reader that computes nothing)
+	term := func(doc string) condition.Value {
+		v, err := condition.ParseValue([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for name, e := range map[string]*Evaluator{
+		"a fault of the bind": {res: model.Resource{Name: "value table"}, req: model.Request{At: time.Now()},
+			computed: []condition.Input{{Name: "s", Value: condition.Value{Kind: condition.Literal, Text: "x", Str: true}}},
+			t:        DecisionTable{Outputs: []output{{Name: "n", Type: "int"}}, Values: []map[string]any{{"n": term(`{"*":[{"ref":"$input.s"},2]}`)}}}},
+		"no Reader that computes": {res: model.Resource{Name: "value table"}, req: model.Request{At: time.Now()}, anchor: "decision_version", rd: inForceReads{},
+			computed: []condition.Input{{Name: "c", Value: condition.Value{Kind: condition.Aggregate, Fn: "count", Resource: "meter"}}}, cat: AppOf([]model.Resource{meter}),
+			t: DecisionTable{Outputs: []output{{Name: "n", Type: "int"}}, Values: []map[string]any{{"n": term(`{"*":[{"ref":"$input.c"},2]}`)}}}},
+		"the Reader's error": {res: model.Resource{Name: "value table"}, req: model.Request{At: time.Now()}, anchor: "decision_version", rd: computes{err: broke, asked: &asked},
+			computed: []condition.Input{{Name: "c", Value: condition.Value{Kind: condition.Aggregate, Fn: "count", Resource: "meter"}}}, cat: AppOf([]model.Resource{meter}),
+			t: DecisionTable{Outputs: []output{{Name: "n", Type: "int"}}, Values: []map[string]any{{"n": term(`{"*":[{"ref":"$input.c"},2]}`)}}}},
+	} {
+		if out, computed, err := e.outputs(0); err == nil || computed || out != nil {
+			t.Errorf("%s: %v %v %v, want the error and no answer", name, out, computed, err)
+		}
+	}
+}
+
+// The reference $request.handler is bound under handler_ref, which no document names: a row that names it is refused at save as no field of the
+// request.
+func TestHandlerRefIsNoName(t *testing.T) {
+	t.Parallel()
+	doc := outputDoc(`{"name":"p","type":"int"}`, `{"name":"n","type":"int"}`, `{"n":0}`, `{"key":"r","when":{"field":"$request.handler_ref","eq":"x"},"then":{"n":1}}`)
+	if f, ok := faultOf(func() error { _, err := CheckDecisionTable(AppOf([]model.Resource{meter}), "", doc); return err }()); !ok || f.Field != "/rows/0/when" {
+		t.Errorf("a row that names handler_ref: %+v %v, want refused", f, ok)
+	}
 }
 
 // 18.54 item 3 (T16): a caller input of type time (RFC 3339, at the microsecond stored), date (2006-01-02) or id (a UUID) answers 200 with a good
@@ -220,14 +268,15 @@ func TestTimeDateAndIdInputs(t *testing.T) {
 	t.Parallel()
 	j := New([]model.Resource{meter}, nil, Options{})
 	cat := j.App()
-	doc := outputDoc(`{"name":"x","type":"time"},{"name":"d","type":"date"},{"name":"who","type":"id"}`, `{"name":"n","type":"int"}`, `{"n":0}`,
+	doc := outputDoc(`{"name":"x","type":"time"},{"name":"d","type":"date"},{"name":"who","type":"id"},{"name":"s","type":"string"}`,
+		`{"name":"n","type":"int"},{"name":"l","type":"string"}`, `{"n":0,"l":""}`,
 		`{"key":"late","when":{"all":[{"field":"$input.x","gt":"2026-12-19T10:00:00Z"},{"field":"$input.d","lt":"2027-01-01"},`+
-			`{"field":"$input.who","eq":"7c9e6679-7425-40de-944b-e07fc1f90ae7"}]},"then":{"n":1}}`)
+			`{"field":"$input.who","eq":"7c9e6679-7425-40de-944b-e07fc1f90ae7"}]},"then":{"n":1,"l":{"concat":[{"ref":"$input.s"},"!"]}}}`)
 	if _, err := CheckDecisionTable(cat, "", doc); err != nil {
 		t.Fatal(err)
 	}
 	rd := valueInForce(t, doc)
-	good := map[string]any{"x": "2026-12-19T17:00:00.0000019+07:00", "d": "2026-12-31", "who": "7C9E6679-7425-40DE-944B-E07FC1F90AE7"}
+	good := map[string]any{"x": "2026-12-19T17:00:00.0000019+07:00", "d": "2026-12-31", "who": "7C9E6679-7425-40DE-944B-E07FC1F90AE7", "s": "hi"}
 	ask := func(name string, v any) (int, map[string]any) {
 		in := map[string]any{}
 		for k, x := range good {
@@ -242,7 +291,7 @@ func TestTimeDateAndIdInputs(t *testing.T) {
 		}
 		return status, got
 	}
-	if status, got := ask("", nil); status != 200 || got["row"] != "late" {
+	if status, got := ask("", nil); status != 200 || got["row"] != "late" || mustOut(got)["l"] != "hi!" {
 		t.Errorf("good values: %d %v", status, got)
 	}
 	if status, got := ask("x", "2026-12-19T10:00:00Z"); status != 200 || got["row"] != "default" {

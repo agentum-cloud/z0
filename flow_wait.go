@@ -125,7 +125,7 @@ func (r *flowRunner) wait(tag string, def any, steps []fl.Step, s fl.Step, rd fl
 		if s.When != nil && !retried {
 			switch t, err := fl.Judge(s.When, at, r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
-				return false, r.incident(tag, fl.WhyWhen, s.ID)
+				return false, r.incident(tag, fl.WhyWhen, s.ID) //mutant:equivalent negate-bool the run is an incident: a drive again reads it and stops
 			case t == model.TriFalse:
 				return r.skip(s, runTry, at)
 			}
@@ -168,7 +168,7 @@ func (r *flowRunner) endStep(s fl.Step, try int, status string, outcome map[stri
 // judges `until` in the same transaction as the create, so what was written before the run got here is seen at once. A record that is gone or
 // unreadable, or a run that is no longer running, is a refused create: the first ends the step in an incident, the second ends the delivery.
 func (r *flowRunner) register(tag string, def any, steps []fl.Step, s fl.Step, rd fl.Reading, try int, at time.Time) (bool, error) {
-	v, ok := fl.Value(s.Wait.ID, false, r.e.ops.Env(def, steps, rd, at))
+	v, ok := fl.Value(s.Wait.ID, false, r.e.ops.Env(def, steps, rd, at)) //mutant:equivalent negate-bool an id is a reference, read as stored: no number in it
 	target, _ := v.(string)
 	if !ok || target == "" { // a reference to a step that did not complete, or to a NULL: nothing to wait for
 		return false, r.incident(tag, fl.WhyValue, s.ID)

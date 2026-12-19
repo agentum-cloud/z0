@@ -137,7 +137,8 @@ func settledOutputs(ctx context.Context, run map[string]any, node string, claim 
 			rd.Done[x.ID] = out
 		}
 	}
-	v, ok := Value(s.Parameters["id"], false, ops.Env(def, steps, ItemReading(s, steps, latest, rd), DecidedAt(latest[node]))) // as its row sent it
+	// as its row sent it
+	v, ok := Value(s.Parameters["id"], false, ops.Env(def, steps, ItemReading(s, steps, latest, rd), DecidedAt(latest[node]))) //mutant:equivalent negate-bool an id is no number: a decimal field changes nothing of it
 	id, _ := v.(string)
 	if !ok || id == "" {
 		return nil, errors.New("flow: the record a settled step acts on cannot be read from its run") // it was sent with it: a fault, not a claim

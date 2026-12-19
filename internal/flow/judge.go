@@ -276,7 +276,7 @@ func (o Ops) Values(operation string, vals map[string]any, env condition.Env) (m
 	out := make(map[string]any, len(vals))
 	for k, x := range vals {
 		var v any
-		ok := false
+		var ok bool
 		if in, isObject := x.(map[string]any); isObject && operation == EvaluateID && k == "inputs" {
 			v, ok = o.Values("", in, env)
 		} else {
@@ -296,12 +296,9 @@ func (o Ops) Values(operation string, vals map[string]any, env condition.Env) (m
 func term(t map[string]any, decimal bool, env condition.Env) (any, bool) {
 	b, _ := json.Marshal(t) // a decoded definition marshals
 	v, err := condition.ParseValue(b)
-	if err != nil {
-		return nil, false
-	}
-	ran := true
+	ran := err == nil                 // a term that does not parse is none
 	v.Each(func(x *condition.Value) { // a step that did not complete cannot be read, as a NULL of one that did can
-		if s, found := env.Slots["steps."+x.Step]; x.Kind == condition.Ref && x.Slot == "steps" {
+		if s, found := env.Slots["steps."+x.Step]; x.Slot == "steps" { // a ref's: no other value has a slot
 			ran = ran && found && !s.Skipped
 		}
 	})

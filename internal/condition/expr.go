@@ -90,7 +90,7 @@ func (v Value) Bind(env Env) (*model.Expr, string, error) {
 	if err := w.f.err(); err != nil {
 		return nil, "", err
 	}
-	if o.e == nil { // read with no fault and no expression: none is computed
+	if o.e == nil { //mutant:equivalent drop-cond every read that gives no expression records a fault: a guard against a nil, never met
 		o.e = &failed
 	}
 	return o.e, o.kind, nil

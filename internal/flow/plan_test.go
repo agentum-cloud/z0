@@ -53,6 +53,23 @@ func TestPlanRefusedWithNoVersion(t *testing.T) {
 	}
 }
 
+// TestNothingToUndo (18.42, here as its own package reads it): compensate is refused (nothing_to_undo) for a run with no row of a step that declares
+// an undo, and taken once such a step completed.
+func TestNothingToUndo(t *testing.T) {
+	t.Parallel()
+	def := map[string]any{"steps": []any{map[string]any{"stepId": "a", "operationId": "op", "compensate": map[string]any{"operationId": "u"}}}}
+	for _, c := range []struct {
+		rows []map[string]any
+		code string
+	}{{nil, "nothing_to_undo"}, {[]map[string]any{row("a", StepCompleted)}, ""}} {
+		ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: &pageReader{version: map[string]any{"definition": def}, pages: [][]map[string]any{c.rows}}})
+		var fault model.FieldError
+		if err := nothingToUndo(ctx, map[string]any{"id": "r", "flow_version_id": "v"}); c.code == "" && err != nil || c.code != "" && (!errors.As(err, &fault) || fault.Code != c.code) {
+			t.Errorf("rows %v: %v, want %q", c.rows, err, c.code)
+		}
+	}
+}
+
 func row(node, status string, code ...string) map[string]any {
 	r := map[string]any{"id": node + status, "node": node, "status": status} // allSteps tells rows apart by id
 	if len(code) > 0 {

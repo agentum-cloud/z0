@@ -757,7 +757,7 @@ func (v *checker) value(at string, val any, r model.Resource, field string) {
 		if !literal || len(t) != 1 {
 			break // a term
 		}
-		if f, ok := r.Field(field); ok && f.Type == model.JSON {
+		if f, _ := r.Field(field); f.Type == model.JSON { // a field that is none is no JSON one
 			return // any JSON value: the operation's own validation reads it
 		}
 		switch lit.(type) {

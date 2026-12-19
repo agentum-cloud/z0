@@ -82,7 +82,7 @@ func (r *flowRunner) snapshot(run map[string]any, tag string, def any, s fl.Step
 		q.Set(k, fmt.Sprint(v))
 	}
 	if !ok {
-		return false, r.incident(tag, fl.WhyValue, s.ID)
+		return false, r.incident(tag, fl.WhyValue, s.ID) //mutant:equivalent negate-bool the run is an incident: a drive again reads it and stops
 	}
 	_, auth := runCall(run, fl.KeyForward, node.ID, "") // a list: no write, so no row to fence
 	as := WithAuthority(context.WithoutCancel(r.ctx), auth)

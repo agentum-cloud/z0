@@ -47,6 +47,7 @@ func TestEvaluateInputsAreBoundAndChecked(t *testing.T) {
 		"a literal object":     {`{"amount":{"literal":{"ref":"x"}}}`, ""},
 		"a term of a read":     {`{"amount":{"count":{"resource":"payout"}}}`, "/requestBody/inputs/amount"},
 		"a term of a bad ref":  {`{"amount":{"ref":"$input.nope"}}`, "/requestBody/inputs/amount"},
+		"a literal and more":   {`{"amount":{"literal":1,"x":2}}`, "/requestBody/inputs/amount"},
 	} {
 		def := `{"trigger":{"type":"refund_request.create"},"steps":[{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"x"},"requestBody":{"inputs":` + c2.inputs + `}}]}`
 		_, _, errs := validate([]byte(def), c, time.Now(), found)
@@ -56,6 +57,9 @@ func TestEvaluateInputsAreBoundAndChecked(t *testing.T) {
 		}
 		if (c2.fault == "") != (len(errs) == 0) || c2.fault != "" && !strings.Contains(got, c2.fault) {
 			t.Errorf("%s: faults %q, want %q", name, got, c2.fault)
+		}
+		if strings.HasPrefix(name, "a term of") && (len(errs) != 1 || errs[0].Field != base+"/steps/0"+c2.fault) { // a term's fault is at the value
+			t.Errorf("%s: faults %+v, want one at the value", name, errs)
 		}
 	}
 	// 18.54 (old: an object anywhere in a value was an object of values, read member by member): the inputs of an evaluate are the operation's
@@ -72,6 +76,12 @@ func TestEvaluateInputsAreBoundAndChecked(t *testing.T) {
 	}
 	if _, ok := o.Values("create_payout", map[string]any{"inputs": map[string]any{"x": 1}}, env); ok {
 		t.Error("an object of another operation's body is read as an object of values, not as a term")
+	}
+	// only the member inputs of an evaluate, and only an object, is the object of values: another member is a value, and inputs that are a
+	// reference are read as one
+	got, ok = o.Values(EvaluateID, map[string]any{"action": map[string]any{"literal": "pay"}, "inputs": "$input.amount"}, env)
+	if want := map[string]any{"action": "pay", "inputs": 7}; !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("an evaluate's other members: %v %v", got, ok)
 	}
 }
 

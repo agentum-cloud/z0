@@ -80,6 +80,13 @@ func TestAValueAloneBindsAndChecks(t *testing.T) {
 	if k, err := (Value{Kind: Ref, Slot: "input", Field: "nope"}).Check(decl); err == nil || k != "" {
 		t.Errorf("a ref to no field checks: %q %v", k, err)
 	}
+	if k, err := (Value{Kind: Ref, Slot: InputSlot, Field: "c"}).Check(map[string][]Field{ResourceSlot("meter"): nil}, reads.Inputs...); err != nil || k != "decimal" {
+		t.Errorf("a ref to a computed input checks to %q %v, want a decimal", k, err)
+	}
+	var ce *Error
+	if _, err := ParseValue([]byte(`{`)); !errors.As(err, &ce) || len(ce.Faults) != 1 || ce.Faults[0].Code != FaultInvalidJSON {
+		t.Errorf("a value that is no JSON: %v, want its one fault", err)
+	}
 }
 
 // 18.54 item 3: an input the caller gives is {"name", "type"}: a NULL of that kind until it is given, so a check reads its kind (an id is a
@@ -107,12 +114,18 @@ func TestAnInputOfAKind(t *testing.T) {
 	}
 	for doc, field := range map[string]string{
 		`[{"name":"t","type":"nope"}]`:          "/0/type",
+		`[{"name":"t","type":5}]`:               "/0/type",
 		`[{"name":"t","type":"int","value":1}]`: "/0",
 		`[{"name":"t"}]`:                        "/0",
+		`[{"value":1}]`:                         "/0",
 	} {
 		var ce *Error
-		if _, err := ParseInputs([]byte(doc)); !errors.As(err, &ce) || ce.Faults[0].Field != field {
-			t.Errorf("%s: %v, want a fault at %s", doc, err, field)
+		if _, err := ParseInputs([]byte(doc)); !errors.As(err, &ce) || len(ce.Faults) != 1 || ce.Faults[0].Field != field {
+			t.Errorf("%s: %v, want one fault at %s", doc, err, field)
 		}
+	}
+	// a literal an evaluate gives carries its kind too, and is written as its value
+	if b, err := json.Marshal(Input{Name: "n", Value: Value{Kind: Literal, Text: "3", Typ: "int"}}); err != nil || string(b) != `{"name":"n","value":3}` {
+		t.Errorf("a given literal is written as %s %v", b, err)
 	}
 }
