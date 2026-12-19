@@ -110,6 +110,7 @@ func generatedExpr(c *schema.Column) *schema.GeneratedExpr {
 // checkChanges adds to changes a ModifyCheck for each CHECK of own (declared) that have holds under its name with another text: Atlas matches
 // a check by its name alone and never compares the text, so a Check(cond) that changed would stay as it was in the database. Both texts are
 // PostgreSQL's print (normalize), so an equal text is the same check. Atlas plans the change as a drop and an add, in the change of its table.
+// Atlas compares by name only because SchemaDiff gets no schema.DiffNormalized(): with it, Atlas would plan its own ModifyCheck too.
 func checkChanges(have, want *schema.Schema, own map[string]map[string]bool, changes []schema.Change) []schema.Change {
 	for _, wt := range want.Tables {
 		ht, _ := have.Table(wt.Name)
@@ -149,7 +150,7 @@ func modify(changes []schema.Change, t *schema.Table, c schema.Change) []schema.
 }
 
 // setExpression is the change of the expression of a generated column, which Atlas does not plan: PlanChanges writes it as ALTER COLUMN ...
-// SET EXPRESSION (PostgreSQL 17 and later), after Atlas's own statements.
+// SET EXPRESSION (PostgreSQL 17 and later), after Atlas's own statements and before the DROP COLUMNs of its table (dropsAfter).
 type setExpression struct {
 	schema.Change // none: Atlas never sees it
 	exprChange
@@ -162,6 +163,34 @@ func (c setExpression) statement() *migrate.Change {
 		Cmd:     fmt.Sprintf("ALTER TABLE %q ALTER COLUMN %q SET EXPRESSION AS (%s)", c.table, c.column, c.expr),
 		Comment: fmt.Sprintf("set the expression of the generated column %q.%q", c.table, c.column),
 	}
+}
+
+// dropsAfter takes the DROP COLUMNs of each table of set (whose expression is set) out of changes, into late, a change of that table of their
+// own that the plan writes after the SET EXPRESSION (review L4): PostgreSQL refuses to drop a column the old expression reads, and the new
+// one may read a column the table's change adds.
+func dropsAfter(changes []schema.Change, set map[string]bool) (early, late []schema.Change) {
+	for _, c := range changes {
+		m, ok := c.(*schema.ModifyTable)
+		if !ok || !set[m.T.Name] {
+			early = append(early, c)
+			continue
+		}
+		var cols, rest []schema.Change
+		for _, mc := range m.Changes {
+			if _, is := mc.(*schema.DropColumn); is {
+				cols = append(cols, mc)
+			} else {
+				rest = append(rest, mc)
+			}
+		}
+		if len(cols) > 0 {
+			late = append(late, &schema.ModifyTable{T: m.T, Changes: cols})
+		}
+		if m.Changes = rest; len(rest) > 0 {
+			early = append(early, m)
+		}
+	}
+	return early, late
 }
 
 // declared lists, by table, the generated columns ("c <name>") and the CHECKs ("k <name>") rs declares in the grammar (GeneratedAs, Check):

@@ -8,6 +8,7 @@
 package postgres_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -116,6 +117,9 @@ func builtinRows() []fnRow {
 		cannot("split/NULL x, d empty", split(nullLit(), txt(""), dec("1"))),
 		cannot("split/NULL x, n=0", split(nullLit(), txt(","), dec("0"))),
 		cannot("split/NULL n, d empty", split(txt("a"), txt(""), nullLit())),
+		// a delimiter no literal gives (the twin's NULLIF of the delimiter, not of n): a field, whose value differs from n's; an empty one
+		{name: "split/d a field", e: split(txt("a;b"), fld("v_string", s), fld("v_int", model.Int)), want: "b", rec: model.Record{"v_string": ";", "v_int": json.Number("2")}},
+		{name: "split/d an empty field", e: split(txt("a;b"), fld("v_string", s), dec("1")), cannot: true, rec: text("")},
 		// 6. each domain is ANDed into ok, through the terms around it
 		cannot("ok/concat of a failure", builtin(model.FnConcat, s, split(txt("a"), txt(","), dec("0")), txt("x"))),
 		cannot("ok/round of a failure", round(builtin(model.FnLength, d, split(txt("a"), txt(""), dec("1"))), "0")),

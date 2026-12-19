@@ -281,12 +281,14 @@ func (b *FieldBuilder) Generated() *FieldBuilder { b.f.Generated, b.f.Optional =
 
 // GeneratedAs is a Generated field whose value is expr, a value of the condition grammar over the fields of its own record
 // ({"*":[{"ref":"$record.qty"},10]}): a PostgreSQL generated column (GENERATED ALWAYS AS ... STORED), computed by the functions and the
-// arithmetic of a condition, which z0 compiles at start. The field is a String, a Text, an Int or a Decimal of the kind expr computes; expr
+// arithmetic of a condition, which z0 compiles at start. The field is a String, a Text, an Int or a Decimal of the kind expr computes, with
+// no Enum, Pattern, MinLen, MaxLen, Min or Max, of a resource that has a table (not Unstored); expr
 // reads $record.f alone (no request, no now, no read of records, no date), and no Secret, Digest, hint, Generated or system field. A number
 // keeps at most the scale of its column (an Int 0, a Decimal its Scale): a product of two decimals is refused, "wrap it in round(…, S)",
 // since PostgreSQL would round it to store it. A value that cannot be computed (a division by zero) is stored NULL. One form is no SQL:
-// {"fold":[{"ref":"$record.title"}]}, the app's fold of a String field ([WithSearchFold]), which z0 writes with every write of the record.
-// `z0 migrate diff` writes the column and SET EXPRESSION when expr changes; an existing column cannot become one (declare a new field).
+// {"fold":[{"ref":"$record.title"}]}, the app's fold of a String field ([WithSearchFold]), which z0 writes with every write of the record,
+// and which each start writes again on every row where it differs (its field changed, or an existing column became it).
+// `z0 migrate diff` writes the column and SET EXPRESSION when expr changes; an existing column cannot become one of SQL (declare a new field).
 // Experimental.
 func (b *FieldBuilder) GeneratedAs(expr string) *FieldBuilder {
 	b.f.GeneratedAs = expr
@@ -296,8 +298,9 @@ func (b *FieldBuilder) GeneratedAs(expr string) *FieldBuilder {
 // Check is a CHECK constraint of the table, cond a condition of the grammar over the fields of the record ({"field":"qty","gt":0},
 // {"field":"end","gte":{"ref":"$record.start"}}): PostgreSQL refuses a write that makes it FALSE, answered as the 422 of a rule of the
 // database named by the constraint, <plural>_<field>_check. Unknown passes, as in SQL: a NULL field never breaks it. It reads the record
-// alone, as GeneratedAs does, and no Secret field; on a Private resource a field with a Pattern or an Enum has a check already. `z0 migrate
-// diff` adds it with ALTER TABLE, which reads the whole table and fails when a row breaks it. Experimental.
+// alone, as GeneratedAs does, and no Secret field; on a Private resource a field with a Pattern or an Enum has a check already, and an
+// Unstored resource has no table to hold it. `z0 migrate diff` adds it with ALTER TABLE, which reads the whole table and fails when a row
+// breaks it. Its refusal tells the writer whether its condition holds, so a Check should not read a field the app masks. Experimental.
 func (b *FieldBuilder) Check(cond string) *FieldBuilder { b.f.CheckExpr = cond; return b }
 
 // HookSet says the Hook of the resource gives the field its value when a record is created (a key it makes, a number it draws): the

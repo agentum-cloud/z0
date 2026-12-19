@@ -26,13 +26,15 @@ func foldBatch() int {
 	return 500
 }
 
-// BackfillFolds writes the folded text of every row that holds a value of a Search field (or of the field a GeneratedAs fold reads) and no
-// folded text yet: the rows that were
+// BackfillFolds writes the folded text of every row that holds a value of a Search field and no folded text yet: the rows that were
 // there before the column was, which no write has touched. The prefix search is served after it, so a row is never missing from an answer
 // because its text was never folded. It writes only the folded column (not the version, not updated_at), a batch of rows to a
 // transaction, and is run again by every start, which finds nothing to do once it has run: a value always has a folded text (an empty
 // one when the Fold gives nothing), so the rows it leaves are the rows it has not reached. Replicas that start together begin at different
 // ids, and one that writes the same text twice does no harm.
+// A GeneratedAs fold is refolded over every row instead, writing only the rows whose stored value is not the fold of its field (review L3):
+// rules read it as that fold (a get row, $old), and a change no migration sees leaves other values there: its field changed, a plain column
+// (values a client wrote) became the fold, or the app's Fold changed. Each start reads the whole table for it.
 func (s *Store) BackfillFolds(ctx context.Context) error { return s.fold(ctx, "", false) }
 
 // RefoldFolds writes again the folded text of every row of the resource named, the rows that hold a folded text already included: for an app
@@ -71,7 +73,7 @@ func (s *Store) foldTables(ctx context.Context, only string, all bool) error {
 		}
 		for _, f := range t.r.Fields {
 			if f.Search || f.FoldFrom != "" {
-				if err := s.foldField(ctx, t, f, all); err != nil {
+				if err := s.foldField(ctx, t, f, all || f.FoldFrom != ""); err != nil {
 					return err
 				}
 			}
@@ -98,16 +100,17 @@ func (s *Store) foldField(ctx context.Context, t *table, f model.Field, all bool
 }
 
 // foldRange folds the rows with an id after after and up to upTo (a uuid of zeros is no record's): the field into its folded text, or, of a
-// GeneratedAs fold, the field it reads into its own column.
+// GeneratedAs fold, the field it reads into its own column. All, it takes every row whose fold may differ, an empty field whose folded
+// column holds a text included (its fold is NULL, as Values writes it), and writes only those whose fold differs.
 func (s *Store) foldRange(ctx context.Context, t *table, f model.Field, all bool, after, upTo [16]byte) error {
 	fold := t.r.FoldOf()
 	col, folded := `"`+f.Name+`"`, `"`+f.Name+model.FoldSuffix+`"`
 	if f.FoldFrom != "" {
 		col, folded = `"`+f.FoldFrom+`"`, `"`+f.Name+`"`
 	}
-	todo, changed := ` AND `+folded+` IS NULL`, ``
+	todo, changed := ` AND `+col+` IS NOT NULL AND `+folded+` IS NULL`, ``
 	if all {
-		todo, changed = ``, ` AND t.`+folded+` IS DISTINCT FROM v.f`
+		todo, changed = ` AND (`+col+` IS NOT NULL OR `+folded+` IS NOT NULL)`, ` AND t.`+folded+` IS DISTINCT FROM v.f`
 	}
 	n := foldBatch()
 	last := after
@@ -115,20 +118,23 @@ func (s *Store) foldRange(ctx context.Context, t *table, f model.Field, all bool
 		next := last
 		err := s.Do(ctx, func(tx model.Tx) error {
 			q := tx.(*pgTx).q
-			rows, err := q.Query(ctx, `SELECT "id", `+col+` FROM `+t.name+` WHERE `+col+` IS NOT NULL`+todo+` AND "id" > $1 AND "id" <= $2 ORDER BY "id" LIMIT `+strconv.Itoa(n), last, upTo)
+			rows, err := q.Query(ctx, `SELECT "id", `+col+` FROM `+t.name+` WHERE "id" > $1 AND "id" <= $2`+todo+` ORDER BY "id" LIMIT `+strconv.Itoa(n), last, upTo)
 			if err != nil {
 				return err
 			}
 			var ids [][16]byte
-			var texts []string
+			var texts []*string
 			for rows.Next() {
 				var id [16]byte
-				var text string
+				var text *string
 				if err := rows.Scan(&id, &text); err != nil {
 					rows.Close()
 					return err
 				}
-				ids, texts = append(ids, id), append(texts, fold(text))
+				if text != nil {
+					text = new(fold(*text))
+				}
+				ids, texts = append(ids, id), append(texts, text)
 			}
 			rows.Close()
 			if err := rows.Err(); err != nil {

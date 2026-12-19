@@ -247,20 +247,31 @@ func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOptio
 
 func (d concurrent) PlanChanges(ctx context.Context, name string, changes []schema.Change, opts ...migrate.PlanOption) (*migrate.Plan, error) {
 	var sets []*migrate.Change
+	set := map[string]bool{} // the tables whose expression is set
 	changes = slices.DeleteFunc(slices.Clone(changes), func(c schema.Change) bool {
 		s, is := c.(setExpression)
 		if is {
-			sets = append(sets, s.statement())
+			sets, set[s.table] = append(sets, s.statement()), true
 		}
 		return is
 	})
 	deferExclusions(changes)
 	drops := d.fillDefaults(changes)
+	changes, late := dropsAfter(changes, set)
 	p, err := d.Driver.PlanChanges(ctx, name, changes, opts...)
 	if err != nil {
 		return nil, err
 	}
-	p.Changes = append(append(p.Changes, sets...), drops...)
+	p.Changes = append(p.Changes, sets...)
+	if len(late) > 0 {
+		after, err := d.Driver.PlanChanges(ctx, name, late, opts...)
+		if err != nil {
+			return nil, err
+		}
+		p.Changes = append(p.Changes, after.Changes...)
+	}
+	p.Changes = append(p.Changes, drops...)
+	changes = append(changes, late...)
 	for _, c := range p.Changes {
 		if strings.HasPrefix(c.Cmd, "CREATE INDEX CONCURRENTLY") || strings.HasPrefix(c.Cmd, "CREATE UNIQUE INDEX CONCURRENTLY") {
 			p.AddDirectiveOnce("-- atlas:txmode none")

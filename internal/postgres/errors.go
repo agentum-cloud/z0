@@ -68,10 +68,14 @@ func refusal(err error) error {
 		return &model.DatabaseRefusal{Msg: pe.Message, Code: pe.Code, Err: err}
 	case pe.Code == "23514": // the name of the constraint; one with none (a RAISE with that ERRCODE) has the author's message
 		return &model.DatabaseRefusal{Msg: cmp.Or(pe.ConstraintName, pe.Message), Err: err}
-	case pe.Code == "22003": // a number past its column (a generated total past bigint or numeric(p,s)): PostgreSQL's words, which hold no value
-		return &model.DatabaseRefusal{Msg: pe.Message, Err: err}
+	case pe.Code == "22003": // a number past its column (a generated total past bigint or numeric(p,s)): fixed words, since PostgreSQL's
+		// quote the value of a cast of text ('99…9'::bigint in an app's trigger), which may be a row's
+		return &model.DatabaseRefusal{Msg: OutOfRange, Err: err}
 	case pe.Code == "23P01": // an exclusion constraint of the app, still there after the retry: a clash like a unique index's, named by the constraint
 		return model.Conflict([]string{cmp.Or(pe.ConstraintName, pe.TableName, "record")}, err)
 	}
 	return err
 }
+
+// OutOfRange is the words of the refusal of a number out of range of its column (SQLSTATE 22003): they hold no value.
+const OutOfRange = "a number is out of range of its column"

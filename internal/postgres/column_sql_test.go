@@ -6,6 +6,7 @@ package postgres_test
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,14 +90,20 @@ func TestCheckSQLWritesEachKindAsALiteral(t *testing.T) {
 	}
 }
 
-// A number past its column (SQLSTATE 22003: a generated total past numeric(p,s) or bigint) is a DatabaseRefusal in PostgreSQL's words, which
-// hold no value, as a CHECK is; never a 500.
+// A number past its column (SQLSTATE 22003: a generated total past numeric(p,s) or bigint, a cast of a row's text in an app's trigger) is a
+// DatabaseRefusal, as a CHECK is, never a 500; its words are fixed, never PostgreSQL's, which quote the text of a cast (review L1).
 func TestANumberPastItsColumnIsARefusal(t *testing.T) {
 	t.Parallel()
-	pe := &pgconn.PgError{Code: "22003", Message: "numeric field overflow", Detail: "A field with precision 4, scale 0 must round to an absolute value less than 10^4."}
-	dr, ok := errors.AsType[*model.DatabaseRefusal](postgres.Refusal(pe))
-	if !ok || dr.Msg != "numeric field overflow" || !errors.Is(dr, pe) {
-		t.Fatalf("22003: %v, want a DatabaseRefusal of PostgreSQL's message", dr)
+	db := newDB(t, Resources())
+	var n int64
+	err := db.QueryRow(t.Context(), `SELECT '99999999999999999999'::bigint`).Scan(&n)
+	pe, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok || pe.Code != "22003" || !strings.Contains(pe.Message, "99999999999999999999") {
+		t.Fatalf("the cast: %v, want PostgreSQL's 22003 that quotes the text", err)
+	}
+	dr, ok := errors.AsType[*model.DatabaseRefusal](postgres.Refusal(err))
+	if !ok || dr.Msg != postgres.OutOfRange || strings.Contains(dr.Error(), "9999") || !errors.Is(dr, pe) {
+		t.Fatalf("22003: %v, want a DatabaseRefusal of fixed words that hold no value", dr)
 	}
 }
 
@@ -141,7 +148,7 @@ func TestAGeneratedColumnStoresWhatTheGrammarComputes(t *testing.T) {
 		}
 	}
 	_, err = insert("4", "1000", "1", "1.00")
-	if dr, ok := errors.AsType[*model.DatabaseRefusal](err); !ok || dr.Msg != "numeric field overflow" {
+	if dr, ok := errors.AsType[*model.DatabaseRefusal](err); !ok || dr.Msg != postgres.OutOfRange {
 		t.Errorf("a total past numeric(4,2): %v, want the refusal of a number past its column", err)
 	}
 	// the backfill fills a fold the row lacks, the field's own and the Search's; the refold writes them again
@@ -165,8 +172,76 @@ func TestAGeneratedColumnStoresWhatTheGrammarComputes(t *testing.T) {
 	if err := store.RefoldFolds(t.Context(), "line"); err != nil || folds() != "ABC ABC" {
 		t.Errorf("the refold: %v, want ABC in both", err)
 	}
+	exec(`UPDATE lines SET "key" = 'admin', "title_fold" = 'stale'`) // the start refolds a GeneratedAs fold, not a Search's that holds a text
+	if err := store.BackfillFolds(t.Context()); err != nil || folds() != "ABC stale" {
+		t.Errorf("the start: %v %q, want the fold ABC again in key alone", err, folds())
+	}
 	exec(`ALTER TABLE lines DROP COLUMN "key"`) // a fold the walk cannot write is the error of the backfill
 	if err := store.BackfillFolds(t.Context()); err == nil {
 		t.Error("the backfill of a column that is gone said nothing")
+	}
+}
+
+// Review L3 (Seams: the stored value of a GeneratedAs fold is the fold of its field): a change no migration sees leaves other values in the
+// column, so the start refolds every row whose value differs and writes no other. (b) A plain key a user wrote ("admin") becomes the fold of
+// customer; (a) the fold then reads name instead. An empty field folds to NULL.
+func TestTheStartRefoldsAFoldWhoseFieldOrColumnChanged(t *testing.T) {
+	t.Parallel()
+	plain := model.Resource{Name: "tag", Plural: "tags", Fold: strings.ToUpper, Fields: []model.Field{
+		{Name: "customer", Type: model.String, Optional: true}, {Name: "name", Type: model.String, Optional: true},
+		{Name: "key", Type: model.String, Optional: true}}}
+	foldOf := func(field string) []model.Resource {
+		r := plain
+		r.Fields = slices.Clone(plain.Fields)
+		r.Fields[2].Generated, r.Fields[2].GeneratedAs, r.Fields[2].FoldFrom = true, "x", field
+		return model.Link([]model.Resource{r})
+	}
+	pool := newDB(t, model.Link([]model.Resource{plain}))
+	open := func(rs []model.Resource) *postgres.Store {
+		s, err := postgres.New(t.Context(), pool, rs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	written := open(model.Link([]model.Resource{plain}))
+	ids := []string{"ffffffff-ffff-4fff-bfff-fffffffffff1", "ffffffff-ffff-4fff-bfff-fffffffffff2", "ffffffff-ffff-4fff-bfff-fffffffffff3"}
+	for i, rec := range []model.Record{{"customer": "bo", "name": "ann", "key": "admin"}, {"name": "cy", "key": "admin"}, {"customer": "di", "key": "DI"}} {
+		rec["id"] = ids[i]
+		if err := written.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("tag", model.StampCreate(rec, model.Stamp{})) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys := func() (out []string, xmins []string) {
+		for _, id := range ids {
+			var k *string
+			var x string
+			if err := pool.QueryRow(t.Context(), `SELECT "key", xmin::text FROM tags WHERE id = $1`, id).Scan(&k, &x); err != nil {
+				t.Fatal(err)
+			}
+			v := "NULL"
+			if k != nil {
+				v = *k
+			}
+			out, xmins = append(out, v), append(xmins, x)
+		}
+		return out, xmins
+	}
+	_, before := keys()
+	if err := open(foldOf("customer")).BackfillFolds(t.Context()); err != nil { // (b)
+		t.Fatal(err)
+	}
+	got, after := keys()
+	if want := []string{"BO", "NULL", "DI"}; !slices.Equal(got, want) {
+		t.Errorf("a plain key become the fold of customer: %v, want %v", got, want)
+	}
+	if after[2] != before[2] || after[0] == before[0] {
+		t.Errorf("the rows written: xmin %v then %v, want the first two and never the third, whose key was its fold already", before, after)
+	}
+	if err := open(foldOf("name")).BackfillFolds(t.Context()); err != nil { // (a)
+		t.Fatal(err)
+	}
+	if got, _ := keys(); !slices.Equal(got, []string{"ANN", "CY", "NULL"}) {
+		t.Errorf("the fold of name in place of customer's: %v, want ANN CY NULL", got)
 	}
 }

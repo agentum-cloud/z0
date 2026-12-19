@@ -25,6 +25,10 @@ func exprs(rs []model.Resource, wheres map[string]where) []error {
 			fault := func(what string, err error) {
 				errs = append(errs, wheres[r.Name].at(f.Name, fmt.Sprintf("resource %q: field %q: %s: %v", r.Name, f.Name, what, err)))
 			}
+			if (f.GeneratedAs != "" || f.CheckExpr != "") && (r.Unstored || r.ReadOnly) { // never compiled, else dropped with the table
+				fault("GeneratedAs or Check", errors.New("the resource has no table (Unstored or ReadOnly) to hold the column or the constraint"))
+				continue
+			}
 			if f.GeneratedAs != "" {
 				if err := generatedAs(r, f); err != nil {
 					fault("GeneratedAs", err)

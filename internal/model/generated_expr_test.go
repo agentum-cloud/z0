@@ -76,3 +76,27 @@ func TestAGeneratedAsFieldOfAnotherTypeIsRefused(t *testing.T) {
 		t.Errorf("a Generated Bool with no expression: %v", err)
 	}
 }
+
+// A GeneratedAs field declares nothing z0 checks on a written value alone (review L2): PostgreSQL would store a computed value that an Enum,
+// a Pattern, a length or a bound refuses, which OpenAPI and a row's enum check would still say cannot be.
+func TestAGeneratedAsFieldHasNoBoundOfAWrittenValue(t *testing.T) {
+	t.Parallel()
+	five := int64(5)
+	for name, f := range map[string]Field{
+		"an Enum":   {Name: "g", Type: String, Enum: []string{"x", "y"}},
+		"a Pattern": {Name: "g", Type: String, Pattern: "[0-9]+"},
+		"a MaxLen":  {Name: "g", Type: String, MaxLength: 3},
+		"a MinLen":  {Name: "g", Type: Text, MinLength: 3},
+		"a Min":     {Name: "g", Type: Int, Min: &five},
+		"a Max":     {Name: "g", Type: Int, Max: &five},
+	} {
+		f.Optional, f.Generated, f.GeneratedAs = true, true, "x"
+		if err := f.valueGiverFault(); err == nil || !strings.Contains(err.Error(), "no Enum, Pattern, MinLen, MaxLen, Min or Max") {
+			t.Errorf("%s: %v, want it refused", name, err)
+		}
+		f.GeneratedAs = "" // a value the database gives by its own means (a trigger) keeps them
+		if err := f.valueGiverFault(); err != nil {
+			t.Errorf("%s of a Generated field with no expression: %v", name, err)
+		}
+	}
+}

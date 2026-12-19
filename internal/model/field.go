@@ -329,6 +329,10 @@ func (f Field) valueGiverFault() error {
 		return fmt.Errorf("a GeneratedAs field is a String, a Text, an Int or a Decimal: the grammar computes no other kind, and a value z0 " +
 			"normalizes in Go (an Email, a Domain) would skip it")
 	}
+	if f.GeneratedAs != "" && (f.Enum != nil || f.Pattern != "" || f.MinLength != 0 || f.MaxLength != 0 || f.Min != nil || f.Max != nil) {
+		return fmt.Errorf("a GeneratedAs field has no Enum, Pattern, MinLen, MaxLen, Min or Max: z0 checks them on a value a body writes, and " +
+			"PostgreSQL would store a computed value they refuse (declare a Check on the fields it reads)")
+	}
 	return nil
 }
 

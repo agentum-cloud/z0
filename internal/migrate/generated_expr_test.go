@@ -142,6 +142,32 @@ func TestAChangedCheckGoesToItsTable(t *testing.T) {
 	}
 }
 
+// Review L4: total = qty * price becomes qty * 10 while price is dropped. PostgreSQL refuses to drop a column the old expression reads, so
+// the file sets the expression before it drops price, and the next diff replays it on PostgreSQL.
+func TestASetExpressionComesBeforeTheDropOfAColumnTheOldOneRead(t *testing.T) {
+	t.Parallel()
+	_, devURL := scratch(t)
+	cfg := migrate.Config{Dir: t.TempDir(), DevURL: devURL}
+	ctx := context.Background()
+	priced := exprSales(`("qty"::numeric * "price"::numeric)`)
+	priced[0].Fields = append(priced[0].Fields, model.Field{Name: "price", Type: model.Int})
+	if _, err := migrate.Diff(ctx, cfg, priced, "a_sales"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := migrate.Diff(ctx, cfg, exprSales(totalTimes10), "no_price")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := fileOf(t, cfg, f)
+	set, drop := strings.Index(text, `ALTER COLUMN "total" SET EXPRESSION`), strings.Index(text, `DROP COLUMN "price"`)
+	if set < 0 || drop < set {
+		t.Fatalf("the file: %s, want the SET EXPRESSION before the DROP COLUMN of price", text)
+	}
+	if again, err := migrate.Diff(ctx, cfg, exprSales(totalTimes10), "again"); err != nil || again != "" {
+		t.Fatalf("the replay: %q %v, want the file run and nothing left to write", again, err)
+	}
+}
+
 // T10: a column that exists plain cannot become a generated one: the diff is refused with what to do, and the drift check says it.
 func TestAPlainColumnCannotBecomeGenerated(t *testing.T) {
 	t.Parallel()

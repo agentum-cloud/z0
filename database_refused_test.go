@@ -52,6 +52,7 @@ ALTER TABLE postings ADD CONSTRAINT amount_small CHECK (amount < 1000000);
 CREATE FUNCTION postings_extra() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
   IF NEW.amount = 777 THEN RAISE EXCEPTION 'seven is refused' USING DETAIL = NEW.pin, HINT = NEW.pin; END IF;
   IF NEW.amount = 666 THEN RAISE EXCEPTION 'broken' USING ERRCODE = 'XX000', DETAIL = NEW.pin; END IF;
+  IF NEW.amount = 888 THEN PERFORM ('9999999999999999999' || NEW.account)::bigint; END IF;
   RETURN NEW; END $$;
 CREATE TRIGGER postings_extra BEFORE INSERT OR UPDATE ON postings FOR EACH ROW EXECUTE FUNCTION postings_extra();
 CREATE FUNCTION postings_balanced() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
@@ -123,6 +124,10 @@ func TestADatabaseRefusalIsA422(t *testing.T) {
 	refused("a CHECK on the table, its Detail is the row", c, b, "amount_small")
 	c, b = rawSend(t, "POST", url+"/postings", posting(1, 202601, 777))
 	refused("a message with a Detail and a Hint", c, b, "seven is refused")
+	c, b = rawSend(t, "POST", url+"/postings", posting(1, 202601, 888)) // PostgreSQL's words quote the text: '99999999999999999991'
+	if refused("a cast of a text out of range", c, b, "a number is out of range of its column"); strings.Contains(b, "9999") {
+		t.Errorf("the answer to a cast out of range echoes the text: %s", b)
+	}
 
 	c, b = rawSend(t, "POST", url+"/postings", posting(1, 202601, 555))
 	refused("a deferred constraint trigger, at COMMIT", c, b, "the ledger does not balance")

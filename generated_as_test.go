@@ -120,7 +120,7 @@ func TestAGeneratedExprIsStoredAndAnswered(t *testing.T) {
 	if c, b := asUser(a, "ann", "POST", "/levies", `{"customer":"Bo","qty":2,"price":"-1.00"}`); c != 422 || !strings.Contains(b, "levies_price_check") {
 		t.Errorf("a price the Check refuses: %d %s, want the 422 of the database's rule", c, b)
 	}
-	if c, b := asUser(a, "ann", "POST", "/levies", `{"customer":"Bo","qty":10000,"price":"1.00"}`); c != 422 || !strings.Contains(b, "numeric field overflow") {
+	if c, b := asUser(a, "ann", "POST", "/levies", `{"customer":"Bo","qty":10000,"price":"1.00"}`); c != 422 || !strings.Contains(b, "a number is out of range of its column") {
 		t.Errorf("an amount past numeric(6,2): %d %s, want the 422 of a number past its column", c, b)
 	}
 }
@@ -272,6 +272,11 @@ func TestAGeneratedAsOrCheckThatPostgreSQLCannotKeepIsRefusedAtBuild(t *testing.
 		"a field plus a division":           {Decimal("g", 10, 2).GeneratedAs(`{"+":[{"ref":"$record.q"},{"/":[{"ref":"$record.p"},3]}]}`), "any number of digits"},
 		"a min of a product":                {Decimal("g", 10, 2).GeneratedAs(`{"min":[{"ref":"$record.p"},{"*":[{"ref":"$record.p"},{"ref":"$record.q"}]}]}`), "round(…, 2)"},
 		"an abs of a division":              {Decimal("g", 10, 2).GeneratedAs(`{"abs":[{"/":[{"ref":"$record.p"},3]}]}`), "round(…, 2)"},
+		"an Enum":                           {Enum("g").Values("x", "y").GeneratedAs(`{"concat":[{"ref":"$record.a"},"z"]}`), "no Enum, Pattern"},
+		"a Pattern":                         {String("g").Pattern("[0-9]+").GeneratedAs(`{"ref":"$record.a"}`), "no Enum, Pattern"},
+		"a MaxLen":                          {String("g").MaxLen(3).GeneratedAs(`{"concat":[{"ref":"$record.a"},"zzzz"]}`), "no Enum, Pattern"},
+		"a Min":                             {Int("g").Min(0).GeneratedAs(`{"ref":"$record.n"}`), "no Enum, Pattern"},
+		"a Max":                             {Int("g").Max(9).GeneratedAs(`{"ref":"$record.n"}`), "no Enum, Pattern"},
 		"a Check of the actor":              {Int("g").Check(`{"field":"$actor.id","eq":"x"}`), "no $record.f"},
 		"a Check of nothing":                {Int("g").Check(`{"field":"g","eq":{"/":[1,0]}}`), "tests no field"},
 		"a Check that does not parse":       {Int("g").Check(`{"field":"g"}`), "Check: condition: missing_operator"},
@@ -326,5 +331,34 @@ func TestACheckOnAPrivatePatternFieldIsRefused(t *testing.T) {
 	}
 	if _, err := resources([]Interface{privFree{}}); err != nil {
 		t.Errorf("a Check of a Private field with no Pattern or Enum: %v", err)
+	}
+}
+
+// genUnstored and genView are genBad with no table: an Unstored resource and a view (ReadOnly).
+type genUnstored struct{ genBad }
+
+func (genUnstored) Unstored() bool { return true }
+
+type genView struct{ genBad }
+
+func (genView) readOnly() bool { return true }
+
+// A resource with no table holds no generated column and no CHECK (review L2): GeneratedAs and Check are refused on an Unstored resource and
+// on a view, never compiled and then dropped with the table.
+func TestAGeneratedAsOrCheckOfAResourceWithNoTableIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, f := range map[string]Field{
+		"GeneratedAs": Int("g").GeneratedAs(`{"*":[{"ref":"$record.n"},2]}`),
+		"Check":       Int("g").Check(`{"field":"g","gt":0}`),
+	} {
+		fs := []Field{Int("n"), f}
+		for kind, s := range map[string]Interface{"Unstored": genUnstored{genBad{fs: fs}}, "ReadOnly": genView{genBad{fs: fs}}} {
+			if _, err := resources([]Interface{s}); err == nil || !strings.Contains(err.Error(), `field "g"`) || !strings.Contains(err.Error(), "has no table") {
+				t.Errorf("%s on %s: %v, want it refused", name, kind, err)
+			}
+		}
+		if _, err := resources([]Interface{genBad{fs: fs}}); err != nil {
+			t.Errorf("%s on a stored resource: %v", name, err)
+		}
 	}
 }
