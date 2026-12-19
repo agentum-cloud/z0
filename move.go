@@ -67,7 +67,8 @@ func (m Action) Input(fields ...string) Action {
 	return m
 }
 
-// HighImpact marks an action that pays, deletes or sends outside; the flag is for the code that activates and approves, which reads it.
+// HighImpact marks an action that pays, deletes or sends outside. It labels the action (the catalogue's Effect: OpenAPI, the controls and
+// /batch) and feeds the save warning person_not_direct; no permission reads it: an action that needs a person or a vote says so by a row.
 func (m Action) HighImpact() Action { m.m.HighImpact = true; return m }
 
 // Comment describes the action in words, for people and agents: it is the description of its operation in OpenAPI and in the catalogue. It is

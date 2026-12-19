@@ -494,6 +494,27 @@ func TestOnePerRecordOfAnEngineRunIsTheFlows(t *testing.T) {
 	})
 }
 
+// RT106 item 4b (G4): a flow whose trigger is core's approval.create starts its run when a vote is made, as for an app's resource: the run holds
+// the vote as its record and its input, started by the voter, and ends. An AI employee's module wakes a task on a vote this way.
+// Law: FlowTrigger.activated_then_fires
+func TestAVoteStartsTheFlowOfApprovalCreate(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{Refund{}}, append([]Option{withOpenFlowRules(), asAnnUnlessOwner}, seedTables(openTables()...)...)...)
+		fid, vid := w.flow("on-vote", trigDef(`{"type":"approval.create"}`, "1s"))
+		w.activateVersion(vid)
+		req := w.make("/approval_requests", `{"operation":"create_refund","input":{"amount":5},"expires_at":"`+inAnHour()+`"}`)
+		vote := w.make("/approvals", `{"approval_request_id":"`+req+`","verdict":"approve"}`)
+		run := w.waitRuns(fid, 1)[0]
+		if in, _ := run["input"].(map[string]any); run["record_id"] != vote || run["started_by"] != "ann" || in["id"] != vote || in["approval_request_id"] != req {
+			t.Fatalf("the run of the vote: %v", run)
+		}
+		if got := w.ends(run["id"].(string)); got != fl.RunDone {
+			t.Errorf("the run is %s", got)
+		}
+	})
+}
+
 // TestMoreThan200VersionsOfAnEventTypeAreAllRead: the versions in force of one event type are read page by page, never cut at one page: with 201 of
 // them, the newest still makes its run.
 func TestMoreThan200VersionsOfAnEventTypeAreAllRead(t *testing.T) {

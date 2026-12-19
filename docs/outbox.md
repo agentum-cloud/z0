@@ -371,9 +371,9 @@ patch task
 ## What it does not do
 
 - **No exactly once at the provider**, only at least once: the key of each step is yours to keep.
-- **No delivery per consumer.** Several handlers share one message: it is delivered when all of them return nil, so a handler
-  that keeps failing keeps the others receiving that message again (see "Several handlers"). A consumer that must not be held
-  back by another is a second program on the same table. A nil `h` is refused: `New` returns an error and `Run` exits 2.
+- **No consumer outside the app.** Each handler of the app has its own row of a write and its own retries, so one that keeps
+  failing holds back no other (see "Several handlers"). A consumer that is not a handler of the app is a second program on the
+  same table. A nil `h` is refused: `New` returns an error and `Run` exits 2.
 - **No throughput beyond the database's.** Each delivery is two short transactions (its share of a claim, its end). A handler
   whose `h` waits on the network is bounded by `Runners` over its wait: 1,000 messages of an `h` that takes a second, with
   `Runners: 256`, are delivered in about 4 s on one instance, through a pool of 4 connections. Measured with one delivery at a time

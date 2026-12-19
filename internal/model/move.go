@@ -26,7 +26,7 @@ var ReservedMoves = append(func() (out []string) {
 
 // Move is a named step of an Enum field: the write that sets Field to To on a record whose value is one of From (any value but To
 // when Any, which takes To from the body). Input names the fields the same write may set with it. HighImpact is the flag a move
-// that pays, deletes or sends outside carries, for the code that activates and approves (the catalogue's hi).
+// that pays, deletes or sends outside carries: the catalogue's Effect labels it, and no permission reads it.
 type Move struct {
 	Name, Field, To string
 	From            []string
