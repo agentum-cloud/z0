@@ -200,12 +200,16 @@ func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	current, next := asString(b["current"]), asString(b["new"])
-	if !m.passwordOK(r.Context(), next) {
+	if !m.passwordOK(r.Context(), next, "") { // the address is read by reauth: its word is judged after it
 		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(r.Context()), 0)
 		return
 	}
 	c, ok := m.reauth(w, r, "password", p, tokenID, current)
 	if !ok {
+		return
+	}
+	if !m.passwordOK(r.Context(), next, c.email) {
+		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(r.Context()), 0)
 		return
 	}
 	hash, err := m.hash.make(r.Context(), next) // before the transaction: it can run many times

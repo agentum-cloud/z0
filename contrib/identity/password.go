@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -11,6 +12,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -55,7 +58,7 @@ var commonPasswords string
 // passwordRuleFmt is the one text of the rule of a new password, with its floor (characters) and its ceiling (bytes); passwordSizeRule is the
 // text of a password presented to be matched, which only has the two sizes.
 const (
-	passwordRuleFmt = "the password must be at least %d characters, at most %d bytes and not a common one"
+	passwordRuleFmt = "the password must be at least %d characters, at most %d bytes, not a common one and not the name of the address or the host of the site"
 	passwordSizeFmt = "the password must be %d to %d bytes"
 )
 
@@ -203,9 +206,24 @@ func (h *hasher) check(ctx context.Context, password, stored string) (ok, rehash
 	return ok, ok && !p.current(), nil
 }
 
-// passwordOK says p may become a password under identity.password.min_length.
-func (m *Module) passwordOK(ctx context.Context, p string) bool {
-	return passwordAtLeast(p, m.acct.passwordMin.Get(ctx))
+// passwordOK says p may become the password of the user of the address email under identity.password.min_length: long enough, not a common
+// one, and none of [Module.contextWords]. An email of "" (not known yet) leaves out the address's word only.
+func (m *Module) passwordOK(ctx context.Context, p, email string) bool {
+	return passwordAtLeast(p, m.acct.passwordMin.Get(ctx)) && !slices.ContainsFunc(m.contextWords(email), func(w string) bool { return strings.EqualFold(p, w) })
+}
+
+// contextWords are the words of its context a new password may not be, compared after case folding (ASVS V6.1.2 and V6.2.11): the local part of
+// the user's address and the host of the module's address (the issuer; without the provider, Config.Resource, as for the passkey party). The list is
+// these two, fixed and written in docs/identity.md ("Security notes"); it is not a setting.
+func (m *Module) contextWords(email string) []string {
+	var words []string
+	if at := strings.LastIndexByte(email, '@'); at > 0 {
+		words = append(words, email[:at])
+	}
+	if u, err := url.Parse(cmp.Or(m.cfg.Issuer, m.cfg.Resource)); err == nil && u.Hostname() != "" {
+		words = append(words, u.Hostname())
+	}
+	return words
 }
 
 // passwordRule is the refusal text of passwordOK.

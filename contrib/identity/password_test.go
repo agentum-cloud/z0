@@ -236,6 +236,29 @@ func TestPasswordBounds(t *testing.T) {
 	}
 }
 
+// The words of a password's context (ASVS V6.1.2, V6.2.11) are the local part of the address and the host of the module's address: the issuer's
+// when there is one (no port, no path), else Config.Resource's. The routes are TestANewPasswordIsNoWordOfItsContext_Spec_ASVS_6_1_2_and_6_2_11.
+func TestTheContextWordsOfAPassword_Spec_ASVS_6_1_2(t *testing.T) {
+	t.Parallel()
+	provider := &Module{cfg: Config{Resource: "https://api.example.com", Issuer: "https://ID.example.com:8443/tenant"}}
+	plain := &Module{cfg: Config{Resource: "https://api.example.com"}}
+	for _, tc := range []struct {
+		m     *Module
+		email string
+		want  []string
+	}{
+		{provider, "Ann.Lee+x@Example.com", []string{"Ann.Lee+x", "ID.example.com"}},
+		{provider, "a@b@example.com", []string{"a@b", "ID.example.com"}},
+		{provider, "", []string{"ID.example.com"}},
+		{plain, "ann@example.com", []string{"ann", "api.example.com"}},
+		{plain, "@example.com", []string{"api.example.com"}},
+	} {
+		if got := tc.m.contextWords(tc.email); !slices.Equal(got, tc.want) {
+			t.Errorf("%q, issuer %q: %q, want %q", tc.email, tc.m.cfg.Issuer, got, tc.want)
+		}
+	}
+}
+
 // The three answers an attacker can compare: a wrong password, an unknown email, a user with no password row, a disabled user. Same
 // status, same body; the time stays in one class because the hash runs for all of them.
 func TestLoginAnswersAreAlike(t *testing.T) {

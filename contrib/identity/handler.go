@@ -90,7 +90,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if s.Password != "" && !m.passwordOK(ctx, s.Password) { // before the address is looked at: the answer says nothing about it
+	if s.Password != "" && !m.passwordOK(ctx, s.Password, s.Email) { // before the address is looked at: the answer says nothing about it
 		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(ctx), 0)
 		return
 	}

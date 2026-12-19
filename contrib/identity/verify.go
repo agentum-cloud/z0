@@ -97,7 +97,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 	case reset != (b.Password != nil): // the one rule of the body that a member alone cannot say
 		problem(w, http.StatusBadRequest, "invalid_record", "a password is for a reset only, and a reset needs one", 0)
 		return
-	case reset && !m.passwordOK(r.Context(), *b.Password): // before the code is judged: it stays good for a better password
+	case reset && !m.passwordOK(r.Context(), *b.Password, b.Email): // before the code is judged: it stays good for a better password
 		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(r.Context()), 0)
 		return
 	}
