@@ -101,7 +101,9 @@ type holdKey struct{}
 
 // WithHold is ctx with a test's seam f: the Hook of a create of a step or a wait calls it after its read of the other table and before the
 // write, in the write's own transaction, on each try, so a test holds a drive there while another commits. No code of z0 sets it.
-func WithHold(ctx context.Context, f func()) context.Context { return context.WithValue(ctx, holdKey{}, f) }
+func WithHold(ctx context.Context, f func()) context.Context {
+	return context.WithValue(ctx, holdKey{}, f)
+}
 
 func hold(ctx context.Context) {
 	if f, _ := ctx.Value(holdKey{}).(func()); f != nil {
