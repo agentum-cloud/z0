@@ -184,6 +184,44 @@ func TestVerifyAsksTheClientAgain(t *testing.T) {
 	}
 }
 
+// Law: Accounts.account_through_admitted_door. Review M1 of W6-AF3: the prune keeps the code that holds the client of a sign-up while its user is
+// unverified, so a code sent again after the sign-up's own one expired and was pruned still copies the client, and a client closed since the sign-up
+// still refuses the verify (401).
+func TestAResendAfterThePruneStillAsksTheClient(t *testing.T) {
+	t.Parallel()
+	r := newProviderInviteRig(t)
+	addModeClient(t, r.pool, "m-pruned", "open")
+	const email = "carol@example.com"
+	if c, out := r.signupVia(t, email, "m-pruned"); c != 202 {
+		t.Fatalf("the sign-up with a password: %d %v", c, out)
+	}
+	r.mails.next(t)
+	if c, out := r.patchClient(t, "m-pruned", `{"signup":"closed"}`); c != 200 {
+		t.Fatalf("the patch to closed: %d %v", c, out)
+	}
+	ctx := context.Background()
+	if _, err := r.pool.Exec(ctx, `UPDATE otp SET created_at = created_at - interval '2 hours', expires_at = now() - interval '1 hour' WHERE email = $1`, email); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Prune(r.app.Context(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND signup_client = 'm-pruned'`); n != 1 {
+		t.Fatalf("%d codes holding the sign-up's client after the prune, want the one kept", n)
+	}
+	c, out, _ := r.do(t, "POST", "/auth/otp", "", jsonOf(map[string]string{"email": email, "purpose": "verify"}))
+	if c != 202 {
+		t.Fatalf("the resend: %d %v", c, out)
+	}
+	code := r.mails.next(t).Code
+	if c, ans := r.prove(t, s(out, "challenge"), email, "verify", code, ""); c != 401 {
+		t.Errorf("the verify of a code sent again after the prune, the client closed: %d %v, want 401", c, ans)
+	}
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+email+`' AND email_verified_at IS NULL`); n != 1 {
+		t.Error("the refused verify verified the address")
+	}
+}
+
 // Law: Accounts.door_names_new_account. A code sent again (POST /otp, purpose verify) proves the address and nothing else: it carries no pair, so the
 // account it verifies is linked to nobody. A pair kept for a resend would let anyone who signed up with another person's address and his own proof
 // link his sign-in to the account the owner then verifies (the pre-hijack that markVerified ends for a password).

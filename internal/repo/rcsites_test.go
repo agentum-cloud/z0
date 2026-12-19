@@ -41,6 +41,7 @@ var rcSites = map[string]string{
 	"contrib/identity/logout.go: signOut":            "TestALogoutRacingAnEndOfTheSessionEndsItOnce",
 	"contrib/identity/authorize.go: storeRequest":    "TestAuthRequestIsReadByDigestOrByThePruneOnly",
 	"contrib/identity/browser.go: browser":           "TestATouchBlockedByAnEndWritesNothing",         // the touch of a browser session
+	"contrib/identity/session.go: pruneCodes":        "TestThePruneOfCodesRunsAtReadCommitted",        // the prune's delete of expired codes
 	"contrib/identity/throttle.go: (package)":        "TestNoSerializableTransactionReadsTheAttempts", // attemptTx: the three writes of attempt
 }
 

@@ -124,10 +124,12 @@ func instant(tx z0.Tx) string { return stamp(z0.At(tx.Context())) }
 // grant of the user, so that the verifier of a key (which refuses a key made at or before the stamp) and the readers of a grant (which use a grant only
 // when it is newer than the stamp) stop everything of the user that the commit has, whatever the clock of the replica that made it. They are read through
 // the Do's own transaction: a mint or a consent that commits in between makes a cycle of SERIALIZABLE and one of the two aborts and runs again. A module
-// that is no provider has no grants table.
+// that is no provider has no grants table. The stamp only rises (Offboard: no path lowers credentials_changed_at): it is also above the stamp it
+// replaces, read in the same statement, so a stamp that a replica whose clock led set ahead of this instant is never lowered (review P1 of W6-AF3).
 func (m *Module) credentialsStamp(ctx context.Context, db queryer, userID string) (string, error) {
 	var at time.Time
-	err := db.QueryRow(ctx, `SELECT greatest($2::timestamptz, identity.issued_max($1::uuid)) + interval '1 microsecond'`, userID, z0.At(ctx)).Scan(&at)
+	err := db.QueryRow(ctx, `SELECT greatest($2::timestamptz, identity.issued_max($1::uuid), (SELECT credentials_changed_at FROM users WHERE id = $1::uuid))
+		+ interval '1 microsecond'`, userID, z0.At(ctx)).Scan(&at)
 	return stamp(at), err
 }
 

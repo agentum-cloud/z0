@@ -7,7 +7,10 @@ import (
 	"context"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // W6-AF3 (PRIVACY-1): the hourly prune deletes the codes of a mail that have expired, used or not, of a user or of none. A code of no user holds
@@ -71,6 +74,93 @@ func TestAnExpiredCodeOfAUserGoesAndTheNextMarkIsStillAboveEveryRowLeft(t *testi
 	if n := countWhere(t, pool, "users", `id = $1 AND sessions_valid_after >= $2::timestamptz AND sessions_valid_after > identity.issued_max(id)
 		AND sessions_valid_after > (SELECT max(created_at) FROM otp WHERE user_id = $1)`, uid, first); n != 1 {
 		t.Error("the next mark is below the first one or below a row left of the user")
+	}
+}
+
+// clientCode is putCode of a sign-up through the client: the code holds signup_client, which a resend of a verify copies.
+func clientCode(t *testing.T, pool *pgxpool.Pool, user any, email, client, created, expires string) (id string) {
+	t.Helper()
+	id = putCode(t, pool, user, email, created, expires)
+	exec(t, pool, `UPDATE otp SET purpose = 'verify', signup_client = $2 WHERE id = $1`, id, client)
+	return id
+}
+
+// Review M1 of W6-AF3: of the expired codes, the prune keeps the newest one that holds a sign-up's client while its user is live and unverified
+// (a resend copies the client from it), and deletes the rest: the older codes of that client, a code of that user with no client, and every code of a
+// verified or a deleted user, a client's included.
+func TestThePruneKeepsTheNewestClientCodeOfAnUnverifiedUserOnly(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, nil)
+	m := newModule(t, pool, nil)
+	unverified := signed(t, m, "ann@example.com", goodPassword, false)
+	verified := signed(t, m, "bob@example.com", goodPassword, true)
+	deleted := signed(t, m, "cat@example.com", goodPassword, false)
+	older := clientCode(t, pool, unverified, "ann@example.com", "m-door", "now() - interval '3 hours'", "now() - interval '2 hours'")
+	newest := clientCode(t, pool, unverified, "ann@example.com", "m-door", "now() - interval '2 hours'", "now() - interval '1 hour'")
+	plain := putCode(t, pool, unverified, "ann@example.com", "now() - interval '1 hour'", "now() - interval '1 minute'")
+	ofVerified := clientCode(t, pool, verified, "bob@example.com", "m-door", "now() - interval '2 hours'", "now() - interval '1 hour'")
+	ofDeleted := clientCode(t, pool, deleted, "cat@example.com", "m-door", "now() - interval '2 hours'", "now() - interval '1 hour'")
+	exec(t, pool, `UPDATE users SET deleted_at = now() WHERE id = $1`, deleted)
+	if _, err := m.prune(appCtx(m)); err != nil {
+		t.Fatal(err)
+	}
+	for what, c := range map[string]struct {
+		id   string
+		kept bool
+	}{
+		"the newest client code of an unverified user": {newest, true},
+		"an older client code of that user":            {older, false},
+		"a code of that user with no client":           {plain, false},
+		"a client code of a verified user":             {ofVerified, false},
+		"a client code of a deleted user":              {ofDeleted, false},
+	} {
+		if got := countWhere(t, pool, "otp", "id = $1", c.id) == 1; got != c.kept {
+			t.Errorf("%s: kept %v after the prune, want %v", what, got, c.kept)
+		}
+	}
+}
+
+// Review L1 of W6-AF3: the prune's delete of the codes runs at READ COMMITTED, named by its own BEGIN where the database's default is serializable
+// (a trigger notes the level of every delete of otp). At SERIALIZABLE its scan of the table took a relation-wide SIRead lock, so any send, sign-up,
+// judge or change of a code could be aborted (40001) by the hourly prune for nothing; the delete is one statement, which EvalPlanQual keeps sound
+// (pruneCodes).
+func TestThePruneOfCodesRunsAtReadCommitted(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the test changes a setting of the database and adds a trigger
+	pool := newDB(t, nil)
+	m := newModule(t, pool, nil)
+	ctx := context.Background()
+	putCode(t, pool, nil, "stranger@example.org", "now() - interval '11 minutes'", "now() - interval '1 minute'")
+	for _, q := range []string{
+		`DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET default_transaction_isolation = serializable', current_database()); END $$`,
+		`CREATE TABLE identity.iso_log (op text, iso text)`,
+		`CREATE FUNCTION identity.iso_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			INSERT INTO identity.iso_log VALUES (TG_OP, current_setting('transaction_isolation')); RETURN NULL; END $$`,
+		`CREATE TRIGGER iso_note AFTER DELETE ON otp FOR EACH ROW EXECUTE FUNCTION identity.iso_note()`,
+	} {
+		exec(t, m.pool, q)
+	}
+	m.pool.Reset() // the new connections take the database's default
+	var def string
+	if err := m.pool.QueryRow(ctx, `SHOW default_transaction_isolation`).Scan(&def); err != nil || def != "serializable" {
+		t.Fatalf("the control: the connections' default_transaction_isolation is %q (%v), want serializable", def, err)
+	}
+	if _, err := m.prune(appCtx(m)); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := m.pool.Query(ctx, `SELECT op, iso FROM identity.iso_log`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ Op, Iso string }])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ops) != 1 {
+		t.Fatalf("%d deletes of otp noted, want the one expired code", len(ops))
+	}
+	if ops[0].Iso != "read committed" {
+		t.Errorf("the prune's delete of a code ran at %s, want read committed", ops[0].Iso)
 	}
 }
 

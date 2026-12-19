@@ -616,7 +616,7 @@ func revokeClientTokens(ctx context.Context, tx pgx.Tx, userID string) error {
 const pruneBudget = startupBudget
 
 // prune is the module's job, the Plugin.Prune of the app's hourly loop (core calls it on every instance, with the context of the app): it ends
-// (soft-deletes) the tokens that have expired, found by their expiry (an index), deletes the authorization requests that have expired (consumed or not), the digests of the proofs of a door that have ended, the codes of a mail that have expired, and deletes the keys that have expired or that a change of their owner's credentials left, the session records whose family has lapsed,
+// (soft-deletes) the tokens that have expired, found by their expiry (an index), deletes the authorization requests that have expired (consumed or not), the digests of the proofs of a door that have ended, the codes of a mail that have expired (at READ COMMITTED; not the one a resend of an unverified user's sign-up copies its client from, codesToPrune), and deletes the keys that have expired or that a change of their owner's credentials left, the session records whose family has lapsed,
 // and the registered clients nobody uses (as the module, through the engine, see pruneKeys and pruneClients; the rows stay, soft-deleted), erases the
 // client metadata documents nothing stands on (deadDocuments: the cache's garbage, removed at once), one
 // statement for each table of the module and one transaction for each resource, and returns how many; the
@@ -648,11 +648,6 @@ func (m *Module) prune(ctx context.Context) (total int64, err error) {
 		{"proofs", `DELETE FROM proof_used WHERE expires_at <= now()`},
 		// a passkey ceremony's challenge that was never answered: its end refuses it already
 		{"passkey challenges", `DELETE FROM passkey_challenge WHERE expires_at <= now()`},
-		// a code of a mail past its end, used or not, of a user or of none (a stranger's /otp, the sign-up or the change to a taken address): no
-		// guess is judged against it (judgeable), and the address it holds would otherwise stay for ever, out of reach of every erase. A hard delete,
-		// as the module's other deletes of a code. A mark keeps its own value (identity.mark_floor reads OLD, Offboard.raise), so a code gone from
-		// issued_max lowers none, and the next one is still raised above every row left.
-		{"codes", `DELETE FROM otp WHERE expires_at <= now()`},
 	}
 	if m.provider() {
 		rows = append(rows, []struct{ name, query string }{
@@ -667,6 +662,7 @@ func (m *Module) prune(ctx context.Context) (total int64, err error) {
 	for _, s := range rows {
 		step(s.name, func() (int64, error) { return m.pruneRows(ctx, s.query) })
 	}
+	step("codes", func() (int64, error) { return m.pruneCodes(ctx) })
 	step("keys", func() (int64, error) { return m.pruneKeys(ctx) })
 	step("links", func() (int64, error) { return m.pruneLinks(ctx) })
 	if m.provider() {
@@ -681,6 +677,36 @@ func (m *Module) prune(ctx context.Context) (total int64, err error) {
 func (m *Module) pruneRows(ctx context.Context, q string) (n int64, err error) {
 	err = m.serializableWithin(ctx, pruneBudget, false, func(tx pgx.Tx) error {
 		tag, e := tx.Exec(ctx, q)
+		n = tag.RowsAffected()
+		return e
+	})
+	return n, err
+}
+
+// codesToPrune deletes the codes of a mail past their end, used or not, of a user or of none (a stranger's /otp, the sign-up or the change to a
+// taken address), whose address would otherwise stay for ever, out of reach of every erase: a hard delete, as the module's other deletes of a code.
+// No guess is judged against such a code (judgeable reads expires_at > now(), the complement), but one of them is still read: the newest code that
+// holds the client of a sign-up (signup_client) is what a resend of a verify copies (otpSQL), so that the verify asks the client's mode again
+// (Accounts.account_through_admitted_door). That one is kept while its user is live and unverified; the user row holds the same address, so the
+// address gains no copy that outlives the user. A verified or deleted user's codes go, and so do the older codes of a client (each resend copies it).
+// Two marks keep their own value (identity.mark_floor reads OLD for sessions_valid_after and factors_reset_at, Offboard.raise), and the stamp of a
+// credential change reads its own (credentialsStamp): a code gone from issued_max lowers none.
+const codesToPrune = `DELETE FROM otp o WHERE o.expires_at <= now()
+	AND NOT (o.signup_client IS NOT NULL
+	  AND EXISTS (SELECT 1 FROM users u WHERE u.id = o.user_id AND u.deleted_at IS NULL AND u.email_verified_at IS NULL)
+	  AND o.created_at = (SELECT max(s.created_at) FROM otp s WHERE s.user_id = o.user_id AND s.signup_client IS NOT NULL))`
+
+// pruneCodes runs codesToPrune at READ COMMITTED, one statement in a transaction of its own, and returns how many codes went. Anomaly ruled out: none
+// that SERIALIZABLE would, since no read in it decides a write against a row another transaction changes unseen. A judge (a code's spend or
+// its count) that updates a row first makes the delete wait, and PostgreSQL then checks expires_at <= now() again on the row's latest version
+// (EvalPlanQual): the row was past its end at the prune's now(), so the judge that committed keeps its spend and the code goes; a judge after the
+// delete finds no row, and that code was past its end, refused anyway. The kept code of a sign-up's client is read at the statement's snapshot: a
+// resend that commits after it copies the same client from the kept row or a newer one, and the prune deletes an older one only when a newer one
+// is in its snapshot. What SERIALIZABLE cost here was a relation-wide SIRead lock on otp (a scan), so every send, sign-up, judge and change of a
+// code could be aborted with 40001 by the hourly prune, for nothing (review L1 of W6-AF3); the throttle's prune of attempt runs the same way.
+func (m *Module) pruneCodes(ctx context.Context) (n int64, err error) {
+	err = m.readCommitted(ctx, func(tx pgx.Tx) error {
+		tag, e := tx.Exec(ctx, codesToPrune)
 		n = tag.RowsAffected()
 		return e
 	})
