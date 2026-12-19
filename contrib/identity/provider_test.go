@@ -525,10 +525,11 @@ func TestParallelRedemptionOfOneCodeLeavesAtMostOneFamily(t *testing.T) {
 			t.Errorf("a redemption was answered %d: it waited for a connection until its deadline", st)
 		}
 	}
-	if d := time.Since(began); d > 15*time.Second {
+	// a holder that waited for a second connection would wait for the request's 30 s deadline, the pool's 12 all held: a 503, above
+	if d := time.Since(began); d > 15*time.Second*raceScale {
 		t.Errorf("50 redemptions took %v", d)
 	}
-	if ms := idle.Load(); ms > 1000 {
+	if ms := idle.Load(); ms > 1000*raceScale {
 		t.Errorf("a transaction sat idle for %d ms", ms)
 	}
 	if ok.Load() > 1 {

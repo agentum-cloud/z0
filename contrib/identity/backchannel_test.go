@@ -1041,7 +1041,8 @@ func TestASlowClientDelaysNoOtherClientsLogout(t *testing.T) {
 			rounds := (rows + 2 + bclRunners - 1) / bclRunners // quiet's row and the notice come in this round of claims
 			t.Logf("%d ids that never answer, %d rows ahead: quiet told %s after its end, the notice done after %s (%d posts held so far, %d deliveries at most)",
 				ids, rows, quiet.Round(time.Millisecond), notice.Round(time.Millisecond), w.rp.held.Load(), bclRunners)
-			if bound := time.Duration(rounds-1)*fetchTimeout + 2*time.Second; quiet >= bound || notice >= bound { // an idle poll (1 s) and one more for a loaded machine
+			// an idle poll (1 s) and one more for a loaded machine, more under -race, but under the fetchTimeout of the next round of held posts
+			if bound := time.Duration(rounds-1)*fetchTimeout + min(2*time.Second*raceScale, fetchTimeout-time.Second); quiet >= bound || notice >= bound {
 				t.Errorf("quiet was told %s and the notice done %s after their end, behind %d held rows (bound %s)", quiet, notice, rows, bound)
 			}
 		})
@@ -1070,8 +1071,9 @@ func TestAFastClientDrainsAtItsOwnPace(t *testing.T) {
 	}
 	posts := len(w.rp.got())
 	t.Logf("%d rows: %d posts in %s, %.2f outbox updates a row, at most %d posts at once", n, posts, took.Round(time.Millisecond), updates, w.rp.lagMost.Load())
-	if posts != n || took >= 5*time.Second || updates > 2.5 {
-		t.Errorf("%d posts (want %d) in %s (bound 5 s), %.2f updates a row (bound 2.5)", posts, n, took, updates)
+	bound := min(5*time.Second*raceScale, 10*time.Second) // more under -race, but under the 12 s of one post at a time
+	if posts != n || took >= bound || updates > 2.5 {
+		t.Errorf("%d posts (want %d) in %s (bound %s), %.2f updates a row (bound 2.5)", posts, n, took, bound, updates)
 	}
 }
 

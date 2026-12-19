@@ -564,8 +564,10 @@ func TestAThousandSlowDeliveriesDrainInRoundsOfTheSlots(t *testing.T) {
 	took := time.Since(start)
 	t.Logf("1000 rows of a 1 s Func with %d slots drained in %s; at most %d in flight; %d connections acquired with every slot taken (pool of %d)",
 		slots, took.Round(time.Millisecond), most.Load(), acquired.Load(), a.db.Stat().MaxConns())
-	if took < 4*time.Second || took >= 7*time.Second || most.Load() != slots || acquired.Load() != 0 {
-		t.Errorf("drained in %s (want about 4 s, under 7), at most %d in flight (want %d), %d connections acquired while the Funcs wait (want 0)",
-			took, most.Load(), slots, acquired.Load())
+	// the bound is far under what a delivery holding a connection would take (a round per pool's worth of rows: 1000 / testdb.MaxConns s)
+	bound := 4*time.Second + 3*time.Second*raceScale
+	if took < 4*time.Second || took >= bound || most.Load() != slots || acquired.Load() != 0 {
+		t.Errorf("drained in %s (want about 4 s, under %s), at most %d in flight (want %d), %d connections acquired while the Funcs wait (want 0)",
+			took, bound, most.Load(), slots, acquired.Load())
 	}
 }

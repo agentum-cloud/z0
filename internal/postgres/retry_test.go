@@ -85,7 +85,7 @@ func TestAWriteThatNeverSerializesEndsInContentionAtTheBudget(t *testing.T) {
 	if !errors.As(err, &pe) || pe.Code != "40001" {
 		t.Errorf("the PostgreSQL error is not inside: %v", err)
 	}
-	if took < 1800*time.Millisecond || took > 3*time.Second {
+	if took < 1800*time.Millisecond || took > 2*time.Second+time.Second*raceScale { // past the budget: the try that was running, under load
 		t.Errorf("gave up after %v; the budget is 2s", took)
 	}
 	if runs < 20 {
@@ -123,7 +123,7 @@ func TestTheDeadlineOfTheRequestEndsTheRetry(t *testing.T) {
 	if runs != 3 {
 		t.Errorf("%d runs, want 3: two that clash, one the deadline ends", runs)
 	}
-	if took < deadline-50*time.Millisecond || took > 5*time.Second {
+	if took < deadline-50*time.Millisecond || took > deadline+3*time.Second*raceScale { // a run after the deadline is runs above
 		t.Errorf("gave up after %v; the deadline is %v and the budget 2s", took, deadline)
 	}
 

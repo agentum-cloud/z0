@@ -158,7 +158,7 @@ func TestCloseWaitsForTheHandlerInFlightButNotLonger(t *testing.T) {
 	<-in
 	t0 := time.Now()
 	a.Close()
-	if d := time.Since(t0); d < 90*time.Millisecond || d > 5*time.Second {
+	if d := time.Since(t0); d < 90*time.Millisecond || d > 5*time.Second*raceScale { // the handler is released only after Close returns
 		t.Errorf("Close took %v with the handler in flight", d)
 	}
 }

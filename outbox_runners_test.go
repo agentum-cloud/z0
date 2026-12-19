@@ -75,7 +75,8 @@ func TestRunnersMakeASlowHandlerFastAndDoNotDelayASibling(t *testing.T) {
 			t.Fatalf("create: %d %s", c, b)
 		}
 	}
-	for time.Since(start) < 3*time.Second && fast.Load() < 20 {
+	// the slow calls hold until free() below, so a fast handler they delayed would wait past any bound: the bound only ends the wait
+	for time.Since(start) < 3*time.Second*raceScale && fast.Load() < 20 {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if fast.Load() != 20 {
@@ -83,11 +84,12 @@ func TestRunnersMakeASlowHandlerFastAndDoNotDelayASibling(t *testing.T) {
 	}
 	eventually(t, "four slow calls at once", func() bool { return inflight.Load() == 4 })
 	free()
-	for time.Since(start) < 15*time.Second && slow.Load() < 20 {
+	// the four runners are the check above; once freed each call returns at once
+	for time.Since(start) < 15*time.Second*raceScale && slow.Load() < 20 {
 		time.Sleep(50 * time.Millisecond)
 	}
-	if slow.Load() != 20 || time.Since(start) >= 15*time.Second {
-		t.Errorf("the slow handler with 4 runners delivered %d of 20 in %s, want 20 in under 15s", slow.Load(), time.Since(start))
+	if slow.Load() != 20 || time.Since(start) >= 15*time.Second*raceScale {
+		t.Errorf("the slow handler with 4 runners delivered %d of 20 in %s, want 20 in under %s", slow.Load(), time.Since(start), 15*time.Second*raceScale)
 	}
 }
 

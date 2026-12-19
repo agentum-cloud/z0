@@ -395,7 +395,7 @@ func TestPollSettlesWithinP(t *testing.T) {
 		if got := w.ends(run); got != fl.RunDone {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
-		if d := time.Since(t0); d > 3*time.Second {
+		if d := time.Since(t0); d > 3*time.Second*raceScale { // the default P is 5 minutes, the wait's deadline an hour
 			t.Errorf("settled after %v, P is 300ms", d)
 		}
 		if ws := w.waits(run); len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || ws[0]["woken_by"] != nil {

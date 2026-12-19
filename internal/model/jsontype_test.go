@@ -68,7 +68,7 @@ func TestJSONFaultsHostileValues(t *testing.T) {
 		if len(f) == 0 || len(f) > maxJSONFaults {
 			t.Errorf("%s: %d faults", name, len(f))
 		}
-		if allocs > 5000 || time.Since(start) > 5*time.Second {
+		if allocs > 5000 || time.Since(start) > 5*time.Second*raceScale { // the allocations are the bound that load does not move
 			t.Errorf("%s: %v allocations, %v", name, allocs, time.Since(start))
 		}
 	}

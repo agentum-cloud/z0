@@ -29,7 +29,7 @@ func TestConcatChainIsBounded(t *testing.T) {
 	if err == nil {
 		t.Fatal("a chain of 25 doubling concats was saved")
 	}
-	if d := time.Since(start); d > time.Second {
+	if d := time.Since(start); d > time.Second*raceScale { // the last concat, built, would be over 30 GB long
 		t.Errorf("refused after %v", d)
 	}
 	t.Log(err)

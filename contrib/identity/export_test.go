@@ -28,6 +28,9 @@ import (
 // The helpers of the internal tests, for the external ones.
 var NewDB = newDB
 
+// RaceScale is raceScale: 1, or 5 under the race detector.
+const RaceScale = raceScale
+
 // AppKEK is the key encryption key of the apps the tests build (z0.WithKeyEncryptionKey): a provider's signing_key.private_enc and the mail
 // plugin's code are Secret fields, sealed at rest by core, so such an app needs one to start.
 var AppKEK = bytes.Repeat([]byte{0x5a}, 32)

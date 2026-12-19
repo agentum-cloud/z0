@@ -71,7 +71,7 @@ func TestHostileHashIsNotComputed(t *testing.T) {
 		if _, _, err := h.check(context.Background(), "whatever password", s); !errors.Is(err, errBadHash) {
 			t.Errorf("check(%.40s) = %v", s, err)
 		}
-		if d := time.Since(start); d > time.Second {
+		if d := time.Since(start); d > time.Second*raceScale { // computed, it takes minutes or the memory of the process
 			t.Errorf("a refused hash took %v: it was computed", d)
 		}
 	}
@@ -433,7 +433,7 @@ func TestLoginWhenHashesAreBusy(t *testing.T) {
 	if c != 503 || !strings.Contains(body, "unavailable") || hdr.Get("Retry-After") == "" {
 		t.Errorf("%d %s", c, body)
 	}
-	if d := time.Since(start); d < 900*time.Millisecond || d > 3*time.Second {
+	if d := time.Since(start); d < 900*time.Millisecond || d > time.Second+2*time.Second*raceScale { // a wait with no end ends at the request's 30 s
 		t.Errorf("waited %v, want about 1 s", d)
 	}
 	for i := 0; i < hashSlots; i++ {

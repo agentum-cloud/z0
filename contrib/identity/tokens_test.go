@@ -451,14 +451,14 @@ func TestVerifierWaitsForNothingAndFailsClosed(t *testing.T) {
 	if _, err := tx.Exec(ctx, `UPDATE token SET expires_at = expires_at; UPDATE api_keys SET name = name`); err != nil {
 		t.Fatal(err)
 	}
-	timer := time.AfterFunc(3*time.Second, func() { _ = tx.Rollback(ctx) })
+	timer := time.AfterFunc(3*time.Second*raceScale, func() { _ = tx.Rollback(ctx) }) // a Verifier that waited ends here, past the bound below
 	start := time.Now()
 	for _, tok := range []string{acc, key} {
 		if _, err := m.Verify(ctx, tok); err != nil {
 			t.Error(err)
 		}
 	}
-	if d := time.Since(start); d > time.Second {
+	if d := time.Since(start); d > time.Second*raceScale {
 		t.Errorf("the Verifier waited %v for an open write transaction", d)
 	}
 	timer.Stop()

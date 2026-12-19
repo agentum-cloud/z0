@@ -53,8 +53,8 @@ func TestShutdownWithStream(t *testing.T) {
 	stop()
 	select {
 	case c := <-code:
-		if c != 0 || time.Since(start) > 2*time.Second {
-			t.Errorf("exit %d after %v with a stream open, want 0 within 2 s", c, time.Since(start))
+		if c != 0 || time.Since(start) > 2*time.Second*raceScale { // a server that waited for the stream would wait for Patience
+			t.Errorf("exit %d after %v with a stream open, want 0 within %v", c, time.Since(start), 2*time.Second*raceScale)
 		}
 	case <-time.After(pgtest.Patience):
 		t.Fatal("the server did not end with a stream open")
@@ -86,8 +86,8 @@ func TestASlowBodyIsCut(t *testing.T) {
 	}()
 	select {
 	case err := <-read:
-		if err == nil || time.Since(start) > 3*time.Second {
-			t.Errorf("the body ended with %v after %v, want an error by 3 s", err, time.Since(start))
+		if bound := 2*time.Second + time.Second*raceScale; err == nil || time.Since(start) > bound { // the whole body drips for 30 s
+			t.Errorf("the body ended with %v after %v, want an error by %v", err, time.Since(start), bound)
 		}
 	case <-time.After(pgtest.Patience):
 		t.Fatal("a body dripped a byte per 0.3 s was not cut")
@@ -146,7 +146,7 @@ func TestAnAppEndsARequestAfterItsTimeout(t *testing.T) {
 	start := time.Now()
 	rec := httptest.NewRecorder()
 	app.ServeHTTP(rec, httptest.NewRequest("GET", "/orders", nil))
-	if rec.Code != http.StatusGatewayTimeout || !strings.Contains(rec.Body.String(), "deadline exceeded") || time.Since(start) > 5*time.Second {
+	if rec.Code != http.StatusGatewayTimeout || !strings.Contains(rec.Body.String(), "deadline exceeded") || time.Since(start) > 5*time.Second*raceScale {
 		t.Errorf("%d %q after %v", rec.Code, rec.Body, time.Since(start))
 	}
 }

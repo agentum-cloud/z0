@@ -190,7 +190,8 @@ func TestAnEdgeToATokenIsRefused(t *testing.T) {
 	}
 }
 
-// requestBudget is the time a write of a request gets (core's retry budget, 2 s: internal/postgres.RetryBudget).
+// requestBudget is the time a write of a request gets (core's retry budget, 2 s: internal/postgres.RetryBudget). Under the race detector
+// the test allows RaceScale times it: the merge gate, without it, holds the delete to the budget itself.
 const requestBudget = 2 * time.Second
 
 // Go-must 10: the cascade of a user's delete into its tokens is one judgement and one statement: a user with 36,000 live tokens (the law's number) is
@@ -220,8 +221,8 @@ func TestAUsersDeleteEndsItsTokensInOneStatement(t *testing.T) {
 			t.Errorf("under a row that refuses the delete of a token: %d, %d live of %d", c, live(), before)
 		case !refused && (c != http.StatusNoContent || live() != 0):
 			t.Errorf("the delete of a user of %d tokens: %d, %d live", before, c, live())
-		case !refused && took > requestBudget:
-			t.Errorf("the delete of a user of %d tokens took %v, the request budget is %v", before, took, requestBudget)
+		case !refused && took > requestBudget*identity.RaceScale:
+			t.Errorf("the delete of a user of %d tokens took %v, the request budget is %v (x%d under -race)", before, took, requestBudget, identity.RaceScale)
 		}
 		if n := l.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'token'`); n != 0 {
 			t.Errorf("%d outbox rows of a token", n)
