@@ -123,6 +123,27 @@ func TestSessionDenyRowRefusesLogin(t *testing.T) {
 	}
 }
 
+// A reset by a code whose login the rows of session refuse (a deny row that no factor lifts) answers 403 and keeps its proof (verify.go, refused):
+// the new password is set and the code is spent. Once the rows allow, the new password logs in, and the same code is the 401 of a used code.
+func TestSessionDenyRowKeepsTheResetOfACode(t *testing.T) {
+	t.Parallel()
+	mails := make(inbox, 20)
+	r := newMailRig(t, mails.send)
+	x, _ := r.user(t, "x@example.com")
+	<-mails
+	r.setSession(t, denyActorRow(x), issueRow)
+	out := r.call(t, "POST", "/auth/otp", "", `{"email":"x@example.com","purpose":"reset"}`, 202, "")
+	var code string
+	for code == "" {
+		code = mails.next(t).Code
+	}
+	verify := `{"challenge":"` + s(out, "challenge") + `","email":"x@example.com","purpose":"reset","code":"` + code + `","password":"a brand new password"}`
+	r.call(t, "POST", "/auth/otp/verify", "", verify, 403, "access_denied")
+	r.setSession(t, issueRow)
+	r.call(t, "POST", "/auth/login", "", `{"email":"x@example.com","password":"a brand new password"}`, 200, "")
+	r.call(t, "POST", "/auth/otp/verify", "", verify, 401, "invalid_code")
+}
+
 // A question that cannot be answered (the rows of session cannot be read: not a refusal, no "no" of the rows) is the 503 of every route that issues,
 // never a login and never a 403: nothing is issued, and the same login goes through once the rows answer.
 func TestSessionAskThatFailsIs503AndIssuesNothing(t *testing.T) {

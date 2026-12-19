@@ -181,7 +181,7 @@ func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
 			return m.notice(dtx, Message{To: old, Purpose: PurposeEmailChanged, Locale: locale(r)})
 		}
 		challenge, enrol, e = m.issueLogin(dtx, userID, "", []string{amrEmail}, ttl, write)
-		if errors.Is(e, errSessionRefused) || errors.Is(e, errPasswordLogin) || errors.Is(e, errUnverified) { // asked before any write of the issue
+		if errors.Is(e, errSessionRefused) || errors.Is(e, errPasswordLogin) { // asked before any write of the issue (errUnverified cannot come: amrEmail meets errPasswordLogin first)
 			refused, e = e, nil
 		}
 		failed = e
