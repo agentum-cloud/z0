@@ -94,7 +94,8 @@ func (k *Keys) Seal(resource, field, id string, plain []byte) (string, error) {
 	g := k.current
 	out := make([]byte, 1+g.NonceSize(), 1+g.NonceSize()+len(plain)+g.Overhead())
 	out[0] = sealV1
-	_, _ = rand.Read(out[1:]) // never fails (Go 1.24)
+	// crypto/rand.Read never fails (Go 1.24)
+	_, _ = rand.Read(out[1:])
 	out = g.Seal(out, out[1:], plain, AAD(resource, field, id)) // #nosec G407 -- the nonce out[1:] is fresh from crypto/rand.Read above
 	return base64.StdEncoding.EncodeToString(out), nil
 }
