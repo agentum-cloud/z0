@@ -177,22 +177,14 @@ func checkTableDoc(cat App, resource string, data []byte, read func([]byte) (con
 // Law: ValueBounds.value_work_bounded
 func valueReads(t DecisionTable) (reads, nodes int) {
 	c := readCounter{computed: map[string]readCount{}}
-	if t.Inputs != nil {
-		ins, _ := condition.ParseInputs(t.Inputs) // checked
-		for _, in := range ins {
-			if _, param := t.Params[in.Name]; !param {
-				c.computed[in.Name] = c.value(in.Value) // after the inputs before it, as the bind inlines them
-			}
+	ins, _ := condition.ParseInputs(t.Inputs) // checked; none when the table has none (nil)
+	for _, in := range ins {
+		if _, param := t.Params[in.Name]; !param {
+			c.computed[in.Name] = c.value(in.Value) // after the inputs before it, as the bind inlines them
 		}
 	}
 	for _, r := range t.Rows {
-		if r.When == nil {
-			continue
-		}
-		n, err := condition.ParseNode(r.When)
-		if err != nil {
-			continue // checked
-		}
+		n, _ := condition.ParseNode(r.When) // checked; a row with no when (nil) is the zero node, which reads nothing
 		if rc := c.node(n); len(rc.reads) > 0 {
 			reads, nodes = reads+len(rc.reads), capped(nodes+rc.nodes)
 		}
@@ -204,7 +196,7 @@ func valueReads(t DecisionTable) (reads, nodes int) {
 // nested ones too, and its conditions (the atoms and the all, any and not, those of the where of each read in it too), each copy counted.
 type readCount struct {
 	key   string
-	reads map[string]bool
+	reads map[string]struct{}
 	nodes int
 }
 
@@ -215,43 +207,43 @@ type readCounter struct{ computed map[string]readCount }
 // capped bounds a count of conditions far past model.MaxScopeNodes: inlined copies can multiply.
 func capped(n int) int { return min(n, 1<<30) }
 
+// add counts sub inside rc, and writes its key, a digest of a fixed length, in rc's.
 func (rc *readCount) add(sub readCount, b *strings.Builder) {
 	b.WriteString(sub.key)
-	b.WriteByte(',')
 	maps.Copy(rc.reads, sub.reads)
 	rc.nodes = capped(rc.nodes + sub.nodes)
 }
 
 func digest(s string) string { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
 
-// value counts v: a reference to a computed input is that input inlined; an aggregate, a values and a path read is one read.
+// value counts v: a reference to a computed input (only a reference has a slot) is that input inlined; an aggregate, a values and a path
+// read is one read.
 func (c readCounter) value(v condition.Value) readCount {
-	if in, ok := c.computed[v.Field]; ok && v.Kind == condition.Ref && v.Slot == condition.InputSlot {
+	if in, ok := c.computed[v.Field]; ok && v.Slot == condition.InputSlot {
 		return in
 	}
-	out := readCount{reads: map[string]bool{}}
+	out := readCount{reads: map[string]struct{}{}}
 	var b strings.Builder
-	fmt.Fprintf(&b, "v%d|%q|%t|%t|%t|%q|%q|%q|%d|%t|%q|%q|%q|%q|%t(", v.Kind, v.Text, v.IsBool, v.Bool, v.Str, v.Slot, v.Step, v.Field, v.Dur,
-		v.List, v.Typ, v.Fn, v.Resource, v.Key, v.Down)
+	fmt.Fprintf(&b, "v%d|%q|%t|%t|%t|%q|%q|%q|%d|%t|%q|%q|%q|%q|%t|%d(", v.Kind, v.Text, v.IsBool, v.Bool, v.Str, v.Slot, v.Step, v.Field, v.Dur,
+		v.List, v.Typ, v.Fn, v.Resource, v.Key, v.Down, len(v.Args)) // the keys of the args, then that of the where: each is one digest long
 	for _, a := range v.Args {
 		out.add(c.value(a), &b)
 	}
 	if v.Where != nil {
 		out.add(c.node(*v.Where), &b)
 	}
-	b.WriteByte(')')
 	out.key = digest(b.String())
 	if v.Kind == condition.Aggregate || v.Kind == condition.Values || v.Kind == condition.Path {
-		out.reads[out.key] = true
+		out.reads[out.key] = struct{}{}
 	}
 	return out
 }
 
 // node counts n: one condition, its field inlined when it names a computed input, its values and its children.
 func (c readCounter) node(n condition.Node) readCount {
-	out := readCount{reads: map[string]bool{}, nodes: 1}
+	out := readCount{reads: map[string]struct{}{}, nodes: 1}
 	var b strings.Builder
-	fmt.Fprintf(&b, "n%q|%q(", n.Op, n.Field)
+	fmt.Fprintf(&b, "n%q|%q|%d|%d(", n.Op, n.Field, len(n.Vals), len(n.Subs))
 	if name, ok := strings.CutPrefix(n.Field, "$"+condition.InputSlot+"."); ok {
 		if in, ok := c.computed[name]; ok {
 			out.add(in, &b)
@@ -263,7 +255,6 @@ func (c readCounter) node(n condition.Node) readCount {
 	for _, s := range n.Subs {
 		out.add(c.node(s), &b)
 	}
-	b.WriteByte(')')
 	out.key = digest(b.String())
 	return out
 }

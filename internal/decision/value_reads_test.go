@@ -16,8 +16,11 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// meter is the resource the reads of the value tables below count.
-var meter = model.Resource{Name: "meter", Plural: "meters", Fields: []model.Field{{Name: "amount", Type: model.Int}, {Name: "owner", Type: model.String, Optional: true}}}
+// meter is the resource the reads of the value tables below count; folder has a self edge, which a path walks.
+var (
+	meter  = model.Resource{Name: "meter", Plural: "meters", Fields: []model.Field{{Name: "amount", Type: model.Int}, {Name: "owner", Type: model.String, Optional: true}}}
+	folder = model.Resource{Name: "folder", Plural: "folders", Fields: []model.Field{{Name: "parent_id", Type: model.Ref, Target: "folder", Optional: true}}}
+)
 
 // valueDoc is a value table with the caller inputs p, a and b (ints), then the inputs given, one int output n, a default and the rows given.
 func valueDoc(inputs string, rows []string) []byte {
@@ -58,7 +61,7 @@ func faultOf(err error) (condition.Fault, bool) {
 // Law: ValueBounds.inputs_not_inlined_undercounts
 func TestValueReadsCountsEachRowAsWritten(t *testing.T) {
 	t.Parallel()
-	cat := AppOf([]model.Resource{meter})
+	cat := AppOf([]model.Resource{meter, folder})
 	c := counted("c", `{"field":"amount","gt":0}`)
 	for _, x := range []struct {
 		name, inputs, when string
@@ -75,6 +78,14 @@ func TestValueReadsCountsEachRowAsWritten(t *testing.T) {
 		{"a values read", `,{"name":"v","value":{"values":{"resource":"meter","field":"amount","where":{"field":"amount","gt":0}}}}`,
 			`{"field":"$input.p","in":{"ref":"$input.v"}}`, 2, 2, 4},
 		{"a literal row", c, `{"all":[{"field":"$input.p","gt":0},{"field":"$input.a","lt":9}]}`, 3, 0, 0},
+		{"two counts apart by the operator of their where", counted("cg", `{"field":"amount","gt":0}`) + counted("cl", `{"field":"amount","lt":0}`),
+			`{"any":[{"field":"$input.cg","gt":0},{"field":"$input.cl","gt":0}]}`, 1, 2, 5},
+		{"a fact and a field named as inputs stay the fact and the field",
+			counted("id", `{"field":"amount","gt":0}`) + counted("owner", `{"field":"amount","lt":0}`) + counted("ca", `{"field":"owner","eq":{"ref":"$actor.id"}}`),
+			`{"any":[{"field":"$input.id","gt":0},{"field":"$input.owner","gt":0},{"field":"$input.ca","gt":0}]}`, 1, 3, 7},
+		{"a path read", `,{"name":"up","value":{"path":{"resource":"folder","edge":"parent_id","from":{"ref":"$actor.id"}}}}` +
+			`,{"name":"n","value":{"count":{"resource":"folder","where":{"field":"id","in":{"ref":"$input.up"}}}}}`,
+			`{"field":"$input.n","gt":0}`, 2, 4, 4},
 	} {
 		tb, err := CheckDecisionTable(cat, "", valueDoc(x.inputs, append(rowsOf(x.rows, x.when), `{"key":"always","then":{"n":0}}`)))
 		if err != nil {
@@ -126,6 +137,27 @@ func TestAValueTableIsRefusedPastItsReads(t *testing.T) {
 	}
 	if _, err := CheckDecisionTable(cat, "", valueDoc(wide, row(2))); !refused(err, "1 times in 328 conditions") {
 		t.Errorf("one read, 328 conditions: %v, want refused at /rows", err)
+	}
+	// a table the other checks refuse is refused for that alone: its reads are not counted
+	bad := append(rowsOf(17, `{"field":"$input.c","gt":0}`), `{"key":"bad","when":{"field":"nofield","eq":1},"then":{"n":0}}`)
+	_, err := CheckDecisionTable(cat, "", valueDoc(c, bad))
+	if f, ok := faultOf(err); !ok || f.Field == "/rows" {
+		t.Errorf("17 reads and an unknown field: %+v %v, want the unknown field alone", f, ok)
+	}
+}
+
+// The count of the conditions is capped far past model.MaxScopeNodes: a chain of 32 inputs that each read the one before twice writes out
+// about 2^33 conditions, counted as 2^30, and no count wraps.
+func TestValueReadsCapsTheConditions(t *testing.T) {
+	t.Parallel()
+	ins := []string{`{"name":"i0","value":{"count":{"resource":"meter","where":{"field":"amount","gt":0}}}}`}
+	for k := 1; k < 32; k++ {
+		prev := fmt.Sprintf(`{"ref":"$input.i%d"}`, k-1)
+		ins = append(ins, fmt.Sprintf(`{"name":"i%d","value":{"count":{"resource":"meter","where":{"all":[{"field":"amount","gt":%s},{"field":"amount","lt":%s}]}}}}`, k, prev, prev))
+	}
+	tb := DecisionTable{Table: Table{Inputs: json.RawMessage("[" + strings.Join(ins, ",") + "]"), Rows: []Row{{When: json.RawMessage(`{"field":"$input.i31","gt":0}`)}}}}
+	if reads, nodes := valueReads(tb); reads != 32 || nodes != 1<<30 {
+		t.Errorf("a chain of 32: %d reads in %d conditions, want 32 in %d", reads, nodes, 1<<30)
 	}
 }
 
