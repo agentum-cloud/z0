@@ -954,10 +954,11 @@ func (m *Module) consentSubmit(w http.ResponseWriter, r *http.Request) {
 		// request both refused and answered with a code. A racing consume (issueCode, answerStored) waits for the row's lock and PostgreSQL checks
 		// consumed_at IS NULL again on the row's latest version, so one of them consumes; SERIALIZABLE would add retries and predicate locks only
 		// (iso_rc_test.go).
-		if err := m.readCommitted(r.Context(), func(tx pgx.Tx) error {
+		err = m.readCommitted(r.Context(), func(tx pgx.Tx) error {
 			_, e := tx.Exec(r.Context(), `UPDATE auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, digestOf(id))
 			return e
-		}); err != nil {
+		})
+		if err != nil { // TestADenyWhoseConsumeFailsRedirectsNothing
 			busyPage(w, err)
 			return
 		}

@@ -180,6 +180,35 @@ func TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted(t *testing.T) {
 	}
 }
 
+// The deny's error (consentSubmit): a consume of a refused consent that the database refuses answers 503 with no redirect, and the request
+// stays unconsumed, so the client is told nothing it could take for the person's answer.
+func TestADenyWhoseConsumeFailsRedirectsNothing(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
+	m, pool, _ := pm(t)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	cl := newClient(t, pool, nil)
+	a := newAgent(t, m)
+	_, chal := pkce()
+	rid := reqID(a.do("GET", authz(cl, chal), nil))
+	if w := a.login(rid, "ann@example.com", goodPassword); w.Code != http.StatusSeeOther {
+		t.Fatalf("the login of the consent: %d", w.Code)
+	}
+	for _, q := range []string{
+		`CREATE FUNCTION identity.no_consume() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the consume is refused'; END $$`,
+		`CREATE TRIGGER no_consume BEFORE UPDATE ON auth_request FOR EACH ROW EXECUTE FUNCTION identity.no_consume()`,
+	} {
+		exec(t, pool, q)
+	}
+	if w := a.consent(rid, "deny"); w.Code != http.StatusServiceUnavailable || w.Header().Get("Location") != "" {
+		t.Errorf("a deny whose consume failed: %d %q, want 503 and no redirect", w.Code, w.Header().Get("Location"))
+	}
+	var consumed bool
+	if err := pool.QueryRow(context.Background(), `SELECT consumed_at IS NOT NULL FROM auth_request WHERE digest = $1`, digestOf(rid)).Scan(&consumed); err != nil || consumed {
+		t.Errorf("the request after a failed deny: consumed %v, %v", consumed, err)
+	}
+}
+
 // Anomaly ruled out (request_error.go, answerStored): a stored request answered twice. Four consumes of one stored error race, in each of many
 // rounds: at READ COMMITTED the row's lock and PostgreSQL's check of consumed_at IS NULL on the row's latest version let exactly one answer the
 // error (303 to the client) and the three others get the page of a request already used (400). The reviewer's probe of W6-AF6 (L3).
