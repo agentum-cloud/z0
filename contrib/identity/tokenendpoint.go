@@ -64,7 +64,8 @@ func (m *Module) token(w http.ResponseWriter, r *http.Request) {
 // authenticate is the client authentication of /token and /revoke, the same code: it answers the refusal itself and returns false, else the
 // authenticated client (nil when the request names none). realm is the one of the Basic challenge.
 func (m *Module) authenticate(w http.ResponseWriter, r *http.Request, f url.Values, realm string) (*client, bool) {
-	c, st, wait := m.authClient(r, f)
+	var failure error // the cause of clientErr: to the log, never into the answer
+	c, st, wait := m.authClient(r, f, &failure)
 	switch st {
 	case clientThrottled:
 		w.Header().Set("Retry-After", retryAfter(wait))
@@ -75,7 +76,7 @@ func (m *Module) authenticate(w http.ResponseWriter, r *http.Request, f url.Valu
 		}
 		oauthError(w, http.StatusUnauthorized, "invalid_client")
 	case clientErr:
-		unavailable(w, errors.New("the client could not be read"))
+		unavailable(w, failure)
 	case clientUnavailable:
 		w.Header().Set("Retry-After", "30") // the client's own host did not answer: z0 cannot know when it will, so a fixed wait longer than a fetch
 		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
@@ -100,8 +101,9 @@ const (
 
 // authClient authenticates the client of a token request as its row says (RFC 6749 2.3, 6.1): client_secret_basic by the Basic header,
 // client_secret_post by the form, none by the id alone (and then PKCE is needed by the grant). The secret is compared by constant-time
-// comparison of digests, and an unknown id costs the same comparison. A failure writes only its throttle row (see clientFailed).
-func (m *Module) authClient(r *http.Request, f url.Values) (*client, clientStatus, time.Duration) {
+// comparison of digests, and an unknown id costs the same comparison. A failure writes only its throttle row (see clientFailed). With clientErr,
+// failure holds the error.
+func (m *Module) authClient(r *http.Request, f url.Values, failure *error) (*client, clientStatus, time.Duration) {
 	if len(f["client_id"]) > 1 || len(f["client_secret"]) > 1 {
 		return nil, clientMalformed, 0
 	}
@@ -139,22 +141,24 @@ func (m *Module) authClient(r *http.Request, f url.Values) (*client, clientStatu
 		case isTransient(err):
 			return nil, clientUnavailable, 0
 		case !errors.As(err, &fe):
+			*failure = err
 			return nil, clientErr, 0
 		}
 	}
 	c, found, err := m.client(r.Context(), m.pool, id)
 	if err != nil {
+		*failure = err
 		return nil, clientErr, 0
 	}
 	if !found {
 		_ = (client{}).secretOK(secret) // the same work for an id that is not one
-		return m.clientFailed(r, id)
+		return m.clientFailed(r, id, failure)
 	}
 	var ok bool
 	switch c.method {
 	case authNone: // a secret is a method a public client does not have, an empty one is none (RFC 6749 2.3.1, 2.3.2); CIMD 5 takes no Basic at all
 		if secret != "" || (c.source == sourceCIMD && basic) {
-			return m.clientFailed(r, c.id)
+			return m.clientFailed(r, c.id, failure)
 		}
 		return &c, clientOK, 0
 	case authBasic:
@@ -165,16 +169,17 @@ func (m *Module) authClient(r *http.Request, f url.Values) (*client, clientStatu
 	if ok { // a correct secret is accepted whatever the counters say: only failures are counted, so a stranger cannot lock the client out
 		return &c, clientOK, 0
 	}
-	return m.clientFailed(r, c.id)
+	return m.clientFailed(r, c.id, failure)
 }
 
 // clientFailed counts one failed authentication (RFC 6749 2.3.1) by the pair (client_id, address) and by the address, NEVER by the client
 // alone (a counter of the client would let a stranger lock it out), and answers clientThrottled when either is over its limit. It writes
-// only the throttle row.
-func (m *Module) clientFailed(r *http.Request, id string) (*client, clientStatus, time.Duration) {
+// only the throttle row. With clientErr, failure holds the error.
+func (m *Module) clientFailed(r *http.Request, id string, failure *error) (*client, clientStatus, time.Duration) {
 	ok, retry, _, err := m.thr.attempt(r.Context(), "client", id, m.addr(r), false)
 	switch {
 	case err != nil:
+		*failure = err
 		return nil, clientErr, 0
 	case !ok:
 		return nil, clientThrottled, retry

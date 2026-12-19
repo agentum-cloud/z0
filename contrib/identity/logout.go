@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -88,6 +89,10 @@ func (m *Module) readLogout(w http.ResponseWriter, r *http.Request, q url.Values
 	if err := m.refreshClient(r.Context(), r, h.aud[0]); err != nil {
 		if isTransient(err) {
 			errorPage(w, http.StatusServiceUnavailable, "the client's description could not be read now: try again later")
+			return l, false
+		}
+		if fe := (*fetchError)(nil); !errors.As(err, &fe) { // not the document's own failure: the database's, or rows that kept it from being stored
+			busyPage(w, err) // logged; the page says only to try again
 			return l, false
 		}
 		return fail("the client is unknown")

@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -317,7 +318,9 @@ func (m *Module) userinfo(w http.ResponseWriter, r *http.Request) {
 	p, ok := z0.PrincipalFrom(r.Context())
 	if ok && fromClient(p) {
 		id, _ := p.Claims["client_id"].(string)
-		_, _ = m.readable(w, r, id) // on a database error the answer goes out and no script of another origin reads it
+		if _, err := m.readable(w, r, id); err != nil { // the answer goes out and no script of another origin reads it; the cause goes to the log only
+			slog.Error("identity: the origins of the client could not be read for /userinfo", "client_id", id, "error", err)
+		}
 	}
 	switch {
 	case !ok:

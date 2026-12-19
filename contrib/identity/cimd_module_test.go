@@ -5,8 +5,11 @@ package identity
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -174,5 +177,86 @@ func TestAChangedDocumentEndsMoreGrantsThanOneTransactionMay(t *testing.T) {
 	}
 	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND scopes = 'notes:write'", r.id); n != 1 {
 		t.Error("the changed document was not stored")
+	}
+}
+
+// W6-NIGHT4: rows that hide a document client's grants from the module keep its changed document from being stored, and every consent CIMD 6.1
+// says must end stays live. The one record that says so, and names the client, is storeDocument's ERROR: through /token, /end_session and /userinfo
+// alike it is logged once with the client_id, and each endpoint logs the cause itself, which never reaches its answer.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestARefreshTheRowsHideFromTheModuleIsLoggedWithTheClient(t *testing.T) {
+	hide := func(id string) string {
+		return `{"key":"hide","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"client_id","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
+	}
+	r, _ := newDocRig(t, true, func(id string) z0.Option {
+		return z0.WithSeed([]byte(grantRows(hide(id), personCreates, personPatches)))
+	})
+	signed(t, r.m, "ann@example.com", goodPassword, true)
+	pair := issued(t, r.m, r.client(), "ann@example.com", "scope", "openid notes:read")
+	access, idt := pair["access_token"].(string), pair["id_token"].(string)
+	r.expire(t, false)
+	r.set(metaDoc(r.id, map[string]any{"redirect_uris": []string{cb, "https://app.example.com/cb2"}}), 200, "")
+	h := userinfoApp(t, r.m, r.pool)
+
+	old := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(old) })
+	errorsOf := func(step func()) (recs []map[string]any) { // the ERROR records the step logs
+		var sink logSink
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&sink, nil)))
+		step()
+		slog.SetDefault(old)
+		for _, line := range strings.Split(sink.String(), "\n") {
+			var rec map[string]any
+			if json.Unmarshal([]byte(line), &rec) == nil && rec["level"] == "ERROR" {
+				recs = append(recs, rec)
+			}
+		}
+		return recs
+	}
+	count := func(recs []map[string]any, msg, cause string, client bool) (n int) { // the records whose message holds msg and error cause, naming the client when client
+		for _, rec := range recs {
+			m, _ := rec["msg"].(string)
+			e, _ := rec["error"].(string)
+			if strings.Contains(m, msg) && strings.Contains(e, cause) && (!client || rec["client_id"] == r.id) {
+				n++
+			}
+		}
+		return n
+	}
+	check := func(path string, w *httptest.ResponseRecorder, want int, recs []map[string]any, own string, client bool) {
+		t.Helper()
+		if body := w.Body.String(); w.Code != want || strings.Contains(body, "NOT stored") || strings.Contains(body, "hide") {
+			t.Errorf("%s: %d %s, want %d and no cause in the answer", path, w.Code, body, want)
+		}
+		if n := count(recs, "rows hide from the module", "", true); n != 1 {
+			t.Errorf("%s: %d ERROR records of the hidden grant with the client_id, want 1: %v", path, n, recs)
+		}
+		if n := count(recs, own, "NOT stored", client); n != 1 {
+			t.Errorf("%s: %d ERROR records %q with the cause, want 1: %v", path, n, own, recs)
+		}
+	}
+
+	var w *httptest.ResponseRecorder
+	recs := errorsOf(func() {
+		_, _, w = newAgent(t, r.m).token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"gone"}, "client_id": {r.id}})
+	})
+	check("/token", w, http.StatusServiceUnavailable, recs, "the token endpoint could not decide", false)
+	recs = errorsOf(func() {
+		w = get(r.m, endSessionPath+"?"+url.Values{"id_token_hint": {idt}, "post_logout_redirect_uri": {out}}.Encode())
+	})
+	check("/end_session", w, http.StatusServiceUnavailable, recs, "the provider could not decide", false)
+	recs = errorsOf(func() {
+		w = browser(h, "GET", "/userinfo", "https://app.example.com", nil, "Authorization", "Bearer "+access)
+	})
+	check("/userinfo", w, http.StatusOK, recs, "could not be read for /userinfo", true)
+	if w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("/userinfo: %v, want no origin allowed", w.Header())
+	}
+	if n := countWhere(t, r.pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", r.id); n != 1 {
+		t.Errorf("%d live grants, want the one the rows hid", n)
+	}
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND redirect_uris = $2::jsonb", r.id, `["`+cb+`"]`); n != 1 {
+		t.Error("the changed document was stored")
 	}
 }
