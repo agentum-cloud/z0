@@ -616,7 +616,7 @@ func revokeClientTokens(ctx context.Context, tx pgx.Tx, userID string) error {
 const pruneBudget = startupBudget
 
 // prune is the module's job, the Plugin.Prune of the app's hourly loop (core calls it on every instance, with the context of the app): it ends
-// (soft-deletes) the tokens that have expired, found by their expiry (an index), deletes the authorization requests that have expired (consumed or not), the digests of the proofs of a door that have ended, and deletes the keys that have expired or that a change of their owner's credentials left, the session records whose family has lapsed,
+// (soft-deletes) the tokens that have expired, found by their expiry (an index), deletes the authorization requests that have expired (consumed or not), the digests of the proofs of a door that have ended, the codes of a mail that have expired, and deletes the keys that have expired or that a change of their owner's credentials left, the session records whose family has lapsed,
 // and the registered clients nobody uses (as the module, through the engine, see pruneKeys and pruneClients; the rows stay, soft-deleted), erases the
 // client metadata documents nothing stands on (deadDocuments: the cache's garbage, removed at once), one
 // statement for each table of the module and one transaction for each resource, and returns how many; the
@@ -648,6 +648,11 @@ func (m *Module) prune(ctx context.Context) (total int64, err error) {
 		{"proofs", `DELETE FROM proof_used WHERE expires_at <= now()`},
 		// a passkey ceremony's challenge that was never answered: its end refuses it already
 		{"passkey challenges", `DELETE FROM passkey_challenge WHERE expires_at <= now()`},
+		// a code of a mail past its end, used or not, of a user or of none (a stranger's /otp, the sign-up or the change to a taken address): no
+		// guess is judged against it (judgeable), and the address it holds would otherwise stay for ever, out of reach of every erase. A hard delete,
+		// as the module's other deletes of a code. A mark keeps its own value (identity.mark_floor reads OLD, Offboard.raise), so a code gone from
+		// issued_max lowers none, and the next one is still raised above every row left.
+		{"codes", `DELETE FROM otp WHERE expires_at <= now()`},
 	}
 	if m.provider() {
 		rows = append(rows, []struct{ name, query string }{
