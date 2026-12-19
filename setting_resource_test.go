@@ -270,6 +270,62 @@ func TestNewStampsAnOverrideOutOfTheBoundsNotInForce(t *testing.T) {
 	}
 }
 
+// bndLimit is the Live setting whose Committed BndPeek's Hook reads.
+var bndLimit = &Setting[int]{Key: "t.api.bnd", Default: 1, Min: 1, Max: 100, Live: true}
+
+// BndPeek is a resource whose Hook writes Committed of bndLimit into tag on a create.
+type BndPeek struct{ Schema }
+
+func (BndPeek) Fields() []Field { return []Field{String("tag").MaxLen(50).Optional()} }
+func (BndPeek) Hook() Hook {
+	return func(ctx context.Context, _ Request, rec map[string]any) error {
+		v, err := bndLimit.Committed(ctx)
+		rec["tag"] = fmt.Sprint(v)
+		return err
+	}
+}
+
+// L1 of 18.24: Committed reads the rows Get reads. In a rolling deploy a narrower release that starts later stamps the row out_of_bounds;
+// this release's bounds still take its value, so it is in force here, and Committed in a Hook answers it, not the default.
+func TestCommittedReadsAnOutOfBoundsRowItsBoundsTake(t *testing.T) {
+	t.Parallel()
+	u := scratch(t)
+	narrow := &Setting[int]{Key: bndLimit.Key, Default: 1, Min: 1, Max: 10, Live: true}
+	schemas := []Interface{BndOvr{}, BndPeek{}}
+	var out, errs syncBuffer
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(allowTables(schemas...), plugSettingsResource("bnd_ovrs"))...); code != 0 {
+		t.Fatalf("ddl: %d %s", code, errs.String())
+	}
+	exec(t, u, out.String())
+	pool, err := pgxpool.New(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	release := func(s AnySetting) *httptest.Server {
+		a, err := New(schemas, append(allowTables(schemas...), WithPool(pool), plugSettingsResource("bnd_ovrs"), plugSettings(s))...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(a)
+		t.Cleanup(func() { ts.Close(); a.Close() })
+		return ts
+	}
+	wide := release(bndLimit)
+	c, b := send(t, "POST", wide.URL+"/bnd_ovrs", `{"key":"t.api.bnd","value":"50"}`, "")
+	var rec struct{ ID string }
+	if err := json.Unmarshal([]byte(b), &rec); c != 201 || err != nil {
+		t.Fatalf("create: %d %s", c, b)
+	}
+	release(narrow)
+	if _, b := send(t, "GET", wide.URL+"/bnd_ovrs/"+rec.ID, "", ""); !strings.Contains(b, `"status":"out_of_bounds"`) {
+		t.Fatalf("after the narrow start: %s, want out_of_bounds", b)
+	}
+	if _, b := send(t, "POST", wide.URL+"/bnd_peeks", `{}`, ""); !strings.Contains(b, `"tag":"50"`) {
+		t.Errorf("Committed in a Hook of the wide release: %s, want the stored 50", b)
+	}
+}
+
 // A row stamped open (by an older release, in a rolling deploy) whose key this release declares Redacted shows no value on a get or a
 // list, to every caller: the release's own declaration can only hide more. A row of an open key still shows its value.
 func TestAStaleOpenStampOfARedactedKeyHidesTheValue(t *testing.T) {

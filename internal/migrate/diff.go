@@ -180,7 +180,8 @@ func fieldDefaults(rs []model.Resource) map[string]map[string]string {
 // fillDefaults gives each NOT NULL column that changes add to a table that exists, and that has no default, the Default of its field
 // (D189): PostgreSQL then adds it filled, with no rewrite of the table, where with none a table with rows refuses it. It returns the
 // statements that drop each such default again after the add, so the table holds no default at rest, as Realm declares it (the drift check
-// at the start compares the two).
+// at the start compares the two). The drops come at the end of the file: a file that also builds an index CONCURRENTLY runs outside a
+// transaction (atlas:txmode none), so a failure between an add and its drop leaves that default at rest, which the drift check then reports.
 func (d concurrent) fillDefaults(changes []schema.Change) []*migrate.Change {
 	var drops []*migrate.Change
 	for _, c := range changes {

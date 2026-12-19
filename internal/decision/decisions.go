@@ -114,7 +114,9 @@ type (
 	shipped map[string]seedTable
 )
 
-// checkVersionTable checks the table of the version rec against the resources of the app, as the table of its decision parent.
+// checkVersionTable checks the table of the version rec against the resources of the app, as the table of its decision parent. In a save
+// the engine has written each number of the table as jsonb prints it (model.NormalizeJSON, before the Hook), so the bytes measured are
+// the bytes stored: 1e999 counts its 1,000 digits.
 func checkVersionTable(cat App, parent, rec map[string]any) (DecisionTable, error) {
 	raw, err := json.Marshal(rec["table"])
 	if err != nil {

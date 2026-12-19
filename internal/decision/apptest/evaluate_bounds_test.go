@@ -96,6 +96,61 @@ func TestEvaluateAValueTableReadsWithinItsSaveCount(t *testing.T) {
 	}
 }
 
+// M1 of 18.24 (probes rev-1824-p4): what a save measures is what the store keeps. The engine writes every number of a JSON field as jsonb
+// prints it, its exponent expanded, before the Hook of the version checks the table (engine.normalize), so the save measures the stored
+// digits: 260 rows of 1e999, 9 KiB as written and 260 KiB stored, are refused at save; 1e1000 and 1e-16000 are no number the store holds;
+// an output of 1e300 saves and evaluate answers it, never undetermined; and a table of decimals written in full, near condition.MaxBytes,
+// saves, and evaluate answers each digit as written.
+func TestTheSaveMeasuresTheNumbersAsStored(t *testing.T) {
+	t.Parallel()
+	a := newJudged(t)
+	a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))))
+	var d string
+	a.opened(func() { d = a.decision("level", "") })
+	draft := func(table string) (int, string) {
+		status, text, _ := send(t, "ann", "POST", a.url+"/decision_versions", `{"decision_id":"`+d+`","reason":"m1","table":`+table+`}`)
+		return status, text
+	}
+	value := func(rows []string) string {
+		return `{"hit":"FIRST","inputs":[{"name":"i","type":"int"}],"outputs":[{"name":"n","type":"decimal"}],"rows":[` + strings.Join(rows, ",") + `]}`
+	}
+	for _, n := range []string{"1e1000", "1e-16000"} {
+		if status, text := draft(value([]string{`{"key":"r","then":{"n":` + n + `}}`})); status != 400 || !strings.Contains(text, "at most 1000 digits once written out") {
+			t.Errorf("a table with %s: %d %.300s, want no number of the store", n, status, text)
+		}
+	}
+	grown := make([]string, 260)
+	for i := range grown {
+		grown[i] = fmt.Sprintf(`{"key":"r%d","then":{"n":1e999}}`, i)
+	}
+	if table := value(grown); len(table) > 16<<10 {
+		t.Fatalf("the grown table has %d bytes as written", len(table))
+	} else if status, text := draft(table); status == 201 || !strings.Contains(text, "a table is at most 262144 bytes") {
+		t.Errorf("260 rows of 1e999: %d %.300s, want refused by the bytes stored", status, text)
+	}
+	ask := func(i int) (int, string) {
+		status, text, _ := send(t, "ann", "POST", a.url+"/decisions/"+d+"/evaluate", fmt.Sprintf(`{"inputs":{"i":%d}}`, i))
+		return status, text
+	}
+	a.put(d, "e300", value([]string{`{"key":"big","then":{"n":1e300}}`}))
+	if status, text := ask(0); status != 200 || !strings.Contains(text, `"n":1`+strings.Repeat("0", 300)+`}`) || !strings.Contains(text, `"row":"big"`) {
+		t.Errorf("evaluate of an output of 1e300: %d %.400s", status, text)
+	}
+	digits := strings.Repeat("7", 300) + ".5"
+	rows := make([]string, 680)
+	for i := range rows {
+		rows[i] = fmt.Sprintf(`{"key":"r%d","when":{"field":"$input.i","eq":%d},"then":{"n":%s}}`, i, i, digits)
+	}
+	if table := value(rows); len(table) < condition.MaxBytes-16<<10 || len(table) > condition.MaxBytes {
+		t.Fatalf("the table has %d bytes, want near %d", len(table), condition.MaxBytes)
+	} else {
+		a.put(d, "near", table)
+	}
+	if status, text := ask(679); status != 200 || !strings.Contains(text, `"n":`+digits) || !strings.Contains(text, `"row":"r679"`) {
+		t.Errorf("evaluate of a table near the bytes: %d %.300s", status, text)
+	}
+}
+
 // P29 Go-must 5: the bytes of a table are measured once, when it is saved. Evaluate does not measure the stored version again, so a table
 // whose stored form Go encodes longer than condition.MaxBytes (it writes <, &, U+2028 and U+2029 in six bytes each; jsonb writes numbers its
 // own way) is answered, never undetermined, while the save's measure of those bytes refuses them.

@@ -84,8 +84,10 @@ func (Setting) Hook() z0.Hook {
 				return nil
 			}
 			return z0.CheckSetting(ctx, key, nil) // a reset is held to the rules between settings (retention windows) alone
-		case req.Op == z0.OpRestore: // an override comes back: held to the bounds of this release
-			if str(rec, "status") != "active" {
+		case req.Op == z0.OpRestore: // an override comes back: held to the bounds of this release and the rules between settings, as a write is
+			// An out_of_bounds row too: the poll holds it to each instance's bounds, so it comes back in force wherever they take it. A
+			// restore's hook only refuses, so the row keeps its status until the next start stamps it.
+			if s := str(rec, "status"); s != "active" && s != "out_of_bounds" {
 				return nil
 			}
 			return z0.CheckSetting(ctx, key, json.RawMessage(str(rec, "value")))

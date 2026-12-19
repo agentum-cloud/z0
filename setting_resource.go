@@ -102,7 +102,8 @@ const outOfBounds = "out_of_bounds"
 //     reveal row reads;
 //   - status, when its Enum has out_of_bounds: a live active row whose value the declaration of its key now refuses (settingInBounds)
 //     becomes out_of_bounds, and an out_of_bounds row the bounds take again becomes active (a release that widens them revives it). A
-//     deleted row keeps its status: its restore is held to the bounds then.
+//     deleted row keeps its status: its restore, active or out_of_bounds, is held to the bounds of the release that restores it
+//     (contrib/settings' Hook), and the next start stamps it.
 //
 // What is in force on an instance is still its own bounds' answer (the poll reads both statuses): the stamp is what a list shows.
 func stampSettings(ctx context.Context, c config, st model.Store, rs []model.Resource, snap *settingSnap) error {

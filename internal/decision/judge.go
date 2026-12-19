@@ -244,8 +244,9 @@ func inForce(rd model.Reader, resource string) (in source, table any, ok bool, e
 	return in, v["table"], true, nil
 }
 
-// compiled is the plan of the table of resource against the running catalogue. A table that names what the catalogue lacks gives a closed
-// plan, said once on stderr.
+// compiled is the plan of the stored table of resource against the running catalogue. A table that names what the catalogue lacks gives a
+// closed plan, said once on stderr. Its bytes were measured when it was saved, and are not measured again (checkSavedTable): the stored
+// form encoded again may be longer, and a saved table closes no resource for that.
 func (j *Judge) compiled(resource string, table any) *Plan {
 	raw, err := json.Marshal(table)
 	if err != nil {
@@ -256,7 +257,7 @@ func (j *Judge) compiled(resource string, table any) *Plan {
 	if c, ok := j.seen[resource]; ok && c.raw == string(raw) {
 		return c.plan
 	}
-	t, err := CheckDecisionTable(j.cat, resource, raw)
+	t, err := checkSavedTable(j.cat, resource, raw)
 	p := planOf(j.cat, resource, t, err)
 	if p.Closed != "" {
 		slog.Warn("closed, no rule: "+resource, "error", p.Closed)

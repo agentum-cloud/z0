@@ -109,3 +109,38 @@ func TestRestoreIsHeldToTheBoundsOfNow(t *testing.T) {
 	a.must(200, "ann", "POST", "/settings/"+id+"/restore", ``, etag)
 	a.waitProbe("40 5 10")
 }
+
+// M2 of 18.24 (probe rev-1824-p1): a row the start of a narrower release stamped out_of_bounds, then deleted, is restored held to the
+// bounds of the release that restores it, as an active row is: 422 on the narrow release, 200 on the wide one, where it is in force at
+// once. A restore's hook only refuses, so the row keeps out_of_bounds until a start stamps it again: active at the next wide start.
+func TestRestoreOfAnOutOfBoundsRowIsHeldToTheBoundsOfNow(t *testing.T) {
+	t.Parallel()
+	db := newPG(t)
+	a := release(t, db, 100)
+	id := str(a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.page","value":"40"}`), "id")
+	n := release(t, db, 30) // 40 is outside its bounds: its start stamps the row out_of_bounds
+	status := func(h hi) string {
+		_, m := h.call("ann", "GET", "/settings/"+id, "")
+		return str(m, "status")
+	}
+	if s := status(n); s != "out_of_bounds" {
+		t.Fatalf("after the narrow start: %s, want out_of_bounds", s)
+	}
+	a.must(204, "ann", "DELETE", "/settings/"+id, ``)
+	a.waitProbe("20 5 10")
+	etag := `"3.z0"` // created at version 1, stamped at 2, deleted at 3
+	if c, m := n.call("ann", "POST", "/settings/"+id+"/restore", ``, etag); c != 422 {
+		t.Fatalf("a restore of an out_of_bounds override outside the bounds: %d %v", c, m)
+	}
+	a.must(200, "ann", "POST", "/settings/"+id+"/restore", ``, etag)
+	a.waitProbe("40 5 10")
+	if got := n.probe(); got != "20 5 10" {
+		t.Errorf("the narrow release after the restore: %s, want its default", got)
+	}
+	if s := status(a); s != "out_of_bounds" {
+		t.Errorf("after the restore: %s, want the status kept until a start", s)
+	}
+	if s := status(release(t, db, 100)); s != "active" {
+		t.Errorf("after the next wide start: %s, want active", s)
+	}
+}

@@ -373,8 +373,8 @@ func (s *Setting[T]) committedAt(ctx context.Context, key string) (T, error) {
 	if _, pinned := snap.pin[s.Key]; !ok || d.id != any(s) || !d.live || pinned { // a pin is not stored: Get answers it
 		return s.Get(ctx), nil
 	}
-	var raw json.RawMessage
-	rows, err := ReaderFrom(ctx).List(snap.res, 1, Eq("key", key), Eq("status", "active"))
+	var raw json.RawMessage // the rows Get reads (storedStatus), held to the bounds of this release by decode below
+	rows, err := ReaderFrom(ctx).List(snap.res, 1, Eq("key", key), model.CondIn("status", "active", outOfBounds))
 	switch {
 	case snap.res != "" && err == nil:
 		if len(rows) == 1 {
