@@ -655,6 +655,11 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		closePool()
 		return nil, nil, err
 	}
+	// every field before the first Beat and the heartbeat goroutine, which reads them (IdleTimeout in each beat): a write after its start races it
+	s.IdleTimeout = c.idleTx
+	s.ListTimeout = listTimeout.Get // the context of a request carries the settings of the app
+	s.PathDepth = pathDepth.Get
+	s.Keys = c.keys
 	closeAll := closePool
 	if hs := c.outboxHandlers(); len(hs) > 0 {
 		names := make([]string, len(hs))
@@ -670,10 +675,6 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		stopBeat := beatEvery(s, names, c.tune.beat(), stderr)
 		closeAll = func() { stopBeat(); leave(s, stderr); closePool() }
 	}
-	s.IdleTimeout = c.idleTx
-	s.ListTimeout = listTimeout.Get // the context of a request carries the settings of the app
-	s.PathDepth = pathDepth.Get
-	s.Keys = c.keys
 	if err := s.BackfillFolds(ctx); err != nil { // before the first request: a prefix search never misses a row that was there before its column
 		closeAll()
 		return nil, nil, fmt.Errorf("the folded text of the Search fields cannot be filled: %w", err)
