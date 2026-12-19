@@ -87,6 +87,34 @@ its functions and triggers, marked `-- Z0:sql identity <digest>`). A later chang
 `migrate check` fails while it is missing, and the start of the app refuses a database whose functions or triggers are not the file's. `go run . migrate ...`
 and `ddl` read the declarations only: `identity.New` reads nothing of the database.
 
+## Keeping 30 days of login history
+
+As it is, the app keeps every ended token, session record and deleted user for ever: a deleted row leaves its table only after a window
+`z0.data.erase_after@<resource>`, and the default is 0, never ([docs/identity.md](../../docs/identity.md), "Retention of identity data"). This
+example wires no `contrib/settings`, so it writes no window. A deploy that keeps 30 days adds `contrib/settings` (as
+[examples/settings-approval](../settings-approval) does, with an approval row: each key is as strong as an erase) and then does two things.
+
+**The rows.** Core's hourly pass erases as the handler `z0_retention`, judged by the rows of each table. The erase of a user takes every record
+that names it, each judged by its own table, so the row below goes in the table of `user` (`users` in `seed.json`) and of `session` (the module's
+first table: write it as a new version, since a seed may not name `session` again). A user who had a key, a link or a passkey also needs it in the
+tables of `api_key` (`api-keys` in `seed.json`), `login_identity` and `passkey` (the module's, as new versions), or that user stays. The module's
+own tables of `token`, `otp`, `password`, `mfa`, `recovery` and `passkey_credential` already admit it (`with-parent`).
+
+```json
+{"key": "retention-erases", "when": {"all": [{"field": "$request.handler", "eq": "z0_retention"}, {"field": "$request.action", "eq": "erase"}]}, "then": {"effect": "allow"}}
+```
+
+**The windows.** 30 days (`2592000000` ms) on every resource that names `user`, leaves first and `user` last, since core refuses (422) a window
+longer than the window of a resource that names it. `resources()` declares the provider's `oauth_grant`, `oauth_client_secret` and `oauth_client`
+too, and they name `user`, so they take a window as well: 15 writes. `$ADMIN` is the token of a person the rows of `setting` let write it.
+
+```bash
+for r in token otp password mfa recovery passkey_credential login_identity api_key session passkey oauth_grant oauth_client_secret oauth_client user; do
+  curl -s -X POST $B/settings -H "Authorization: Bearer $ADMIN" -H "$J" \
+    -d '{"key":"z0.data.erase_after@'$r'","value":"2592000000"}'   # 201 each; a 422 names the key written out of order
+done
+```
+
 ## Production
 
 This is a demo. Before real users: a real mail transport; `Z0_RESOURCE` and `Z0_ALLOWED_HOSTS` set to your name; TLS in front (the tokens are bearer secrets);

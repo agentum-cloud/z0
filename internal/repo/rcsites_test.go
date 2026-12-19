@@ -40,6 +40,7 @@ var rcSites = map[string]string{
 	"contrib/identity/identity.go: readCommitted":     "TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted",
 	"contrib/identity/logout.go: signOut":             "TestALogoutRacingAnEndOfTheSessionEndsItOnce",
 	"contrib/identity/authorize.go: storeRequest":     "TestAuthRequestIsReadByDigestOrByThePruneOnly",
+	"contrib/identity/authorize.go: consentSubmit":    "TestAuthRequestIsReadByDigestOrByThePruneOnly", // the consume of a refused consent: one conditional UPDATE by digest (level: TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted)
 	"contrib/identity/request_error.go: answerStored": "TestAuthRequestIsReadByDigestOrByThePruneOnly", // the consume of a stored error: one conditional UPDATE by digest (level: TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted)
 	"contrib/identity/browser.go: browser":            "TestATouchBlockedByAnEndWritesNothing",         // the touch of a browser session
 	"contrib/identity/session.go: pruneCodes":         "TestThePruneOfCodesRunsAtReadCommitted",        // the prune's delete of expired codes

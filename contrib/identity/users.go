@@ -439,12 +439,12 @@ func (m *Module) markVerified(dtx z0.Tx, userID string, signup bool) error {
 // writer, who holds what the proof writes next, deletes that code: a deadlock, found only after deadlock_timeout, which spends half
 // the retry budget (409 contention under load). The newest code that holds the client of a sign-up of an unverified user is spent instead
 // (keepsSignupClient): a change of password raises no cut S, so a kept open code could still be judged; spent, it licenses nothing and a resend
-// still copies its client (AF3 D1).
+// still copies its client (AF3 D1). The delete and the spend are one statement, a data-modifying WITH: one snapshot, and one error, which
+// reaches the caller as PostgreSQL gave it (a 40001 on the delete is retried, never turned into the 25P02 of a second statement; review M1 of
+// W6-AF6). The two row sets are disjoint (the update skips what the delete returned), so no row is changed twice.
 func deleteOpenCodes(ctx context.Context, tx pgx.Tx, userID string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM otp o WHERE o.user_id = $1 AND o.used_at IS NULL AND `+keepsSignupClient, userID); err != nil {
-		return err
-	}
-	_, err := tx.Exec(ctx, `UPDATE otp SET used_at = now() WHERE user_id = $1 AND used_at IS NULL`, userID)
+	_, err := tx.Exec(ctx, `WITH gone AS (DELETE FROM otp o WHERE o.user_id = $1 AND o.used_at IS NULL AND `+keepsSignupClient+` RETURNING o.id)
+		UPDATE otp SET used_at = now() WHERE user_id = $1 AND used_at IS NULL AND id NOT IN (SELECT id FROM gone)`, userID)
 	return err
 }
 

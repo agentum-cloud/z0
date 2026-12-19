@@ -67,7 +67,8 @@ func askedNone(q url.Values) bool {
 // the request, then answers the error through requestError with c, the client read after the login, so a trust withdrawn in between gets the page.
 // A request already used, by this route or another, gets that page. The consume is one conditional UPDATE of the row it names, at READ COMMITTED:
 // the anomaly it rules out is a request answered twice (two consumes racing), and the row lock with PostgreSQL's check of the WHERE again on the
-// row's latest version lets one of them match; SERIALIZABLE would add retries and predicate locks only (iso_rc_test.go, request_error_test.go).
+// row's latest version lets one of them match (TestRacingConsumesOfAStoredErrorAnswerItOnce); SERIALIZABLE would add retries and predicate locks
+// only (iso_rc_test.go, request_error_test.go).
 func (m *Module) answerStored(w http.ResponseWriter, r *http.Request, id string, a areq, c client) {
 	var used bool
 	err := m.readCommitted(r.Context(), func(tx pgx.Tx) error {

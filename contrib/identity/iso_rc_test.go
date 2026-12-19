@@ -161,6 +161,62 @@ func TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted(t *testing.T) {
 			t.Fatalf("the consume: %d %v", w.Code, w.Header())
 		}
 	})
+	// W6-AF6 L2: the consume of a refused consent (consentSubmit's deny), the same conditional UPDATE by digest
+	cl := newClient(t, pool, nil)
+	a := newAgent(t, m)
+	_, chal := pkce()
+	rid := reqID(a.do("GET", authz(cl, chal), nil))
+	if w := a.login(rid, "ann@example.com", goodPassword); w.Code != http.StatusSeeOther {
+		t.Fatalf("the login of the consent: %d", w.Code)
+	}
+	step("the consume of a refused consent", func() {
+		if w := a.consent(rid, "deny"); !strings.Contains(w.Header().Get("Location"), "error=access_denied") {
+			t.Fatalf("the deny: %d %v", w.Code, w.Header())
+		}
+	})
+	var consumed bool
+	if err := pool.QueryRow(ctx, `SELECT consumed_at IS NOT NULL FROM auth_request WHERE digest = $1`, digestOf(rid)).Scan(&consumed); err != nil || !consumed {
+		t.Errorf("the refused request is not consumed: %v %v", consumed, err)
+	}
+}
+
+// Anomaly ruled out (request_error.go, answerStored): a stored request answered twice. Four consumes of one stored error race, in each of many
+// rounds: at READ COMMITTED the row's lock and PostgreSQL's check of consumed_at IS NULL on the row's latest version let exactly one answer the
+// error (303 to the client) and the three others get the page of a request already used (400). The reviewer's probe of W6-AF6 (L3).
+func TestRacingConsumesOfAStoredErrorAnswerItOnce(t *testing.T) {
+	t.Parallel()
+	m, _, _ := pm(t)
+	ctx := context.Background()
+	stored := areq{client: "c-1", redirect: "https://app.example.com/cb", state: "s", reqErr: "request_not_supported"}
+	c := client{id: "c-1", source: sourceStatic}
+	const rounds, racers = 30, 4
+	for round := range rounds {
+		id, err := m.storeRequest(ctx, stored, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		codes := make(chan int, racers)
+		start := make(chan struct{})
+		for range racers {
+			go func() {
+				<-start
+				w := httptest.NewRecorder()
+				m.answerStored(w, httptest.NewRequest("GET", "/login", nil), id, stored, c)
+				if w.Code == http.StatusSeeOther && !strings.Contains(w.Header().Get("Location"), "error=request_not_supported") {
+					w.Code = 0 // a redirect without the error is no answer of it
+				}
+				codes <- w.Code
+			}()
+		}
+		close(start)
+		n := map[int]int{}
+		for range racers {
+			n[<-codes]++
+		}
+		if n[http.StatusSeeOther] != 1 || n[http.StatusBadRequest] != racers-1 {
+			t.Fatalf("round %d: %v, want one 303 with the error and %d 400", round, n, racers-1)
+		}
+	}
 }
 
 // Anomaly ruled out (Logout Go-must 3, SessionAsk.ends_keep_cut): a session ended twice, or a logout that fails because another end raced it. In
