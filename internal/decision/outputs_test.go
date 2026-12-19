@@ -298,7 +298,7 @@ func TestTimeDateAndIdInputs(t *testing.T) {
 		t.Errorf("an instant not after: %d %v", status, got)
 	}
 	for name, bad := range map[string]any{"x": "tomorrow", "d": "2026-12-31T00:00:00Z", "who": "ann"} {
-		want := map[string]string{"x": "inputs/x: a time is required", "d": "inputs/d: a date is required", "who": "inputs/who: a id is required"}[name]
+		want := map[string]string{"x": "inputs/x: a time is required", "d": "inputs/d: a date is required", "who": "inputs/who: an id is required"}[name]
 		if status, got := ask(name, bad); status != 400 || got["detail"] != want {
 			t.Errorf("%s = %v: %d %v, want 400 %q", name, bad, status, got, want)
 		}

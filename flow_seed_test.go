@@ -48,8 +48,8 @@ func TestFlowSeedOpens(t *testing.T) {
 		}
 		// runs, steps, waits and scans are the engine's: the owner reads them and writes none (a run moves only by a row an app adds)
 		for _, c := range []struct{ path, body string }{
-			{"/flow_steps", `{"flow_run_id":"` + run + `","node":"hold","try":1}`},
-			{"/flow_waits", `{"flow_run_id":"` + run + `","node":"w","try":1,"resource":"chargeback","target_id":"` + run + `","until":{},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration"}`},
+			{"/flow_steps", `{"flow_run_id":"` + run + `","node":"hold","try":1,` + decidedNow + `}`},
+			{"/flow_waits", `{"flow_run_id":"` + run + `","node":"w","try":1,"resource":"chargeback","target_id":"` + run + `","until":{},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration",` + decidedNow + `}`},
 			{"/flow_scans", `{"flow_version_id":"` + vid + `"}`},
 		} {
 			if code, b := as(owner, "POST", c.path, c.body); code != 403 {

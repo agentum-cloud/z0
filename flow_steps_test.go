@@ -22,6 +22,9 @@ import (
 
 const trigUpdate = `"trigger":{"type":"refund.update"},`
 
+// decidedNow is the member a test's own step or wait row gives as the instant it was decided at (required, 18.54 L2).
+const decidedNow = `"decided_at":"2026-12-19T00:00:00Z"`
+
 // defT is a definition started by the update of a refund, whose input is that refund.
 func defT(steps ...string) string {
 	return `{` + trigUpdate + `"steps":[` + strings.Join(steps, ",") + `]}`
@@ -301,7 +304,11 @@ func TestARowThatExistsDecides(t *testing.T) {
 		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
 		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k1") // `when` (amount above 100) is FALSE
 		ctx := w.app.carry(t.Context())
-		if code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_steps", `{"flow_run_id":"`+run+`","node":"hold","try":1,"status":"active"}`); code != 201 {
+		// 18.54 L2: a row is decided at an instant it keeps, required: one without it is refused at the write, never met later as an incident
+		if code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_steps", `{"flow_run_id":"`+run+`","node":"hold","try":1,"status":"active"}`); code != 400 || !strings.Contains(b, `"code":"required","detail":"field \"decided_at\" is required","field":"/decided_at"`) {
+			t.Fatalf("a row with no instant: %d %s", code, b)
+		}
+		if code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_steps", `{"flow_run_id":"`+run+`","node":"hold","try":1,"status":"active",`+decidedNow+`}`); code != 201 {
 			t.Fatalf("the row: %d %s", code, b)
 		}
 		tuneOf(t).flowStopped.Store(false)
@@ -331,7 +338,7 @@ func TestTwoRunnersOneAnswer(t *testing.T) {
 		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
 		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k1")
 		ctx := w.app.carry(t.Context())
-		if code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_steps", `{"flow_run_id":"`+run+`","node":"hold","try":1,"status":"active"}`); code != 201 {
+		if code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_steps", `{"flow_run_id":"`+run+`","node":"hold","try":1,"status":"active",`+decidedNow+`}`); code != 201 {
 			t.Fatalf("the row: %d %s", code, b)
 		}
 		var once sync.Once

@@ -85,6 +85,37 @@ func TestEvaluateInputsAreBoundAndChecked(t *testing.T) {
 	}
 }
 
+// 18.54 L4: the record_id and the action of an evaluate are values checked at the save, as any value of a call is: record_id one of the kind of
+// an id, action a text, each a literal, a reference or a term over what the step can read; a bad one is refused at its pointer, never met at run.
+func TestAnEvaluatesRecordAndActionAreValues(t *testing.T) {
+	t.Parallel()
+	found := func(string) (string, bool) { return "table-id", true }
+	for name, c := range map[string]struct{ body, fault string }{
+		"a reference and a text":  {`{"record_id":"$input.id","action":"pay"}`, ""},
+		"a term of an action":     {`{"record_id":"$input.id","action":{"concat":[{"ref":"$input.status"},"x"]}}`, ""},
+		"a number for an id":      {`{"record_id":"$input.amount"}`, condition.FaultKindMismatch},
+		"a number for an action":  {`{"action":5}`, condition.FaultKindMismatch},
+		"a read for an id":        {`{"record_id":{"count":{"resource":"payout"}}}`, condition.FaultNotScalar},
+		"a field that is none":    {`{"action":"$input.nope"}`, "unknown_path"},
+		"not a reference":         {`{"action":"$input"}`, "bad_expression"},
+		"a term of a bad kind":    {`{"action":{"*":[{"ref":"$input.amount"},2]}}`, condition.FaultKindMismatch},
+		"a literal object to one": {`{"action":{"literal":{"a":1}}}`, faultSchema},
+	} {
+		def := `{"trigger":{"type":"refund_request.create"},"steps":[{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"x"},"requestBody":` + c.body + `}]}`
+		_, _, errs := validate([]byte(def), testCatalogue(), time.Now(), found)
+		if c.fault == "" {
+			if len(errs) > 0 {
+				t.Errorf("%s: refused %v", name, errs)
+			}
+			continue
+		}
+		at := "/definition/steps/0/requestBody/" + strings.Split(strings.TrimPrefix(c.body, `{"`), `"`)[0]
+		if len(errs) != 1 || errs[0].Code != c.fault || errs[0].Field != at {
+			t.Errorf("%s: %+v, want %s at %s", name, errs, c.fault, at)
+		}
+	}
+}
+
 // TestOutputOfATable: a step that asks a table keeps one of the outputs it computed, `$response.body#/outputs/<name>`; a call of a record has no such
 // path.
 func TestOutputOfATable(t *testing.T) {

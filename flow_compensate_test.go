@@ -221,14 +221,20 @@ func TestCompensateResolvesUnknownFirst(t *testing.T) {
 					t.Fatal(err)
 				}
 				eventually(t, "the run is compensated", func() bool { _ = w.driveNow(run); return w.run(run)["status"] == fl.RunCompensated })
+				// the test's driveNow and the outbox's delivery may both send a request under one key (no lock serialises two drives of a run, L1):
+				// what counts is the keys and the effects that landed, not the HTTP requests
 				mu.Lock()
-				if len(keys) != 2 || keys[0] != keys[1] || keys[0] != run+":a:1" {
-					t.Errorf("the step was sent under %v", keys)
+				if len(keys) < 2 || slices.ContainsFunc(keys, func(k string) bool { return k != run+":a:1" }) {
+					t.Errorf("the step was sent under %v, want at least twice, under %s:a:1 alone", keys, run)
 				}
 				mu.Unlock()
 				got := calls()
-				if len(got) != 1 || got[0].id != w.outputOf(run, "a") || w.liveRefunds(1) != 0 {
-					t.Errorf("the undo %v of the refund the resent step answered with, refunds %v", got, w.refunds())
+				if len(got) == 0 || slices.ContainsFunc(got, func(c undoCall) bool { return c != undoCall{w.outputOf(run, "a"), run + ":a:undo:2"} }) {
+					t.Errorf("the undo %v, want the refund the resent step answered with, under %s:a:undo:2 alone", got, run)
+				}
+				var made, live int // one refund landed, the resent step's, and the undo deleted it
+				if err := w.pool.QueryRow(t.Context(), `SELECT count(*), count(*) FILTER (WHERE deleted_at IS NULL) FROM refunds WHERE amount = 1`).Scan(&made, &live); err != nil || made != 1 || live != 0 {
+					t.Errorf("refunds of 1: %d made, %d live (%v), want one made and none live", made, live, err)
 				}
 				if plan := w.run(run)["plan"]; !reflect.DeepEqual(plan, []any{"a"}) {
 					t.Errorf("the plan %v", plan)

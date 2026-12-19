@@ -2836,6 +2836,7 @@
         "required": [
           "node",
           "try",
+          "decided_at",
           "flow_run_id"
         ],
         "type": "object"
@@ -3105,6 +3106,7 @@
         "required": [
           "node",
           "try",
+          "decided_at",
           "flow_run_id"
         ],
         "type": "object"
@@ -3862,6 +3864,7 @@
           "until",
           "deadline",
           "deadline_kind",
+          "decided_at",
           "flow_run_id"
         ],
         "type": "object"
@@ -4099,6 +4102,7 @@
           "until",
           "deadline",
           "deadline_kind",
+          "decided_at",
           "flow_run_id"
         ],
         "type": "object"

@@ -355,8 +355,8 @@ func runCtx(w *flowWorld, flow, run, key, node string) context.Context {
 	var row string
 	ctx := w.t.Context()
 	if err := w.pool.QueryRow(ctx, `SELECT id::text FROM flow_steps WHERE flow_run_id = $1 AND node = $2 ORDER BY try DESC LIMIT 1`, run, rowNode).Scan(&row); err != nil {
-		_ = w.pool.QueryRow(ctx, `INSERT INTO flow_steps (id, version, created_at, updated_at, node, try, status, flow_run_id)
-			SELECT gen_random_uuid(), 1, now(), now(), $2, 1, 'active', id FROM flow_runs WHERE id = $1 RETURNING id::text`, run, rowNode).Scan(&row)
+		_ = w.pool.QueryRow(ctx, `INSERT INTO flow_steps (id, version, created_at, updated_at, node, try, status, flow_run_id, decided_at)
+			SELECT gen_random_uuid(), 1, now(), now(), $2, 1, 'active', id, now() FROM flow_runs WHERE id = $1 RETURNING id::text`, run, rowNode).Scan(&row)
 	}
 	_, auth := runCall(map[string]any{"id": run, "flow_id": flow, "started_by": "bob"}, key, node, row)
 	return WithAuthority(w.app.carry(ctx), auth)

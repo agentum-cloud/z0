@@ -2820,6 +2820,11 @@
             "readOnly": true,
             "type": "string"
           },
+          "decided_at": {
+            "description": "The instant the step was decided at, written once with the row: its when, its values, the rules' check of its call and its end read it as now, on every drive. Immutable: set on create, never changed.",
+            "format": "date-time",
+            "type": "string"
+          },
           "deleted_at": {
             "format": "date-time",
             "readOnly": true,
@@ -2957,6 +2962,11 @@
             "readOnly": true,
             "type": "string"
           },
+          "decided_at": {
+            "description": "The instant the step was decided at, written once with the row: its when, its values, the rules' check of its call and its end read it as now, on every drive. Immutable: set on create, never changed.",
+            "format": "date-time",
+            "type": "string"
+          },
           "deleted_at": {
             "format": "date-time",
             "readOnly": true,
@@ -3070,6 +3080,7 @@
         "required": [
           "node",
           "try",
+          "decided_at",
           "flow_run_id"
         ],
         "type": "object"
@@ -3077,6 +3088,14 @@
       "flow_step_patch": {
         "additionalProperties": false,
         "properties": {
+          "decided_at": {
+            "description": "The instant the step was decided at, written once with the row: its when, its values, the rules' check of its call and its end read it as now, on every drive. Immutable: set on create, never changed.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "flow_run_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
@@ -3214,6 +3233,11 @@
             "readOnly": true,
             "type": "string"
           },
+          "decided_at": {
+            "description": "The instant the step was decided at, written once with the row: its when, its values, the rules' check of its call and its end read it as now, on every drive. Immutable: set on create, never changed.",
+            "format": "date-time",
+            "type": "string"
+          },
           "deleted_at": {
             "format": "date-time",
             "readOnly": true,
@@ -3326,6 +3350,7 @@
         "required": [
           "node",
           "try",
+          "decided_at",
           "flow_run_id"
         ],
         "type": "object"
@@ -3862,6 +3887,11 @@
             ],
             "type": "string"
           },
+          "decided_at": {
+            "description": "The instant the driver judged the wait step's when at: the wait is not judged again while this row stands, and the row of the step it ends in takes it. Immutable: set on create, never changed.",
+            "format": "date-time",
+            "type": "string"
+          },
           "deleted_at": {
             "format": "date-time",
             "readOnly": true,
@@ -3983,6 +4013,11 @@
             ],
             "type": "string"
           },
+          "decided_at": {
+            "description": "The instant the driver judged the wait step's when at: the wait is not judged again while this row stands, and the row of the step it ends in takes it. Immutable: set on create, never changed.",
+            "format": "date-time",
+            "type": "string"
+          },
           "deleted_at": {
             "format": "date-time",
             "readOnly": true,
@@ -4073,6 +4108,7 @@
           "until",
           "deadline",
           "deadline_kind",
+          "decided_at",
           "flow_run_id"
         ],
         "type": "object"
@@ -4094,6 +4130,14 @@
               "instant",
               null
             ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decided_at": {
+            "description": "The instant the driver judged the wait step's when at: the wait is not judged again while this row stands, and the row of the step it ends in takes it. Immutable: set on create, never changed.",
+            "format": "date-time",
             "type": [
               "string",
               "null"
@@ -4208,6 +4252,11 @@
             ],
             "type": "string"
           },
+          "decided_at": {
+            "description": "The instant the driver judged the wait step's when at: the wait is not judged again while this row stands, and the row of the step it ends in takes it. Immutable: set on create, never changed.",
+            "format": "date-time",
+            "type": "string"
+          },
           "deleted_at": {
             "format": "date-time",
             "readOnly": true,
@@ -4297,6 +4346,7 @@
           "until",
           "deadline",
           "deadline_kind",
+          "decided_at",
           "flow_run_id"
         ],
         "type": "object"
@@ -6263,7 +6313,8 @@
                           "type": [
                             "string",
                             "number",
-                            "boolean"
+                            "boolean",
+                            "object"
                           ]
                         }
                       },
@@ -6308,10 +6359,11 @@
                         "type": [
                           "string",
                           "number",
-                          "boolean"
+                          "boolean",
+                          "object"
                         ]
                       },
-                      "description": "field: value, an equality filter on a Filter field of the listed resource; a value is a literal or a reference ($input.f, $steps.id.output)",
+                      "description": "field: value, an equality filter on a Filter field of the listed resource; a value is a literal, a reference ($input.f, $steps.id.output) or a term",
                       "type": [
                         "object",
                         "null"
@@ -6362,7 +6414,8 @@
                       "type": [
                         "string",
                         "number",
-                        "boolean"
+                        "boolean",
+                        "object"
                       ]
                     }
                   },
@@ -6380,7 +6433,7 @@
                       "object"
                     ]
                   },
-                  "description": "field: value, a value being a literal or a reference ($input.f, $steps.id.output)",
+                  "description": "field: value, a value being a literal, a reference ($input.f, $steps.id.output), a term of the value grammar ({\"*\": [a, b]}), or {\"literal\": x}, x as written: any other object is a term",
                   "type": [
                     "object",
                     "null"
@@ -6585,7 +6638,8 @@
                     "type": [
                       "string",
                       "number",
-                      "boolean"
+                      "boolean",
+                      "object"
                     ]
                   }
                 },
@@ -6648,7 +6702,8 @@
                 "type": [
                   "string",
                   "number",
-                  "boolean"
+                  "boolean",
+                  "object"
                 ]
               }
             },
@@ -6666,7 +6721,7 @@
                 "object"
               ]
             },
-            "description": "field: value, a value being a literal or a reference ($item.f, $input.f, $steps.id.output)",
+            "description": "field: value, a value being a literal, a reference ($item.f, $input.f, $steps.id.output), a term of the value grammar, or {\"literal\": x}",
             "type": [
               "object",
               "null"

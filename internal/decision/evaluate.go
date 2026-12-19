@@ -426,6 +426,14 @@ func fitsParam(typ string, v any) bool {
 	return false
 }
 
+// article is the type typ named with its article, as a message says it: "an id", "an int", "a time".
+func article(typ string) string {
+	if strings.IndexAny(typ, "aeiou") == 0 {
+		return "an " + typ
+	}
+	return "a " + typ
+}
+
 // inputs prepares the inputs of the version in force: the caller gives exactly the inputs of the table that have a type.
 func (e *Evaluator) inputs(ev *Evaluation) bool {
 	list := e.declared()
@@ -439,7 +447,7 @@ func (e *Evaluator) inputs(ev *Evaluation) bool {
 		if typ, param := e.t.Params[in.Name]; param {
 			v, given := ev.body.Inputs[in.Name]
 			if !given || !fitsParam(typ, v) {
-				ev.bad("inputs/%s: a %s is required", in.Name, typ)
+				ev.bad("inputs/%s: %s is required", in.Name, article(typ))
 				return false
 			}
 			list[i].Value = literal(kindOf(typ), v)
@@ -482,7 +490,7 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 		v, given := ev.body.Inputs[name]
 		switch {
 		case !given && param:
-			ev.bad("inputs/%s: a %s is required", name, typ)
+			ev.bad("inputs/%s: %s is required", name, article(typ))
 			return false
 		case !given:
 			ev.undetermined(e.readerOf(name), vid)
@@ -494,7 +502,7 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 			ev.bad("inputs/%s: %v", name, err)
 			return false
 		case (param || typ == "int" && v != nil) && !fitsParam(typ, v): // a count may be NULL (undetermined), never fractional
-			ev.bad("inputs/%s: a %s is required", name, typ)
+			ev.bad("inputs/%s: %s is required", name, article(typ))
 			return false
 		}
 		list[i].Value = val

@@ -15,8 +15,9 @@ import (
 // ddlFixtures are the schema files the tests of the contribs and of the decision tables build their databases from: each holds core's tables as
 // `ddl` prints them (D177: they were edited by hand, a column at a time, when core's tables changed; the five of D177 are among them:
 // contrib/{settings,identity,storage-s3}/testdata/schema.sql by the glob, internal/decision/apptest/testdata/{lists,records}.sql by name; the root's
-// testdata/*.sql are held by join_test.go and run_test.go). testdata/schema_before_digest.sql of identity
-// and menu_schema.sql of ui are not among them: the first is an older release on purpose, the second is schema.sql and rows.
+// testdata/*.sql are held by join_test.go and run_test.go). The schemas of the apps of other tests are among them too (18.54: six missed a column
+// of core's): ui's menu_schema.sql, oidc's, the policy and Keycloak examples'. testdata/schema_before_digest.sql of identity is not: it is an
+// older release on purpose. The identity example's migrations are held by its own drift test.
 func ddlFixtures(t *testing.T) []string {
 	t.Helper()
 	files, err := filepath.Glob("contrib/*/testdata/schema.sql")
@@ -26,7 +27,8 @@ func ddlFixtures(t *testing.T) []string {
 	for _, f := range []string{"lists", "records", "fixture", "schema_decisions"} {
 		files = append(files, "internal/decision/apptest/testdata/"+f+".sql")
 	}
-	return files
+	return append(files, "contrib/ui/testdata/menu_schema.sql", "contrib/identity/oidc/testdata/schema.sql", "examples/policy/testdata/blog_schema.sql",
+		"examples/policy/testdata/grants_schema.sql", "examples/oidc-keycloak/testdata/schema.sql")
 }
 
 // statements splits a DDL into its statements (a blank line ends one), the comment lines dropped.

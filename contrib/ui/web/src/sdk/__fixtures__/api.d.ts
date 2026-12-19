@@ -2452,6 +2452,11 @@ export interface components {
             readonly created_by?: string;
             readonly created_kind?: string;
             readonly created_via?: string;
+            /**
+             * Format: date-time
+             * @description The instant the step was decided at, written once with the row: its when, its values, the rules' check of its call and its end read it as now, on every drive. Immutable: set on create, never changed.
+             */
+            decided_at?: string;
             /** Format: date-time */
             readonly deleted_at?: string;
             readonly deleted_by?: string;
@@ -2512,6 +2517,11 @@ export interface components {
             readonly created_by?: string;
             readonly created_kind?: string;
             readonly created_via?: string;
+            /**
+             * Format: date-time
+             * @description The instant the step was decided at, written once with the row: its when, its values, the rules' check of its call and its end read it as now, on every drive. Immutable: set on create, never changed.
+             */
+            decided_at: string;
             /** Format: date-time */
             readonly deleted_at?: string;
             readonly deleted_by?: string;
@@ -2571,6 +2581,11 @@ export interface components {
         };
         flow_step_patch: {
             /**
+             * Format: date-time
+             * @description The instant the step was decided at, written once with the row: its when, its values, the rules' check of its call and its end read it as now, on every drive. Immutable: set on create, never changed.
+             */
+            decided_at?: string | null;
+            /**
              * Format: uuid
              * @description Immutable: set on create, never changed.
              */
@@ -2617,6 +2632,11 @@ export interface components {
             readonly created_by?: string;
             readonly created_kind?: string;
             readonly created_via?: string;
+            /**
+             * Format: date-time
+             * @description The instant the step was decided at, written once with the row: its when, its values, the rules' check of its call and its end read it as now, on every drive. Immutable: set on create, never changed.
+             */
+            decided_at: string;
             /** Format: date-time */
             readonly deleted_at?: string;
             readonly deleted_by?: string;
@@ -2892,6 +2912,11 @@ export interface components {
             deadline?: string;
             /** @enum {string} */
             deadline_kind?: "duration" | "instant";
+            /**
+             * Format: date-time
+             * @description The instant the driver judged the wait step's when at: the wait is not judged again while this row stands, and the row of the step it ends in takes it. Immutable: set on create, never changed.
+             */
+            decided_at?: string;
             /** Format: date-time */
             readonly deleted_at?: string;
             readonly deleted_by?: string;
@@ -2939,6 +2964,11 @@ export interface components {
             deadline: string;
             /** @enum {string} */
             deadline_kind: "duration" | "instant";
+            /**
+             * Format: date-time
+             * @description The instant the driver judged the wait step's when at: the wait is not judged again while this row stands, and the row of the step it ends in takes it. Immutable: set on create, never changed.
+             */
+            decided_at: string;
             /** Format: date-time */
             readonly deleted_at?: string;
             readonly deleted_by?: string;
@@ -2984,6 +3014,11 @@ export interface components {
             deadline?: string | null;
             /** @enum {string|null} */
             deadline_kind?: "duration" | "instant" | null;
+            /**
+             * Format: date-time
+             * @description The instant the driver judged the wait step's when at: the wait is not judged again while this row stands, and the row of the step it ends in takes it. Immutable: set on create, never changed.
+             */
+            decided_at?: string | null;
             /** @description Why a wait that ended gone did: wait_record_gone, or wait_read_refused when the record is there and the run may not read it; written by the Hook. */
             ended_code?: string | null;
             /**
@@ -3018,6 +3053,11 @@ export interface components {
             deadline: string;
             /** @enum {string} */
             deadline_kind: "duration" | "instant";
+            /**
+             * Format: date-time
+             * @description The instant the driver judged the wait step's when at: the wait is not judged again while this row stands, and the row of the step it ends in takes it. Immutable: set on create, never changed.
+             */
+            decided_at: string;
             /** Format: date-time */
             readonly deleted_at?: string;
             readonly deleted_by?: string;
@@ -3564,7 +3604,7 @@ export interface components {
                 compensate?: {
                     operationId: string;
                     parameters?: {
-                        id?: string | number | boolean;
+                        id?: string | number | boolean | Record<string, never>;
                     } | null;
                     requestBody?: {
                         [key: string]: string | number | boolean | Record<string, never>;
@@ -3575,9 +3615,9 @@ export interface components {
                 each?: {
                     /** @description a list operation of the app: the records it lists are the items, read once as the run's account */
                     operationId: string;
-                    /** @description field: value, an equality filter on a Filter field of the listed resource; a value is a literal or a reference ($input.f, $steps.id.output) */
+                    /** @description field: value, an equality filter on a Filter field of the listed resource; a value is a literal, a reference ($input.f, $steps.id.output) or a term */
                     parameters?: {
-                        [key: string]: string | number | boolean;
+                        [key: string]: string | number | boolean | Record<string, never>;
                     } | null;
                 };
                 end?: components["schemas"]["z0_condition"];
@@ -3590,9 +3630,9 @@ export interface components {
                     [key: string]: string;
                 };
                 parameters?: {
-                    id?: string | number | boolean;
+                    id?: string | number | boolean | Record<string, never>;
                 } | null;
-                /** @description field: value, a value being a literal or a reference ($input.f, $steps.id.output) */
+                /** @description field: value, a value being a literal, a reference ($input.f, $steps.id.output), a term of the value grammar ({"*": [a, b]}), or {"literal": x}, x as written: any other object is a term */
                 requestBody?: {
                     [key: string]: string | number | boolean | Record<string, never>;
                 } | null;
@@ -3650,7 +3690,7 @@ export interface components {
             compensate?: {
                 operationId: string;
                 parameters?: {
-                    id?: string | number | boolean;
+                    id?: string | number | boolean | Record<string, never>;
                 } | null;
                 requestBody?: {
                     [key: string]: string | number | boolean | Record<string, never>;
@@ -3664,9 +3704,9 @@ export interface components {
                 [key: string]: string;
             };
             parameters?: {
-                id?: string | number | boolean;
+                id?: string | number | boolean | Record<string, never>;
             } | null;
-            /** @description field: value, a value being a literal or a reference ($item.f, $input.f, $steps.id.output) */
+            /** @description field: value, a value being a literal, a reference ($item.f, $input.f, $steps.id.output), a term of the value grammar, or {"literal": x} */
             requestBody?: {
                 [key: string]: string | number | boolean | Record<string, never>;
             } | null;

@@ -204,8 +204,8 @@ func TestFlowRunsEngineOnly(t *testing.T) {
 		body := func(rid string) map[string]string {
 			return map[string]string{
 				"flow_runs":  `{"flow_id":"` + fid + `","flow_version_id":"` + vid + `","trigger_key":"k-` + rid + `"}`,
-				"flow_steps": `{"flow_run_id":"` + rid + `","node":"n","try":1}`,
-				"flow_waits": `{"flow_run_id":"` + rid + `","node":"w","try":1,"resource":"wicket","target_id":"` + target + `","until":{"field":"title","eq":"x"},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration"}`,
+				"flow_steps": `{"flow_run_id":"` + rid + `","node":"n","try":1,` + decidedNow + `}`,
+				"flow_waits": `{"flow_run_id":"` + rid + `","node":"w","try":1,"resource":"wicket","target_id":"` + target + `","until":{"field":"title","eq":"x"},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration",` + decidedNow + `}`,
 			}
 		}
 		id := func(b string) string { var r struct{ ID string }; _ = json.Unmarshal([]byte(b), &r); return r.ID }

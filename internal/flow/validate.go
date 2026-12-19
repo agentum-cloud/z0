@@ -496,7 +496,7 @@ func (v *checker) each(at string, o map[string]any) []condition.Field {
 				case !f.Filter:
 					v.fail(at+"/each/parameters/"+model.PointerToken(k), "unindexed_read", "allowed: a field declared Filter(): the list asks for the records that are equal to the value")
 				default:
-					v.value(at+"/each/parameters/"+model.PointerToken(k), p[k], op.resource, k)
+					v.value(at+"/each/parameters/"+model.PointerToken(k), p[k], v.c.fieldsOf(op.resource.Name), k)
 				}
 			}
 		}
@@ -637,7 +637,7 @@ func (v *checker) parameters(at string, x any, op operation) {
 	case op.ID == EvaluateID:
 		v.decisionID(at+"/parameters/id", p)
 	default:
-		v.value(at+"/parameters/id", val, op.resource, "id")
+		v.value(at+"/parameters/id", val, v.c.fieldsOf(op.resource.Name), "id")
 	}
 }
 
@@ -678,10 +678,13 @@ func (v *checker) body(at string, x any, op operation) {
 	for _, k := range keys(b) {
 		p := at + "/" + model.PointerToken(k)
 		if op.ID == EvaluateID {
-			if !slices.Contains(allowed, k) {
+			switch {
+			case !slices.Contains(allowed, k):
 				v.fail(p, "unknown_path", "allowed: "+strings.Join(allowed, " "))
-			} else if k == "inputs" {
+			case k == "inputs":
 				v.inputs(p, b[k])
+			default:
+				v.value(p, b[k], evaluateFields(v.c.fieldsOf(op.resource.Name)), k)
 			}
 			continue
 		}
@@ -695,9 +698,16 @@ func (v *checker) body(at string, x any, op operation) {
 			v.fail(p, model.CodeGenerated, "no body writes "+k+": the database, the module or z0 gives it")
 		default: // a Strict field too: a create may name its Default, a patch or a replace its stored value or an action's edge (StrictFault), which only the run can compare
 
-			v.value(p, b[k], op.resource, k)
+			v.value(p, b[k], v.c.fieldsOf(op.resource.Name), k)
 		}
 	}
+}
+
+// evaluateFields are the members of an evaluate's body besides inputs, as values: record_id names a record, so it is of the kind of the id
+// in of (the fields of decision), and action is a text.
+func evaluateFields(of []condition.Field) []condition.Field {
+	i := slices.IndexFunc(of, func(f condition.Field) bool { return f.Name == "id" })
+	return []condition.Field{{Name: "record_id", Kind: of[i].Kind}, {Name: "action", Kind: model.Types[model.String].Name}}
 }
 
 // inputs checks what an evaluate is given as the inputs of a table: an object whose members are literals (the table checks their type),
@@ -741,8 +751,8 @@ func (v *checker) inputs(at string, x any) {
 // value checks what a step gives to a field of a resource as the condition "the field is equal to the value" is checked: a literal that fits
 // the field's kind, a reference that names what the step can read, of the same kind, or a term of the one grammar over what the step can read
 // whose kind fits (no read of records: an aggregate, values, a path, a field of a record). {"literal": x} is x as written: an object or a list
-// is a value of a JSON field alone.
-func (v *checker) value(at string, val any, r model.Resource, field string) {
+// is a value of a JSON field alone. fields are the fields of the resource field is of.
+func (v *checker) value(at string, val any, fields []condition.Field, field string) {
 	switch t := val.(type) {
 	case string:
 		if strings.HasPrefix(t, "$") {
@@ -757,7 +767,7 @@ func (v *checker) value(at string, val any, r model.Resource, field string) {
 		if !literal || len(t) != 1 {
 			break // a term
 		}
-		if f, _ := r.Field(field); f.Type == model.JSON { // a field that is none is no JSON one
+		if slices.ContainsFunc(fields, func(f condition.Field) bool { return f.Name == field && f.Kind == model.Types[model.JSON].Name }) {
 			return // any JSON value: the operation's own validation reads it
 		}
 		switch lit.(type) {
@@ -773,7 +783,7 @@ func (v *checker) value(at string, val any, r model.Resource, field string) {
 		return
 	}
 	d := v.decl()
-	d[condition.Subject] = v.c.fieldsOf(r.Name)
+	d[condition.Subject] = fields
 	b, _ := json.Marshal(map[string]any{"field": field, "eq": val})
 	n, err := condition.ParseNode(b)
 	if err == nil {
@@ -850,7 +860,7 @@ func (v *checker) wait(at string, x any) {
 		case !isString || !reference.MatchString(id):
 			v.fail(at+"/record/id", "bad_expression", "allowed: a reference, $input.<field> or $steps.<step>.<output>")
 		case known:
-			v.value(at+"/record/id", id, waitedOn, "id")
+			v.value(at+"/record/id", id, v.c.fieldsOf(waitedOn.Name), "id")
 			v.sameTarget(at+"/record/id", id, name)
 		}
 	}

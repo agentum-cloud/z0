@@ -74,20 +74,22 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
     built-in functions, as in `{"*": [{"ref": "$input.qty"}, {"ref": "$steps.p.price"}]}`; no term reads a record (an aggregate, `values`,
     `path` and `$record` are refused at the save), so it has no effect;
   - `{"literal": x}` is x as written, whatever it is: how an object or a list is given to a `json` field (the only field that takes one), or a
-    string that starts with `$` is sent as text. `{"ref": "x"}` in a `json` field is a term (refused at the save: `x` is no reference);
-    `{"literal": {"ref": "x"}}` sends that object. A table's `inputs` member itself is the operation's object of values, not a term.
+    string that starts with `$` is sent as text. A table's `inputs` member itself is the operation's object of values, not a term.
+  - A `json` field takes `{"literal": x}` alone, x any JSON value. No term, no reference and no bare scalar goes into it: each is refused at
+    the save (`{"ref": "$input.amount"}`, `{"*": [...]}`, `"$input.amount"` and `5` alike), and `{"ref": "x"}` is a term too. To send an
+    object, a list or a scalar there, write it under `literal`: `{"literal": {"ref": "x"}}` sends that object.
 
   A value that cannot be computed (it reads a step that did not complete, a division by zero, a value of another kind) is an incident `value` at
   the step: nothing is sent and no default takes its place. A term over an empty field of a step that completed is NULL and is sent as `null`;
   the operation's own validation answers it (a required field: its 422, an incident `call`). A computed number is sent as a JSON number, or as
   the text of a decimal to a decimal field.
-- **One instant for each step.** A step is decided once, at one instant its row keeps (`decided_at`; a wait's row in `flow_waits` keeps it
-  while it waits). Its `when`, the `now` of its values, the rules' check of its call, every send of it and its `end` read that instant, never
+- **One instant for each step.** A step is decided once, at one instant its row keeps (`decided_at`, required and written once; a wait's row in
+  `flow_waits` keeps it while it waits). Its `when`, the `now` of its values, the rules' check of its call, every send of it and its `end` read that instant, never
   the clock of a later drive: a resend after a crash carries the same body, an `end` read back gives the answer it gave, and a wait whose
   `when` reads `now` is not judged again while it waits. A retried try is a new row, decided anew; an undo and each item of an each are rows
   of their own, each with its instant, and an each's join keeps the instant of its list.
 - **a table**: `evaluate_decision` with the name of a table (its id is fixed when the version is saved). A permission table is asked for
-  `record_id` and `action`; a value table for `inputs`, an object whose members are values, read like parameters. Its outputs are kept as
+  `record_id` and `action`, values checked at the save as a parameter is (`record_id` of the kind of an id, `action` a text); a value table for `inputs`, an object whose members are values, read like parameters. Its outputs are kept as
   `$response.body#/outputs/<name>` and read as text; the step keeps the id of the row that answered and of the version, never the table.
 - **`each`** runs its `steps` once for each record of a list, one item at a time in the order of the list, the steps of an item before the next item:
 

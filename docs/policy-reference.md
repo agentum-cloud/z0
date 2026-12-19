@@ -112,7 +112,8 @@ microsecond it is stored at, `date` as `2006-01-02`, or `id`, the text of a UUID
 400 `inputs/<name>: a time is required`). A row's `then` gives each output a literal of its type, or, for an output with no `values`, a term of
 the table's inputs, as a DMN output entry is: `{"+": [{"*": [{"-": [{"ref": "$input.gross"}, 10000]}, 0.2]}, 1500]}`. One rule tells the two
 apart: an object is a term of the [value grammar](#conditions-as-data), and a literal is never an object, so a `then` cannot be misread (a flow
-step writes an object as itself `{"literal": ...}`, [flow.md](flow.md#the-definition)). A term reads `$input.<name>` alone, and its kind fits
+step writes an object as itself `{"literal": ...}`, and a `json` field of a step takes that form alone, no term and no reference,
+[flow.md](flow.md#the-definition)). A term reads `$input.<name>` alone, and its kind fits
 the output's type (`wrong_type`: an `int` takes a whole term, with no division and no fraction). The winner's terms are computed once it is
 chosen: one that cannot be computed, or computes NULL, makes the table 422 `undetermined` with that row's key, never the default and never a
 later row. The `default` stays literals. The reads of each row's output terms count with its `when` in the 16 reads a save allows, every

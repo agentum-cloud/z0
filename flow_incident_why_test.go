@@ -243,7 +243,7 @@ func TestStepHookAdmitsOnlyTheRefusalCodes(t *testing.T) {
 			{`{"code":"not_allowed"}`, 422},
 			{`{"status":403,"code":"not_allowed","note":"x"}`, 422},
 		} {
-			body := `{"flow_run_id":"` + run + `","node":"mk","try":` + itoa(i+1) + `,"status":"failed","outcome":{"no":` + c.no + `}}`
+			body := `{"flow_run_id":"` + run + `","node":"mk","try":` + itoa(i+1) + `,"status":"failed","outcome":{"no":` + c.no + `},` + decidedNow + `}`
 			if code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_steps", body); code != c.want {
 				t.Errorf("%s: %d %s, want %d", c.no, code, b, c.want)
 			}
