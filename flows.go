@@ -101,8 +101,8 @@ func (flowRun) Actions() []Action {
 
 // partials: one live run of a flow for a record, where the run asks for it.
 // The full index of record_id (deleted rows too, which the live one of the Filter leaves out) serves the mask of an erase: namingInput.
-func (flowRun) partials() []model.Partial {
-	return []model.Partial{fl.OneLiveRun(), {Name: "flow_runs_record_id_all_idx", Columns: []string{"record_id"}}}
+func (flowRun) partials() []model.Index {
+	return []model.Index{fl.OneLiveRun(), {Name: "flow_runs_record_id_all_idx", Columns: []string{"record_id"}}}
 }
 
 // contains: an erase finds the runs that name a record by jsonb containment on the input (internal/postgres, namingInput).
@@ -158,7 +158,7 @@ func (flowWait) Fields() []Field {
 func (flowWait) Edges() []Edge { return []Edge{To("flow_run", flowRun{}).Immutable()} }
 
 // partials: the rows still waiting, by the record waited for.
-func (flowWait) partials() []model.Partial { return []model.Partial{fl.WaitingOn()} }
+func (flowWait) partials() []model.Index { return []model.Index{fl.WaitingOn()} }
 
 // flowScan is the scan state of an `at` version: one row for each version, made by its first scan. It is a table of its own, never a field of flows: a write
 // of a watched record reads the flows table to find the version in force (its Match), and a pass that wrote a flow would abort every such write that is

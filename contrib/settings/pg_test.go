@@ -79,12 +79,13 @@ func TestTwoInstancesOnePostgreSQL(t *testing.T) {
 	if got := c.probe(); got != "40 9 10" {
 		t.Fatalf("a restart setting at the next start: %s", got)
 	}
-	// a release whose bounds refuse the stored override answers the default, and the admin sees the row
+	// a release whose bounds refuse the stored override answers the default, and the admin sees the row, marked out_of_bounds at its start
+	// (D50); an instance whose bounds take it keeps it in force
 	n := release(t, db, 30)
 	if got := n.probe(); got != "20 9 10" {
 		t.Fatalf("an override outside the bounds of this release: %s", got)
 	}
-	if _, m := n.call("ann", "GET", "/settings/"+pid, ""); str(m, "value") != "40" || str(m, "status") != "active" {
+	if _, m := n.call("ann", "GET", "/settings/"+pid, ""); str(m, "value") != "40" || str(m, "status") != "out_of_bounds" {
 		t.Fatalf("the stale override is not listed with its row: %v", m)
 	}
 	// a write is held to the bounds of the release that serves it: 50 is in bounds for a (100), not for n (30)

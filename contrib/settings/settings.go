@@ -29,7 +29,7 @@ func (Setting) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("key").MaxLen(165).Unique().Immutable().Filter().Comment("The setting's key, module.area.name, with an optional @qualifier."),
 		z0.String("value").MaxLen(4096).Optional().Comment("The JSON text of the override in force."),
-		z0.Enum("status").Values("active", "inactive").Default("inactive").HookSet().Filter().Comment("active: value is in force. Kept by the module."),
+		z0.Enum("status").Values("active", "inactive", "out_of_bounds").Default("inactive").HookSet().Filter().Comment("active: value is in force; out_of_bounds: the declaration of the key now refuses value, or no longer declares the key, so the default is in force. Kept by the module and by core at each start."),
 		z0.String("base").MaxLen(165).Optional().HookSet().Filter().Comment("The key without its qualifier. Kept by the module: who sees a row follows the declaration of this key now."),
 		z0.Bool("redacted").Default(true).HookSet().Comment("Whether the key is Redacted (or not declared) now: stamped by core at each start and by the module at each write, never by a client. A policy's reveal row reads it."),
 	}
@@ -74,9 +74,6 @@ func (Setting) Hook() z0.Hook {
 			} else if err != nil {
 				return err
 			}
-		}
-		if z0.IsStartupSetting(key) {
-			return fmt.Errorf("read_only: %q is read from the process at the start and cannot be stored", key)
 		}
 		if info.Pinned { // the deploy fixed it (Z0_SETTINGS): no write of its row, a delete or a reset included
 			return fmt.Errorf("read_only: %q is pinned by the deploy and cannot be changed", key)

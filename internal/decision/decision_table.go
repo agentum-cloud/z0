@@ -4,18 +4,21 @@
 package decision
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// MaxRows is the most rows of a value table, refused over it when it is saved. A permission table has no row limit: its scope is bounded
-// per action ([Plan.Worst]) and its document by [condition.MaxBytes].
-const MaxRows = 64
+// A table has no row limit. Its document is bounded by [condition.MaxBytes]; the reads of a permission table per action ([Plan.Worst]),
+// and those of a value table over all its rows, counted at save ([valueReads]).
 
 const (
 	allow, deny = "allow", "deny"
@@ -70,14 +73,26 @@ var zeros = map[string]any{"int": 0, "decimal": 0, "string": "", "bool": false}
 // CheckDecisionTable reads the table JSON of a version of a decision and checks it against the catalogue: the permission table of
 // resource, or with resource "" a value table. Every fault is in the *[condition.Error].
 func CheckDecisionTable(cat App, resource string, data []byte) (DecisionTable, error) {
-	var t DecisionTable
 	if len(data) > condition.MaxBytes { // the largest table: one compile, one cache entry
 		var f faults
 		f.add("", FaultTooLong, "a table is at most %d bytes, this has %d", condition.MaxBytes, len(data))
-		return t, f.err()
+		return DecisionTable{}, f.err()
 	}
-	root, read, ok := condition.Read(data)
-	f := faults(read)
+	return checkTableDoc(cat, resource, data, condition.Read)
+}
+
+// checkSavedTable is CheckDecisionTable of the table of a stored version, whose bytes its save measured: they are not measured again
+// (condition.ReadSaved), so a table saved near condition.MaxBytes is computed, whatever its encoding again measures. Every other check runs,
+// so a version that the catalogue no longer takes fails closed.
+func checkSavedTable(cat App, resource string, data []byte) (DecisionTable, error) {
+	return checkTableDoc(cat, resource, data, condition.ReadSaved)
+}
+
+// checkTableDoc is CheckDecisionTable after the measure of the bytes, read by read.
+func checkTableDoc(cat App, resource string, data []byte, read func([]byte) (condition.JSON, []condition.Fault, bool)) (DecisionTable, error) {
+	var t DecisionTable
+	root, faultsRead, ok := read(data)
+	f := faults(faultsRead)
 	if !ok || len(f) > 0 {
 		return t, f.err()
 	}
@@ -118,9 +133,6 @@ func CheckDecisionTable(cat App, resource string, data []byte) (DecisionTable, e
 	} else if rv.Kind != condition.ArrayValue {
 		f.add(p, condition.FaultWrongType, "an array is expected, not %s", rv.Kind)
 	} else {
-		if !perm && len(rv.Elems) > MaxRows {
-			f.add(p, FaultTooMany, "at most %d rows are expected, not %d", MaxRows, len(rv.Elems))
-		}
 		keys := map[string]bool{}
 		for i, r := range rv.Elems {
 			rp := fmt.Sprintf("%s/%d", p, i)
@@ -140,14 +152,120 @@ func CheckDecisionTable(cat App, resource string, data []byte) (DecisionTable, e
 		reads, lists := checkReads(&f, cat, t.Inputs, "")
 		t.Warnings = slices.Concat(reads, checkNulls(cat, res, t.Table), checkRows(cat, res, t.Table, lists), checkHidden(cat, res, t.Table))
 	}
-	if !perm || len(f) > 0 {
-		// ponytail: a value table is not counted at save: each of its rows is its own read of core, refused at run time past the bounds
+	if len(f) > 0 {
+		return t, f.err()
+	}
+	if !perm {
+		if reads, nodes := valueReads(t); reads > model.MaxScopeAggregates || nodes > model.MaxScopeNodes {
+			f.add("/rows", FaultTooMany, "the rows read core %d times in %d conditions, each row with its inputs inlined and the rows summed: at most %d reads and %d conditions",
+				reads, nodes, model.MaxScopeAggregates, model.MaxScopeNodes)
+		}
 		return t, f.err()
 	}
 	if msg := boundsFault(cat, res, t.Table); msg != "" {
 		f.add("/rows", FaultTooMany, "%s", msg)
 	}
 	return t, f.err()
+}
+
+// valueReads is what the rows of a value table make core read, counted at save, since evaluate judges every row as its own statement (one or
+// two Reader.List calls, eval.go's triOn) and asks a read shared by rows once per row: for each row, its when with every computed input
+// inlined (a caller input and a fact stay names: the zero literals of Inputs, or NULL facts, would make two reads one), its distinct reads,
+// nested ones too and correlated or not, and, when it reads anything, its conditions, each copy counted; both summed over the rows, with no
+// dedup across rows. It is neither model.Resource.ScopeCount (correlated reads only: a value table judges no record) nor Plan.Worst (one
+// union over the rows).
+// Law: ValueBounds.value_work_bounded
+func valueReads(t DecisionTable) (reads, nodes int) {
+	c := readCounter{computed: map[string]readCount{}}
+	if t.Inputs != nil {
+		ins, _ := condition.ParseInputs(t.Inputs) // checked
+		for _, in := range ins {
+			if _, param := t.Params[in.Name]; !param {
+				c.computed[in.Name] = c.value(in.Value) // after the inputs before it, as the bind inlines them
+			}
+		}
+	}
+	for _, r := range t.Rows {
+		if r.When == nil {
+			continue
+		}
+		n, err := condition.ParseNode(r.When)
+		if err != nil {
+			continue // checked
+		}
+		if rc := c.node(n); len(rc.reads) > 0 {
+			reads, nodes = reads+len(rc.reads), capped(nodes+rc.nodes)
+		}
+	}
+	return reads, nodes
+}
+
+// readCount is one tree of a row with its computed inputs inlined: a key that names it (two equal trees, one key), its distinct reads by key,
+// nested ones too, and its conditions (the atoms and the all, any and not, those of the where of each read in it too), each copy counted.
+type readCount struct {
+	key   string
+	reads map[string]bool
+	nodes int
+}
+
+// readCounter counts the trees of one table; computed holds each computed input inlined, by name. An input is counted once and named by its
+// key wherever it is used, so a chain of inputs that use the one before twice costs its length, never 2^length.
+type readCounter struct{ computed map[string]readCount }
+
+// capped bounds a count of conditions far past model.MaxScopeNodes: inlined copies can multiply.
+func capped(n int) int { return min(n, 1<<30) }
+
+func (rc *readCount) add(sub readCount, b *strings.Builder) {
+	b.WriteString(sub.key)
+	b.WriteByte(',')
+	maps.Copy(rc.reads, sub.reads)
+	rc.nodes = capped(rc.nodes + sub.nodes)
+}
+
+func digest(s string) string { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
+
+// value counts v: a reference to a computed input is that input inlined; an aggregate, a values and a path read is one read.
+func (c readCounter) value(v condition.Value) readCount {
+	if in, ok := c.computed[v.Field]; ok && v.Kind == condition.Ref && v.Slot == condition.InputSlot {
+		return in
+	}
+	out := readCount{reads: map[string]bool{}}
+	var b strings.Builder
+	fmt.Fprintf(&b, "v%d|%q|%t|%t|%t|%q|%q|%q|%d|%t|%q|%q|%q|%q|%t(", v.Kind, v.Text, v.IsBool, v.Bool, v.Str, v.Slot, v.Step, v.Field, v.Dur,
+		v.List, v.Typ, v.Fn, v.Resource, v.Key, v.Down)
+	for _, a := range v.Args {
+		out.add(c.value(a), &b)
+	}
+	if v.Where != nil {
+		out.add(c.node(*v.Where), &b)
+	}
+	b.WriteByte(')')
+	out.key = digest(b.String())
+	if v.Kind == condition.Aggregate || v.Kind == condition.Values || v.Kind == condition.Path {
+		out.reads[out.key] = true
+	}
+	return out
+}
+
+// node counts n: one condition, its field inlined when it names a computed input, its values and its children.
+func (c readCounter) node(n condition.Node) readCount {
+	out := readCount{reads: map[string]bool{}, nodes: 1}
+	var b strings.Builder
+	fmt.Fprintf(&b, "n%q|%q(", n.Op, n.Field)
+	if name, ok := strings.CutPrefix(n.Field, "$"+condition.InputSlot+"."); ok {
+		if in, ok := c.computed[name]; ok {
+			out.add(in, &b)
+		}
+	}
+	for _, v := range n.Vals {
+		out.add(c.value(v), &b)
+	}
+	for _, s := range n.Subs {
+		out.add(c.node(s), &b)
+	}
+	b.WriteByte(')')
+	out.key = digest(b.String())
+	return out
 }
 
 // readDecisionInputs reads the inputs: {"name","value"} computed from data as core reads them, or in a value table {"name","type"}

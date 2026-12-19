@@ -29,9 +29,10 @@ type Resource struct {
 	// Plain are the plain indexes over several fields (z0.Fields): each is the names of one tuple, as in Uniques, in the order of the
 	// index; it constrains nothing and opens no filter.
 	Plain [][]string
-	// Partials are the indexes over the rows that satisfy a predicate, core's own: no schema of an app declares one (the unexported
-	// method partials of a core schema gives them), so no public name carries them.
-	Partials []Partial
+	// Partials are core's own indexes that the schema DSL cannot say (a Where of its own, or every row, deleted ones too): no schema of an app
+	// declares one (the unexported method partials of a core schema gives them), so no public name carries them. A unique one is a conflict
+	// on its Columns (409 unique_conflict) for two records that both satisfy its Where and hold one value of every column.
+	Partials []Index
 	// Contains are the jsonb fields that get a GIN index for containment (Index.Contains), core's own like Partials: the input of an approval
 	// request and of a flow run, which an erase searches for the references to the record it removes.
 	Contains []string

@@ -76,13 +76,26 @@ func judge(ctx context.Context, rd *reader, peers map[string]model.Resource, req
 			old, found = rec, true
 		}
 	}
+	// the caller's records as a client's JSON would carry them (a Go int is a json.Number, as the write makes it): a value JSON cannot hold
+	// is a refusal; nil stays nil (asBody's {} is another shape)
+	var err error
+	if !found && old != nil {
+		if old, err = asBody(old); err != nil {
+			return &model.Refusal{Resource: r.Name}
+		}
+	}
+	next := req.New
+	if next != nil {
+		if next, err = asBody(next); err != nil {
+			return &model.Refusal{Resource: r.Name}
+		}
+	}
 	if !found && len(req.Writers) > 0 { // the writers travel in Old, as stored
 		old = maps.Clone(old)
 		old[model.WritersField] = req.Writers
 	}
-	next := req.New
 	if found && req.Op == model.OpPatch { // a merge patch as the write makes it (merged, less the field check): the stored record with the patch laid over it, whatever of the record the caller's Old and New hid (a flow's step asks with the masked read), the caller's system keys stripped, the stamp of the asked writer set
-		next, _ = merged(old, req.New, model.Stamp{At: asked.At, By: asked.Actor, Kind: asked.Kind, Via: asked.Via}, nil) // no check: it cannot fail
+		next, _ = merged(old, next, model.Stamp{At: asked.At, By: asked.Actor, Kind: asked.Kind, Via: asked.Via}, nil) // no check: it cannot fail
 	}
 	in, err := admits(ctx, rd, r, asked, old, next)
 	if ref, isRef := errors.AsType[*model.Refusal](err); isRef {

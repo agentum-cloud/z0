@@ -152,7 +152,7 @@ const (
 const passkeyTTL = 5 * time.Minute
 
 // passkeyWhat is the 503 text of the passkey routes.
-const passkeyWhat = "the passkey could not be registered"
+const passkeyWhat = "the passkey could not be registered" // #nosec G101 -- an error text, no credential
 
 var (
 	passkeyBad   = &factorNo{http.StatusBadRequest, "invalid_passkey", "the answer of the authenticator is not valid for this registration"}
@@ -205,7 +205,7 @@ const (
 	selCredential = `SELECT c.id::text, c.passkey_id::text, c.user_id::text, c.public_key, c.sign_count, c.backup_eligible FROM passkey_credential c
 		JOIN passkeys p ON p.id = c.passkey_id
 		WHERE c.credential_digest = $1 AND c.deleted_at IS NULL AND p.deleted_at IS NULL AND c.uv_initialized AND identity.can_act(p.user_id)
-		  AND p.created_at > identity.cut('K', p.user_id)`
+		  AND p.created_at > identity.cut('K', p.user_id)` // #nosec G101 -- a SQL query
 	// passkeyFlags and passkeyUsed write the Generated members of a passkey (as touchKey a key's): its backup state at the registration, and with
 	// its last use at a sign-in. No version changes: a use is no edit.
 	passkeyFlags = `UPDATE passkeys SET backup_state = $2 WHERE id = $1`

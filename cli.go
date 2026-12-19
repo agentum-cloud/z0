@@ -214,7 +214,9 @@ func bindAddr(getenv func(string) string) (string, error) {
 // its context, which cancels the statement on the server: no setting of the session, which a pooler would drop), 60 s to be written, and
 // a connection waits 120 s for the next one. /mcp has no write deadline.
 const (
-	readTimeout    = 30 * time.Second
+	readTimeout = 30 * time.Second
+	// requestTimeout is the request deadline: a constant, no setting (D12), the one place it is said. The context of every request has it
+	// (App.timeout), and so do the stdio verifier and the start probe; shutdownGrace is longer than it.
 	requestTimeout = 30 * time.Second
 	writeTimeout   = 60 * time.Second
 	idleTimeout    = 120 * time.Second

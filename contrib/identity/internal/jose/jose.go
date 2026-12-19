@@ -222,10 +222,17 @@ func RSAKey(n, e []byte) (*rsa.PublicKey, error) {
 	return foreignRSAKey(n, e)
 }
 
-// foreignRSAKey is the RSA public key of a modulus and an exponent of another issuer's key set: at least 2048 bits, an exponent that is odd and
+// maxRSABytes is the longest RSA modulus read, 8,192 bits: a longer one is refused before any big.Int is made of it, so a key set cannot make
+// a verifier spend its time on a huge modulus.
+const maxRSABytes = 1024
+
+// foreignRSAKey is the RSA public key of a modulus and an exponent of another issuer's key set: 2048 to 8192 bits, an exponent that is odd and
 // at least 3. A leading zero octet is read as the number it pads: some issuers publish one, and refusing it would refuse every token they sign
 // while saying nothing of the key's strength, which the bit length bounds.
 func foreignRSAKey(n, e []byte) (*rsa.PublicKey, error) {
+	if len(n) > maxRSABytes+1 || len(n) == maxRSABytes+1 && n[0] != 0 {
+		return nil, errors.New("jose: an RSA key over 8192 bits")
+	}
 	if len(n) == 0 || len(e) == 0 || len(e) > 4 || new(big.Int).SetBytes(n).BitLen() < 2048 {
 		return nil, errors.New("jose: an RSA key under 2048 bits")
 	}

@@ -36,6 +36,12 @@ func newJudged(t *testing.T) ruledApp { t.Helper(); return newJudgedBy(t, verify
 // newJudgedBy is the app of Refund, RefundApproval and more under the judge the root builds, its rule behind the open switch.
 func newJudgedBy(t *testing.T, tokens func(context.Context, string) (z0.Principal, error), more ...z0.Interface) ruledApp {
 	t.Helper()
+	return newJudgedOn(t, pgFor, tokens, more...)
+}
+
+// newJudgedOn is newJudgedBy over the store that store gives (pgFor's form).
+func newJudgedOn(t *testing.T, store func(testing.TB, []z0.Interface, ...z0.Option) z0.Option, tokens func(context.Context, string) (z0.Principal, error), more ...z0.Interface) ruledApp {
+	t.Helper()
 	schemas, opts, err := decisions(append([]z0.Interface{Refund{}, RefundApproval{}}, more...))
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +65,7 @@ func newJudgedBy(t *testing.T, tokens func(context.Context, string) (z0.Principa
 		}
 	}
 	opts = append(opts, z0.WithAuth(aud, tokens, "https://idp.test"), z0.WithMiddleware(asking))
-	app, j, err := assembleAround(around, schemas, append(opts, pgFor(t, schemas, opts...))...)
+	app, j, err := assembleAround(around, schemas, append(opts, store(t, schemas, opts...))...)
 	if err != nil {
 		t.Fatal(err)
 	}

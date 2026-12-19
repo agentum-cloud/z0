@@ -106,7 +106,7 @@ func (a *Authenticator) AuthData(rpID string, attested bool) []byte {
 	}
 	out := slices.Concat(h[:], []byte{f}, binary.BigEndian.AppendUint32(nil, a.Count))
 	if attested {
-		out = slices.Concat(out, a.AAGUID, binary.BigEndian.AppendUint16(nil, uint16(len(a.ID))), a.ID, a.COSEKey())
+		out = slices.Concat(out, a.AAGUID, binary.BigEndian.AppendUint16(nil, uint16(len(a.ID))), a.ID, a.COSEKey()) // #nosec G115 -- a test authenticator: its id is the few bytes a test sets
 	}
 	return out
 }

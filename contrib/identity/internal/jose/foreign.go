@@ -59,7 +59,7 @@ type Keys struct{ keys []Public }
 
 // ParseForeignJWKS reads the key set of another issuer and keeps the keys that may verify a signature of an allowed algorithm. A key it
 // cannot use (RFC 7517 section 5: another kty or curve, a use other than sig, key_ops without verify, a private member, an RSA key under
-// 2048 bits, a point off its curve) is skipped. A document with no key left is [ErrNoKeys]; what is not a key set is another error.
+// 2048 bits or over 8192, a point off its curve) is skipped. A document with no key left is [ErrNoKeys]; what is not a key set is another error.
 func ParseForeignJWKS(b []byte, allowed []string) (Keys, error) {
 	var d struct {
 		Keys []json.RawMessage `json:"keys"`

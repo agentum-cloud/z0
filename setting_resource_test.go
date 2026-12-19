@@ -189,6 +189,87 @@ func TestNewStampsRedactedFromTheDeclarationNow(t *testing.T) {
 	}
 }
 
+// BndOvr is a resource of the overrides whose status has out_of_bounds, as contrib/settings declares it.
+type BndOvr struct{ Schema }
+
+func (BndOvr) Fields() []Field {
+	return []Field{String("key").MaxLen(100).Unique(), String("value").MaxLen(100), Enum("status").Values("active", "off", "out_of_bounds").Default("active")}
+}
+
+// D50: at New, core marks an active row whose value the declaration of its key now refuses (a release narrowed the bounds, or no longer
+// declares the key) out_of_bounds, in one update that moves its version, and a release whose bounds take the value again turns it back to
+// active and has it in force from the start, a setting that is not Live too. A row that is off stays off.
+func TestNewStampsAnOverrideOutOfTheBoundsNotInForce(t *testing.T) {
+	t.Parallel()
+	u := scratch(t)
+	wide := &Setting[int]{Key: "t.api.limit", Default: 1, Min: 1, Max: 100}
+	narrow := &Setting[int]{Key: "t.api.limit", Default: 1, Min: 1, Max: 10}
+	schemas := []Interface{BndOvr{}}
+	var out, errs syncBuffer
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(allowTables(schemas...), plugSettingsResource("bnd_ovrs"))...); code != 0 {
+		t.Fatalf("ddl: %d %s", code, errs.String())
+	}
+	exec(t, u, out.String())
+	pool, err := pgxpool.New(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	release := func(decls ...AnySetting) (*App, *httptest.Server) {
+		opts := append(allowTables(schemas...), WithPool(pool), plugSettingsResource("bnd_ovrs"))
+		if len(decls) > 0 {
+			opts = append(opts, plugSettings(decls...))
+		}
+		a, err := New(schemas, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ts := httptest.NewServer(a)
+		t.Cleanup(func() { ts.Close(); a.Close() })
+		return a, ts
+	}
+	_, ts := release(wide)
+	ids := map[string]string{}
+	for key, body := range map[string]string{"on": `{"key":"t.api.limit","value":"50"}`, "off": `{"key":"t.api.limit@eu","value":"50","status":"off"}`} {
+		c, b := send(t, "POST", ts.URL+"/bnd_ovrs", body, "")
+		var rec struct{ ID string }
+		if err := json.Unmarshal([]byte(b), &rec); c != 201 || err != nil {
+			t.Fatalf("create %s: %d %s", key, c, b)
+		}
+		ids[key] = rec.ID
+	}
+	version := 1
+	for i, step := range []struct {
+		decls  []AnySetting
+		status string
+		value  any // the value in force from the start, nil for the default
+	}{{[]AnySetting{narrow}, "out_of_bounds", nil}, {[]AnySetting{narrow}, "out_of_bounds", nil}, {[]AnySetting{wide}, "active", 50}, {nil, "out_of_bounds", nil}, {[]AnySetting{wide}, "active", 50}} {
+		a, ts := release(step.decls...)
+		for key, want := range map[string]string{"on": step.status, "off": "off"} {
+			c, b := send(t, "GET", ts.URL+"/bnd_ovrs/"+ids[key], "", "")
+			var got struct {
+				Status  string
+				Version int
+			}
+			if err := json.Unmarshal([]byte(b), &got); c != 200 || err != nil || got.Status != want {
+				t.Errorf("release %d, row %s: %d %s, want status %s", i, key, c, b, want)
+			}
+			if key == "on" {
+				if moved := i != 1; moved != (got.Version > version) {
+					t.Errorf("release %d: version %d after %d, want moved %v", i, got.Version, version, moved)
+				}
+				version = got.Version
+			}
+		}
+		if a.snap == nil {
+			continue
+		}
+		if v, ok := a.snap.value("t.api.limit", false); step.value == nil && ok || step.value != nil && v != step.value {
+			t.Errorf("release %d: the value in force from the start is %v (%v), want %v", i, v, ok, step.value)
+		}
+	}
+}
+
 // A row stamped open (by an older release, in a rolling deploy) whose key this release declares Redacted shows no value on a get or a
 // list, to every caller: the release's own declaration can only hide more. A row of an open key still shows its value.
 func TestAStaleOpenStampOfARedactedKeyHidesTheValue(t *testing.T) {

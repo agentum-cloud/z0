@@ -374,8 +374,6 @@ type Interface interface {
 	// contains filtered or unexported methods
 }
 
-func IsStartupSetting(key string) bool
-
 func JSON(name string) *FieldBuilder
 
 type Kind = model.Kind

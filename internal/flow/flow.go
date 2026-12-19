@@ -207,8 +207,8 @@ var WaitIncidents = []string{IncidentWaitTimeout, IncidentWaitReadRefused, Incid
 const WaitNotDue = "not_due"
 
 // OneLiveRun is the unique index of the runs: one live run of a flow for a record, among the runs that ask for it (one_per_record).
-func OneLiveRun() model.Partial {
-	return model.Partial{
+func OneLiveRun() model.Index {
+	return model.Index{
 		Name:    "flow_runs_one_live_key",
 		Columns: []string{"flow_id", "record_id"},
 		Unique:  true,
@@ -217,8 +217,8 @@ func OneLiveRun() model.Partial {
 }
 
 // WaitingOn is the index that answers "which runs wait for this record": the rows still waiting, by resource and target.
-func WaitingOn() model.Partial {
-	return model.Partial{
+func WaitingOn() model.Index {
+	return model.Index{
 		Name:    "flow_waits_waiting_idx",
 		Columns: []string{"resource", "target_id"},
 		Where:   "(status = 'waiting'::text)",

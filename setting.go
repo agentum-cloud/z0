@@ -436,6 +436,18 @@ func CheckSetting(ctx context.Context, key string, raw json.RawMessage) error {
 	return retentionRule(ctx, snap, base, q, qualified, raw)
 }
 
+// settingInBounds says raw is a value the declaration of key takes now: the key is declared (its qualifier of the right form) and raw passes
+// its check. Unlike CheckSetting it asks nothing of a pin or of the rules between settings: whether a stored override can be in force is its
+// bounds alone (stampSettings).
+func settingInBounds(snap *settingSnap, key string, raw json.RawMessage) bool {
+	if snap == nil { // the app declares no setting
+		return false
+	}
+	base, q, qualified := strings.Cut(key, "@")
+	d, ok := snap.decls[base]
+	return ok && (!qualified || settingQual.MatchString(q)) && d.check(raw) == nil
+}
+
 // retentionRule is the rules of the two retention settings (eraseAfter, keepFor) for a write of base@q whose value is raw (nil: the reset), inside
 // the Hook's transaction: each key names a stored resource of the app, and 0 counts as never. A record is erased only when no stored record names
 // it, so the windows are monotone along an edge: erase_after@r is no longer than the window of each resource r names, and no shorter than the
@@ -757,11 +769,6 @@ func LookupSetting(ctx context.Context, key string) (SettingInfo, bool) {
 	d, ok := snap.decls[base]
 	_, pinned := snap.pin[base]
 	return SettingInfo{Key: d.key, Live: d.live, Redacted: d.redacted, Pinned: pinned}, ok
-}
-
-// IsStartupSetting says whether key is of the startup tier, z0.http. and z0.db.: read from the process at the start, never stored.
-func IsStartupSetting(key string) bool {
-	return strings.HasPrefix(key, "z0.http.") || strings.HasPrefix(key, "z0.db.")
 }
 
 // DeclaredSettings lists the declarations of this release (keys without qualifier), in no order; nil outside a request of the app. A module

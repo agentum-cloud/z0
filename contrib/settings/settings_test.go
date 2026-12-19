@@ -95,9 +95,9 @@ func TestSetGetResetAndRefusals(t *testing.T) {
 	for name, b := range map[string]string{
 		"bounds":  `{"key":"shop.api.max_page","value":"1000"}`,
 		"unknown": `{"key":"no.such.key","value":"7"}`,
-		"tier":    `{"key":"z0.http.listen","value":"\"x\""}`,
+		"core":    `{"key":"z0.http.listen","value":"\"x\""}`, // no release declares it: an unknown key, as any other
 	} {
-		if code, body := call("POST", "/settings", b); code != 422 || name == "tier" && !strings.Contains(body, "read_only") {
+		if code, body := call("POST", "/settings", b); code != 422 {
 			t.Errorf("%s: %d %s", name, code, body)
 		}
 	}

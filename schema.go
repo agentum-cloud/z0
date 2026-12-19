@@ -19,7 +19,7 @@ import (
 
 // Schema is embedded in the struct that declares one resource; the struct's name is the resource's name. It declares fields with a
 // method Fields() []Field, may name its plural with Plural() string, and may declare references to other resources with
-// Edges() []Edge and unique constraints over several fields with Indexes() []Index. What a resource lets an actor do is its permission table, never a method (a schema with Policy(), ReadGuard() or Public() does not start). A method
+// Edges() []Edge and unique constraints over several fields with Indexes() []Index. What a resource lets an actor do is its permission table, never a method. A method
 // Writers() bool that returns true makes the table keep the set of actors that wrote each record (Request.Writers), a method
 // Unstored() bool that returns true declares a resource with no table, no route, no OpenAPI path and no /mcp reach, asked only through
 // [Allowed] and judged by its permission table (none in force: closed), a method Immutable() bool that returns true declares a
@@ -189,11 +189,6 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 		}
 		r.Fields = append(r.Fields, mf)
 	}
-	for _, m := range []string{"Policy", "ReadGuard", "Public"} { // the Go rule surface is gone: the table of a resource is its one judge
-		if _, found := reflect.TypeOf(v).MethodByName(m); found {
-			errs = append(errs, w.at("", fmt.Sprintf("resource %q: %s() is no longer read: write a permission table for %s (docs/policy.md) and drop the method", r.Name, m, r.Name)))
-		}
-	}
 	if h, ok := v.(interface{ HighImpact() []Op }); ok {
 		r.HighImpact = slices.Clone(h.HighImpact())
 		if len(r.HighImpact) == 0 {
@@ -257,7 +252,7 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 			errs = append(errs, w.at("", fmt.Sprintf("resource %q: %s", r.Name, f)))
 		}
 	}
-	if p, ok := v.(interface{ partials() []model.Partial }); ok { // unexported: only a core schema has them
+	if p, ok := v.(interface{ partials() []model.Index }); ok { // unexported: only a core schema has them
 		r.Partials = p.partials()
 	}
 	if c, ok := v.(interface{ contains() []string }); ok { // unexported as well

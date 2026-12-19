@@ -61,7 +61,7 @@ func (Order) Fields() []z0.Field {
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
 ```
 
-A resource needs a permission table: one with none is closed (`docs/policy.md`, "Closed by default"), and a type that declares `Policy()`, `ReadGuard()` or `Public()` does not start. `z0 init` writes no table: the owners add one with `z0.WithSeed`. The orders example keeps its policy as data: `policy/seed.json`
+A resource needs a permission table: one with none is closed (`docs/policy.md`, "Closed by default"). `z0 init` writes no table: the owners add one with `z0.WithSeed`. The orders example keeps its policy as data: `policy/seed.json`
 holds owner-only decision tables, put in force at the first start (`docs/policy.md`, "The first policy"),
 so its resources declare no rule.
 

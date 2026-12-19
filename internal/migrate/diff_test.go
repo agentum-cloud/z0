@@ -235,6 +235,96 @@ func TestABrokenFileNamesItselfAndLeavesTheDatabaseClean(t *testing.T) {
 	}
 }
 
+// fillRow inserts one row into table, each NOT NULL column given a value of its type: a table that has rows.
+func fillRow(t *testing.T, db *sql.DB, table string) {
+	t.Helper()
+	rows, err := db.Query(`SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND is_nullable = 'NO'`, table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var cols, vals []string
+	for rows.Next() {
+		var c, typ string
+		if err := rows.Scan(&c, &typ); err != nil {
+			t.Fatal(err)
+		}
+		v := "'1'"
+		switch typ {
+		case "uuid":
+			v = "gen_random_uuid()"
+		case "timestamp with time zone":
+			v = "now()"
+		case "jsonb":
+			v = "'{}'"
+		}
+		cols, vals = append(cols, `"`+c+`"`), append(vals, v)
+	}
+	if _, err := db.Exec(`INSERT INTO "` + table + `" (` + strings.Join(cols, ", ") + `) VALUES (` + strings.Join(vals, ", ") + `)`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// D189: a NOT NULL field with a Default, added to a table that has rows, is added filled with the Default, which is then dropped, so the
+// table holds the Realm (no default at rest); a NOT NULL field with no Default is still refused by a table with rows.
+func TestARequiredFieldWithADefaultIsAddedToATableWithRows(t *testing.T) {
+	t.Parallel()
+	_, devURL := scratch(t)
+	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}
+	ctx := context.Background()
+	if _, err := migrate.Diff(ctx, cfg, fixture, "a_orders"); err != nil {
+		t.Fatal(err)
+	}
+	more := func(fs ...model.Field) []model.Resource {
+		rs := slices.Clone(fixture)
+		rs[1].Fields = append(slices.Clone(rs[1].Fields), fs...)
+		return rs
+	}
+	defaults := more(
+		model.Field{Name: "kind", Type: model.String, MaxLength: 20, Default: "it's"},
+		model.Field{Name: "stock", Type: model.Int, Default: 7},
+		model.Field{Name: "open", Type: model.Bool, Default: true},
+	)
+	file, err := migrate.Diff(ctx, cfg, defaults, "b_defaults")
+	if err != nil || file == "" {
+		t.Fatalf("%q, %v", file, err)
+	}
+	text, _ := os.ReadFile(filepath.Join(cfg.Dir, file))
+	if !strings.Contains(string(text), `DEFAULT 'it''s'`) || strings.Count(string(text), "DROP DEFAULT") != 3 {
+		t.Errorf("the columns are not added with their default, then dropped:\n%s", text)
+	}
+	if err := migrate.Check(ctx, cfg, defaults); err != nil {
+		t.Error(err)
+	}
+	other, _ := scratch(t)
+	files := sqlFiles(t, cfg.Dir)
+	first, _ := os.ReadFile(files[0])
+	if _, err := other.ExecContext(ctx, string(first)); err != nil {
+		t.Fatal(err)
+	}
+	fillRow(t, other, "products")
+	if _, err := other.ExecContext(ctx, string(text)); err != nil {
+		t.Fatalf("a table with a row: %v", err)
+	}
+	var kind string
+	var stock int
+	var open bool
+	if err := other.QueryRowContext(ctx, `SELECT kind, stock, open FROM products`).Scan(&kind, &stock, &open); err != nil || kind != "it's" || stock != 7 || !open {
+		t.Errorf("the row that was there: %q %d %v, %v", kind, stock, open, err)
+	}
+	sameAsRealm(t, other, defaults)
+
+	required := more(append(slices.Clone(defaults[1].Fields[2:]), model.Field{Name: "must", Type: model.String, MaxLength: 20})...) // the three, and one required field with no Default
+	file, err = migrate.Diff(ctx, cfg, required, "c_required")
+	if err != nil || file == "" {
+		t.Fatalf("%q, %v", file, err)
+	}
+	text, _ = os.ReadFile(filepath.Join(cfg.Dir, file))
+	if _, err := other.ExecContext(ctx, string(text)); err == nil || strings.Contains(string(text), "DEFAULT") {
+		t.Errorf("a required field with no Default was added to a table with rows:\n%s", text)
+	}
+}
+
 func TestAnIndexOnAnExistingTableIsBuiltConcurrently(t *testing.T) {
 	t.Parallel()
 	_, devURL := scratch(t)

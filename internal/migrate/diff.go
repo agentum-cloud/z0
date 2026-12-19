@@ -6,10 +6,12 @@ package migrate
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"ariga.io/atlas/sql/migrate"
@@ -107,7 +109,7 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 	defer ss.close()
 	dir, drv := ss.dir, ss.drv
 	// ponytail: the one schema "public", like Realm; take the schema from the Config when an app keeps its tables in another.
-	p, err := migrate.NewPlanner(concurrent{drv, generatedColumns(rs)}, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
+	p, err := migrate.NewPlanner(concurrent{drv, generatedColumns(rs), fieldDefaults(rs)}, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
 		PlanSchema(ctx, name, migrate.Schema(realm.Schemas[0]))
 	var (
 		clean *migrate.NotCleanError
@@ -141,7 +143,68 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 // The indexes of a table the diff creates are built with it, in the same file, and stay plain.
 type concurrent struct {
 	migrate.Driver
-	gen map[string][]string // the Generated columns by table: their default and expression are not z0's to change
+	gen  map[string][]string          // the Generated columns by table: their default and expression are not z0's to change
+	defs map[string]map[string]string // the Default of a field as a SQL literal, by table and column (fieldDefaults)
+}
+
+// fieldDefaults lists, by table and column, the Default of each field that has one as a SQL literal of the value a record holds
+// (model.DefaultValue): a string quoted, a bool, an integer. A Secret field (its column holds a seal) and a Default of any other form have
+// none, so a NOT NULL column of them is added as before.
+func fieldDefaults(rs []model.Resource) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, r := range rs {
+		for _, f := range r.Fields {
+			lit := ""
+			switch v := model.DefaultValue(f).(type) {
+			case string:
+				lit = "'" + strings.ReplaceAll(v, "'", "''") + "'"
+			case bool:
+				lit = strconv.FormatBool(v)
+			case json.Number:
+				if _, err := v.Int64(); err == nil {
+					lit = v.String()
+				}
+			}
+			if lit == "" || f.Secret {
+				continue
+			}
+			if out[r.Plural] == nil {
+				out[r.Plural] = map[string]string{}
+			}
+			out[r.Plural][f.Name] = lit
+		}
+	}
+	return out
+}
+
+// fillDefaults gives each NOT NULL column that changes add to a table that exists, and that has no default, the Default of its field
+// (D189): PostgreSQL then adds it filled, with no rewrite of the table, where with none a table with rows refuses it. It returns the
+// statements that drop each such default again after the add, so the table holds no default at rest, as Realm declares it (the drift check
+// at the start compares the two).
+func (d concurrent) fillDefaults(changes []schema.Change) []*migrate.Change {
+	var drops []*migrate.Change
+	for _, c := range changes {
+		m, ok := c.(*schema.ModifyTable)
+		if !ok {
+			continue
+		}
+		for _, mc := range m.Changes {
+			a, ok := mc.(*schema.AddColumn)
+			if !ok || a.C.Type == nil || a.C.Type.Null || a.C.Default != nil {
+				continue
+			}
+			lit, ok := d.defs[m.T.Name][a.C.Name]
+			if !ok {
+				continue
+			}
+			a.C.Default = &schema.RawExpr{X: lit}
+			drops = append(drops, &migrate.Change{
+				Cmd:     fmt.Sprintf("ALTER TABLE %q ALTER COLUMN %q DROP DEFAULT", m.T.Name, a.C.Name),
+				Comment: fmt.Sprintf("drop the default that filled %q.%q", m.T.Name, a.C.Name),
+			})
+		}
+	}
+	return drops
 }
 
 func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOption) ([]schema.Change, error) {
@@ -167,10 +230,12 @@ func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOptio
 
 func (d concurrent) PlanChanges(ctx context.Context, name string, changes []schema.Change, opts ...migrate.PlanOption) (*migrate.Plan, error) {
 	deferExclusions(changes)
+	drops := d.fillDefaults(changes)
 	p, err := d.Driver.PlanChanges(ctx, name, changes, opts...)
 	if err != nil {
 		return nil, err
 	}
+	p.Changes = append(p.Changes, drops...)
 	for _, c := range p.Changes {
 		if strings.HasPrefix(c.Cmd, "CREATE INDEX CONCURRENTLY") || strings.HasPrefix(c.Cmd, "CREATE UNIQUE INDEX CONCURRENTLY") {
 			p.AddDirectiveOnce("-- atlas:txmode none")

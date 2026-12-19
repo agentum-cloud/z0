@@ -81,7 +81,8 @@ type Handler struct {
 	// most an hour (Experimental). After it another runner may deliver the same row again.
 	Lease time.Duration
 	// Attempts is how many times a message is handed to this handler before it is dead: 0 means 10, from 1 to 100 (Experimental). A
-	// handler that calls a payment provider may want 3, one that sends a mail 20. A [RetryAt] wait is not an attempt, and a dead row
+	// handler that calls a payment provider may want 3, one that sends a mail 20. The back-off (attempts⁴ seconds) has no cap, so 20 keeps a
+	// failing row about 6.5 days and 100 about 62 years. A [RetryAt] wait is not an attempt, and a dead row
 	// stays dead until it is run again by hand (docs/outbox.md).
 	Attempts int
 	// Needs are the writes this handler makes as itself with [AsHandler], each of which the app must have a row for $request.handler =
@@ -96,7 +97,7 @@ type Handler struct {
 	// Every action and every read-only operation is a patch to the engine, so that claim takes each action and each read-only operation of
 	// the resource too, and it may not be claimed by one handler while another claims one of them. Two writes of the engine's own pass by
 	// no claim, since no request makes them: the purge of the pending records of a Digest resource that were never activated, and
-	// StampRedacted. List the entry in Needs as well, for the start check of its row, unless it is in Confirms.
+	// StampSettings. List the entry in Needs as well, for the start check of its row, unless it is in Confirms.
 	//
 	// Only guards the effect of an Only action, not only its name. For a request without this handler's mark, the action's Enum field acts
 	// as Strict (a create starts at the Default; a change goes only by an edge, which is the action and is refused; a value no longer in the

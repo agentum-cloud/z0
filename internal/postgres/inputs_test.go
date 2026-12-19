@@ -22,10 +22,10 @@ func TestTheMaskOfAnEraseReadsTheIndexesAndNamesOnlyReferences(t *testing.T) {
 	dept := model.Resource{Name: "dept", Plural: "depts"}
 	transfer := model.Resource{Name: "transfer", Plural: "transfers", Fields: []model.Field{{Name: "from_id", Type: model.Ref, Target: "dept"}}}
 	approval := model.Resource{Name: "approval_request", Plural: "approval_requests", Contains: []string{"input"},
-		Partials: []model.Partial{{Name: "approval_requests_record_id_all_idx", Columns: []string{"record_id"}}},
+		Partials: []model.Index{{Name: "approval_requests_record_id_all_idx", Columns: []string{"record_id"}}},
 		Fields:   []model.Field{{Name: "resource", Type: model.String}, {Name: "record_id", Type: model.String, Optional: true}, {Name: "input", Type: model.JSON, Optional: true}}}
 	run := model.Resource{Name: "flow_run", Plural: "flow_runs", Contains: []string{"input"},
-		Partials: []model.Partial{{Name: "flow_runs_record_id_all_idx", Columns: []string{"record_id"}}},
+		Partials: []model.Index{{Name: "flow_runs_record_id_all_idx", Columns: []string{"record_id"}}},
 		Fields:   []model.Field{{Name: "record_id", Type: model.String, Optional: true}, {Name: "input", Type: model.JSON, Optional: true}}}
 	s := newStore(t, model.Link([]model.Resource{dept, transfer, approval, run})).(*postgres.Store)
 	const (

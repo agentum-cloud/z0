@@ -238,9 +238,9 @@ func (sigMoves) Fields() []Field   { return []Field{String("a")} }
 
 type twoFaults struct{ Schema }
 
-func (twoFaults) Public() []Op    { return []Op{} }
-func (twoFaults) Writers() int    { return 0 }
-func (twoFaults) Fields() []Field { return []Field{String("a")} }
+func (twoFaults) HighImpact() []Op { return nil }
+func (twoFaults) Writers() int     { return 0 }
+func (twoFaults) Fields() []Field  { return []Field{String("a")} }
 
 // Two faults of one resource are at one line, so they come in the order of the code: a method of the wrong signature
 // (the table optionalMethods) before a fault of the value a right method returns. The texts do not change with the order.
@@ -251,7 +251,7 @@ func TestTwoFaultsOfOneResourceComeInTheOrderOfTheCode(t *testing.T) {
 		t.Fatal("no error")
 	}
 	got := strings.Split(err.Error(), "\n")
-	if len(got) != 2 || !strings.Contains(got[0], "Writers is func") || !strings.Contains(got[1], "Public() is no longer read") {
+	if len(got) != 2 || !strings.Contains(got[0], "Writers is func") || !strings.Contains(got[1], "HighImpact() names no operation") {
 		t.Fatalf("\n%s", err)
 	}
 }

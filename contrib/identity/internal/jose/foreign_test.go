@@ -462,6 +462,30 @@ func TestForeignSkipsWeakRSAKeys(t *testing.T) {
 	unusable(t, "padded n", jwkOf(t, good, map[string]any{"n": jwkOf(t, good, nil)["n"].(string) + "="}))
 }
 
+// D141: an RSA modulus over 8192 bits is skipped before it becomes a number, and the other keys of the set still verify; 8192 bits pass,
+// with one leading zero octet too on another issuer's set, never in z0's own form (RSAKey).
+func TestForeignSkipsRSAKeysOver8192Bits(t *testing.T) {
+	t.Parallel()
+	ones := func(n int) []byte { return bytes.Repeat([]byte{0xff}, n) }
+	aqab := b64.EncodeToString([]byte{1, 0, 1})
+	for name, n := range map[string][]byte{"16384 bits": ones(2048), "8193 bits": append([]byte{1}, ones(1024)...), "two zero octets and 8192 bits": append([]byte{0, 0}, ones(1024)...)} {
+		unusable(t, name, map[string]any{"kty": "RSA", "n": b64.EncodeToString(n), "e": aqab})
+	}
+	for name, n := range map[string][]byte{"8192 bits": ones(1024), "a zero octet and 8192 bits": append([]byte{0}, ones(1024)...)} {
+		if k, err := ParseForeignJWKS(doc(t, map[string]any{"kty": "RSA", "n": b64.EncodeToString(n), "e": aqab}), every); err != nil || len(k.keys) != 1 {
+			t.Errorf("%s: %d keys, %v; want the key", name, len(k.keys), err)
+		}
+	}
+	if _, err := RSAKey(ones(1024), []byte{1, 0, 1}); err != nil {
+		t.Errorf("RSAKey of 8192 bits: %v", err)
+	}
+	for name, n := range map[string][]byte{"8193 bits": append([]byte{1}, ones(1024)...), "a zero octet": append([]byte{0}, ones(1024)...)} {
+		if _, err := RSAKey(n, []byte{1, 0, 1}); err == nil {
+			t.Errorf("RSAKey of %s: a key", name)
+		}
+	}
+}
+
 // K1: keys of a kind, curve or use this package does not verify with are skipped, never fatal (RFC 7517 section 5).
 func TestForeignSkipsUnsupportedKeys(t *testing.T) {
 	t.Parallel()

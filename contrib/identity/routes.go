@@ -98,7 +98,7 @@ func (m *Module) factorRoutes() []z0.Route {
 }
 
 // passkeyEndpointsPath is the well-known address of the Passkey Endpoints document (W3C Editor's Draft).
-const passkeyEndpointsPath = "/.well-known/passkey-endpoints"
+const passkeyEndpointsPath = "/.well-known/passkey-endpoints" // #nosec G101 -- a URL path, no credential
 
 // passkeyRoutes are the overrides that register a passkey, each on the caller's own record (a person's own fresh login, no Via): begin_passkey
 // answers PublicKeyCredentialCreationOptionsJSON, add_passkey takes the RegistrationResponseJSON (WebAuthn Level 3 §5.1; the bodies of

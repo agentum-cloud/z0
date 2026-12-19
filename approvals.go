@@ -42,8 +42,8 @@ func (approvalRequest) Hook() Hook {
 // record_id, whose index of the Filter leaves the deleted rows out: the full one serves it.
 func (approvalRequest) contains() []string { return []string{"input"} }
 
-func (approvalRequest) partials() []model.Partial {
-	return []model.Partial{{Name: "approval_requests_record_id_all_idx", Columns: []string{"record_id"}}}
+func (approvalRequest) partials() []model.Index {
+	return []model.Index{{Name: "approval_requests_record_id_all_idx", Columns: []string{"record_id"}}}
 }
 
 // Actions: cancel ends a request that is open. `used` has no action: core alone writes it, in the transaction of the run.

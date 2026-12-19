@@ -143,17 +143,15 @@ func TestBoundsARowCountsForTheActionsItMayHoldFor(t *testing.T) {
 	}
 }
 
-// 15.7 S10: a permission table has no row limit (its size is bounded per action and by the bytes of a document, not by the 256 members
-// the reader once took of a list); a value table keeps 64.
-func TestBoundsAPermissionTableHasNoRowLimit(t *testing.T) {
+// 15.7 S10, P29 T1: no table has a row limit (its size is bounded by the bytes of a document, not by the 256 members the reader once took
+// of a list): 1,000 rows of a permission table save, and so do 1,000 literal rows of a value table, which read nothing.
+// Law: ValueBounds.thousand_literal_rows_save
+func TestBoundsATableHasNoRowLimit(t *testing.T) {
 	t.Parallel()
 	item := itemCatalogue(t)
-	var perm, value []string
+	var perm []string
 	for i := range 1000 {
 		perm = append(perm, RowJSON(fmt.Sprintf("r%d", i), "allow", `{"field":"$request.action","eq":"get"}`))
-	}
-	for i := range 65 {
-		value = append(value, fmt.Sprintf(`{"key":"r%d","then":{"n":%d}}`, i, i))
 	}
 	if doc := TableJSON("", perm...); len(doc) >= condition.MaxBytes {
 		t.Fatalf("1,000 small rows take %d bytes", len(doc))
@@ -161,9 +159,105 @@ func TestBoundsAPermissionTableHasNoRowLimit(t *testing.T) {
 	if err := CheckOnly(item, "item", TableJSON("", perm...)); err != nil {
 		t.Fatalf("1,000 rows of a permission table: %v", err)
 	}
-	_, err := decision.CheckDecisionTable(item, "", []byte(`{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"rows":[`+strings.Join(value, ",")+`]}`))
-	if err == nil || !strings.Contains(err.Error(), "at most 64 rows") {
-		t.Fatalf("65 rows of a value table: %v", err)
+	if err := CheckOnly(item, "", literalRows(1000)); err != nil {
+		t.Fatalf("1,000 literal rows of a value table: %v", err)
+	}
+}
+
+// literalRows is a value table of n rows that read nothing: each compares a caller input with a literal.
+func literalRows(n int) string {
+	var rows []string
+	for i := range n {
+		rows = append(rows, fmt.Sprintf(`{"key":"r%d","when":{"field":"$input.n","eq":%d},"then":{"n":%d}}`, i, i, i))
+	}
+	return `{"hit":"FIRST","inputs":[{"name":"n","type":"int"}],"outputs":[{"name":"n","type":"int"}],"rows":[` + strings.Join(rows, ",") + `]}`
+}
+
+// valueTable is a value table of the refunds with the inputs and the rows given, after the caller inputs p, a and b (ints), and a default.
+func valueTable(inputs string, rows []string) string {
+	return `{"hit":"FIRST","inputs":[{"name":"p","type":"int"},{"name":"a","type":"int"},{"name":"b","type":"int"}` + inputs + `],` +
+		`"outputs":[{"name":"n","type":"int"}],"default":{"n":-1},"rows":[` + strings.Join(rows, ",") + `]}`
+}
+
+// repeat is n rows of a value table whose when is when.
+func repeat(n int, when string) []string {
+	var rows []string
+	for i := range n {
+		rows = append(rows, fmt.Sprintf(`{"key":"r%d","when":%s,"then":{"n":%d}}`, i, when, i))
+	}
+	return rows
+}
+
+// P29: a value table is refused at save past 16 reads or 327 conditions, counted over all its rows, each row with its computed inputs
+// inlined and its caller inputs and facts kept as names: never at run time.
+//   - T2, T4: 16 rows that read the same count save, a 17th is refused (a count of the correlated reads, which a value table has none of,
+//     or one union over the rows, would pass it);
+//   - T3: two counts that differ only by the caller input they compare count 2 (the zero literal Inputs holds would make them one);
+//   - T3b: two counts that differ only by the fact they compare count 2 (a NULL fact would make them one);
+//   - T4b: a count whose where reads another count counts 2;
+//   - T6: one row with one read written five times, 328 conditions in all, is refused; with 327 it saves: the same read counts once, and
+//     every condition of each copy counts.
+//
+// Law: ValueBounds.go_counters_undercount
+// Law: ValueBounds.zero_literal_dedup_undercounts
+// Law: ValueBounds.null_fact_dedup_undercounts
+// Law: ValueBounds.nested_reads_count
+// Law: ValueBounds.nodes_clause_needed
+func TestBoundsAValueTableCountsItsReadsAtSave(t *testing.T) {
+	t.Parallel()
+	cat, err := appOf([]z0.Interface{Refund{}, RefundApproval{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func(name, where string) string {
+		return `,{"name":"` + name + `","value":{"count":{"resource":"refund","where":` + where + `}}}`
+	}
+	fault := func(err error) bool { return err != nil && strings.Contains(err.Error(), "the rows read core") }
+	for _, c := range []struct {
+		name, inputs, when string
+		saves, refused     int // the most rows that save, and the fewest refused
+	}{
+		{"one count in every row", count("c", `{"field":"amount","gt":0}`), `{"field":"$input.c","gt":0}`, 16, 17},
+		{"two counts apart by a caller input", count("ca", `{"field":"amount","gt":{"ref":"$input.a"}}`) + count("cb", `{"field":"amount","gt":{"ref":"$input.b"}}`),
+			`{"any":[{"field":"$input.ca","gt":0},{"field":"$input.cb","gt":0}]}`, 8, 9},
+		{"two counts apart by a fact", count("ca", `{"field":"created_by","eq":{"ref":"$actor.id"}}`) + count("cb", `{"field":"created_by","eq":{"ref":"$request.kind"}}`),
+			`{"any":[{"field":"$input.ca","gt":0},{"field":"$input.cb","gt":0}]}`, 8, 9},
+		{"a count that reads a count", count("n", `{"field":"amount","gt":0}`) + count("m", `{"field":"amount","gt":{"ref":"$input.n"}}`), `{"field":"$input.m","gt":0}`, 8, 9},
+		{"one count written twice in a row", count("c", `{"field":"amount","gt":0}`), `{"all":[{"field":"$input.c","gt":0},{"field":"$input.c","lt":9}]}`, 16, 17},
+	} {
+		if err := CheckOnly(cat, "", valueTable(c.inputs, repeat(c.saves, c.when))); err != nil {
+			t.Errorf("%s: %d rows: %v", c.name, c.saves, err)
+		}
+		if err := CheckOnly(cat, "", valueTable(c.inputs, repeat(c.refused, c.when))); !fault(err) {
+			t.Errorf("%s: %d rows: %v, want the reads refused", c.name, c.refused, err)
+		}
+	}
+	// T6: c's where is an all of 63 atoms (64 conditions); a row of an all of 5 atoms on c (5 x 65) and k atoms on p has 1 + 325 + k
+	var atoms []string
+	for i := range 63 {
+		atoms = append(atoms, fmt.Sprintf(`{"field":"amount","ne":%d}`, i))
+	}
+	wide := count("c", `{"all":[`+strings.Join(atoms, ",")+`]}`)
+	row := func(k int) []string {
+		var as []string
+		for i := range 5 {
+			as = append(as, fmt.Sprintf(`{"field":"$input.c","ne":%d}`, i))
+		}
+		for i := range k {
+			as = append(as, fmt.Sprintf(`{"field":"$input.p","ne":%d}`, i))
+		}
+		return repeat(1, `{"all":[`+strings.Join(as, ",")+`]}`)
+	}
+	if err := CheckOnly(cat, "", valueTable(wide, row(1))); err != nil {
+		t.Errorf("one read, 327 conditions: %v", err)
+	}
+	if err := CheckOnly(cat, "", valueTable(wide, row(2))); !fault(err) || !strings.Contains(err.Error(), "1 times in 328 conditions") {
+		t.Errorf("one read, 328 conditions: %v, want refused", err)
+	}
+	// a row that reads nothing counts no condition, however many it has
+	literal := `{"key":"literal","when":{"all":[` + strings.Repeat(`{"field":"$input.p","gt":0},`, 60) + `{"field":"$input.p","gt":0}]},"then":{"n":0}}`
+	if err := CheckOnly(cat, "", valueTable(wide, append(row(1), literal))); err != nil {
+		t.Errorf("327 conditions of a row that reads, and 62 of one that reads nothing: %v", err)
 	}
 }
 

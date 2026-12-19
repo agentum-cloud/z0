@@ -406,13 +406,3 @@ func TestCutKeepsWholeCharacters(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
-
-// The startup tier is one list: z0.http. and z0.db. keys, and no other.
-func TestIsStartupSetting(t *testing.T) {
-	t.Parallel()
-	for key, want := range map[string]bool{"z0.http.listen": true, "z0.db.pool_max": true, "z0.api.max_page": false, "shop.http.x": false, "z0.httpx": false} {
-		if got := IsStartupSetting(key); got != want {
-			t.Errorf("IsStartupSetting(%q) = %v, want %v", key, got, want)
-		}
-	}
-}

@@ -229,33 +229,3 @@ func TestThePolicyPageQuotesTheStartTexts(t *testing.T) {
 		}
 	}
 }
-
-// A schema with a method of the Go rule surface (S32: the table of a resource is its one judge) does not start, and the fault names the
-// resource and says to write a permission table.
-type GoPolicy struct{ Schema }
-
-func (GoPolicy) Fields() []Field { return []Field{String("n").MaxLen(10)} }
-func (GoPolicy) Policy() func()  { return nil }
-
-type GoPublic struct{ Schema }
-
-func (GoPublic) Fields() []Field { return []Field{String("n").MaxLen(10)} }
-func (GoPublic) Public() []Op    { return []Op{OpGet} }
-
-type GoGuard struct{ Schema }
-
-func (GoGuard) Fields() []Field { return []Field{String("n").MaxLen(10)} }
-func (GoGuard) ReadGuard() bool { return true }
-
-func TestASchemaWithAGoRuleMethodDoesNotStart(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		schema           Interface
-		resource, method string
-	}{{GoPolicy{}, "go_policy", "Policy"}, {GoPublic{}, "go_public", "Public"}, {GoGuard{}, "go_guard", "ReadGuard"}} {
-		_, err := pgNew(t, []Interface{c.schema})
-		if err == nil || !strings.Contains(err.Error(), `resource "`+c.resource+`": `+c.method+`()`) || !strings.Contains(err.Error(), "write a permission table for "+c.resource) {
-			t.Errorf("%s: %v", c.method, err)
-		}
-	}
-}

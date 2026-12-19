@@ -221,7 +221,7 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 		return err
 	}
 	cat := j.cat
-	t, err := CheckDecisionTable(cat, resource, raw)
+	t, err := checkSavedTable(cat, resource, raw) // its bytes were measured at save: Marshal may write more of them
 	if err != nil {
 		slog.Warn("evaluate: the table is not valid", "decision", versionlife.Str(ev.decision, "name"), "version_id", vid, "error", err)
 		ev.undetermined(rowDefault, vid)

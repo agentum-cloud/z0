@@ -115,6 +115,7 @@ type faults struct {
 	list  []Fault
 	path  []seg
 	table bool // read by Read: the top "rows" list is bounded by MaxBytes only
+	saved bool // read by ReadSaved: MaxBytes was measured when the document was saved
 }
 
 func (f *faults) push(name string) { f.path = append(f.path, seg{name: name, key: true}) }
@@ -226,10 +227,19 @@ func Read(data []byte) (v JSON, fs []Fault, ok bool) {
 	return v, f.list, ok
 }
 
+// ReadSaved is Read of a stored document, which its save measured against MaxBytes: the bytes are not measured again, since the same
+// document encoded again may be longer (Go's encoder writes <, >, &, U+2028 and U+2029 in six bytes, and PostgreSQL's jsonb writes 1e5 as
+// 100000). Every other bound holds.
+func ReadSaved(data []byte) (v JSON, fs []Fault, ok bool) {
+	f := faults{table: true, saved: true}
+	v, ok = readDoc(data, &f)
+	return v, f.list, ok
+}
+
 // readDoc reads one JSON value of data into a tree. A repeated member name is a fault at the second (its value is skipped, the first
 // stays); a document that is not JSON, or passes a bound, is one fault and no tree.
 func readDoc(data []byte, f *faults) (JSON, bool) {
-	if len(data) > MaxBytes {
+	if len(data) > MaxBytes && !f.saved {
 		f.add(FaultTooLarge, "the condition is larger than %d bytes", MaxBytes)
 		return JSON{}, false
 	}

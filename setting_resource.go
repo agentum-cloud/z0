@@ -92,17 +92,47 @@ func (c config) settingsResFault(rs []model.Resource) error {
 	return errors.Join(errs...)
 }
 
-// stampRedacted sets, when the resource of the overrides has a Bool field redacted (contrib/settings), each row's redacted to whether its
-// key is Redacted or not declared now (fail closed), in one write as the system (engine.StampRedacted): a reveal row reads it.
-func stampRedacted(ctx context.Context, c config, st model.Store, rs []model.Resource, snap *settingSnap) error {
+// outOfBounds is the status of an override that is not in force because the declaration of its key now refuses its value, or no longer
+// declares the key (D50): the row says so instead of listing active while Get serves the default.
+const outOfBounds = "out_of_bounds"
+
+// stampSettings sets, at the start, in one write as the system (engine.StampSettings), the members of each row of the resource of the
+// overrides that follow the declarations of this release:
+//   - redacted, when it has a Bool field redacted (contrib/settings): whether its key is Redacted or not declared now (fail closed), which a
+//     reveal row reads;
+//   - status, when its Enum has out_of_bounds: a live active row whose value the declaration of its key now refuses (settingInBounds)
+//     becomes out_of_bounds, and an out_of_bounds row the bounds take again becomes active (a release that widens them revives it). A
+//     deleted row keeps its status: its restore is held to the bounds then.
+//
+// What is in force on an instance is still its own bounds' answer (the poll reads both statuses): the stamp is what a list shows.
+func stampSettings(ctx context.Context, c config, st model.Store, rs []model.Resource, snap *settingSnap) error {
 	r, ok := c.settingsResource(rs)
-	if f, has := r.Field("redacted"); !ok || !has || f.Type != model.Bool {
+	f, has := r.Field("redacted")
+	redacted := ok && has && f.Type == model.Bool
+	s, _ := r.Field("status")
+	status := ok && slices.Contains(s.Enum, outOfBounds)
+	if !redacted && !status {
 		return nil
 	}
 	sctx := withSettings(model.WithRequestID(model.WithAt(ctx), model.NewID()), snap)
-	redacted := func(key string) bool { info, ok := LookupSetting(sctx, key); return !ok || info.Redacted }
+	want := func(rec model.Record) map[string]any {
+		key, _ := rec["key"].(string)
+		out := map[string]any{}
+		if redacted {
+			info, ok := LookupSetting(sctx, key)
+			out["redacted"] = !ok || info.Redacted
+		}
+		if was, _ := rec["status"].(string); status && model.IsLive(rec) && (was == "active" || was == outOfBounds) { // a restore checks a deleted one
+			v, _ := rec["value"].(string)
+			out["status"] = outOfBounds
+			if settingInBounds(snap, key, json.RawMessage(v)) {
+				out["status"] = "active"
+			}
+		}
+		return out
+	}
 	return st.Do(sctx, func(tx model.Tx) error {
-		return engine.StampRedacted(sctx, tx, r, redacted, model.Stamp{At: model.AtFrom(sctx)})
+		return engine.StampSettings(sctx, tx, r, want, model.Stamp{At: model.AtFrom(sctx)})
 	})
 }
 
@@ -171,18 +201,22 @@ func (c config) hideStale(rs []model.Resource) []model.Resource {
 	return out
 }
 
-// resSource reads the overrides from the resource of the store, as the system: no rule, live rows with status active.
+// resSource reads the overrides from the resource of the store, as the system: no rule, live rows with status active or out_of_bounds.
 type resSource struct {
 	s model.Store
 	r string // the resource name
 }
+
+// storedStatus picks the rows the instance holds to its own bounds: the active ones, and those the last release to start stamped out_of_bounds, so an
+// instance of a release whose bounds still take the value keeps it in force while a rolling deploy runs (decode drops a value out of bounds).
+var storedStatus = model.Where{Field: "status", Type: model.String, Cmp: model.In, Value: []any{"active", outOfBounds}}
 
 func (o resSource) load(ctx context.Context) (map[string]json.RawMessage, error) {
 	out := map[string]json.RawMessage{}
 	err := o.s.View(ctx, func(tx model.Tx) error {
 		clear(out) // View may run fn again
 		q := model.Query{
-			Filters:   []model.Where{{Field: "status", Type: model.String, Cmp: model.Eq, Value: "active"}},
+			Filters:   []model.Where{storedStatus},
 			SortField: "created_at", SortType: model.Time, Limit: settingsPage,
 		}
 		for {
@@ -211,7 +245,7 @@ func (o resSource) one(ctx context.Context, key string) (raw json.RawMessage, er
 		raw = nil // View may run fn again
 		rows, err := tx.List(o.r, model.Query{Filters: []model.Where{
 			{Field: "key", Type: model.String, Cmp: model.Eq, Value: key},
-			{Field: "status", Type: model.String, Cmp: model.Eq, Value: "active"},
+			storedStatus,
 		}, SortField: "created_at", SortType: model.Time, Limit: 1})
 		if err == nil && len(rows) == 1 {
 			v, _ := rows[0]["value"].(string)

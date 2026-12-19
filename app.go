@@ -182,7 +182,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		closeStore()
 		return nil, wrongSetup(err)
 	}
-	if err := stampRedacted(ctx, c, store, ers, snap); err != nil {
+	if err := stampSettings(ctx, c, store, ers, snap); err != nil {
 		closeStore()
 		return nil, err
 	}

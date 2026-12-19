@@ -52,7 +52,8 @@ refused.
   lease changes nothing: the message is the new holder's to end.
 - **Back-off, then dead.** When `h` returns an error (or panics), the message goes back to `pending`, due again `attempts^4`
   seconds after, 10 % more or less at random: about 1 s, 16 s, 81 s, 4 min, ... (the messages that failed together, every one of a provider that
-  was down, do not all come back at one instant). After the last attempt (the tenth unless `Handler.Attempts` says otherwise) it is `dead` and never claimed again. Each failure and each
+  was down, do not all come back at one instant). After the last attempt (the tenth unless `Handler.Attempts` says otherwise) it is `dead` and never claimed again. The back-off has no
+  cap, so the attempts set how long a failing message lives: 10 attempts keep it about 4 hours (the sum of the waits, k⁴ seconds), 20 about 6.5 days, 100 about 62 years. Each failure and each
   dead message is one `slog` line at error level with the message id and the attempt. The error text (500 characters at most)
   is kept in `last_error`: it is the text of your error, so keep record data out of it.
 - **No order.** Messages are taken earliest due first, but delivery order across messages is not guaranteed (a failed
