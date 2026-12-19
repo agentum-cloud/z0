@@ -29,26 +29,27 @@ func TestARecordValueReadsItsRecordAlone(t *testing.T) {
 	if _, kind, err := RecordValue(Value{Kind: Literal, Text: "x", Str: true}, saleFields); err != nil || kind != "string" {
 		t.Errorf("a literal: %q %v", kind, err)
 	}
-	for name, doc := range map[string]string{
-		"the actor":       `{"ref":"$actor.id"}`,
-		"the request":     `{"concat":[{"ref":"$request.action"},"x"]}`,
-		"an input":        `{"+":[{"ref":"$input.n"},1]}`,
-		"the old record":  `{"ref":"$old.qty"}`,
-		"the new record":  `{"ref":"$new.qty"}`,
-		"now":             `{"now":"0s"}`,
-		"a set":           `{"size":{"set":["a"]}}`,
-		"fold":            `{"concat":[{"fold":[{"ref":"$record.title"}]},"x"]}`,
-		"date":            `{"date":[{"ref":"$record.start"},"UTC"]}`,
-		"a Secret":        `{"concat":[{"ref":"$record.pin"},"x"]}`,
-		"no such field":   `{"ref":"$record.nothing"}`,
-		"a kind mismatch": `{"+":[{"ref":"$record.title"},1]}`,
+	for name, c := range map[string]struct{ doc, want string }{ // want: the first fault, the record-only check's where it has one
+		"the actor":       {`{"ref":"$actor.id"}`, "$actor.id is no $record.f"},
+		"the request":     {`{"concat":[{"ref":"$request.action"},"x"]}`, "$request.action is no $record.f"},
+		"an input":        {`{"+":[{"ref":"$input.n"},1]}`, "$input.n is no $record.f"},
+		"the old record":  {`{"ref":"$old.qty"}`, "$old.qty is no $record.f"},
+		"the new record":  {`{"ref":"$new.qty"}`, "$new.qty is no $record.f"},
+		"now":             {`{"now":"0s"}`, "IMMUTABLE"},
+		"a set":           {`{"size":{"set":["a"]}}`, "a set is no value of a column"},
+		"a fold":          {`{"concat":[{"fold":[{"ref":"$record.title"}]},"x"]}`, "fold is computed by Go alone: PostgreSQL"},
+		"a closed fold":   {`{"concat":[{"fold":["X"]},{"ref":"$record.title"}]}`, "fold is computed by Go alone: PostgreSQL"},
+		"a closed date":   {`{"date":["2026-01-01T00:00:00Z","UTC"]}`, "date is computed by Go alone: PostgreSQL"},
+		"a Secret":        {`{"concat":[{"ref":"$record.pin"},"x"]}`, "Secret"},
+		"no such field":   {`{"ref":"$record.nothing"}`, "not a field of the record judged"},
+		"a kind mismatch": {`{"+":[{"ref":"$record.title"},1]}`, "computes with numbers"},
 	} {
-		v, err := ParseValue([]byte(doc))
+		v, err := ParseValue([]byte(c.doc))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if _, _, err := RecordValue(v, saleFields); err == nil {
-			t.Errorf("%s: bound, want a fault", name)
+		if _, _, err := RecordValue(v, saleFields); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want the fault %q", name, err, c.want)
 		}
 	}
 	// the reads of records, which only an input's value parses: a value made in Go is refused all the same
@@ -79,17 +80,19 @@ func TestARecordNodeReadsItsRecordAlone(t *testing.T) {
 	if _, constant := model.ConstOf(c); constant {
 		t.Fatalf("the check folded to a constant: %v", c)
 	}
-	for name, doc := range map[string]string{
-		"the actor":         `{"field":"$actor.id","eq":"x"}`,
-		"the request":       `{"field":"qty","eq":{"ref":"$request.n"}}`,
-		"now":               `{"field":"start","lt":{"now":"0s"}}`,
-		"a set comparison":  `{"field":"title","intersects":{"set":["a"]}}`,
-		"a Secret":          `{"field":"pin","eq":"1"}`,
-		"a nested fault":    `{"not":{"any":[{"field":"qty","gt":0},{"field":"$new.qty","gt":0}]}}`,
-		"has of a set slot": `{"field":"$record.title","has":"a"}`,
+	for name, c := range map[string]struct{ doc, want string }{
+		"the actor":         {`{"field":"$actor.id","eq":"x"}`, "$actor.id is no $record.f"},
+		"the request":       {`{"field":"qty","eq":{"ref":"$request.n"}}`, "$request.n is no $record.f"},
+		"now":               {`{"field":"start","lt":{"now":"0s"}}`, "IMMUTABLE"},
+		"a set comparison":  {`{"field":"title","intersects":"a"}`, "intersects reads a set"},
+		"a Secret":          {`{"field":"pin","eq":"1"}`, "Secret"},
+		"a nested fault":    {`{"not":{"any":[{"field":"qty","gt":0},{"field":"$new.qty","gt":0}]}}`, "$new.qty is no $record.f"},
+		"has of a set slot": {`{"field":"$record.title","has":"a"}`, "has reads a set"},
+		"lacks":             {`{"field":"$record.title","lacks":"a"}`, "lacks reads a set"},
+		"inside an all":     {`{"all":[{"field":"qty","gt":0},{"field":"$actor.id","eq":"x"}]}`, "$actor.id is no $record.f"},
 	} {
-		if _, err := RecordNode(node(doc), saleFields); err == nil || !strings.HasPrefix(err.Error(), "condition: ") {
-			t.Errorf("%s: %v, want a fault", name, err)
+		if _, err := RecordNode(node(c.doc), saleFields); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want the fault %q", name, err, c.want)
 		}
 	}
 }

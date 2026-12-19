@@ -6,6 +6,8 @@ package migrate
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -105,6 +107,47 @@ func generatedExpr(c *schema.Column) *schema.GeneratedExpr {
 	return nil
 }
 
+// checkChanges adds to changes a ModifyCheck for each CHECK of own (declared) that have holds under its name with another text: Atlas matches
+// a check by its name alone and never compares the text, so a Check(cond) that changed would stay as it was in the database. Both texts are
+// PostgreSQL's print (normalize), so an equal text is the same check. Atlas plans the change as a drop and an add, in the change of its table.
+func checkChanges(have, want *schema.Schema, own map[string]map[string]bool, changes []schema.Change) []schema.Change {
+	for _, wt := range want.Tables {
+		ht, _ := have.Table(wt.Name)
+		for _, wc := range checksOf(wt) {
+			for _, hc := range checksOf(ht) {
+				if own[wt.Name]["k "+wc.Name] && hc.Name == wc.Name && hc.Expr != wc.Expr {
+					changes = modify(changes, wt, &schema.ModifyCheck{From: hc, To: wc})
+				}
+			}
+		}
+	}
+	return changes
+}
+
+// checksOf is the CHECKs of t, none for no table.
+func checksOf(t *schema.Table) (out []*schema.Check) {
+	if t == nil {
+		return nil
+	}
+	for _, a := range t.Attrs {
+		if c, ok := a.(*schema.Check); ok {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// modify adds c to the change of the table t in changes, or as a change of its own.
+func modify(changes []schema.Change, t *schema.Table, c schema.Change) []schema.Change {
+	for _, x := range changes {
+		if m, ok := x.(*schema.ModifyTable); ok && m.T.Name == t.Name {
+			m.Changes = append(m.Changes, c)
+			return changes
+		}
+	}
+	return append(changes, &schema.ModifyTable{T: t, Changes: []schema.Change{c}})
+}
+
 // setExpression is the change of the expression of a generated column, which Atlas does not plan: PlanChanges writes it as ALTER COLUMN ...
 // SET EXPRESSION (PostgreSQL 17 and later), after Atlas's own statements.
 type setExpression struct {
@@ -154,12 +197,7 @@ func normalize(ctx context.Context, db *sql.DB, want *schema.Schema, own map[str
 				gens = append(gens, c)
 			}
 		}
-		var checks []*schema.Check
-		for _, a := range t.Attrs {
-			if c, ok := a.(*schema.Check); ok && own[t.Name]["k "+c.Name] {
-				checks = append(checks, c)
-			}
-		}
+		checks := slices.DeleteFunc(checksOf(t), func(c *schema.Check) bool { return !own[t.Name]["k "+c.Name] })
 		if len(gens)+len(checks) == 0 {
 			continue
 		}
@@ -176,26 +214,17 @@ func normalizeTable(ctx context.Context, db *sql.DB, t *schema.Table, gens []*sc
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	typ := func(c *schema.Column) (string, error) { return postgres.FormatType(c.Type.Type) }
+	typ := func(c *schema.Column) string { s, _ := postgres.FormatType(c.Type.Type); return s } // a type Realm parsed (postgres.ParseType) formats
 	var cols []string
 	for _, c := range t.Columns {
-		if slices.Contains(gens, c) { // added below, with its expression
-			continue
+		if !slices.Contains(gens, c) { // a generated one is added below, with its expression
+			cols = append(cols, pgx.Identifier{c.Name}.Sanitize()+" "+typ(c))
 		}
-		ct, err := typ(c)
-		if err != nil {
-			return err
-		}
-		cols = append(cols, pgx.Identifier{c.Name}.Sanitize()+" "+ct)
 	}
 	probe := "pg_temp." + probeTable
 	stmts := []string{"CREATE TEMP TABLE " + probeTable + " (" + strings.Join(cols, ", ") + ")"}
 	for _, c := range gens {
-		ct, err := typ(c)
-		if err != nil {
-			return err
-		}
-		stmts = append(stmts, "ALTER TABLE "+probe+" ADD COLUMN "+pgx.Identifier{c.Name}.Sanitize()+" "+ct+" GENERATED ALWAYS AS ("+generatedExpr(c).Expr+") STORED")
+		stmts = append(stmts, "ALTER TABLE "+probe+" ADD COLUMN "+pgx.Identifier{c.Name}.Sanitize()+" "+typ(c)+" GENERATED ALWAYS AS ("+generatedExpr(c).Expr+") STORED")
 	}
 	for _, c := range checks {
 		stmts = append(stmts, "ALTER TABLE "+probe+" ADD CONSTRAINT "+pgx.Identifier{c.Name}.Sanitize()+" CHECK ("+c.Expr+")")
@@ -205,29 +234,17 @@ func normalizeTable(ctx context.Context, db *sql.DB, t *schema.Table, gens []*sc
 			return fmt.Errorf("PostgreSQL refuses %s: %w", s, err)
 		}
 	}
-	printed := map[string]string{}
-	rows, err := tx.QueryContext(ctx, `SELECT 'c ' || a.attname, pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
-		WHERE d.adrelid = $1::regclass AND a.attgenerated = 's'
-		UNION ALL SELECT 'k ' || conname, pg_get_expr(conbin, conrelid) FROM pg_constraint WHERE conrelid = $1::regclass AND contype = 'c'`, probe)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var k, x string
-		if err := rows.Scan(&k, &x); err != nil {
-			return err
-		}
-		printed[k] = x
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
+	var printed map[string]string // each print by "c <column>" and "k <check>", read in one row
+	var text []byte
+	err = tx.QueryRowContext(ctx, `SELECT json_object_agg(k, x) FROM (SELECT 'c ' || a.attname, pg_get_expr(d.adbin, d.adrelid) FROM pg_attrdef d
+		JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum WHERE d.adrelid = $1::regclass AND a.attgenerated = 's'
+		UNION ALL SELECT 'k ' || conname, pg_get_expr(conbin, conrelid) FROM pg_constraint WHERE conrelid = $1::regclass AND contype = 'c') p(k, x)`, probe).Scan(&text)
+	err = errors.Join(err, json.Unmarshal(text, &printed)) // a read that failed: the caller stops on the error, whatever want holds then
 	for _, c := range gens {
 		generatedExpr(c).Expr = printed["c "+c.Name]
 	}
 	for _, c := range checks {
 		c.Expr = printed["k "+c.Name]
 	}
-	return nil
+	return err
 }

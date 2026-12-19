@@ -4,6 +4,7 @@
 package decision
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -84,7 +85,7 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 var storedWrites = []string{string(model.OpDelete), string(model.OpErase), string(model.OpRestore)}
 
 // readsGenerated is the first Generated field of res that the row of condition when reads where it may judge a write, and the first such
-// action; "" for none. The rule judges a write on the record z0 builds, and the database gives a Generated value after it (a generated column,
+// action; field "" for none. The rule judges a write on the record z0 builds, and the database gives a Generated value after it (a generated column,
 // a trigger, the fold z0 writes at the store), so such a row would judge a value that is not the one stored. A row reads g when it names g
 // bare at its top (in the where of a read a bare name is a field of the rows read), $record.g or $new.g anywhere (a value or an atom's field,
 // in a where too), or an input that reads one of them, directly or through an earlier input. $old.g is the stored value, and a row that judges
@@ -119,21 +120,10 @@ func readsGenerated(res model.Resource, inputs []condition.Input, when *conditio
 		return ""
 	}
 	for _, in := range inputs {
-		eachValueName(in.Value, true, func(name string, top bool) {
-			if g := read(name, top); g != "" && marked[in.Name] == "" {
-				marked[in.Name] = g
-			}
-		})
+		eachValueName(in.Value, func(name string, top bool) { marked[in.Name] = cmp.Or(marked[in.Name], read(name, top)) })
 	}
-	eachName(*when, true, func(name string, top bool) {
-		if g := read(name, top); g != "" && field == "" {
-			field = g
-		}
-	})
-	if field == "" {
-		return "", ""
-	}
-	return field, action
+	eachName(*when, true, func(name string, top bool) { field = cmp.Or(field, read(name, top)) })
+	return field, action // with no field the action says nothing: a caller reads the field
 }
 
 // generatedFault is the detail of a row readsGenerated finds.
@@ -154,17 +144,18 @@ func eachName(n condition.Node, top bool, fn func(name string, top bool)) {
 	}
 	fn(n.Field, top)
 	for _, v := range n.Vals {
-		eachValueName(v, top, fn)
+		eachValueName(v, fn)
 	}
 }
 
-// eachValueName is eachName of a value: its reference, its operands, the where of its read.
-func eachValueName(v condition.Value, top bool, fn func(name string, top bool)) {
+// eachValueName is eachName of a value: its reference (a $slot.f, never a bare name, so top says nothing of it), its operands, the where of
+// its read.
+func eachValueName(v condition.Value, fn func(name string, top bool)) {
 	if v.Kind == condition.Ref {
-		fn(v.RefText(), top)
+		fn(v.RefText(), false) //mutant:equivalent negate-bool a reference is never a bare name, and top is read of a bare name alone
 	}
 	for _, a := range v.Args {
-		eachValueName(a, top, fn)
+		eachValueName(a, fn)
 	}
 	if v.Where != nil {
 		eachName(*v.Where, false, fn)
@@ -592,7 +583,7 @@ func joinPair(r model.Resource, key, field string) bool {
 // reads says v names the record judged ($record.f, as a value or as the field of an atom of a where) or an input that does: a correlated
 // read.
 func reads(v condition.Value, correlated map[string]bool) (found bool) {
-	eachValueName(v, true, func(name string, _ bool) {
+	eachValueName(v, func(name string, _ bool) {
 		slot, f, _ := strings.Cut(strings.TrimPrefix(name, "$"), ".")
 		found = found || strings.HasPrefix(name, "$") && (slot == condition.RecordSlot || slot == condition.InputSlot && correlated[f])
 	})

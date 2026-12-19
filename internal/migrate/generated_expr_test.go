@@ -17,9 +17,13 @@ import (
 
 // exprSales is a Sale whose total is a GeneratedAs field and whose qty has a Check, with the SQL the root compiles (written here as z0 writes
 // it, not as PostgreSQL prints it: the quoted literal, the cast, the bare column); total is the expression of total.
-func exprSales(total string) []model.Resource {
+func exprSales(total string, check ...string) []model.Resource {
+	qty := `"qty" > 0`
+	if len(check) > 0 {
+		qty = check[0]
+	}
 	return []model.Resource{{Name: "sale", Plural: "sales", Fields: []model.Field{
-		{Name: "qty", Type: model.Int, CheckExpr: "-", CheckSQL: `"qty" > 0`},
+		{Name: "qty", Type: model.Int, CheckExpr: "-", CheckSQL: qty},
 		{Name: "total", Type: model.Int, Optional: true, Generated: true, GeneratedAs: "-", GeneratedSQL: total}}}}
 }
 
@@ -83,6 +87,22 @@ func TestAGeneratedExpressionAndACheckMigrateOnceAndDriftClean(t *testing.T) {
 	if err != nil || len(drift) != 1 || drift[0].Kind != migrate.GeneratedDiffers || drift[0].Name != "total" || drift[0].Kind.Blocking() {
 		t.Fatalf("drift of the old expression: %v %v, want one GeneratedDiffers of total that warns", drift, err)
 	}
+	// a changed Check: Atlas matches a check by its name, z0 compares the prints; the next file drops and adds it, the drift check says it
+	one := `"qty" > 1`
+	moved, err := migrate.Diff(ctx, cfg, exprSales(twenty, one), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := fileOf(t, cfg, moved); !strings.Contains(text, `DROP CONSTRAINT "sales_qty_check", ADD CONSTRAINT "sales_qty_check" CHECK (`) || !strings.Contains(text, "> 1") {
+		t.Fatalf("the file of a changed Check: %s", text)
+	}
+	if again, err := migrate.Diff(ctx, cfg, exprSales(twenty, one), "again"); err != nil || again != "" {
+		t.Fatalf("after the changed Check a diff wrote %q (%v), want nothing", again, err)
+	}
+	drift, err = migrate.Drift(ctx, live, exprSales(totalTimes10, one))
+	if err != nil || len(drift) != 1 || drift[0].Kind != migrate.CheckMissing || drift[0].Name != "sales_qty_check" {
+		t.Fatalf("drift of the old Check: %v %v, want the check that differs", drift, err)
+	}
 }
 
 // T10: a column that exists plain cannot become a generated one: the diff is refused with what to do, and the drift check says it.
@@ -122,5 +142,10 @@ func TestAnExpressionPostgreSQLRefusesFailsTheDiff(t *testing.T) {
 	_, err := migrate.Diff(context.Background(), cfg, exprSales(`extract(epoch from now())::bigint`), "a_sales")
 	if err == nil || !strings.Contains(err.Error(), "sales") {
 		t.Fatalf("a volatile expression: %v, want a refusal naming the table", err)
+	}
+	// the start's drift check probes it the same way: it cannot check the database, and says why
+	live, _ := scratch(t)
+	if _, err := migrate.Drift(context.Background(), live, exprSales(`extract(epoch from now())::bigint`)); err == nil || !strings.Contains(err.Error(), "PostgreSQL refuses") {
+		t.Fatalf("the drift check of a volatile expression: %v, want the probe's refusal", err)
 	}
 }

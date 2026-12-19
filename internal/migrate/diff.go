@@ -108,12 +108,13 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 		return nil, nil, err
 	}
 	defer ss.close()
-	if err := normalize(ctx, ss.db, realm.Schemas[0], declared(rs)); err != nil {
+	own := declared(rs)
+	if err := normalize(ctx, ss.db, realm.Schemas[0], own); err != nil {
 		return nil, nil, err
 	}
 	dir, drv := ss.dir, ss.drv
 	// ponytail: the one schema "public", like Realm; take the schema from the Config when an app keeps its tables in another.
-	p, err := migrate.NewPlanner(concurrent{drv, generatedColumns(rs), fieldDefaults(rs)}, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
+	p, err := migrate.NewPlanner(concurrent{drv, generatedColumns(rs), fieldDefaults(rs), own}, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
 		PlanSchema(ctx, name, migrate.Schema(realm.Schemas[0]))
 	var (
 		clean *migrate.NotCleanError
@@ -149,6 +150,7 @@ type concurrent struct {
 	migrate.Driver
 	gen  map[string][]string          // the Generated columns by table: their default and expression are not z0's to change
 	defs map[string]map[string]string // the Default of a field as a SQL literal, by table and column (fieldDefaults)
+	own  map[string]map[string]bool   // the generated columns and the checks the declarations write in the grammar (declared)
 }
 
 // fieldDefaults lists, by table and column, the Default of each field that has one as a SQL literal of the value a record holds
@@ -228,6 +230,7 @@ func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOptio
 	for _, c := range exprs {
 		changes = append(changes, setExpression{exprChange: c})
 	}
+	changes = checkChanges(from, to, d.own, changes)
 	for _, c := range changes {
 		if m, ok := c.(*schema.ModifyTable); ok {
 			for _, mc := range m.Changes {

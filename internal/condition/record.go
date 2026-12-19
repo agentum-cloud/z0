@@ -17,10 +17,7 @@ import (
 // other than record, a now, a read of records (an aggregate, values, a path), a set, fold or date is a fault, as every check of a bind is.
 func RecordValue(v Value, fields []Field) (*model.Expr, string, error) {
 	w := recordWalker(fields)
-	w.recordOnly(v)
-	if err := w.f.err(); err != nil {
-		return nil, "", err
-	}
+	w.recordOnly(v) // its faults first, then the bind's
 	o, _ := w.expr(v, Field{})
 	if err := w.f.err(); err != nil {
 		return nil, "", err
@@ -49,10 +46,7 @@ func RecordNode(n Node, fields []Field) (model.Cond, error) {
 			w.recordOnly(v)
 		}
 	}
-	walk(n)
-	if err := w.f.err(); err != nil {
-		return model.Cond{}, err
-	}
+	walk(n) // its faults first, then the bind's
 	c := w.node(n, Subject)
 	if err := w.f.err(); err != nil {
 		return model.Cond{}, err
