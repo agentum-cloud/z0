@@ -13,19 +13,23 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// txReader is the Reader of a hook's transaction: records by id, the rows a list answers (the filters are the database's, not read here), and the
-// database's clock.
+// txReader is the Reader of a hook's transaction: records by id, the rows a list answers (the filters are the database's, not read here: waits for
+// a list of flow_waits, rows for any other), and the database's clock.
 type txReader struct {
-	recs map[string]map[string]any
-	rows []map[string]any
-	now  time.Time
+	recs  map[string]map[string]any
+	rows  []map[string]any
+	waits []map[string]any
+	now   time.Time
 }
 
 func (r *txReader) Get(_, id string) (map[string]any, bool, error) {
 	m, ok := r.recs[id]
 	return m, ok, nil
 }
-func (r *txReader) List(string, int, ...model.Cond) ([]map[string]any, error) {
+func (r *txReader) List(res string, _ int, _ ...model.Cond) ([]map[string]any, error) {
+	if res == ResWait {
+		return r.waits, nil
+	}
 	return r.rows, nil
 }
 func (r *txReader) Now() (time.Time, error) { return r.now, nil }

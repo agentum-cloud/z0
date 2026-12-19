@@ -260,7 +260,8 @@ func (o Ops) Find(id string) (model.Operation, model.Resource, bool) {
 }
 
 // stepHook lets the engine write a step: a new one starts active with no answer and never sent, never over an earlier try of its node that was sent
-// and has no stored outcome (noOpenTry), and an answer is written once, for the step of the run and the node it was made for; a send is recorded
+// and has no stored outcome (noOpenTry), and over a wait of its try only as that wait's end (overWait); no row is deleted; an answer is written
+// once, for the step of the run and the node it was made for; a send is recorded
 // before the request leaves (sent); a delay is over when the database's clock says so, whichever clock the engine reads. The one write of a step that
 // is not the engine's is the settle of a run (settledStep).
 // Law: FlowSteps.decided_in_order
@@ -286,6 +287,9 @@ func stepHook(mayCreate hook, send func() Sending) hook {
 			}
 			if intOf(rec[SendsKey]) != 0 {
 				return model.FieldError{Field: "/" + SendsKey, Code: "server_field", Detail: "a step is made never sent: each send is recorded on its own, before it leaves"}
+			}
+			if err := overWait(ctx, rec); err != nil { // a wait of the try decides it: the row is its end or none
+				return err
 			}
 			// the row of a step is made when it may send: a run that does not run makes none (a stop that commits between the settle of a wait and the
 			// row, or a pause, leaves the step unmade); the row of an undo is made for a step of the plan of a run that compensates
@@ -320,6 +324,8 @@ func stepHook(mayCreate hook, send func() Sending) hook {
 			if rec["status"] == StepCompleted {
 				return delayOver(ctx, req)
 			}
+		case model.OpDelete:
+			return errNoDelete
 		}
 		return nil
 	}

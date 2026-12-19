@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -132,9 +131,7 @@ func (r *flowRunner) wait(tag string, def any, steps []fl.Step, s fl.Step, rd fl
 		}
 		return r.register(tag, def, steps, s, rd, runTry, at)
 	}
-	try, at := tryOf(w), fl.DecidedAt(w)
-	switch flowStr(w, "status") {
-	case fl.WaitWaiting:
+	if flowStr(w, "status") == fl.WaitWaiting {
 		switch res, err := r.trySettle(w, wtag, ""); {
 		case err != nil:
 			return false, err
@@ -144,12 +141,9 @@ func (r *flowRunner) wait(tag string, def any, steps []fl.Step, s fl.Step, rd fl
 			return false, RetryAt(r.nextLook(w))
 		}
 		return false, nil // the run is not running: a move of a person wakes it again
-	case fl.WaitMatched:
-		return r.endStep(s, try, fl.StepCompleted, map[string]any{"ok": map[string]any{"outcome": fl.WaitMatched}}, at)
-	case fl.WaitTimeout:
-		return r.endStep(s, try, fl.StepFailed, noCode(fl.IncidentWaitTimeout), at)
-	case fl.WaitGone:
-		return r.endStep(s, try, fl.StepFailed, noCode(cmp.Or(flowStr(w, "ended_code"), fl.IncidentWaitRecordGone)), at)
+	}
+	if status, outcome, ok := fl.WaitEnd(w); ok { // the one end the Hook of the step takes over this wait
+		return r.endStep(s, tryOf(w), status, outcome, fl.DecidedAt(w))
 	}
 	return false, nil // cancelled: a move of a person ends the run
 }
@@ -166,7 +160,8 @@ func (r *flowRunner) endStep(s fl.Step, try int, status string, outcome map[stri
 
 // register makes the wait of the step decided at at, which the wait row keeps: the Hook binds nothing, reads the record as the run's account and
 // judges `until` in the same transaction as the create, so what was written before the run got here is seen at once. A record that is gone or
-// unreadable, or a run that is no longer running, is a refused create: the first ends the step in an incident, the second ends the delivery.
+// unreadable, or a run that is no longer running, is a refused create: the first ends the step in an incident, the second ends the delivery. A
+// wait registered by another drive (409) or a try another drive decided (decided) is read again.
 func (r *flowRunner) register(tag string, def any, steps []fl.Step, s fl.Step, rd fl.Reading, try int, at time.Time) (bool, error) {
 	v, ok := fl.Value(s.Wait.ID, false, r.e.ops.Env(def, steps, rd, at)) //mutant:equivalent negate-bool an id is a reference, read as stored: no number in it
 	target, _ := v.(string)
@@ -189,6 +184,9 @@ func (r *flowRunner) register(tag string, def any, steps []fl.Step, s fl.Step, r
 		return true, nil
 	case http.StatusUnprocessableEntity:
 		codes := faultCodes(m)
+		if slices.Contains(codes, fl.Decided) { // another drive decided the try (a step row of it is there): the rows changed
+			return true, nil
+		}
 		for _, c := range fl.WaitIncidents {
 			if slices.Contains(codes, c) {
 				return r.endStep(s, try, fl.StepFailed, noCode(c), at)

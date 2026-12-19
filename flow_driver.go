@@ -696,7 +696,8 @@ func (r *flowRunner) skip(s fl.Step, try int, at time.Time) (bool, error) {
 
 // makeRow writes the row of a step. A run that no longer runs makes none (the Hook says not_running): the delivery is done, and a move that runs the
 // run again goes on from the rows there are. A row refused because an earlier try of the node was sent and has no stored outcome (the Hook says
-// outcome_unknown: that call may have landed) makes the run an incident outcome_unknown at the node, for a person to settle; the row is not made.
+// outcome_unknown: that call may have landed) makes the run an incident outcome_unknown at the node, for a person to settle; the row is not made. A
+// row refused because another drive registered a wait of the try (decided) is no fault: the rows changed, and the next read follows the wait.
 // Law: FlowSettle.move_needs_nothing_landed
 func (r *flowRunner) makeRow(b map[string]any) (bool, error) {
 	code, m, tag := r.do(r.ctx, "POST", "/flow_steps", b)
@@ -705,6 +706,8 @@ func (r *flowRunner) makeRow(b map[string]any) (bool, error) {
 		r.wrote = m
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.OutcomeUnknown):
 		return false, r.stuck(fl.OutcomeUnknown, flowStr(b, "node"))
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.Decided): // a wait of the try decides it: read the rows again
+		return true, nil
 	}
 	return r.makeRowWrite(code, m, tag)
 }

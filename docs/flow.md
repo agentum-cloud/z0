@@ -150,6 +150,11 @@ effect is made once. A refused call is an incident, with the steps already done 
 - It waits on the **state** of the record, not on the event: an approval taken back before the run woke does not move it. A condition that
   cannot be computed (a field that is NULL) is "not yet"; the deadline ends it. The record is read as the flow's account reads it (its get, with
   the `fields` of its rows): a field hidden from the flow is as NULL to `until`, so the wait goes on to its deadline.
+- **One decision for each try.** Two drives of a run may meet at a wait step, one judging its `when` TRUE and the other FALSE: a `skipped`
+  row and a wait of the same step and try never both commit. `flow_waits` is unique on the run, the node and the try, as `flow_steps` is; the
+  create of a wait reads the step rows of its try, and the create of a step row reads the wait of its try, each in its own SERIALIZABLE
+  transaction, so of two that commit together the database aborts one and its retry is refused (422 `decided`), which the engine reads as
+  "read the rows again". A step row over a wait is that wait's end and nothing else. No row of `flow_steps` or `flow_waits` is deleted.
 - **One exit.** The wait ends `matched` or `timeout` in a transaction that reads the record and the database's clock again, from `waiting`
   only: a timer that comes late, an event sent again and a timeout racing an approval change nothing. `timeout` is written only when `until` is
   not true then. After `matched` the row of the next call is made, so the window of its key starts at the first send, not at the wait.

@@ -288,6 +288,8 @@ CREATE TABLE "flow_waits" (
   PRIMARY KEY ("id")
 );
 
+CREATE UNIQUE INDEX "flow_waits_flow_run_id_node_try_key" ON "flow_waits" ("flow_run_id", "node", "try") WHERE (deleted_at IS NULL);
+
 CREATE INDEX "flow_waits_waiting_idx" ON "flow_waits" ("resource", "target_id") WHERE (status = 'waiting'::text);
 
 CREATE INDEX "flow_waits_created_at_id_idx" ON "flow_waits" ("created_at", "id") WHERE (deleted_at IS NULL);

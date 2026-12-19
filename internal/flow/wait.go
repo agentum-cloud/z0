@@ -4,6 +4,7 @@
 package flow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -29,8 +30,82 @@ func waitHook(mayCreate hook, ops Ops, read ReadAs, timeout func(context.Context
 			return register(ctx, req, rec, ops, read, timeout)
 		case model.OpUpdate, model.OpPatch:
 			return settle(ctx, req, rec, ops, read)
+		case model.OpDelete:
+			return errNoDelete
 		}
 		return nil
+	}
+}
+
+// errNoDelete refuses the engine's delete of a row of flow_steps or flow_waits: a decision of a try is never taken back, so no delete frees the
+// unique key of its (run, node, try) or hides it from the read of the other table (FlowDecide, "no row of either table is deleted").
+var errNoDelete = errors.New("a row of a step or a wait is a decision of its try: it is never deleted")
+
+// Decided is the code of a create of a step row or a wait refused because its (run, node, try) is decided already: a wait of that try that the row
+// is not the end of, or a step row under a wait. The driver reads the rows again.
+const Decided = "decided"
+
+// decidedKey is the (run, node, try) of the row rec.
+func decidedKey(rec map[string]any) []model.Cond {
+	return []model.Cond{model.CondEq("flow_run_id", versionlife.Str(rec, "flow_run_id")), model.CondEq("node", versionlife.Str(rec, "node")), model.CondEq("try", intOf(rec["try"]))}
+}
+
+// WaitEnd is the row of a step that the wait w, ended, ends in: matched is completed {"ok":{"outcome":"matched"}}, timeout is failed wait_timeout,
+// gone is failed with its ended_code (wait_record_gone when it has none); a wait that waits or was cancelled ends in none (ok is false). The driver
+// makes that row, and the Hook of a step takes no other over a wait (overWait).
+func WaitEnd(w map[string]any) (status string, outcome map[string]any, ok bool) {
+	no := func(code string) map[string]any { return map[string]any{"no": map[string]any{"code": code}} }
+	switch versionlife.Str(w, "status") {
+	case WaitMatched:
+		return StepCompleted, map[string]any{"ok": map[string]any{"outcome": WaitMatched}}, true
+	case WaitTimeout:
+		return StepFailed, no(IncidentWaitTimeout), true
+	case WaitGone:
+		return StepFailed, no(cmp.Or(versionlife.Str(w, "ended_code"), IncidentWaitRecordGone)), true
+	}
+	return "", nil, false
+}
+
+// noStep refuses the wait of a (run, node, try) that has a row of a step: the try is decided (a skip, an end, a refusal). It reads first, in this
+// write's SERIALIZABLE transaction, so a step row that commits beside the wait makes the database abort one of them and the retry reads the other.
+// Law: FlowDecide.one_decision_per_try
+func noStep(ctx context.Context, rec map[string]any) error {
+	rows, err := model.ReaderFrom(ctx).List(ResStep, 1, decidedKey(rec)...)
+	hold(ctx)
+	switch {
+	case err != nil:
+		return err
+	case len(rows) > 0:
+		return model.FieldError{Field: "/try", Code: Decided, Detail: "a row of the step of this try is there: the try is decided"}
+	}
+	return nil
+}
+
+// overWait refuses the row of a step of a (run, node, try) that has a wait, unless it is that wait's end (WaitEnd): a skip, an active row, a
+// refusal or another end over a wait is a second decision of the try. The wait is read in this write's SERIALIZABLE transaction, so a wait that
+// commits beside the row makes the database abort one of them and the retry reads the other.
+// Law: FlowDecide.one_decision_per_try
+func overWait(ctx context.Context, rec map[string]any) error {
+	ws, err := model.ReaderFrom(ctx).List(ResWait, 1, decidedKey(rec)...)
+	hold(ctx)
+	if err != nil || len(ws) == 0 {
+		return err
+	}
+	if status, outcome, ok := WaitEnd(ws[0]); ok && rec["status"] == status && versionlife.SameJSON(rec["outcome"], outcome) {
+		return nil
+	}
+	return model.FieldError{Field: "/status", Code: Decided, Detail: "a wait of this try decides it: the row of its step is the end the wait came to"}
+}
+
+type holdKey struct{}
+
+// WithHold is ctx with a test's seam f: the Hook of a create of a step or a wait calls it after its read of the other table and before the
+// write, in the write's own transaction, on each try, so a test holds a drive there while another commits. No code of z0 sets it.
+func WithHold(ctx context.Context, f func()) context.Context { return context.WithValue(ctx, holdKey{}, f) }
+
+func hold(ctx context.Context) {
+	if f, _ := ctx.Value(holdKey{}).(func()); f != nil {
+		f()
 	}
 }
 
@@ -109,6 +184,9 @@ func readTarget(ctx context.Context, run map[string]any, resource, id string, re
 func register(ctx context.Context, req model.Request, rec map[string]any, ops Ops, read ReadAs, timeout func(context.Context) time.Duration) error {
 	if s := rec["status"]; s != nil && s != WaitWaiting || rec["woken_by"] != nil || rec["ended_code"] != nil {
 		return model.FieldError{Field: "/status", Code: "server_field", Detail: "a wait starts waiting"}
+	}
+	if err := noStep(ctx, rec); err != nil { // first: a decided try reads no record
+		return err
 	}
 	run, err := runOf(ctx, versionlife.Str(rec, "flow_run_id"))
 	if err != nil {

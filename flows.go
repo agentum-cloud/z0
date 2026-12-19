@@ -159,6 +159,10 @@ func (flowWait) Fields() []Field {
 // Edges: the run.
 func (flowWait) Edges() []Edge { return []Edge{To("flow_run", flowRun{}).Immutable()} }
 
+// Indexes: one wait for each try of a node of a run: two drives that both register meet the key, and the second reads the rows again.
+// Law: FlowDecide.one_decision_per_try
+func (flowWait) Indexes() []Index { return []Index{Unique("flow_run", "node", "try")} }
+
 // partials: the rows still waiting, by the record waited for.
 func (flowWait) partials() []model.Index { return []model.Index{fl.WaitingOn()} }
 
