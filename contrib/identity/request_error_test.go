@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -57,6 +58,24 @@ func TestRequestErrorRedirectedForSignedInStaticClient(t *testing.T) {
 		for name, tc := range requestErrors(c, chal) {
 			errorRedirect(t, who+", "+name, a.do("GET", tc[0], nil), tc[1])
 		}
+	}
+}
+
+// OIDC-Core-6.2-1 and 6.1-1: a request_uri is never fetched and is answered request_uri_not_supported; a request object, request_not_supported.
+func TestARequestURIIsNeverFetched_Spec_OIDC_Core_6_1_and_6_2(t *testing.T) {
+	t.Parallel()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	t.Cleanup(srv.Close)
+	m, pool, _ := pm(t)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	static := newClient(t, pool, nil)
+	a := signedIn(t, m, static, "ann@example.com")
+	_, chal := pkce()
+	errorRedirect(t, "a request_uri", a.do("GET", authz(static, chal, "request_uri", srv.URL+"/"), nil), "request_uri_not_supported")
+	errorRedirect(t, "a request object", a.do("GET", authz(static, chal, "request", "eyJ"), nil), "request_not_supported")
+	if n := hits.Load(); n != 0 {
+		t.Errorf("the request_uri was fetched %d times", n)
 	}
 }
 

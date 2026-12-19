@@ -249,6 +249,28 @@ func TestRevokeAuthenticatesTheClientAsTheTokenEndpointDoes_Spec_RFC7009_2_1_RFC
 			t.Fatalf("%s revoked the token", name)
 		}
 	}
+	// RFC 6749 2.3.1: a secret in the address of the request is no secret, with the client's id there too or in the form
+	for name, c := range map[string]struct {
+		query  url.Values
+		form   url.Values
+		status int
+		code   string
+	}{
+		"the id and the secret in the query": {url.Values{"client_id": {conf.id}, "client_secret": {conf.secret}}, url.Values{"token": {ref}}, 400, "unauthorized_client"},
+		"the secret in the query":            {url.Values{"client_secret": {conf.secret}}, url.Values{"token": {ref}, "client_id": {conf.id}}, 401, "invalid_client"},
+	} {
+		req := httptest.NewRequest("POST", "/revoke?"+c.query.Encode(), strings.NewReader(c.form.Encode()))
+		req.RemoteAddr = "192.0.2.1:1234"
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		served(m).ServeHTTP(w, req)
+		if w.Code != c.status || !strings.Contains(w.Body.String(), `"`+c.code+`"`) {
+			t.Errorf("%s: %d %s, want %d %s", name, w.Code, w.Body, c.status, c.code)
+		}
+		if !live(t, m, acc) || !canRefresh(t, m, conf, ref) {
+			t.Fatalf("%s revoked the token", name)
+		}
+	}
 	// and with its secret by its method it revokes
 	if w := revokeAt(m, url.Values{"token": {ref}}, good...); w.Code != 200 || canRefresh(t, m, conf, ref) || refreshStatus(t, m, conf, ref) != 400 {
 		t.Errorf("the right secret: %d %s", w.Code, w.Body)

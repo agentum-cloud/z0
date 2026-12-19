@@ -9,7 +9,8 @@ import (
 
 // A new password is none of the words of its context, after case folding (ASVS V6.1.2 and V6.2.11): the local part of the user's address and
 // the host of the site (the rig's Resource, http://localhost: it has no provider). Each word is refused at each door that sets a password: the
-// sign-up, the change and the reset. Only equality is refused: a password that holds a word among others is a password.
+// sign-up, the change and the reset. Only equality is refused: a password that holds a word among others is a password. At the change, a
+// password refused whatever the address is refused before the current password is judged (account.go, the early check).
 func TestANewPasswordIsNoWordOfItsContext_Spec_ASVS_6_1_2_and_6_2_11(t *testing.T) {
 	t.Parallel()
 	mails := make(inbox, 20)
@@ -36,6 +37,16 @@ func TestANewPasswordIsNoWordOfItsContext_Spec_ASVS_6_1_2_and_6_2_11(t *testing.
 	for word, pw := range words {
 		c, out, _ := r.do(t, "POST", "/auth/password", access, jsonOf(map[string]string{"new": pw}))
 		invalid("the change, "+word, c, out)
+	}
+	// a new password refused whatever the address (the host, a common one) is refused before the current password is judged: a wrong current
+	// one gets the same 400, and the throttle counts nothing (no hash of it, no reauth event)
+	attempts := r.count(t, `SELECT count(*) FROM attempt`)
+	for _, pw := range []string{words["the host of the site"], "password1"} {
+		c, out, _ := r.do(t, "POST", "/auth/password", access, jsonOf(map[string]string{"current": "wrong password!", "new": pw}))
+		invalid("the change with a wrong current password, "+pw, c, out)
+	}
+	if n := r.count(t, `SELECT count(*) FROM attempt`); n != attempts {
+		t.Errorf("a new password refused before reauth counted %d attempts", n-attempts)
 	}
 	mails.none(t, "a refused change")
 

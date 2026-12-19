@@ -134,7 +134,10 @@ func (m *Module) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	chal := q.Get("code_challenge")
 	switch {
-	case q.Get("request") != "" || q.Get("request_uri") != "":
+	case q.Get("request_uri") != "": // OpenID Connect Core 6.2: never fetched
+		fail("request_uri_not_supported", "")
+		return
+	case q.Get("request") != "":
 		fail("request_not_supported", "")
 		return
 	case q.Get("response_type") == "": // RFC 6749 4.1.2.1: a missing parameter is invalid_request

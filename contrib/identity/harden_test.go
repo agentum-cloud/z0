@@ -165,7 +165,7 @@ func TestANewPasswordIsCountedInCharactersAndIsNotACommonOne_Spec_ASVS_6_2(t *te
 			t.Errorf("signup with %.20q: %d %s", p, code, body)
 		}
 		if _, err := AddUser(context.Background(), pool, "add@example.com", p); !errors.Is(err, ErrInvalidPassword) {
-			t.Errorf("user add with %.20q: %v", p, err)
+			t.Errorf("AddUser with %.20q: %v", p, err)
 		}
 		reset := map[string]any{"purpose": PurposeReset, "challenge": strings.Repeat("a", 43), "code": "00000000", "email": "new@example.com", "password": p}
 		if code, body, _ := post(m, "/auth/otp/verify", "192.0.2.10:1", reset); code != 400 || !strings.Contains(body, "invalid_record") {

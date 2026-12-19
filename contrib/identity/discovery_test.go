@@ -53,6 +53,11 @@ func TestTheMetadataSaysWhatIsTrueAndEveryAddressAnswers(t *testing.T) {
 			t.Errorf("%s = %s, want %s", k, b, v)
 		}
 	}
+	for k, v := range doc { // OpenID Connect Discovery 4.2 (OIDC-Disc-4.2-1): a member with no value is omitted, never an empty array
+		if a, ok := v.([]any); ok && len(a) == 0 {
+			t.Errorf("%s is an empty array", k)
+		}
+	}
 	if s, _ := json.Marshal(doc["scopes_supported"]); string(s) != `["email","notes:read","offline_access","openid","profile"]` { // openid is supported (OIDC-Disc-3-7); identity:keys never
 		t.Errorf("scopes %s", s)
 	}

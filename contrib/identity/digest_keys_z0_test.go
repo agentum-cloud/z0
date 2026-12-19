@@ -127,6 +127,23 @@ func TestAPendingKeyNeverAuthenticates(t *testing.T) {
 	}
 }
 
+// RFC 6749 10.4 and MCP-auth-sec-4: a login's access and refresh tokens are stored as the SHA-256 of their value: each has its row by that
+// digest, and no column of any token row holds the value.
+func TestATokenIsStoredAsItsDigest_Spec_RFC6749_10_4(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	_, tk := r.user(t, "ann@example.com")
+	for _, name := range []string{"access_token", "refresh_token"} {
+		tok := s(tk, name) // a prefix and base64url: nothing to quote
+		if n := r.count(t, `SELECT count(*) FROM token WHERE digest = '`+hexOf(tok)+`'`); n != 1 {
+			t.Errorf("%s: %d rows by its digest, want 1", name, n)
+		}
+		if n := r.count(t, `SELECT count(*) FROM token t WHERE strpos(t::text, '`+tok+`') > 0`); n != 0 {
+			t.Errorf("%s: %d token rows hold the value", name, n)
+		}
+	}
+}
+
 func toJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 func hexOf(key string) string { sum := sha256.Sum256([]byte(key)); return hex.EncodeToString(sum[:]) }

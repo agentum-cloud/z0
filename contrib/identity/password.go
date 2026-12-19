@@ -58,7 +58,7 @@ var commonPasswords string
 // passwordRuleFmt is the one text of the rule of a new password, with its floor (characters) and its ceiling (bytes); passwordSizeRule is the
 // text of a password presented to be matched, which only has the two sizes.
 const (
-	passwordRuleFmt = "the password must be at least %d characters, at most %d bytes, not a common one and not the name of the address or the host of the site"
+	passwordRuleFmt = "the password must be at least %d characters, at most %d bytes, not a common one, and not the part of the address before the @ or the host of the site"
 	passwordSizeFmt = "the password must be %d to %d bytes"
 )
 
@@ -71,7 +71,8 @@ var (
 // of a new one, or a rule added later would lock its owner out.
 func passwordSized(p string) bool { return len(p) >= minPassword && len(p) <= maxPassword }
 
-// passwordOK says p may become a password: at signup, change, reset and user add (ASVS V6.2.1, V6.2.4).
+// passwordOK is the floor of [Module.passwordOK] (ASVS V6.2.1, V6.2.4) with no setting and no word of a context: only tests use it (AddUser of
+// export_test.go, the list's own test); the doors (sign-up, change, reset) call the method.
 // ponytail: one linear scan of 30 KB, far under the argon2 hash that follows it.
 func passwordOK(p string) bool { return passwordAtLeast(p, minPassword) }
 
