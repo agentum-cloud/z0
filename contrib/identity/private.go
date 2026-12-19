@@ -245,6 +245,8 @@ func (a AuthRequest) Fields() []z0.Field {
 		z0.Int("max_age").Optional(),
 		z0.String("hint_sub").MaxLen(255).Optional(),
 		z0.Bool("acr_mfa").Default(false),
+		z0.Bool("acr_unknown").Default(false).Comment("acr_values asked only values this server never meets."),
+		z0.String("request_error").MaxLen(64).Optional().Comment("The error of a request stored with it while nobody was signed in: answered after the login, never a code."),
 	}
 }
 func (AuthRequest) Indexes() []z0.Index { return []z0.Index{z0.Fields("expires_at")} }

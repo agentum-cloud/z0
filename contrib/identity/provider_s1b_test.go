@@ -202,16 +202,17 @@ func TestTheBrowserRoutesSendNoCORSHeaderAnd303AfterAPost(t *testing.T) {
 	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), cb+"?code=") {
 		t.Errorf("consent: %d %s", w.Code, w.Header().Get("Location"))
 	}
-	// an error of /authorize carries no CORS header either: a page for a visitor, the registered address for the signed-in user of a static client
+	// an error of /authorize carries no CORS header either: the registered address for the signed-in user of a static client, the login page
+	// first for a visitor (W6-AF2)
 	w = a.do("GET", authz(c, chal, "response_type", "token"), nil)
 	noCORS("authorize error", w)
 	if w.Code != http.StatusSeeOther || errorOf(w) != "unsupported_response_type" {
 		t.Errorf("authorize error: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	w = newAgent(t, m).do("GET", authz(c, chal, "response_type", "token"), nil)
-	noCORS("authorize error page", w)
-	if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
-		t.Errorf("authorize error page: %d %s", w.Code, w.Header().Get("Location"))
+	noCORS("authorize error of a visitor", w)
+	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), loginPath+"?request=") {
+		t.Errorf("authorize error of a visitor: %d %s", w.Code, w.Header().Get("Location"))
 	}
 }
 

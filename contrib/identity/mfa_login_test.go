@@ -162,8 +162,9 @@ func (a *agent) stepped(t *testing.T, pool *pgxpool.Pool, w *httptest.ResponseRe
 	return u.Query().Get("code")
 }
 
-// RFC 9470 5 and 7, OIDC Core 3.1.2.1 and 2: acr_values holding the multi-factor URI makes a password session take the second step, and the ID token
-// says acr; a user with no factor, or only values the server cannot meet, get unmet_authentication_requirements; a password login says no acr.
+// RFC 9470 5 and 7, OIDC Core 3.1.2.1 and 2: under openid, acr_values holding the multi-factor URI makes a password session of a user with a
+// factor take the second step, and the ID token says acr; a user with no factor, and values the server cannot meet, are voluntary (W6-AF2 P1):
+// the code, and a password login says no acr.
 func TestACRValuesAskTheSecondStep_Spec_RFC9470_5(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
@@ -179,13 +180,9 @@ func TestACRValuesAskTheSecondStep_Spec_RFC9470_5(t *testing.T) {
 	if _, cl := claimsOf(t, out["id_token"].(string)); cl["acr"] != nil {
 		t.Errorf("a password login says acr: %v", cl)
 	}
-	_, chal = pkce()
-	w = a.do("GET", authz(c, chal, "scope", "openid", "acr_values", acrMFA), nil) // a user with no factor cannot meet it
-	if u, _ := url.Parse(w.Header().Get("Location")); u == nil || u.Query().Get("error") != "unmet_authentication_requirements" || u.Query().Get("state") != "st-1" {
-		t.Errorf("no factor: %d %v %s", w.Code, w.Header(), w.Body)
-	}
-	// values the server does not know are voluntary, never an error (OIDC Core 3.1.2.1; the OIDF test OIDCCEnsureRequestWithAcrValuesSucceeds sends "1 2")
-	for _, acr := range []string{"urn:example:loa:high", "1 2"} {
+	// a user with no factor cannot meet the multi-factor URI, and values the server does not know it never meets: under openid each is voluntary,
+	// never an error (OIDC Core 3.1.2.1 and 15.1; the OIDF test OIDCCEnsureRequestWithAcrValuesSucceeds sends "1 2")
+	for _, acr := range []string{acrMFA, "urn:example:loa:high", "1 2"} {
 		v, chal := pkce()
 		code, w := a.code(c, "ann@example.com", chal, "scope", "openid", "acr_values", acr)
 		st, out, _ := a.token(exchange(code, v, c))

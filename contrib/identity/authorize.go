@@ -46,6 +46,8 @@ type areq struct {
 	maxAge                  *int64     // max_age in seconds, judged again when the code is issued (never 0: that is prompt=login)
 	hintSub                 string     // the subject an id_token_hint names
 	mfa                     bool       // acr_values asks a multi-factor login (acrMFA)
+	unknownACR              bool       // acr_values asks only values this server never meets (openidReq.unknownACR)
+	reqErr                  string     // the error of a request stored with it (requestError, nobody signed in): it is answered after the login, never a code
 }
 
 // validB64 says s is n base64url characters, as a SHA-256 or a random id is.
@@ -109,8 +111,19 @@ func (m *Module) authorize(w http.ResponseWriter, r *http.Request) {
 		busyPage(w, err)
 		return
 	}
+	// The throttle comes before every error of the request too: requestError stores the request of a visitor at a static or trusted client.
+	ok, retry, _, err := m.thr.passIDs(r.Context(), keyed{keyOf("authorize", m.addr(r)), rule{int(m.prov.rate.Get(r.Context())), m.thrSet.window.Get(r.Context())}})
+	switch {
+	case err != nil:
+		busyPage(w, err)
+		return
+	case !ok:
+		w.Header().Set("Retry-After", retryAfter(retry))
+		errorPage(w, http.StatusTooManyRequests, "too many requests: try again later")
+		return
+	}
 	ru, state := q.Get("redirect_uri"), q.Get("state")
-	// An error of the request goes back to the client only when requestError says so (a signed-in user, a client the operator made or trusts);
+	// An error of the request goes back to the client only when requestError says so (a client the operator made or trusts, after a login);
 	// otherwise it is a PAGE for the user: the issuer never sends an error to an address a registrant chose (RFC 9700 4.11.2).
 	fail := func(code, desc string) { m.requestError(w, r, c, live, q, code, desc) }
 	for _, k := range []string{"response_type", "scope", "state", "code_challenge", "code_challenge_method", "nonce", "resource"} {
@@ -161,22 +174,12 @@ func (m *Module) authorize(w http.ResponseWriter, r *http.Request) {
 		fail("invalid_scope", "")
 		return
 	}
-	ok, retry, _, err := m.thr.passIDs(r.Context(), keyed{keyOf("authorize", m.addr(r)), rule{int(m.prov.rate.Get(r.Context())), m.thrSet.window.Get(r.Context())}})
-	switch {
-	case err != nil:
-		busyPage(w, err)
-		return
-	case !ok:
-		w.Header().Set("Retry-After", retryAfter(retry))
-		errorPage(w, http.StatusTooManyRequests, "too many requests: try again later")
-		return
-	}
 	o, ok := m.openIDParams(w, r, q, c, live)
 	if !ok {
 		return
 	}
 	id, err := m.storeRequest(r.Context(), areq{client: c.id, redirect: ru, scopes: scopes, audience: aud, challenge: chal, state: state, nonce: q.Get("nonce"),
-		none: o.none, reconsent: o.consent, maxAge: o.maxAge, hintSub: o.hintSub, mfa: o.mfa}, o.window)
+		none: o.none, reconsent: o.consent, maxAge: o.maxAge, hintSub: o.hintSub, mfa: o.mfa, unknownACR: o.unknownACR}, o.window)
 	switch {
 	case err != nil:
 		busyPage(w, err)
@@ -250,20 +253,22 @@ func (m *Module) storeRequest(ctx context.Context, a areq, window *float64) (id 
 	id = randomID(32)
 	err = m.readCommitted(ctx, func(tx pgx.Tx) error {
 		_, e := tx.Exec(ctx, `INSERT INTO auth_request (digest, client_id, redirect_uri, scopes, audience, code_challenge, state, nonce, expires_at,
-				prompt_none, reconsent, not_before, max_age, hint_sub, acr_mfa)
+				prompt_none, reconsent, not_before, max_age, hint_sub, acr_mfa, acr_unknown, request_error)
 			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), now() + $9::float8 * interval '1 second',
-				$10, $11, CASE WHEN $12::float8 IS NULL THEN NULL ELSE now() - $12::float8 * interval '1 second' END, $13, NULLIF($14, ''), $15)`,
-			digestOf(id), a.client, a.redirect, list(a.scopes), list(a.audience), a.challenge, a.state, a.nonce, m.prov.request.Get(ctx).Seconds(), a.none, a.reconsent, window, a.maxAge, a.hintSub, a.mfa)
+				$10, $11, CASE WHEN $12::float8 IS NULL THEN NULL ELSE now() - $12::float8 * interval '1 second' END, $13, NULLIF($14, ''), $15, $16, NULLIF($17, ''))`,
+			digestOf(id), a.client, a.redirect, list(a.scopes), list(a.audience), a.challenge, a.state, a.nonce, m.prov.request.Get(ctx).Seconds(), a.none, a.reconsent, window, a.maxAge, a.hintSub, a.mfa,
+			a.unknownACR, a.reqErr)
 		return e
 	})
 	return id, err
 }
 
 // reqCols are the columns of a request and dest the places they are read into, for the two statements that read one.
-const reqCols = `client_id, redirect_uri, string_to_array(scopes, ' '), string_to_array(audience, ' '), coalesce(code_challenge, ''), coalesce(state, ''), coalesce(nonce, ''), prompt_none, reconsent, not_before, max_age, coalesce(hint_sub, ''), acr_mfa`
+const reqCols = `client_id, redirect_uri, string_to_array(scopes, ' '), string_to_array(audience, ' '), coalesce(code_challenge, ''), coalesce(state, ''), coalesce(nonce, ''), prompt_none, reconsent, not_before, max_age, coalesce(hint_sub, ''), acr_mfa, acr_unknown, coalesce(request_error, '')`
 
 func (a *areq) dest() []any {
-	return []any{&a.client, &a.redirect, &a.scopes, &a.audience, &a.challenge, &a.state, &a.nonce, &a.none, &a.reconsent, &a.notBefore, &a.maxAge, &a.hintSub, &a.mfa}
+	return []any{&a.client, &a.redirect, &a.scopes, &a.audience, &a.challenge, &a.state, &a.nonce, &a.none, &a.reconsent, &a.notBefore, &a.maxAge, &a.hintSub, &a.mfa,
+		&a.unknownACR, &a.reqErr}
 }
 
 // peekRequest reads a live request without consuming it.
@@ -322,7 +327,14 @@ func liveGrant(ctx context.Context, q queryer, actor, client, by, arg string) (g
 }
 
 // proceed goes on with a request for the user of a live browser session: a code when a grant covers it (a trusted client gets its grant
-// here, with no page), otherwise ask is called, which sends the user to the consent page or shows it.
+// here, with no page), otherwise ask is called, which sends the user to the consent page or shows it. A request stored with its error is
+// answered first, before anything else is asked (answerStored).
+//
+// acr_values: under openid (the scopes the client may hold now, what a code would carry) it is voluntary: a password session of a user with a
+// factor is offered the second step (OpenID Core 5.5.1.1 MAY), never for prompt=none, and every other session goes on as a request without
+// acr_values, its code saying the acr reached. Without openid it is necessary (RFC 9470 5): values this server never meets are
+// unmet_authentication_requirements, before the step and max_age; acrMFA is the step, or that error for a user with no factor.
+// Law: Session.authorize_honours_acr, Session.acr_voluntary_under_openid, Session.second_step_only_with_factor
 func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs bsession, ask func()) {
 	ctx := r.Context()
 	a, found, err := m.peekRequest(ctx, id)
@@ -338,14 +350,27 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 	case !found || !cfound || !redirectMatch(c.redirects, a.redirect):
 		errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
 		return
+	case a.reqErr != "":
+		m.answerStored(w, r, id, a, c)
+		return
 	}
+	kept := m.keptScopes(c, a.scopes) // the scopes a code would carry: a client narrowed since the request is not asked again for what it lost
+	oid := slices.Contains(kept, "openid")
 	lax := a
 	lax.mfa = false
 	switch {
-	case a.weak(bs) && !lax.unfit(bs) && !a.none && slices.Contains(bs.amr, "pwd"): // only the second factor is missing (a mail code never makes mfa)
-		m.stepUp(w, r, id, a, c, bs, "unmet_authentication_requirements", false)
+	case a.unknownACR && !oid:
+		m.promptError(w, r, a, c, "unmet_authentication_requirements", true)
 		return
-	case a.unfit(bs): // the login is older than max_age or prompt=login allows, not the user of the id_token_hint, or not multi-factor as acr_values asks
+	case a.mfa && acrOf(bs.amr) == "" && !lax.unfit(bs, kept) && !a.none && slices.Contains(bs.amr, "pwd"): // only the second factor is missing (a mail code never makes mfa)
+		unmet := "unmet_authentication_requirements"
+		if oid {
+			unmet = "" // voluntary: a user with no factor goes on below
+		}
+		if m.stepUp(w, r, id, a, c, bs, unmet, false) {
+			return
+		}
+	case a.unfit(bs, kept): // the login is older than max_age or prompt=login allows, not the user of the id_token_hint, or weak
 		m.reask(w, r, id, a, c)
 		return
 	}
@@ -365,8 +390,7 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 		m.promptError(w, r, a, c, "access_denied", true)
 		return
 	}
-	kept := m.keptScopes(c, a.scopes) // the scopes a code would carry: a client narrowed since the request is not asked again for what it lost
-	if len(kept) == 0 && a.none {     // nothing of what was asked is left to give, and no page may ask (OpenID Connect Core 3.1.2.6)
+	if len(kept) == 0 && a.none { // nothing of what was asked is left to give, and no page may ask (OpenID Connect Core 3.1.2.6)
 		m.promptError(w, r, a, c, "invalid_scope", true)
 		return
 	}
@@ -398,13 +422,14 @@ func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs b
 
 // stepUp answers a request that asks a multi-factor login (RFC 9470 5) of a password session: the second-step page, whose answer makes a new
 // session (mfaSubmit), or for a user with no factor the error none (unmet_authentication_requirements when acr_values asked) or, when the
-// rows of session asked (enrol), the enrolment page, whose answer makes the session (enrolSubmit).
+// rows of session asked (enrol), the enrolment page, whose answer makes the session (enrolSubmit). For a user with no factor and none empty
+// (acr_values under openid: voluntary) it answers nothing and returns false: the caller goes on. Every other case is answered, and true.
 //
 // The browser session is read first in the step's transaction (browserLive): a session that ended since the request read it (a logout, a cut, a
 // timeout) makes no pending row and no enrolment, and is answered as a dead session is (the login page, or login_required for prompt=none); the
 // user and the methods the step is made with are the live row's.
 // Law: CredTx.consent_needs_live
-func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a areq, c client, bs bsession, none string, enrol bool) {
+func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a areq, c client, bs bsession, none string, enrol bool) (answered bool) {
 	var challenge, enrolment string
 	var stale, dead bool
 	ttl := m.acct.pendingTTL.Get(r.Context())
@@ -441,9 +466,12 @@ func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a are
 		m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: challenge, CSRF: csrf(w)})
 	case enrolment != "":
 		m.enrolPage(w, r, id, enrolment, http.StatusOK, false)
+	case none == "":
+		return false
 	default:
 		m.promptError(w, r, a, c, none, true)
 	}
+	return true
 }
 
 // reask answers a request the session cannot answer: the login page, and never a page for prompt=none, which gets login_required (promptError says
@@ -496,7 +524,8 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		loc = ""
 		var a areq
-		e := tx.QueryRow(ctx, `UPDATE auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()
+		// a request stored with its error is never a code: answerStored consumes it
+		e := tx.QueryRow(ctx, `UPDATE auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now() AND request_error IS NULL
 			RETURNING `+reqCols, digestOf(id)).Scan(a.dest()...)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return errRequestGone
@@ -519,7 +548,7 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 		if !live || !ok || !redirectMatch(c.redirects, a.redirect) {
 			return errRequestGone
 		}
-		if a.unfit(bs) { // rolls the consumption back: the user signs in again
+		if a.unfit(bs, m.keptScopes(c, a.scopes)) { // rolls the consumption back: the user signs in again
 			return errReauth
 		}
 		if a.maxAge != nil { // the login must be young enough NOW (identity.login_fresh, the database clock): a user may have sat on the consent page past max_age
@@ -543,6 +572,9 @@ func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc str
 		kind := consentKind(c, bs.kind)
 		if len(scopes) == 0 || len(aud) == 0 || z0.NarrowKind(kind, z0.ParseKind(gr.kind)) != kind { // a ceiling raised since the consent asks the question again
 			return errNoGrant
+		}
+		if a.weak(bs, scopes) { // openid judged on what the code carries: a code that lost it is plain OAuth, and acr_values is necessary there
+			return errReauth
 		}
 		// the rows of session, in this transaction, at its now(); a refusal rolls the consumption back
 		if e = m.askSession(ctx, tx, browserAsk(c, bs, kind)); e != nil {
@@ -907,7 +939,10 @@ func (m *Module) consentSubmit(w http.ResponseWriter, r *http.Request) {
 	case !found || !cfound || !redirectMatch(c.redirects, a.redirect):
 		errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
 		return
-	case a.unfit(bs):
+	case a.reqErr != "": // no consent page was shown for it: its error is the answer
+		m.answerStored(w, r, id, a, c)
+		return
+	case a.unfit(bs, m.keptScopes(c, a.scopes)):
 		m.reask(w, r, id, a, c)
 		return
 	case r.PostFormValue("decision") == "deny":

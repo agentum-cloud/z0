@@ -148,9 +148,9 @@ type openidReq struct {
 	window        *float64 // seconds: a login older than now minus this is not used (prompt=login and select_account: 0)
 	maxAge        *int64   // max_age in seconds, when it is more than 0 (0 is prompt=login: the window says it)
 	hintSub       string
-	// mfa: acr_values holds acrMFA. Values the module does not know are ignored (OpenID Core 3.1.2.1: acr_values is voluntary), so a request
-	// holding only those is answered as one without acr_values and its token says no acr.
-	mfa bool
+	// mfa: acr_values holds acrMFA. unknownACR: acr_values holds values and none of them is acrMFA, values this server can never meet. Under
+	// openid both are voluntary (OpenID Core 3.1.2.1); without it they are necessary (RFC 9470 5): see [areq.weak].
+	mfa, unknownACR bool
 }
 
 // readOpenID reads max_age and acr_values of every request (RFC 9470 4 registers both for OAuth) and, when openid says the request holds the
@@ -203,7 +203,9 @@ func (m *Module) readOpenID(ctx context.Context, q url.Values, client string, op
 			o.maxAge = &n
 		}
 	}
-	o.mfa = slices.Contains(strings.Fields(q.Get("acr_values")), acrMFA)
+	acr := strings.Fields(q.Get("acr_values"))
+	o.mfa = slices.Contains(acr, acrMFA)
+	o.unknownACR = len(acr) > 0 && !o.mfa
 	if h := q.Get("id_token_hint"); openid && h != "" {
 		keys, err := m.Keys(ctx)
 		if err != nil {
@@ -225,8 +227,8 @@ func (m *Module) readOpenID(ctx context.Context, q url.Values, client string, op
 // openIDParams reads the parameters of /authorize that say how the user is asked: max_age and acr_values for every request, and the OpenID ones
 // for a request that ASKS the scope openid, whether or not this client may be granted it (a request is never quietly turned into a plain OAuth
 // request that ignores prompt and id_token_hint: the scope rules decide what is granted, these decide how the user is asked). It answers itself
-// and returns false for a request error and for prompt=none with nobody signed in (never a login page for it). acrMFA that cannot be met (a user
-// with no factor) is unmet_authentication_requirements once the user is known (RFC 9470 5).
+// and returns false for a request error and for prompt=none with nobody signed in (never a login page for it). acr_values is judged once the user
+// is known (proceed): voluntary under openid, unmet_authentication_requirements without it when it cannot be met (RFC 9470 5).
 func (m *Module) openIDParams(w http.ResponseWriter, r *http.Request, q url.Values, c client, live bool) (o openidReq, ok bool) {
 	o, desc := m.readOpenID(r.Context(), q, c.id, slices.Contains(strings.Fields(q.Get("scope")), "openid"))
 	if desc != "" {
@@ -241,13 +243,20 @@ func (m *Module) openIDParams(w http.ResponseWriter, r *http.Request, q url.Valu
 }
 
 // unfit says the browser session cannot answer the request: its login is older than the request allows (prompt=login, max_age), it is not
-// the user the id_token_hint names, or it was not multi-factor and acr_values asks it (weak). Never a code for another user than the hint's.
-func (a areq) unfit(bs bsession) bool {
-	return (a.notBefore != nil && bs.authTime.Before(*a.notBefore)) || (a.hintSub != "" && a.hintSub != bs.actor) || a.weak(bs)
+// the user the id_token_hint names, or its acr does not meet what acr_values asks of a request without openid (weak). Never a code for another
+// user than the hint's. scopes are the ones the answer would carry: see weak.
+func (a areq) unfit(bs bsession, scopes []string) bool {
+	return (a.notBefore != nil && bs.authTime.Before(*a.notBefore)) || (a.hintSub != "" && a.hintSub != bs.actor) || a.weak(bs, scopes)
 }
 
-// weak says the request asks a multi-factor login (acr_values) and the session's was not one.
-func (a areq) weak(bs bsession) bool { return a.mfa && acrOf(bs.amr) == "" }
+// weak says acr_values asks what the session does not meet, of a request that is plain OAuth: scopes, the ones the answer would carry (what the
+// client may hold now, and at the code what the code holds), lack openid. Under openid acr_values is voluntary (OpenID Core 3.1.2.1 and 15.1; Calvin,
+// round table 77): the code says the acr reached, so nothing is weak. Without it a requested acr is necessary (RFC 9470 5): weak is a session
+// that is not multi-factor when acrMFA is asked, and any session when only values this server never meets are asked.
+// Law: Session.authorize_honours_acr
+func (a areq) weak(bs bsession, scopes []string) bool {
+	return !slices.Contains(scopes, "openid") && (a.unknownACR || a.mfa && acrOf(bs.amr) == "")
+}
 
 // promptError answers prompt=none (and a hint that names another user) with the error of OpenID Core 3.1.2.6 at the registered address, only for
 // a user who is signed in or a client the operator made (a static one) or trusts (RFC 9700 4.11.2: the issuer redirects automatically only to an

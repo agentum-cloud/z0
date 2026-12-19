@@ -226,8 +226,12 @@ func TestAuthorizeParametersAreReadAsRFC6749_3_1_Says_AndTheScopeAnswersWhatWasG
 	if u := toAs(anon, base+"&resource=&nonce="); u.Path != "/login" || u.Query().Get("error") != "" {
 		t.Errorf("an empty resource is no resource: %v", u)
 	}
-	page := func(q string) string { // an error of the request is a page for a visitor (RFC 9700 4.11.2); for the signed-in user of a static client it goes to the address (request_error_test.go)
+	// an error of the request is a page for a visitor at a client anybody may make (RFC 9700 4.11.2); at a static client it goes to the address once
+	// the user is signed in (request_error_test.go)
+	dyn := newClient(t, pool, func(o *cOpts) { o.source = sourceDynamic })
+	page := func(q string) string {
 		t.Helper()
+		q = strings.Replace(q, "client_id="+c.id, "client_id="+dyn.id, 1)
 		w := newAgent(t, m).do("GET", q, nil)
 		if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
 			t.Fatalf("%s: %d %v", q, w.Code, w.Header())

@@ -335,44 +335,51 @@ func signedIn(t *testing.T, m *Module, c cfx, email string) *agent {
 	return a
 }
 
-// RFC 9700 4.11.2 and OIDC Core 3.1.2.6 (owner decision 1): an error of the request is a page for a visitor and goes to the registered address of
-// a static client for a user who is signed in.
+// RFC 9700 4.11.2 and OIDC Core 3.1.2.6 (owner decision 1): an error of the request is a page at a client anybody may make, and goes to the
+// registered address of a static client once the user is signed in: at once for a signed-in user, after the login page for a visitor (W6-AF2:
+// TestRequestErrorOfAVisitorIsAnsweredAfterTheLogin follows the login).
 func TestAuthorizeErrorsAreAPageUnlessASignedInUserAsksAStaticClient_Spec_RFC9700_4_11_2(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
+	dyn := newClient(t, pool, func(o *cOpts) { o.source = sourceDynamic })
 	_, chal := pkce()
 	a := signedIn(t, m, c, "ann@example.com")
-	for name, q := range map[string]string{
-		"no challenge":       authz(c, "", "scope", "notes:read"),
-		"plain":              authz(c, chal, "code_challenge_method", "plain"),
-		"no method":          authz(c, chal, "code_challenge_method", ""),
-		"short challenge":    authz(c, "abc"),
-		"response_type":      authz(c, chal, "response_type", "token"),
-		"twice":              authz(c, chal) + "&state=x",
-		"request object":     authz(c, chal, "request", "eyJ"),
-		"unknown scope":      authz(c, chal, "scope", "admin"),
-		"keys scope":         authz(c, chal, "scope", "identity:keys"),
-		"resource foreign":   authz(c, chal, "resource", "https://evil.example"),
-		"resource suffix":    authz(c, chal, "resource", apiRes+"/mcp/x"),
-		"resource lookalike": authz(c, chal, "resource", apiRes+".evil.example"),
-	} {
-		anon, w := get(m, q), a.do("GET", q, nil)
+	queries := func(c cfx) map[string]string {
+		return map[string]string{
+			"no challenge":       authz(c, "", "scope", "notes:read"),
+			"plain":              authz(c, chal, "code_challenge_method", "plain"),
+			"no method":          authz(c, chal, "code_challenge_method", ""),
+			"short challenge":    authz(c, "abc"),
+			"response_type":      authz(c, chal, "response_type", "token"),
+			"twice":              authz(c, chal) + "&state=x",
+			"request object":     authz(c, chal, "request", "eyJ"),
+			"unknown scope":      authz(c, chal, "scope", "admin"),
+			"keys scope":         authz(c, chal, "scope", "identity:keys"),
+			"resource foreign":   authz(c, chal, "resource", "https://evil.example"),
+			"resource suffix":    authz(c, chal, "resource", apiRes+"/mcp/x"),
+			"resource lookalike": authz(c, chal, "resource", apiRes+".evil.example"),
+		}
+	}
+	atDyn := queries(dyn)
+	for name, q := range queries(c) {
+		anon, anonStatic, w := get(m, atDyn[name]), get(m, q), a.do("GET", q, nil)
 		if anon.Code != http.StatusBadRequest || anon.Header().Get("Location") != "" {
-			t.Errorf("%s, signed out: %d %v", name, anon.Code, anon.Header().Get("Location"))
+			t.Errorf("%s, signed out at a dynamic client: %d %v", name, anon.Code, anon.Header().Get("Location"))
+		}
+		if anonStatic.Code != http.StatusSeeOther || !strings.HasPrefix(anonStatic.Header().Get("Location"), loginPath+"?request=") {
+			t.Errorf("%s, signed out at a static client: %d %v", name, anonStatic.Code, anonStatic.Header().Get("Location"))
 		}
 		if loc, _ := url.Parse(w.Header().Get("Location")); w.Code != http.StatusSeeOther || loc == nil || loc.Scheme+"://"+loc.Host+loc.Path != cb || loc.Query().Get("error") == "" || loc.Query().Get("iss") == "" {
 			t.Errorf("%s, signed in at a static client: %d %v", name, w.Code, w.Header().Get("Location"))
 		}
 	}
 	for name, want := range map[string]string{"resource foreign": "invalid_target", "plain": "invalid_request", "response_type": "unsupported_response_type", "unknown scope": "invalid_scope"} {
-		q := map[string]string{"resource foreign": authz(c, chal, "resource", "https://evil.example"), "plain": authz(c, chal, "code_challenge_method", "plain"),
-			"response_type": authz(c, chal, "response_type", "token"), "unknown scope": authz(c, chal, "scope", "admin")}[name]
-		if page := get(m, q).Body.String(); !strings.Contains(page, "("+want+")") {
+		if page := get(m, atDyn[name]).Body.String(); !strings.Contains(page, "("+want+")") {
 			t.Errorf("%s: the page does not say %s: %s", name, want, page)
 		}
-		if loc, _ := url.Parse(a.do("GET", q, nil).Header().Get("Location")); loc == nil || loc.Query().Get("error") != want {
+		if loc, _ := url.Parse(a.do("GET", queries(c)[name], nil).Header().Get("Location")); loc == nil || loc.Query().Get("error") != want {
 			t.Errorf("%s: the redirect does not say %s: %v", name, want, loc)
 		}
 	}

@@ -378,20 +378,21 @@ func TestAuthorizeRateLimitsOneAddress(t *testing.T) {
 	}
 }
 
-// state and nonce are at most 512 bytes: a request with more is invalid_request (a page for a visitor, the address of a static client for a signed-in
-// user) and stores nothing.
+// state and nonce are at most 512 bytes: a request with more is invalid_request (a page for a visitor at a dynamic client, the address of a static
+// client for a signed-in user) and stores nothing.
 func TestStateAndNonceAreAtMost512Bytes(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
+	dyn := newClient(t, pool, func(o *cOpts) { o.source = sourceDynamic })
 	a := signedIn(t, m, c, "ann@example.com")
 	_, chal := pkce()
 	n := countWhere(t, pool, "auth_request", "true")
 	for _, k := range []string{"state", "nonce"} {
 		q := authz(c, chal, k, strings.Repeat("s", 513))
-		if w := get(m, q); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || !strings.Contains(w.Body.String(), "(invalid_request)") || !strings.Contains(w.Body.String(), "512") {
-			t.Errorf("%s of 513 bytes, a visitor: %d %v", k, w.Code, w.Body.String())
+		if w := get(m, strings.Replace(q, "client_id="+c.id, "client_id="+dyn.id, 1)); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || !strings.Contains(w.Body.String(), "(invalid_request)") || !strings.Contains(w.Body.String(), "512") {
+			t.Errorf("%s of 513 bytes, a visitor at a dynamic client: %d %v", k, w.Code, w.Body.String())
 		}
 		if w := a.do("GET", q, nil); !invalidRequestAt(w) {
 			t.Errorf("%s of 513 bytes, signed in: %d %v", k, w.Code, w.Header().Get("Location"))
@@ -399,6 +400,15 @@ func TestStateAndNonceAreAtMost512Bytes(t *testing.T) {
 	}
 	if countWhere(t, pool, "auth_request", "true") != n {
 		t.Error("a refused request stored a row")
+	}
+	// a visitor at a static client: the error is answered after the login (W6-AF2), but a state too long to keep is answered at once, as a page
+	if w := get(m, authz(c, chal, "state", strings.Repeat("s", 513))); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || !strings.Contains(w.Body.String(), "512") {
+		t.Errorf("a state of 513 bytes, a visitor at a static client: %d %v", w.Code, w.Header())
+	}
+	for _, q := range []string{authz(c, chal, "nonce", strings.Repeat("s", 513)), authz(c, chal, "nonce", strings.Repeat("s", 513), "state", strings.Repeat("s", 512))} {
+		if w := get(m, q); w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), loginPath+"?request=") {
+			t.Errorf("a nonce of 513 bytes, a visitor at a static client: %d %v", w.Code, w.Header())
+		}
 	}
 	if loc := a.do("GET", authz(c, chal, "state", strings.Repeat("s", 512)), nil).Header().Get("Location"); strings.Contains(loc, "error=") {
 		t.Errorf("512 bytes is allowed: %v", loc)
@@ -480,8 +490,9 @@ func TestAClientsScopesAreAmongTheDeclaredOnes(t *testing.T) {
 	c := newClient(t, pool, func(o *cOpts) { o.scopes = "notes:read admin" })
 	a := signedIn(t, m, c, "ann@example.com")
 	_, chal := pkce()
-	if w := get(m, authz(c, chal, "scope", "admin")); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || !strings.Contains(w.Body.String(), "(invalid_scope)") {
-		t.Errorf("asking for an undeclared scope, a visitor: %d %v", w.Code, w.Header().Get("Location"))
+	dyn := newClient(t, pool, func(o *cOpts) { o.scopes, o.source = "notes:read admin", sourceDynamic })
+	if w := get(m, authz(dyn, chal, "scope", "admin")); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" || !strings.Contains(w.Body.String(), "(invalid_scope)") {
+		t.Errorf("asking for an undeclared scope, a visitor at a dynamic client: %d %v", w.Code, w.Header().Get("Location"))
 	}
 	if w := a.do("GET", authz(c, chal, "scope", "admin"), nil); w.Code != http.StatusSeeOther || errorOf(w) != "invalid_scope" {
 		t.Errorf("asking for an undeclared scope, signed in: %d %v", w.Code, w.Header().Get("Location"))

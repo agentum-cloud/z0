@@ -661,6 +661,8 @@ CREATE TABLE "auth_request" (
   "max_age" bigint NULL,
   "hint_sub" text NULL,
   "acr_mfa" boolean NOT NULL DEFAULT false,
+  "acr_unknown" boolean NOT NULL DEFAULT false,
+  "request_error" text NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "auth_request_digest_check" CHECK (digest ~ '^(?:[0-9a-f]{64})$'::text)
 );
