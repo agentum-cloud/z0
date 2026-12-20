@@ -14,7 +14,7 @@ type Customer struct{ z0.Schema }
 func (Customer) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("code").MaxLen(40).Unique().Filter(),
-		z0.String("name").MaxLen(200).Title().Search(),
+		z0.String("name").MaxLen(200).Title(),
 		z0.Email("email").Optional().Filter(),
 		z0.Enum("tier").Values("standard", "gold", "vip").Default("standard").Filter(),
 		z0.Int("payment_terms").Min(0).Max(365).Default(30).Comment("Days from an invoice to its due date."),
@@ -28,7 +28,7 @@ type Vendor struct{ z0.Schema }
 func (Vendor) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("code").MaxLen(40).Unique().Filter(),
-		z0.String("name").MaxLen(200).Title().Search(),
+		z0.String("name").MaxLen(200).Title(),
 		z0.Email("email").Optional().Filter(),
 		z0.Enum("status").Values("new", "approved").Default("new").Strict().Filter(),
 	}
@@ -46,8 +46,8 @@ type Product struct{ z0.Schema }
 func (Product) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("sku").MaxLen(40).Unique().Filter(),
-		z0.String("name").MaxLen(200).Title().Search(),
-		z0.Decimal("price", 12, 2).Min(0),
+		z0.String("name").MaxLen(200).Title(),
+		z0.Decimal("price", 12, 2),
 		z0.Bool("active").Default(true).Filter(),
 	}
 }

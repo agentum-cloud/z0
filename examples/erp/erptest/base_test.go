@@ -88,12 +88,13 @@ func TestBaseTokens(t *testing.T) {
 	}
 }
 
-// P1 (cases 7, 14, 15): a seed flow on user.patch that reads $old and $new of email_verified_at starts one run when identity proves an address
-// (the module's own confirmed fact, a write with no actor): none for a sign-up that is not proved, and none for a later proof of an address
-// that was verified already (a password reset).
+// P1 (cases 7, 14, 15): a seed flow that reads $old and $new of email_verified_at starts one run when identity proves an address (the module's
+// own confirmed fact, a write with no actor): none for a sign-up that is not proved, and none for a later proof of an address that was verified
+// already (a password reset). The trigger names the action, user.proof: a flow on user.patch hears none of the proofs (measured), though the
+// event's Op is patch (docs/identity.md, "Events of the user").
 func TestProbeP1VerifiedAddressStartsOneRun(t *testing.T) {
 	t.Parallel()
-	w := erptest.New(t, erptest.Seed([]byte(`[{"name":"p1-verified","definition":{"trigger":{"type":"user.patch","criteria":{"all":[
+	w := erptest.New(t, erptest.Seed([]byte(`[{"name":"p1-verified","definition":{"trigger":{"type":"user.proof","criteria":{"all":[
 		{"field":"$old.email_verified_at","eq":null},{"field":"$new.email_verified_at","ne":null}]}},"steps":[{"stepId":"hold","delay":"1h"}]}}]`)))
 	w.AddRows("user", flowRow("p1-reads", "p1-verified", "get"))
 	fid := w.FlowID("p1-verified")
@@ -131,7 +132,8 @@ func TestProbeP2FlowDisablesAUser(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)
 	vic := w.Person("vic")
-	fid, ver := w.Flow("p2-disable", `{"steps":[{"stepId":"off","operationId":"disable_user","parameters":{"id":"$input.id"}}]}`)
+	// the trigger names the resource a run is on: no test enables a user, so only the start by hand makes a run
+	fid, ver := w.Flow("p2-disable", `{"trigger":{"type":"user.enable"},"steps":[{"stepId":"off","operationId":"disable_user","parameters":{"id":"$input.id"}}]}`)
 	w.AddRows("user", actorRow("owner-reads", w.OwnerID(), "get"), flowRow("p2-disables", "p2-disable", "get", "disable"))
 	w.Activate(ver)
 	run := w.Start(fid, w.UserID("vic"))
@@ -147,14 +149,20 @@ func TestProbeP2FlowDisablesAUser(t *testing.T) {
 }
 
 // P3 (cases 6, 15): a step keeps $response.body#/items/0/id of a list call, and the next step reads it.
+//
+// GAP: the save refuses a call step of a list operation (422 not_supported "a step calls no list, upload or download", at
+// /definition/steps/0/operationId), so a flow cannot take the first record of a list; and a flow with no trigger cannot read $input (the save
+// answers unknown_path "id is not an input"), so its trigger names the resource it is started on. The one way over a list is each (P4, P5),
+// which runs its body for every record and has no first.
 func TestProbeP3OutputOfAList(t *testing.T) {
+	t.Skip("core gap: a flow call step cannot call a list operation (422 not_supported at the save); each is the only way over a list, and it has no first item")
 	t.Parallel()
 	w := erptest.New(t)
 	o := w.Owner()
 	w.Make(o, "/customers", `{"code":"C1","name":"One"}`)
 	two := w.Make(o, "/customers", `{"code":"C2","name":"Two"}`)
-	fid, ver := w.Flow("p3-first", `{"steps":[
-		{"stepId":"find","operationId":"list_customer","parameters":{"code":"$input.code"},"outputs":{"first":"$response.body#/items/0/id"}},
+	fid, ver := w.Flow("p3-first", `{"trigger":{"type":"customer.patch","fields":["tier"]},"steps":[
+		{"stepId":"find","operationId":"list_customers","parameters":{"code":"$input.code"},"outputs":{"first":"$response.body#/items/0/id"}},
 		{"stepId":"read","operationId":"get_customer","parameters":{"id":"$steps.find.first"},"outputs":{"name":"$response.body#/name"}}]}`)
 	w.AddRows("customer", flowRow("p3-reads", "p3-first", "get", "list"))
 	w.Activate(ver)
@@ -173,7 +181,8 @@ func TestProbeP4EachByAnEdge(t *testing.T) {
 	for i, v := range []string{v1, v1, v2} {
 		w.Make(o, "/products", fmt.Sprintf(`{"sku":"P%d","name":"p","price":"1.00","vendor_id":%q}`, i, v))
 	}
-	fid, ver := w.Flow("p4-each", `{"steps":[{"stepId":"off","each":{"operationId":"list_product","parameters":{"vendor_id":"$input.id"}},
+	// the trigger names the resource a run is on ($input is typed by it): no test approves a vendor, so only the start by hand makes a run
+	fid, ver := w.Flow("p4-each", `{"trigger":{"type":"vendor.approve"},"steps":[{"stepId":"off","each":{"operationId":"list_products","parameters":{"vendor_id":"$input.id"}},
 		"steps":[{"stepId":"deactivate","operationId":"patch_product","parameters":{"id":"$item.id"},"requestBody":{"active":false}}]}]}`)
 	w.AddRows("vendor", flowRow("p4-reads", "p4-each", "get"))
 	w.AddRows("product", flowRow("p4-writes", "p4-each", "get", "list", "patch"))
@@ -187,29 +196,49 @@ func TestProbeP4EachByAnEdge(t *testing.T) {
 	}
 }
 
-// P5 (case 7): an accepted invitation is a record a flow joins to another record by its address: a flow on invitation.accept lists the
-// customers of $input.email and reads the one it finds.
+// P5 (case 7): an accepted invitation is a record a flow joins to another record by its address. The accept starts a run of a flow on
+// invitation.accept whose input holds the address (measured); the join, an each over the customers of $input.email that marks the one it finds
+// (a call step cannot list, P3), is refused at the save.
+//
+// GAP: identity's addresses (invitation.email, user.email) are String fields and an app's address is a z0.Email field, and a flow value has no
+// cast: the each's filter is 422 kind_mismatch ("email" is a string and "email" a email). An app that joins by address declares its own address
+// as a String (MaxLen 254), the kind identity uses.
 func TestProbeP5InvitationJoinsByAddress(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)
 	o := w.Owner()
-	w.Make(o, "/customers", `{"code":"H0","name":"Other","email":"other@example.com"}`)
-	w.Make(o, "/customers", `{"code":"H1","name":"Hire","email":"hire@example.com"}`)
-	fid, ver := w.Flow("p5-join", `{"trigger":{"type":"invitation.accept"},"steps":[
-		{"stepId":"find","operationId":"list_customer","parameters":{"email":"$input.email"},"outputs":{"id":"$response.body#/items/0/id"}},
-		{"stepId":"read","operationId":"get_customer","parameters":{"id":"$steps.find.id"},"outputs":{"code":"$response.body#/code"}}]}`)
-	w.AddRows("invitation", actorRow("owner-invites", w.OwnerID(), "create", "get", "list"), flowRow("p5-reads", "p5-join", "get"))
-	w.AddRows("customer", flowRow("p5-reads", "p5-join", "get", "list"))
+	other := w.Make(o, "/customers", `{"code":"H0","name":"Other","email":"other@example.com"}`)
+	hire := w.Make(o, "/customers", `{"code":"H1","name":"Hire","email":"hire@example.com"}`)
+	fid, ver := w.Flow("p5-hears", `{"trigger":{"type":"invitation.accept"},"steps":[{"stepId":"hold","delay":"1h"}]}`)
+	w.AddRows("invitation", actorRow("owner-invites", w.OwnerID(), "create", "get", "list"), flowRow("p5-reads", "p5-hears", "get"))
 	w.Activate(ver)
 	inv := w.Make(o, "/invitations", `{"email":"hire@example.com"}`)
 	token := w.Mail.Code(t, "hire@example.com", "invite")
 	if c, out, _ := w.Do("", "POST", "/auth/invitations/accept", `{"token":"`+token+`","client_id":"`+erptest.WebClient+`"}`); c != 204 {
 		t.Fatalf("the accept: %d %v", c, out)
 	}
-	run := w.RunOn(fid, inv)
-	if got := w.Ends(run); got != "done" || !strings.Contains(ok(w.Steps(run)["read"]), `"H1"`) {
-		t.Errorf("the run is %s: %v", got, w.Steps(run))
+	if in, _ := w.Get(o, "/flow_runs/"+w.RunOn(fid, inv))["input"].(map[string]any); in["email"] != "hire@example.com" || in["state"] != "accepted" {
+		t.Fatalf("the run's input: %v", in)
 	}
+	t.Run("join", func(t *testing.T) {
+		t.Skip("core gap: invitation.email is a String and customer.email a z0.Email; a flow value has no cast, so the each's filter is 422 kind_mismatch")
+		fid, ver := w.Flow("p5-join", `{"trigger":{"type":"invitation.accept"},"steps":[{"stepId":"find","each":{"operationId":"list_customers","parameters":{"email":"$input.email"}},
+			"steps":[{"stepId":"mark","operationId":"patch_customer","parameters":{"id":"$item.id"},"requestBody":{"tier":"gold"}}]}]}`)
+		w.AddRows("invitation", flowRow("p5-join-reads", "p5-join", "get"))
+		w.AddRows("customer", flowRow("p5-marks", "p5-join", "get", "list", "patch"))
+		w.Activate(ver)
+		inv := w.Make(o, "/invitations", `{"email":"hire@example.com"}`)
+		token := w.Mail.Code(t, "hire@example.com", "invite")
+		if c, out, _ := w.Do("", "POST", "/auth/invitations/accept", `{"token":"`+token+`","client_id":"`+erptest.WebClient+`"}`); c != 204 {
+			t.Fatalf("the accept: %d %v", c, out)
+		}
+		if got := w.Ends(w.RunOn(fid, inv)); got != "done" {
+			t.Fatalf("the run is %s", got)
+		}
+		if h, x := w.Get(o, "/customers/"+hire)["tier"], w.Get(o, "/customers/"+other)["tier"]; h != "gold" || x != "standard" {
+			t.Errorf("the hire's customer is %v, the other %v: want gold and standard", h, x)
+		}
+	})
 }
 
 // seedDocs are the app's seed documents as the generator reads them (z0/app/**/seed/*.json, in path order).

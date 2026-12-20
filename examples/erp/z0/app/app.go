@@ -23,7 +23,7 @@ import (
 // client erp-web, an agent acts for a person by a consent (a code grant of erp-assistant), and a standing agent signs in as its own user
 // (client_credentials). Every operation of the app is a scope it may give.
 func Identity(ctx context.Context, pool *pgxpool.Pool, resource string) (*identity.Module, error) {
-	scopes, err := z0.Scopes(slices.Concat(All, []z0.Interface{identity.User{}, identity.APIKey{}, identity.Invitation{}, identity.OAuthGrant{}, identity.Session{}}))
+	scopes, err := z0.Scopes(slices.Concat(All, []z0.Interface{identity.User{}, identity.APIKey{}, identity.Invitation{}, identity.OAuthClient{}, identity.OAuthGrant{}, identity.Session{}}))
 	if err != nil {
 		return nil, err
 	}
