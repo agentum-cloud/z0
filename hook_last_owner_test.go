@@ -9,19 +9,33 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
-// Lodge's Hook refuses the delete of a lodge titled "last" with ErrLastOwner, after it read the owner set in force through the write.
+// Lodge's Hook refuses the delete of a lodge titled "last" with ErrLastOwner, after it read the owner set in force through the write; it keeps
+// what it read and its context (lodgeSeen).
 type Lodge struct{ Schema }
+
+// lodgeSeen is the owner set the last call of Lodge's Hook read, and its context.
+var lodgeSeen struct {
+	sync.Mutex
+	owners []string
+	ctx    context.Context
+}
 
 func (Lodge) Fields() []Field { return []Field{String("title"), String("owner")} }
 func (Lodge) Hook() Hook {
 	return func(ctx context.Context, req Request, _ map[string]any) error {
-		if _, err := Owners(ctx); err != nil {
+		owners, err := Owners(ctx)
+		if err != nil {
 			return err
 		}
+		lodgeSeen.Lock()
+		lodgeSeen.owners, lodgeSeen.ctx = owners, ctx
+		lodgeSeen.Unlock()
 		if req.Op == OpDelete && req.Old["title"] == "last" {
 			return fmt.Errorf("the last one: %w", ErrLastOwner)
 		}
@@ -33,10 +47,10 @@ func init() { rowsOf[reflect.TypeOf(Lodge{})] = vestibuleRows }
 
 // A Hook's ErrLastOwner is held as a step-up is: the rule is asked first, so a caller it refuses gets its refusal and a caller who cannot get
 // the record its 404, the same answers as for a delete the Hook lets through; where the rule allows, 409 last_owner, and nothing is deleted.
-// Owners answers in a Hook and is an error outside one.
+// Owners answers in a Hook the set the deploy declared, and is an error outside one and in a context a Hook kept after it returned.
 func TestAHooksLastOwnerIsA409OnlyWhereTheRuleAllows(t *testing.T) {
 	t.Parallel()
-	a, err := pgNew(t, []Interface{Lodge{}}, allowAllSeed([]Interface{Lodge{}})...)
+	a, err := pgNew(t, []Interface{Lodge{}}, append(allowAllSeed([]Interface{Lodge{}}), owned)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +86,15 @@ func TestAHooksLastOwnerIsA409OnlyWhereTheRuleAllows(t *testing.T) {
 	}
 	if code, body := do("GET", "/lodges/"+annLast, "ann", ""); code != 200 {
 		t.Errorf("a refused delete was stored: %d %s", code, body)
+	}
+	lodgeSeen.Lock()
+	seen, kept := lodgeSeen.owners, lodgeSeen.ctx
+	lodgeSeen.Unlock()
+	if !slices.Equal(seen, []string{tableOwner}) {
+		t.Errorf("the Hook read the owners %v, want the declared %s", seen, tableOwner)
+	}
+	if _, err := Owners(kept); err == nil {
+		t.Error("Owners answers in a context a Hook kept after it returned")
 	}
 	if _, err := Owners(context.Background()); err == nil {
 		t.Error("Owners answers outside a hook")
