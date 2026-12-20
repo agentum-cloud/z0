@@ -41,6 +41,13 @@ func TestFlowRefPlaces(t *testing.T) {
 		"via has":    {`{"field":"$actor.via","has":{"flow":"a"}}`, `{"field":"$actor.via","has":"id-a"}`},
 		"via lacks":  {`{"field":"$actor.via","lacks":{"flow":"b"}}`, `{"field":"$actor.via","lacks":"id-b"}`},
 		"in a group": {`{"all":[{"field":"x","eq":1},{"any":[{"field":"$actor.id","eq":{"flow":"a"}}]}]}`, `{"all":[{"field":"x","eq":1},{"any":[{"field":"$actor.id","eq":"id-a"}]}]}`},
+		// S3 (19.1): the stamps, on the record, as stored and as a write leaves it
+		"created_by eq":          {`{"field":"created_by","eq":{"flow":"a"}}`, `{"field":"created_by","eq":"id-a"}`},
+		"updated_by in":          {`{"field":"updated_by","in":[{"flow":"a"},{"flow":"b"}]}`, `{"field":"updated_by","in":["id-a","id-b"]}`},
+		"$old.created_by ne":     {`{"field":"$old.created_by","ne":{"flow":"b"}}`, `{"field":"$old.created_by","ne":"id-b"}`},
+		"$old.updated_by eq":     {`{"field":"$old.updated_by","eq":{"flow":"a"}}`, `{"field":"$old.updated_by","eq":"id-a"}`},
+		"$new.created_by not_in": {`{"field":"$new.created_by","not_in":[{"flow":"a"}]}`, `{"field":"$new.created_by","not_in":["id-a"]}`},
+		"$new.updated_by eq":     {`{"field":"$new.updated_by","eq":{"flow":"b"}}`, `{"field":"$new.updated_by","eq":"id-b"}`},
 	} {
 		got, fs, changed := resolveFlowRefs(tableOf(t, rowWhen(c.in)), stubFlows)
 		if len(fs) != 0 || !changed {
@@ -60,7 +67,8 @@ func TestFlowRefPlaces(t *testing.T) {
 func TestFlowRefMisplaced(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ doc, ptr string }{
-		"other field":     {rowWhen(`{"field":"created_by","eq":{"flow":"a"}}`), "/rows/0/when/eq"},
+		"other field":     {rowWhen(`{"field":"owner_id","eq":{"flow":"a"}}`), "/rows/0/when/eq"},
+		"gt on a stamp":   {rowWhen(`{"field":"created_by","gt":{"flow":"a"}}`), "/rows/0/when/gt"},
 		"gt on id":        {rowWhen(`{"field":"$actor.id","gt":{"flow":"a"}}`), "/rows/0/when/gt"},
 		"eq on via":       {rowWhen(`{"field":"$actor.via","eq":{"flow":"a"}}`), "/rows/0/when/eq"},
 		"in on via":       {rowWhen(`{"field":"$actor.via","in":[{"flow":"a"}]}`), "/rows/0/when/in/0"},

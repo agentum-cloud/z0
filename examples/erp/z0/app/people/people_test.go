@@ -20,7 +20,8 @@ import (
 )
 
 // The cases of people (the hub's docs/epics/18.23-plan.md, G3): 7 hire, 8 leave, 13 access that expires, 14 the trial of a sign-up, 16 the
-// group that signs in with a second factor. Every rule is seed/people.json, or tables/*.json for the resources identity seeds (README).
+// group that signs in with a second factor. Every rule is seed/people.json, the app's seed/identity.json for user, or tables/*.json for the
+// resources the identity plugin seeds (README).
 
 // TestMain pins P (z0.flow.wait_poll) to its floor, 10 s, as a deploy pins a setting (Z0_SETTINGS): the scan of a date and the poll of a wait
 // then come within seconds, so a date a test sets a few seconds ahead runs its flow inside the test.
@@ -29,12 +30,11 @@ func TestMain(m *testing.M) {
 	erptest.Main(m)
 }
 
-// world is a world with the module's rows on user in force (tables/user.json: the reads and the disable of its flows), whose owner may add
-// people to teams: a test actor's admin row, the first HR and IT people being the owner's to name.
+// world is a world whose owner may add people to teams: a test actor's admin row, the first HR and IT people being the owner's to name. The
+// module's rows on user (its flows' reads and the offboard's disable) are in the app's seed/identity.json.
 func world(t *testing.T) *erptest.World {
 	t.Helper()
 	w := erptest.New(t)
-	extend(w, "user")
 	admin(w, "group_member", "create", "get")
 	return w
 }
@@ -57,8 +57,8 @@ func staffIn(w *erptest.World, name string, teams ...string) string {
 
 // extend puts in force the rows of tables/<resource>.json (and its inputs) beside the table in force for the resource, as a version the owner
 // activates: the module's rows on the resources of identity that its seed cannot hold (README, "Rows on identity's tables"). It is the
-// workaround of two core gaps: S1, a seed cannot add rows to a table another plugin seeds (identity's invitation and session), and S2, a seed
-// row that names a flow closes its table at the first start (user). The cases that call it run with the owner's version, not the seed alone.
+// workaround of core gap S1: a seed cannot add rows to a table another plugin seeds (identity's invitation and session). The cases that call
+// it run with the owner's version, not the seed alone.
 func extend(w *erptest.World, resource string) {
 	w.T.Helper()
 	b, err := os.ReadFile(filepath.Join("tables", resource+".json")) // #nosec G304 -- the module's own file
@@ -436,6 +436,11 @@ func TestCase14OnboardingAfterVerify(t *testing.T) {
 	w := world(t)
 	staff, cat, dan := w.Person("sam"), w.Customer("cat"), w.Customer("dan")
 	welcome := w.FlowID("people-welcome")
+	// S2 (19.1): the flow's read of a user is a row of the app's seed, in force from the first start with no owner's version, so the owner's
+	// own proof at start is welcomed too
+	if run := w.RunOn(welcome, w.OwnerID()); w.Ends(run) != "done" {
+		t.Errorf("the owner's welcome run: %v", w.Steps(run))
+	}
 	ws := map[string]string{}
 	for name, tok := range map[string]string{"cat": cat, "dan": dan} {
 		if run := w.RunOn(welcome, w.UserID(name)); w.Ends(run) != "done" {

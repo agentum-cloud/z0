@@ -5,10 +5,7 @@ package agents_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,8 +17,8 @@ import (
 )
 
 // The cases of agents (the hub's docs/epics/18.23-plan.md, G4; round tables 105 and 106): 18 an agent triages a ticket in its two modes, 20
-// an agent drafts and sends outreach by its mode and cap, and the suspend of a standing agent. Every rule is seed/agents.json, but the row of
-// tables/user.json (README).
+// an agent drafts and sends outreach by its mode and cap, and the suspend of a standing agent. Every rule is seed/agents.json, but the flow's
+// read of a user in the app's seed/identity.json (README).
 
 func TestMain(m *testing.M) { erptest.Main(m) }
 
@@ -35,30 +32,6 @@ const (
 func admin(w *erptest.World, resource string, actions ...string) {
 	w.T.Helper()
 	w.AddRows(resource, `{"key":"world-owner-`+resource+`","when":{"all":[{"field":"$actor.id","eq":"`+w.OwnerID()+`"},{"field":"$request.action","in":["`+strings.Join(actions, `","`)+`"]}]},"then":{"effect":"allow"}}`)
-}
-
-// extend puts in force the rows of tables/<resource>.json beside the table in force for the resource, as a version the owner activates: the
-// workaround of gaps S1 and S2 (people's README, "Rows on identity's tables"), here for the flow agents-sponsor-gone's get of a user.
-func extend(w *erptest.World, resource string) {
-	w.T.Helper()
-	b, err := os.ReadFile(filepath.Join("tables", resource+".json")) // #nosec G304 -- the module's own file
-	if err != nil {
-		w.T.Fatal(err)
-	}
-	var add struct{ Rows []any }
-	if err := json.Unmarshal(b, &add); err != nil {
-		w.T.Fatal(err)
-	}
-	ds := w.Items(w.Owner(), "/decisions?resource="+resource)
-	if len(ds) != 1 {
-		w.T.Fatalf("the table of %s: %v", resource, ds)
-	}
-	vid, _ := ds[0]["active_version_id"].(string)
-	table, _ := w.Get(w.Owner(), "/decision_versions/"+vid)["table"].(map[string]any)
-	rows, _ := table["rows"].([]any)
-	table["rows"] = append(rows, add.Rows...)
-	out, _ := json.Marshal(table)
-	w.Put(resource, string(out))
 }
 
 // assist widens erp-assistant's allowed scopes by the case's, as the owner, through the API: a static client is first-install data, so a
@@ -386,10 +359,9 @@ func TestCase20CapConcurrent(t *testing.T) {
 }
 
 // TestCase19Suspend: a suspended agent reads, drafts and sends nothing (row agent-suspended: it cannot get its own draft, so its send is
-// 404); it cannot resume itself, nor can a staff member who is not its sponsor; its sponsor resumes it in person. With the owner's version of
-// identity's user table (tables/user.json, gap S2), disabling the sponsor's user makes the flow agents-sponsor-gone suspend every active agent
-// the sponsor sponsors; the shipped app has no such version and the flow cannot run, but agent-unsponsored refuses the agent all the same
-// (TestCase20SponsorDisabled).
+// 404); it cannot resume itself, nor can a staff member who is not its sponsor; its sponsor resumes it in person. In the shipped app (the
+// flow's row on user is in the seed since S2 was fixed), disabling the sponsor's user makes the flow agents-sponsor-gone suspend every active
+// agent the sponsor sponsors; before it lands, agent-unsponsored refuses the agent (TestCase20SponsorDisabled).
 func TestCase19Suspend(t *testing.T) {
 	t.Parallel()
 	w, bot, profile, lead, draft := outreach(t, "auto", 5)
@@ -424,7 +396,6 @@ func TestCase19Suspend(t *testing.T) {
 	}
 
 	d2 := draft()
-	extend(w, "user")
 	admin(w, "user", "disable")
 	if c, out := act(w, w.Owner(), w.Owner(), "/users/"+w.UserID("sam"), "disable", ""); c != 200 {
 		t.Fatalf("the owner disables the sponsor: %d %v", c, out)
@@ -437,9 +408,9 @@ func TestCase19Suspend(t *testing.T) {
 	}
 }
 
-// TestCase20SponsorDisabled: the sponsor is checked when the agent acts, not only when its profile is written. In the shipped app (no owner's
-// version of the user table, gap S2) disabling the sponsor's user starts no suspend, and the profile stays active; the agent is refused all the
-// same (agent-unsponsored): it drafts, sends and reads nothing.
+// TestCase20SponsorDisabled: the sponsor is checked when the agent acts, not only when its profile is written. A disable reaches the profile
+// only through the flow agents-sponsor-gone, after the disable commits; this test holds that window open by writing the disable's stamp in SQL,
+// which starts no flow, so the profile stays active. The agent is refused all the same (agent-unsponsored): it drafts, sends and reads nothing.
 func TestCase20SponsorDisabled(t *testing.T) {
 	t.Parallel()
 	w, bot, profile, lead, draft := outreach(t, "auto", 5)
@@ -447,9 +418,8 @@ func TestCase20SponsorDisabled(t *testing.T) {
 	if c, out := lists(w, bot, "/leads"); c != 200 || len(out) != 1 {
 		t.Errorf("the agent of an enabled sponsor lists the leads: %d %v", c, out)
 	}
-	admin(w, "user", "disable")
-	if c, out := act(w, w.Owner(), w.Owner(), "/users/"+w.UserID("sam"), "disable", ""); c != 200 {
-		t.Fatalf("the owner disables the sponsor: %d %v", c, out)
+	if _, err := w.Pool.Exec(context.Background(), `UPDATE users SET disabled_at = now() WHERE id = $1`, w.UserID("sam")); err != nil {
+		t.Fatal(err)
 	}
 	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"x","agent_profile_id":"`+profile+`"}`); c != 403 || out["row"] != "agent-unsponsored" {
 		t.Errorf("the agent of a disabled sponsor drafts: %d %v", c, out)
@@ -461,7 +431,7 @@ func TestCase20SponsorDisabled(t *testing.T) {
 		t.Errorf("the agent of a disabled sponsor lists the leads: %d %v", c, out)
 	}
 	if s := w.Get(w.Owner(), "/agent_profiles/"+profile)["status"]; s != "active" {
-		t.Errorf("the profile without the owner's version: %v", s)
+		t.Errorf("the profile in the window before the suspend: %v", s)
 	}
 }
 

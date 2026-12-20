@@ -3,7 +3,7 @@
 AI agents in the two modes of round tables 105 and 106. **Assistant**: a person's consent through `erp-assistant`, the person with the client
 in `$actor.via`, holding no more than that person. **Standing**: a user of its own with a machine client (client_credentials) and an
 `agent_profile` the owner makes: its sponsor (staff), its mode (`plan`, `ask`, `auto`), its daily cap, and what it may pay (envelope and
-budget). Schemas are `agents.go`, every rule a row or a flow of `seed/agents.json`, except the row in `tables/user.json` and the rows on
+budget). Schemas are `agents.go`, every rule a row or a flow of `seed/agents.json`, except its flow's read of a user in the app's `seed/identity.json` and the rows on
 support's `ticket` and `lead` and finance's `payment_run` (below). No hand-written route, no Hook, no SQL, no Plugin.
 
 **A standing agent is an agent, never a person (the lead's ruling).** Its user has no `staff_member` and no password: the owner makes it as
@@ -15,7 +15,8 @@ a person's login for that user (a reset code mailed to its address), it would ho
 **The authority is read when the agent acts.** On every table an agent row grants on, two deny rows judge the agent at the request:
 `agent-suspended` (its profile is suspended: every action, reads included) and `agent-unsponsored` (its sponsor is no longer a
 `staff_member`, or the sponsor's user is disabled), through the inputs `sponsors` (a `values` of the profile's `sponsor_id`),
-`sponsor_staff` and `sponsor_enabled`. The flow agents-sponsor-gone still sets the visible status, where it runs (S2, below). A row that
+`sponsor_staff` and `sponsor_enabled`. The flow agents-sponsor-gone sets the visible status after a disable; the rows hold in the window before it lands, and for a deleted
+`staff_member`, which starts no flow. A row that
 refuses an actor filters a list (docs/policy.md, "Reads: the rows filter"): the refused agent lists nothing and gets 404 on a record it
 cannot read, and the row is named on a create.
 
@@ -28,8 +29,8 @@ cannot read, and the row is named on a create.
 | 18 VIP | both | runs | agents-triage | The run's write on a VIP customer's ticket is refused (`vip-in-person` on `ticket`: its `$actor.via` holds the agent), the run is an incident at `apply`, a person categorizes in person. |
 | 20 Outreach modes | TestCase20Modes | runs | agents-tell-sponsor | A standing draft names its own active profile. `plan` and `ask`: the agent's send is 403 `not-in-auto` (a person sends in `ask`). `auto`: it sends its own drafts up to the cap, then 403 `over-daily-cap`. The sponsor is told of each draft (`agent_notice`). No one but the agent names its profile: a person's draft, or their assistant's, naming it is 403 `profile-is-own`, and the sponsor is told of nothing. |
 | 20 Cap under concurrency | TestCase20CapConcurrent | runs | | 10 sends at once, cap 3: exactly 3 sent. |
-| 19 Suspend | TestCase19Suspend, TestCase18StandingMode | runs with the owner's version of `user` (`tables/user.json`), gap S2 | agents-sponsor-gone | A suspended agent reads nothing, drafts nothing (403 `agent-suspended`), sends nothing and proposes nothing. Its sponsor resumes it in person; the agent and other staff cannot. With the owner's version, disabling the sponsor's user suspends every active agent they sponsor (`each` over `list_agent_profiles`); the shipped app starts no such run (S2), and the next row holds instead. |
-| 19 Sponsor at use | TestCase20SponsorDisabled, TestCase19SponsorAtUse | runs | | The sponsor disabled with no owner's version (the shipped app): the profile stays `active`, and the agent drafts nothing (403 `agent-unsponsored`), sends and reads nothing. The sponsor's `staff_member` deleted: the payer lists no run and releases nothing (`agents-unsponsored`). A suspended payer the same (`agents-suspended`), until its sponsor resumes it. |
+| 19 Suspend | TestCase19Suspend, TestCase18StandingMode | runs | agents-sponsor-gone | A suspended agent reads nothing, drafts nothing (403 `agent-suspended`), sends nothing and proposes nothing. Its sponsor resumes it in person; the agent and other staff cannot. Disabling the sponsor's user suspends every active agent they sponsor (`each` over `list_agent_profiles`); before that run lands, the next row holds. |
+| 19 Sponsor at use | TestCase20SponsorDisabled, TestCase19SponsorAtUse | runs | | The sponsor disabled, in the window before agents-sponsor-gone suspends (the test writes the disable's stamp in SQL, which starts no flow): the profile is still `active`, and the agent drafts nothing (403 `agent-unsponsored`), sends and reads nothing. The sponsor's `staff_member` deleted: the payer lists no run and releases nothing (`agents-unsponsored`). A suspended payer the same (`agents-suspended`), until its sponsor resumes it. |
 | 19 Envelope and approval | TestCase19EnvelopeAndApproval | runs, data (rows on finance's `payment_run`, N3) | ap-weekly-run (finance's) | A standing agent releases a run (finance's `approve`) alone within its profile's `pay_envelope` (`agents-release`). Over it, 403 `agents-over-envelope` unless it cites an `approval_request` it asked with a person's approving vote (`created_kind eq person`); its own vote and its sponsor's assistant's are 403 `approve-person-only` (core's row). The run then goes on: the flow's wait sees `approved` and the bank gets the payment (D107 c). |
 | 19 No envelope | TestCase19NoEnvelope | runs, data | | A profile with no envelope or no budget releases nothing, alone or with a person's vote (403 `agents-limits-unset`). |
 | 19 Budget | TestCase19EnvelopeAndApproval, TestCase19BudgetConcurrent | runs, data | | `pay_budget` bounds what the agent released in 24 h, summed by the server: the runs it approved (`updated_by`, `updated_at`) and their payments. One run over the whole budget is 403 `agents-run-over-budget`, a run past what is left 403 `agents-over-budget`; no vote lifts either, a person releases in person. Three releases of 600.00 at once under 1,500.00: exactly two. |
@@ -73,18 +74,22 @@ run). Measures it cost:
   input cannot be computed for it: a NULL denies), so `agents-unsponsored` asks `kind eq agent`.
 - The votes are core's `approval` rows, which a seed cannot extend (finance's N5): the test's owner rows let the actors ask and vote.
 
-## The assistant's scopes and the user rows (workarounds)
+## The assistant's scopes and the user row
 
 - `erp-assistant` is a static client, a seed record made at the first install; its `allowed_scopes` are master's. A module added later
   reaches it as an admin's act: `assist` in the test patches the client as the owner (an admin row on `oauth_client`).
-- `agents-sponsor-gone` gets the user it triggers on and the users its suspend re-checks (gap S4). A seed row naming a flow on `user` closes
-  that table (gap S2), so the row is `tables/user.json`, put in force by `extend` as people's tests do (people's README).
+- `agents-sponsor-gone` gets the user it triggers on and the users its suspend re-checks (gap S4): it is named in `flows-get-users` of the
+  app's `seed/identity.json`, beside people's flows (people's README). Until 19.1 a seed row naming a flow closed `user` (gap S2), and the
+  row was `tables/user.json`, put in force by hand.
+- **At-use rows kept after S2 (19.1):** `agent-unsponsored` / `agents-unsponsored` on `ticket`, `lead`, `agent_task`, `outbound_message`
+  and `payment_run` stay. They still guard what the flow cannot: a sponsor whose `staff_member` is deleted (no flow runs), and the window
+  between a sponsor's disable and the suspend the flow makes after it.
 
 ## Gaps and findings
 
 - **Finding:** under the concurrent sends core logs `ERROR flow: the triggers of a write could not be read ... (SQLSTATE 40001)` once; the
   sends' answers and counts are right, and `outbound_message.send` starts no flow, so nothing was lost here.
-- Gaps S2, S4 (above).
+- Gap S4 (above).
 
 ## Measures (§7)
 
@@ -92,8 +97,8 @@ run). Measures it cost:
 |---|---|
 | schema Go (`agents.go`) | 105 lines, 4 resources |
 | logic, integration Go, SQL | 0 |
-| seed JSON | 75 lines: 4 tables, 34 rows (agent_profile 8, agent_task 10, outbound_message 14, agent_notice 2), 4 flows (7 steps); `tables/user.json` 1 row; on support's `ticket` and `lead` (the agent's suspend and sponsor) 8 inputs and 4 rows, 12 lines; on finance's `payment_run` (case 19) 11 inputs and 8 rows, 19 lines |
-| tests (`agents_test.go`) | 765 lines, including `assist`, `extend`, `standing`, `admin`, `lists` and case 19's `ledger` (40 lines that make a payment run as finance's tests do) |
+| seed JSON | 75 lines: 4 tables, 34 rows (agent_profile 8, agent_task 10, outbound_message 14, agent_notice 2), 4 flows (7 steps); 1 flow name in `seed/identity.json`'s `flows-get-users`; on support's `ticket` and `lead` (the agent's suspend and sponsor) 8 inputs and 4 rows, 12 lines; on finance's `payment_run` (case 19) 11 inputs and 8 rows, 19 lines |
+| tests (`agents_test.go`) | 765 lines, including `assist`, `standing`, `admin`, `lists` and case 19's `ledger` (40 lines that make a payment run as finance's tests do) |
 | rows the tests add | owner admin rows on `agent_profile` (create, get), `oauth_client` (get, patch), `user` (disable), `staff_member` (delete), `bank_connection`, `vendor_bill` (get); the actors' ask and vote rows on core's `approval_request` and `approval` (N5) |
 
 Wall time (`go test ./z0/app/agents/`, ten tests in parallel, 2026-12-20): 20.7 s.

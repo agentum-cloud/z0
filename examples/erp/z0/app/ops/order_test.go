@@ -242,7 +242,7 @@ func TestCase17ShortOrderCompensated(t *testing.T) {
 }
 
 // TestCase17RunInvoiceKept (DL1): with no INV series open, the paid and delivered order's run is an incident at its invoice's issue. Staff
-// then neither change, add to nor delete the draft invoice and line the run made (created_kind service: rows run-invoice-kept and
+// then neither change, add to nor delete the draft invoice and line the run made (created_by the flow ops-order: rows run-invoice-kept and
 // run-invoice-lines-kept); once they open the series, the owner's retry issues the invoice at the order's total.
 func TestCase17RunInvoiceKept(t *testing.T) {
 	t.Parallel()

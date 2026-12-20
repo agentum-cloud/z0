@@ -41,10 +41,10 @@ Rows on other modules' tables, appended to the owner's entry (N3):
   off order-to-cash: the paid order becomes an invoice of its total for its customer, which the run issues (the issue's Hook reads the lines
   and the accounts and posts the entry as the run), so no staff member edits or deletes it. The books need the accounts 1100 and 4000 and the
   year's INV series, or the run is an incident at `bill` until staff open them (then `retry`). Meanwhile the run's draft is kept too:
-  `run-invoice-kept` (invoice: no update, patch or delete of a record whose `created_kind` is `service`, but by a run) and
-  `run-invoice-lines-kept` (invoice_line, the input `run_made`: no create, update, patch or delete on such an invoice, but by a run), so
-  the retry issues what the order was paid (`TestCase17RunInvoiceKept`). A row cannot name the flow as a writer (finding 9), so it reads
-  the kind: in this app only a run makes an invoice as a service.
+  `run-invoice-kept` (invoice: no update, patch or delete of a record that ops-order made, `created_by eq {"flow": "ops-order"}`, but by a
+  run) and `run-invoice-lines-kept` (invoice_line, the input `run_made`: no create, update, patch or delete on such an invoice, but by a
+  run), so the retry issues what the order was paid (`TestCase17RunInvoiceKept`). The rows name the flow on the record's stamp (19.1), so a
+  record another service client made is not taken for the run's.
 - vendor_bill: the inputs `po_lines`, `po_billed`, `po_amount`, `po_received`, `vendor_pos` and the deny rows `ops-po-unmatched` (a bill
   that order lines name is approved only at the sum of their `billed_amount`), `ops-receiver-approves` (nobody who received one of those
   lines approves it) and `ops-po-bill-unlinked` (a bill of a vendor that has purchase orders is approved only when an order line names it,
@@ -127,8 +127,9 @@ Rows a test adds, which no seed can give:
    (`staff-not-shopper`).
 8. Under parallel moves the engine logs `ERROR flow: the triggers of a write could not be read ... (SQLSTATE 40001)`. The writes were retried
    and every one landed, so this is a log level, not a fault (core gap C3 = S5).
-9. **A row cannot name a flow as a writer.** `{"flow": name}` resolves only as `$actor.id eq` (S3), so "staff do not edit the invoice the
-   flow wrote" is the flow issuing it, not a row on `created_by`.
+9. **A row names a flow as a writer** (closed by 19.1). `{"flow": name}` stands on the stamps `created_by` and `updated_by`, so "staff do not
+   edit the invoice the flow wrote" is `created_by eq {"flow": "ops-order"}` (`run-invoice-kept`, `run_made`), no longer `created_kind eq
+   service`, which any service client matched.
 10. **Not built:**
    - a receipt makes no stock move;
    - there are no `signature_event` records: the service signs the request itself;

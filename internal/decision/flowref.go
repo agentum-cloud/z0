@@ -17,10 +17,17 @@ import (
 const resFlow = "flow"
 
 // flowRefOps are the places a table may write {"flow": name}: the value of these operators on these fields. The list operators take it as
-// a member of the list. Anywhere else it is [FaultFlowRefMisplaced].
+// a member of the list. Anywhere else it is [FaultFlowRefMisplaced]. The stamps hold the actor of a write, which for a run is its flow's id,
+// so "a run of flow F wrote it" is created_by eq {"flow": "F"} (S3), on the record, the stored one ($old.) and the one a write leaves ($new.).
 var flowRefOps = map[string][]string{
-	"$actor.id":  {"eq", "ne", "in", "not_in"},
-	"$actor.via": {"has", "lacks"},
+	"$actor.id":       {"eq", "ne", "in", "not_in"},
+	"$actor.via":      {"has", "lacks"},
+	"created_by":      {"eq", "ne", "in", "not_in"},
+	"updated_by":      {"eq", "ne", "in", "not_in"},
+	"$old.created_by": {"eq", "ne", "in", "not_in"},
+	"$old.updated_by": {"eq", "ne", "in", "not_in"},
+	"$new.created_by": {"eq", "ne", "in", "not_in"},
+	"$new.updated_by": {"eq", "ne", "in", "not_in"},
 }
 
 // flowRefs rewrites the table of a version: each {"flow": name} at a place of flowRefOps becomes the id of the live flow of that name. The
@@ -43,7 +50,7 @@ func (r *flowRefs) walk(v any, ptr string) any {
 	switch x := v.(type) {
 	case map[string]any:
 		if _, ok := x["flow"]; ok && len(x) == 1 {
-			r.f.add(ptr, FaultFlowRefMisplaced, `{"flow": name} stands only on $actor.id (eq, ne, in, not_in) and $actor.via (has, lacks)`)
+			r.f.add(ptr, FaultFlowRefMisplaced, `{"flow": name} stands only on $actor.id and the stamps created_by and updated_by (eq, ne, in, not_in) and on $actor.via (has, lacks)`)
 			return v
 		}
 		allowed := flowRefOps[versionlife.Str(x, "field")]
