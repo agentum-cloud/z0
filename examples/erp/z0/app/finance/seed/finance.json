@@ -40,7 +40,8 @@
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"staff-approves","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"over-weekly-limit","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.total","gt":100000},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}},
- {"key":"weekly-run","when":{"all":[{"field":"$actor.id","eq":{"flow":"ap-weekly-run"}},{"field":"$request.action","in":["create","get","submit"]}]},"then":{"effect":"allow"}}]}},
+ {"key":"weekly-run","when":{"all":[{"field":"$actor.id","eq":{"flow":"ap-weekly-run"}},{"field":"$request.action","in":["create","get","submit"]}]},"then":{"effect":"allow"}},
+ {"key":"bank","when":{"all":[{"field":"$request.handler","eq":"finance"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}]}},
 {"name":"payment","resource":"payment","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"weekly-run","when":{"all":[{"field":"$actor.id","eq":{"flow":"ap-weekly-run"}},{"field":"$request.action","in":["create","get","list","release"]}]},"then":{"effect":"allow"}},
@@ -66,7 +67,7 @@
 {"name":"ar-dunning","definition":{"trigger":{"at":{"resource":"invoice","field":"due_at","offset":"168h"},"criteria":{"field":"$input.status","eq":"issued"}},"steps":[
  {"stepId":"remind","operationId":"remind_invoice","parameters":{"id":"$input.id"},"requestBody":{"dunning_level":{"+":[{"ref":"$input.dunning_level"},1]}}}]}},
 {"name":"ap-due","definition":{"trigger":{"at":{"resource":"vendor_bill","field":"due_at","offset":"-168h"}},"steps":[
- {"stepId":"due","operationId":"fall_due_vendor_bill","parameters":{"id":"$input.id"},"expect":["action_refused"]}]}},
+ {"stepId":"due","operationId":"fall_due_vendor_bill","parameters":{"id":"$input.id"}}]}},
 {"name":"ap-weekly-run","definition":{"trigger":{"schedule":{"cron":"0 9 * * 4","tz":"Europe/Paris"}},"steps":[
  {"stepId":"run","operationId":"create_payment_run","requestBody":{"status":"draft"},"outputs":{"id":"$response.body#/id"}},
  {"stepId":"bills","each":{"operationId":"list_vendor_bills","parameters":{"status":"approved","due":"yes"}},"steps":[
@@ -85,5 +86,6 @@
 {"name":"gl-lock","definition":{"trigger":{"type":"close_task.complete"},"steps":[
  {"stepId":"open","each":{"operationId":"list_close_tasks","parameters":{"fiscal_period_id":"$input.fiscal_period_id","status":"open"}},"steps":[
   {"stepId":"look","operationId":"get_close_task","parameters":{"id":"$item.id"}}]},
- {"stepId":"lock","when":{"field":"$steps.open.count","eq":0},"operationId":"lock_fiscal_period","parameters":{"id":"$input.fiscal_period_id"},"expect":["action_refused"]}]}}
+ {"stepId":"period","operationId":"get_fiscal_period","parameters":{"id":"$input.fiscal_period_id"},"outputs":{"status":"$response.body#/status"}},
+ {"stepId":"lock","when":{"all":[{"field":"$steps.open.count","eq":0},{"field":"$steps.period.status","eq":"closing"}]},"operationId":"lock_fiscal_period","parameters":{"id":"$input.fiscal_period_id"}}]}}
 ]

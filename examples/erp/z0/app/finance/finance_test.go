@@ -184,7 +184,9 @@ func TestFlowActivationFourEyes(t *testing.T) {
 	b.staffVote(sam)
 	fid := w.FlowID("ap-weekly-run")
 	def, _ := json.Marshal(w.Get(o, "/flow_versions/"+fmt.Sprint(w.Get(o, "/flows/"+fid)["active_version_id"]))["definition"])
-	version := func() string { return w.Make(o, "/flow_versions", `{"flow_id":"`+fid+`","definition":`+string(def)+`}`) }
+	version := func() string {
+		return w.Make(o, "/flow_versions", `{"flow_id":"`+fid+`","definition":`+string(def)+`}`)
+	}
 	activate := func(v, r string) (int, map[string]any) {
 		return cited(w, o, "/flows/"+fid, "activate", `{"active_version_id":"`+v+`"}`, r)
 	}

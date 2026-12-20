@@ -156,7 +156,9 @@ func dunningAt(after time.Duration) string {
 }
 
 // level is the dunning level of an invoice.
-func (b *books) level(id string) string { return fmt.Sprint(b.Get(b.sam, "/invoices/"+id)["dunning_level"]) }
+func (b *books) level(id string) string {
+	return fmt.Sprint(b.Get(b.sam, "/invoices/"+id)["dunning_level"])
+}
 
 // TestCase05DunningByDueDate: an issued invoice is reminded a week after its due date, by the date flow ar-dunning: no person and no daily
 // scan of the app. The scan of z0 sees a due date at most z0.flow.wait_poll late (5 minutes, the default: an app with no settings module has

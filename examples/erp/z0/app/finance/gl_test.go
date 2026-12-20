@@ -38,17 +38,17 @@ func TestCase06CloseAndLock(t *testing.T) {
 	if c, out, _ := b.Do(b.sam, "POST", "/fiscal_periods/"+p+"/lock", `{}`, "If-Match", h.Get("ETag")); c != 403 || out["row"] != "tasks-open" {
 		t.Errorf("a lock with tasks open: %d %v", c, out)
 	}
-	for _, x := range tasks {
-		if c := b.Move(b.sam, "/close_tasks/"+x["id"].(string), "complete", ""); c != 200 {
+	lock := b.FlowID("gl-lock")
+	for i, x := range tasks { // one after another, as people close them: two last tasks done at one instant race (README, "Findings")
+		id := x["id"].(string)
+		if c := b.Move(b.sam, "/close_tasks/"+id, "complete", ""); c != 200 {
 			t.Fatalf("complete %v: %d", x["name"], c)
 		}
-	}
-	b.Eventually("the period is locked", func() bool { return b.Get(b.sam, "/fiscal_periods/"+p)["status"] == "locked" })
-	lock := b.FlowID("gl-lock")
-	b.Eventually("a run of gl-lock for each task", func() bool { return len(b.Runs(lock)) == len(tasks) })
-	for _, r := range b.Runs(lock) {
-		if got := b.Ends(r["id"].(string)); got != "done" {
-			t.Errorf("a run of gl-lock: %s", b.why(r["id"].(string)))
+		if run := b.RunOn(lock, id); b.Ends(run) != "done" {
+			t.Fatalf("the run of gl-lock: %s", b.why(run))
+		}
+		if st := b.Get(b.sam, "/fiscal_periods/"+p)["status"]; (i == len(tasks)-1) != (st == "locked") {
+			t.Fatalf("after %d of %d tasks the period is %v", i+1, len(tasks), st)
 		}
 	}
 	if c, out, _ := b.Do(b.sam, "POST", "/journal_entries", `{"posting_date":"`+year+`-11-15","memo":"late"}`); c != 422 || out["code"] != "database_refused" || out["detail"] != "the period is locked" {
