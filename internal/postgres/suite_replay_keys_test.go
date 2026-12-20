@@ -50,7 +50,7 @@ func noteHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 	rs := model.Link([]model.Resource{{Name: "note", Plural: "notes", Policy: rule,
 		Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}, {Name: "memo", Type: model.String, MaxLength: 50, Optional: true},
 			{Name: "state", Type: model.String, MaxLength: 10, Enum: []string{"draft", "sent"}, Default: "draft"}},
-		Moves: []model.Move{{Name: "send", Field: "state", To: "sent", From: []string{"draft"}}}}})
+		Actions: []model.Action{{Name: "send", Field: "state", To: "sent", From: []string{"draft"}}}}})
 	h, err := rest.Handler(rs, mk(t, rs))
 	if err != nil {
 		t.Fatal(err)

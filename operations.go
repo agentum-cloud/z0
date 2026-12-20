@@ -166,10 +166,10 @@ func publicOperation(r *model.Resource, path string, o model.Operation, n rest.N
 	if r != nil {
 		op.Resource, op.Group, op.Description = r.Name, r.Name, r.Comment
 	}
-	if o.Move != nil {
-		op.Input, op.Sets = slices.Clone(o.Move.Input), o.Move.Field
-		if o.Move.Comment != "" {
-			op.Description = o.Move.Comment
+	if o.Action != nil {
+		op.Input, op.Sets = slices.Clone(o.Action.Input), o.Action.Field
+		if o.Action.Comment != "" {
+			op.Description = o.Action.Comment
 		}
 	}
 	op.Fields, op.Query = formFields(n.Fields), formFields(n.Query)

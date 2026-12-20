@@ -421,7 +421,7 @@ func (f Field) validateRules() error {
 }
 
 // strictFault is the fault of a Strict field that is Immutable, Given (Generated, HookSet, a Digest or a hint) or Secret, or has no value
-// to start at (neither a Default nor Optional). What an action does with it is the resource's to check (Resource.checkMoves).
+// to start at (neither a Default nor Optional). What an action does with it is the resource's to check (Resource.checkActions).
 func (f Field) strictFault() error {
 	switch {
 	case !f.Strict:
@@ -662,4 +662,4 @@ const (
 const CodeUnknownReference = "unknown_reference"
 
 // FieldCodes lists them, for the OpenAPI document.
-var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable, CodeGenerated, CodeFileUnavailable, CodeTooDeep, CodeMoveRefused, CodeUnknownOperation, CodeNoTarget, CodeNoInput, CodeInPast, CodeRequestClosed, CodeOneVote}
+var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable, CodeGenerated, CodeFileUnavailable, CodeTooDeep, CodeActionRefused, CodeUnknownOperation, CodeNoTarget, CodeNoInput, CodeInPast, CodeRequestClosed, CodeOneVote}

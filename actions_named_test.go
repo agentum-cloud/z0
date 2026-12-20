@@ -124,7 +124,7 @@ func TestAHookThatDivertsANamedActionIsRefused(t *testing.T) {
 		for _, body := range []string{`{"ref":"divert"}`, `{"ref":"stay"}`} {
 			_, _, b := hdo(t, "POST", ts.URL+"/revs", `{"ref":"r1"}`)
 			one := ts.URL + "/revs/" + idOf(t, b)
-			if c, _, b := hdo(t, "POST", one+"/close", body, "If-Match", `"1"`); c != 400 || !strings.Contains(b, model.CodeMoveRefused) {
+			if c, _, b := hdo(t, "POST", one+"/close", body, "If-Match", `"1"`); c != 400 || !strings.Contains(b, model.CodeActionRefused) {
 				t.Errorf("close %s: %d %s", body, c, b)
 			}
 			if c, _, b := hdo(t, "POST", one+"/close", `{"ref":"r2"}`, "If-Match", `"1"`); c != 200 || refOf(t, b) != "r2" { // version 1: nothing was written
@@ -325,7 +325,7 @@ func TestAnActionOfNoEnumIsOfferedAndNeverDerived(t *testing.T) {
 		}
 		_, _, b = hdo(t, "POST", ts.URL+"/errands", `{}`)
 		two := ts.URL + "/errands/" + idOf(t, b)
-		if c, _, b := hdo(t, "POST", two+"/remark", `{"note":"close-too"}`, "If-Match", `"1"`); c != 400 || !strings.Contains(b, model.CodeMoveRefused) {
+		if c, _, b := hdo(t, "POST", two+"/remark", `{"note":"close-too"}`, "If-Match", `"1"`); c != 400 || !strings.Contains(b, model.CodeActionRefused) {
 			t.Errorf("remark whose Hook closes the errand: %d %s", c, b)
 		}
 	})

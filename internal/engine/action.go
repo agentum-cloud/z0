@@ -28,9 +28,9 @@ func withAction(ctx context.Context, r model.Resource, id, action string) contex
 }
 
 // withActivate marks the write of the record id as core's activate: OpActivate, a create judged as it (activatedAtCreate) and the probe's
-// ask of it. Nothing else sets the core bit; OpMove's withAction never does.
+// ask of it. Nothing else sets the core bit; OpAction's withAction never does.
 func withActivate(ctx context.Context, r model.Resource, id string) context.Context {
-	return withCore(ctx, r, id, model.ActivateMove)
+	return withCore(ctx, r, id, model.ActivateAction)
 }
 
 // withCore marks the write of the record id as core's move of a Digest resource, the activate or the regenerate (IsCoreMove).
@@ -59,19 +59,19 @@ func named(ctx context.Context, r model.Resource, old model.Record) string {
 // namedInput is the Input of the action the route names for the write of old to rec: the Immutable fields, and the Strict fields no
 // action sets, that write may change. It
 // opens only when the write is judged as that action: a named route whose record makes another action's edge too, and so is judged as
-// that one (Derive), opens none. A write Derive faults (the route's edge not made) keeps it open: checkMoves refuses it as action_refused.
+// that one (Derive), opens none. A write Derive faults (the route's edge not made) keeps it open: checkActions refuses it as action_refused.
 // A derived action never opens one.
 func namedInput(ctx context.Context, r model.Resource, old, rec model.Record) []string {
 	name := named(ctx, r, old)
 	if judged, err := r.Derive(old, rec, name); err == nil && judged != name {
 		return nil
 	}
-	m, _ := r.MoveByName(name)
+	m, _ := r.ActionByName(name)
 	return m.Input
 }
 
 // derived is the move a write of old to rec is: what the route asked for, else the edge the two make. The error is held until the rule
-// has answered and the version is checked (checkMoves), so that a stranger and a stale client learn nothing of the record's state.
+// has answered and the version is checked (checkActions), so that a stranger and a stale client learn nothing of the record's state.
 func derived(ctx context.Context, r model.Resource, old, rec model.Record) string {
 	if old == nil { // a create starts a record; it is no step
 		return ""
@@ -99,7 +99,7 @@ type guard struct {
 	check func(ctx context.Context, r model.Resource, old, rec, body model.Record) error // nil: claimFiles, which commit runs with the store
 }
 
-// guards are the checks of a write that read old, in the order checkMoves asks them, then claimFiles's declaration: a File field the write
+// guards are the checks of a write that read old, in the order checkActions asks them, then claimFiles's declaration: a File field the write
 // changes is claimed anew, so its stored value decides whether a claim is made.
 var guards = [...]guard{
 	{func(_ model.Resource, f model.Field) bool { return f.Generated || f.HookSet }, func(_ context.Context, r model.Resource, old, _, body model.Record) error {
@@ -114,22 +114,22 @@ var guards = [...]guard{
 		}
 		return checkImmutable(r, old, rec, namedInput(ctx, r, old, rec))
 	}},
-	{moved, func(ctx context.Context, r model.Resource, old, rec, _ model.Record) error {
+	{actionField, func(ctx context.Context, r model.Resource, old, rec, _ model.Record) error {
 		if old == nil {
 			return nil
 		}
 		if _, err := r.Derive(old, rec, named(ctx, r, old)); err != nil {
 			field := ""
-			if m, ok := r.MoveByName(named(ctx, r, old)); ok {
+			if m, ok := r.ActionByName(named(ctx, r, old)); ok {
 				field = m.Field
 			}
-			return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: err.Error()}})
+			return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeActionRefused, Detail: err.Error()}})
 		}
 		return nil
 	}},
 	{func(_ model.Resource, f model.Field) bool { return f.Strict }, func(_ context.Context, r model.Resource, old, rec, _ model.Record) error {
 		if field, why := r.StrictFault(old, rec, nil); field != "" {
-			return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: why}})
+			return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeActionRefused, Detail: why}})
 		}
 		return nil
 	}},
@@ -148,26 +148,26 @@ func guarded(r model.Resource, f model.Field) bool {
 	return slices.ContainsFunc(guards[:], func(g guard) bool { return g.reads(r, f) })
 }
 
-// moved says f is the Enum field of a declared move: the move a write derives, and its From, read the stored value.
-func moved(r model.Resource, f model.Field) bool {
-	return slices.ContainsFunc(r.Moves, func(m model.Move) bool { return m.Field == f.Name })
+// actionField says f is the Enum field of a declared move: the move a write derives, and its From, read the stored value.
+func actionField(r model.Resource, f model.Field) bool {
+	return slices.ContainsFunc(r.Actions, func(m model.Action) bool { return m.Field == f.Name })
 }
 
 // onlyReads says f is the field or an Input of an action r.Only gives a handler: effectFault holds it Strict or Immutable for any other request.
 func onlyReads(r model.Resource, f model.Field) bool {
-	return slices.ContainsFunc(r.Moves, func(m model.Move) bool {
+	return slices.ContainsFunc(r.Actions, func(m model.Action) bool {
 		_, only := r.ActionOwner(m.Name)
 		return only && (m.Field == f.Name || slices.Contains(m.Input, f.Name))
 	})
 }
 
-// checkMoves is the fault of a write that a guard refuses: it names a Generated or HookSet field with another value than the stored one
+// checkActions is the fault of a write that a guard refuses: it names a Generated or HookSet field with another value than the stored one
 // (body is the client's, nil for none), it changes an Immutable field, or a Strict field no action sets, outside the Input of the action the
 // route names (checkImmutable), it makes the moves of two fields, it is not the move the route names, or it breaks a Strict field (it starts
 // a record away from the Default, or changes the field by no edge), or the effect of another's action (onlyFault). old is nil for a create.
 // Every write asks it after the rule and the If-Match test (finish, OpCreate, activatedAtCreate), never before (D235, defence in depth: a
 // guarded field the caller's mask hides is outside its write, so no guard compares a value of it the caller sent).
-func checkMoves(ctx context.Context, r model.Resource, old, rec, body model.Record) error {
+func checkActions(ctx context.Context, r model.Resource, old, rec, body model.Record) error {
 	for _, g := range guards {
 		if g.check == nil {
 			continue
@@ -198,7 +198,7 @@ func effectFault(ctx context.Context, r model.Resource, old, rec model.Record, o
 	view := r // r as this request sees it: the fields of the actions it does not own are Strict or Immutable
 	view.Fields = slices.Clone(r.Fields)
 	var closed, inputs []string // the fields whose stale step would make a non-owned action's To; its Inputs
-	for _, m := range r.Moves {
+	for _, m := range r.Actions {
 		if _, ok := r.ActionOwner(m.Name); !ok || own(m.Name) { // a {res, patch} claim takes every action of the resource, so each is Only for the effect too
 			continue
 		}
@@ -216,7 +216,7 @@ func effectFault(ctx context.Context, r model.Resource, old, rec model.Record, o
 		}
 	}
 	if field, why := view.StrictFault(old, rec, closed); field != "" {
-		return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeMoveRefused, Detail: why}})
+		return newInvalid([]FieldError{{Field: "/" + field, Code: model.CodeActionRefused, Detail: why}})
 	}
 	if old != nil {
 		return checkImmutable(view, old, rec, namedInput(ctx, r, old, rec))
@@ -266,9 +266,9 @@ func OpRead(ctx context.Context, tx model.Tx, r model.Resource, q model.ReadOp, 
 	return rec, err == nil, err
 }
 
-// OpMove makes the move m of r on the live record id: the Input fields of body and the value m ends in, as one patch that must be
+// OpAction makes the move m of r on the live record id: the Input fields of body and the value m ends in, as one patch that must be
 // that move, so the hook, the rule, the version and the outbox see what a PATCH of the same fields would be.
-func OpMove(ctx context.Context, tx model.Tx, r model.Resource, m model.Move, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+func OpAction(ctx context.Context, tx model.Tx, r model.Resource, m model.Action, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	patch := model.Record{}
 	for k, v := range body {
 		if !slices.Contains(m.Input, k) && (k != m.Field || !m.Any) {

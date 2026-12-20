@@ -101,8 +101,8 @@ func putOf(rec map[string]any, field, v string) string {
 
 func wantStrictRefused(t *testing.T, what string, c int, b string) {
 	t.Helper()
-	if c != 400 || !strings.Contains(b, model.CodeMoveRefused) {
-		t.Errorf("%s: %d %s, want 400 %s", what, c, b, model.CodeMoveRefused)
+	if c != 400 || !strings.Contains(b, model.CodeActionRefused) {
+		t.Errorf("%s: %d %s, want 400 %s", what, c, b, model.CodeActionRefused)
 	}
 }
 
@@ -164,7 +164,7 @@ func TestAStrictFieldNoActionSetsChangesOnlyByItsAction(t *testing.T) {
 			c, _, b = hdo(t, "PUT", one, putOf(rec, f.name, f.to), "If-Match", v)
 			wantStrictRefused(t, "a PUT of "+set, c, b)
 			c, _, b = hdo(t, "POST", ts.URL+"/batch", `{"operations":[{"resource":"meters","op":"patch","id":"`+id+`","if_match":`+strings.Trim(v, `"`)+`,"body":`+set+`}]}`)
-			if c == 200 || !strings.Contains(b, model.CodeMoveRefused) {
+			if c == 200 || !strings.Contains(b, model.CodeActionRefused) {
 				t.Errorf("a batch patch of %s: %d %s", set, c, b)
 			}
 			if c, _, b := hdo(t, "POST", one+"/recount", set, "If-Match", v); c != 200 {
@@ -310,7 +310,7 @@ func guardTable(res, then, writes string) string {
 
 // guards are the three guarded fields of a Badge: a wrong guess of its stored value, the right one and the code of the guard.
 var guards = []struct{ field, wrong, right, code string }{
-	{"vip", `false`, `true`, model.CodeMoveRefused},
+	{"vip", `false`, `true`, model.CodeActionRefused},
 	{"imm", `41`, `42`, model.CodeImmutable},
 	{"hs", `"abd"`, `"abc"`, model.CodeGenerated},
 }

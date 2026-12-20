@@ -129,7 +129,7 @@ func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.
 func asksOf(r model.Resource, req model.Request, old, rec model.Record) []model.Request {
 	req.Old, req.New = old, rec
 	asks := []model.Request{req}
-	if m, ok := r.MoveByName(req.Action); ok && rec != nil && len(r.Edits(m, old, rec, model.NamedOf(req))) > 0 {
+	if m, ok := r.ActionByName(req.Action); ok && rec != nil && len(r.Edits(m, old, rec, model.NamedOf(req))) > 0 {
 		asks = append(asks, model.PlainAsk(req))
 	}
 	return asks

@@ -95,7 +95,7 @@ func TestAnActionWithNoInputDocumentsNoBodyAnswers(t *testing.T) {
 		input []string
 		body  bool
 	}{"no Input": {nil, false}, "an Input": {[]string{"carrier"}, true}} {
-		r := model.Resource{Name: "job", Plural: "jobs", Fields: fields, Moves: []model.Move{{Name: "go", Field: "state", To: "done", From: []string{"new"}, Input: c.input}}}
+		r := model.Resource{Name: "job", Plural: "jobs", Fields: fields, Actions: []model.Action{{Name: "go", Field: "state", To: "done", From: []string{"new"}, Input: c.input}}}
 		got, err := OpenAPI(model.Link([]model.Resource{r}))
 		if err != nil {
 			t.Fatal(err)

@@ -53,7 +53,7 @@ func TestDocumentJudgeKeepsMovesUnderCoreName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cat.Resources["api_key"].Moves; len(got) != 1 {
+	if got := cat.Resources["api_key"].Actions; len(got) != 1 {
 		t.Fatalf("moves of api_key: %v", got)
 	}
 }

@@ -29,7 +29,7 @@ var guardRes = model.Resource{Name: "g", Fields: []model.Field{
 	{Name: "effin", Type: model.Int, Optional: true},
 	{Name: "doc", Type: model.File, Optional: true},
 	{Name: "note", Type: model.String, Optional: true},
-}, Moves: []model.Move{
+}, Actions: []model.Action{
 	{Name: "pay", Field: "status", To: "paid", From: []string{"open"}},
 	{Name: "shut", Field: "status", To: "shut", From: []string{"paid"}},
 	{Name: "go", Field: "stage", To: "b", From: []string{"a"}},

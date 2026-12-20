@@ -8,10 +8,10 @@ import "slices"
 // The vocabulary of the rules of a resource: the actions a policy row names and the fields a Where accepts, read from the code that
 // checks them, never from a second list.
 
-// Actions are the names a policy row may use for an operation of r: the name of every catalogue row, and "read" for a get and a
+// ActionVocab are the names a policy row may use for an operation of r: the name of every catalogue row, and "read" for a get and a
 // list together. A Private resource has no operation: its rows name the delete its parents' cascade judges and the erase of retention, and
 // nothing else (no read: none of its records is ever shown).
-func (r Resource) Actions() []string {
+func (r Resource) ActionVocab() []string {
 	if r.Private {
 		return []string{string(OpDelete), string(OpErase)}
 	}

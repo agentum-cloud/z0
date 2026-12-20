@@ -120,7 +120,7 @@ func TestPauseWhileWaiting(t *testing.T) {
 		if ws := w.waits(run); len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || w.effects() != 1 {
 			t.Errorf("the wait %v, %d effects", ws, w.effects())
 		}
-		if got := moves(); got[fl.MoveResume] != 1 || got[fl.MovePause] != 0 { // a resume leaves one row to drive the run from; a pause leaves none
+		if got := moves(); got[fl.ActionResume] != 1 || got[fl.ActionPause] != 0 { // a resume leaves one row to drive the run from; a pause leaves none
 			t.Errorf("the rows of the moves: %v", got)
 		}
 	})

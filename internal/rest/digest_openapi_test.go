@@ -42,7 +42,7 @@ func TestOpenAPIListsGeneratedForADigestOrHint(t *testing.T) {
 func TestOpenAPIListsImmutableForAnOnlyInput(t *testing.T) {
 	t.Parallel()
 	r := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "text", Type: model.String}, {Name: "memo", Type: model.String}},
-		Moves: []model.Move{{Name: "remark", Input: []string{"memo"}}}}
+		Actions: []model.Action{{Name: "remark", Input: []string{"memo"}}}}
 	only := r
 	only.Only = map[string]string{"remark": "h"}
 	patch := r

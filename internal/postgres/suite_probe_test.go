@@ -438,7 +438,7 @@ func runProbeMemo(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 func runProbeExists(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{
 		{Name: "status", Type: model.String, MaxLength: 5, Enum: []string{"a", "b", "c"}, Default: "a", Filter: true},
-	}, Moves: []model.Move{
+	}, Actions: []model.Action{
 		{Name: "mab", Field: "status", To: "b", From: []string{"a"}},
 		{Name: "mac", Field: "status", To: "c", From: []string{"a"}},
 	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {

@@ -556,12 +556,12 @@ func (c config) overrideFault(d routeDecl, row catalogueRow) (out []string) {
 		fault("the ID is the operationId of %s %s: an override has the method and the path of its row", row.op.Method, want)
 	}
 	switch {
-	case row.op.Move == nil:
+	case row.op.Action == nil:
 		fault("the ID is the operationId of the %s of %s, which is no action: only an action of the plugin's Only may be served by a route", row.op.Name, row.res.Name)
 	case !slices.ContainsFunc(c.marks, func(m *handlerMark) bool {
-		return m.Name == d.plugin && slices.Contains(m.Only, Need{row.res.Name, Op(row.op.Move.Name)})
+		return m.Name == d.plugin && slices.Contains(m.Only, Need{row.res.Name, Op(row.op.Action.Name)})
 	}):
-		fault("the action %s of %s is not in the Only of the plugin's Handler: only its owner may serve it", row.op.Move.Name, row.res.Name)
+		fault("the action %s of %s is not in the Only of the plugin's Handler: only its owner may serve it", row.op.Action.Name, row.res.Name)
 	}
 	if d.Public || d.Authorization || d.CrossOrigin || d.CrossSite {
 		fault("an override is behind the token: it is neither Public nor Authorization nor CrossOrigin nor CrossSite")

@@ -76,8 +76,8 @@ type Resource struct {
 	// (set by EnableOutbox; Link keeps it). Without one the engine touches no outbox: an app with no handler has no
 	// table and pays nothing.
 	Outbox []OutboxHandler
-	// Moves are the named steps of the Enum fields of the resource (see Move).
-	Moves []Move
+	// Actions are the named steps of the Enum fields of the resource (see Move).
+	Actions []Action
 	// Queries are the read-only operations of the resource on one live record (core's evaluate of decision): each is a row of the catalogue.
 	Reads []ReadOp
 	// Writers says the table keeps the distinct actors that wrote the record, or a Part child of it, in the column WritersField.
@@ -382,12 +382,12 @@ func (r Resource) check() (ps []*Problem) {
 		}
 	}
 	ps = append(ps, r.checkUniques()...)
-	moves := r.checkMoves()
+	moves := r.checkActions()
 	ps = append(ps, moves...)
 	if len(moves) == 0 { // a bad move is told once: its catalogue row is not the scope's fault
 		ps = append(ps, r.checkScopes()...)
 	}
-	if _, digest := r.DigestField(); r.Immutable && !r.ReadOnly && (len(r.Moves) > 0 || digest) { // the one write of either is a patch, which Changes refuses (a Private one: privateProblems)
+	if _, digest := r.DigestField(); r.Immutable && !r.ReadOnly && (len(r.Actions) > 0 || digest) { // the one write of either is a patch, which Changes refuses (a Private one: privateProblems)
 		ps = append(ps, bad(r.Name, "", "resource %q is Immutable: a record of it is created and deleted, never changed, so it can declare no action and no Digest field (their one write is a patch)", r.Name))
 	}
 	if _, digest := r.DigestField(); r.ReadOnly && (r.Hook != nil || r.Writers || len(r.FileFields()) > 0 || digest) { // a view nothing writes: a Hook, the writers, a file and a key's value have no write to belong to
@@ -606,7 +606,7 @@ func unstoredProblems(rs []Resource) (ps []*Problem) {
 		if u.Writers {
 			what = append(what, "Writers")
 		}
-		for _, m := range u.Moves {
+		for _, m := range u.Actions {
 			what = append(what, "action "+m.Name)
 		}
 		for _, r := range rs {
@@ -642,7 +642,7 @@ func privateProblems(rs []Resource) (ps []*Problem) {
 			}
 		}
 		add(p.Hook != nil, "a Hook")
-		for _, m := range p.Moves {
+		for _, m := range p.Actions {
 			what = append(what, "action "+m.Name)
 		}
 		add(len(p.Scopes) > 0, "Scopes()")

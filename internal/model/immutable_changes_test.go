@@ -19,12 +19,12 @@ func TestTheCatalogueAndChangesAgreeOnAnImmutableResource(t *testing.T) {
 	for name, r := range map[string]Resource{
 		"a plain one":                {Name: "doc", Plural: "docs", Fields: []Field{state}},
 		"an Immutable one":           {Name: "doc", Plural: "docs", Fields: []Field{state}, Immutable: true},
-		"an Immutable one with both": {Name: "doc", Plural: "docs", Fields: []Field{state, key}, Immutable: true, Moves: []Move{{Name: "go", Field: "s", To: "b", From: []string{"a"}}}},
+		"an Immutable one with both": {Name: "doc", Plural: "docs", Fields: []Field{state, key}, Immutable: true, Actions: []Action{{Name: "go", Field: "s", To: "b", From: []string{"a"}}}},
 	} {
 		listed := map[Op]bool{}
 		for _, o := range Catalogue(r) {
 			listed[o.Op] = true
-			if o.Move != nil && !r.Changes(OpPatch) {
+			if o.Action != nil && !r.Changes(OpPatch) {
 				t.Errorf("%s: the catalogue lists the action %s of an Immutable resource", name, o.Name)
 			}
 		}
@@ -47,10 +47,10 @@ func TestAnImmutableResourceWithAnActionOrADigestIsRefused(t *testing.T) {
 		r    Resource
 		want bool
 	}{
-		"an action":      {Resource{Name: "doc", Plural: "docs", Fields: []Field{state}, Moves: []Move{{Name: "go", Field: "s", To: "b", From: []string{"a"}}}, Immutable: true}, true},
+		"an action":      {Resource{Name: "doc", Plural: "docs", Fields: []Field{state}, Actions: []Action{{Name: "go", Field: "s", To: "b", From: []string{"a"}}}, Immutable: true}, true},
 		"a Digest":       {Resource{Name: "doc", Plural: "docs", Fields: []Field{{Name: "k", Type: String, MaxLength: 64, Digest: true}}, Immutable: true}, true},
 		"neither":        {Resource{Name: "doc", Plural: "docs", Fields: []Field{state}, Immutable: true}, false},
-		"an action, not": {Resource{Name: "doc", Plural: "docs", Fields: []Field{state}, Moves: []Move{{Name: "go", Field: "s", To: "b", From: []string{"a"}}}}, false},
+		"an action, not": {Resource{Name: "doc", Plural: "docs", Fields: []Field{state}, Actions: []Action{{Name: "go", Field: "s", To: "b", From: []string{"a"}}}}, false},
 	} {
 		got := strings.Contains(fmt.Sprint(c.r.check()), "is Immutable: a record of it is created and deleted")
 		if got != c.want {

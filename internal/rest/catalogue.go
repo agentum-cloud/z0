@@ -48,8 +48,8 @@ func Nodes(rs []model.Resource) (map[string]Node, error) {
 				in = comps[r.Name+"_create"]
 			case model.BodyPatch:
 				in = comps[r.Name+"_patch"]
-			case model.BodyMove:
-				in = model.MoveSchema(r, *op.Move)
+			case model.BodyAction:
+				in = model.ActionSchema(r, *op.Action)
 			case model.BodyRead:
 				in = op.Read.Body
 			}
@@ -150,7 +150,7 @@ func pageSchema(item any) obj {
 }
 
 // resourceDoc is what the catalogue says of a resource besides its operations: the names of a policy row and of a Where. Every
-// member is read from the code that checks it ([model.Resource.Actions], Vocabulary).
+// member is read from the code that checks it ([model.Resource.ActionVocab], Vocabulary).
 type resourceDoc struct {
 	Name    string             `json:"name"`
 	Actions []string           `json:"actions"` // the names a policy row uses: every operation, and "read" for a get and a list together
@@ -216,7 +216,7 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 			}
 			for _, r := range rs {
 				if !byName || r.Name == name {
-					doc.Resources = append(doc.Resources, resourceDoc{r.Name, r.Actions(), r.Vocabulary()})
+					doc.Resources = append(doc.Resources, resourceDoc{r.Name, r.ActionVocab(), r.Vocabulary()})
 				}
 			}
 		}

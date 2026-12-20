@@ -142,7 +142,7 @@ func PrepareBody(r model.Resource, kind model.BodyKind, rec model.Record) error 
 	switch kind {
 	case model.BodyCreate:
 		return PrepareCreate(r, rec, false)
-	case model.BodyPatch, model.BodyMove:
+	case model.BodyPatch, model.BodyAction:
 		return Prepare(r, rec, true) // a patch is checked after it is merged
 	}
 	return PrepareReplace(r, rec)
@@ -150,7 +150,7 @@ func PrepareBody(r model.Resource, kind model.BodyKind, rec model.Record) error 
 
 // checkImmutable judges two kinds of field: it is the fault of a write that gives an Immutable field of r (code immutable), or a Strict
 // field no action sets (StrictIn, code action_refused), other than open another value than old has (SameValue over the field's type;
-// none is the same as none). open is the Input of the action the route names (namedInput), never a derived one's. checkMoves asks it on
+// none is the same as none). open is the Input of the action the route names (namedInput), never a derived one's. checkActions asks it on
 // the record the engine ends with, after the hook, the rule and the version, so a body, a merge, a hook and a Hook's own write are all
 // held to it, and a caller the rule refuses learns nothing of the stored value. effectFault asks it of its view too.
 // Law: Actions.strict_any_by_action
@@ -160,7 +160,7 @@ func checkImmutable(r model.Resource, old, rec model.Record, open []string) erro
 		switch strict := r.StrictIn(f); {
 		case !f.Immutable && !strict, slices.Contains(open, f.Name), model.SameValue(f, old[f.Name], rec[f.Name]):
 		case strict:
-			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeMoveRefused, Detail: fmt.Sprintf("field %q is Strict: only an action whose Input holds it changes it, by its route", f.Name)})
+			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeActionRefused, Detail: fmt.Sprintf("field %q is Strict: only an action whose Input holds it changes it, by its route", f.Name)})
 		default:
 			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeImmutable, Detail: fmt.Sprintf("field %q cannot be changed after the record is created", f.Name)})
 		}
@@ -173,7 +173,7 @@ func checkImmutable(r model.Resource, old, rec model.Record, open []string) erro
 
 // checkGenerated is the fault of a body that names a Generated or HookSet field of r: on a create (old nil) with any value, else with
 // a value other than old's (a replace may repeat what a get showed). The body is the client's: PrepareCreate asks it before the defaults go in,
-// checkMoves (its guard) after the rule and the version (a replace and a patch ask madeFaults first, and a field the caller's mask hides is
+// checkActions (its guard) after the rule and the version (a replace and a patch ask madeFaults first, and a field the caller's mask hides is
 // outside the write), and the activate and the regenerate, whose body names no such field, with old nil.
 func checkGenerated(r model.Resource, old, body model.Record) error {
 	errs := madeFaults(r, body)

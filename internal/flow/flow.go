@@ -96,11 +96,11 @@ const (
 // The moves of a run an operator makes that the driver goes on from: it drives the run again after them. Pause is no such move (a paused run is
 // left as it is); it is named for the time it writes. Settle says what became of a step whose outcome is unknown, and leaves the run an incident.
 const (
-	MoveRetry      = "retry"
-	MoveCompensate = "compensate"
-	MoveResume     = "resume"
-	MovePause      = "pause"
-	MoveSettle     = "settle"
+	ActionRetry      = "retry"
+	ActionCompensate = "compensate"
+	ActionResume     = "resume"
+	ActionPause      = "pause"
+	ActionSettle     = "settle"
 )
 
 // SettledKey is the field of a run that is the Input of settle: the claim of a person who looked at the target, {"node", "landed", "outputs"}.
@@ -134,11 +134,11 @@ func (s Sending) Landing() time.Duration { return 2 * s.Deadline }
 // left) says the step landed, after which the driver itself moves the run on by retry. A settle that did not land leaves the run to a person.
 // Law: FlowSettle.settle_landed_continues
 func Drives(move string, run map[string]any) bool {
-	if move == MoveSettle {
+	if move == ActionSettle {
 		c, _ := run[SettledKey].(map[string]any)
 		return c["landed"] == true
 	}
-	return move == MoveRetry || move == MoveCompensate || move == MoveResume
+	return move == ActionRetry || move == ActionCompensate || move == ActionResume
 }
 
 // The kinds of key a run's token carries (claim key): a forward call (the key run:step:try) and, for compensation, an undo.

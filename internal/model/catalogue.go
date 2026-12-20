@@ -43,7 +43,7 @@ const (
 	BodyCreate          // the fields of a record, and the id it may choose
 	BodyRecord          // the fields of a record
 	BodyPatch           // a JSON Merge Patch of them
-	BodyMove            // an object of the input fields of a move (and the field it ends in, for a MoveAny)
+	BodyAction          // an object of the input fields of a move (and the field it ends in, for a MoveAny)
 	BodyBatch           // a list of operations
 	BodyFile            // the raw bytes of a file (an upload)
 	BodyRead            // the object a ReadOp reads
@@ -157,7 +157,7 @@ type Operation struct {
 	Returns    bool // with z0 Hypermedia it answers 200 with the record, where plain JSON answers 204
 	Hooked     bool // the Hook of the resource runs on its record: a refusal is a 422
 	Outcomes   []Outcome
-	Move       *Move   // the move this row is, nil for any other
+	Action     *Action // the move this row is, nil for any other
 	Read       *ReadOp // the read-only operation this row is, nil for any other
 	Field      string  // for an upload: the File field it is for
 	Inline     bool    // for the read of a File field: the open, which shows the bytes inline (and only a raster), not the download
@@ -190,20 +190,20 @@ func Catalogue(r Resource) []Operation {
 		return nil
 	}
 	rows := table(r)
-	var moves []Move // an action and the activate are patches: an Immutable resource has none (Changes); a ReadOnly one keeps its moves, which a module serves
+	var moves []Action // an action and the activate are patches: an Immutable resource has none (Changes); a ReadOnly one keeps its moves, which a module serves
 	if r.Changes(OpPatch) || r.ReadOnly {
-		moves = r.Moves
-		if _, digest := r.DigestField(); digest && !slices.ContainsFunc(moves, func(m Move) bool { return m.Name == ActivateMove }) {
-			moves = append(slices.Clone(moves), Move{Name: ActivateMove}) // the core move of a Digest resource: it makes the value of a pending record
+		moves = r.Actions
+		if _, digest := r.DigestField(); digest && !slices.ContainsFunc(moves, func(m Action) bool { return m.Name == ActivateAction }) {
+			moves = append(slices.Clone(moves), Action{Name: ActivateAction}) // the core move of a Digest resource: it makes the value of a pending record
 		}
 		if d, digest := r.DigestField(); digest {
-			if _, rotates := r.PreviousField(d); rotates && !slices.ContainsFunc(moves, func(m Move) bool { return m.Name == RegenerateMove }) {
-				moves = append(slices.Clone(moves), Move{Name: RegenerateMove}) // the core move of a Digest with a previous digest: a new value, the old one open for a window
+			if _, rotates := r.PreviousField(d); rotates && !slices.ContainsFunc(moves, func(m Action) bool { return m.Name == RegenerateAction }) {
+				moves = append(slices.Clone(moves), Action{Name: RegenerateAction}) // the core move of a Digest with a previous digest: a new value, the old one open for a window
 			}
 		}
 	}
 	for _, m := range moves {
-		rows = append(rows, moveRow(r, m))
+		rows = append(rows, actionRow(r, m))
 	}
 	for _, q := range r.Reads {
 		rows = append(rows, Operation{
@@ -218,10 +218,10 @@ func Catalogue(r Resource) []Operation {
 	for i, o := range rows {
 		move := ""
 		edge := slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Type == Ref })
-		if o.Move != nil {
-			edge = slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Type == Ref && slices.Contains(o.Move.Input, f.Name) })
-			move = o.Move.Name
-			rows[i].From, rows[i].To = slices.Clone(o.Move.From), o.Move.To
+		if o.Action != nil {
+			edge = slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Type == Ref && slices.Contains(o.Action.Input, f.Name) })
+			move = o.Action.Name
+			rows[i].From, rows[i].To = slices.Clone(o.Action.From), o.Action.To
 		}
 		if o.Read != nil || o.Field != "" { // a Read, and an upload, a download or an open: the row's own name
 			move = o.Name
@@ -238,7 +238,7 @@ func (op *Operation) describe(r Resource, edge bool) {
 	if op.Writes || op.Body == BodyFile { // an upload writes a file, not a record: it is no row of a batch
 		op.Effect = EffectWrite
 	}
-	if op.Move != nil && op.Move.HighImpact || op.Move == nil && (op.Name == string(OpDelete) || op.Name == string(OpErase)) && slices.Contains(r.HighImpact, OpDelete) { // an erase is the last half of a delete: never easier
+	if op.Action != nil && op.Action.HighImpact || op.Action == nil && (op.Name == string(OpDelete) || op.Name == string(OpErase)) && slices.Contains(r.HighImpact, OpDelete) { // an erase is the last half of a delete: never easier
 		op.Effect = EffectHighImpact
 	}
 	var codes []string
@@ -259,7 +259,7 @@ func (op *Operation) describe(r Resource, edge bool) {
 	add(op.Version, "precondition_failed", "precondition_required")
 	add(op.Version || op.Idempotent, "invalid_header")
 	add(op.Idempotent, "key_reused")
-	add(edge && (op.Body == BodyCreate || op.Body == BodyRecord || op.Body == BodyPatch || op.Body == BodyMove), CodeUnknownReference)
+	add(edge && (op.Body == BodyCreate || op.Body == BodyRecord || op.Body == BodyPatch || op.Body == BodyAction), CodeUnknownReference)
 	add(op.Hooked && r.Hook != nil, "hook_refused")                                                     // a resource with no Hook never answers it
 	add(op.Writes, "contention", "timeout", "outcome_unknown", "database_refused", CodeApprovalRefused) // the last: a write may cite an approval_request; "timeout": the first try outlasted the budget
 	add(op.Body == BodyFile, "invalid_body", "unsupported_media", "body_too_large", "contention", "timeout", "outcome_unknown", "forbidden", "undetermined", "insufficient_scope")
@@ -355,16 +355,16 @@ func BatchOperation(rs []Resource) Operation {
 	return op
 }
 
-// moveRow is the row of a declared move: POST /{id}/{name} on a live record, with If-Match, a body of the Input fields only (none
-// when the move has no input and does not end in a value of the body's choosing), and the write of engine.OpMove. Its Op stays patch
+// actionRow is the row of a declared move: POST /{id}/{name} on a live record, with If-Match, a body of the Input fields only (none
+// when the move has no input and does not end in a value of the body's choosing), and the write of engine.OpAction. Its Op stays patch
 // for the rule; the From check is the engine's, after the rule and the version.
-func moveRow(r Resource, m Move) Operation {
+func actionRow(r Resource, m Action) Operation {
 	body := BodyNone
-	if _, digest := r.DigestField(); len(m.Input) > 0 || m.Any || digest && (m.Name == ActivateMove || m.Name == RegenerateMove) {
-		body = BodyMove // the activate and regenerate of a Digest resource take no member, but read their body: one that names a field is refused
+	if _, digest := r.DigestField(); len(m.Input) > 0 || m.Any || digest && (m.Name == ActivateAction || m.Name == RegenerateAction) {
+		body = BodyAction // the activate and regenerate of a Digest resource take no member, but read their body: one that names a field is refused
 	}
 	return Operation{
-		Name: m.Name, Op: OpPatch, ID: m.ID(r), Method: "POST", Path: "/{id}/" + m.Name, Summary: words(m.ID(r)), On: OnRecord, Move: &m,
+		Name: m.Name, Op: OpPatch, ID: m.ID(r), Method: "POST", Path: "/{id}/" + m.Name, Summary: words(m.ID(r)), On: OnRecord, Action: &m,
 		Needs: StateLive, Writes: true, Body: body, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: m.Name, Version: true, Idempotent: true,
 		Outcomes: []Outcome{{400, "the body is not valid, or the record cannot take the action from where it is (action_refused)", Always, "invalid_record"}, {404, TextNotFound, Always, "not_found"}, {409, TextClash, IfUnique, "unique_conflict"}, {409, TextBusy, IfNotUnique, "contention"}},
 	}

@@ -38,7 +38,7 @@ func link(href string) map[string]any { return map[string]any{"href": href} }
 // bodyType is the media type of the body an operation takes, "" for none.
 func bodyType(b model.BodyKind) string {
 	switch b {
-	case model.BodyRecord, model.BodyCreate, model.BodyMove, model.BodyRead:
+	case model.BodyRecord, model.BodyCreate, model.BodyAction, model.BodyRead:
 		return "application/json"
 	case model.BodyPatch:
 		return "application/merge-patch+json"
@@ -83,18 +83,18 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	}
 	controls := map[string]any{}
 	for _, op := range h.ops {
-		if op.On != model.OnRecord || !op.Writes && op.Read == nil && !fileOffered(op, rec) || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Move != nil && op.Move.Field != "" && !op.Move.Offered(rec) || !h.shows(req, op, denied, id) {
+		if op.On != model.OnRecord || !op.Writes && op.Read == nil && !fileOffered(op, rec) || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Action != nil && op.Action.Field != "" && !op.Action.Offered(rec) || !h.shows(req, op, denied, id) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}
 		if t := bodyType(op.Body); t != "" {
 			c["type"] = t
 		}
-		if op.Move != nil && op.Body == model.BodyMove {
-			c["fields"] = h.fields(req, h.moveDocs[op.Move.Name])
+		if op.Action != nil && op.Body == model.BodyAction {
+			c["fields"] = h.fields(req, h.actionDocs[op.Action.Name])
 		}
-		if op.Move != nil && op.Move.Field != "" { // the field the move changes: the one _fields marks strict
-			c["sets"] = op.Move.Field
+		if op.Action != nil && op.Action.Field != "" { // the field the move changes: the one _fields marks strict
+			c["sets"] = op.Action.Field
 		}
 		if op.Version {
 			c["headers"] = map[string]any{"If-Match": etagOf(model.Version(rec), true)}

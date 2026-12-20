@@ -72,11 +72,11 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			// no route and no batch operation; still a peer, so a hook's question reaches it
 			continue
 		}
-		moveDocs := map[string][]map[string]any{}
-		for _, m := range r.Moves {
-			moveDocs[m.Name] = model.FieldDocs(r, plurals, model.MoveSchema(r, m))
+		actionDocs := map[string][]map[string]any{}
+		for _, m := range r.Actions {
+			actionDocs[m.Name] = model.FieldDocs(r, plurals, model.ActionSchema(r, m))
 		}
-		h := resourceHandler{r: r, ops: operations(r), store: store, files: o.files, base: o.basePath, plurals: plurals, createDocs: model.FieldDocs(r, plurals, model.CreateSchema(r)), replaceDocs: model.FieldDocs(r, plurals, model.ReplaceSchema(r)), moveDocs: moveDocs, searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers, outsideRead: o.outsideRead}
+		h := resourceHandler{r: r, ops: operations(r), store: store, files: o.files, base: o.basePath, plurals: plurals, createDocs: model.FieldDocs(r, plurals, model.CreateSchema(r)), replaceDocs: model.FieldDocs(r, plurals, model.ReplaceSchema(r)), actionDocs: actionDocs, searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers, outsideRead: o.outsideRead}
 		for _, p := range model.FilterParams(r) {
 			h.params[p.Name] = p
 		}
@@ -223,7 +223,7 @@ func (h resourceHandler) id(req *http.Request) string { return model.CanonicalID
 type resourceHandler struct {
 	createDocs  []map[string]any            // the _fields of the list: the fields of a create body, made once
 	replaceDocs []map[string]any            // the _fields of a record: the fields of a replace body
-	moveDocs    map[string][]map[string]any // the fields of the control of each move, by its name
+	actionDocs  map[string][]map[string]any // the fields of the control of each move, by its name
 	searchDocs  []map[string]any            // the fields of its search control
 	base        string                      // the base path option: what the proxy in front removed
 	plurals     map[string]string           // the plural of every resource, by name, for the links of edges
@@ -324,7 +324,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 		var body model.Record
 		var shown any // what the request asked for, with its Secret values cut, to tell the same request from another under one Idempotency-Key
 		if op.Body != model.BodyNone {
-			if op.Body == model.BodyMove && req.Header.Get("Content-Type") == "" && emptyBody(req) { // a move with nothing to input is posted with no body, of any framing
+			if op.Body == model.BodyAction && req.Header.Get("Content-Type") == "" && emptyBody(req) { // a move with nothing to input is posted with no body, of any framing
 				body = model.Record{}
 			} else if b, ok := readObject(w, req, maxBody); !ok {
 				return
@@ -332,7 +332,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 				body = b
 			}
 			if err := engine.PrepareBody(h.r, op.Body, body); err != nil {
-				if _, invalid := errors.AsType[*engine.Invalid](err); invalid || op.Body != model.BodyPatch && op.Body != model.BodyMove { // a patch is not checked here: another fault of Prepare is the server's to classify
+				if _, invalid := errors.AsType[*engine.Invalid](err); invalid || op.Body != model.BodyPatch && op.Body != model.BodyAction { // a patch is not checked here: another fault of Prepare is the server's to classify
 					problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
 				} else {
 					h.fail(w, req, err)
@@ -340,7 +340,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 				return
 			}
 			shown = hideSecrets(h.r, body) // the members of a move are inputs, which are fields of the resource
-		} else if op.Move != nil && !emptyBody(req) { // a move with no Input takes no member: a body that names one is refused, not ignored
+		} else if op.Action != nil && !emptyBody(req) { // a move with no Input takes no member: a body that names one is refused, not ignored
 			extra, ok := readObject(w, req, maxBody)
 			if !ok {
 				return

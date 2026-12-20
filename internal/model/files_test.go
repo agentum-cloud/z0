@@ -66,13 +66,13 @@ func TestFileWordsAreKeptFromMovesOnlyWithAFileField(t *testing.T) {
 	status := Field{Name: "status", Type: String, Enum: []string{"new", "done"}, Default: "new"}
 	file := Field{Name: "receipt", Type: File, Optional: true, Generated: true, MaxSize: 1, Accept: []string{"image/png"}}
 	for _, word := range []string{"upload", "download", "open"} {
-		move := Move{Name: word, Field: "status", To: "done", From: []string{"new"}}
-		with := Resource{Name: "claim", Plural: "claims", Fields: []Field{status, file}, Moves: []Move{move}}
-		if ps := with.checkMoves(); len(ps) != 1 || !strings.Contains(ps[0].Msg, "File field") {
+		move := Action{Name: word, Field: "status", To: "done", From: []string{"new"}}
+		with := Resource{Name: "claim", Plural: "claims", Fields: []Field{status, file}, Actions: []Action{move}}
+		if ps := with.checkActions(); len(ps) != 1 || !strings.Contains(ps[0].Msg, "File field") {
 			t.Errorf("%s with a File field: %v", word, ps)
 		}
-		without := Resource{Name: "claim", Plural: "claims", Fields: []Field{status}, Moves: []Move{move}}
-		if ps := without.checkMoves(); len(ps) != 0 {
+		without := Resource{Name: "claim", Plural: "claims", Fields: []Field{status}, Actions: []Action{move}}
+		if ps := without.checkActions(); len(ps) != 0 {
 			t.Errorf("%s without a File field: %v", word, ps)
 		}
 	}

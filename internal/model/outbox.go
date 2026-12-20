@@ -123,7 +123,7 @@ type Event struct {
 }
 
 // Type is the CloudEvents type: the resource and the move the write was, else its operation. It names one pair: a resource
-// name has no ".", and no move may take the name of an Op (ReservedMoves).
+// name has no ".", and no move may take the name of an Op (ReservedActions).
 func (e Event) Type() string { return e.Resource + "." + cmp.Or(e.Action, string(e.Op)) }
 
 // UnmarshalJSON refuses: the default decoder would match "id" to ID and fill nothing else, with no error.

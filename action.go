@@ -27,7 +27,7 @@ import (
 //		}
 //	}
 type Action struct {
-	m   model.Move
+	m   model.Action
 	bad string // what is wrong with the Comment, "" for nothing: reported when the schema is read
 }
 
@@ -35,7 +35,7 @@ type Action struct {
 func (m Action) Target() (name, field, to string) { return m.m.Name, m.m.Field, m.m.To }
 
 // Act is the action name; [Action.Sets] says what it changes.
-func Act(name string) Action { return Action{m: model.Move{Name: name}} }
+func Act(name string) Action { return Action{m: model.Action{Name: name}} }
 
 // Sets makes the action set the Enum field to the value to, from the values [Action.From] names. With no value the action goes from
 // any value to the one the body gives in field: it is declared, named and advertised, and the Rule decides who may make it.
@@ -92,8 +92,8 @@ func commentProblem(text string) string {
 	return ""
 }
 
-// moves are the actions a schema declares, as the engine holds them.
-func moves(v any, resource string, w where) (out []model.Move, errs []error) {
+// actions are the actions a schema declares, as the engine holds them.
+func actions(v any, resource string, w where) (out []model.Action, errs []error) {
 	k, ok := v.(interface{ Actions() []Action })
 	if !ok {
 		return nil, nil // the wrong-signature fault is a row of optionalMethods

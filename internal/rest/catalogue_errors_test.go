@@ -26,7 +26,7 @@ import (
 func TestEveryCatalogueErrorIsAProblemCode(t *testing.T) {
 	t.Parallel()
 	rows := append(model.Catalogue(order), model.BatchOperation(newPbWorld(t).rs))
-	rows = append(rows, model.Catalogue(model.Resource{Name: "job", Plural: "jobs", Moves: []model.Move{{Name: "go", Field: "s", To: "x"}}})...)
+	rows = append(rows, model.Catalogue(model.Resource{Name: "job", Plural: "jobs", Actions: []model.Action{{Name: "go", Field: "s", To: "x"}}})...)
 	for _, o := range rows {
 		for _, c := range o.Errors {
 			if !slices.Contains(problemCodes, c) {
@@ -91,7 +91,7 @@ func newPbWorld(t *testing.T) *pbWorld {
 			{Name: "client_id", Type: model.Ref, Target: "client"},
 			{Name: "status", Type: model.String, Enum: []string{"new", "paid", "closed"}, Default: "new", Strict: true},
 			{Name: "note", Type: model.String, Optional: true}},
-			Moves: []model.Move{{Name: "pay", Field: "status", To: "paid", From: []string{"new"}, Input: []string{"note"}}, // a move with a body, and one without
+			Actions: []model.Action{{Name: "pay", Field: "status", To: "paid", From: []string{"new"}, Input: []string{"note"}}, // a move with a body, and one without
 				{Name: "close", Field: "status", To: "closed", From: []string{"new"}}}},
 		{Name: "tag", Plural: "tags", Policy: rule, Fields: []model.Field{{Name: "label", Type: model.String, MaxLength: 50}}}, // no Hook, no edge
 	}
@@ -180,7 +180,7 @@ func (w *pbWorld) good(res string, row model.Operation, v int) pbReq {
 		q.body = body("u")
 	case model.BodyPatch:
 		q.body = body("p")
-	case model.BodyMove:
+	case model.BodyAction:
 		q.body = `{"note":"m"}`
 	}
 	if row.Version {
@@ -249,7 +249,7 @@ func (w *pbWorld) probe(res string, row model.Operation, code string) *httptest.
 		}
 		q.path = "/clients/" + w.ids["client"][0]
 	case "invalid_record":
-		if row.Move != nil && row.Body == model.BodyNone { // the second step from the same state
+		if row.Action != nil && row.Body == model.BodyNone { // the second step from the same state
 			q.hdr["If-Match"] = w.run(q).Header().Get("ETag")
 		} else {
 			q.body = `{"bogus":1}`
@@ -337,7 +337,7 @@ func possible(res string, row model.Operation, code string) bool {
 	case "referenced":
 		return (row.Name == "delete" || row.Name == "erase") && res == "client"
 	case "invalid_record":
-		return row.Body != model.BodyNone || row.Move != nil
+		return row.Body != model.BodyNone || row.Action != nil
 	case "unknown_reference":
 		return res == "deal" && (row.Body == model.BodyCreate || row.Body == model.BodyRecord || row.Body == model.BodyPatch)
 	case "unique_conflict":

@@ -78,9 +78,9 @@ func TestCompensateRefusedOverAnOpenRow(t *testing.T) {
 	for _, rows := range [][]map[string]any{{unknownRow()}, {sentActive()}, {undoSent()}} {
 		queued := 0
 		ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: &txReader{rows: rows}, Step: func(string, string, map[string]any) error { queued++; return nil }})
-		req := model.Request{Op: model.OpPatch, Action: MoveCompensate, Old: map[string]any{"id": "r", "status": RunIncident, "try": json.Number("2")}}
+		req := model.Request{Op: model.OpPatch, Action: ActionCompensate, Old: map[string]any{"id": "r", "status": RunIncident, "try": json.Number("2")}}
 		rec := map[string]any{"status": RunCompensating, "try": json.Number("2")}
-		if err := moveRun(ctx, req, rec, func() Sending { return Sending{} }, Ops{}, nil); codeOf(err) != OutcomeUnknown || queued != 0 || rec["try"] != json.Number("2") {
+		if err := actionRun(ctx, req, rec, func() Sending { return Sending{} }, Ops{}, nil); codeOf(err) != OutcomeUnknown || queued != 0 || rec["try"] != json.Number("2") {
 			t.Errorf("compensate over %v: %v, %d writes, try %v", rows[0]["node"], err, queued, rec["try"])
 		}
 	}
@@ -172,7 +172,7 @@ func TestSettleRun(t *testing.T) {
 		{"in flight", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{unknownRow()}, t0.Add(landing - time.Nanosecond), "in_flight", nil, ""},
 	} {
 		ctx, q := settleCtx(settleDef, c.rows, c.now)
-		req := model.Request{Action: MoveSettle, Old: map[string]any{"id": "r", "status": c.status, "flow_version_id": "v", "try": json.Number("2"), "input": map[string]any{"pid": "p1"}}}
+		req := model.Request{Action: ActionSettle, Old: map[string]any{"id": "r", "status": c.status, "flow_version_id": "v", "try": json.Number("2"), "input": map[string]any{"pid": "p1"}}}
 		rec := map[string]any{SettledKey: c.claim}
 		err := settleRun(ctx, req, rec, landing, settleOps, payouts)
 		if got := codeOf(err); got != c.code || c.code == "" && err != nil {
@@ -298,7 +298,7 @@ func jsonEq(a, b any) bool {
 func TestSettledStep(t *testing.T) {
 	t.Parallel()
 	now := t0.Add(time.Hour)
-	outer := &model.Request{Action: MoveSettle, Actor: "ann", Kind: model.KindPerson, Via: "bot", Old: map[string]any{"id": "r"}}
+	outer := &model.Request{Action: ActionSettle, Actor: "ann", Kind: model.KindPerson, Via: "bot", Old: map[string]any{"id": "r"}}
 	landed := func(m map[string]any) map[string]any {
 		r := unknownRow()
 		r["status"], r["outcome"] = StepCompleted, map[string]any{"ok": map[string]any{}}
@@ -330,8 +330,8 @@ func TestSettledStep(t *testing.T) {
 		{"landed", model.OpPatch, outer, unknownRow(), landed(nil), ""},
 		{"an active row sent", model.OpPatch, outer, sentActive, notLanded, ""},
 		{"not landed", model.OpUpdate, outer, unknownRow(), notLanded, ""},
-		{"another move", model.OpPatch, &model.Request{Action: MoveRetry, Old: map[string]any{"id": "r"}}, unknownRow(), landed(nil), "not_settle"},
-		{"another run", model.OpPatch, &model.Request{Action: MoveSettle, Old: map[string]any{"id": "q"}}, unknownRow(), landed(nil), "not_settle"},
+		{"another move", model.OpPatch, &model.Request{Action: ActionRetry, Old: map[string]any{"id": "r"}}, unknownRow(), landed(nil), "not_settle"},
+		{"another run", model.OpPatch, &model.Request{Action: ActionSettle, Old: map[string]any{"id": "q"}}, unknownRow(), landed(nil), "not_settle"},
 		{"a create", model.OpCreate, outer, unknownRow(), landed(nil), "not_settle"},
 		{"settled already", model.OpPatch, outer, known, landed(nil), "not_unknown"},
 		{"active", model.OpPatch, outer, active, landed(nil), "not_unknown"},
@@ -353,7 +353,7 @@ func TestSettledStep(t *testing.T) {
 	}
 	rec := landed(nil) // a principal with no agent: no via
 	if err := settledStep(model.WithHooked(context.Background(), &model.Hooked{Reader: &txReader{now: now}}),
-		model.Request{Op: model.OpPatch, Outer: &model.Request{Action: MoveSettle, Actor: "ann", Old: map[string]any{"id": "r"}}, Old: unknownRow()}, rec); err != nil || rec[SettledViaKey] != nil || rec[SettledKindKey] != nil {
+		model.Request{Op: model.OpPatch, Outer: &model.Request{Action: ActionSettle, Actor: "ann", Old: map[string]any{"id": "r"}}, Old: unknownRow()}, rec); err != nil || rec[SettledViaKey] != nil || rec[SettledKindKey] != nil {
 		t.Errorf("no via, no kind: %v %v %v", err, rec[SettledViaKey], rec[SettledKindKey])
 	}
 }
@@ -477,7 +477,7 @@ func TestTheHooksOfTheFlowResources(t *testing.T) {
 	}
 	step := out[3].Hook
 	ctx := model.WithStep(model.WithHooked(context.Background(), &model.Hooked{Reader: &txReader{now: t0}}), true)
-	req := model.MarkStep(ctx, model.Request{Op: model.OpPatch, Outer: &model.Request{Action: MoveSettle, Old: map[string]any{"id": "r"}}, Old: map[string]any{"flow_run_id": "r", "status": StepCompleted}})
+	req := model.MarkStep(ctx, model.Request{Op: model.OpPatch, Outer: &model.Request{Action: ActionSettle, Old: map[string]any{"id": "r"}}, Old: map[string]any{"flow_run_id": "r", "status": StepCompleted}})
 	if err := step(ctx, req, map[string]any{"flow_run_id": "r", "status": StepCompleted}); codeOf(err) != "not_unknown" {
 		t.Errorf("a settle's write of a step that is not unknown: %v, want not_unknown", err)
 	}

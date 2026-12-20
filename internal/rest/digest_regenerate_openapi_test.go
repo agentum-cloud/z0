@@ -25,7 +25,7 @@ func TestTheCatalogueAndOpenAPIOfAPreviousDigest(t *testing.T) {
 	plain := model.Resource{Name: "key", Plural: "keys", Fields: []model.Field{name, token}}
 	find := func(r model.Resource) *model.Operation {
 		for _, o := range model.Catalogue(r) {
-			if o.Name == model.RegenerateMove {
+			if o.Name == model.RegenerateAction {
 				return &o
 			}
 		}
@@ -38,7 +38,7 @@ func TestTheCatalogueAndOpenAPIOfAPreviousDigest(t *testing.T) {
 	if row == nil {
 		t.Fatalf("a Digest field with a previous digest has no regenerate row")
 	}
-	if row.Scope != "keys:regenerate" || row.Body != model.BodyMove || !row.Version || row.Path != "/{id}/regenerate" || row.Method != "POST" {
+	if row.Scope != "keys:regenerate" || row.Body != model.BodyAction || !row.Version || row.Path != "/{id}/regenerate" || row.Method != "POST" {
 		t.Errorf("the regenerate row is %+v, want scope keys:regenerate, a body that takes no member, If-Match, POST /{id}/regenerate", *row)
 	}
 	doc, err := OpenAPI(model.Link([]model.Resource{rotating}))

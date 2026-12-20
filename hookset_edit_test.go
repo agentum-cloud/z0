@@ -170,7 +170,7 @@ func TestOnlyAPatchClaimGuardsTheEffectOfEveryAction(t *testing.T) {
 	_, o := plugHandler(Handler{Name: "tallies", Only: []Need{{"tally", OpPatch}}})
 	w := worldOf(t, postgresApp, []Interface{Tally{}}, o, asAnnUnlessOwner)
 	code, _, b := hdo(t, "POST", w.base+"/tallies", `{"stage":"closed"}`)
-	wantBad(t, "ann's create born closed", code, b, model.CodeMoveRefused)
+	wantBad(t, "ann's create born closed", code, b, model.CodeActionRefused)
 	code, _, b = hdo(t, "POST", w.base+"/tallies", `{"ref":"x"}`)
 	wantBad(t, "ann's create with ref", code, b, model.CodeImmutable)
 	if code, _, b := hdo(t, "POST", w.base+"/tallies", `{}`); code != 201 {

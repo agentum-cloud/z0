@@ -33,7 +33,7 @@ func formFixture() []model.Resource {
 			{Name: "carrier", Type: model.String},
 			{Name: "code", Type: model.String, Immutable: true},
 		},
-		Moves: []model.Move{{Name: "ship", Field: "state", To: "shipped", From: []string{"new"}, Input: []string{"carrier"}}}}}
+		Actions: []model.Action{{Name: "ship", Field: "state", To: "shipped", From: []string{"new"}, Input: []string{"carrier"}}}}}
 }
 
 // formNames is the names of the entries of a _fields that are required, and fails on an entry that is required and readOnly.
@@ -84,8 +84,8 @@ func TestTheFormOfEachControlIsItsOperationsSchema(t *testing.T) {
 			want["create"] = schemaNames(op)
 		case model.BodyRecord:
 			want["replace"] = schemaNames(op)
-		case model.BodyMove:
-			want[op.Move.Name] = schemaNames(op)
+		case model.BodyAction:
+			want[op.Action.Name] = schemaNames(op)
 		}
 	}
 	h, err := Handler(formFixture(), testdb.NewStore(t, formFixture()...))

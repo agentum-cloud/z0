@@ -212,7 +212,7 @@ func settledStep(ctx context.Context, req model.Request, rec map[string]any) err
 	landed := rec["status"] == StepCompleted && len(o) == 1 && isOK && ok != nil
 	notLanded := rec["status"] == StepFailed && len(o) == 1 && len(no) == 1 && no["code"] == NotLanded
 	switch {
-	case outer.Action != MoveSettle || req.Op != model.OpPatch && req.Op != model.OpUpdate || versionlife.Str(req.Old, "flow_run_id") != versionlife.Str(outer.Old, "id"):
+	case outer.Action != ActionSettle || req.Op != model.OpPatch && req.Op != model.OpUpdate || versionlife.Str(req.Old, "flow_run_id") != versionlife.Str(outer.Old, "id"):
 		return model.FieldError{Field: "/status", Code: "not_settle", Detail: "a client writes a step only by the settle of its run"}
 	case !openRow(req.Old):
 		return model.FieldError{Field: "/status", Code: "not_unknown", Detail: "a step is settled once, from an unknown outcome"}

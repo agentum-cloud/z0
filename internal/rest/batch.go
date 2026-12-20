@@ -404,8 +404,8 @@ func batchRequestBody(rs []model.Resource) obj {
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_replace"}
 			case model.BodyPatch:
 				props["body"] = obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}
-			case model.BodyMove:
-				props["body"] = model.MoveSchema(r, *row.Move)
+			case model.BodyAction:
+				props["body"] = model.ActionSchema(r, *row.Action)
 			case model.BodyRead:
 				props["body"] = row.Read.Body
 			}

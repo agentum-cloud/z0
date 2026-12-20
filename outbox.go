@@ -160,7 +160,7 @@ func namedWrite(rs []model.Resource, h, member string, n Need, reads bool) error
 	if isWrite(n.Op) || reads && n.Op == OpGet {
 		return nil
 	}
-	if _, ok := rs[i].MoveByName(string(n.Op)); !ok {
+	if _, ok := rs[i].ActionByName(string(n.Op)); !ok {
 		return fmt.Errorf("WithHandler %q: the %s of %q names %q, which is neither a write operation nor an action of the resource", h, member, n.Resource, n.Op)
 	}
 	return nil
@@ -217,12 +217,12 @@ func (c config) handlerFault(rs []model.Resource) error {
 				draft.Only[string(k.Op)] = o
 			}
 		}
-		for _, m := range r.Moves {
+		for _, m := range r.Actions {
 			o, ok := draft.ActionOwner(m.Name)
 			if !ok {
 				continue
 			}
-			for _, m2 := range r.Moves {
+			for _, m2 := range r.Actions {
 				o2, _ := draft.ActionOwner(m2.Name)
 				switch {
 				case m2.Name == m.Name || o2 == o || o2 == model.CoreOwner: // a pair with core's action is said once, from core's side
@@ -301,7 +301,7 @@ func (c config) onlyClaims(rs []model.Resource) []onlyClaim {
 	var out []onlyClaim
 	for _, r := range rs {
 		if _, digest := r.DigestField(); digest {
-			out = append(out, onlyClaim{model.CoreOwner, Need{r.Name, Op(model.ActivateMove)}})
+			out = append(out, onlyClaim{model.CoreOwner, Need{r.Name, Op(model.ActivateAction)}})
 		}
 	}
 	for _, h := range c.marks {

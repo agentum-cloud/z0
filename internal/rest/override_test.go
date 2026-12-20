@@ -17,7 +17,7 @@ import (
 )
 
 func overrideJob() model.Resource {
-	return model.Resource{Name: "job", Plural: "jobs", Moves: []model.Move{{Name: "go", Field: "state", To: "done", From: []string{"new"}}},
+	return model.Resource{Name: "job", Plural: "jobs", Actions: []model.Action{{Name: "go", Field: "state", To: "done", From: []string{"new"}}},
 		Fields: []model.Field{{Name: "s", Type: model.String, MaxLength: 5, Optional: true}, {Name: "state", Type: model.String, Enum: []string{"new", "done"}, Default: "new", Strict: true}}}
 }
 

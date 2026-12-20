@@ -22,7 +22,7 @@ func runProbeAgrees(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{
 		{Name: "status", Type: model.String, MaxLength: 20, Enum: states, Default: "draft"},
 		{Name: "note", Type: model.String, MaxLength: 20, Optional: true},
-	}, Moves: []model.Move{
+	}, Actions: []model.Action{
 		{Name: "publish", Field: "status", To: "published", From: []string{"draft", "review"}},
 		{Name: "submit", Field: "status", To: "review", From: []string{"draft"}, Input: []string{"note"}},
 		{Name: "revert", Field: "status", To: "draft", From: []string{"review", "published"}},

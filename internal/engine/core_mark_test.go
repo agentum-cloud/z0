@@ -10,7 +10,7 @@ import (
 )
 
 // Go-must (Lean L5 routed, hook_write_not_routed, other_record_not_routed): the core bit comes from withActivate alone, names that
-// record alone, and a question (withoutChain) does not carry it; OpMove's withAction never sets it; Request.Handler stays empty.
+// record alone, and a question (withoutChain) does not carry it; OpAction's withAction never sets it; Request.Handler stays empty.
 func TestTheCoreBitNamesOneRecordAndIsCleared(t *testing.T) {
 	t.Parallel()
 	r := model.Resource{Name: "key"}
@@ -25,8 +25,8 @@ func TestTheCoreBitNamesOneRecordAndIsCleared(t *testing.T) {
 	if activating(withoutChain(ctx), r, k1) {
 		t.Error("a question keeps the core bit")
 	}
-	if activating(withAction(t.Context(), r, "k1", model.ActivateMove), r, k1) {
-		t.Error("OpMove's mark of the action activate is core's")
+	if activating(withAction(t.Context(), r, "k1", model.ActivateAction), r, k1) {
+		t.Error("OpAction's mark of the action activate is core's")
 	}
 	if h := request(ctx, r, model.OpPatch).Handler; h != "" {
 		t.Errorf("Request.Handler of core's activate is %q, want empty", h)

@@ -159,7 +159,7 @@ func (e *flowEngine) handler() Handler {
 			run := &flowRunner{e: e, ctx: ctx, api: e.tapped(api), id: ev.RecordID}
 			if ev.Resource == fl.ResRun {
 				switch {
-				case ev.Action == fl.MoveSettle: // a settle has a row only when its step landed (Match)
+				case ev.Action == fl.ActionSettle: // a settle has a row only when its step landed (Match)
 					return run.settled(ev)
 				case ev.Op != OpCreate && !fl.Drives(ev.Action, nil):
 					return nil
@@ -1004,10 +1004,10 @@ func callRequest(op model.Operation, res model.Resource, id string, body, old ma
 	switch {
 	case op.ID == fl.EvaluateID: // asked as the move evaluate on the decision, which changes nothing
 		r.Op, r.Action, r.Old, r.New = OpPatch, "evaluate", old, old
-	case op.Move != nil:
-		r.Action, r.Old, r.New = op.Move.Name, old, merged()
+	case op.Action != nil:
+		r.Action, r.Old, r.New = op.Action.Name, old, merged()
 		if op.To != "" {
-			r.New[op.Move.Field] = op.To
+			r.New[op.Action.Field] = op.To
 		}
 	case op.Op == OpCreate:
 		r.New = body

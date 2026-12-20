@@ -123,7 +123,7 @@ func admitted(ctx context.Context, rd *reader, resource string, op model.Op) err
 		return fmt.Errorf("z0: the app has no resource %q", resource)
 	}
 	req := request(ctx, r, op)
-	if m, ok := r.MoveByName(string(op)); ok {
+	if m, ok := r.ActionByName(string(op)); ok {
 		req.Op, req.Action = model.OpPatch, m.Name
 	}
 	_, err := ruleScope(ctx, rd, r, req)
@@ -374,18 +374,18 @@ func (h *Handle) Restore(resource, id string) (model.Record, error) {
 	return out, err
 }
 
-// Move is a client's POST of the declared move on the record id, with body for its Input. A Do's only. On a Digest resource the move named
+// Action is a client's POST of the declared move on the record id, with body for its Input. A Do's only. On a Digest resource the move named
 // activate is core's OpActivate, as REST dispatches it (a declared one is made with it), and answers the value under the digest field's name to a
 // person with no Via.
-func (h *Handle) Move(resource, id, move string, body map[string]any) (model.Record, error) {
-	var m model.Move
+func (h *Handle) Action(resource, id, move string, body map[string]any) (model.Record, error) {
+	var m model.Action
 	var activate bool
 	hd := h.holder()
 	out, _, err := h.write(resource, id, func(r model.Resource) (string, error) {
 		var ok bool
 		if IsCoreMove(r, move) {
 			activate = true
-		} else if m, ok = r.MoveByName(move); !ok {
+		} else if m, ok = r.ActionByName(move); !ok {
 			return "", fmt.Errorf("z0.Do: the resource %q has no action %q", resource, move)
 		}
 		return prepPatch(r, &body, id)
@@ -393,7 +393,7 @@ func (h *Handle) Move(resource, id, move string, body map[string]any) (model.Rec
 		if activate { // only a core move carries the holder (SecretDigest: the top-level create, activate or regenerate shows the value)
 			return OpCoreMove(model.WithHolder(ctx, hd), tx, r, move, id, body, by, 0)
 		}
-		return OpMove(ctx, tx, r, m, id, body, by, 0)
+		return OpAction(ctx, tx, r, m, id, body, by, 0)
 	})
 	if err != nil {
 		return nil, err

@@ -221,8 +221,8 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 		}
 	}
 	marks(v, &r)
-	ms, merrs := moves(v, r.Name, w)
-	r.Moves, errs = ms, append(errs, merrs...)
+	ms, merrs := actions(v, r.Name, w)
+	r.Actions, errs = ms, append(errs, merrs...)
 	if h, ok := v.(interface{ Hook() Hook }); ok {
 		r.Hook = h.Hook()
 		if r.Hook == nil {

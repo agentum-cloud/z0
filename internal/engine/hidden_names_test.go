@@ -71,7 +71,7 @@ func TestAsksOfAddsThePlainAskOfOneEdit(t *testing.T) {
 	r := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{
 		{Name: "status", Type: model.String, Enum: []string{"open", "shut"}, Default: "open"},
 		{Name: "note", Type: model.String, MaxLength: 50, Optional: true},
-	}, Moves: []model.Move{{Name: "shut", Field: "status", To: "shut", From: []string{"open"}}}}
+	}, Actions: []model.Action{{Name: "shut", Field: "status", To: "shut", From: []string{"open"}}}}
 	req := model.Request{Op: model.OpPatch, Action: "shut"}
 	old := model.Record{"status": "open", "note": "a"}
 	for _, c := range []struct {

@@ -95,7 +95,7 @@ func (flowRun) Actions() []Action {
 		Act("resume").Sets("status", fl.RunRunning).From(fl.RunPaused),
 		Act("compensate").Sets("status", fl.RunCompensating).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
 		Act("terminate").Sets("status", fl.RunTerminated).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
-		Act(fl.MoveSettle).Input(fl.SettledKey),
+		Act(fl.ActionSettle).Input(fl.SettledKey),
 	}
 }
 

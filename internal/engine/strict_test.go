@@ -28,7 +28,7 @@ func newStrict(t *testing.T, mutate func(*model.Resource)) *strictApp {
 	r := model.Resource{Name: "job", Plural: "jobs", Fields: []model.Field{
 		{Name: "status", Type: model.String, Enum: []string{"new", "paid", "shipped", "cancelled"}, Default: "new", Strict: true},
 		{Name: "note", Type: model.String, Optional: true},
-	}, Moves: []model.Move{
+	}, Actions: []model.Action{
 		{Name: "pay", Field: "status", To: "paid", From: []string{"new"}},
 		{Name: "ship", Field: "status", To: "shipped", From: []string{"paid"}},
 		{Name: "cancel", Field: "status", To: "cancelled", From: []string{"new", "paid"}},
@@ -76,7 +76,7 @@ func (a *strictApp) status(id string) string {
 // refused says the error is the 400 of a action_refused on /status.
 func refused(err error) bool {
 	inv, ok := errors.AsType[*engine.Invalid](err)
-	return ok && len(inv.Errs) == 1 && inv.Errs[0].Field == "/status" && inv.Errs[0].Code == model.CodeMoveRefused
+	return ok && len(inv.Errs) == 1 && inv.Errs[0].Field == "/status" && inv.Errs[0].Code == model.CodeActionRefused
 }
 
 func (a *strictApp) create(body model.Record) error {
@@ -113,7 +113,7 @@ func TestAStrictFieldIsDeclaredWithADefaultAndAMove(t *testing.T) {
 	t.Parallel()
 	for name, mutate := range map[string]func(*model.Resource){
 		"no default":                  func(r *model.Resource) { r.Fields[0].Default = nil },
-		"no move":                     func(r *model.Resource) { r.Moves = nil },
+		"no move":                     func(r *model.Resource) { r.Actions = nil },
 		"optional":                    func(r *model.Resource) { r.Fields[0].Optional = true },
 		"immutable":                   func(r *model.Resource) { r.Fields[0].Immutable = true },
 		"no action sets or inputs it": func(r *model.Resource) { r.Fields[1].Strict = true },
@@ -228,7 +228,7 @@ func TestADeleteAndARestoreKeepAStrictValue(t *testing.T) {
 func TestAMoveAnyIsALegalStepOfAStrictField(t *testing.T) {
 	t.Parallel()
 	a := newStrict(t, func(r *model.Resource) {
-		r.Moves = append(r.Moves, model.Move{Name: "reopen", Field: "status", Any: true})
+		r.Actions = append(r.Actions, model.Action{Name: "reopen", Field: "status", Any: true})
 	})
 	id := a.seed("shipped")
 	if err := a.patch(id, model.Record{"status": "new"}); err != nil {

@@ -319,7 +319,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	if held {
 		return nil, cmp.Or(stepUp, &model.Refusal{Resource: r.Name})
 	}
-	if err := checkMoves(ctx, r, nil, rec, nil); err != nil { // after the hook and the rule, like an update's
+	if err := checkActions(ctx, r, nil, rec, nil); err != nil { // after the hook and the rule, like an update's
 		return nil, err
 	}
 	var pending model.Record // the record before the activate a person's create is, when the table allowed it
@@ -336,7 +336,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	if err != nil || pending == nil {
 		return out, err
 	}
-	return out, Emit(ctx, tx, r, model.OpPatch, model.ActivateMove, pending, rec, by) // the activate's event and rows, beside the create's
+	return out, Emit(ctx, tx, r, model.OpPatch, model.ActivateAction, pending, rec, by) // the activate's event and rows, beside the create's
 }
 
 // target is the record id of r the operation op works on, read raw, and the record mk makes of it (nil mk: none, for a delete
@@ -439,7 +439,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 }
 
 // finish is the one body of an update, a patch, a delete and a restore: the record, the hook and the rule (target), the If-Match test,
-// then the guards that compare a value with the stored one (checkMoves, with the client's body, nil for none), then end, what each does
+// then the guards that compare a value with the stored one (checkActions, with the client's body, nil for none), then end, what each does
 // with the record it found and what target left of it (nil for a delete and a restore), and the field mask of the decision (end gets the
 // reader the rule asked, which keeps it). mk makes the new record through clientWrite, which refuses first a body that names a field outside
 // the caller's write and gives mk the caller's mask; the guards come after the rule and the version (D235, defence in depth).
@@ -460,7 +460,7 @@ func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		return nil, false, err
 	}
 	if rec != nil {
-		if err := checkMoves(ctx, r, old, rec, body); err != nil {
+		if err := checkActions(ctx, r, old, rec, body); err != nil {
 			return nil, false, err
 		}
 	}

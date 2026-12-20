@@ -104,8 +104,8 @@ func TestDocumentTheCatalogueIsTheAppsNotAGlobal(t *testing.T) {
 		t.Fatalf("%+v", o)
 	}
 	for _, a := range []string{"read", "create", "pay", "update"} {
-		if !slices.Contains(o.Actions(), a) {
-			t.Fatalf("no action %s in %v", a, o.Actions())
+		if !slices.Contains(o.ActionVocab(), a) {
+			t.Fatalf("no action %s in %v", a, o.ActionVocab())
 		}
 	}
 }

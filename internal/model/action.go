@@ -11,23 +11,23 @@ import (
 	"strings"
 )
 
-// CodeMoveRefused is the field code of a write that is not a legal step of the moves a resource declares (the 400 invalid_record).
-const CodeMoveRefused = "action_refused"
+// CodeActionRefused is the field code of a write that is not a legal step of the moves a resource declares (the 400 invalid_record).
+const CodeActionRefused = "action_refused"
 
-// ReservedMoves are the names a move may not take: every Op (a Rule names a move and an action by one string,
+// ReservedActions are the names a move may not take: every Op (a Rule names a move and an action by one string,
 // so a move called "list" would be granted by the grant of the list), "read" (the scope "<plural>:read" is the read every
 // scope implies, not a move's), the route words "search" and "batch", and the names "mcp" and "healthz" that a resource may not be called either.
-var ReservedMoves = append(func() (out []string) {
+var ReservedActions = append(func() (out []string) {
 	for _, a := range Ops {
 		out = append(out, string(a))
 	}
 	return out
 }(), "read", "search", "batch", "mcp", "healthz")
 
-// Move is a named step of an Enum field: the write that sets Field to To on a record whose value is one of From (any value but To
+// Action is a named step of an Enum field: the write that sets Field to To on a record whose value is one of From (any value but To
 // when Any, which takes To from the body). Input names the fields the same write may set with it. HighImpact is the flag a move
 // that pays, deletes or sends outside carries: the catalogue's Effect labels it, and no permission reads it.
-type Move struct {
+type Action struct {
 	Name, Field, To string
 	From            []string
 	Any             bool
@@ -37,17 +37,17 @@ type Move struct {
 }
 
 // ID is the operationId of the move on r: "approve_order".
-func (m Move) ID(r Resource) string { return m.Name + "_" + r.Name }
+func (m Action) ID(r Resource) string { return m.Name + "_" + r.Name }
 
 // Offered says whether a record in this state can take the move: its value of Field is one of From (any, for MoveAny, and every
 // record for a move with no Field).
-func (m Move) Offered(rec map[string]any) bool {
+func (m Action) Offered(rec map[string]any) bool {
 	v, _ := rec[m.Field].(string)
 	return m.Field == "" || m.Any || slices.Contains(m.From, v)
 }
 
 // Makes says whether a record that holds old in the field and ends with new is this move's edge.
-func (m Move) Makes(old, new any) bool {
+func (m Action) Makes(old, new any) bool {
 	o, _ := old.(string)
 	n, ok := new.(string)
 	if !ok || n == o {
@@ -68,8 +68,8 @@ func (m Move) Makes(old, new any) bool {
 // until the rule has answered.
 // Law: Actions.engine_legal
 func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
-	var made []Move
-	for _, m := range r.Moves {
+	var made []Action
+	for _, m := range r.Actions {
 		if m.Makes(old[m.Field], new[m.Field]) {
 			made = append(made, m)
 		}
@@ -81,19 +81,19 @@ func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 		}
 	}
 	var err error
-	w, named := r.MoveByName(want)
+	w, named := r.ActionByName(want)
 	switch {
 	case len(fields) > 1:
 		err = fmt.Errorf("the write makes actions of %s together: one action at a time", strings.Join(fields, " and "))
 	case named && w.Field == "" && len(made) > 0:
 		err = fmt.Errorf("the write makes %s with %s: one action at a time", made[0].Name, want)
-	case named && w.Field != "" && !slices.ContainsFunc(made, func(m Move) bool { return m.Name == want }):
+	case named && w.Field != "" && !slices.ContainsFunc(made, func(m Action) bool { return m.Name == want }):
 		err = fmt.Errorf("the record cannot %s from where it is to what the body says", want)
 	}
 	if named && w.Field == "" {
 		return want, err
 	}
-	if i := slices.IndexFunc(made, func(m Move) bool { return !m.Any }); i >= 0 {
+	if i := slices.IndexFunc(made, func(m Action) bool { return !m.Any }); i >= 0 {
 		return made[i].Name, err
 	}
 	if len(made) > 0 {
@@ -130,7 +130,7 @@ func (r Resource) StrictFault(old, rec map[string]any, closed []string) (field, 
 			d, _ := DefaultValue(f).(string)
 			switch {
 			case SameValue(f, old[f.Name], rec[f.Name]), n == d && !slices.Contains(f.Enum, o) && !slices.Contains(closed, f.Name):
-			case slices.ContainsFunc(r.Moves, func(m Move) bool { return m.Field == f.Name && m.Makes(o, n) }):
+			case slices.ContainsFunc(r.Actions, func(m Action) bool { return m.Field == f.Name && m.Makes(o, n) }):
 			default:
 				return f.Name, fmt.Sprintf("%q cannot become %q: no action of %s leads there", o, n, f.Name)
 			}
@@ -143,7 +143,7 @@ func (r Resource) StrictFault(old, rec map[string]any, closed []string) (field, 
 // it with the Immutable fields), never by a derived one's, and StrictFault's edges and stale step are not its.
 // Law: Actions.strict_in_step
 func (r Resource) StrictIn(f Field) bool {
-	return f.Strict && !slices.ContainsFunc(r.Moves, func(m Move) bool { return m.Field == f.Name })
+	return f.Strict && !slices.ContainsFunc(r.Actions, func(m Action) bool { return m.Field == f.Name })
 }
 
 // Edits are the fields a write of old to rec changes besides the move m it is (Move{} for none): the one changed set the engine (an
@@ -152,7 +152,7 @@ func (r Resource) StrictIn(f Field) bool {
 // A changed key r does not declare is kept: no row lists it, so a row that lists fields refuses it (closed). A field named holds (the
 // caller's mask hides it: Named) changed by provenance alone, never by its values. Sorted.
 // Law: HookSetEdit.p10_reads
-func (r Resource) Edits(m Move, old, rec map[string]any, named map[string]bool) []string {
+func (r Resource) Edits(m Action, old, rec map[string]any, named map[string]bool) []string {
 	var out []string
 	own := func(name string) bool { return name == m.Field || slices.Contains(m.Input, name) }
 	// Law: MaskWrite.declassify_any_order
@@ -208,26 +208,26 @@ func (r Resource) ActionOwner(name string) (owner string, ok bool) {
 	return owner, ok
 }
 
-// MoveByName is the move of that name, if r declares one.
-func (r Resource) MoveByName(name string) (Move, bool) {
-	i := slices.IndexFunc(r.Moves, func(m Move) bool { return m.Name == name })
+// ActionByName is the move of that name, if r declares one.
+func (r Resource) ActionByName(name string) (Action, bool) {
+	i := slices.IndexFunc(r.Actions, func(m Action) bool { return m.Name == name })
 	if i < 0 {
-		return Move{}, false
+		return Action{}, false
 	}
-	return r.Moves[i], true
+	return r.Actions[i], true
 }
 
 // fileWords are the last words of the paths of a File field (upload now, download and open for the read of its bytes): no move of a resource with a File field takes one.
 var fileWords = []string{"upload", "download", "open"}
 
-// checkMoves is the faults of the moves of r: a name that is
+// checkActions is the faults of the moves of r: a name that is
 // reserved or repeated, a field that is no Enum, a value outside the Enum, a self-loop, two moves with one (field, from, to), two MoveAny of one field, and an Input that is
 // no field, Given (Generated, HookSet, a Digest or a hint), or another move's field. A move with no Field (no Enum) has none of the Enum checks; an Immutable Input is legal: the
 // move the route names is the one write that changes it. A Strict field an action sets needs a Default and is not Optional; any other
 // needs an action whose Input holds it.
-func (r Resource) checkMoves() (ps []*Problem) {
+func (r Resource) checkActions() (ps []*Problem) {
 	for _, f := range r.Fields {
-		switch in := slices.ContainsFunc(r.Moves, func(m Move) bool { return slices.Contains(m.Input, f.Name) }); {
+		switch in := slices.ContainsFunc(r.Actions, func(m Action) bool { return slices.Contains(m.Input, f.Name) }); {
 		case !f.Strict:
 		case !r.StrictIn(f) && f.Default == nil:
 			ps = append(ps, bad(r.Name, f.Name, "resource %q: field %q is Strict and an action sets it: it needs a Default, the state a record starts in", r.Name, f.Name))
@@ -240,15 +240,15 @@ func (r Resource) checkMoves() (ps []*Problem) {
 	seen := map[string]bool{}
 	edges := map[string]bool{}
 	anys := map[string]bool{}
-	for _, m := range r.Moves {
+	for _, m := range r.Actions {
 		fault := func(format string, args ...any) {
 			ps = append(ps, bad(r.Name, m.Field, "resource %q: action %q: "+format, append([]any{r.Name, m.Name}, args...)...))
 		}
 		switch {
 		case !ident.MatchString(m.Name):
 			fault("the name must match %s", ident)
-		case slices.Contains(ReservedMoves, m.Name):
-			fault("the name is one of the operations every resource has (%s)", strings.Join(ReservedMoves, " "))
+		case slices.Contains(ReservedActions, m.Name):
+			fault("the name is one of the operations every resource has (%s)", strings.Join(ReservedActions, " "))
 		case len(r.FileFields()) > 0 && slices.Contains(fileWords, m.Name):
 			fault("the name is kept for the paths of a File field (%s)", strings.Join(fileWords, " "))
 		case seen[m.Name]:
@@ -263,13 +263,13 @@ func (r Resource) checkMoves() (ps []*Problem) {
 				fault("Input %q is the field the action changes", name)
 			case g.Given():
 				fault("Input %q cannot be written: the database, the module or z0 gives it", name)
-			case slices.ContainsFunc(r.Moves, func(o Move) bool { return o.Field == name }):
+			case slices.ContainsFunc(r.Actions, func(o Action) bool { return o.Field == name }):
 				fault("Input %q is the field of another action", name)
 			}
 		}
 		_, digest := r.DigestField()
 		if m.Field == "" { // an action with no Enum: a named command that writes its Input alone
-			if digest && m.Name == ActivateMove {
+			if digest && m.Name == ActivateAction {
 				fault("the activate action of a key must say the field it sets: Sets(field, to)")
 			}
 			continue
@@ -283,7 +283,7 @@ func (r Resource) checkMoves() (ps []*Problem) {
 			fault("%q is Immutable, Generated, HookSet, a Digest or a hint: no body changes it after the create", m.Field)
 			continue
 		}
-		if digest && m.Name == ActivateMove {
+		if digest && m.Name == ActivateAction {
 			def, _ := DefaultValue(f).(string)
 			switch {
 			case !f.Strict:
@@ -339,8 +339,8 @@ func OperationIDProblems(rs []Resource, extra map[string]string) (ps []*Problem)
 		for _, o := range Catalogue(r) {
 			switch {
 			case !taken[o.ID]:
-			case o.Move != nil:
-				ps = append(ps, bad(r.Name, o.Move.Field, "resource %q: action %q: the operationId %q is another operation's", r.Name, o.Move.Name, o.ID))
+			case o.Action != nil:
+				ps = append(ps, bad(r.Name, o.Action.Field, "resource %q: action %q: the operationId %q is another operation's", r.Name, o.Action.Name, o.ID))
 			default:
 				ps = append(ps, bad(r.Name, "", "resource %q: the operationId %q is another operation's", r.Name, o.ID))
 			}

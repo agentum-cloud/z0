@@ -17,7 +17,7 @@ func counter() Resource {
 		{Name: "locked", Type: Bool, Default: false, Strict: true},
 		{Name: "level", Type: Int, Optional: true, Strict: true},
 		{Name: "owner_id", Type: Ref, Target: "keeper", Optional: true, Strict: true},
-	}, Moves: []Move{
+	}, Actions: []Action{
 		{Name: "close", Field: "status", To: "closed", From: []string{"open"}},
 		{Name: "recount", Input: []string{"count", "locked", "level", "owner_id"}},
 	}}
@@ -81,16 +81,16 @@ func TestAStrictFieldOfAnyTypeIsDeclaredWithAStartAndAnAction(t *testing.T) {
 		}},
 		{"Secret", "cannot be Secret", func(r *Resource) {
 			r.Fields = append(r.Fields, Field{Name: "pin", Type: String, Optional: true, Secret: true, Strict: true})
-			r.Moves[1].Input = append(r.Moves[1].Input, "pin")
+			r.Actions[1].Input = append(r.Actions[1].Input, "pin")
 		}},
 		{"no start", "needs a Default or Optional()", func(r *Resource) { r.Fields[1].Default = nil }},
 		{"a required edge", "needs a Default or Optional()", func(r *Resource) { r.Fields[4].Optional = false }}, // an edge has no Default: To(...).Strict() needs Optional()
-		{"no Input holds it", "no action changes it", func(r *Resource) { r.Moves[1].Input = []string{"count", "locked", "owner_id"} }},
+		{"no Input holds it", "no action changes it", func(r *Resource) { r.Actions[1].Input = []string{"count", "locked", "owner_id"} }},
 		{"set, no Default", "an action sets it: it needs a Default", func(r *Resource) { r.Fields[0].Default, r.Fields[0].Optional = nil, true }},
 		{"set, Optional", "it cannot be Optional", func(r *Resource) { r.Fields[0].Optional = true }},
 		{"set, no Enum", "is no Enum field", func(r *Resource) {
-			r.Moves = append(r.Moves, Move{Name: "zero", Field: "count", To: "0", From: []string{"1"}})
-			r.Moves[1].Input = []string{"locked", "level", "owner_id"}
+			r.Actions = append(r.Actions, Action{Name: "zero", Field: "count", To: "0", From: []string{"1"}})
+			r.Actions[1].Input = []string{"locked", "level", "owner_id"}
 		}},
 	} {
 		r := counter()
@@ -108,10 +108,10 @@ func TestEditsCountAHiddenFieldByProvenance(t *testing.T) {
 	r := Resource{Name: "doc", Fields: []Field{{Name: "a", Type: String}, {Name: "b", Type: String}, {Name: "c", Type: String}}}
 	old := map[string]any{"a": "x", "b": "x", "c": "x"}
 	rec := map[string]any{"a": "x", "b": "y", "c": "y"}
-	if got := r.Edits(Move{}, old, rec, nil); strings.Join(got, ",") != "b,c" {
+	if got := r.Edits(Action{}, old, rec, nil); strings.Join(got, ",") != "b,c" {
 		t.Errorf("by value: %v", got)
 	}
-	if got := r.Edits(Move{}, old, rec, map[string]bool{"a": true, "b": false}); strings.Join(got, ",") != "a,c" {
+	if got := r.Edits(Action{}, old, rec, map[string]bool{"a": true, "b": false}); strings.Join(got, ",") != "a,c" {
 		t.Errorf("a named again and b moved unnamed, both hidden: %v, want a,c", got)
 	}
 }

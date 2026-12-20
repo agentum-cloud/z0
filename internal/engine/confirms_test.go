@@ -19,7 +19,7 @@ func TestConfirmsFactAdmitsOnlyTheOwnersOwnFact(t *testing.T) {
 			{Name: "state", Type: model.String, Enum: []string{"new", "proved", "locked"}, Default: "new", Strict: true},
 			{Name: "note", Type: model.String, Optional: true}, {Name: "ref", Type: model.String, Optional: true},
 		},
-		Moves: []model.Move{
+		Actions: []model.Action{
 			{Name: "prove", Field: "state", To: "proved", From: []string{"new"}, Input: []string{"note"}},
 			{Name: "lock", Field: "state", To: "locked", From: []string{"new", "proved"}},
 			{Name: "tag", Input: []string{"ref"}},
@@ -70,7 +70,7 @@ func TestConfirmsFactAdmitsOnlyTheOwnersOwnFact(t *testing.T) {
 	// req.New != nil conjunct refuses a record that is gone (the control: the same request with its record is admitted)
 	solo := model.Resource{Name: "solo",
 		Fields:   []model.Field{{Name: "state", Type: model.String, Enum: []string{"new", "proved"}, Default: "new"}},
-		Moves:    []model.Move{{Name: "prove", Field: "state", To: "proved", From: []string{"new"}}},
+		Actions:  []model.Action{{Name: "prove", Field: "state", To: "proved", From: []string{"new"}}},
 		Only:     map[string]string{"prove": "h"},
 		Confirms: map[string]bool{"prove": true},
 	}

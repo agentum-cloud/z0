@@ -271,11 +271,11 @@ func (c catalogue) input(ctx context.Context, op operation, rec map[string]any, 
 	}
 	body := model.CloneRecord(in)
 	switch op.Body {
-	case model.BodyCreate, model.BodyRecord, model.BodyPatch, model.BodyMove:
+	case model.BodyCreate, model.BodyRecord, model.BodyPatch, model.BodyAction:
 		if err := engine.PrepareBody(op.res, op.Body, body); err != nil {
 			return nil, underInput(rec, err)
 		}
-		if op.Body == model.BodyPatch || op.Body == model.BodyMove {
+		if op.Body == model.BodyPatch || op.Body == model.BodyAction {
 			for k := range body { // a patch is checked after it is merged: a name that is no field is known now
 				if _, ok := op.res.Field(k); !ok {
 					return nil, fault("/input/"+k, model.CodeUnknownField, "unknown field")

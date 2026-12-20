@@ -15,7 +15,7 @@ import (
 // genUser is a user whose email_domain and score the database gives (Generated, as a trigger or a GeneratedAs gives them), with an action
 // that names no field; plainUser is the same resource before a deploy made them Generated.
 func genUser(generated bool) model.Resource {
-	return model.Resource{Name: "user", Plural: "users", Moves: []model.Move{{Name: "suspend"}}, Fields: []model.Field{
+	return model.Resource{Name: "user", Plural: "users", Actions: []model.Action{{Name: "suspend"}}, Fields: []model.Field{
 		{Name: "email", Type: model.String}, {Name: "name", Type: model.String, Optional: true},
 		{Name: "email_domain", Type: model.String, Optional: true, Generated: generated},
 		{Name: "score", Type: model.Int, Optional: true, Generated: generated}}}

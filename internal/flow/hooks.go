@@ -263,7 +263,7 @@ func scanHook(mayCreate hook) hook {
 }
 
 // runServer are the fields of a run that no client writes, not even with a move: the move changes the status and nothing else (and the try, for
-// the moves that say so: moveRun). The fields only a create sets are Immutable in the schema.
+// the moves that say so: actionRun). The fields only a create sets are Immutable in the schema.
 var runServer = []string{"node", "why", "planned", DueKey}
 
 // intOf reads a stored whole number.
@@ -287,15 +287,15 @@ func ended(status string) bool {
 	return status == RunDone || status == RunCompensated || status == RunTerminated
 }
 
-// engineMove is the engine's own change of a run: no status leaves one that ended (a stop is final whoever writes after it), and the plan is
+// engineAction is the engine's own change of a run: no status leaves one that ended (a stop is final whoever writes after it), and the plan is
 // made once. The engine's retry (the driver goes on after a settle that landed) is the move retry, with its rules (retryRun).
-func engineMove(ctx context.Context, req model.Request, rec map[string]any) error {
+func engineAction(ctx context.Context, req model.Request, rec map[string]any) error {
 	from := versionlife.Str(req.Old, "status")
 	if ended(from) && rec["status"] != req.Old["status"] {
 		return model.FieldError{Field: "/status", Code: "ended", Detail: "a run that is over does not change"}
 	}
 	switch {
-	case req.Action == MoveRetry:
+	case req.Action == ActionRetry:
 		return retryRun(ctx, req, rec)
 	case rec["planned"] == true && req.Old["planned"] != true: // the plan is made once, by the Hook, in the transaction that sets it
 		return planning(ctx, req, rec)
@@ -305,24 +305,24 @@ func engineMove(ctx context.Context, req model.Request, rec map[string]any) erro
 	return nil
 }
 
-// moveRun is what a client's move of a run does besides its status: pause writes the database's time of the pause, and any move that leaves
+// actionRun is what a client's move of a run does besides its status: pause writes the database's time of the pause, and any move that leaves
 // paused clears it; retry adds one to the try (the rows the engine makes next are the next try) and is refused to a run that began to compensate;
 // compensate adds one too, except to an incident met while compensating before the plan, which goes on on the same try; terminate and compensate
 // cancel the waits of the run in the same transaction (a write of the Hook, judged as a step of the move), and no other move changes the try;
 // compensate is refused (outcome_unknown) while a step of the run was sent and has no stored outcome, and (nothing_to_undo) when no step of the run
 // can be undone, and then cancels nothing; settle writes the step it names (settleRun). A wait's deadline is never written by a pause or a resume: a
 // run that waits keeps the end it had.
-func moveRun(ctx context.Context, req model.Request, rec map[string]any, send func() Sending, ops Ops, read ReadAs) error {
+func actionRun(ctx context.Context, req model.Request, rec map[string]any, send func() Sending, ops Ops, read ReadAs) error {
 	next := json.Number(strconv.FormatInt(intOf(req.Old["try"])+1, 10)) // a whole number in the Record form
 	rec["paused_at"] = nil
 	switch req.Action {
-	case MoveSettle:
+	case ActionSettle:
 		return settleRun(ctx, req, rec, send().Landing(), ops, read)
-	case MovePause:
+	case ActionPause:
 		rec["paused_at"] = model.TimeText(req.At)
-	case MoveRetry:
+	case ActionRetry:
 		return retryRun(ctx, req, rec)
-	case MoveCompensate:
+	case ActionCompensate:
 		if err := noUnknownStep(ctx, req.Old); err != nil { // first: an undo of a step that may have landed is never made blind, nor a step of it sent twice
 			return err
 		}
@@ -502,7 +502,7 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
 		if isEngine(req) {
 			if req.Op != model.OpCreate {
-				return engineMove(ctx, req, rec)
+				return engineAction(ctx, req, rec)
 			}
 			// the option is the flow's as this transaction reads it, never what the engine's body says: the owner may turn it on between the
 			// engine's read of the flow and this insert, and a run that did not ask for it must not go live while the option is on
@@ -545,7 +545,7 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 		if req.Old == nil || req.Action == "" || req.Op != model.OpUpdate && req.Op != model.OpPatch {
 			return refuse(ctx, req, rec)
 		}
-		err := clientMove(ctx, req, rec, send, ops, read)
+		err := clientAction(ctx, req, rec, send, ops, read)
 		if err == nil {
 			return nil // the table is asked of the move after this Hook, as of every write
 		}
@@ -554,14 +554,14 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 	}
 }
 
-// clientMove is the move of a run a client asks: it changes the status and nothing else (runServer), and moveRun does the rest.
-func clientMove(ctx context.Context, req model.Request, rec map[string]any, send func() Sending, ops Ops, read ReadAs) error {
+// clientAction is the move of a run a client asks: it changes the status and nothing else (runServer), and actionRun does the rest.
+func clientAction(ctx context.Context, req model.Request, rec map[string]any, send func() Sending, ops Ops, read ReadAs) error {
 	for _, k := range runServer {
 		if !versionlife.SameJSON(req.Old[k], rec[k]) {
 			return errors.New(k + ": an action changes the status of a run and nothing else")
 		}
 	}
-	return moveRun(ctx, req, rec, send, ops, read)
+	return actionRun(ctx, req, rec, send, ops, read)
 }
 
 // asTheTable is the Hook's refusal fault of the write req makes of the record rec, told to a caller the table allows only: the table is asked

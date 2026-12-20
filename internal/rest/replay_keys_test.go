@@ -134,7 +134,7 @@ func TestKeyOwner(t *testing.T) {
 // called open_scan and a move called open_case change nothing.
 func TestOnlyTheOpenRowIsInline(t *testing.T) {
 	t.Parallel()
-	r := model.Resource{Name: "job", Plural: "jobs", Moves: []model.Move{{Name: "open_case", Field: "s", To: "x"}},
+	r := model.Resource{Name: "job", Plural: "jobs", Actions: []model.Action{{Name: "open_case", Field: "s", To: "x"}},
 		Fields: []model.Field{{Name: "s", Type: model.String, MaxLength: 5, Optional: true}, {Name: "open_scan", Type: model.File, Accept: []string{"image/png"}, MaxSize: 100}}}
 	inline := map[string]bool{}
 	for _, row := range model.Catalogue(r) {

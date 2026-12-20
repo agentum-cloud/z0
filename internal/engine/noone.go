@@ -34,7 +34,7 @@ func NoUserOps(ctx context.Context, tx model.Tx, r model.Resource, at time.Time,
 			return nil, err
 		}
 	}
-	for _, mv := range r.Moves {
+	for _, mv := range r.Actions {
 		if err := try(mv.Name, model.Request{Op: model.OpPatch, Action: mv.Name}); err != nil {
 			return nil, err
 		}

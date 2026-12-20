@@ -69,12 +69,12 @@ func attach(o model.Operation) operation {
 		op.serve = func(h resourceHandler, w http.ResponseWriter, req *http.Request) { h.read(w, req, op) }
 		return op
 	}
-	if m := o.Move; m != nil {
+	if m := o.Action; m != nil {
 		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 			if engine.IsCoreMove(r, m.Name) {
 				return engine.OpCoreMove(ctx, tx, r, m.Name, id, body, by, ifMatch) // the move that makes the value (a declared activate is made with it)
 			}
-			return engine.OpMove(ctx, tx, r, *m, id, body, by, ifMatch)
+			return engine.OpAction(ctx, tx, r, *m, id, body, by, ifMatch)
 		}
 		return op
 	}

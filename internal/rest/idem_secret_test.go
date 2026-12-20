@@ -168,7 +168,7 @@ var safe = model.Resource{
 		{Name: "state", Type: model.String, Enum: []string{"closed", "open"}, Default: "closed"},
 		{Name: "pin", Type: model.String, MaxLength: 100, Secret: true, Optional: true},
 	},
-	Moves: []model.Move{{Name: "unlock", Field: "state", To: "open", From: []string{"closed"}, Input: []string{"pin"}}},
+	Actions: []model.Action{{Name: "unlock", Field: "state", To: "open", From: []string{"closed"}, Input: []string{"pin"}}},
 }
 
 func TestAMoveWhoseInputIsASecretKeepsNoHashOfIt(t *testing.T) {

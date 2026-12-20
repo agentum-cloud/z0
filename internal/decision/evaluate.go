@@ -317,7 +317,7 @@ func (j *Judge) stored(e *Evaluator, ev *Evaluation, resource string) []map[stri
 		return []map[string]any{rec}
 	}
 	left := rec
-	for _, m := range j.cat.Resources[resource].Moves {
+	for _, m := range j.cat.Resources[resource].Actions {
 		if m.Name == e.req.Action && !m.Any && m.To != "" {
 			left = maps.Clone(rec)
 			left[m.Field] = m.To

@@ -16,7 +16,7 @@ func resourceOf(name string, moves []string, fields ...model.Field) model.Resour
 		r.Fields = append(r.Fields, model.Field{Name: "state", Type: model.String, Optional: true, Enum: moves})
 	}
 	for _, m := range moves {
-		r.Moves = append(r.Moves, model.Move{Name: m, Field: "state", To: m, Any: true})
+		r.Actions = append(r.Actions, model.Action{Name: m, Field: "state", To: m, Any: true})
 	}
 	return r
 }

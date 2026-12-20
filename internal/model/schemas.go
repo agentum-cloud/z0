@@ -138,8 +138,8 @@ func AdmitNull(f Field, c map[string]any) {
 	}
 }
 
-// MoveSchema is the body of a move: the Input fields as a patch has them, and the field a MoveAny ends in, which it must have.
-func MoveSchema(r Resource, m Move) map[string]any {
+// ActionSchema is the body of a move: the Input fields as a patch has them, and the field a MoveAny ends in, which it must have.
+func ActionSchema(r Resource, m Action) map[string]any {
 	all := PatchSchema(r)["properties"].(map[string]any)
 	props := map[string]any{}
 	for _, f := range m.Input {

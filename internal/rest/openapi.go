@@ -51,7 +51,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	fieldCodes := model.FieldCodes
 	for code, has := range map[string]func(model.Resource, model.Field) bool{
 		model.CodeImmutable: func(r model.Resource, f model.Field) bool { // an Immutable field, or the Input of an action r.Only gives (onlyFault)
-			return f.Immutable || slices.ContainsFunc(r.Moves, func(m model.Move) bool {
+			return f.Immutable || slices.ContainsFunc(r.Actions, func(m model.Action) bool {
 				_, only := r.ActionOwner(m.Name)
 				return only && slices.Contains(m.Input, f.Name)
 			})
@@ -68,8 +68,8 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	if !model.HasFile(rs) {
 		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeFileUnavailable })
 	}
-	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Moves) > 0 }) {
-		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeMoveRefused })
+	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Actions) > 0 }) {
+		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeActionRefused })
 	}
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
@@ -199,8 +199,8 @@ func codesOf(codes, omit []string) []string {
 // and the Unique fields of r.
 func specOperation(r model.Resource, op operation) obj {
 	o := obj{"operationId": op.ID, "summary": op.Summary}
-	if op.Move != nil && op.Move.Comment != "" {
-		o["description"] = op.Move.Comment
+	if op.Action != nil && op.Action.Comment != "" {
+		o["description"] = op.Action.Comment
 	}
 	if op.Effect == model.EffectHighImpact {
 		o["x-z0-high-impact"] = true
@@ -244,8 +244,8 @@ func specOperation(r model.Resource, op operation) obj {
 		o["requestBody"] = obj{"required": true, "content": content}
 	case model.BodyRead:
 		o["requestBody"] = obj{"required": true, "content": obj{"application/json": obj{"schema": op.Read.Body}}}
-	case model.BodyMove:
-		o["requestBody"] = obj{"required": op.Move.Any, "content": obj{"application/json": obj{"schema": model.MoveSchema(r, *op.Move)}}} // no body is the empty object
+	case model.BodyAction:
+		o["requestBody"] = obj{"required": op.Action.Any, "content": obj{"application/json": obj{"schema": model.ActionSchema(r, *op.Action)}}} // no body is the empty object
 	case model.BodyPatch: // a merge patch may be sent as plain JSON too
 		patch := obj{"schema": obj{"$ref": "#/components/schemas/" + r.Name + "_patch"}}
 		o["requestBody"] = obj{"required": true, "content": obj{"application/merge-patch+json": patch, "application/json": patch}}
@@ -329,7 +329,7 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 			headers["Location"] = obj{"description": "the URL of the new record", "schema": obj{"type": "string"}}
 		}
 		answer := ref
-		if _, digest := r.DigestField(); digest && (op.Op == model.OpCreate || op.Move != nil && (op.Move.Name == model.ActivateMove || op.Move.Name == model.RegenerateMove)) { // the answers that may hold the value
+		if _, digest := r.DigestField(); digest && (op.Op == model.OpCreate || op.Action != nil && (op.Action.Name == model.ActivateAction || op.Action.Name == model.RegenerateAction)) { // the answers that may hold the value
 			answer = obj{"$ref": "#/components/schemas/" + r.Name + "_issued"}
 			headers["Cache-Control"] = obj{"description": "no-store when the answer holds the value of a Digest field", "schema": obj{"type": "string"}}
 			resp["description"] = op.SuccessMsg + "; to a person it also holds the value of the Digest field, once (never in a replay, a read or an answer to an agent)"

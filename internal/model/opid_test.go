@@ -30,8 +30,8 @@ func TestOperationIDProblems(t *testing.T) {
 func TestAnActionIDThatAnotherRowHasIsRefused(t *testing.T) {
 	t.Parallel()
 	state := Field{Name: "state", Type: String, Enum: []string{"a", "b"}, Default: "a", Strict: true}
-	orderLine := Resource{Name: "order_line", Plural: "order_lines", Fields: []Field{state}, Moves: []Move{{Name: "x", Field: "state", To: "b", From: []string{"a"}}}}
-	line := Resource{Name: "line", Plural: "lines", Fields: []Field{state}, Moves: []Move{{Name: "x_order", Field: "state", To: "b", From: []string{"a"}}}}
+	orderLine := Resource{Name: "order_line", Plural: "order_lines", Fields: []Field{state}, Actions: []Action{{Name: "x", Field: "state", To: "b", From: []string{"a"}}}}
+	line := Resource{Name: "line", Plural: "lines", Fields: []Field{state}, Actions: []Action{{Name: "x_order", Field: "state", To: "b", From: []string{"a"}}}}
 	ps := OperationIDProblems([]Resource{orderLine, line}, nil)
 	if len(ps) != 1 || !strings.Contains(ps[0].Error(), `action "x_order": the operationId "x_order_line" is another operation's`) {
 		t.Errorf("two moves of one id: %v", ps)

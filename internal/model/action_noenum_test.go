@@ -16,19 +16,19 @@ func TestAMoveOfAFieldNoBodyWritesIsRefused(t *testing.T) {
 	state := Field{Name: "s", Type: String, MaxLength: 5, Enum: []string{"a", "b"}, Default: "a"}
 	for name, c := range map[string]struct {
 		fields []Field
-		move   Move
+		move   Action
 		want   string // "" for a declaration that is legal
 	}{
-		"a plain Input":   {[]Field{state, {Name: "x", Type: String, Optional: true}}, Move{Name: "go", Input: []string{"x"}}, ""},
-		"a Generated one": {[]Field{state, {Name: "x", Type: String, Optional: true, Generated: true}}, Move{Name: "go", Input: []string{"x"}}, "Input"},
-		"a HookSet one":   {[]Field{state, {Name: "x", Type: String, Optional: true, HookSet: true}}, Move{Name: "go", Input: []string{"x"}}, "Input"},
-		"a Digest one":    {[]Field{state, {Name: "x", Type: String, Digest: true}}, Move{Name: "go", Input: []string{"x"}}, "Input"},
-		"a hint one":      {[]Field{state, {Name: "x", Type: String, Hint: "y", Optional: true}}, Move{Name: "go", Input: []string{"x"}}, "Input"},
-		"a HookSet field": {[]Field{{Name: "s", Type: String, MaxLength: 5, Enum: []string{"a", "b"}, Optional: true, HookSet: true}}, Move{Name: "go", Field: "s", To: "b", From: []string{"a"}}, "Generated"},
-		"a plain field":   {[]Field{state}, Move{Name: "go", Field: "s", To: "b", From: []string{"a"}}, ""},
+		"a plain Input":   {[]Field{state, {Name: "x", Type: String, Optional: true}}, Action{Name: "go", Input: []string{"x"}}, ""},
+		"a Generated one": {[]Field{state, {Name: "x", Type: String, Optional: true, Generated: true}}, Action{Name: "go", Input: []string{"x"}}, "Input"},
+		"a HookSet one":   {[]Field{state, {Name: "x", Type: String, Optional: true, HookSet: true}}, Action{Name: "go", Input: []string{"x"}}, "Input"},
+		"a Digest one":    {[]Field{state, {Name: "x", Type: String, Digest: true}}, Action{Name: "go", Input: []string{"x"}}, "Input"},
+		"a hint one":      {[]Field{state, {Name: "x", Type: String, Hint: "y", Optional: true}}, Action{Name: "go", Input: []string{"x"}}, "Input"},
+		"a HookSet field": {[]Field{{Name: "s", Type: String, MaxLength: 5, Enum: []string{"a", "b"}, Optional: true, HookSet: true}}, Action{Name: "go", Field: "s", To: "b", From: []string{"a"}}, "Generated"},
+		"a plain field":   {[]Field{state}, Action{Name: "go", Field: "s", To: "b", From: []string{"a"}}, ""},
 	} {
-		r := Resource{Name: "doc", Fields: c.fields, Moves: []Move{c.move}}
-		ps := fmt.Sprint(r.checkMoves())
+		r := Resource{Name: "doc", Fields: c.fields, Actions: []Action{c.move}}
+		ps := fmt.Sprint(r.checkActions())
 		if (c.want == "") != (ps == "[]") || !strings.Contains(ps, c.want) {
 			t.Errorf("%s: faults %s, want %q", name, ps, c.want)
 		}
@@ -42,11 +42,11 @@ func TestAMoveWithNoFieldIsLegalAndNamedOnly(t *testing.T) {
 	r := Resource{Name: "doc", Fields: []Field{
 		{Name: "s", Type: String, MaxLength: 5, Enum: []string{"a", "b"}, Default: "a"},
 		{Name: "ref", Type: String, MaxLength: 5, Optional: true, Immutable: true},
-	}, Moves: []Move{{Name: "go", Field: "s", To: "b", From: []string{"a"}}, {Name: "rebase", Input: []string{"ref"}}}}
-	if ps := r.checkMoves(); len(ps) != 0 {
+	}, Actions: []Action{{Name: "go", Field: "s", To: "b", From: []string{"a"}}, {Name: "rebase", Input: []string{"ref"}}}}
+	if ps := r.checkActions(); len(ps) != 0 {
 		t.Fatalf("faults: %v", ps)
 	}
-	m, _ := r.MoveByName("rebase")
+	m, _ := r.ActionByName("rebase")
 	if !m.Offered(map[string]any{"s": "b"}) || m.Makes(nil, nil) {
 		t.Error("an action with no field is not offered, or makes an edge")
 	}
@@ -61,8 +61,8 @@ func TestAMoveWithNoFieldIsLegalAndNamedOnly(t *testing.T) {
 		t.Errorf("the route rebase whose write makes go: %q %v, want rebase and a fault", name, err)
 	}
 	r.Fields = append(r.Fields, Field{Name: "token", Type: String, MaxLength: 64, Digest: true})
-	r.Moves = append(r.Moves, Move{Name: ActivateMove})
-	if ps := r.checkMoves(); !strings.Contains(fmt.Sprint(ps), "must say the field it sets") {
+	r.Actions = append(r.Actions, Action{Name: ActivateAction})
+	if ps := r.checkActions(); !strings.Contains(fmt.Sprint(ps), "must say the field it sets") {
 		t.Errorf("a Digest activate with no field: %v", ps)
 	}
 }

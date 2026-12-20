@@ -168,9 +168,9 @@ func TestDrives(t *testing.T) {
 		run  map[string]any
 		want bool
 	}{
-		{MoveRetry, nil, true}, {MoveCompensate, nil, true}, {MoveResume, nil, true}, {MovePause, nil, false}, {"terminate", nil, false},
-		{MoveSettle, claim(true), true}, {MoveSettle, claim(false), false}, {MoveSettle, claim("true"), false}, {MoveSettle, nil, false},
-		{MoveRetry, claim(false), true},
+		{ActionRetry, nil, true}, {ActionCompensate, nil, true}, {ActionResume, nil, true}, {ActionPause, nil, false}, {"terminate", nil, false},
+		{ActionSettle, claim(true), true}, {ActionSettle, claim(false), false}, {ActionSettle, claim("true"), false}, {ActionSettle, nil, false},
+		{ActionRetry, claim(false), true},
 	} {
 		if got := Drives(c.move, c.run); got != c.want {
 			t.Errorf("%s %v: %v, want %v", c.move, c.run, got, c.want)
@@ -207,13 +207,13 @@ func TestRetryRun(t *testing.T) {
 	} {
 		for _, engine := range []bool{false, true} {
 			ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: &txReader{rows: c.rows}})
-			req := model.Request{Op: model.OpPatch, Action: MoveRetry, Old: c.old}
+			req := model.Request{Op: model.OpPatch, Action: ActionRetry, Old: c.old}
 			rec := map[string]any{"status": RunRunning, "try": c.old["try"], "node": "a", "why": "x"}
 			var err error
 			if engine {
-				err = engineMove(ctx, req, rec)
+				err = engineAction(ctx, req, rec)
 			} else {
-				err = moveRun(ctx, req, rec, func() Sending { return Sending{} }, Ops{}, nil)
+				err = actionRun(ctx, req, rec, func() Sending { return Sending{} }, Ops{}, nil)
 			}
 			if got := codeOf(err); got != c.code || c.code == "" && err != nil {
 				t.Errorf("%s (engine %v): %v, want %q", c.name, engine, err, c.code)
@@ -225,7 +225,7 @@ func TestRetryRun(t *testing.T) {
 		}
 	}
 	rec := map[string]any{"status": RunIncident, "try": json.Number("2")}
-	if err := engineMove(context.Background(), model.Request{Op: model.OpPatch, Old: map[string]any{"status": RunRunning, "try": json.Number("2")}}, rec); err != nil || rec["try"] != json.Number("2") {
+	if err := engineAction(context.Background(), model.Request{Op: model.OpPatch, Old: map[string]any{"status": RunRunning, "try": json.Number("2")}}, rec); err != nil || rec["try"] != json.Number("2") {
 		t.Errorf("the engine's incident: %v %v", err, rec)
 	}
 }

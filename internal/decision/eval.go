@@ -103,7 +103,7 @@ func FactsOf(res model.Resource, req model.Request, cr Credential) Facts {
 	if req.Action == "" && req.Old != nil && req.New != nil { // a move row never reads fields: the move is asked as itself, then as a patch
 		// the edits of the write past the action it is the plain ask of: the engine's own changed set, so a HookSet
 		// field and the action's field and Input are no edit; a changed key res does not declare is kept (closed)
-		m, _ := res.MoveByName(model.PlainOf(req))
+		m, _ := res.ActionByName(model.PlainOf(req))
 		f.changed = res.Edits(m, req.Old, req.New, model.NamedOf(req))
 	}
 	return f

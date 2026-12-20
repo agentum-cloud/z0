@@ -200,7 +200,7 @@ func (t Tx) cited(resource, id, op string, body map[string]any, write func() (ma
 	}
 	r, ok := t.peers[resource]
 	id = model.CanonicalID(id)
-	if !ok || resource != p.Resource || id != p.Record || p.Op.Move == nil || op != p.Op.Move.Name {
+	if !ok || resource != p.Resource || id != p.Record || p.Op.Action == nil || op != p.Op.Action.Name {
 		return nil, t.fail(errCiteRefused)
 	}
 	in := model.CloneRecord(body)
@@ -453,7 +453,7 @@ func (t Tx) Restore(resource, id string) (map[string]any, error) {
 // as another principal, is refused with nothing written: the error matches [ErrForbidden].
 func (t Tx) Action(resource, id, action string, body map[string]any) (map[string]any, error) {
 	return t.cited(resource, id, action, body, func() (map[string]any, error) {
-		out, err := t.d.Move(resource, id, action, body)
+		out, err := t.d.Action(resource, id, action, body)
 		return t.answer(resource, "action "+action, out, err)
 	})
 }

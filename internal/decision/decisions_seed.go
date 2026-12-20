@@ -195,7 +195,7 @@ func cancelRequests(ctx context.Context, tx model.Tx, peers map[string]model.Res
 			return err
 		}
 		for _, r := range rows {
-			if _, err := seedHandle(ctx, tx, peers, by).Move(model.ResApprovalRequest, versionlife.Str(r, "id"), "cancel", nil); err != nil {
+			if _, err := seedHandle(ctx, tx, peers, by).Action(model.ResApprovalRequest, versionlife.Str(r, "id"), "cancel", nil); err != nil {
 				return fmt.Errorf("policy: cancel of an approval request: %w", err)
 			}
 		}
@@ -278,7 +278,7 @@ func (j *Judge) putFlows(ctx context.Context, tx model.Tx, peers map[string]mode
 		if !ready {
 			continue // a draft: what it calls has no table of this start
 		}
-		if _, err := seedHandle(ctx, tx, peers, by).Move(resFlow, ids[t.Name], "activate", map[string]any{"active_version_id": versionlife.Str(v, "id")}); err != nil {
+		if _, err := seedHandle(ctx, tx, peers, by).Action(resFlow, ids[t.Name], "activate", map[string]any{"active_version_id": versionlife.Str(v, "id")}); err != nil {
 			return fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
 		}
 	}
@@ -518,7 +518,7 @@ func putInForce(ctx context.Context, tx model.Tx, peers map[string]model.Resourc
 	if err != nil {
 		return err
 	}
-	_, err = seedHandle(ctx, tx, peers, by).Move(ResDecision, versionlife.Str(v, "decision_id"), "activate", map[string]any{"active_version_id": versionlife.Str(v, "id")})
+	_, err = seedHandle(ctx, tx, peers, by).Action(ResDecision, versionlife.Str(v, "decision_id"), "activate", map[string]any{"active_version_id": versionlife.Str(v, "id")})
 	return err
 }
 

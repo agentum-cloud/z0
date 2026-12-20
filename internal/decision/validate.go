@@ -497,7 +497,7 @@ func checkHidden(cat App, res model.Resource, t Table) (warns []Warning) {
 
 // highImpact says the action a of r is declared high impact: a move that carries HighImpact, or a delete (and its erase) r lists in HighImpact.
 func highImpact(r model.Resource, a string) bool {
-	if m, ok := r.MoveByName(a); ok {
+	if m, ok := r.ActionByName(a); ok {
 		return m.HighImpact
 	}
 	return (a == string(model.OpDelete) || a == string(model.OpErase)) && slices.Contains(r.HighImpact, model.OpDelete)
@@ -707,7 +707,7 @@ func FieldsOf(r model.Resource) []condition.Field { return condition.FieldsOf(r)
 
 // actions are the names a row may test for an action of r: every operation (its reads, evaluate, among them) and "read".
 func actions(r model.Resource) []string {
-	out := r.Actions()
+	out := r.ActionVocab()
 	slices.Sort(out)
 	return slices.Compact(out)
 }

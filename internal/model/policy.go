@@ -30,7 +30,7 @@ const (
 	OpErase Op = "erase"
 )
 
-// Ops lists every Op: a move may not take any of these names (ReservedMoves), and TestEveryOpIsReservedForMoves fails when
+// Ops lists every Op: a move may not take any of these names (ReservedActions), and TestEveryOpIsReservedForMoves fails when
 // a constant above is added and not listed here.
 var Ops = []Op{OpGet, OpList, OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore, OpErase}
 

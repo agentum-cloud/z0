@@ -96,7 +96,7 @@ func TestOnlyG19ACreateBornAtAnOnlyActionsToIsRefused(t *testing.T) {
 	t.Parallel()
 	w, h := onlyWorld(t, choreNoCreate)
 	code, _, b := hdo(t, "POST", w.base+"/chores", `{"stage":"closed"}`)
-	wantBad(t, "ann's create born closed", code, b, model.CodeMoveRefused)
+	wantBad(t, "ann's create born closed", code, b, model.CodeActionRefused)
 	if rec := choreAs(t, w, AsHandler(h), map[string]any{"stage": "closed"}); rec["stage"] != "closed" {
 		t.Errorf("the handler's create born closed: %v", rec)
 	}
@@ -120,9 +120,9 @@ func TestOnlyG21AnOnlyActionsFieldActsAsStrict(t *testing.T) {
 	w, h := onlyWorld(t, choreNoCreate)
 	id := choreAs(t, w, AsHandler(h), map[string]any{"stage": "held"})["id"].(string)
 	code, _, b := hdo(t, "PATCH", w.base+"/chores/"+id, `{"stage":"closed"}`, "If-Match", `"1"`, "Content-Type", mergeCT)
-	wantBad(t, "ann's PATCH held to closed", code, b, model.CodeMoveRefused)
+	wantBad(t, "ann's PATCH held to closed", code, b, model.CodeActionRefused)
 	code, _, b = hdo(t, "POST", w.base+"/chores", `{"stage":"held"}`)
-	wantBad(t, "ann's create at held", code, b, model.CodeMoveRefused)
+	wantBad(t, "ann's create at held", code, b, model.CodeActionRefused)
 }
 
 // G22 and G26 (W1): New refuses another owner's or an unowned way to an Only action's effect, and an Only action to the Default without
@@ -208,7 +208,7 @@ func TestOnlyG25TheEffectIsJudgedAfterTheHook(t *testing.T) {
 	t.Parallel()
 	w, _ := onlyWorld(t, choreNoCreate)
 	code, _, b := hdo(t, "POST", w.base+"/chores", `{"body":"hookclose"}`)
-	wantBad(t, "ann's create the Hook closes", code, b, model.CodeMoveRefused)
+	wantBad(t, "ann's create the Hook closes", code, b, model.CodeActionRefused)
 	id := w.make("/chores", `{}`)
 	if code, _, b := hdo(t, "PATCH", w.base+"/chores/"+id, `{"body":"hookclose"}`, "If-Match", `"1"`, "Content-Type", mergeCT); code != 403 {
 		t.Errorf("ann's PATCH the Hook closes: %d %s, want 403", code, b)
@@ -247,7 +247,7 @@ func TestOnlyG26TheStaleStepToAnOnlyDefaultIsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, _, b := hdo(t, "PATCH", w.base+"/whims/"+id, `{"phase":"new"}`, "If-Match", `"1"`, "Content-Type", mergeCT)
-	wantBad(t, "ann's stale step to new", code, b, model.CodeMoveRefused)
+	wantBad(t, "ann's stale step to new", code, b, model.CodeActionRefused)
 	if code, _, b := hdo(t, "POST", w.base+"/whims", `{}`); code != 403 {
 		t.Errorf("ann's create: %d %s, want 403", code, b)
 	}

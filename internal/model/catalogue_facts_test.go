@@ -10,7 +10,7 @@ import (
 )
 
 func catalogueResource() Resource {
-	return Resource{Name: "order", Plural: "orders", Moves: []Move{
+	return Resource{Name: "order", Plural: "orders", Actions: []Action{
 		{Name: "pay", Field: "status", To: "paid", From: []string{"new"}},
 		{Name: "cancel", Field: "status", To: "cancelled", From: []string{"new", "paid"}, Input: []string{"why"}, HighImpact: true},
 		{Name: "reopen", Field: "status", Any: true},
@@ -23,8 +23,8 @@ func TestTheScopeOfARowIsWhatTheCheckAsksFor(t *testing.T) {
 	r := catalogueResource()
 	for _, o := range Catalogue(r) {
 		req := Request{Op: Op(o.Name)}
-		if o.Move != nil {
-			req = Request{Op: OpPatch, Action: o.Move.Name}
+		if o.Action != nil {
+			req = Request{Op: OpPatch, Action: o.Action.Name}
 		}
 		need := r.CheckScopes(nil, req)
 		if len(need) != 1 || need[0] != o.Scope {
@@ -54,14 +54,14 @@ func TestTheEffectAndTheMoveFactsOfARow(t *testing.T) {
 		if o.Effect != want[o.Name] {
 			t.Errorf("%s: effect %q, want %q", o.Name, o.Effect, want[o.Name])
 		}
-		if o.Move == nil {
+		if o.Action == nil {
 			if o.From != nil || o.To != "" {
 				t.Errorf("%s: a row that is no move has From/To", o.Name)
 			}
 			continue
 		}
-		if !slices.Equal(o.From, o.Move.From) || o.To != o.Move.To {
-			t.Errorf("%s: From %v To %q, the declaration says %v %q", o.Name, o.From, o.To, o.Move.From, o.Move.To)
+		if !slices.Equal(o.From, o.Action.From) || o.To != o.Action.To {
+			t.Errorf("%s: From %v To %q, the declaration says %v %q", o.Name, o.From, o.To, o.Action.From, o.Action.To)
 		}
 	}
 	if BatchOperation(nil).Effect != EffectWrite {
@@ -89,7 +89,7 @@ func TestTheErrorsOfARowAreTheCodesOfItsOutcomes(t *testing.T) {
 		if !slices.IsSorted(o.Errors) || len(slices.Compact(slices.Clone(o.Errors))) != len(o.Errors) {
 			t.Errorf("%s: Errors %v are not sorted and distinct", o.Name, o.Errors)
 		}
-		if (o.Hooked || o.Body == BodyBatch) != slices.Contains(o.Errors, "hook_refused") || slices.Contains(o.Errors, CodeMoveRefused) || (o.Version || o.Idempotent) != slices.Contains(o.Errors, "invalid_header") ||
+		if (o.Hooked || o.Body == BodyBatch) != slices.Contains(o.Errors, "hook_refused") || slices.Contains(o.Errors, CodeActionRefused) || (o.Version || o.Idempotent) != slices.Contains(o.Errors, "invalid_header") ||
 			(o.Version || o.Body == BodyBatch) != slices.Contains(o.Errors, "precondition_required") || o.Idempotent != slices.Contains(o.Errors, "key_reused") {
 			t.Errorf("%s: Errors %v do not follow Hooked, Move, Version and Idempotent", o.Name, o.Errors)
 		}

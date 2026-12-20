@@ -253,7 +253,7 @@ func (v *checker) trigger(at string, x any) {
 		v.cond(at+"/criteria", c, decl)
 	}
 	if f, has := o["fields"]; has {
-		if !v.hasOn || ev.Move != nil || ev.Op != model.OpUpdate && ev.Op != model.OpPatch {
+		if !v.hasOn || ev.Action != nil || ev.Op != model.OpUpdate && ev.Op != model.OpPatch {
 			v.fail(at+"/fields", faultSchema, "allowed: only with an update or a patch")
 			return
 		}
@@ -573,8 +573,8 @@ func (v *checker) refusal(op operation, listing bool) (code, detail string) {
 	switch {
 	case OwnResource(op.resource.Name):
 		return "module_resource", "the engine's own resources cannot be called by a flow"
-	case op.Move != nil && ownedByCore(op):
-		return faultNotSupported, "a run is no person: the write " + op.Move.Name + " of " + op.resource.Name + " is made by core's own route alone"
+	case op.Action != nil && ownedByCore(op):
+		return faultNotSupported, "a run is no person: the write " + op.Action.Name + " of " + op.resource.Name + " is made by core's own route alone"
 	case listing && (op.Op != model.OpList || op.Result != model.ResultPage):
 		return faultNotSupported, "an each lists the records of a resource: its operation is a list"
 	case listing: // a list: the checks of a plain step below do not refuse it
@@ -613,7 +613,7 @@ func (v *checker) close(id string, listing bool) []string {
 
 // ownedByCore says the move of op is an Only entry of core (the activate of a Digest resource): no step makes it, as no run does.
 func ownedByCore(op operation) bool {
-	o, _ := op.resource.ActionOwner(op.Move.Name)
+	o, _ := op.resource.ActionOwner(op.Action.Name)
 	return o == model.CoreOwner
 }
 
@@ -662,7 +662,7 @@ func (v *checker) body(at string, x any, op operation) {
 		return
 	}
 	switch op.Body {
-	case model.BodyCreate, model.BodyRecord, model.BodyPatch, model.BodyMove:
+	case model.BodyCreate, model.BodyRecord, model.BodyPatch, model.BodyAction:
 	default:
 		if op.ID != EvaluateID {
 			v.fail(at, faultUnknownMember, op.ID+" takes no body")
@@ -690,7 +690,7 @@ func (v *checker) body(at string, x any, op operation) {
 		}
 		f, known := op.resource.Field(k)
 		switch {
-		case !known || op.Move != nil && !slices.Contains(op.Move.Input, k) && (!op.Move.Any || op.Move.Field != k):
+		case !known || op.Action != nil && !slices.Contains(op.Action.Input, k) && (!op.Action.Any || op.Action.Field != k):
 			v.fail(p, "unknown_path", "no "+k+" in "+op.ID)
 		case f.Secret:
 			v.fail(p, "secret_field", "a flow never holds a secret")
