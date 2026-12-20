@@ -18,6 +18,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
 	"github.com/agentum-cloud/z0/examples/erp/z0/app/finance"
+	"github.com/agentum-cloud/z0/examples/erp/z0/app/ops"
 )
 
 // Identity is the identity module of the app on pool, the authorization server on at resource (Issuer): persons sign up through the static
@@ -38,5 +39,5 @@ func Schemas(id *identity.Identity) []z0.Interface { return slices.Concat(All, i
 // Plugins(id, send)...): Seed first, so a refusal at start counts its WithSeed from there.
 func Plugins(id *identity.Identity, send mail.Transport) []z0.Option {
 	_, mailPlugin := mail.New(send)
-	return []z0.Option{id.Plugin(), audit.Plugin(), mailPlugin, finance.Plugin()}
+	return []z0.Option{id.Plugin(), audit.Plugin(), mailPlugin, finance.Plugin(), ops.Plugin()}
 }

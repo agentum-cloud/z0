@@ -1,0 +1,119 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package ops_test
+
+import (
+	"strconv"
+	"testing"
+)
+
+// quote is a draft quote of the customer at the discount, with one line of 2 of the product, as tok writes it.
+func (o *world) quote(tok string, discount int, product string) string {
+	o.T.Helper()
+	q := o.Make(tok, "/quotes", `{"customer_id":"`+o.customer+`","discount_pct":`+strconv.Itoa(discount)+`}`)
+	o.Make(tok, "/quote_lines", `{"quote_id":"`+q+`","product_id":"`+product+`","qty":2}`)
+	return q
+}
+
+// TestCase01QuoteFourEyes: a quote's discount decides its approval. Up to 10% the flow ops-quote approves it on submit; over 10% a staff
+// member who wrote none of it approves it in person, citing an approval request with a vote of a person who wrote none of it; over 20% with
+// two such votes. The writer's approve is refused (four-eyes), a writer's vote does not count, and an agent casts none (core). An agent's
+// revision after the request moves the quote's version, so the request no longer stands for it (M9: core's approval is bound to the version).
+// The price of a line is the catalogue's, and a quote past its draft is frozen, its lines too. Each refusal names its row.
+func TestCase01QuoteFourEyes(t *testing.T) {
+	t.Parallel()
+	o := newWorld(t, false)
+	p := o.product("P1", "100.00")
+
+	low := o.quote(o.sam, 5, p)
+	if c := o.Move(o.sam, "/quotes/"+low, "submit", ""); c != 200 {
+		t.Fatalf("submit the 5%% quote: %d", c)
+	}
+	if run := o.RunOn(o.FlowID("ops-quote"), low); o.Ends(run) != "done" || o.Get(o.sam, "/quotes/"+low)["status"] != "approved" {
+		t.Fatalf("the 5%% quote is not approved by the flow: %s", o.why(run))
+	}
+	if c, out, _ := o.Do(o.sam, "POST", "/quote_lines", `{"quote_id":"`+low+`","product_id":"`+p+`","qty":1,"unit_price":"1.00"}`); c != 400 {
+		t.Errorf("a line names its own price: %d %v", c, out)
+	}
+	if l := o.Items(o.sam, "/quote_lines?quote_id="+low); len(l) != 1 || l[0]["unit_price"] != "100.00" {
+		t.Errorf("the line's price is not the catalogue's: %v", l)
+	}
+
+	o.staffVote("sam", "kim", "lee", "max", "ann", "bot")
+	mid := o.quote(o.sam, 15, p)
+	if c := o.Move(o.sam, "/quotes/"+mid, "submit", ""); c != 200 {
+		t.Fatalf("submit the 15%% quote: %d", c)
+	}
+	if run := o.RunOn(o.FlowID("ops-quote"), mid); o.Ends(run) != "done" || o.Get(o.sam, "/quotes/"+mid)["status"] != "submitted" {
+		t.Fatalf("the flow approved a 15%% quote: %s", o.why(run))
+	}
+	if c, out := cited(o.World, o.kim, "/quotes/"+mid, "approve", "", ""); c != 403 || out["row"] != "discount-over-10" {
+		t.Errorf("a 15%% quote approved with no vote: %d %v", c, out)
+	}
+	r := o.ask(o.kim, "approve_quote", mid)
+	o.vote(o.lee, r)
+	if c, out := cited(o.World, o.kim, "/quotes/"+mid, "approve", "", r); c != 200 {
+		t.Errorf("a 15%% quote approved with a second person's vote: %d %v", c, out)
+	}
+
+	ann := o.Person("ann")
+	// bot is a standing agent of the staff (an AI employee: a staff user's machine client, of kind agent)
+	agent := o.Standing("bot", "quotes:read quotes:patch quotes:revise quotes:submit quotes:approve approvals:create")
+	q := o.quote(ann, 25, p)
+	if c := o.Move(ann, "/quotes/"+q, "submit", ""); c != 200 {
+		t.Fatalf("submit the 25%% quote: %d", c)
+	}
+	if c, out := cited(o.World, ann, "/quotes/"+q, "approve", "", ""); c != 403 || out["row"] != "four-eyes" {
+		t.Errorf("its writer approves the quote: %d %v", c, out)
+	}
+	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", ""); c != 403 || out["row"] != "discount-over-20" {
+		t.Errorf("a 25%% quote approved with no vote: %d %v", c, out)
+	}
+	r = o.ask(o.kim, "approve_quote", q)
+	o.vote(ann, r) // the writer's vote does not count
+	o.vote(o.lee, r)
+	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", r); c != 403 || out["row"] != "discount-over-20" {
+		t.Errorf("a 25%% quote approved with one vote and the writer's: %d %v", c, out)
+	}
+	// M9: the agent takes the quote back and raises the discount after the request was asked
+	if c := o.Move(agent, "/quotes/"+q, "revise", ""); c != 200 {
+		t.Fatalf("the agent revises: %d", c)
+	}
+	if c := o.Patch(agent, "/quotes/"+q, `{"discount_pct":30}`); c != 200 {
+		t.Fatalf("the agent raises the discount: %d", c)
+	}
+	if c := o.Move(agent, "/quotes/"+q, "submit", ""); c != 200 {
+		t.Fatalf("the agent submits again: %d", c)
+	}
+	o.vote(o.max, r)
+	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", r); c != 409 || out["code"] != "approval_refused" {
+		t.Errorf("a request asked before the agent's edit cited after it: %d %v", c, out)
+	}
+	if c, out := cited(o.World, agent, "/quotes/"+q, "approve", "", ""); c != 403 {
+		t.Errorf("the agent approves: %d %v", c, out)
+	}
+	r = o.ask(o.kim, "approve_quote", q)
+	// an agent casts no vote at all (core's approvals table: a vote is a person's)
+	if c, out, _ := o.Do(agent, "POST", "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`); c != 403 || out["row"] != "approve-person-only" {
+		t.Errorf("the agent votes: %d %v", c, out)
+	}
+	o.vote(ann, r) // ann wrote the quote: their vote does not count
+	o.vote(o.lee, r)
+	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", r); c != 403 || out["row"] != "discount-over-20" {
+		t.Errorf("a 30%% quote approved with one vote and the writer's: %d %v", c, out)
+	}
+	o.vote(o.max, r)
+	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", r); c != 200 {
+		t.Fatalf("a 30%% quote approved with two votes: %d %v", c, out)
+	}
+	if c, out := patch(o.World, ann, "/quotes/"+q, `{"discount_pct":50}`); c != 403 || out["row"] != "quote-frozen" {
+		t.Errorf("an approved quote patched: %d %v", c, out)
+	}
+	if c, out, _ := o.Do(ann, "POST", "/quote_lines", `{"quote_id":"`+q+`","product_id":"`+p+`","qty":100}`); c != 403 || out["row"] != "sent-quote-lines-kept" {
+		t.Errorf("a line added to an approved quote: %d %v", c, out)
+	}
+	if got := o.Get(o.sam, "/quotes/"+q); got["discount_pct"] != float64(30) || got["status"] != "approved" {
+		t.Errorf("the approved quote is %v", got)
+	}
+}

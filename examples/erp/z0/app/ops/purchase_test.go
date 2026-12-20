@@ -1,0 +1,105 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package ops_test
+
+import "testing"
+
+// TestCase02MatchByLine: a requisition sam writes is frozen once submitted and approved in person by kim, who wrote none of it; the flow
+// ops-po makes its purchase order line by line from the stored lines (staff cannot make one). Each line is matched on its own: the goods
+// received never pass the quantity ordered, the vendor's bill of a line is refused over the quantity received and at another price, and is
+// recorded once; the order is matched when every line is billed. No price is negative. Each refusal names its row or its constraint.
+func TestCase02MatchByLine(t *testing.T) {
+	t.Parallel()
+	o := newWorld(t, false)
+	v := o.Make(o.sam, "/vendors", `{"code":"V1","name":"Vendor"}`)
+	other := o.Make(o.sam, "/vendors", `{"code":"V2","name":"Other"}`)
+	p1, p2 := o.product("P1", "6.00"), o.product("P2", "25.00")
+	req := o.Make(o.sam, "/requisitions", `{"vendor_id":"`+v+`"}`)
+	o.Make(o.sam, "/requisition_lines", `{"requisition_id":"`+req+`","product_id":"`+p1+`","qty":10,"unit_price":"5.00"}`)
+	o.Make(o.sam, "/requisition_lines", `{"requisition_id":"`+req+`","product_id":"`+p2+`","qty":4,"unit_price":"20.00"}`)
+	if c, out, _ := o.Do(o.sam, "POST", "/requisition_lines", `{"requisition_id":"`+req+`","product_id":"`+p1+`","qty":1,"unit_price":"-50.00"}`); c != 422 || out["detail"] != "requisition_lines_unit_price_check" {
+		t.Errorf("a negative price: %d %v", c, out)
+	}
+	if c := o.Move(o.sam, "/requisitions/"+req, "submit", ""); c != 200 {
+		t.Fatalf("submit: %d", c)
+	}
+	if c, out := patch(o.World, o.sam, "/requisitions/"+req, `{"vendor_id":"`+other+`"}`); c != 403 || out["row"] != "requisition-frozen" {
+		t.Errorf("a submitted requisition patched: %d %v", c, out)
+	}
+	if c, out, _ := o.Do(o.sam, "POST", "/requisition_lines", `{"requisition_id":"`+req+`","product_id":"`+p1+`","qty":100,"unit_price":"5.00"}`); c != 403 || out["row"] != "sent-requisition-lines-kept" {
+		t.Errorf("a line added to a submitted requisition: %d %v", c, out)
+	}
+	if c, out := cited(o.World, o.sam, "/requisitions/"+req, "approve", "", ""); c != 403 || out["row"] != "four-eyes" {
+		t.Errorf("its writer approves the requisition: %d %v", c, out)
+	}
+	if c, out, _ := o.Do(o.sam, "POST", "/purchase_orders", `{"vendor_id":"`+v+`","requisition_id":"`+req+`"}`); c != 403 || out["row"] != "default" {
+		t.Errorf("staff make a purchase order: %d %v", c, out)
+	}
+	if c := o.Move(o.kim, "/requisitions/"+req, "approve", ""); c != 200 {
+		t.Fatalf("approve: %d", c)
+	}
+	if run := o.RunOn(o.FlowID("ops-po"), req); o.Ends(run) != "done" {
+		t.Fatalf("the purchase order: %s", o.why(run))
+	}
+	if s := o.Get(o.sam, "/requisitions/"+req)["status"]; s != "ordered" {
+		t.Errorf("the requisition is %v", s)
+	}
+	po := o.Items(o.sam, "/purchase_orders?requisition_id="+req)[0]["id"].(string)
+	line := map[string]string{}
+	for _, l := range o.Items(o.sam, "/purchase_order_lines?purchase_order_id="+po) {
+		line[l["product_id"].(string)] = l["id"].(string)
+		if want := map[string]string{p1: "5.00", p2: "20.00"}[l["product_id"].(string)]; l["unit_price"] != want {
+			t.Errorf("the order line %v is not the requisition's", l)
+		}
+	}
+	l1, l2 := line[p1], line[p2]
+	receive := func(l string, qty string) (int, map[string]any) {
+		c, out, _ := o.Do(o.lee, "POST", "/receipts", `{"purchase_order_line_id":"`+l+`","qty":`+qty+`}`)
+		return c, out
+	}
+	bill := func(l, qty, price string) (int, map[string]any) {
+		return cited(o.World, o.kim, "/purchase_order_lines/"+l, "bill", `{"billed_qty":`+qty+`,"billed_price":"`+price+`"}`, "")
+	}
+	if c, out := receive(l1, "6"); c != 201 {
+		t.Fatalf("receive 6: %d %v", c, out)
+	}
+	if c, out := receive(l1, "5"); c != 403 || out["row"] != "received-over-ordered" {
+		t.Errorf("receive 11 of 10: %d %v", c, out)
+	}
+	if c, out := receive(l2, "5"); c != 403 || out["row"] != "received-over-ordered" {
+		t.Errorf("receive 5 of 4 at once: %d %v", c, out)
+	}
+	if c, out := bill(l2, "4", "20.00"); c != 403 || out["row"] != "billed-over-received" {
+		t.Errorf("a line billed with nothing received: %d %v", c, out)
+	}
+	for _, step := range []struct{ l, qty string }{{l1, "4"}, {l2, "3"}} {
+		if c, out := receive(step.l, step.qty); c != 201 {
+			t.Fatalf("receive %s: %d %v", step.qty, c, out)
+		}
+	}
+	if c, out := bill(l1, "10", "5.50"); c != 403 || out["row"] != "price-differs" {
+		t.Errorf("a line billed at another price: %d %v", c, out)
+	}
+	if c, out := bill(l2, "4", "20.00"); c != 403 || out["row"] != "billed-over-received" {
+		t.Errorf("4 billed of 3 received: %d %v", c, out)
+	}
+	if c, out := bill(l1, "10", "5.00"); c != 200 {
+		t.Fatalf("the first line billed: %d %v", c, out)
+	}
+	if c, out := bill(l1, "1", "5.00"); c != 403 || out["row"] != "billed-once" {
+		t.Errorf("a line billed twice: %d %v", c, out)
+	}
+	if c, out := cited(o.World, o.kim, "/purchase_orders/"+po, "match", "", ""); c != 403 || out["row"] != "lines-unbilled" {
+		t.Errorf("an order matched with a line not billed: %d %v", c, out)
+	}
+	if c, out := receive(l2, "1"); c != 201 {
+		t.Fatalf("receive the last: %d %v", c, out)
+	}
+	if c, out := bill(l2, "4", "20.00"); c != 200 {
+		t.Fatalf("the second line billed: %d %v", c, out)
+	}
+	if c, out := cited(o.World, o.kim, "/purchase_orders/"+po, "match", "", ""); c != 200 {
+		t.Errorf("the order matched: %d %v", c, out)
+	}
+}
