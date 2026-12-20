@@ -38,16 +38,21 @@ func (Employee) Fields() []z0.Field {
 	}
 }
 
-// Edges: the department, and the user who is the employee (Strict: the action link alone sets it, so no HR write points the offboard flow at
-// another person's account).
+// Edges: the department, the user who is the employee (Strict: the action link alone sets it, so no HR write points the offboard flow at
+// another person's account), and the invitation the hire flow made (Strict: the action invited alone sets it, the one the offboard flow revokes).
 func (Employee) Edges() []z0.Edge {
-	return []z0.Edge{z0.To("department", Department{}).Optional(), z0.To("user", identity.User{}).Optional().Unique().Strict()}
+	return []z0.Edge{
+		z0.To("department", Department{}).Optional(),
+		z0.To("user", identity.User{}).Optional().Unique().Strict(),
+		z0.To("invitation", identity.Invitation{}).Optional().Unique().Strict(),
+	}
 }
 
 // Actions of an employee.
 func (Employee) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("hire").Sets("status", "hired").From("offer").Comment("Hire: the flow people-hire invites the address and opens the onboarding."),
+		z0.Act("invited").Input("invitation_id").Comment("Keep the invitation the hire flow made, once: the offboard flow revokes that one and no other."),
 		z0.Act("link").Input("user_id").Comment("Join the user who accepted the invitation to the employee."),
 		z0.Act("terminate").Sets("status", "leaving").From("hired").Input("leaves_at").HighImpact().Comment("End the employment: at leaves_at the flow people-offboard disables the user."),
 		z0.Act("leave").Sets("status", "left").From("leaving").Comment("The offboard flow's mark that the person is gone."),

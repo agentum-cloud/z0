@@ -151,6 +151,13 @@ func TestCase07HireInvitesAndLinks(t *testing.T) {
 	if c := w.Move(hr, "/employees/"+emp, "link", `{"user_id":"`+w.UserID("sam")+`"}`); c != 403 {
 		t.Errorf("HR links the employee: %d", c)
 	}
+	kept, _ := w.Get(hr, "/employees/"+emp)["invitation_id"].(string)
+	if kept == "" {
+		t.Errorf("the hire flow kept no invitation on the employee (hire-flow-keeps-the-invitation)")
+	}
+	if c := w.Move(hr, "/employees/"+emp, "invited", `{"invitation_id":"`+kept+`"}`); c != 403 {
+		t.Errorf("HR sets the invitation the offboard revokes: %d", c)
+	}
 
 	// staff get a user's disabled_at alone, what the check of a record's edge needs (row people-staff-edge-check), and list no user
 	if c, out, _ := w.Do(sam, "GET", "/users", ""); c != 403 {
@@ -226,16 +233,18 @@ func TestCase07AddressInAnotherCase(t *testing.T) {
 
 // TestCase08TerminateBeforeAccept: HR terminates two hires whose runs still wait for the accept. Nora accepts before her leaves_at: the hire
 // flow's link asks $old.status eq hired (row hire-flow-links-a-hired), so it is refused, the run stops at the link, and Nora is neither linked
-// nor staff. Olga's leaves_at passes first: the offboard flow revokes her pending invitation (row people-offboard-uninvites of invitation), and
-// her accept is refused.
+// nor staff; at her leaves_at the offboard flow disables the user her accept made (step stray, row people-offboard of user). Olga's leaves_at
+// passes first: the offboard flow revokes the invitation the hire flow kept on her employee (row hire-flow-keeps-the-invitation) and no other
+// invitation to her address, her accept is refused, and her hire run ends at once (step answer), not at its timeout.
 func TestCase08TerminateBeforeAccept(t *testing.T) {
 	t.Parallel()
 	w := world(t)
 	extend(w, "invitation")
 	hr := staffIn(w, "hana", "hr")
 	nora, noraRun, noraToken := hireWaiting(w, hr, "Nora", erptest.Mail("nora"))
-	olga, _, olgaToken := hireWaiting(w, hr, "Olga", erptest.Mail("olga"))
-	for emp, end := range map[string]time.Duration{nora: time.Hour, olga: 2 * time.Second} {
+	olga, olgaRun, olgaToken := hireWaiting(w, hr, "Olga", erptest.Mail("olga"))
+	other := w.Make(w.Owner(), "/invitations", `{"email":"`+erptest.Mail("olga")+`"}`) // another invitation to Olga's address, not the hire's
+	for emp, end := range map[string]time.Duration{nora: 5 * time.Second, olga: 2 * time.Second} {
 		if c, out := act(w, hr, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(end)+`"}`); c != 200 {
 			t.Fatalf("HR terminates: %d %v", c, out)
 		}
@@ -257,11 +266,29 @@ func TestCase08TerminateBeforeAccept(t *testing.T) {
 	if run := w.RunOn(w.FlowID("people-offboard"), olga); w.Ends(run) != "done" {
 		t.Fatalf("Olga's offboard run: %v", w.Steps(run))
 	}
+	kept, _ := w.Get(hr, "/employees/"+olga)["invitation_id"].(string)
+	if n := w.Count(`SELECT count(*) FROM invitations WHERE id = $1 AND state = 'revoked'`, kept); kept == "" || n != 1 {
+		t.Errorf("the invitation kept on Olga's employee (%q, hire-flow-keeps-the-invitation) revoked: %d", kept, n)
+	}
+	if n := w.Count(`SELECT count(*) FROM invitations WHERE id = $1 AND state = 'pending'`, other); n != 1 {
+		t.Errorf("the offboard revoked another invitation to Olga's address: pending %d, want 1", n)
+	}
 	if c, out := accept(w, olgaToken); c != 401 {
 		t.Errorf("Olga accepts after her leaves_at: %d %v, want 401 (people-offboard-uninvites revoked it)", c, out)
 	}
 	if n := w.Count(`SELECT count(*) FROM users WHERE email = $1`, erptest.Mail("olga")); n != 0 {
 		t.Errorf("Olga's accept made a user: %d", n)
+	}
+	if got := w.Ends(olgaRun); got != "done" || w.Steps(olgaRun)["answer"]["status"] != "completed" || w.Steps(olgaRun)["join"] != nil {
+		t.Errorf("Olga's hire run after the revoke is %s: %v, want done at the step answer", got, w.Steps(olgaRun))
+	}
+
+	// Nora's leaves_at passes: the user her accept made is disabled, though no employee links it
+	if run := w.RunOn(w.FlowID("people-offboard"), nora); w.Ends(run) != "done" || w.Steps(run)["stray:0:shut"]["status"] != "completed" {
+		t.Fatalf("Nora's offboard run: %v", w.Steps(run))
+	}
+	if n := w.Count(`SELECT count(*) FROM users WHERE email = $1 AND disabled_at IS NULL`, erptest.Mail("nora")); n != 0 {
+		t.Errorf("Nora keeps an enabled user after her leaves_at: %d", n)
 	}
 }
 
@@ -540,6 +567,17 @@ func TestCase16MfaGroup(t *testing.T) {
 	own := w.Make(w.Owner(), "/group_members", `{"team":"mfa-required","user_id":"`+w.UserID("ivan")+`"}`)
 	if c, _, _ := w.Do(it, "DELETE", "/group_members/"+own, "", "If-Match", etag(w, it, "/group_members/"+own)); c != 403 {
 		t.Errorf("IT leaves mfa-required himself: %d", c)
+	}
+
+	// hr and it are the owner's alone, and IT changes the groups of staff only (row it-adds-and-removes: team not_in hr, it, and
+	// $input.target_staff gte 1): an account IT controls, such as an open erp-shop sign-up, gets no group from IT
+	w.Customer("cat")
+	for who, teams := range map[string][]string{"cat": {"hr", "it", "mfa-required"}, "cid": {"hr", "it"}} {
+		for _, team := range teams {
+			if c, out, _ := w.Do(it, "POST", "/group_members", `{"team":"`+team+`","user_id":"`+w.UserID(who)+`"}`); c != 403 {
+				t.Errorf("IT puts %s in %s: %d %v", who, team, c, out)
+			}
+		}
 	}
 }
 

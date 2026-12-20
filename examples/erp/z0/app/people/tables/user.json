@@ -1,6 +1,6 @@
 {"rows":[
  {"key":"people-hire-finds","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}},
- {"key":"people-offboard","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","disable"]}]},"then":{"effect":"allow"}},
+ {"key":"people-offboard","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","list","disable"]}]},"then":{"effect":"allow"}},
  {"key":"people-access-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-access"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
  {"key":"people-welcome-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-welcome"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
  {"key":"people-trial-nudge-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-trial-nudge"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},

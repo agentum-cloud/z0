@@ -16,6 +16,7 @@
  {"key":"hr-edits-until-leaving","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"$old.status","in":["offer","hired"]},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow","fields":["name","start_date","department_id"]}},
  {"key":"hr-hires-and-terminates","when":{"all":[{"field":"$request.action","in":["hire","terminate"]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow"}},
  {"key":"hire-flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
+ {"key":"hire-flow-keeps-the-invitation","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"invited"},{"field":"$old.invitation_id","eq":null}]},"then":{"effect":"allow"}},
  {"key":"hire-flow-links-a-hired","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"link"},{"field":"$old.status","eq":"hired"}]},"then":{"effect":"allow"}},
  {"key":"offboard-flow","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","list","leave"]}]},"then":{"effect":"allow"}},
  {"key":"it-reads-names","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.it","gte":1}]},"then":{"effect":"allow","fields":["name","email","status"]}},
@@ -64,11 +65,12 @@
  {"key":"access-flow","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-access"}},{"field":"$request.action","in":["create","get","revoke"]}]},"then":{"effect":"allow"}},
  {"key":"offboard-flow-revokes","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","list","revoke"]}]},"then":{"effect":"allow"}}]}},
 {"name":"group_member","resource":"group_member","table":{"hit":"PRIORITY","inputs":[
-  {"name":"it","value":{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"it"}]}}}}],
+  {"name":"it","value":{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"it"}]}}}},
+  {"name":"target_staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$record.user_id"}}}}}],
  "outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"own-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"user_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
  {"key":"it-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.it","gte":1}]},"then":{"effect":"allow"}},
- {"key":"it-adds-and-removes","when":{"all":[{"field":"$request.action","in":["create","delete"]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"user_id","ne":{"ref":"$actor.id"}},{"field":"$input.it","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"it-adds-and-removes","when":{"all":[{"field":"$request.action","in":["create","delete"]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"team","not_in":["hr","it"]},{"field":"user_id","ne":{"ref":"$actor.id"}},{"field":"$input.target_staff","gte":1},{"field":"$input.it","gte":1}]},"then":{"effect":"allow"}},
  {"key":"mfa-flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-mfa-nudge"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
  {"key":"offboard-flow-removes","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","list","delete"]}]},"then":{"effect":"allow"}}]}},
 {"name":"workspace","resource":"workspace","table":{"hit":"PRIORITY","inputs":[
@@ -83,10 +85,12 @@
  {"key":"end-flow","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-trial-end"}},{"field":"$request.action","in":["get","list","expire"]}]},"then":{"effect":"allow"}}]}},
 {"name":"people-hire","definition":{"trigger":{"type":"employee.hire"},"steps":[
  {"stepId":"invite","operationId":"create_invitation","requestBody":{"email":"$input.email"},"outputs":{"id":"$response.body#/id"}},
+ {"stepId":"keep","operationId":"invited_employee","parameters":{"id":"$input.id"},"requestBody":{"invitation_id":"$steps.invite.id"}},
  {"stepId":"laptop","operationId":"create_it_ticket","requestBody":{"employee_id":"$input.id","item":"laptop"}},
  {"stepId":"checklist","operationId":"create_onboarding_task","requestBody":{"employee_id":"$input.id","title":"First week checklist","due_at":{"now":"72h"}}},
  {"stepId":"welcome","operationId":"create_notification","requestBody":{"employee_id":"$input.id","text":"Welcome aboard"}},
- {"stepId":"accepted","wait":{"record":{"resource":"invitation","id":"$steps.invite.id"},"until":{"field":"state","eq":"accepted"},"timeout":"168h"},"expect":["wait_timeout"],"end":{"field":"$steps.accepted.code","ne":null}},
+ {"stepId":"accepted","wait":{"record":{"resource":"invitation","id":"$steps.invite.id"},"until":{"field":"state","ne":"pending"},"timeout":"168h"},"expect":["wait_timeout"],"end":{"field":"$steps.accepted.code","ne":null}},
+ {"stepId":"answer","operationId":"get_invitation","parameters":{"id":"$steps.invite.id"},"outputs":{"state":"$response.body#/state"},"end":{"field":"$steps.answer.state","ne":"accepted"}},
  {"stepId":"join","each":{"operationId":"list_users","parameters":{"email":"$input.email"}},"steps":[
   {"stepId":"link","operationId":"link_employee","parameters":{"id":"$input.id"},"requestBody":{"user_id":"$item.id"}},
   {"stepId":"staff","operationId":"create_staff_member","requestBody":{"user_id":"$item.id"}}]},
@@ -101,8 +105,10 @@
   "steps":[{"stepId":"out","operationId":"delete_group_member","parameters":{"id":"$item.id"}}]},
  {"stepId":"unmember","when":{"field":"$input.user_id","ne":null},"each":{"operationId":"list_memberships","parameters":{"user_id":"$input.user_id","status":"active"}},
   "steps":[{"stepId":"cut","operationId":"revoke_membership","parameters":{"id":"$item.id"},"expect":["action_refused"]}]},
- {"stepId":"uninvite","each":{"operationId":"list_invitations","parameters":{"email":"$input.email","state":"pending"}},
-  "steps":[{"stepId":"void","operationId":"revoke_invitation","parameters":{"id":"$item.id"},"expect":["action_refused"]}]},
+ {"stepId":"invitation","when":{"field":"$input.invitation_id","ne":null},"operationId":"get_invitation","parameters":{"id":"$input.invitation_id"},"outputs":{"state":"$response.body#/state"}},
+ {"stepId":"uninvite","when":{"all":[{"field":"$input.invitation_id","ne":null},{"field":"$steps.invitation.state","eq":"pending"}]},"operationId":"revoke_invitation","parameters":{"id":"$input.invitation_id"},"expect":["action_refused"]},
+ {"stepId":"stray","when":{"all":[{"field":"$input.user_id","eq":null},{"field":"$input.invitation_id","ne":null},{"field":"$steps.invitation.state","eq":"accepted"}]},"each":{"operationId":"list_users","parameters":{"email":"$input.email"}},
+  "steps":[{"stepId":"shut","operationId":"disable_user","parameters":{"id":"$item.id"},"expect":["action_refused"]}]},
  {"stepId":"left","operationId":"leave_employee","parameters":{"id":"$input.id"}}]}},
 {"name":"people-access","definition":{"trigger":{"type":"access_request.approve"},"steps":[
  {"stepId":"grant","operationId":"create_membership","requestBody":{"team":"$input.team","user_id":"$input.user_id","access_request_id":"$input.id"},"outputs":{"mid":"$response.body#/id"}},
