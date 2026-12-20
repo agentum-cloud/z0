@@ -94,6 +94,15 @@ func TestShippedTableNamingAFlow(t *testing.T) {
 	if !ask(allowFlow, "id-f", "id-f", "service", model.OpGet) {
 		t.Error("the flow's own row does not admit the flow")
 	}
+	// the reason the start says: the name it could not resolve, and for a table it cannot decode, the check's own word
+	for raw, want := range map[string]string{
+		string(table(denyFlow)): "unknown_flow",
+		`{"rows":[],"rows":[]}`: "duplicate_key",
+	} {
+		if p := j.seedPlan(context.Background(), oneFlow(""), "item", []byte(raw)); !strings.Contains(p.Closed, want) {
+			t.Errorf("the closed plan of %s says %q, want %s", raw, p.Closed, want)
+		}
+	}
 }
 
 // A seed table the check refuses closes its resource under the shipped key, and the start says why on the log, as a table in force
