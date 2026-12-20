@@ -1,0 +1,3 @@
+{"rows":[
+ {"key":"people-hire-invites","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
+ {"key":"people-hire-waits","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow","fields":["state"]}}]}

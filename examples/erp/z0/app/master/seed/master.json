@@ -14,5 +14,7 @@
  {"key":"catalogue","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]}]},"then":{"effect":"allow"}},
  {"key":"staff-writes","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"staff_member","resource":"staff_member","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
- {"key":"own-reads","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"user_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}]}}
+ {"key":"own-reads","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"user_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
+ {"key":"people-hire-makes-staff","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
+ {"key":"people-offboard-ends-staff","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","list","delete"]}]},"then":{"effect":"allow"}}]}}
 ]

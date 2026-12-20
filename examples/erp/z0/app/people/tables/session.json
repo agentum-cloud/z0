@@ -1,0 +1,4 @@
+{"inputs":[
+  {"name":"mfa_group","value":{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"mfa-required"}]}}}}],
+ "rows":[
+ {"key":"mfa-group","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"$input.mfa_group","gte":1},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}}]}
