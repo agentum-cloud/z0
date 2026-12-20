@@ -94,9 +94,9 @@ func (t *tuning) settings() time.Duration { return t.of().settingsPoll.Get(time.
 func (t *tuning) beat() time.Duration     { return t.of().instanceBeat.Get(model.InstanceBeat) }
 
 // The driver's, through of: a promoted method on a nil t would panic.
-func (t *tuning) poll() time.Duration     { return t.of().Tuning.Poll() }
-func (t *tuning) waitPoll() time.Duration { return t.of().Tuning.WaitPoll() }
-func (t *tuning) sending() fl.Sending     { return t.of().Tuning.Sending() }
+func (t *tuning) poll() time.Duration     { return t.of().Poll() }
+func (t *tuning) waitPoll() time.Duration { return t.of().WaitPoll() }
+func (t *tuning) sending() fl.Sending     { return t.of().Sending() }
 
 // carry is ctx with the settings of the app: every path that runs code of the app (the token verifier, the middleware, a public handler,
 // the API and what it calls, the explorer, MCP over HTTP) starts from a context made here, from App.ServeHTTP or the stdio server.
