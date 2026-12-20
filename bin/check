@@ -221,13 +221,13 @@ z0vet $tmods examples/oidc-keycloak examples/identity
 # the tests, last: every static step above has passed
 # Z0_FAST_JOBS=n (default 2): the tests of the root and of the modules run n at a time (they are independent: each module is its own build,
 # and the tests make a database of their own), each log is printed in order with its seconds and its CPU (user and sys of its go test,
-# from times), and the gate fails when any failed. The longest jobs start first (root, contrib/identity, examples/saas), so none ends the
+# from times), and the gate fails when any failed. The longest jobs start first (root, contrib/identity, examples/erp, examples/saas), so none ends the
 # gate alone after the short ones.
 # -timeout 40m: the slowest package under -race, contrib/identity, took 939 s alone and passed bin/check's old
 # 20-minute -timeout in the nightlies of 2026-12-18 and 19 (1202 s, 1203 s); 40 minutes is twice the old timeout and 2.5 times that run.
 d=$(mktemp -d)
 # shellcheck disable=SC2086
-jobs="root contrib/identity examples/saas $(printf '%s\n' $tmods | grep -vx -e contrib/identity -e examples/saas) examples/identity"
+jobs="root contrib/identity examples/erp examples/saas $(printf '%s\n' $tmods | grep -vx -e contrib/identity -e examples/erp -e examples/saas) examples/identity"
 step "tests, $Z0_FAST_JOBS at a time"
 # shellcheck disable=SC2016
 printf '%s\n' $jobs | xargs -P "$Z0_FAST_JOBS" -I{} sh -c '
@@ -235,6 +235,9 @@ printf '%s\n' $jobs | xargs -P "$Z0_FAST_JOBS" -I{} sh -c '
 	case $j in
 	root) cmd="go test -race -count=1 -timeout 40m ./..." ;;
 	examples/identity) cd "$j"; cmd="go test -tags e2e -count=1 ." ;;
+	# the ERP app, one package at a time (as the merge gate runs it): its packages in parallel under -race starve the start of each
+	# app until PostgreSQL ends an idle transaction (25P03), and slow contrib/identity beside it (the nightly of 2026-12-21)
+	examples/erp) cd "$j"; cmd="go test -race -count=1 -p 1 -timeout 40m ./..." ;;
 	*) cd "$j"; cmd="go test -race -count=1 -timeout 40m ./..." ;;
 	esac
 	if $cmd >"$d/$n.log" 2>&1; then r=ok; else r=FAIL; fi
