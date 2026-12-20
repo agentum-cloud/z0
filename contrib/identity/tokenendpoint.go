@@ -294,7 +294,7 @@ func (m *Identity) refreshGrant(w http.ResponseWriter, r *http.Request, c *clien
 const redeemSQL = `UPDATE token t SET used_at = now(), ` + endStamp + `
 	WHERE t.digest = $1 AND t.kind = 'code' AND t.used_at IS NULL
 	  AND t.client_id = $2 AND t.redirect_uri = $3 AND t.code_challenge IS NOT DISTINCT FROM NULLIF($4::text, '')
-	  AND identity.session_live(t, NULL)
+	  AND identity.session_live(t, NULL) AND identity.can_login(t.actor_id)
 	RETURNING t.family, t.actor_id::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.grant_id::text, ''),
 	  coalesce(t.oauth_client_id::text, ''), coalesce(t.nonce, ''), now(), coalesce(t.sid, '')`
 

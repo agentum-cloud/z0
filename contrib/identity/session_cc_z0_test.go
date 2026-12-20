@@ -19,7 +19,10 @@ import (
 func (r *regRig) machine(t *testing.T) url.Values {
 	t.Helper()
 	ctx := context.Background()
-	actor, _ := r.person(t, "robot@example.com")
+	actor, err := identity.AddNonPerson(ctx, r.pool, "robot@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
 	cid, secret, err := identity.AddClient(ctx, r.pool, identity.ClientSpec{Name: "Robot", Method: "client_secret_post", Scopes: []string{"notes:read"}, Actor: actor, Ceiling: "service"})
 	if err != nil {
 		t.Fatal(err)

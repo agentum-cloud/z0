@@ -72,7 +72,11 @@ func TestAnIssuedTokenWithNoNameOfTheOperationIsRefusedOnEveryPath(t *testing.T)
 	l := newLeaving(t)
 	ctx := context.Background()
 	id, etag := openNote(t, l, "n1")
-	cid, secret, err := identity.AddClient(ctx, l.r.pool, identity.ClientSpec{Name: "Robot", Method: "client_secret_post", Scopes: []string{"notes:read", "notes:write"}, Actor: l.ann})
+	bot, err := identity.AddNonPerson(ctx, l.r.pool, "robot@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cid, secret, err := identity.AddClient(ctx, l.r.pool, identity.ClientSpec{Name: "Robot", Method: "client_secret_post", Scopes: []string{"notes:read", "notes:write"}, Actor: bot})
 	if err != nil {
 		t.Fatal(err)
 	}

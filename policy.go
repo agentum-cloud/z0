@@ -122,6 +122,17 @@ var ErrNoWriter = model.ErrNoWriter
 // other operation it is a refusal of the hook like any error. Experimental.
 var ErrAsRule = model.ErrAsRule
 
+// ErrLastOwner is what a Hook of a delete or of an update or patch returns, wrapped or not, to refuse a write that would leave the owner set
+// in force ([Owners]) with no live member: where the rows allow the write, the answer is 409 last_owner, whatever they say; where they refuse,
+// their refusal (and the 404 of a record the actor cannot get). The identity module returns it for the disable and the delete of the last live
+// person owner. Experimental.
+var ErrLastOwner = model.ErrLastOwner
+
+// Owners is the actor ids of the owner set in force (the newest the deploy declared, Z0_OWNER, as its keys resolved), read in the transaction
+// of the write whose hook ctx is the context of: nil when no set was ever declared. An error outside a hook call, or the database's (return it
+// as it is). Experimental.
+func Owners(ctx context.Context) ([]string, error) { return model.OwnersFrom(ctx) }
+
 // InsufficientScope is the error a [Hook] returns when the token lacks the scopes named: with WithAuth, the client can then ask
 // the authorization server for them (the step-up of the MCP authorization). It refuses like [Deny] everywhere: nothing is
 // written and nothing changes. Only the answer differs, and only for a record the actor can get, for a create, a get and a list:

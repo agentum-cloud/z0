@@ -18,10 +18,15 @@ func TestAMachineClientThroughTheAPI_Spec_RFC6749_4_4(t *testing.T) {
 	t.Parallel()
 	r := newRegRig(t, false, 10, 100)
 	r.mode.Store("person")
-	actor, tok := r.person(t, "robot@example.com")
+	admin, tok := r.person(t, "admin@example.com")
 	auth := []string{"Authorization", "Bearer " + tok}
+	narrow(t, r.srv.URL, identity.ShippedEntry("user", identity.After(adminReads(admin)))) // a write of the client checks its actor, a user the admin reads
 	r.mode.Store("open")
 	ctx := context.Background()
+	actor, err := identity.AddNonPerson(ctx, r.pool, "robot@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
 	cid, secret, err := identity.AddClient(ctx, r.pool, identity.ClientSpec{Name: "Robot", Method: "client_secret_post", Scopes: []string{"notes:read"}, Actor: actor})
 	if err != nil {
 		t.Fatal(err)

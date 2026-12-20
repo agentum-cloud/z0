@@ -40,11 +40,15 @@ import (
 // decision_versions the judge reads lie on other pages, and on decision_versions two page locks and one tuple lock become one page lock and
 // four tuple locks (the same reads; every other relation keeps its locks, lock for lock; measured by relation at cd2df70b and 01b94b84).
 //
+// 19.3 raised the user delete's bound by one (the bound 36, measured 36), on purpose: the User Hook reads the owner set in force (the newest
+// row of z0_owner, a scan of the small table: one relation lock), the read that makes a declaration racing the delete a conflict of it
+// (Accounts.handover_disable_race).
+//
 // The counts hold at max_pred_locks_per_transaction = measuredPredLocks (the gate's server); on another server the test is skipped.
 var siReadBound = map[string]int{
 	"login":       18,
 	"refresh":     20,
-	"user delete": 35,
+	"user delete": 36,
 }
 
 // measuredPredLocks is the max_pred_locks_per_transaction the bounds were measured at.

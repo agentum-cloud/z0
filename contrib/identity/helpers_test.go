@@ -255,8 +255,8 @@ func signed(t *testing.T, m *Identity, email, password string, verified bool) st
 // insertSignedSQL makes a user and its password row by one statement, as the tests' fixture (the bootstrap's statement makes the first user only).
 const insertSignedSQL = `
 WITH u AS (
-  INSERT INTO users (id, version, created_at, updated_at, email, email_key, email_verified_at)
-  VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, CASE WHEN $4 THEN now() END)
+  INSERT INTO users (id, version, created_at, updated_at, email, email_key, email_verified_at, person)
+  VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, CASE WHEN $4 THEN now() END, true)
   ON CONFLICT DO NOTHING
   RETURNING id)
 , p AS (

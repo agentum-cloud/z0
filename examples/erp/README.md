@@ -45,7 +45,7 @@ The tests need the hub's PostgreSQL (127.0.0.1:5464, or `Z0_TEST_PG`): `go test 
 | `w.Person(name)` | staff: the owner invites, the person accepts through `erp-web`, the owner makes the `staff_member`, the person sets a password by a mailed reset code | person | none | access |
 | `w.Customer(name)` | a customer: sign-up through `erp-shop` and the mailed code | person | none | access |
 | `w.Consent(name, scopes)` | the browser walks `/authorize`, logs in, approves; the code is redeemed with PKCE (`name` is staff) | agent | `erp-assistant` | access |
-| `w.Standing(name, scopes)` | `client_credentials` of a machine client whose actor is the user `name`: an agent, never a person, made by identity's `CreateUser` with no `staff_member` and no password until a reset to its address (that login holds a customer's reach); `Person` or `Customer` of its name is refused, and it of theirs | agent | none | access |
+| `w.Standing(name, scopes)` | `client_credentials` of a machine client whose actor is the user `name`: no person, made by identity's `CreateNonPerson` with no `staff_member`; it never holds a person's login (a reset to its address answers as one to an address no account has), and a client of a person's user is refused | agent | none | access |
 | `w.Owner()` | the owner `Z0_OWNER` made at the first start, who proves the address with a mailed code; not staff | person | none | access |
 
 The owner makes the invitations, the staff members, the machine client of `Standing` (`actor_id`, no redirect address) and its secret through

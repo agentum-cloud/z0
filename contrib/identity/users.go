@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,6 +37,7 @@ func (User) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("email").MaxLen(maxEmail).Filter().Immutable().Comment("The address as the user typed it."),
 		z0.String("email_key").MaxLen(maxEmail).Unique().Immutable().Comment("The address in lower case: what a login matches."),
+		z0.Bool("person").Default(true).Immutable().Comment("The kind of the user, set at the create and never changed: true a person, who signs in; false a client's actor (an agent, a service), which never holds a person's login (identity.can_login). The rows of user judge a create with it."),
 		z0.Time("email_verified_at").Optional().Immutable(),
 		z0.Time("disabled_at").Optional().Immutable().Comment("Set: the user cannot log in. The module's actions disable and enable set and clear it."),
 		z0.Time("mfa_confirmed_at").Generated().Comment("The newest confirmation of the user's live second factors (the authenticator confirmed, each passkey not deleted), empty when none is on: kept by a trigger of the database after every write of a factor and every mark, read-only to the API. A row of session reads it with count(user ...)."),
@@ -92,7 +94,7 @@ var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: 
 // The predicates of the module are SQL functions of identity.sql (the module's one SQL file, [SQL]), one each, which every statement calls (Law:
 // IdentityPredicates.cut_spellings): identity.cut(k, user) is the instant at or below which a row of kind k of the user is dead ('S' a login row: a token,
 // a browser session, a pending step, an open code; 'K' a key, a grant or a link: a disable is not in it, a key and a grant are refused while the user
-// is disabled and work again after an enable; 'F' a second factor), identity.can_act(user), identity.session_live(token, idle),
+// is disabled and work again after an enable; 'F' a second factor), identity.can_act(user), identity.can_login(user), identity.session_live(token, idle),
 // identity.login_fresh(token, idle, w), identity.factor_on(user), identity.holds_credential(user, idle), identity.session_listed(session, idle) and
 // identity.end_credentials(user, proof).
 
@@ -201,14 +203,14 @@ func refuseAtCut(dtx z0.Tx, userID string) error {
 }
 
 // Every statement that issues a login row (a pair of tokens, a browser session, a code, a second step, an enrolment) inserts only WHERE
-// identity.can_act(user) AND created_at > identity.cut('S', user), read in the transaction that inserts: a disable or a mark that commits between the read
+// identity.can_login(user) (identity.can_act for client credentials, a machine's own) AND created_at > identity.cut('S', user), read in the transaction that inserts: a disable or a mark that commits between the read
 // and the commit of the issue makes a cycle of SERIALIZABLE and one of the two aborts, and a row stamped at or below the mark (a replica whose clock lags)
 // is not made. A statement that inserted no row was refused: [errCannotAct].
 // Law: IdentityPredicates.listed_iff_live, Offboard.racing_issue_refused_or_revoked
 // The control, a login issued at the cut: IdentityPredicates.login_at_cut_breaks.
 
-// errCannotAct is an issue of a credential for a user who is disabled, gone or cut at the instant of the issue.
-var errCannotAct = errors.New("identity: the user is disabled or gone, or the issue is at or below the user's mark: nothing was issued")
+// errCannotAct is an issue of a credential for a user who is disabled, gone, no person (a person's login) or cut at the instant of the issue.
+var errCannotAct = errors.New("identity: the user is disabled, gone or no person, or the issue is at or below the user's mark: nothing was issued")
 
 // wrote turns the answer of an issuing INSERT ... WHERE identity.can_act(...) into an error when it wrote no row.
 func wrote(tag pgconn.CommandTag, err error) error {
@@ -221,7 +223,8 @@ func wrote(tag pgconn.CommandTag, err error) error {
 // NoRestore: a user that was deleted is not restored.
 func (User) NoRestore() bool { return true }
 
-// Hook keeps what the fields cannot: an address and its key kept together on every write that sets or changes them, and a create with no credential change and no revocation mark (Immutable lets a create set any member; mfa_confirmed_at is the database's, Generated). The rest is the engine's: the create and
+// Hook keeps what the fields cannot: an address and its key kept together on every write that sets or changes them, a create with no credential change and no revocation mark (Immutable lets a create set any member; mfa_confirmed_at is the database's, Generated), and
+// the last live owner ([lastOwner]). The rest is the engine's: the create and
 // the actions are the module's alone (Only), the members of the module change only by those actions (Immutable). An application that wraps this Hook must call it and keep its refusal.
 func (User) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
@@ -230,7 +233,14 @@ func (User) Hook() z0.Hook {
 			if rec["credentials_changed_at"] != nil || rec["sessions_valid_after"] != nil || rec["factors_reset_at"] != nil {
 				return errors.New("a user is made with no credential change and no revocation mark")
 			}
+		case z0.OpDelete:
+			return lastOwner(ctx, asString(req.Old["id"]))
 		case z0.OpUpdate, z0.OpPatch:
+			if req.Action == "disable" {
+				if err := lastOwner(ctx, asString(req.Old["id"])); err != nil {
+					return err
+				}
+			}
 			if marks, admin := marksOf[req.Action]; admin || req.Action == "enable" {
 				now := z0.At(ctx) // a body value is overwritten: the instant of the commit is the request's, never the caller's
 				at := stamp(now)
@@ -264,6 +274,33 @@ func (User) Hook() z0.Hook {
 	}
 }
 
+// lastOwner refuses the disable or the delete of the user id (a delete's erase and a parent's cascade go through the delete) when id is in the
+// owner set in force and no other member is a live, enabled person, whatever the rows say: z0.ErrLastOwner, a 409 last_owner. The set is the ids
+// the declaration resolved (z0_owner, never its addresses again), and a member that names no user (a key kept as given) never counts. Both are
+// read in the write's transaction, at SERIALIZABLE (the engine's): a disable of the other owner and a hand-over that commit after the read are
+// a write skew and a phantom, so one of the two transactions aborts and runs again, and its second read sees the first's commit. An enable is
+// never refused.
+// Law: Accounts.last_live_owner, Accounts.kept_owner_never_counts, Accounts.snapshot_disables_strand, Accounts.handover_disable_race
+func lastOwner(ctx context.Context, id string) error {
+	owners, err := z0.Owners(ctx)
+	if err != nil || !slices.Contains(owners, id) {
+		return err
+	}
+	for _, o := range owners {
+		if o == id || !uuidShaped(o) { // a key that is no id names no user
+			continue
+		}
+		u, ok, err := z0.ReaderFrom(ctx).Get("user", o)
+		if err != nil {
+			return err
+		}
+		if ok && u["disabled_at"] == nil && u["person"] == true {
+			return nil
+		}
+	}
+	return z0.ErrLastOwner
+}
+
 // timeString is a stored time as the RFC 3339 string a record member takes; any other value is returned as it is.
 func timeString(v any) any {
 	if t, ok := v.(time.Time); ok {
@@ -291,7 +328,8 @@ type Account struct {
 	EmailKey        string
 	EmailVerifiedAt *time.Time
 	DisabledAt      *time.Time
-	canAct          bool // identity.can_act, as the login reads it
+	Person          bool // the kind: false for a client's actor ([Identity.CreateNonPerson])
+	canAct          bool // identity.can_login, as the login reads it
 }
 
 // EmailKey returns the match key of an address, or [ErrInvalidEmail]. The rule is the narrowest that is safe: an address of
@@ -354,14 +392,42 @@ func (m *Identity) CreateUser(ctx context.Context, email string, verified bool) 
 	if err != nil {
 		return Account{}, err
 	}
-	id, made, err := m.engineUser(ctx, email, key, verified)
+	return m.newUser(ctx, email, key, verified, true)
+}
+
+// CreateNonPerson makes a user who is no person and returns it: the actor of a client that signs in as itself (client_credentials, an agent or a
+// service), the only user an oauth_client's actor_id may name. It never holds a person's login: no password, no code, no session, no passkey, no
+// factor, no link, no invitation (identity.can_login), and a reset to its address answers as one to an address no account has. Its kind never
+// changes. The create is made as [Identity.CreateUser]'s is, and the rows of user judge it with person false in the record: who may make one is
+// theirs to say. Its address is the key of the account, never verified.
+func (m *Identity) CreateNonPerson(ctx context.Context, email string) (Account, error) {
+	key, err := EmailKey(email)
+	if err != nil {
+		return Account{}, err
+	}
+	return m.newUser(ctx, email, key, false, false)
+}
+
+// newUser makes the user through the engine, as the principal of ctx (the new user itself when ctx has none), in one Do of the module's handler.
+func (m *Identity) newUser(ctx context.Context, email, key string, verified, person bool) (Account, error) {
+	newID := newUUID()
+	p, ok := z0.PrincipalFrom(ctx)
+	if !ok || p.Actor == "" {
+		p = z0.Principal{Actor: newID, Kind: z0.KindPerson}
+	}
+	var id string
+	var made bool
+	err := z0.Do(ctx, z0.AsHandlerFor(m.self, p), func(tx z0.Tx) (e error) {
+		id, made, e = createUser(tx, newID, email, key, verified, person)
+		return e
+	})
 	if err != nil {
 		return Account{}, err
 	}
 	if !made {
 		return Account{}, ErrEmailTaken
 	}
-	a := Account{ID: id, Email: email, EmailKey: key}
+	a := Account{ID: id, Email: email, EmailKey: key, Person: person}
 	if verified {
 		now := z0.At(ctx)
 		a.EmailVerifiedAt = &now
@@ -369,24 +435,11 @@ func (m *Identity) CreateUser(ctx context.Context, email string, verified bool) 
 	return a, nil
 }
 
-// engineUser makes the user through the engine, as the principal of ctx (the new user itself when ctx has none).
-func (m *Identity) engineUser(ctx context.Context, email, key string, verified bool) (id string, made bool, err error) {
-	newID := newUUID()
-	p, ok := z0.PrincipalFrom(ctx)
-	if !ok || p.Actor == "" {
-		p = z0.Principal{Actor: newID, Kind: z0.KindPerson}
-	}
-	err = z0.Do(ctx, z0.AsHandlerFor(m.self, p), func(tx z0.Tx) (e error) {
-		id, made, e = createUser(tx, newID, email, key, verified)
-		return e
-	})
-	return id, made, err
-}
-
 // createUser makes the user of an address key in tx through the engine when no user has the key, and says whether it did (id is then the new
-// one, else the existing user's): the one create of the account's, sign-up's and the owner's resolve.
-func createUser(tx z0.Tx, id, email, key string, verified bool) (gotID string, made bool, err error) {
-	rec := map[string]any{"id": id, "email": email, "email_key": key}
+// one, else the existing user's): the one create of the account's, sign-up's, the invitation's and the owner's resolve (each a person) and of
+// [Identity.CreateNonPerson].
+func createUser(tx z0.Tx, id, email, key string, verified, person bool) (gotID string, made bool, err error) {
+	rec := map[string]any{"id": id, "email": email, "email_key": key, "person": person}
 	if verified {
 		rec["email_verified_at"] = instant(tx)
 	}
@@ -397,10 +450,10 @@ func createUser(tx z0.Tx, id, email, key string, verified bool) (gotID string, m
 func (m *Identity) account(ctx context.Context, key string) (a Account, hash string, ok bool, err error) {
 	err = m.serializable(ctx, true, func(tx pgx.Tx) error {
 		a, hash, ok = Account{}, "", false
-		e := tx.QueryRow(ctx, `SELECT u.id, u.email, u.email_key, u.email_verified_at, u.disabled_at, identity.can_act(u.id), coalesce(p.hash, '')
+		e := tx.QueryRow(ctx, `SELECT u.id, u.email, u.email_key, u.email_verified_at, u.disabled_at, u.person, identity.can_login(u.id), coalesce(p.hash, '')
 			FROM users u LEFT JOIN password p ON p.user_id = u.id AND p.deleted_at IS NULL
 			WHERE u.email_key = $1 AND u.deleted_at IS NULL`, key).
-			Scan(&a.ID, &a.Email, &a.EmailKey, &a.EmailVerifiedAt, &a.DisabledAt, &a.canAct, &hash)
+			Scan(&a.ID, &a.Email, &a.EmailKey, &a.EmailVerifiedAt, &a.DisabledAt, &a.Person, &a.canAct, &hash)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}

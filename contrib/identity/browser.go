@@ -122,7 +122,7 @@ func (m *Identity) newBrowser(r *http.Request) (write func(dtx z0.Tx, actor stri
 		}
 		return wrote(tx.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, session_id, scopes, audience, auth_time, amr, expires_at, used_at, principal_kind, created_at)
 			SELECT $1, 'browser', $2::text, $3, $2::text::uuid, '', '', now(), $4, now() + $5::float8 * interval '1 second', now(), 'person', $6
-			WHERE identity.can_act($3::uuid) AND $6::timestamptz > identity.cut('S', $3::uuid)
+			WHERE identity.can_login($3::uuid) AND $6::timestamptz > identity.cut('S', $3::uuid)
 			  AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = $2::text::uuid AND s.deleted_at IS NULL)`,
 			d, fam, actor, list(amr), abs.Seconds(), z0.At(ctx))) // created_at is the instant of the request, the one clock of the marks
 	}

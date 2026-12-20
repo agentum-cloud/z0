@@ -55,7 +55,7 @@ func OwnerSet(ids []string) []string {
 // app's own tables (all when no decision ever was, else those of core's own resources only, the ones seeds/decisions.json names: each is put
 // back in force from code), core's tables for the owners (those of a resource the app's tables do not rule: the developer's table wins). Any error rolls the row back with the rest, so a refused set is not burnt. resolve, when not nil,
 // turns each key of owners into the actor id core's tables name, after the app's own tables are in force; every key must resolve to an id
-// (D5). The context it is given makes the rules judge its writes by the app's own tables ([z0.WithSeed]) and never by the live ones, which
+// (D5), and the ids are written on the row (z0_owner.ids: the set in force, read by id). The context it is given makes the rules judge its writes by the app's own tables ([z0.WithSeed]) and never by the live ones, which
 // the departing owners can edit: a resource the app seeds no table for is closed to it (18.2e). makeRecord, when not nil, makes each record
 // entry of the seed (a first record of a resource: {"name", "resource", "record"}), in the same transaction and the same mode of judging as
 // resolve, at the first install only (no decision ever was) and after the tables and the flows; an error rolls the install back, naming the entry.
@@ -127,6 +127,9 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 			ids = append(ids, id)
 		}
 		if named, err = json.Marshal(OwnerSet(ids)); err != nil {
+			return false, false, err
+		}
+		if err = tx.ResolveOwners(row.ID, string(named)); err != nil { // the set in force is these ids, never its addresses again (G-O1)
 			return false, false, err
 		}
 	}

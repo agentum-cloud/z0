@@ -409,6 +409,7 @@ CREATE TABLE "z0_owner" (
   "owners_key" text NOT NULL,
   "at" timestamptz NOT NULL,
   "request_id" text NULL,
+  "ids" text NOT NULL,
   PRIMARY KEY ("id")
 );
 

@@ -46,7 +46,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		omit = append(omit, codeUnauthorized, codeStepUp)
 	}
 	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Hook != nil }) {
-		omit = append(omit, codeHookRefused)
+		omit = append(omit, codeHookRefused, model.CodeLastOwner) // only a Hook returns z0.ErrLastOwner
 	}
 	fieldCodes := model.FieldCodes
 	for code, has := range map[string]func(model.Resource, model.Field) bool{

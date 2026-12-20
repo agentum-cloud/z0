@@ -284,26 +284,6 @@ func TestCase17RunInvoiceKept(t *testing.T) {
 	}
 }
 
-// TestPartyPersonLoginCapturesNothing (E2): a party's user is a standing agent's; a reset to its address still gives it a person login
-// (identity has no user that never logs in, D3), and that login matches none of the party rows, which each ask kind agent and no Via: it
-// neither captures the payment nor reads the order.
-func TestPartyPersonLoginCapturesNothing(t *testing.T) {
-	t.Parallel()
-	s := newShop(t)
-	o, _ := s.order(1)
-	id := s.intent(o)["id"].(string)
-	person := s.resetLogin("gateway")
-	if c, out := attempt(s.World, s.sam, person, "/payment_intents/"+id, "capture"); c != 403 && c != 404 {
-		t.Errorf("the gateway's person login captures: %d %v", c, out)
-	}
-	if c, out, _ := s.Do(person, "GET", "/sales_orders/"+o, ""); c != 403 && c != 404 {
-		t.Errorf("the gateway's person login reads the order: %d %v", c, out)
-	}
-	if st := s.Get(s.sam, "/payment_intents/"+id)["status"]; st != "sent" {
-		t.Errorf("the intent is %v", st)
-	}
-}
-
 // TestCase17ReservedStockKept (M2): a staff move takes no stock an order holds (available is on hand less the reservations, the server's
 // sums); what is not held moves. The order then ships out of its reservation and is invoiced.
 func TestCase17ReservedStockKept(t *testing.T) {

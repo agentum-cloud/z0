@@ -150,7 +150,8 @@ func (m *Identity) Plugin() z0.Option { return m.plug }
 
 // plugin is the [z0.Plugin] of the module: with the seed of session (session_ask.go; an app's own seed may not name that resource) and, for a
 // provider, with the start (the first key of each algorithm and the rewrap, after the app checked the rows of the module, before it serves) and with
-// the Prune of the hourly loop (the expired rows, the scheduled rotation of the keys). A test that runs an app with no table of session, or with no first key, clears them (export_test.go).
+// the Prune of the hourly loop (the expired rows, the scheduled rotation of the keys). The start of every module warns of an owner set that names no
+// live person. A test that runs an app with no table of session, or with no first key, clears them (export_test.go).
 func (m *Identity) plugin() z0.Plugin {
 	only := slices.Concat(userOnly, inviteOnly, linkOnly, passkeyOnly)
 	if m.provider() {
@@ -174,8 +175,8 @@ func (m *Identity) plugin() z0.Plugin {
 	p.Seed = identitySeed
 	p.SQL = SQL
 	p.Prune = func(ctx context.Context) error { _, err := m.prune(ctx); return err }
+	p.Start = m.start // the warning of an owner set with no live person; for a provider, the keys
 	if m.provider() {
-		p.Start = m.start
 		p.Handler.Runners = bclRunners
 	}
 	return p

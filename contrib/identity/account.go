@@ -76,12 +76,13 @@ type tokenRow struct {
 
 // tokenOf is the one read, in tx, of the access token tokenID of the user actor, for the routes of a caller: a live row (identity.session_live),
 // whether its login is fresh (identity.login_fresh, at most reauthWindow old) and its methods. found is false for a token that is revoked, expired,
-// not the actor's, of a user who is disabled or deleted, or at or below the user's cut S.
+// not the actor's, of a user who is disabled, deleted or no person (identity.can_login: a token a non-person held is never a person's), or at or below
+// the user's cut S.
 // Law: IdentityPredicates.reauth_boundary
 func tokenOf(ctx context.Context, tx pgx.Tx, tokenID, actor string) (t tokenRow, found bool, err error) {
 	var amr string
 	err = tx.QueryRow(ctx, `SELECT t.family, identity.login_fresh(t, NULL, $2), t.amr FROM token t
-		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor_id::text = $3 AND identity.session_live(t, NULL)`,
+		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor_id::text = $3 AND identity.session_live(t, NULL) AND identity.can_login(t.actor_id)`,
 		tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh, &amr)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return tokenRow{}, false, nil
@@ -172,7 +173,7 @@ func (m *Identity) reauth(w http.ResponseWriter, r *http.Request, kind string, p
 // statement; no row written is errCannotAct (wrote). It clears rehashed_from (an insert leaves it NULL): no login that checked a
 // hash of before is licensed by the row after it ([passwordHeld]).
 // Law: CredTx.cut_leaves_no_old_password_session
-const setPassword = `INSERT INTO password AS w (user_id, hash, changed_at) SELECT $1, $2, now() WHERE identity.can_act($1::uuid)
+const setPassword = `INSERT INTO password AS w (user_id, hash, changed_at) SELECT $1, $2, now() WHERE identity.can_login($1::uuid)
 	ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, rehashed_from = NULL, changed_at = now(), version = w.version + 1, updated_at = now()`
 
 // passwordBody is the body of POST /users/{id}/change_password: the route's document and the handler's read are this one declaration. The
@@ -306,7 +307,7 @@ func (m *Identity) changeEmail(w http.ResponseWriter, r *http.Request) {
 		return nil, dtx.SQL().QueryRow(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, family, address, expires_at, created_at)
 			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change', $6, $7::text,
 			  now() + $5::float8 * interval '1 second', $8
-			WHERE identity.can_act($4::uuid)
+			WHERE identity.can_login($4::uuid)
 			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, ch.ttl.Seconds(), t.family, address, z0.At(ctx)).Scan(&sent)
 	}); !done {
 		return

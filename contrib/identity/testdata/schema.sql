@@ -13,6 +13,7 @@ CREATE TABLE "users" (
   "deleted_by" text NULL,
   "email" text NOT NULL,
   "email_key" text NOT NULL,
+  "person" boolean NOT NULL,
   "email_verified_at" timestamptz NULL,
   "disabled_at" timestamptz NULL,
   "mfa_confirmed_at" timestamptz NULL,
@@ -1161,6 +1162,7 @@ CREATE TABLE "z0_owner" (
   "owners_key" text NOT NULL,
   "at" timestamptz NOT NULL,
   "request_id" text NULL,
+  "ids" text NOT NULL,
   PRIMARY KEY ("id")
 );
 
@@ -1256,6 +1258,10 @@ CREATE SCHEMA IF NOT EXISTS identity;
 
 CREATE OR REPLACE FUNCTION identity.can_act(uid uuid) RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
   SELECT EXISTS (SELECT 1 FROM public.users u WHERE u.id = uid AND u.disabled_at IS NULL AND u.deleted_at IS NULL)
+$$;
+
+CREATE OR REPLACE FUNCTION identity.can_login(uid uuid) RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT EXISTS (SELECT 1 FROM public.users u WHERE u.id = uid AND u.person AND u.disabled_at IS NULL AND u.deleted_at IS NULL)
 $$;
 
 CREATE OR REPLACE FUNCTION identity.cut(k text, uid uuid) RETURNS timestamptz LANGUAGE sql STABLE PARALLEL SAFE AS $$

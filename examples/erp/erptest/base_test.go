@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -80,30 +79,6 @@ func TestBaseTokens(t *testing.T) {
 	for code, want := range map[string][3]string{"by-person": {ann, "person", ""}, "by-consent": {ann, "agent", erptest.AssistantClient}, "by-standing": {bot, "agent", ""}} {
 		if n := w.Count(`SELECT count(*) FROM customers WHERE code = $1 AND created_by = $2 AND created_kind = $3 AND coalesce(created_via, '') = $4`, code, want[0], want[1], want[2]); n != 1 {
 			t.Errorf("%s does not record actor %s, kind %s, via %q", code, want[0], want[1], want[2])
-		}
-	}
-}
-
-// TestStandingNeverAPerson (G4 D4): a name is a standing agent or a person, never both, in either order: Person after Standing stops the
-// test, and Standing after Person too. Each order runs in a child of this test binary, which must fail with its refusal.
-func TestStandingNeverAPerson(t *testing.T) {
-	if order := os.Getenv("ERPTEST_ORDER"); order != "" {
-		w := erptest.New(t)
-		if order == "standing" {
-			w.Standing("bot", "customers:read")
-			w.Person("bot")
-		} else {
-			w.Person("bot")
-			w.Standing("bot", "customers:read")
-		}
-		return // only when neither refused
-	}
-	t.Parallel()
-	for order, want := range map[string]string{"standing": "bot is a standing agent: never a person", "person": "bot logs in as a person: a standing agent is never one"} {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestStandingNeverAPerson$", "-test.count=1") // #nosec G204 -- the test binary runs itself, with fixed arguments
-		cmd.Env = append(os.Environ(), "ERPTEST_ORDER="+order)
-		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), want) {
-			t.Errorf("%s first, then the other: %v, want the refusal %q in:\n%s", order, err, want, out)
 		}
 	}
 }

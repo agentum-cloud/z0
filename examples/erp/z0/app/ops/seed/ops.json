@@ -36,8 +36,8 @@
  {"key":"shopper-places","when":{"all":[{"field":"$request.action","eq":"place"},{"field":"$request.kind","eq":"person"},{"field":"created_by","eq":{"ref":"$actor.id"}},{"field":"$input.mine","gte":1}]},"then":{"effect":"allow"}},
  {"key":"order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","in":["get","pay","cancel","complete"]}]},"then":{"effect":"allow"}},
  {"key":"parties","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
- {"key":"gateway","when":{"all":[{"field":"$request.kind","eq":"agent"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.action","eq":"get"},{"field":"$input.gateway","gte":1},{"field":"$input.paying","gte":1}]},"then":{"effect":"allow"}},
- {"key":"carrier","when":{"all":[{"field":"$request.kind","eq":"agent"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.action","eq":"get"},{"field":"$input.carrier","gte":1},{"field":"$input.shipping","gte":1}]},"then":{"effect":"allow"}}]}},
+ {"key":"gateway","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$input.gateway","gte":1},{"field":"$input.paying","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"carrier","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$input.carrier","gte":1},{"field":"$input.shipping","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"sales_order_line","resource":"sales_order_line","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
   {"name":"my_draft","value":{"count":{"resource":"sales_order","where":{"all":[{"field":"id","eq":{"ref":"$record.sales_order_id"}},{"field":"status","eq":"draft"},{"field":"created_by","eq":{"ref":"$actor.id"}}]}}}},
   {"name":"live","value":{"count":{"resource":"product","where":{"all":[{"field":"id","eq":{"ref":"$record.product_id"}},{"field":"active","eq":true}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
@@ -60,13 +60,13 @@
  {"key":"order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","in":["create","get","expire"]}]},"then":{"effect":"allow"}},
  {"key":"send","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","in":["get","sent"]}]},"then":{"effect":"allow"}},
  {"key":"link-expired","when":{"all":[{"field":"$request.action","eq":"capture"},{"field":"expires_at","lte":{"now":"0s"}}]},"then":{"effect":"deny"}},
- {"key":"gateway-captures","when":{"all":[{"field":"$request.kind","eq":"agent"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.action","in":["get","capture"]},{"field":"$input.gateway","gte":1}]},"then":{"effect":"allow"}}]}},
+ {"key":"gateway-captures","when":{"all":[{"field":"$request.action","in":["get","capture"]},{"field":"$input.gateway","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"shipment","resource":"shipment","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
   {"name":"carrier","value":{"count":{"resource":"party_connection","where":{"all":[{"field":"party","eq":"carrier"},{"field":"caller","eq":{"ref":"$actor.id"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}},
  {"key":"send","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","in":["get","sent"]}]},"then":{"effect":"allow"}},
- {"key":"carrier-delivers","when":{"all":[{"field":"$request.kind","eq":"agent"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.action","in":["get","deliver"]},{"field":"$input.carrier","gte":1}]},"then":{"effect":"allow"}}]}},
+ {"key":"carrier-delivers","when":{"all":[{"field":"$request.action","in":["get","deliver"]},{"field":"$input.carrier","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"party_connection","resource":"party_connection","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"send","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]}},
 {"name":"requisition","resource":"requisition","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
@@ -142,13 +142,13 @@
  {"key":"contract","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-contract"}},{"field":"$request.action","in":["get","sign"]}]},"then":{"effect":"allow"}},
  {"key":"renew","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-renew"}},{"field":"$request.action","in":["get","list","flag_renewal"]}]},"then":{"effect":"allow"}},
  {"key":"parties","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
- {"key":"esign","when":{"all":[{"field":"$request.kind","eq":"agent"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.action","eq":"get"},{"field":"$input.esign","gte":1},{"field":"$input.signing","gte":1}]},"then":{"effect":"allow"}}]}},
+ {"key":"esign","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$input.esign","gte":1},{"field":"$input.signing","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"signature_request","resource":"signature_request","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
   {"name":"esign","value":{"count":{"resource":"party_connection","where":{"all":[{"field":"party","eq":"esign"},{"field":"caller","eq":{"ref":"$actor.id"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"contract","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-contract"}},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}},
  {"key":"send","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","in":["get","sent"]}]},"then":{"effect":"allow"}},
- {"key":"esign-signs","when":{"all":[{"field":"$request.kind","eq":"agent"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.action","in":["get","sign"]},{"field":"$input.esign","gte":1}]},"then":{"effect":"allow"}}]}},
+ {"key":"esign-signs","when":{"all":[{"field":"$request.action","in":["get","sign"]},{"field":"$input.esign","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"ops-quote","definition":{"trigger":{"type":"quote.submit"},"steps":[
  {"stepId":"approve","when":{"field":"$input.discount_pct","lte":10},"operationId":"approve_quote","parameters":{"id":"$input.id"}}]}},
 {"name":"ops-po","definition":{"trigger":{"type":"requisition.approve"},"steps":[

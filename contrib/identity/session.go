@@ -49,7 +49,7 @@ type pair struct {
 	family          string
 }
 
-// The issuing statements insert only for a user who can act, at an instant above the user's cut S (see errCannotAct), and only while every parent
+// The issuing statements insert only for a user who can act (a person's login: who can log in, identity.can_login), at an instant above the user's cut S (see errCannotAct), and only while every parent
 // the row names is live, read in the same statement (Reference.raw_put_preserves): a login's session record, a client's grant and
 // its client's row. Under SERIALIZABLE an issue and a parent's delete (its cascade into token) conflict, and the one that runs again finds the
 // other's commit. The answer with no row is errCannotAct (see wrote). created_at is the instant of the request (z0.At): the one clock of the marks,
@@ -60,22 +60,25 @@ const (
 	// a login's pair: $4 its session record
 	insAccess = `INSERT INTO token (digest, kind, family, actor_id, session_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, created_at)
 		SELECT $1, 'access', $2, $3, $4, $5, $6, COALESCE($7::timestamptz, now()), $8, now() + $9::float8 * interval '1 second', $10, NULLIF($11::text, ''), $12
-		WHERE identity.can_act($3::uuid) AND $12::timestamptz > identity.cut('S', $3::uuid)
+		WHERE identity.can_login($3::uuid) AND $12::timestamptz > identity.cut('S', $3::uuid)
 		  AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = $4::uuid AND s.deleted_at IS NULL)`
 	insRefresh = `INSERT INTO token (digest, kind, family, actor_id, session_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, created_at)
 		SELECT $1, 'refresh', $2, $3, $4, $5, $6, COALESCE($7::timestamptz, now()), $8,
 		  LEAST(now() + $9::float8 * interval '1 second', COALESCE($7::timestamptz, now()) + $10::float8 * interval '1 second'), $11, NULLIF($12::text, ''), $13
-		WHERE identity.can_act($3::uuid) AND $13::timestamptz > identity.cut('S', $3::uuid)
+		WHERE identity.can_login($3::uuid) AND $13::timestamptz > identity.cut('S', $3::uuid)
 		  AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = $4::uuid AND s.deleted_at IS NULL)`
 	// a client's pair (the provider's): $4 its grant and $5 its client's row, each NULL for none (client credentials have no grant, a client of a
 	// metadata document no row); $13 the client's public id; the last parameter the sid of its code ("" none), which every rotation copies
 	insClientAccess = `INSERT INTO token (digest, kind, family, actor_id, grant_id, oauth_client_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, created_at, sid)
 		SELECT $1, 'access', $2, $3, $4, $5, $6, $7, COALESCE($8::timestamptz, now()), $9, now() + $10::float8 * interval '1 second', $11, NULLIF($12::text, ''), $13, $14, NULLIF($15::text, '')
-		WHERE identity.can_act($3::uuid) AND $14::timestamptz > identity.cut('S', $3::uuid) AND ` + parentsLive
+		WHERE ` + clientActor + ` AND $14::timestamptz > identity.cut('S', $3::uuid) AND ` + parentsLive
 	insClientRefresh = `INSERT INTO token (digest, kind, family, actor_id, grant_id, oauth_client_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, client_id, created_at, sid)
 		SELECT $1, 'refresh', $2, $3, $4, $5, $6, $7, COALESCE($8::timestamptz, now()), $9,
 		  LEAST(now() + $10::float8 * interval '1 second', COALESCE($8::timestamptz, now()) + $11::float8 * interval '1 second'), $12, NULLIF($13::text, ''), $14, $15, NULLIF($16::text, '')
-		WHERE identity.can_act($3::uuid) AND $15::timestamptz > identity.cut('S', $3::uuid) AND ` + parentsLive
+		WHERE ` + clientActor + ` AND $15::timestamptz > identity.cut('S', $3::uuid) AND ` + parentsLive
+	// clientActor is the actor ($3) of a client's pair: a person's login through a grant ($4) reads identity.can_login; client credentials (no
+	// grant) are the machine's own sign-in, which reads identity.can_act
+	clientActor = `CASE WHEN $4::uuid IS NULL THEN identity.can_act($3::uuid) ELSE identity.can_login($3::uuid) END`
 	// parentsLive reads the grant ($4) and the client's row ($5) a client's token names, live
 	parentsLive = `($4::uuid IS NULL OR EXISTS (SELECT 1 FROM oauth_grants g WHERE g.id = $4::uuid AND g.revoked_at IS NULL AND g.deleted_at IS NULL))
 		  AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM oauth_clients c WHERE c.id = $5::uuid AND c.deleted_at IS NULL))`
@@ -95,7 +98,7 @@ const (
 	// Law: IdentityPredicates.rotate_ends_presented
 	rotateSQL = `UPDATE token t SET used_at = now(), ` + endStamp + `
 		WHERE t.digest = $1 AND t.kind = 'refresh' AND t.used_at IS NULL AND t.client_id IS NOT DISTINCT FROM NULLIF($2::text, '')
-		  AND identity.session_live(t, NULL)
+		  AND identity.session_live(t, NULL) AND identity.can_login(t.actor_id)
 		RETURNING t.id::text, t.family, t.actor_id::text, t.scopes, t.audience, t.auth_time, t.amr,
 		  t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), coalesce(t.session_id::text, ''), coalesce(t.sid, '')`
 	// rotateParents is what a client's rotated pair copies of its parent ($1 the id): the grant and the client's row (the provider's columns).

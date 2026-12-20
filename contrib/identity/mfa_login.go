@@ -44,7 +44,7 @@ func (m *Identity) pendingStep(ctx context.Context, tx pgx.Tx, userID string, am
 	tok, d := newToken(prefixPending)
 	tag, err := tx.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
 		SELECT $1, 'mfa', $2, $3, '', '', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6
-		WHERE identity.factor_on($3::uuid) AND identity.can_act($3::uuid) AND $6::timestamptz > identity.cut('S', $3::uuid)`, d, newUUID(), userID, list(amr), ttl.Seconds(), z0.At(ctx))
+		WHERE identity.factor_on($3::uuid) AND identity.can_login($3::uuid) AND $6::timestamptz > identity.cut('S', $3::uuid)`, d, newUUID(), userID, list(amr), ttl.Seconds(), z0.At(ctx))
 	if err != nil || tag.RowsAffected() == 0 {
 		return "", err
 	}

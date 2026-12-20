@@ -74,11 +74,11 @@ func (c challenge) answer(w http.ResponseWriter) {
 // It returns the address of the user $1 (the one a taken key's message is told to); no row when $1 is no user. A row that names the new user reads,
 // in the same statement, that the user can act; a challenge of a taken key names no user and reads nothing.
 const signupSQL = `
-WITH p AS (INSERT INTO password (user_id, hash, changed_at) SELECT $1::uuid, $2::text, now() WHERE $3::bool AND $2::text <> '' AND identity.can_act($1::uuid) RETURNING 1)
+WITH p AS (INSERT INTO password (user_id, hash, changed_at) SELECT $1::uuid, $2::text, now() WHERE $3::bool AND $2::text <> '' AND identity.can_login($1::uuid) RETURNING 1)
 , o AS (INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, signup, link_issuer, link_subject, signup_client, expires_at, created_at)
         SELECT $4, $5, CASE WHEN $3::bool THEN $1::uuid END, $6, 'verify', $3::bool, CASE WHEN $3::bool THEN $9::text END, CASE WHEN $3::bool THEN $10::text END,
                CASE WHEN $3::bool THEN $11::text END, now() + $7::float8 * interval '1 second', $8
-        WHERE NOT $3::bool OR identity.can_act($1::uuid) RETURNING 1)
+        WHERE NOT $3::bool OR identity.can_login($1::uuid) RETURNING 1)
 SELECT email FROM users WHERE id = $1::uuid`
 
 // otpSQL makes a challenge for an address, bound to the purpose: a user it is for (a live one: for a verify, an unverified one; for a
@@ -86,7 +86,7 @@ SELECT email FROM users WHERE id = $1::uuid`
 // through a client carries the client of the sign-up's challenge (signup_client, never the pair: a resend links nobody), so that its verify asks the
 // client's mode again as the sign-up's own code does; a reset is of an account that exists and carries none.
 const otpSQL = `
-WITH u AS (SELECT id, email FROM users WHERE email_key = $3 AND deleted_at IS NULL AND identity.can_act(id)
+WITH u AS (SELECT id, email FROM users WHERE email_key = $3 AND deleted_at IS NULL AND identity.can_login(id)
            AND ($4::text = 'reset' OR email_verified_at IS NULL))
 INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, signup_client, expires_at, created_at)
 SELECT $1, $2, (SELECT id FROM u), $3, $4::text,

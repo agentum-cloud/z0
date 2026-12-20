@@ -78,8 +78,10 @@ func newDelegation(t *testing.T) *delegation {
 	d.davidTok = s(tk, "access_token")
 	d.anna, tk = r.user(t, "anna@example.com")
 	d.annaTok = s(tk, "access_token")
-	d.finbot, _ = r.user(t, "finbot@example.com")
 	var err error
+	if d.finbot, err = identity.AddNonPerson(context.Background(), r.pool, "finbot@example.com"); err != nil {
+		t.Fatal(err)
+	}
 	if d.client, _, err = identity.AddClient(context.Background(), r.pool, identity.ClientSpec{Name: "Finance agent", RedirectURIs: []string{agentCB},
 		Scopes: []string{ledgerRead, payslipRead, "notes:create"}, Ceiling: "agent"}); err != nil {
 		t.Fatal(err)

@@ -374,7 +374,7 @@ func TestSignupMatchPanicSameAnswer(t *testing.T) {
 	log := &stmtLog{}
 	r := eventRig(t, ev, log, panicking())
 	// the one user exists already (made by the script's statement: the engine's sign-up of a handler that fails makes none)
-	r.sql(t, `INSERT INTO users (id, version, created_at, updated_at, email, email_key) VALUES (gen_random_uuid(), 1, now(), now(), 'taken@example.com', 'taken@example.com')`)
+	r.sql(t, `INSERT INTO users (id, version, created_at, updated_at, email, email_key, person) VALUES (gen_random_uuid(), 1, now(), now(), 'taken@example.com', 'taken@example.com', true)`)
 	body := `{"email":"ann@example.com","password":"my own password 1"}`
 	taken := `{"email":"taken@example.com","password":"my own password 1"}`
 

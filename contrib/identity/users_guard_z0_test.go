@@ -54,6 +54,7 @@ var memberPatches = map[string]string{
 	`{"disabled_at":"2001-01-01T00:00:00Z"}`:                          "immutable",
 	`{"sessions_valid_after":"2001-01-01T00:00:00Z"}`:                 "immutable",
 	`{"factors_reset_at":"2001-01-01T00:00:00Z"}`:                     "immutable",
+	`{"person":false}`:                                                "immutable", // the kind (G-K1)
 }
 
 // actionBodies are the module's actions (the three of a person's own writes: the administrator's four are judged by the rows, see offboard_z0_test.go) as a

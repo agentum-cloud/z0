@@ -589,7 +589,7 @@ func (m *Identity) issueCode(ctx context.Context, id string, bs bsession) (loc s
 		e = wrote(tx.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id,
 				oauth_client_id, redirect_uri, code_challenge, nonce, created_at, sid)
 			SELECT $1, 'code', $2, $3, $4, $5, $6, $7, now() + $8::float8 * interval '1 second', $9, $10, $11, $16, $12, NULLIF($13, ''), NULLIF($14, ''), $15, NULLIF($17, '')
-			WHERE identity.can_act($3::uuid) AND $15::timestamptz > identity.cut('S', $3::uuid)
+			WHERE identity.can_login($3::uuid) AND $15::timestamptz > identity.cut('S', $3::uuid)
 			  AND EXISTS (SELECT 1 FROM oauth_grants g WHERE g.id = $11::uuid AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
 			  AND ($16::uuid IS NULL OR EXISTS (SELECT 1 FROM oauth_clients c WHERE c.id = $16::uuid AND c.deleted_at IS NULL))`,
 			digest, fam, bs.actor, list(scopes), list(aud), bs.authTime, list(bs.amr), m.prov.code.Get(ctx).Seconds(), string(kind), c.id, gr.id, a.redirect, a.challenge, a.nonce, z0.At(ctx), orNull(c.row), bs.session))

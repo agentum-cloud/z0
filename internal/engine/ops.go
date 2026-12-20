@@ -390,14 +390,18 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		return hide(err)
 	}
 	var stepUp *model.Refusal                                                              // a Hook's z0.StepUp, held until the rows allow: 404 where the actor cannot get the record, then 403, then this 401
+	var lastOwner error                                                                    // a Hook's model.ErrLastOwner, held as the step-up is: who may not know the record or is refused learns nothing of the owners
 	if mk == nil && op != model.OpErase && (op != model.OpRestore || !model.IsLive(old)) { // a delete, and a restore that changes something: the hook may refuse (an erase asks none)
 		if err := refuseHook(ctx, tx, r, req, old); err != nil {
-			if stepUp = stepUpOf(err); stepUp == nil {
+			switch stepUp = stepUpOf(err); {
+			case errors.Is(err, model.ErrLastOwner):
+				lastOwner = err
+			case stepUp == nil:
 				return nil, nil, false, fault(err)
 			}
 		}
 	}
-	held := stepUp != nil
+	held := stepUp != nil || lastOwner != nil
 	if mk != nil {
 		if rec, err = mk(old); err != nil {
 			return nil, nil, false, fault(err)
@@ -408,6 +412,8 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		switch stepUp = stepUpOf(err); {
 		case errors.Is(err, errAsTheRule) || stepUp != nil: // the rule is asked of the record as the hook got it, and the write is refused whatever it says (as OpCreate's)
 			held, rec = true, made
+		case errors.Is(err, model.ErrLastOwner):
+			held, rec, lastOwner = true, made, err
 		case err != nil:
 			return nil, nil, false, fault(err)
 		}
@@ -431,6 +437,9 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 	}
 	if err != nil || !in {
 		return nil, nil, false, err
+	}
+	if lastOwner != nil { // the rule allows a write that would leave no live owner: 409 last_owner whatever the rows say, the 404 where the actor cannot get the record
+		return nil, nil, false, hide(lastOwner)
 	}
 	if held { // the rule allows what the hook refused as the rule does: a plain refusal (or the hook's step-up), the 404 where the actor cannot get the record
 		return nil, nil, false, hide(cmp.Or(stepUp, &model.Refusal{Resource: r.Name}))

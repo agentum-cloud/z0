@@ -84,8 +84,9 @@ Rows a test adds, which no seed can give:
   Equality filters were enough, so no workaround and no flag was needed. A body reads `$steps.<step>.id` of a step before its `each`.
 - **The outside parties (SSRF).** Each party's address and caller live in party_connection. The seed lets only the handler read it; the owner
   puts in force the row that names them, and staff get a 403. Only a party's own machine client moves its records (capture, deliver, sign), by
-  an input that matches `caller` with `$actor.id`; each of the six party rows also asks `$request.kind eq agent` and no Via, so the person
-  login a reset to the party's address gives (D3) captures, delivers, signs and reads nothing (`TestPartyPersonLoginCapturesNothing`). The flow picks every record by an id the server stored (`$steps.intent.id`,
+  an input that matches `caller` with `$actor.id`. A party's user is no person (identity's `CreateNonPerson`): it never holds a person's
+  login, and a reset to its address answers as one to an address no account has (`identity.can_login`), so the rows need no atom on the
+  kind or the Via. The flow picks every record by an id the server stored (`$steps.intent.id`,
   `$steps.envelope.id`). The handler's client never follows a redirect (a 3xx is an error), gives up after 30 s and reads at most 64 KiB of
   an answer; it has no private-address dialer, since the owner may host a party on a private network.
 - **An order's incident gives its stock back by compensation.** A run that stops after its reservations (a line short of stock, a gateway

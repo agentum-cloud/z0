@@ -84,7 +84,7 @@ func (m *Identity) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr 
 	tok, d := newToken(prefixEnrol)
 	err = wrote(tx.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
 		SELECT $1, 'enrol', $2, $3, '', '', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6
-		WHERE identity.can_act($3::uuid) AND $6::timestamptz > identity.cut('S', $3::uuid)`,
+		WHERE identity.can_login($3::uuid) AND $6::timestamptz > identity.cut('S', $3::uuid)`,
 		d, newUUID(), userID, list(amr), ttl.Seconds(), z0.At(ctx)))
 	return tok, err
 }

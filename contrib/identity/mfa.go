@@ -209,7 +209,7 @@ func replaceRecovery(ctx context.Context, tx pgx.Tx, userID string, digests []st
 	if _, err := tx.Exec(ctx, `DELETE FROM recovery WHERE user_id = $1`, userID); err != nil {
 		return err
 	}
-	return wrote(tx.Exec(ctx, `INSERT INTO recovery (user_id, digest) SELECT $1, d FROM unnest($2::text[]) d WHERE identity.can_act($1::uuid)`, userID, digests))
+	return wrote(tx.Exec(ctx, `INSERT INTO recovery (user_id, digest) SELECT $1, d FROM unnest($2::text[]) d WHERE identity.can_login($1::uuid)`, userID, digests))
 }
 
 // pendingFactor writes the unconfirmed authenticator of the user, replacing an older unconfirmed one (or one the user's last mark cut), as the
@@ -222,7 +222,7 @@ func pendingFactor(dtx z0.Tx, user string, secret []byte, challenge string, at, 
 	if err != nil {
 		return false, err
 	}
-	tag, err := dtx.SQL().Exec(dtx.Context(), `INSERT INTO mfa AS f (id, user_id, secret, challenge, created_at, pending_until) SELECT $1, $2, $3, $4, $5, $6 WHERE identity.can_act($2::uuid)
+	tag, err := dtx.SQL().Exec(dtx.Context(), `INSERT INTO mfa AS f (id, user_id, secret, challenge, created_at, pending_until) SELECT $1, $2, $3, $4, $5, $6 WHERE identity.can_login($2::uuid)
 		ON CONFLICT (user_id) DO UPDATE SET id = excluded.id, secret = excluded.secret, last_step = 0, created_at = excluded.created_at, pending_until = excluded.pending_until,
 		  challenge = excluded.challenge, failures = 0, failed_at = NULL, locked_until = NULL, confirmed_at = NULL, version = f.version + 1, updated_at = now()
 		WHERE NOT identity.totp_on(f.user_id)`, id, user, sealed, orNull(challenge), at, until)

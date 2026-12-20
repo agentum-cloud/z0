@@ -63,7 +63,10 @@ func TestTheUserAMachineActsAsIsRestricted(t *testing.T) {
 	t.Parallel()
 	r := newSecretRig(t)
 	admin, tok := r.person(t, "ann@example.com")
-	robot, _ := r.person(t, "robot@example.com")
+	robot, err := identity.AddNonPerson(context.Background(), r.pool, "robot@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
 	auth := []string{"Authorization", "Bearer " + tok}
 	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, moduleWritesUser, moduleReadsUsers, moduleEndsOthers, anyAdminRow("admin-reads", admin, `"get"`), anyAdminRow("admin-deletes", admin, `"delete"`)))
 	cid, _, err := identity.AddClient(context.Background(), r.pool, identity.ClientSpec{Name: "Robot", Method: "client_secret_post", Scopes: []string{"notes:read"}, Actor: robot})

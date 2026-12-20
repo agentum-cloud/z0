@@ -90,6 +90,7 @@ var problemTable = []Problem{
 	{codeReferenced, 409, "no", "Delete or change the records that name this one first (to erase it, erase those first)."},
 	{codeInUse, 409, "no", "Wait until the flow run that works on the record ends, then erase it."},
 	{model.CodeApprovalRefused, 409, "no", "Make a new approval request for exactly this run (operation, record, version, body), have it voted, and cite that one."},
+	{model.CodeLastOwner, 409, "no", "Declare another owner who can sign in (Z0_OWNER) and restart, then disable or delete this one."},
 	{codeContention, 409, "same", "Writes clashed: send the same request again, with the same Idempotency-Key."},
 	{codeOutcomeUnknown, 503, "same", "The write may have happened: read the record, or send the same request again with the same Idempotency-Key; if it answers the same again (during a rolling deploy an older version meets an answer a newer one kept), read the record."},
 	{codeTimeout, 503, "later", "The read or the write took longer than the server allows: narrow a read (a filter, a smaller limit), or send it again after the Retry-After (a write with the same Idempotency-Key)."},
@@ -219,6 +220,8 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 		return http.StatusConflict, codeUniqueConflict, fmt.Sprintf("a record with this %s already exists", ce.What()), true
 	case errors.Is(err, model.ErrApprovalRefused):
 		return http.StatusConflict, model.CodeApprovalRefused, model.TextApprovalRefused, true
+	case errors.Is(err, model.ErrLastOwner):
+		return http.StatusConflict, model.CodeLastOwner, model.TextLastOwner, true
 	case errors.Is(err, model.ErrContention) && errors.Is(err, model.ErrTimeout): // the budget ended inside the first try: slow, not contended
 		return http.StatusServiceUnavailable, codeTimeout, "the write took longer than the server allows; send it again later, with the same Idempotency-Key", true
 	case errors.Is(err, model.ErrContention):

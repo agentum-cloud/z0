@@ -279,11 +279,18 @@ func (m *Identity) newRow(alg, status string) (keyRow, error) {
 	return keyRow{p.KID, alg, string(jwk), base64.StdEncoding.EncodeToString(der), status}, nil
 }
 
-// start is the Plugin.Start of the module: the keys that exist are opened first (with another key encryption key the start fails, and nothing
+// start is the Plugin.Start of the module: the warning of an owner set with no live person ([Identity.warnNoOwner]), then, for a provider, the keys
+// that exist are opened first (with another key encryption key the start fails, and nothing
 // is written), then the first key of each algorithm that has no active one. The app has checked the rows of the module before it runs, on every
 // start (a restart under rows that refuse the module fails there, naming them). The secrets of the second factors are core's to seal again
 // (App.Rewrap): they are a Secret field of mfa.
 func (m *Identity) start(ctx context.Context) error {
+	if err := m.warnNoOwner(ctx); err != nil {
+		return err
+	}
+	if !m.provider() {
+		return nil
+	}
 	if err := m.openKeys(ctx); err != nil {
 		return err
 	}

@@ -11,6 +11,14 @@ CREATE OR REPLACE FUNCTION identity.can_act(uid uuid) RETURNS boolean LANGUAGE s
   SELECT EXISTS (SELECT 1 FROM public.users u WHERE u.id = uid AND u.disabled_at IS NULL AND u.deleted_at IS NULL)
 $$;
 
+-- can_login: the user can act and is a person (users.person, set at the create and never changed): every statement that issues or extends a
+-- person's login (a password, a code, a session, a family and its refresh, a passkey, a factor, a link, an invitation's accept) reads it in its
+-- own transaction; a client's own sign-in (client_credentials) reads can_act. A non-person never holds a person's login, whatever it held before.
+-- Law: Accounts.login_subject_person, Accounts.creds_all_persons, Accounts.machine_answers_as_unknown
+CREATE OR REPLACE FUNCTION identity.can_login(uid uuid) RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT EXISTS (SELECT 1 FROM public.users u WHERE u.id = uid AND u.person AND u.disabled_at IS NULL AND u.deleted_at IS NULL)
+$$;
+
 -- cut: the instant at or below which a row of kind k of the user is dead: 'S' a login row (a token, a browser session, a pending step, an
 -- open code), 'K' a key, a grant or a link, 'F' a second factor; any other kind is never live.
 CREATE OR REPLACE FUNCTION identity.cut(k text, uid uuid) RETURNS timestamptz LANGUAGE sql STABLE PARALLEL SAFE AS $$

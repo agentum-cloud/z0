@@ -128,6 +128,21 @@ func (h *hookReader) Now() (time.Time, error) {
 	return c.Now()
 }
 
+// Owners is the owner set in force, read in the transaction of the write (model.OwnersFrom); an error of the read is the database's, so the
+// write fails with it whatever the hook does (a serialization failure is run again).
+func (h *hookReader) Owners() ([]string, error) {
+	if h.done.Load() {
+		return nil, errReaderClosed
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ids, err := h.rd.tx.Owners()
+	if err != nil {
+		h.rd.fail(err)
+	}
+	return ids, err
+}
+
 func (h *hookReader) List(resource string, limit int, conds ...model.Cond) ([]map[string]any, error) {
 	if h.done.Load() {
 		return nil, errReaderClosed
@@ -234,6 +249,9 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		}
 		if _, ok := errors.AsType[*model.ScopeError](err); ok { // z0.InsufficientScope: refused as the rule's scope refusal is
 			return &model.Refusal{Cause: err, Resource: r.Name, Scopes: model.ScopesOf(err)}
+		}
+		if errors.Is(err, model.ErrLastOwner) { // a conflict with the state, no refusal of the record: 409 last_owner
+			return model.ErrLastOwner
 		}
 		if (req.Op == model.OpCreate || req.Op == model.OpUpdate || req.Op == model.OpPatch) && errors.Is(err, model.ErrAsRule) {
 			return errAsTheRule

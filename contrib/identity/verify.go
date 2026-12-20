@@ -235,7 +235,7 @@ func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID stri
 	var emailKey string
 	var v *time.Time
 	var canAct bool
-	err = tx.QueryRow(ctx, `SELECT email, email_key, email_verified_at, identity.can_act(id) FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &emailKey, &v, &canAct)
+	err = tx.QueryRow(ctx, `SELECT email, email_key, email_verified_at, identity.can_login(id) FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &emailKey, &v, &canAct)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return refusedCode, "", nil
 	}

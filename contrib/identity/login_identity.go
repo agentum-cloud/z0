@@ -63,7 +63,7 @@ const linkSeed = `{"name":"login_identity","resource":"login_identity","table":{
 // disabled nor gone, made after the user's last credential change or factor reset (the link is a grant of its user), for a token issued after the
 // user's last mark (the token is a login). One autocommit read, no transaction, as the verifier of a token (selAccess).
 const selLinked = `SELECT l.user_id::text FROM login_identities l
-	WHERE l.issuer = $1 AND l.subject = $2 AND l.deleted_at IS NULL AND identity.can_act(l.user_id)
+	WHERE l.issuer = $1 AND l.subject = $2 AND l.deleted_at IS NULL AND identity.can_login(l.user_id)
 	  AND l.created_at > identity.cut('K', l.user_id) AND $3::timestamptz > identity.cut('S', l.user_id)`
 
 // Linked wraps v, the [z0.Verifier] of another provider (oidc.New), so that its sign-in acts as the account a link names: the token is verified by v

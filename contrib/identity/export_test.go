@@ -407,6 +407,33 @@ func AddUser(ctx context.Context, pool *pgxpool.Pool, email, password string) (A
 	return Account{ID: id, Email: email, EmailKey: key}, nil
 }
 
+// AddNonPerson makes a user who is no person (the actor of a machine client), as the module, with no password.
+func AddNonPerson(ctx context.Context, pool *pgxpool.Pool, email string) (string, error) {
+	key, err := EmailKey(email)
+	if err != nil {
+		return "", err
+	}
+	var id string
+	err = asModule(ctx, pool, func(tx z0.Tx) (e error) {
+		var made bool
+		if id, made, e = createUser(tx, newUUID(), email, key, false, false); e == nil && !made {
+			e = ErrEmailTaken
+		}
+		return e
+	})
+	return id, err
+}
+
+// SetPassword is the one write of a password (setPassword) for the user id, in a SERIALIZABLE transaction of its own: errCannotAct when the
+// user cannot log in.
+func SetPassword(ctx context.Context, pool *pgxpool.Pool, id string) error {
+	hash, err := newHasher().make(ctx, "a password of the test")
+	if err != nil {
+		return err
+	}
+	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error { return wrote(tx.Exec(ctx, setPassword, id, hash)) })
+}
+
 var HoldPasswordRow, WaitForLocks = holdPasswordRow, waitForLocks
 
 func (m *Identity) ExportedAccount(ctx context.Context, key string) (Account, string, bool, error) {

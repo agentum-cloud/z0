@@ -145,7 +145,7 @@ func (m *Identity) signup(w http.ResponseWriter, r *http.Request) {
 		}
 		if !linked {
 			var e error
-			if id, made, e = createUser(tx, newID, s.Email, key, false); e != nil {
+			if id, made, e = createUser(tx, newID, s.Email, key, false, true); e != nil {
 				return e
 			}
 		}

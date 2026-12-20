@@ -6,11 +6,12 @@ in `$actor.via`, holding no more than that person. **Standing**: a user of its o
 budget). Schemas are `agents.go`, every rule a row or a flow of `seed/agents.json`, except its flow's read of a user in the app's `seed/identity.json` and the rows on
 support's `ticket` and `lead` and finance's `payment_run` (below). No hand-written route, no Hook, no SQL, no Plugin.
 
-**A standing agent is an agent, never a person (the lead's ruling).** Its user has no `staff_member` and no password: the owner makes it as
-an application makes a user it knows (identity's `CreateUser`; erptest's `Standing`), and it authenticates only through its machine client,
-kind `agent`. So no row of staff or of a person admits it: what it reads and does is the agent rows alone (`agent-reads` on `ticket`,
-`lead` and `agent_task`, `agent-reads-own` on its drafts, `agents-reads` on `payment_run`), each asking an active profile. Were someone to get
-a person's login for that user (a reset code mailed to its address), it would hold what any person who is not staff holds, a customer's.
+**A standing agent is an agent, never a person.** Its user is no person and has no `staff_member`: the owner makes it with identity's
+`CreateNonPerson` (erptest's `Standing`), its kind is fixed at the create, and it authenticates only through its machine client, kind
+`agent` (a machine client's actor must be such a user). No path gives that user a person's login: identity's `can_login` refuses it a
+password, a code, a session, a passkey, a factor, a link and an invitation, and a reset to its address answers as one to an address no
+account has. So no row of staff or of a person admits it: what it reads and does is the agent rows alone (`agent-reads` on `ticket`,
+`lead` and `agent_task`, `agent-reads-own` on its drafts, `agents-reads` on `payment_run`), each asking an active profile.
 
 **The authority is read when the agent acts.** On every table an agent row grants on, two deny rows judge the agent at the request:
 `agent-suspended` (its profile is suspended: every action, reads included) and `agent-unsponsored` (its sponsor is no longer a

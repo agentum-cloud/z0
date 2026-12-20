@@ -18,12 +18,12 @@ import (
 
 func ccUser(t *testing.T, m *Identity, email string) string {
 	t.Helper()
-	served(m) // the rows of the operator are in force before AddUser
-	a, err := AddUser(context.Background(), m.pool, email, goodPassword)
+	served(m) // the rows of the operator are in force before AddNonPerson
+	id, err := AddNonPerson(context.Background(), m.pool, email)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return a.ID
+	return id
 }
 
 // machine is a client the operator made for a machine.

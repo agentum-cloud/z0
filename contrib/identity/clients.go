@@ -115,7 +115,9 @@ func (OAuthClient) Edges() []z0.Edge {
 func (OAuthClient) NoRestore() bool { return true }
 
 // Hook completes a client and refuses a bad one. It runs for the writes of the API, and for the two writes the handler makes through the engine
-// (a registration, which the context key registeringKey marks, and a delete of an unused registered client, as the handler).
+// (a registration, which the context key registeringKey marks, and a delete of an unused registered client, as the handler). A client with an
+// actor names a user who is no person.
+// Law: Accounts.one_user_never_both
 func (o OAuthClient) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
@@ -169,6 +171,15 @@ func (o OAuthClient) Hook() z0.Hook {
 			}
 			if err := checkMachine(rec); err != nil {
 				return err
+			}
+			if create { // actor_id is Immutable: the kind is read at the create, in its transaction; it never changes after
+				u, ok, err := z0.ReaderFrom(ctx).Get("user", actor)
+				if err != nil {
+					return err
+				}
+				if ok && u["person"] != false { // a user no row names is the edge's to refuse (unknown_reference)
+					return z0.FieldError{Field: "/actor_id", Code: "person_actor", Detail: "a client signs in as a user who is no person (made by CreateNonPerson): a person signs in themselves"}
+				}
 			}
 		} else if err := checkRedirects(rec["redirect_uris"]); err != nil {
 			return z0.FieldError{Field: "/redirect_uris", Code: "invalid_redirect_uris", Detail: err.Error()}

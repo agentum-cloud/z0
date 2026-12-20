@@ -211,9 +211,14 @@ func (User) Fields() []z0.Field {
 }
 
 // Hook is the application's own, and does not call identity.User{}.Hook(): the module's members are still guarded by the engine (Only, Immutable,
-// HookSet), not by the Hook.
+// HookSet), not by the Hook. A write of the display name "make me a machine" sets the kind too (G-K1: a Hook that sets it).
 func (User) Hook() z0.Hook {
-	return func(context.Context, z0.Request, map[string]any) error { return nil }
+	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+		if req.Op != z0.OpCreate && rec["display_name"] == "make me a machine" {
+			rec["person"] = false
+		}
+		return nil
+	}
 }
 
 // An application's User whose Hook does not call the module's opens no member of the module: under rows that allow every write of a user, a

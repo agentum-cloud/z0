@@ -188,7 +188,7 @@ const (
 	// insertRegChallenge: a registration's challenge, bound to the user ($2) and the session record of the caller's token ($3), while the user
 	// can act; it returns the user's address
 	insertRegChallenge = `INSERT INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at)
-		SELECT $1, 'reg', u.id::text, $3, $4, now() + $5::float8 * interval '1 second' FROM users u WHERE u.id = $2::uuid AND identity.can_act(u.id)
+		SELECT $1, 'reg', u.id::text, $3, $4, now() + $5::float8 * interval '1 second' FROM users u WHERE u.id = $2::uuid AND identity.can_login(u.id)
 		RETURNING (SELECT email FROM users WHERE id = $2::uuid)`
 	// insertAuthChallenge: an authentication's challenge, bound to the pending login it answers ($2) or to none
 	insertAuthChallenge = `INSERT INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) VALUES ($1, 'auth', $2, '', $3, now() + $4::float8 * interval '1 second')`
@@ -199,12 +199,12 @@ const (
 	spendAuthChallenge = `DELETE FROM passkey_challenge WHERE digest = $1 AND purpose = 'auth' AND bound = $2 AND session = '' RETURNING rp_id, expires_at > now()`
 	// insertCredential: the credential of a new passkey, while its user can act
 	insertCredential = `INSERT INTO passkey_credential (passkey_id, user_id, credential_digest, credential_id, public_key, alg, sign_count, backup_eligible, uv_initialized)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, true WHERE identity.can_act($2::uuid)`
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, true WHERE identity.can_login($2::uuid)`
 	// selCredential: the live credential of an id (its digest), of a passkey not deleted, made above its user's cut K, of a user who can act
 	// Law: Passkey.cut_kills_passkey
 	selCredential = `SELECT c.id::text, c.passkey_id::text, c.user_id::text, c.public_key, c.sign_count, c.backup_eligible FROM passkey_credential c
 		JOIN passkeys p ON p.id = c.passkey_id
-		WHERE c.credential_digest = $1 AND c.deleted_at IS NULL AND p.deleted_at IS NULL AND c.uv_initialized AND identity.can_act(p.user_id)
+		WHERE c.credential_digest = $1 AND c.deleted_at IS NULL AND p.deleted_at IS NULL AND c.uv_initialized AND identity.can_login(p.user_id)
 		  AND p.created_at > identity.cut('K', p.user_id)` // #nosec G101 -- a SQL query
 	// passkeyFlags and passkeyUsed write the Generated members of a passkey (as touchKey a key's): its backup state at the registration, and with
 	// its last use at a sign-in. No version changes: a use is no edit.

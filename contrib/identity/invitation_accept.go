@@ -96,14 +96,14 @@ func (m *Identity) inviteAccept(w http.ResponseWriter, r *http.Request) {
 		if e != nil {
 			return errInviteRefused
 		}
-		got, made, e := createUser(tx, newUUID(), email, key, true)
+		got, made, e := createUser(tx, newUUID(), email, key, true, true)
 		if e != nil {
 			return e
 		}
 		if !made { // a user has the address: read it with its row taken (as lockSQL does), the first thing a writer of the user does
 			var verified *time.Time
 			var canAct bool
-			if e = db.QueryRow(ctx, `SELECT identity.can_act(id), email_verified_at FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, got).Scan(&canAct, &verified); e != nil {
+			if e = db.QueryRow(ctx, `SELECT identity.can_login(id), email_verified_at FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, got).Scan(&canAct, &verified); e != nil {
 				return e
 			}
 			if !canAct {
