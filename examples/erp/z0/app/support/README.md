@@ -1,0 +1,46 @@
+# support: cases 10, 11 and 15
+
+Tickets and their SLA, leads and their score, segment and nurture mail. Schemas are `support.go`, every rule a row or a flow of
+`seed/support.json`; three rows on master's `customer` (N3: `support-sla`, `support-escalate`, `agents-triage` get, which gap S4's edge
+re-check needs for a flow's write of a ticket). No hand-written route, no Hook, no SQL, no Plugin.
+
+## The cases
+
+| Case | Test | Verdict | Flows | How |
+|---|---|---|---|---|
+| 10 SLA and escalation | TestCase10Escalation | runs | support-sla, support-escalate | `ticket.create` gives the priority and `respond_by` from the ticket's tier (gold, vip: p1 in 1 h; standard: p3 in 8 h), as `when` branches. The tier is the customer's: a create whose `customer_tier` is not its customer's tier is 403 `tier-is-the-customers`. An `at` flow on `respond_by` (criteria `status eq new`) escalates a ticket nobody answered; an answered one has no run. |
+| 11 Score and nurture | TestCase11ScoreAndNurture | runs | support-lead-intake, support-nurture | `score` is `GeneratedAs` (min(size, 50) + min(budget, 50)), so no body sets it. 60 or more qualifies at once; less schedules `follow_up_at` in 24 h. At that instant an `at` flow (criteria `status eq new`) drafts and sends the day-1 mail; a lead a person contacted first gets none. |
+| 15 Segment | TestCase15Segment | runs | support-lead-intake | `email_domain` is `GeneratedAs` (`split_part` of the address). An `each` over `list_free_mail_domains` by that domain counts the match; the segment is then b2c (a free-mail domain), enterprise (size over 50) or b2b, written once by `classify` (row `intake-classifies-once`, `$old.segment eq null`). |
+| 15 Round robin | TestCase15RoundRobinSkew | skipped, known gap P3 | | A step calls no list, so a flow cannot take the least-loaded rep. |
+
+Controls, each tried and refused in the tests:
+- `priority`, `respond_by`, `category`, `segment`, `status` and `follow_up_at` are Strict: no create or patch writes them.
+- Staff move `respond_by` nearer only (deny `sooner-only`: the new value after `$old.respond_by`, or empty).
+- A VIP customer's ticket is categorized by a person in person only (deny `vip-in-person`: any `$actor.via` or a token outside the direct
+  list); case 18's flow run, which carries its agent in `$actor.via`, stops there (agents' README).
+- A lead's address is the creator's own unless they are staff (deny `own-address`: a count of the actor's `user` row with that email); a
+  customer signs up only directly (the direct row), reads only their own lead, and classifies nothing.
+- A free-mail domain is written by staff in person; a customer is 403.
+- A negative company size or budget is refused (`Min(0)`).
+
+## Gaps and findings
+
+- **New gap, value tables in a seed:** `CheckSeeds` asks a resource for every table entry (`internal/decision/decisions_seed.go`), so the SLA
+  and segment tables of the trial are `when` branches of the flows, not decisions an owner edits as data.
+- **Known gap P3** (above).
+- `email` is a String, as identity's `user.email` is (the `own-address` count compares the two; P5).
+
+## Measures (§7)
+
+| | |
+|---|---|
+| schema Go (`support.go`) | 82 lines, 3 resources |
+| logic, integration Go, SQL | 0 |
+| seed JSON | 57 lines: 3 tables, 25 rows (ticket 12, lead 10, free_mail_domain 3), 4 flows (12 steps); 3 rows on master's customer |
+| tests (`support_test.go`) | 209 lines |
+| rows the tests add | none |
+
+Wall time (`go test ./z0/app/support/`, three tests in parallel, 2026-12-20): 20.9 s, `z0.flow.wait_poll` pinned to 10 s in `TestMain`.
+
+**M3, the closed domains the rows name:** `$request.kind` `person`, `agent`; `$request.token` `session`, `access`, `key`, `oauth`; tiers
+`standard`, `gold`, `vip`.

@@ -1,0 +1,395 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package agents_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/agentum-cloud/z0/examples/erp/erptest"
+)
+
+// The cases of agents (the hub's docs/epics/18.23-plan.md, G4; round tables 105 and 106): 18 an agent triages a ticket in its two modes, 20
+// an agent drafts and sends outreach by its mode and cap, and the suspend of a standing agent. Every rule is seed/agents.json, but the row of
+// tables/user.json (README).
+
+func TestMain(m *testing.M) { erptest.Main(m) }
+
+// The scopes of the agents' tokens: what each case calls, and the reads of the records their writes name.
+const (
+	triageScopes   = "agent_tasks:list agent_tasks:read agent_tasks:propose agent_tasks:accept tickets:read tickets:categorize"
+	outreachScopes = "outbound_messages:create outbound_messages:read outbound_messages:send leads:read leads:list agent_profiles:read agent_profiles:patch agent_profiles:resume"
+)
+
+// admin lets the world's owner make the actions on a resource (a test actor's admin row, README "Rules of the tests").
+func admin(w *erptest.World, resource string, actions ...string) {
+	w.T.Helper()
+	w.AddRows(resource, `{"key":"world-owner-`+resource+`","when":{"all":[{"field":"$actor.id","eq":"`+w.OwnerID()+`"},{"field":"$request.action","in":["`+strings.Join(actions, `","`)+`"]}]},"then":{"effect":"allow"}}`)
+}
+
+// extend puts in force the rows of tables/<resource>.json beside the table in force for the resource, as a version the owner activates: the
+// workaround of gaps S1 and S2 (people's README, "Rows on identity's tables"), here for the flow agents-sponsor-gone's get of a user.
+func extend(w *erptest.World, resource string) {
+	w.T.Helper()
+	b, err := os.ReadFile(filepath.Join("tables", resource+".json")) // #nosec G304 -- the module's own file
+	if err != nil {
+		w.T.Fatal(err)
+	}
+	var add struct{ Rows []any }
+	if err := json.Unmarshal(b, &add); err != nil {
+		w.T.Fatal(err)
+	}
+	ds := w.Items(w.Owner(), "/decisions?resource="+resource)
+	if len(ds) != 1 {
+		w.T.Fatalf("the table of %s: %v", resource, ds)
+	}
+	vid, _ := ds[0]["active_version_id"].(string)
+	table, _ := w.Get(w.Owner(), "/decision_versions/"+vid)["table"].(map[string]any)
+	rows, _ := table["rows"].([]any)
+	table["rows"] = append(rows, add.Rows...)
+	out, _ := json.Marshal(table)
+	w.Put(resource, string(out))
+}
+
+// assist widens erp-assistant's allowed scopes by the case's, as the owner, through the API: a static client is first-install data, so a
+// module added after it reaches the client as an admin's patch (README, "The assistant's scopes").
+func assist(w *erptest.World, scopes string) {
+	w.T.Helper()
+	var id, had string
+	if err := w.Pool.QueryRow(context.Background(), `SELECT id::text, allowed_scopes FROM oauth_clients WHERE client_id = $1`, erptest.AssistantClient).Scan(&id, &had); err != nil {
+		w.T.Fatal(err)
+	}
+	admin(w, "oauth_client", "get", "patch")
+	if c := w.Patch(w.Owner(), "/oauth_clients/"+id, `{"allowed_scopes":"`+had+" "+scopes+`"}`); c != 200 {
+		w.T.Fatalf("the owner widens erp-assistant: %d", c)
+	}
+}
+
+// standing is the token of the standing agent name and the id of its profile: a machine client of its own user (erptest hires that user, so
+// it is staff: a row of a person never admits it, kind agent), with a profile the owner makes: sponsor, mode and daily cap.
+func standing(w *erptest.World, name, sponsor, mode string, dailyCap int, scopes string) (tok, profile string) {
+	w.T.Helper()
+	return w.Standing(name, scopes), makeProfile(w, name, sponsor, mode, dailyCap)
+}
+
+// makeProfile is the owner's create of the profile of name's agent (a test actor's admin row: the owner sets the caps, which no seed can name).
+func makeProfile(w *erptest.World, name, sponsor, mode string, dailyCap int) string {
+	w.T.Helper()
+	ensure(w, "agent_profile", func() { admin(w, "agent_profile", "create", "get") })
+	return w.Make(w.Owner(), "/agent_profiles", fmt.Sprintf(`{"user_id":%q,"sponsor_id":%q,"mode":%q,"daily_cap":%d}`, w.UserID(name), w.UserID(sponsor), mode, dailyCap))
+}
+
+var once sync.Map // world -> resource -> done: the admin rows a world puts in force once
+
+func ensure(w *erptest.World, key string, f func()) {
+	if _, loaded := once.LoadOrStore(fmt.Sprintf("%p/%s", w, key), true); !loaded {
+		f()
+	}
+}
+
+func etag(w *erptest.World, tok, path string) string {
+	_, _, h := w.Do(tok, "GET", path, "")
+	return h.Get("ETag")
+}
+
+// act posts the action of the record at path as tok, at the version reader sees (an actor who cannot read the record still sends one).
+func act(w *erptest.World, tok, reader, path, action, body string) (int, map[string]any) {
+	w.T.Helper()
+	if body == "" {
+		body = "{}"
+	}
+	c, out, _ := w.Do(tok, "POST", path+"/"+action, body, "If-Match", etag(w, reader, path))
+	return c, out
+}
+
+// taskOf waits for the task the flow agents-task opened for the ticket and answers its id.
+func taskOf(w *erptest.World, reader, ticket string) string {
+	w.T.Helper()
+	var id string
+	w.Eventually("the task of "+ticket, func() bool {
+		ts := w.Items(reader, "/agent_tasks?ticket_id="+ticket)
+		if len(ts) == 1 {
+			id, _ = ts[0]["id"].(string)
+		}
+		return id != ""
+	})
+	return id
+}
+
+// tickets opens a standard and a VIP customer's ticket as tok: the customers' tiers decide the ticket's.
+func tickets(w *erptest.World, tok string) (plain, vip string) {
+	w.T.Helper()
+	std := w.Make(tok, "/customers", `{"code":"S","name":"Standard"}`)
+	v := w.Make(tok, "/customers", `{"code":"V","name":"Vip","tier":"vip"}`)
+	plain = w.Make(tok, "/tickets", `{"subject":"invoice twice","customer_id":"`+std+`","customer_tier":"standard"}`)
+	vip = w.Make(tok, "/tickets", `{"subject":"refund","customer_id":"`+v+`","customer_tier":"vip"}`)
+	return plain, vip
+}
+
+// triage proposes the category for the ticket's task as the agent, a person (kim) accepts, and it answers the run of agents-triage.
+func triage(t *testing.T, w *erptest.World, agent, kim, ticket, category string) string {
+	t.Helper()
+	task := taskOf(w, kim, ticket)
+	if c, out := act(w, agent, kim, "/agent_tasks/"+task, "propose", `{"proposal_category":"`+category+`","confidence":70}`); c != 200 {
+		t.Fatalf("the agent proposes: %d %v", c, out)
+	}
+	run := w.RunOn(w.FlowID("agents-triage"), task)
+	w.Eventually("the triage waits for a person", func() bool { return w.WaitStatus(run) == "waiting" })
+	if c, out := act(w, agent, kim, "/agent_tasks/"+task, "accept", ""); c != 403 {
+		t.Errorf("the agent accepts its own proposal: %d %v", c, out)
+	}
+	if c, out := act(w, kim, kim, "/agent_tasks/"+task, "accept", ""); c != 200 {
+		t.Fatalf("kim accepts: %d %v", c, out)
+	}
+	return run
+}
+
+// vipHolds checks that the triage run of the VIP ticket stopped at its write (row vip-in-person: no categorize through an agent's run) and that
+// the ticket is as it was, then that a person categorizes it in person.
+func vipHolds(t *testing.T, w *erptest.World, run, kim, vip string) {
+	t.Helper()
+	if s := w.Ends(run); s != "incident" || w.Get(w.Owner(), "/flow_runs/"+run)["node"] != "apply" {
+		t.Errorf("the VIP triage run is %s: %v", s, w.Steps(run))
+	}
+	if c := w.Get(kim, "/tickets/"+vip)["category"]; c != nil {
+		t.Errorf("an agent's run categorized a VIP ticket: %v", c)
+	}
+	if c, out := act(w, kim, kim, "/tickets/"+vip, "categorize", `{"category":"refund"}`); c != 200 {
+		t.Errorf("a person categorizes the VIP ticket in person: %d %v", c, out)
+	}
+}
+
+// TestCase18AssistantMode: an agent acting on ann's consent (erp-assistant, Via the client) reads the open tasks and proposes a category; a
+// person who wrote none of the task accepts, and the flow agents-triage writes the category, acting for the agent. ann herself cannot accept
+// her agent's proposal, nor can sam, whose ticket opened the task (the task's writers). The VIP row holds through the flow: the run's write
+// of a VIP customer's ticket is refused, and a person categorizes it in person.
+func TestCase18AssistantMode(t *testing.T) {
+	t.Parallel()
+	w := erptest.New(t)
+	assist(w, triageScopes)
+	sam, kim, ann := w.Person("sam"), w.Person("kim"), w.Person("ann")
+	agent := w.Consent("ann", triageScopes)
+	plain, vip := tickets(w, sam)
+	task := taskOf(w, kim, plain)
+	taskOf(w, kim, vip)
+	if ts := w.Items(agent, "/agent_tasks?status=open"); len(ts) != 2 {
+		t.Errorf("the open tasks the assistant reads: %v", ts)
+	}
+	if c, out := act(w, agent, kim, "/tickets/"+plain, "categorize", `{"category":"billing"}`); c != 403 {
+		t.Errorf("the assistant categorizes a ticket itself: %d %v", c, out)
+	}
+	if c, out := act(w, agent, kim, "/agent_tasks/"+task, "propose", `{"proposal_category":"billing","confidence":70}`); c != 200 {
+		t.Fatalf("the assistant proposes: %d %v", c, out)
+	}
+	run := w.RunOn(w.FlowID("agents-triage"), task)
+	w.Eventually("the triage waits for a person", func() bool { return w.WaitStatus(run) == "waiting" })
+	for who, tok := range map[string]string{"the assistant": agent, "ann, whose agent proposed": ann} {
+		if c, out := act(w, tok, kim, "/agent_tasks/"+task, "accept", ""); c != 403 || out["row"] != "four-eyes" {
+			t.Errorf("%s accepts: %d %v", who, c, out)
+		}
+	}
+	if c, out := act(w, sam, kim, "/agent_tasks/"+task, "accept", ""); c != 403 || out["row"] != "four-eyes" {
+		t.Fatalf("sam, whose ticket opened the task (the flow wrote it for him), accepts: %d %v", c, out)
+	}
+	if c, out := act(w, kim, kim, "/agent_tasks/"+task, "accept", ""); c != 200 {
+		t.Fatalf("kim accepts: %d %v", c, out)
+	}
+	if s := w.Ends(run); s != "done" {
+		t.Fatalf("the triage run is %s: %v", s, w.Steps(run))
+	}
+	if tk := w.Get(kim, "/tickets/"+plain); tk["category"] != "billing" || tk["updated_by"] != w.FlowID("agents-triage") {
+		t.Errorf("the ticket after the accept: %v", tk)
+	}
+	vipHolds(t, w, triage(t, w, agent, kim, vip, "legal"), kim, vip)
+}
+
+// TestCase18StandingMode: a standing agent (its own user, client_credentials, no staff) reads and proposes while its profile is active; one
+// with no profile reads no task and proposes nothing. The VIP row holds through its run as it does through an assistant's.
+func TestCase18StandingMode(t *testing.T) {
+	t.Parallel()
+	w := erptest.New(t)
+	sam, kim := w.Person("sam"), w.Person("kim")
+	bot, _ := standing(w, "bot", "sam", "ask", 0, triageScopes)
+	rogue := w.Standing("rogue", triageScopes) // a machine client of a staff user, with no profile: a staff member's own machine
+	plain, vip := tickets(w, sam)
+	task := taskOf(w, kim, plain)
+	if c, out := act(w, rogue, kim, "/agent_tasks/"+task, "propose", `{"proposal_category":"other","confidence":1}`); c != 403 {
+		t.Errorf("a standing agent with no profile proposes: %d %v", c, out)
+	}
+	run := triage(t, w, bot, kim, plain, "technical")
+	if s := w.Ends(run); s != "done" || w.Get(kim, "/tickets/"+plain)["category"] != "technical" {
+		t.Errorf("the standing triage run is %s: %v", s, w.Steps(run))
+	}
+	vipHolds(t, w, triage(t, w, bot, kim, vip, "refund"), kim, vip)
+}
+
+// outreach is a world with a lead, the sponsor sam's standing agent bot in mode with the daily cap, and a draft maker of bot's.
+func outreach(t *testing.T, mode string, dailyCap int) (w *erptest.World, bot, profile, lead string, draft func() string) {
+	t.Helper()
+	w = erptest.New(t)
+	sam := w.Person("sam")
+	bot, profile = standing(w, "bot", "sam", mode, dailyCap, outreachScopes)
+	lead = w.Make(sam, "/leads", `{"name":"L","email":"buyer@bigco.com","company_size":10}`)
+	return w, bot, profile, lead, func() string {
+		return w.Make(bot, "/outbound_messages", `{"lead_id":"`+lead+`","template":"intro","agent_profile_id":"`+profile+`"}`)
+	}
+}
+
+// TestCase20Modes: what a standing agent may send is its mode, which its sponsor sets in person: plan drafts only, ask leaves the send to a
+// person, auto sends its own drafts up to its daily cap. The agent changes neither its mode nor its cap, the sponsor changes the mode alone,
+// another staff member nothing; the sponsor is told of each draft.
+func TestCase20Modes(t *testing.T) {
+	t.Parallel()
+	w, bot, profile, lead, draft := outreach(t, "plan", 2)
+	sam, kim := w.Person("sam"), w.Person("kim")
+	if c, out, _ := w.Do(sam, "POST", "/agent_profiles", `{"user_id":"`+w.UserID("kim")+`","sponsor_id":"`+w.UserID("sam")+`","mode":"auto","daily_cap":99}`); c != 403 {
+		t.Errorf("a staff member makes an agent profile: %d %v", c, out)
+	}
+	w.Customer("cat")
+	if c, out, _ := w.Do(w.Owner(), "POST", "/agent_profiles", `{"user_id":"`+w.UserID("kim")+`","sponsor_id":"`+w.UserID("cat")+`"}`); c != 403 || out["row"] != "sponsor-is-staff" {
+		t.Errorf("a customer sponsors an agent: %d %v", c, out)
+	}
+	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"intro"}`); c != 403 {
+		t.Errorf("a standing draft names no profile: %d %v", c, out)
+	}
+	_, other := standing(w, "bot2", "sam", "auto", 9, outreachScopes)
+	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"intro","agent_profile_id":"`+other+`"}`); c == 201 {
+		t.Errorf("a draft names another agent's profile: %d %v", c, out)
+	}
+	d1 := draft()
+	send := func(tok, id string) (int, map[string]any) {
+		return act(w, tok, sam, "/outbound_messages/"+id, "send", "")
+	}
+	if c, out := send(bot, d1); c != 403 || out["row"] != "not-in-auto" {
+		t.Errorf("plan: the agent sends: %d %v", c, out)
+	}
+	for who, tok := range map[string]string{"the agent": bot, "kim, not the sponsor": kim} {
+		if c := w.Patch(tok, "/agent_profiles/"+profile, `{"mode":"auto"}`); c == 200 {
+			t.Errorf("%s sets the mode", who)
+		}
+	}
+	if c := w.Patch(sam, "/agent_profiles/"+profile, `{"daily_cap":100}`); c == 200 {
+		t.Errorf("the sponsor raises the cap: %d", c)
+	}
+	mode := func(m string) {
+		if c := w.Patch(sam, "/agent_profiles/"+profile, `{"mode":"`+m+`"}`); c != 200 {
+			t.Fatalf("the sponsor sets %s: %d", m, c)
+		}
+	}
+	mode("ask")
+	if c, out := send(bot, d1); c != 403 || out["row"] != "not-in-auto" {
+		t.Errorf("ask: the agent sends: %d %v", c, out)
+	}
+	if c, out := send(kim, d1); c != 200 {
+		t.Errorf("ask: a person sends: %d %v", c, out)
+	}
+	mode("auto")
+	for i, want := range []int{200, 200, 403} {
+		if c, out := send(bot, draft()); c != want || (c == 403 && out["row"] != "over-daily-cap") {
+			t.Errorf("auto: send %d: %d %v, want %d", i+1, c, out, want)
+		}
+	}
+	w.Make(kim, "/outbound_messages", `{"lead_id":"`+lead+`","template":"intro"}`) // a person's draft tells nobody
+	w.Eventually("the sponsor is told of each of the agent's four drafts", func() bool { return len(w.Items(sam, "/agent_notices")) == 4 })
+	if n := w.Items(kim, "/agent_notices"); len(n) != 0 {
+		t.Errorf("another staff member reads the sponsor's notices: %v", n)
+	}
+}
+
+// TestCase20CapConcurrent: ten drafts sent at once by an agent in mode auto with a daily cap of 3 make exactly 3 sends. The anomaly ruled out
+// is write skew: each send reads the count of the agent's sends of the last 24 hours (the input sent of over-daily-cap) and writes a row
+// that count reads; the judge reads it in the write's SERIALIZABLE transaction, so of two sends that read the same count one is aborted
+// (40001), run again and refused.
+func TestCase20CapConcurrent(t *testing.T) {
+	t.Parallel()
+	w, bot, _, _, draft := outreach(t, "auto", 3)
+	sam := w.Person("sam")
+	ids := make([]string, 10)
+	tags := make([]string, 10)
+	for i := range ids {
+		ids[i] = draft()
+		tags[i] = etag(w, sam, "/outbound_messages/"+ids[i])
+	}
+	codes := make([]int, len(ids))
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			codes[i], _, _ = w.Do(bot, "POST", "/outbound_messages/"+ids[i]+"/send", "{}", "If-Match", tags[i])
+		}(i)
+	}
+	wg.Wait()
+	sent := 0
+	for _, c := range codes {
+		if c == 200 {
+			sent++
+		} else if c != 403 {
+			t.Errorf("a concurrent send answered %d (codes %v)", c, codes)
+		}
+	}
+	if n := w.Count(`SELECT count(*) FROM outbound_messages WHERE status = 'sent'`); sent != 3 || n != 3 {
+		t.Errorf("%d sends answered 200 and %d are sent, want 3 under a cap of 3 (codes %v)", sent, n, codes)
+	}
+}
+
+// TestCase19Suspend: a suspended agent drafts, sends and proposes nothing (row agent-suspended); it cannot resume itself, nor can a staff
+// member who is not its sponsor; its sponsor resumes it in person. When the sponsor's user is disabled, the flow agents-sponsor-gone suspends
+// every active agent the sponsor sponsors.
+func TestCase19Suspend(t *testing.T) {
+	t.Parallel()
+	w, bot, profile, _, draft := outreach(t, "auto", 5)
+	sam, kim := w.Person("sam"), w.Person("kim")
+	d := draft()
+	path := "/agent_profiles/" + profile
+	if c, out := act(w, sam, sam, path, "suspend", ""); c != 200 {
+		t.Fatalf("the sponsor suspends: %d %v", c, out)
+	}
+	if c, out := act(w, bot, sam, "/outbound_messages/"+d, "send", ""); c != 403 || out["row"] != "agent-suspended" {
+		t.Errorf("a suspended agent sends: %d %v", c, out)
+	}
+	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+fmt.Sprint(w.Get(sam, "/outbound_messages/"+d)["lead_id"])+`","template":"x","agent_profile_id":"`+profile+`"}`); c != 403 || out["row"] != "agent-suspended" {
+		t.Errorf("a suspended agent drafts: %d %v", c, out)
+	}
+	for who, tok := range map[string]string{"the agent": bot, "kim, not the sponsor": kim} {
+		if c, out := act(w, tok, sam, path, "resume", ""); c == 200 {
+			t.Errorf("%s resumes the agent: %v", who, out)
+		}
+	}
+	if c, out := act(w, sam, sam, path, "resume", ""); c != 200 {
+		t.Fatalf("the sponsor resumes: %d %v", c, out)
+	}
+	if c, out := act(w, bot, sam, "/outbound_messages/"+d, "send", ""); c != 200 {
+		t.Errorf("the resumed agent sends: %d %v", c, out)
+	}
+
+	d2 := draft()
+	extend(w, "user")
+	admin(w, "user", "disable")
+	if c, out := act(w, w.Owner(), w.Owner(), "/users/"+w.UserID("sam"), "disable", ""); c != 200 {
+		t.Fatalf("the owner disables the sponsor: %d %v", c, out)
+	}
+	w.Eventually("the sponsor's agent is suspended", func() bool {
+		return w.Count(`SELECT count(*) FROM agent_profiles WHERE id = $1 AND status = 'suspended'`, profile) == 1
+	})
+	if c, out := act(w, bot, kim, "/outbound_messages/"+d2, "send", ""); c != 403 || out["row"] != "agent-suspended" {
+		t.Errorf("the agent of a disabled sponsor sends: %d %v", c, out)
+	}
+}
+
+// TestCase19EnvelopeAndApproval: an agent pays within its envelope, and over it cites an approval_request a person voted on.
+func TestCase19EnvelopeAndApproval(t *testing.T) {
+	t.Skip("stopped: the finance shape of case 19 is the lead's (README, case 19): G1's journal_entry has no post and an agent's payment needs a payment_run")
+}
+
+// TestCase19BudgetConcurrent: concurrent payments of an agent stay within its 24-hour budget.
+func TestCase19BudgetConcurrent(t *testing.T) {
+	t.Skip("stopped: the finance shape of case 19 is the lead's (README, case 19); the 24-hour count row under concurrency is TestCase20CapConcurrent")
+}

@@ -1,0 +1,3 @@
+{"rows":[
+ {"key":"agents-sponsor-gone-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"agents-sponsor-gone"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}
+]}

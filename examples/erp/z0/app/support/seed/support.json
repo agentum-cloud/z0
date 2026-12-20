@@ -1,0 +1,57 @@
+[
+{"name":"ticket","resource":"ticket","table":{"hit":"PRIORITY","inputs":[
+  {"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
+  {"name":"active","value":{"count":{"resource":"agent_profile","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"status","eq":"active"}]}}}},
+  {"name":"vip","value":{"count":{"resource":"customer","where":{"all":[{"field":"id","eq":{"ref":"$record.customer_id"}},{"field":"tier","eq":"vip"}]}}}},
+  {"name":"tier_ok","value":{"count":{"resource":"customer","where":{"all":[{"field":"id","eq":{"ref":"$record.customer_id"}},{"field":"tier","eq":{"ref":"$record.customer_tier"}}]}}}}],
+ "outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
+ {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"agent-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"agent"},{"field":"$input.active","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"staff-opens","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"tier-is-the-customers","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.tier_ok","lt":1}]},"then":{"effect":"deny"}},
+ {"key":"staff-answers","when":{"all":[{"field":"$request.action","in":["reply","escalate","prioritize"]},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"sooner-only","when":{"all":[{"field":"$request.action","eq":"prioritize"},{"field":"$request.kind","eq":"person"},{"any":[{"field":"respond_by","eq":null},{"field":"respond_by","gt":{"ref":"$old.respond_by"}}]}]},"then":{"effect":"deny"}},
+ {"key":"staff-categorizes","when":{"all":[{"field":"$request.action","eq":"categorize"},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"vip-in-person","when":{"all":[{"field":"$request.action","eq":"categorize"},{"field":"$input.vip","gte":1},{"any":[{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$request.token","not_in":["session","access","key","oauth"]}]}]},"then":{"effect":"deny"}},
+ {"key":"sla","when":{"all":[{"field":"$actor.id","eq":{"flow":"support-sla"}},{"field":"$request.action","in":["get","prioritize"]}]},"then":{"effect":"allow"}},
+ {"key":"escalate","when":{"all":[{"field":"$actor.id","eq":{"flow":"support-escalate"}},{"field":"$request.action","in":["get","list","escalate"]}]},"then":{"effect":"allow"}},
+ {"key":"task","when":{"all":[{"field":"$actor.id","eq":{"flow":"agents-task"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
+ {"key":"triage","when":{"all":[{"field":"$actor.id","eq":{"flow":"agents-triage"}},{"field":"$request.action","in":["get","categorize"]}]},"then":{"effect":"allow"}}]}},
+{"name":"lead","resource":"lead","table":{"hit":"PRIORITY","inputs":[
+  {"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
+  {"name":"active","value":{"count":{"resource":"agent_profile","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"status","eq":"active"}]}}}},
+  {"name":"own_address","value":{"count":{"resource":"user","where":{"all":[{"field":"id","eq":{"ref":"$actor.id"}},{"field":"email","eq":{"ref":"$record.email"}}]}}}}],
+ "outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
+ {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"agent-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"agent"},{"field":"$input.active","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"own-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"created_by","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
+ {"key":"staff-creates","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"customer-signs-up","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$input.own_address","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"own-address","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.staff","lt":1},{"field":"$input.own_address","lt":1}]},"then":{"effect":"deny"}},
+ {"key":"staff-works-a-new-lead","when":{"all":[{"field":"$request.action","in":["contact","schedule"]},{"field":"$request.kind","eq":"person"},{"field":"$old.status","eq":"new"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"intake","when":{"all":[{"field":"$actor.id","eq":{"flow":"support-lead-intake"}},{"field":"$request.action","in":["get","qualify","schedule"]}]},"then":{"effect":"allow"}},
+ {"key":"intake-classifies-once","when":{"all":[{"field":"$actor.id","eq":{"flow":"support-lead-intake"}},{"field":"$request.action","eq":"classify"},{"field":"$old.segment","eq":null}]},"then":{"effect":"allow"}},
+ {"key":"nurture","when":{"all":[{"field":"$actor.id","eq":{"flow":"support-nurture"}},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]}},
+{"name":"free_mail_domain","resource":"free_mail_domain","table":{"hit":"PRIORITY","inputs":[
+  {"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}}],
+ "outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
+ {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"staff-writes","when":{"all":[{"field":"$request.action","in":["create","delete"]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"intake","when":{"all":[{"field":"$actor.id","eq":{"flow":"support-lead-intake"}},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]}},
+{"name":"support-sla","definition":{"trigger":{"type":"ticket.create"},"steps":[
+ {"stepId":"fast","when":{"field":"$input.customer_tier","in":["gold","vip"]},"operationId":"prioritize_ticket","parameters":{"id":"$input.id"},"requestBody":{"priority":"p1","respond_by":{"now":"1h"}}},
+ {"stepId":"normal","when":{"field":"$input.customer_tier","eq":"standard"},"operationId":"prioritize_ticket","parameters":{"id":"$input.id"},"requestBody":{"priority":"p3","respond_by":{"now":"8h"}}}]}},
+{"name":"support-escalate","definition":{"trigger":{"at":{"resource":"ticket","field":"respond_by"},"criteria":{"field":"$input.status","eq":"new"}},"steps":[
+ {"stepId":"escalate","operationId":"escalate_ticket","parameters":{"id":"$input.id"},"expect":["action_refused"]}]}},
+{"name":"support-lead-intake","definition":{"trigger":{"type":"lead.create"},"steps":[
+ {"stepId":"free","each":{"operationId":"list_free_mail_domains","parameters":{"domain":"$input.email_domain"}},"steps":[
+  {"stepId":"known","operationId":"get_free_mail_domain","parameters":{"id":"$item.id"}}]},
+ {"stepId":"b2c","when":{"field":"$steps.free.count","gt":0},"operationId":"classify_lead","parameters":{"id":"$input.id"},"requestBody":{"segment":"b2c"}},
+ {"stepId":"enterprise","when":{"all":[{"field":"$steps.free.count","eq":0},{"field":"$input.company_size","gt":50}]},"operationId":"classify_lead","parameters":{"id":"$input.id"},"requestBody":{"segment":"enterprise"}},
+ {"stepId":"b2b","when":{"all":[{"field":"$steps.free.count","eq":0},{"field":"$input.company_size","lte":50}]},"operationId":"classify_lead","parameters":{"id":"$input.id"},"requestBody":{"segment":"b2b"}},
+ {"stepId":"hot","when":{"field":"$input.score","gte":60},"operationId":"qualify_lead","parameters":{"id":"$input.id"}},
+ {"stepId":"cold","when":{"field":"$input.score","lt":60},"operationId":"schedule_lead","parameters":{"id":"$input.id"},"requestBody":{"follow_up_at":{"now":"24h"}}}]}},
+{"name":"support-nurture","definition":{"trigger":{"at":{"resource":"lead","field":"follow_up_at"},"criteria":{"field":"$input.status","eq":"new"}},"steps":[
+ {"stepId":"draft","operationId":"create_outbound_message","requestBody":{"lead_id":"$input.id","template":"day1"},"outputs":{"id":"$response.body#/id"}},
+ {"stepId":"send","operationId":"send_outbound_message","parameters":{"id":"$steps.draft.id"}}]}}
+]
