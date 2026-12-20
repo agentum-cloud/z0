@@ -208,6 +208,7 @@ for m in storage-s3; do step "licenses contrib/$m"; bin/licenses -check "contrib
 # Z0_WEB=1 (the merge gate of the hub's harness sets it): then web() fails on the missing node_modules.
 if [ -d contrib/ui/web/node_modules ] || [ "${Z0_WEB:-}" = 1 ]; then web; else echo "web: skipped (no contrib/ui/web/node_modules)"; fi
 step "generate";      (cd examples/orders && go run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema)
+step "generate examples/erp"; (cd examples/erp && go run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/app/...)
 step "bin/scan --test"; bin/scan --test
 # vet and lint of every module, before any test
 for m in $tmods examples/oidc-keycloak; do

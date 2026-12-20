@@ -73,7 +73,8 @@ run). Measures it cost:
 - A list input (`values`) on the right of `in` inside an aggregate's `where` works (`agents_spent`, `agents_sponsor_staff`).
 - A deny row that reads `agents_active` with no kind atom refused finance's handler (its `confirm` of a payment re-reads the run, and the
   input cannot be computed for it: a NULL denies), so `agents-unsponsored` asks `kind eq agent`.
-- The votes are core's `approval` rows, which a seed cannot extend (finance's N5): the test's owner rows let the actors ask and vote.
+- The votes are core's `approval` rows, which the tests add (finance's N5): since 19.4 a seed `extend` entry could give the staff's rows, a
+  follow-up; rows that name the owners stay the tests', since no seed names the owners.
 
 ## The assistant's scopes and the user row
 

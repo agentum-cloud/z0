@@ -44,13 +44,14 @@ func draftsOf(t *testing.T, u, resource string) int {
 func TestS1aExtendMergesOntoAPluginOrCoreTable(t *testing.T) {
 	t.Parallel()
 	u := seedFlowDB(t)
-	ext := seedOf(extendEntry("more-alphas", "alpha", listRow("lists")), extendEntry("more-runs", "flow_run", listRow("run-lists")))
+	ext := seedOf(extendEntry("more-alphas", "alpha", listRow("lists"), listRow("lists-too")), extendEntry("more-runs", "flow_run", listRow("run-lists")),
+		extendEntry("last-alphas", "alpha", listRow("lists-last")))
 	if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry()), ext); err != nil {
 		t.Fatal(err)
 	}
 	for res, want := range map[string][2]string{
-		"alpha":    {`["all", "lists"]`, `the rows of the seed entry "more-alphas": lists`},
-		"flow_run": {`["owners", "engine", "run-lists"]`, `the rows of the seed entry "more-runs": run-lists`},
+		"alpha":    {`["all", "lists", "lists-too", "lists-last"]`, `; rows added by the seed entries "more-alphas" (2 rows), "last-alphas" (1 row)`},
+		"flow_run": {`["owners", "engine", "run-lists"]`, `; rows added by the seed entry "more-runs" (1 row)`},
 	} {
 		if keys, reason := tableOfIn(t, u, res, "active"); keys != want[0] || !strings.HasPrefix(reason, "put in force by the start") || !strings.Contains(reason, want[1]) {
 			t.Errorf("%s in force: rows %s, reason %q; want rows %s and a reason naming %q", res, keys, reason, want[0], want[1])
@@ -78,6 +79,7 @@ func TestS1cExtendWithNoBaseStopsAndAnAppEntryReplacesCore(t *testing.T) {
 
 // S1-d: at the first install the merged table is in force; a later start of the same seed adds nothing, and one whose extend changed saves
 // the new merged table once as a draft (its reason naming the extend) and leaves the table in force, on a plugin's table and on core's.
+// L3: a later start that drops every extend offers the base table alone, once, by the same rule on a plugin's table and on core's.
 func TestS1dFirstInstallInForceLaterStartDraft(t *testing.T) {
 	t.Parallel()
 	for res, base := range map[string]string{"alpha": `"all"`, "flow_run": `"owners", "engine"`} {
@@ -104,12 +106,57 @@ func TestS1dFirstInstallInForceLaterStartDraft(t *testing.T) {
 			if n := draftsOf(t, u, res); n != 1 {
 				t.Errorf("a changed extend: %d drafts, want 1 (and not two after a second start)", n)
 			}
-			if keys, reason := tableOfIn(t, u, res, "draft"); keys != `[`+base+`, "two"]` || !strings.Contains(reason, `the rows of the seed entry "more": two`) {
+			if keys, reason := tableOfIn(t, u, res, "draft"); keys != `[`+base+`, "two"]` || !strings.Contains(reason, `; rows added by the seed entry "more" (1 row)`) {
 				t.Errorf("the draft: rows %s, reason %q", keys, reason)
+			}
+			for range 2 { // every extend dropped
+				if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry())); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if n := draftsOf(t, u, res); n != 2 {
+				t.Errorf("every extend dropped: %d drafts, want 2 (and not three after a second start)", n)
+			}
+			if keys, reason := tableOfIn(t, u, res, "draft"); keys != `[`+base+`]` || strings.Contains(reason, "rows added") {
+				t.Errorf("the draft with no extend: rows %s, reason %q", keys, reason)
 			}
 			if now := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = '`+res+`'`); now != active {
 				t.Errorf("the version in force changed: %s, was %s", now, active)
 			}
 		})
+	}
+}
+
+// L4: the hand-over with an extend of core's table, over the starts with the owners "", ann, bob, ann, bob. With no owner core's table of
+// flow_run is not in force, its extend with it; ann's set puts it in force with the extend's row, naming ann; bob's puts it back naming bob
+// alone; ann's set again (declared before, not the last) and bob's again change nothing. No start saves a draft: the one version not in force
+// is the older set's.
+func TestS1HandOverWithAnExtend(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	versions := func() int {
+		t.Helper()
+		return countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id::text = v.decision_id::text WHERE d.resource = 'flow_run'`)
+	}
+	for i, c := range []struct {
+		owners, names string
+		versions      int
+	}{{"", "", 0}, {"ann", "ann", 1}, {"bob", "bob", 2}, {"ann", "bob", 2}, {"bob", "bob", 2}} {
+		if err := startSeeded(t, u, c.owners, seedOf(alphaTableEntry()), seedOf(extendEntry("more-runs", "flow_run", listRow("run-lists")))); err != nil {
+			t.Fatalf("start %d (%q): %v", i, c.owners, err)
+		}
+		if n := versions(); n != c.versions {
+			t.Errorf("start %d (%q): %d versions of flow_run's table, want %d", i, c.owners, n, c.versions)
+		}
+		if c.names == "" {
+			continue
+		}
+		if keys, _ := tableOfIn(t, u, "flow_run", "active"); keys != `["owners", "engine", "run-lists"]` {
+			t.Errorf("start %d (%q): flow_run in force: rows %s", i, c.owners, keys)
+		}
+		table := oneText(t, u, `SELECT v."table"::text FROM decisions d JOIN decision_versions v ON v.id::text = d.active_version_id::text WHERE d.resource = 'flow_run'`)
+		if other := map[string]string{"ann": "bob", "bob": "ann"}[c.names]; !strings.Contains(table, `"`+c.names+`"`) || strings.Contains(table, `"`+other+`"`) {
+			t.Errorf("start %d (%q): flow_run in force names %s, want %s alone", i, c.owners, table, c.names)
+		}
 	}
 }

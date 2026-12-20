@@ -53,9 +53,9 @@ Rows on other modules' tables, appended to the owner's entry (N3):
   order keeps finance's rows alone (case 4's bills). The cost: a vendor with purchase orders gets no bill approved that no order line
   names (a service bill of that vendor), a product choice the lead took for the match.
 
-Rows a test adds, which no seed can give:
+Rows a test adds, the owner's ones because no seed may name the owners:
 - the owner's `world-owner-connects` on party_connection;
-- `staffVote` on core's approval_request and approval (N5);
+- `staffVote` on core's approval_request and approval (N5): no owner in it, so since 19.4 a seed `extend` entry could give it (a follow-up);
 - the owner's `world-owner-compensates` and `world-owner-retries` on core's flow_run (S1), each for a run that is an `incident`
   (`$old.status`);
 - the owner's `world-owner-widens` on identity's oauth_client (case 1: erp-assistant's scopes).

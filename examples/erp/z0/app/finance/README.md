@@ -92,9 +92,9 @@ warning was logged at the start.
    one run can still end in an incident (a residual race). The test completes the tasks one after another.
 3. **No app clock.** A date flow is seen up to `z0.flow.wait_poll` (5 minutes by default) late. The tests pin it to its floor, 10 s,
    through `Z0_SETTINGS` (as ops and people do), so a case 5 test waits seconds, not about 5 minutes.
-4. **N5, core's tables are not seedable.** A seed cannot extend the tables of `flow`, `approval_request` and `approval`: it cannot name
-   the owners, and a seed table replaces core's. Four-eyes on activation and the staff's votes are therefore the owner's rows through the API,
-   naming actor ids.
+4. **N5, rows naming the owners are not seedable.** Since 19.4 a seed entry marked `extend` adds rows to core's tables of `flow`,
+   `approval_request` and `approval`, so a staff row (one that counts `staff_member`) could be seeded there; the staff's votes are still the
+   tests' rows today (a follow-up moves them). A row that names the owners' ids stays a row through the API: no seed may name the owners.
 5. **A row cannot tell a Hook's write from the actor's own.** The issue's Hook posts the entry and its lines as the person who issues, so no
    row of `journal_line` can refuse staff's lines on a posted entry and still admit the Hook's (`Request.Outer` is no atom). The rule is SQL
    instead (Z0F06), keyed on the one instant of the request.

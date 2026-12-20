@@ -4,6 +4,7 @@
 package decision
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -66,6 +67,13 @@ func TestS1cExtendWithNoBaseRefused(t *testing.T) {
 		"a base with no rows list":  {docs(`{"name":"r","resource":"r","table":{"rows":{}}}`, extendB), `the table of the entry "r" (WithSeed 1, entry 1) is no table to extend`},
 		"an unmarked second":        {docs(baseR, `{"name":"x","resource":"r","table":{"rows":[]}}`), `the resource "r" is seeded twice`},
 		"an extend's name twice":    {docs(baseR, `{"name":"r","resource":"r","extend":true,"table":{"rows":[]}}`), `the name "r" is given twice`},
+		// M1: the table reader's grammar, never a looser one: a member given twice (in a base or in an extend) and a name not exact are refused
+		"a base's rows twice": {docs(`{"name":"r","resource":"r","table":{"hit":"PRIORITY","rows":[{"key":"no","then":{"effect":"deny"}}],"rows":[`+rowB+`]}}`, `{"name":"x","resource":"r","extend":true,"table":{"rows":[{"key":"c","then":{"effect":"allow"}}]}}`),
+			`duplicate object member name "rows"`},
+		"an extend's rows twice":    {docs(baseR, `{"name":"x","resource":"r","extend":true,"table":{"rows":[{"key":"d","then":{"effect":"deny"}}],"rows":[]}}`), `duplicate object member name "rows"`},
+		"an extend's Rows":          {docs(baseR, `{"name":"x","resource":"r","extend":true,"table":{"Rows":[`+rowB+`]}}`), `the table of the entry "x" (WithSeed 2, entry 1) is no table to extend`},
+		"a row's key twice":         {docs(baseR, `{"name":"x","resource":"r","extend":true,"table":{"rows":[{"key":"b","key":"a","then":{"effect":"allow"}}]}}`), `duplicate object member name "key"`},
+		"an entry's Extend":         {docs(baseR, `{"name":"x","resource":"r","Extend":true,"table":{"rows":[`+rowB+`]}}`), `unknown object member name "Extend"`},
 		"the base after the extend": {docs(extendB, baseR), ""},
 		"core's table":              {docs(`{"name":"x","resource":"flow_run","extend":true,"table":{"rows":[` + rowB + `]}}`), ""},
 	} {
@@ -92,7 +100,7 @@ func TestS1aMergedTableNamesItsRows(t *testing.T) {
 	if got != want {
 		t.Errorf("the merged table:\n%s\nwant\n%s", got, want)
 	}
-	if from := seed[0].from; from != `; the rows of the seed entry "x": b; the rows of the seed entry "y": c` {
+	if from := sources(seed[0].from); from != `; rows added by the seed entries "x" (1 row), "y" (1 row, 1 input)` {
 		t.Errorf("the rows' sources: %q", from)
 	}
 	core, _ := parseSeed(seedTables)
@@ -110,14 +118,35 @@ func TestS1aMergedTableNamesItsRows(t *testing.T) {
 	}
 }
 
-// The reason of a version stays within its 500 characters: a longer one is cut, with "..." at its end.
-func TestReasonClipped(t *testing.T) {
+// M2: the reason of a merged table's version names every extend, by its entry and its counts, and is never cut: a base with two extends
+// (twelve rows, then one deny row) is named whole within the bound, the longest prefix a declaration gives included; extends whose names do
+// not fit are refused at check, each named.
+func TestS1ReasonNamesEveryExtend(t *testing.T) {
 	t.Parallel()
-	for n, want := range map[int]int{500: 500, 501: 500, 2000: 500, 10: 10} {
-		s := strings.Repeat("é", n)
-		got := clipped(s)
-		if utf8.RuneCountInString(got) != want || (n > 500) != strings.HasSuffix(got, "...") || !utf8.ValidString(got) {
-			t.Errorf("%d characters: %d, %q...", n, utf8.RuneCountInString(got), got[:min(len(got), 12)])
+	rows := make([]string, 12)
+	for i := range rows {
+		rows[i] = fmt.Sprintf(`{"key":"a%d","then":{"effect":"allow"}}`, i)
+	}
+	two := docs(baseR, `{"name":"module-a","resource":"r","extend":true,"table":{"rows":[`+strings.Join(rows, ",")+`]}}`,
+		`{"name":"module-b","resource":"r","extend":true,"table":{"rows":[{"key":"no","then":{"effect":"deny"}}]}}`)
+	if err := CheckSeeds(two); err != nil {
+		t.Fatal(err)
+	}
+	from := sources(seedOf(two)[0].from)
+	if from != `; rows added by the seed entries "module-a" (12 rows), "module-b" (1 row)` {
+		t.Errorf("the sources: %q", from)
+	}
+	if n := utf8.RuneCountInString(declaredReason(strings.Repeat("0", 64), "00000000-0000-4000-8000-000000000000") + from); n > maxReason {
+		t.Errorf("the reason: %d characters", n)
+	}
+	many := []string{baseR}
+	for i := range 8 {
+		many = append(many, fmt.Sprintf(`{"name":"a-module-with-a-rather-long-name-%d","resource":"r","extend":true,"table":{"rows":[{"key":"m%d","then":{"effect":"allow"}}]}}`, i, i))
+	}
+	err := CheckSeeds(docs(many...))
+	for _, w := range []string{`the entries that extend the table of "r"`, `"a-module-with-a-rather-long-name-0" (1 row)`, `"a-module-with-a-rather-long-name-7" (1 row)`, "at most 500"} {
+		if err == nil || !strings.Contains(err.Error(), w) {
+			t.Errorf("past the bound: %v, want one naming %s", err, w)
 		}
 	}
 }

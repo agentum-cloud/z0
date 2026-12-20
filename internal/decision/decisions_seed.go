@@ -16,6 +16,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -97,7 +98,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 		}
 		return false, last, err
 	}
-	reason := fmt.Sprintf("%s by the declaration of the owners %s (request %s)", seedReason, row.OwnersKey, row.RequestID)
+	reason := declaredReason(row.OwnersKey, row.RequestID)
 	// The app's own tables: all of them when no decision ever was; on a hand-over only those of core's resources, put back in force from the
 	// code (an edit of them through the API ends with the set that made it), the others left as they are (D9).
 	coreTables, err := parseSeed(seedTables)
@@ -231,8 +232,8 @@ func seedHandle(ctx context.Context, tx model.Tx, peers map[string]model.Resourc
 }
 
 // seedTable is one entry of a seed document: a table (resource and table), a flow (definition) or a record (resource and record), named. A
-// table marked Extend holds inputs and rows alone, appended to the table another entry, or core, seeds for its resource (S1); from is what the
-// reason of a merged table adds: the rows of each extend and its entry.
+// table marked Extend holds inputs and rows alone, appended to the table another entry, or core, seeds for its resource (S1); from is each
+// extend merged into the table, as the reason of its version names it ([sources]).
 type seedTable struct {
 	Name       string          `json:"name"`
 	Resource   string          `json:"resource"`
@@ -240,7 +241,13 @@ type seedTable struct {
 	Definition json.RawMessage `json:"definition"`
 	Record     json.RawMessage `json:"record"`
 	Extend     bool            `json:"extend"`
-	from       string
+	from       []string
+}
+
+// tableLists are the inputs and the rows of a table: all an extend's table may hold, and what the merge appends to.
+type tableLists struct {
+	Inputs []json.RawMessage `json:"inputs"`
+	Rows   []json.RawMessage `json:"rows"`
 }
 
 // extended is tables with the inputs and rows of each extend entry of ext appended, in order, to the table entry of its resource, and that
@@ -262,46 +269,37 @@ func extended(tables, ext []seedTable) (out, rest []seedTable) {
 			continue
 		}
 		out[i].Table, _ = extendTable(out[i].Table, x.Table)
-		out[i].from += rowsFrom(x)
+		out[i].from = append(slices.Clip(out[i].from), entryOf(x))
 	}
 	return out, rest
 }
 
-// extendTable is the table base with the inputs and the rows of ext appended; an input or a row of base of the name or key of one of ext is
-// taken out first (none at the first install: CheckSeeds refuses it; at a later start, ext's own rows in the table in force).
+// extendTable is the table base with the inputs and the rows of ext appended, read as the table reader reads them (a member given twice
+// refused, the names exact) and ext holding inputs and rows alone. It only appends: [CheckSeeds] has refused a name or a key of ext that base
+// gives.
 func extendTable(base, ext json.RawMessage) (json.RawMessage, error) {
 	var t map[string]json.RawMessage
-	var add struct{ Inputs, Rows []json.RawMessage }
-	if err := json.Unmarshal(base, &t); err != nil {
+	var add tableLists
+	if err := wirejson.Unmarshal(base, &t); err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(ext, &add); err != nil {
+	if err := wirejson.UnmarshalStrict(ext, &add); err != nil {
 		return nil, err
 	}
 	if t == nil {
 		t = map[string]json.RawMessage{}
 	}
-	for _, m := range []struct {
-		member, id string
-		list       []json.RawMessage
-	}{{"inputs", "name", add.Inputs}, {"rows", "key", add.Rows}} {
-		if len(m.list) == 0 {
+	for member, list := range map[string][]json.RawMessage{"inputs": add.Inputs, "rows": add.Rows} {
+		if len(list) == 0 {
 			continue
 		}
 		var have []json.RawMessage
-		if raw, ok := t[m.member]; ok {
-			if err := json.Unmarshal(raw, &have); err != nil {
+		if raw, ok := t[member]; ok {
+			if err := wirejson.Unmarshal(raw, &have); err != nil {
 				return nil, err
 			}
 		}
-		names := map[string]bool{}
-		for _, e := range m.list {
-			if n := nameOf(e, m.id); n != "" {
-				names[n] = true
-			}
-		}
-		have = slices.DeleteFunc(have, func(e json.RawMessage) bool { return names[nameOf(e, m.id)] })
-		t[m.member], _ = json.Marshal(append(have, m.list...))
+		t[member], _ = json.Marshal(append(have, list...))
 	}
 	return json.Marshal(t)
 }
@@ -310,34 +308,55 @@ func extendTable(base, ext json.RawMessage) (json.RawMessage, error) {
 func nameOf(e json.RawMessage, id string) string {
 	var o map[string]json.RawMessage
 	var s string
-	_ = json.Unmarshal(e, &o)
-	_ = json.Unmarshal(o[id], &s)
+	_ = wirejson.Unmarshal(e, &o)
+	_ = wirejson.Unmarshal(o[id], &s)
 	return s
 }
 
-// rowsFrom is what the reason of a version of a merged table says of the extend x: its entry and the keys of its rows.
-func rowsFrom(x seedTable) string {
-	var keys []string
-	var t struct{ Rows []json.RawMessage }
-	_ = json.Unmarshal(x.Table, &t)
-	for _, r := range t.Rows {
-		keys = append(keys, nameOf(r, "key"))
+// entryOf is what the reason of a version of a merged table says of the extend x: its entry, and the count of its rows and inputs. A row's
+// key leads to its entry in the code; the keys themselves would pass the reason's bound.
+func entryOf(x seedTable) string {
+	var t tableLists
+	_ = wirejson.Unmarshal(x.Table, &t)
+	s := fmt.Sprintf("%q (%s", x.Name, howMany(len(t.Rows), "row"))
+	if len(t.Inputs) > 0 {
+		s += ", " + howMany(len(t.Inputs), "input")
 	}
-	return fmt.Sprintf("; the rows of the seed entry %q: %s", x.Name, strings.Join(keys, ", "))
+	return s + ")"
 }
 
-// tableKeys are the row keys and the input names of a seed table (`row "k"`, `input "n"`), each mapped to src, the entry it comes from. An
-// extend's table (only) holds inputs and rows alone: the base's hit, outputs and default rule the merged table.
+func howMany(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
+// addedBy starts what the reason of a version of a merged table says of its extends; a later start reads it in the reason of the version
+// in force ([extendedInForce]).
+const addedBy = "; rows added by the seed "
+
+// sources is what the reason of a version of a merged table adds to it: each entry that extends it ([entryOf]); "" when none does.
+func sources(from []string) string {
+	switch len(from) {
+	case 0:
+		return ""
+	case 1:
+		return addedBy + "entry " + from[0]
+	}
+	return addedBy + "entries " + strings.Join(from, ", ")
+}
+
+// tableKeys are the row keys and the input names of a seed table (`row "k"`, `input "n"`), each mapped to src, the entry it comes from, read as
+// the table reader reads them (a member given twice refused, the names exact). An extend's table (only) holds inputs and rows alone: the
+// base's hit, outputs and default rule the merged table.
 func tableKeys(table json.RawMessage, src string, only bool) (map[string]string, error) {
-	var t struct {
-		Inputs []json.RawMessage `json:"inputs"`
-		Rows   []json.RawMessage `json:"rows"`
-	}
-	dec := json.NewDecoder(bytes.NewReader(table))
+	var t tableLists
+	read := wirejson.Unmarshal
 	if only {
-		dec.DisallowUnknownFields()
+		read = wirejson.UnmarshalStrict
 	}
-	if err := dec.Decode(&t); err != nil {
+	if err := read(table, &t); err != nil {
 		return nil, fmt.Errorf("WithSeed: the table of %s is no table to extend or to extend with (an extend's holds inputs and rows alone): %w", src, err)
 	}
 	out := map[string]string{}
@@ -476,13 +495,11 @@ func (j *Judge) patchFlow(ctx context.Context, tx model.Tx, peers map[string]mod
 }
 
 // laterSeed is the seed of a later start: j.seed with each extend of core's table replaced by that table of core's, for the set of owners in
-// force (the newest declaration's ids), with the rows of its extends, offered as an app's own table is. A hand-over puts core's tables back in
-// force; a later start offers no other of them. With no owner ever declared core's tables were never in force: the extends stay, and
-// patchSeed skips them.
+// force (the newest declaration's ids), with the rows of the extends there are now. Core's table of a resource the app does not seed is
+// offered, as an app's own table is, when an extend names it now or its version in force was extended: a release that drops every extend of
+// a table offers it without them, on core's table as on a plugin's. A hand-over puts core's tables back in force; a later start offers no
+// other of them. With no owner ever declared core's tables were never in force: the extends stay, and patchSeed skips them.
 func (j *Judge) laterSeed(tx model.Tx) ([]seedTable, error) {
-	if !slices.ContainsFunc(j.seed, func(t seedTable) bool { return t.Extend }) {
-		return j.seed, nil
-	}
 	ids, err := tx.OwnerIDs()
 	if err != nil || ids == "" {
 		return j.seed, err
@@ -492,13 +509,37 @@ func (j *Judge) laterSeed(tx model.Tx) ([]seedTable, error) {
 		return j.seed, err
 	}
 	merged, _ := extended(core, j.seed) // CheckSeeds has refused an extend of a resource core does not seed
+	app := resourcesOf(j.seed)
 	out := slices.DeleteFunc(slices.Clone(j.seed), func(t seedTable) bool { return t.Extend })
 	for _, t := range merged {
-		if t.from != "" {
+		if _, own := app[t.Resource]; own { // the app's own table rules it, with its extends
+			continue
+		}
+		offer := len(t.from) > 0
+		if !offer {
+			if offer, err = extendedInForce(tx, t.Resource); err != nil {
+				return j.seed, err
+			}
+		}
+		if offer {
 			out = append(out, t)
 		}
 	}
 	return out, nil
+}
+
+// extendedInForce says the reason of the version in force of resource's table names an extend's entry ([sources]).
+func extendedInForce(tx model.Tx, resource string) (bool, error) {
+	ds, err := tx.List(ResDecision, eqQuery("resource", resource))
+	if err != nil || len(ds) == 0 {
+		return false, err
+	}
+	id := versionlife.Str(ds[0], "active_version_id")
+	if id == "" {
+		return false, nil
+	}
+	v, ok, err := tx.Get(ResVersion, id)
+	return ok && strings.Contains(versionlife.Str(v, "reason"), addedBy), err
 }
 
 func (j *Judge) patchTable(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp, t seedTable) error {
@@ -544,9 +585,7 @@ func hasVersion(tx model.Tx, resource, key, parent, field string, want any) (boo
 // parseSeed is the entries of doc, a JSON array in the form of seeds/decisions.json.
 func parseSeed(doc []byte) ([]seedTable, error) {
 	var tables []seedTable
-	dec := json.NewDecoder(bytes.NewReader(doc))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&tables); err != nil {
+	if err := wirejson.UnmarshalStrict(doc, &tables); err != nil { // as the table reader reads: a member given twice refused, the names exact
 		return nil, fmt.Errorf("policy: the seed tables: %w", err)
 	}
 	return tables, nil
@@ -588,7 +627,9 @@ func Records(docs [][]byte) []SeedRecord {
 // has a name and a definition; a table a name, a resource and a table; a record a name, a resource and a record), or one resource, or one name, is
 // seeded twice (a record's name is its own key, and a resource may have many records): the error names both entries. A table marked extend
 // is no second table of its resource: it must extend one, another entry's or core's own, and it holds inputs and rows alone, none of a name
-// or key that table, or an extend of it before, gives (each source is named). It is the one check of the seeds: the judge takes what it lets through as it is.
+// or key that table, or an extend of it before, gives (each source is named); the extends of one table are no more than the reason of its
+// version can name. A document is read as the table reader reads one: a member given twice is refused, and the names are exact. It is the
+// one check of the seeds: the judge takes what it lets through as it is.
 func CheckSeeds(docs [][]byte) error {
 	type entry struct {
 		name, at string
@@ -650,6 +691,7 @@ func CheckSeeds(docs [][]byte) error {
 	core, _ := parseSeed(seedTables) // core's own document parses: every declaration of the owners parses it too
 	coreOf := resourcesOf(core)
 	keys := map[string]map[string]string{} // by resource: each row key and input name of its merged table so far, and where it comes from
+	from := map[string][]string{}          // by resource: its extends, as the reason of its version names them
 	for _, x := range extends {
 		have := keys[x.t.Resource]
 		if have == nil {
@@ -678,6 +720,15 @@ func CheckSeeds(docs [][]byte) error {
 			}
 			have[k] = add[k]
 		}
+		from[x.t.Resource] = append(from[x.t.Resource], entryOf(x.t))
+	}
+	// the reason of a merged table's version names every extend, never cut: the longest is a declaration's (its key, 64 hex, and its request)
+	longest := declaredReason(strings.Repeat("0", 64), model.NewID())
+	for _, r := range slices.Sorted(maps.Keys(from)) {
+		if n := utf8.RuneCountInString(longest + sources(from[r])); n > maxReason {
+			return fmt.Errorf("WithSeed: the entries that extend the table of %q, %s, are more than the reason of its version can name (%d characters, at most %d): give fewer, or shorter names",
+				r, strings.Join(from[r], ", "), n, maxReason)
+		}
 	}
 	return nil
 }
@@ -687,6 +738,14 @@ const outboxMessages = "outbox_message"
 
 // seedReason is the reason of a version the start puts in force with no declaration; with one it is the start of the reason that names it.
 const seedReason = "put in force by the start"
+
+// maxReason is the bound of a version's reason, in characters (its MaxLen in the root).
+const maxReason = 500
+
+// declaredReason is the reason of a version a declaration of the owners puts in force: the key of the set and the request.
+func declaredReason(key, request string) string {
+	return fmt.Sprintf("%s by the declaration of the owners %s (request %s)", seedReason, key, request)
+}
 
 // putTables puts the tables of the entries (of the form of seeds/decisions.json, already checked) in force as new versions with the reason given,
 // those of the resources keep says (all, when nil).
@@ -755,15 +814,5 @@ func saveVersion(ctx context.Context, tx model.Tx, peers map[string]model.Resour
 	if err := wirejson.Unmarshal(t.Table, &doc); err != nil {
 		return nil, err
 	}
-	return seedHandle(ctx, tx, peers, by).Create(ResVersion, map[string]any{"table": doc, "reason": clipped(reason + t.from), "decision_id": versionlife.Str(d, "id")})
-}
-
-// clipped is the reason s of a version within its bound, 500 characters (its MaxLen in the root): the rows of a merged table name their
-// entry, and many would pass it.
-func clipped(s string) string {
-	const maxReason = 500
-	if r := []rune(s); len(r) > maxReason {
-		return string(r[:maxReason-3]) + "..."
-	}
-	return s
+	return seedHandle(ctx, tx, peers, by).Create(ResVersion, map[string]any{"table": doc, "reason": reason + sources(t.from), "decision_id": versionlife.Str(d, "id")})
 }

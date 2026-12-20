@@ -223,6 +223,7 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 		"gofmt . -l .", "go . vet ./...", "golangci-lint . run ./...", preflightCall, "deadcode . -test ./...",
 		"licenses . -check", "licenses . -check contrib/storage-s3",
 		"go examples/orders run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema",
+		"go examples/erp run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/app/...",
 		"scan . --test", "go . test -race -count=1 -timeout 40m ./...", "scan .", buildVetCall,
 	}
 	want = append(want, vetCalls(".")...) // the preflight runs it over the root
