@@ -421,8 +421,8 @@ func TestDelaySurvivesRestart(t *testing.T) {
 		t0 := time.Now()
 		run := w.start(fid, vid, "bob", "", "k1")
 		eventually(t, "the row of the delay", func() bool { return w.steps(run)["wait"] != nil })
-		second := &flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}
-		if err := second.drive(); err == nil {
+		second := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
+		if err := second.Drive(); err == nil {
 			t.Error("the second runner did not wait")
 		}
 		if n := len(w.steps(run)); n != 1 || len(w.refunds()) != 0 {
@@ -662,12 +662,12 @@ func TestSettleWritesTheWhyCutAtARune(t *testing.T) {
 		fid, vid := w.flow("why", defOf(`{"stepId":"hold","delay":"1h"}`))
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
-		r := &flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}
-		_, tag, ok := r.get("/flow_runs/" + run)
+		r := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
+		_, tag, ok := r.Get("/flow_runs/" + run)
 		if !ok {
 			t.Fatal("the run is not there")
 		}
-		if err := r.settle(tag, fl.RunIncident, "", strings.Repeat("a", 39)+"đ"); err != nil {
+		if err := r.Settle(tag, fl.RunIncident, "", strings.Repeat("a", 39)+"đ"); err != nil {
 			t.Fatalf("settle: %v", err)
 		}
 		if got := w.run(run)["why"]; got != strings.Repeat("a", 39) {

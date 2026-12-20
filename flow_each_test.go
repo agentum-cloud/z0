@@ -295,7 +295,7 @@ func TestEachTwoDeliveriesOneEffectPerItemSub(t *testing.T) {
 		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 		run := w.eachRun(eachDef("b", itemMk+","+itemPay), "k1")
 		ctx := w.app.carry(t.Context())
-		drive := func() error { return (&flowRunner{e: w.app.flow, ctx: ctx, api: w.app.engineAPI, id: run}).drive() }
+		drive := func() error { return (&flowRunner{Engine: w.app.flow, Ctx: ctx, API: w.app.engineAPI, ID: run}).Drive() }
 		var wg sync.WaitGroup
 		for range 2 {
 			wg.Add(1)
@@ -345,11 +345,11 @@ func TestEachCancelledDeliveryThenRestartOneEffectPerItem(t *testing.T) {
 		mu.Lock()
 		cancelIt = cancel
 		mu.Unlock()
-		_ = (&flowRunner{e: w.app.flow, ctx: lease, api: w.app.flow.tapped(w.app.engineAPI), id: run}).drive()
+		_ = (&flowRunner{Engine: w.app.flow, Ctx: lease, API: w.app.flow.Tapped(w.app.engineAPI), ID: run}).Drive()
 		if got := w.run(run)["status"]; got != fl.RunRunning {
 			t.Fatalf("the cancelled delivery left the run %v, want running: %v", got, w.steps(run))
 		}
-		if err := (&flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.flow.tapped(w.app.engineAPI), id: run}).drive(); err != nil {
+		if err := (&flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.flow.Tapped(w.app.engineAPI), ID: run}).Drive(); err != nil {
 			t.Fatalf("the next delivery: %v", err)
 		}
 		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 3 {

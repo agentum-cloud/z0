@@ -34,7 +34,7 @@ type tunable struct{ n atomic.Int64 }
 
 func (t *tunable) Set(d time.Duration) { t.n.Store(int64(d)) }
 
-func (t *tunable) get(def time.Duration) time.Duration {
+func (t *tunable) Get(def time.Duration) time.Duration {
 	if n := t.n.Load(); n != 0 {
 		return time.Duration(n)
 	}
@@ -59,17 +59,17 @@ type flowTuning struct {
 	FlowStopped atomic.Bool
 }
 
-func (t *flowTuning) poll() time.Duration     { return t.FlowPoll.get(10 * time.Second) }
-func (t *flowTuning) waitPoll() time.Duration { return t.FlowWaitPoll.get(0) }
+func (t *flowTuning) Poll() time.Duration     { return t.FlowPoll.Get(10 * time.Second) }
+func (t *flowTuning) WaitPoll() time.Duration { return t.FlowWaitPoll.Get(0) }
 
-// sending is the clock of a call's send that the Hook of a step reads: W and the deadline of one send.
-func (t *flowTuning) sending() fl.Sending {
-	return fl.Sending{Window: t.FlowKeyWindow.get(23 * time.Hour), Deadline: t.FlowSendDeadline.get(30 * time.Second)}
+// Sending is the clock of a call's send that the Hook of a step reads: W and the deadline of one send.
+func (t *flowTuning) Sending() fl.Sending {
+	return fl.Sending{Window: t.FlowKeyWindow.Get(23 * time.Hour), Deadline: t.FlowSendDeadline.Get(30 * time.Second)}
 }
 
-// tapped is api as the driver writes through it, wrapped by the test's tap when there is one.
-func (e *flowEngine) tapped(api http.Handler) http.Handler {
-	if f := e.tune.FlowTap.Load(); f != nil {
+// Tapped is api as the driver writes through it, wrapped by the test's tap when there is one.
+func (e *flowEngine) Tapped(api http.Handler) http.Handler {
+	if f := e.Tune.FlowTap.Load(); f != nil {
 		return (*f)(api)
 	}
 	return api
@@ -77,11 +77,11 @@ func (e *flowEngine) tapped(api http.Handler) http.Handler {
 
 // flowEngine is the driver as the app holds it: the catalogue of its operations, set at assembly.
 type flowEngine struct {
-	ops fl.Ops
-	// clock, when a test sets it on its app's engine, is the clock the schedules are due by (atomic: the runner of the app reads it).
-	clock atomic.Pointer[func() time.Time]
-	tune  *flowTuning // the test seams of the app
-	host  flowHost    // what the app does for the driver (flow_host.go)
+	Ops fl.Ops
+	// Clock, when a test sets it on its app's engine, is the Clock the schedules are due by (atomic: the runner of the app reads it).
+	Clock atomic.Pointer[func() time.Time]
+	Tune  *flowTuning // the test seams of the app
+	Host  flowHost    // what the app does for the driver (flow_host.go)
 }
 
 // flowHost is what the driver asks of the app: every principal and authority it acts with is the app's to build, and so are the reads of the
@@ -106,14 +106,14 @@ type flowHost struct {
 // now is the instant a schedule is due by: the real clock, or the test's. The waits and the steps of a run read the real clock, and the
 // database's clock still ends a delay (the Hook of a step).
 func (e *flowEngine) now() time.Time {
-	if f := e.clock.Load(); f != nil {
+	if f := e.Clock.Load(); f != nil {
 		return (*f)()
 	}
 	return time.Now()
 }
 
-// match is the Match of the engine's handler (flowHandler): the tags of the write r.
-func (e *flowEngine) match(ctx context.Context, r model.Request) []string {
+// Match is the Match of the engine's handler (flowHandler): the tags of the write r.
+func (e *flowEngine) Match(ctx context.Context, r model.Request) []string {
 	switch {
 	case r.Resource == fl.ResRun && (r.Op == model.OpCreate || fl.Drives(r.Action, r.New)): // a run is driven when it is made, and again when an operator retries, resumes or compensates it, or settles a step as landed
 		return []string{"run"}
@@ -141,12 +141,12 @@ func (e *flowEngine) match(ctx context.Context, r model.Request) []string {
 	return tags
 }
 
-// deliver is the Func of the engine's handler (flowHandler): the delivery of the event ev through api.
-func (e *flowEngine) deliver(ctx context.Context, api http.Handler, ev model.Event) error {
-	if e.tune.FlowStopped.Load() {
+// Deliver is the Func of the engine's handler (flowHandler): the delivery of the event ev through api.
+func (e *flowEngine) Deliver(ctx context.Context, api http.Handler, ev model.Event) error {
+	if e.Tune.FlowStopped.Load() {
 		return nil
 	}
-	run := &flowRunner{e: e, ctx: ctx, api: e.tapped(api), id: ev.RecordID}
+	run := &flowRunner{Engine: e, Ctx: ctx, API: e.Tapped(api), ID: ev.RecordID}
 	if ev.Resource == fl.ResRun {
 		switch {
 		case ev.Action == fl.ActionSettle: // a settle has a row only when its step landed (Match)
@@ -154,7 +154,7 @@ func (e *flowEngine) deliver(ctx context.Context, api http.Handler, ev model.Eve
 		case ev.Op != model.OpCreate && !fl.Drives(ev.Action, nil):
 			return nil
 		}
-		return run.driveSafe()
+		return run.DriveSafe()
 	}
 	var first error
 	via := ""
@@ -166,13 +166,13 @@ func (e *flowEngine) deliver(ctx context.Context, api http.Handler, ev model.Eve
 	for _, tag := range ev.Tags {
 		var err error
 		if vid, ok := strings.CutPrefix(tag, flowStartTag); ok {
-			err = run.trigger(ev, vid, via)
+			err = run.Trigger(ev, vid, via)
 		} else if vid, ok := strings.CutPrefix(tag, flowDueTag); ok {
 			err = run.due(ev, vid)
 		} else if tag == flowWakeTag {
-			err = run.wake(ev)
+			err = run.Wake(ev)
 		} else if vid, ok := strings.CutPrefix(tag, flowScheduleTag+":"); ok && ev.Resource == fl.ResFlow {
-			err = run.fire(ev, vid)
+			err = run.Fire(ev, vid)
 		}
 		if first == nil {
 			first = err
@@ -261,7 +261,7 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r model.Request) []strin
 				}
 				continue
 			}
-			switch fires, err := e.ops.Fires(r.Resource, v["definition"], r.At, r.Old, r.New); {
+			switch fires, err := e.Ops.Fires(r.Resource, v["definition"], r.At, r.Old, r.New); {
 			case err != nil: // a version in force that cannot be judged: this write is a logged 500 until it is replaced
 				slog.Error("flow: a trigger in force cannot be judged", "version", id, "error", err.Error())
 				panic(err)
@@ -289,21 +289,21 @@ func dueAfter(a fl.At, r model.Request, act string) bool {
 	return err == nil && has && d.After(at)
 }
 
-// trigger makes the run of version vid for the event: as the account of its flow reads the record, and through the engine's api makes the run
+// Trigger makes the run of version vid for the event: as the account of its flow reads the record, and through the engine's api makes the run
 // with trigger_key event:version. A second delivery meets the unique key and is done. A run of the flow that is live for the record is no run:
 // one line in the log, and the delivery is done. via is the chain the writer acted through (the tag of the event): the run's starter is the writer,
 // and the accounts behind the writer stay in the run's chain.
-func (r *flowRunner) trigger(ev model.Event, vid, via string) error {
-	ver, _, ok := r.get("/flow_versions/" + vid)
+func (r *flowRunner) Trigger(ev model.Event, vid, via string) error {
+	ver, _, ok := r.Get("/flow_versions/" + vid)
 	if !ok {
 		return r.later()
 	}
 	fid := flowStr(ver, "flow_id")
-	flow, _, ok := r.get("/flows/" + fid)
+	flow, _, ok := r.Get("/flows/" + fid)
 	if !ok {
 		return r.later()
 	}
-	res, found := r.e.ops.Resource(ev.Resource)
+	res, found := r.Engine.Ops.Resource(ev.Resource)
 	if !found {
 		return nil
 	}
@@ -311,14 +311,14 @@ func (r *flowRunner) trigger(ev model.Event, vid, via string) error {
 	// id yet, so it has no run_id and no token_kind=run (a run's token is one of a run that exists, and the fence of S13 asks for that run): it names
 	// the trigger_key the run will have instead.
 	key := ev.ID + ":" + vid
-	as := r.e.host.AsFlow(context.WithoutCancel(r.ctx), fid, model.Chain(via, ev.Actor), key)
+	as := r.Engine.Host.AsFlow(context.WithoutCancel(r.Ctx), fid, model.Chain(via, ev.Actor), key)
 	// A delete trigger's record is a deleted one: the get a client makes of it is the z0 Hypermedia one (the table asked as for a live record, then
 	// with IncludeDeleted; policy-reference.md), whose document is the record and its _links, _controls and _fields, which the input does not take.
 	var hdr []string
 	if ev.Op == model.OpDelete {
 		hdr = []string{"Accept", "application/vnd.z0+json"}
 	}
-	code, rec, _ := r.do(as, "GET", "/"+res.Plural+"/"+url.PathEscape(ev.RecordID), nil, hdr...)
+	code, rec, _ := r.Do(as, "GET", "/"+res.Plural+"/"+url.PathEscape(ev.RecordID), nil, hdr...)
 	for k := range rec {
 		if hdr != nil && strings.HasPrefix(k, "_") {
 			delete(rec, k)
@@ -333,11 +333,11 @@ func (r *flowRunner) trigger(ev model.Event, vid, via string) error {
 		return r.later()
 	}
 	body := map[string]any{"flow_id": fid, "flow_version_id": vid, "started_by": ev.Actor, "record_id": ev.RecordID, "trigger_key": key,
-		"one_per_record": flow[fl.OneRunKey] != false, "input": r.e.ops.Input(ev.Resource, rec)}
+		"one_per_record": flow[fl.OneRunKey] != false, "input": r.Engine.Ops.Input(ev.Resource, rec)}
 	if via != "" {
 		body["started_via"] = fl.ViaList(via)
 	}
-	switch code, m, _ := r.do(r.ctx, "POST", "/flow_runs", body); {
+	switch code, m, _ := r.Do(r.Ctx, "POST", "/flow_runs", body); {
 	case code == 201:
 		return nil
 	case contended(code, m):
@@ -354,10 +354,10 @@ func (r *flowRunner) trigger(ev model.Event, vid, via string) error {
 }
 
 type flowRunner struct {
-	e   *flowEngine
-	ctx context.Context
-	api http.Handler
-	id  string
+	Engine   *flowEngine
+	Ctx context.Context
+	API http.Handler
+	ID  string
 	// wrote is the row the last makeRow made or answer wrote, as the api answered it; nil when that write was not ours (another runner was first)
 	// or none was made. The item loop of an each reads it instead of every row of the run again.
 	wrote map[string]any
@@ -373,7 +373,7 @@ func wall() time.Time { return time.Now() }
 func stepInstant() time.Time { return wall().Truncate(time.Microsecond) }
 
 // later is the retry of what could not be answered now: one poll of the app away.
-func (r *flowRunner) later() error { return &outbox.WaitError{At: time.Now().Add(r.e.tune.poll())} }
+func (r *flowRunner) later() error { return &outbox.WaitError{At: time.Now().Add(r.Engine.Tune.Poll())} }
 
 // contended says the answer of a create of a run is the contention of its write budget (a 409 coded contention: the create could not be serialized and
 // made nothing), which is made again, where every other 409 says the run is there (its trigger_key, or a live run of the flow for the record).
@@ -381,8 +381,8 @@ func contended(code int, m map[string]any) bool {
 	return code == http.StatusConflict && m["code"] == "contention"
 }
 
-// do is one call through api: the status, the answer and its ETag.
-func (r *flowRunner) do(ctx context.Context, method, path string, body any, hdr ...string) (int, map[string]any, string) {
+// Do is one call through api: the status, the answer and its ETag.
+func (r *flowRunner) Do(ctx context.Context, method, path string, body any, hdr ...string) (int, map[string]any, string) {
 	var rd *bytes.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -402,7 +402,7 @@ func (r *flowRunner) do(ctx context.Context, method, path string, body any, hdr 
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	w := httptest.NewRecorder()
-	r.api.ServeHTTP(w, req)
+	r.API.ServeHTTP(w, req)
 	var m map[string]any
 	dec := json.NewDecoder(w.Body)
 	dec.UseNumber()
@@ -410,8 +410,8 @@ func (r *flowRunner) do(ctx context.Context, method, path string, body any, hdr 
 	return w.Code, m, w.Header().Get("ETag")
 }
 
-func (r *flowRunner) get(path string) (map[string]any, string, bool) {
-	code, m, tag := r.do(r.ctx, "GET", path, nil)
+func (r *flowRunner) Get(path string) (map[string]any, string, bool) {
+	code, m, tag := r.Do(r.Ctx, "GET", path, nil)
 	return m, tag, code == 200
 }
 
@@ -419,7 +419,7 @@ func (r *flowRunner) get(path string) (map[string]any, string, bool) {
 func (r *flowRunner) rows() (map[string]map[string]any, bool) {
 	out := map[string]map[string]any{}
 	for cursor := ""; ; { // every page: the rows grow with each retry and each undo, and a list cut short is never acted on
-		page, _, ok := r.get("/flow_steps?limit=200&flow_run_id=" + url.QueryEscape(r.id) + "&cursor=" + url.QueryEscape(cursor))
+		page, _, ok := r.Get("/flow_steps?limit=200&flow_run_id=" + url.QueryEscape(r.ID) + "&cursor=" + url.QueryEscape(cursor))
 		if !ok {
 			return nil, false
 		}
@@ -442,20 +442,20 @@ func tryOf(m map[string]any) int {
 	return int(i)
 }
 
-// driveSafe is drive as one delivery of one run: a panic, or an error that no waiting mends (a refusal of the api that will be the same again), is
+// DriveSafe is drive as one delivery of one run: a panic, or an error that no waiting mends (a refusal of the api that will be the same again), is
 // this run's alone. The run is made an incident in a write of its own and the delivery is done, so the runs of the other deliveries go on, and
 // this one is not delivered again and again to the same end.
-func (r *flowRunner) driveSafe() (err error) {
+func (r *flowRunner) DriveSafe() (err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			slog.Error("flow: the driver panicked for a run", "run", r.id, "panic_type", fmt.Sprintf("%T", p)) // the type, never the value: it may hold the app's data
+			slog.Error("flow: the driver panicked for a run", "run", r.ID, "panic_type", fmt.Sprintf("%T", p)) // the type, never the value: it may hold the app's data
 			err = r.stuck(fl.WhyDriver, "")
 		}
 	}()
-	if err = r.drive(); err != nil {
+	if err = r.Drive(); err != nil {
 		var wait *outbox.WaitError
 		if !errors.As(err, &wait) {
-			slog.Warn("flow: the driver failed for a run", "run", r.id, "error", err.Error())
+			slog.Warn("flow: the driver failed for a run", "run", r.ID, "error", err.Error())
 			err = r.stuck(fl.WhyDriver, "")
 		}
 	}
@@ -469,7 +469,7 @@ func (r *flowRunner) driveSafe() (err error) {
 // run an incident, for a person's retry. A driver that stops before its move leaves the same: the step completed, the run an incident.
 // Law: FlowSettle.settle_landed_continues
 func (r *flowRunner) settled(ev model.Event) error {
-	run, tag, ok := r.get("/flow_runs/" + r.id)
+	run, tag, ok := r.Get("/flow_runs/" + r.ID)
 	if !ok {
 		return r.later()
 	}
@@ -477,13 +477,13 @@ func (r *flowRunner) settled(ev model.Event) error {
 	if v, _ := n.Int64(); flowStr(run, "status") != fl.RunIncident || v != ev.Version {
 		return nil
 	}
-	switch code, m, _ := r.do(r.ctx, "PATCH", "/flow_runs/"+r.id, map[string]any{"status": fl.RunRunning}, "If-Match", tag); {
+	switch code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_runs/"+r.ID, map[string]any{"status": fl.RunRunning}, "If-Match", tag); {
 	case code == http.StatusOK:
-		return r.driveSafe()
+		return r.DriveSafe()
 	case code >= 500 || code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || contended(code, m):
 		return r.later()
 	default:
-		slog.Info("flow: a run settled as landed stays an incident", "run", r.id, "status", code, "faults", faultCodes(m))
+		slog.Info("flow: a run settled as landed stays an incident", "run", r.ID, "status", code, "faults", faultCodes(m))
 		return nil
 	}
 }
@@ -491,7 +491,7 @@ func (r *flowRunner) settled(ev model.Event) error {
 // stuck makes the run an incident for why at the step node when it still runs, with the version it reads now; a run that is not running any longer
 // is left as it is.
 func (r *flowRunner) stuck(why, node string) error {
-	run, tag, ok := r.get("/flow_runs/" + r.id)
+	run, tag, ok := r.Get("/flow_runs/" + r.ID)
 	if !ok {
 		return r.later()
 	}
@@ -501,13 +501,13 @@ func (r *flowRunner) stuck(why, node string) error {
 	return r.incident(tag, why, node)
 }
 
-// drive does the steps of the run, one after another, until it ends, must wait (RetryAt) or is no longer running.
-func (r *flowRunner) drive() error {
+// Drive does the steps of the run, one after another, until it ends, must wait (RetryAt) or is no longer running.
+func (r *flowRunner) Drive() error {
 	for range 1000 {
-		if r.ctx.Err() != nil {
+		if r.Ctx.Err() != nil {
 			return &outbox.WaitError{At: wall()}
 		}
-		run, tag, ok := r.get("/flow_runs/" + r.id)
+		run, tag, ok := r.Get("/flow_runs/" + r.ID)
 		if !ok {
 			return r.later()
 		}
@@ -518,14 +518,14 @@ func (r *flowRunner) drive() error {
 		if len(model.ViaIDs(chainOf(run))) > fl.MaxChain { // flows that start one another with no end stop here
 			return r.incident(tag, fl.WhyChain, "")
 		}
-		ver, _, ok := r.get("/flow_versions/" + flowStr(run, "flow_version_id"))
+		ver, _, ok := r.Get("/flow_versions/" + flowStr(run, "flow_version_id"))
 		if !ok {
 			return r.later()
 		}
 		steps, err := fl.StepsOf(ver["definition"])
 		if err != nil {
-			slog.Warn("flow: the run is an incident", "run", r.id, "why", err.Error())
-			return r.settle(tag, fl.RunIncident, "", fl.WhyDriver)
+			slog.Warn("flow: the run is an incident", "run", r.ID, "why", err.Error())
+			return r.Settle(tag, fl.RunIncident, "", fl.WhyDriver)
 		}
 		rows, ok := r.rows()
 		if !ok {
@@ -545,9 +545,9 @@ func (r *flowRunner) drive() error {
 // whyText is why as the run keeps it: the first 40 bytes, cut at a rune and never in the middle of one.
 func whyText(why string) string { return strings.ToValidUTF8(why[:min(len(why), 40)], "") }
 
-// settle moves the run to status, with the version of the run it read: a run a person moved meanwhile is read again. An incident also writes why
+// Settle moves the run to status, with the version of the run it read: a run a person moved meanwhile is read again. An incident also writes why
 // (the code, at most 40 characters) and the step it stopped at (none, for a fault of the driver).
-func (r *flowRunner) settle(tag, status, node, why string) error {
+func (r *flowRunner) Settle(tag, status, node, why string) error {
 	body := map[string]any{"status": status}
 	if why != "" {
 		body["why"] = whyText(why)
@@ -555,7 +555,7 @@ func (r *flowRunner) settle(tag, status, node, why string) error {
 			body["node"] = node
 		}
 	}
-	switch code, m, _ := r.do(r.ctx, "PATCH", "/flow_runs/"+r.id, body, "If-Match", tag); {
+	switch code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_runs/"+r.ID, body, "If-Match", tag); {
 	case code == 200:
 		return nil
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "ended"): // a run that is over does not change: another runner or a stop was first
@@ -563,7 +563,7 @@ func (r *flowRunner) settle(tag, status, node, why string) error {
 	case code == 412:
 		return &outbox.WaitError{At: wall()}
 	case code >= 400 && code < 500 && code != 429 && code != 408:
-		return fmt.Errorf("flow: the run %s cannot be moved to %s: %d", r.id, status, code)
+		return fmt.Errorf("flow: the run %s cannot be moved to %s: %d", r.ID, status, code)
 	}
 	return r.later()
 }
@@ -571,8 +571,8 @@ func (r *flowRunner) settle(tag, status, node, why string) error {
 // incident moves the run to incident for a reason (a code: fl.Why*, or the code of the step's refused call), writes it on the run with the step, and
 // says it in the log.
 func (r *flowRunner) incident(tag, why, step string) error {
-	slog.Warn("flow: the run is an incident", "run", r.id, "why", why, "step", step)
-	return r.settle(tag, fl.RunIncident, step, why)
+	slog.Warn("flow: the run is an incident", "run", r.ID, "why", why, "step", step)
+	return r.Settle(tag, fl.RunIncident, step, why)
 }
 
 // outcomeOf is the member of the outcome of a step row, "ok" or "no".
@@ -608,11 +608,11 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			if s.End == nil {
 				continue
 			}
-			switch t, err := fl.Judge(s.End, fl.DecidedAt(row), r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
+			switch t, err := fl.Judge(s.End, fl.DecidedAt(row), r.Engine.Ops.FoldOf(def), r.Engine.Ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyEnd, s.ID)
 			case t == model.TriTrue:
-				return false, r.settle(tag, fl.RunDone, "", "")
+				return false, r.Settle(tag, fl.RunDone, "", "")
 			}
 			continue
 		}
@@ -631,11 +631,11 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 		}
 		at := stepInstant()
 		if s.When != nil && row == nil && !retried { // a row that is there decides: it was made when `when` was TRUE, and is never judged again
-			switch t, err := fl.Judge(s.When, at, r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
+			switch t, err := fl.Judge(s.When, at, r.Engine.Ops.FoldOf(def), r.Engine.Ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyWhen, s.ID)
 			case t == model.TriFalse:
-				return r.skip(s, try, at)
+				return r.Skip(s, try, at)
 			}
 		}
 		if s.Operation == "" {
@@ -643,24 +643,24 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 		}
 		return r.call(run, tag, def, steps, s, row, rd, at)
 	}
-	return false, r.settle(tag, fl.RunDone, "", "")
+	return false, r.Settle(tag, fl.RunDone, "", "")
 }
 
-// skip makes the row of a step whose `when` is FALSE at at, already skipped: one write, so that no crash leaves an active row for a step that was
+// Skip makes the row of a step whose `when` is FALSE at at, already skipped: one write, so that no crash leaves an active row for a step that was
 // skipped (the replay would find the row and send).
-func (r *flowRunner) skip(s fl.Step, try int, at time.Time) (bool, error) {
-	b := stepBody(r.id, s, try, "", at)
+func (r *flowRunner) Skip(s fl.Step, try int, at time.Time) (bool, error) {
+	b := stepBody(r.ID, s, try, "", at)
 	b["status"], b["outcome"] = fl.StepSkipped, map[string]any{"skipped": map[string]any{}}
-	return r.makeRow(b)
+	return r.MakeRow(b)
 }
 
-// makeRow writes the row of a step. A run that no longer runs makes none (the Hook says not_running): the delivery is done, and a move that runs the
+// MakeRow writes the row of a step. A run that no longer runs makes none (the Hook says not_running): the delivery is done, and a move that runs the
 // run again goes on from the rows there are. A row refused because an earlier try of the node was sent and has no stored outcome (the Hook says
 // outcome_unknown: that call may have landed) makes the run an incident outcome_unknown at the node, for a person to settle; the row is not made. A
 // row refused because another drive registered a wait of the try (decided) is no fault: the rows changed, and the next read follows the wait.
 // Law: FlowSettle.move_needs_nothing_landed
-func (r *flowRunner) makeRow(b map[string]any) (bool, error) {
-	code, m, tag := r.do(r.ctx, "POST", "/flow_steps", b)
+func (r *flowRunner) MakeRow(b map[string]any) (bool, error) {
+	code, m, tag := r.Do(r.Ctx, "POST", "/flow_steps", b)
 	switch {
 	case code == http.StatusCreated:
 		r.wrote = m
@@ -704,7 +704,7 @@ func stepBody(run string, s fl.Step, try int, ifMatch string, at time.Time) map[
 // row is the timer, so a runner that starts later counts from the first one's instant.
 func (r *flowRunner) delay(s fl.Step, row map[string]any, try int, at time.Time) (bool, error) {
 	if row == nil {
-		return r.makeRow(stepBody(r.id, s, try, "", at))
+		return r.MakeRow(stepBody(r.ID, s, try, "", at))
 	}
 	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
 	if due := made.Add(s.Delay); wall().Before(due) {
@@ -715,19 +715,19 @@ func (r *flowRunner) delay(s fl.Step, row map[string]any, try int, at time.Time)
 
 // answer writes the answer of a step once, with the version of the row it reads now.
 func (r *flowRunner) answer(row map[string]any, status string, outcome map[string]any, due time.Time) (bool, error) {
-	cur, tag, ok := r.get("/flow_steps/" + flowStr(row, "id"))
+	cur, tag, ok := r.Get("/flow_steps/" + flowStr(row, "id"))
 	if !ok {
 		return false, r.later()
 	}
 	if cur["outcome"] != nil {
 		return true, nil // another runner wrote it
 	}
-	code, m, _ := r.do(r.ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{"status": status, "outcome": outcome}, "If-Match", tag)
+	code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{"status": status, "outcome": outcome}, "If-Match", tag)
 	if code == http.StatusOK {
 		r.wrote = m
 	}
 	if code == 422 { // another runner answered after the read above: the rule of the step (answered) speaks before the version does
-		if now, _, ok := r.get("/flow_steps/" + flowStr(row, "id")); ok && now["outcome"] != nil {
+		if now, _, ok := r.Get("/flow_steps/" + flowStr(row, "id")); ok && now["outcome"] != nil {
 			return true, nil
 		}
 	}
@@ -747,30 +747,30 @@ func (r *flowRunner) call(run map[string]any, tag string, def any, steps []fl.St
 	if row != nil {
 		at = fl.DecidedAt(row)
 	}
-	op, res, found := r.e.ops.Find(s.Operation)
+	op, res, found := r.Engine.Ops.Find(s.Operation)
 	if !found {
 		if row != nil { // made before: it may have been sent, so its row stays as it is
 			return false, r.incident(tag, fl.CallOperationGone, s.ID)
 		}
 		return r.refused(s, tryOf(run), http.StatusNotFound, fl.CallOperationGone, at)
 	}
-	env := r.e.ops.Env(def, steps, rd, at)
+	env := r.Engine.Ops.Env(def, steps, rd, at)
 	for _, v := range []*map[string]any{&s.Parameters, &s.Body} { // a value that cannot be computed (it reads a step that did not complete) is never sent
-		bound, ok := r.e.ops.Values(s.Operation, *v, env)
+		bound, ok := r.Engine.Ops.Values(s.Operation, *v, env)
 		if !ok {
 			return false, r.incident(tag, fl.WhyValue, s.ID)
 		}
 		*v = bound
 	}
 	kind, node := keyOf(s)
-	as := r.e.host.AsCall(context.WithoutCancel(r.ctx), run, kind, node, flowStr(row, "id"))
+	as := r.Engine.Host.AsCall(context.WithoutCancel(r.Ctx), run, kind, node, flowStr(row, "id"))
 	id, _ := s.Parameters["id"].(string)
 	record := "/" + res.Plural + "/" + url.PathEscape(id)
 	ifMatch, try := flowStr(row, "if_match"), tryOf(run)
 	if row == nil {
 		var old map[string]any
 		if id != "" {
-			code, m, etag := r.do(as, "GET", record, nil)
+			code, m, etag := r.Do(as, "GET", record, nil)
 			switch {
 			case code == 200:
 				old = m
@@ -783,29 +783,29 @@ func (r *flowRunner) call(run map[string]any, tag string, def any, steps []fl.St
 				return false, r.later()
 			}
 		}
-		switch err := r.e.host.MayCall(r.ctx, callRequest(op, res, id, s.Body, old), run, kind, node); {
+		switch err := r.Engine.Host.MayCall(r.Ctx, callRequest(op, res, id, s.Body, old), run, kind, node); {
 		case err == nil:
 		case errors.Is(err, model.ErrForbidden):
 			return r.refused(s, try, http.StatusForbidden, fl.CallNotAllowed, at)
 		default:
 			return false, r.later()
 		}
-		return r.makeRow(stepBody(r.id, s, try, ifMatch, at))
+		return r.MakeRow(stepBody(r.ID, s, try, ifMatch, at))
 	}
 	try = tryOf(row)
-	row, again, err := r.sent(row)
+	row, again, err := r.Sent(row)
 	if row == nil {
 		return again, err
 	}
 	return r.send(as, op, res, s, row, id, ifMatch, try)
 }
 
-// sent records the send the driver is about to make, in a write it commits before the request leaves (fl.Sending): the Hook of the step stamps it by
+// Sent records the send the driver is about to make, in a write it commits before the request leaves (fl.Sending): the Hook of the step stamps it by
 // the database's clock, or, past the window of the key, answers the step outcome_unknown in that same write. It answers the row as recorded, or nil
-// when nothing is sent now (again says the rows changed).
+// when nothing is Sent now (again says the rows changed).
 // Law: FlowSettle.unsent_has_no_effect
-func (r *flowRunner) sent(row map[string]any) (map[string]any, bool, error) {
-	cur, tag, ok := r.get("/flow_steps/" + flowStr(row, "id"))
+func (r *flowRunner) Sent(row map[string]any) (map[string]any, bool, error) {
+	cur, tag, ok := r.Get("/flow_steps/" + flowStr(row, "id"))
 	switch {
 	case !ok:
 		return nil, false, r.later()
@@ -814,7 +814,7 @@ func (r *flowRunner) sent(row map[string]any) (map[string]any, bool, error) {
 	}
 	n, _ := cur[fl.SendsKey].(json.Number)
 	sends, _ := n.Int64()
-	code, m, _ := r.do(r.ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{fl.SendsKey: sends + 1}, "If-Match", tag)
+	code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{fl.SendsKey: sends + 1}, "If-Match", tag)
 	switch {
 	case code == http.StatusOK && m["outcome"] != nil: // past the window: unknown, a person settles it
 		r.wrote = m
@@ -825,7 +825,7 @@ func (r *flowRunner) sent(row map[string]any) (map[string]any, bool, error) {
 	case overtaken(code, m): // another drive recorded a send after the read above: read the rows again, and send from the fresh row
 		return nil, true, nil
 	case code == http.StatusUnprocessableEntity: // another runner answered after the read above: the rule of the step (answered) speaks before the version does
-		if now, _, ok := r.get("/flow_steps/" + flowStr(row, "id")); ok && now["outcome"] != nil {
+		if now, _, ok := r.Get("/flow_steps/" + flowStr(row, "id")); ok && now["outcome"] != nil {
 			return nil, true, nil
 		}
 	}
@@ -835,10 +835,10 @@ func (r *flowRunner) sent(row map[string]any) (map[string]any, bool, error) {
 
 // refused makes the row of a step decided at at whose call was refused before it was sent: failed, with the status and the code, in one write.
 func (r *flowRunner) refused(s fl.Step, try, status int, code string, at time.Time) (bool, error) {
-	slog.Warn("flow: a call was refused before it was sent", "run", r.id, "step", s.ID, "code", code)
-	b := stepBody(r.id, s, try, "", at)
+	slog.Warn("flow: a call was refused before it was sent", "run", r.ID, "step", s.ID, "code", code)
+	b := stepBody(r.ID, s, try, "", at)
 	b["status"], b["outcome"] = fl.StepFailed, map[string]any{"no": map[string]any{"status": status, "code": code}}
-	return r.makeRow(b)
+	return r.MakeRow(b)
 }
 
 // send makes the effect: the request of the call under the key run:step:try, the same one however often it is sent. Its deadline is the earlier
@@ -850,7 +850,7 @@ func (r *flowRunner) refused(s fl.Step, try, status int, code string, at time.Ti
 // Law: FlowSettle.settle_before_landing_pays_twice
 func (r *flowRunner) send(as context.Context, op model.Operation, res model.Resource, s fl.Step, row map[string]any, id, ifMatch string, try int) (bool, error) {
 	last, _ := time.Parse(time.RFC3339Nano, flowStr(row, fl.LastSentAtKey))
-	deadline := r.e.tune.sending().Deadline
+	deadline := r.Engine.Tune.Sending().Deadline
 	ctx, cancel := context.WithTimeout(as, deadline)
 	defer cancel()
 	ctx, stop := context.WithDeadline(ctx, last.Add(deadline)) // a row with no instant has the zero one: a deadline already past
@@ -861,7 +861,7 @@ func (r *flowRunner) send(as context.Context, op model.Operation, res model.Reso
 		hdr = append(hdr, "If-Match", ifMatch)
 	}
 	if op.Idempotent {
-		hdr = append(hdr, "Idempotency-Key", callKey(r.id, s, try))
+		hdr = append(hdr, "Idempotency-Key", callKey(r.ID, s, try))
 	}
 	var body any
 	if op.Body != model.BodyNone {
@@ -870,7 +870,7 @@ func (r *flowRunner) send(as context.Context, op model.Operation, res model.Reso
 			body = map[string]any{}
 		}
 	}
-	code, m, _ := r.do(ctx, op.Method, path, body, hdr...)
+	code, m, _ := r.Do(ctx, op.Method, path, body, hdr...)
 	switch {
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "run_not_running"):
 		return false, nil // the run does not run: the send took no effect and nothing was kept; the step stays unknown and is sent again, under the same key, if a move runs the run

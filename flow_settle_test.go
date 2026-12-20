@@ -350,7 +350,7 @@ func (w *flowWorld) sqlMove(run, status string, try int) {
 
 // driveNow drives the run once, through the test's tap, as a delivery would.
 func (w *flowWorld) driveNow(run string) error {
-	return (&flowRunner{e: w.app.flow, ctx: w.app.carry(w.t.Context()), api: w.app.flow.tapped(w.app.engineAPI), id: run}).drive()
+	return (&flowRunner{Engine: w.app.flow, Ctx: w.app.carry(w.t.Context()), API: w.app.flow.Tapped(w.app.engineAPI), ID: run}).Drive()
 }
 
 // TestAnUnknownUndoIsSettledLanded (FlowSettle compensate_unknown_pays_twice, move_needs_nothing_landed): the
@@ -458,8 +458,8 @@ func TestAMoveNeverReopensASentTry(t *testing.T) {
 			}
 		}
 		w.sqlMove(run, fl.RunRunning, 2)
-		r := &flowRunner{e: w.app.flow, ctx: engine, api: w.app.engineAPI, id: run}
-		if again, err := r.makeRow(map[string]any{"flow_run_id": run, "node": "mk", "try": 2, "status": fl.StepActive, fl.DecidedAtKey: model.TimeText(time.Now())}); again || err != nil {
+		r := &flowRunner{Engine: w.app.flow, Ctx: engine, API: w.app.engineAPI, ID: run}
+		if again, err := r.MakeRow(map[string]any{"flow_run_id": run, "node": "mk", "try": 2, "status": fl.StepActive, fl.DecidedAtKey: model.TimeText(time.Now())}); again || err != nil {
 			t.Fatalf("the row of try 2: %v %v", again, err)
 		}
 		if got, rows := w.run(run), w.stepRows(run, "mk"); got["status"] != fl.RunIncident || got["why"] != fl.OutcomeUnknown || got["node"] != "mk" || len(rows) != 1 || rows[0]["status"] != fl.StepActive {

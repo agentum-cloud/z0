@@ -315,7 +315,7 @@ func TestARowThatExistsDecides(t *testing.T) {
 		// the run's own delivery may land after the driver is let go and drive it too (a send under one key meets itself and asks to come again): the
 		// drive may then be told to wait, and the state it leaves is the same
 		var wait *outbox.WaitError
-		if err := (&flowRunner{e: w.app.flow, ctx: ctx, api: w.app.engineAPI, id: run}).drive(); err != nil && !errors.As(err, &wait) {
+		if err := (&flowRunner{Engine: w.app.flow, Ctx: ctx, API: w.app.engineAPI, ID: run}).Drive(); err != nil && !errors.As(err, &wait) {
 			t.Fatal(err)
 		}
 		eventually(t, "the step is sent once", func() bool { return statusOf(w, run, "hold") == fl.StepCompleted })
@@ -345,14 +345,14 @@ func TestTwoRunnersOneAnswer(t *testing.T) {
 		api := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 			if r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, "/flow_steps/") {
 				once.Do(func() { // the other runner sends and answers the step after this one read it and before it writes
-					if err := (&flowRunner{e: w.app.flow, ctx: ctx, api: w.app.engineAPI, id: run}).drive(); err != nil {
+					if err := (&flowRunner{Engine: w.app.flow, Ctx: ctx, API: w.app.engineAPI, ID: run}).Drive(); err != nil {
 						t.Error(err)
 					}
 				})
 			}
 			w.app.engineAPI.ServeHTTP(rw, r)
 		})
-		if err := (&flowRunner{e: w.app.flow, ctx: ctx, api: api, id: run}).drive(); err != nil {
+		if err := (&flowRunner{Engine: w.app.flow, Ctx: ctx, API: api, ID: run}).Drive(); err != nil {
 			t.Fatal(err)
 		}
 		if s := w.ends(run); s != fl.RunDone || statusOf(w, run, "hold") != fl.StepCompleted || len(w.refunds()) != 1 {

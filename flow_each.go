@@ -31,11 +31,11 @@ func (r *flowRunner) each(run map[string]any, tag string, def any, steps []fl.St
 	if snap == nil || flowStr(snap, "status") == fl.StepFailed && tryOf(snap) < try { // none, or one an operator retried past: the list is made again
 		at := stepInstant()               // the instant of the each: its `when`, its filters, and the snapshot and the join that keep it
 		if snap == nil && s.When != nil { // the snapshot is the row that is there: `when` is judged once, before it
-			switch t, err := fl.Judge(s.When, at, r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
+			switch t, err := fl.Judge(s.When, at, r.Engine.Ops.FoldOf(def), r.Engine.Ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
 				return false, r.incident(tag, fl.WhyWhen, s.ID)
 			case t == model.TriFalse:
-				return r.skip(s, try, at)
+				return r.Skip(s, try, at)
 			}
 		}
 		return r.snapshot(run, tag, def, s, rd, steps, rows, at)
@@ -46,7 +46,7 @@ func (r *flowRunner) each(run map[string]any, tag string, def any, steps []fl.St
 	items, _ := outcomeOf(snap, "ok")["items"].([]any)
 	failed := 0
 	for i, x := range items {
-		if r.ctx.Err() != nil { // the lease of the delivery is short: go on in the next one, which costs no attempt
+		if r.Ctx.Err() != nil { // the lease of the delivery is short: go on in the next one, which costs no attempt
 			return false, &outbox.WaitError{At: wall()}
 		}
 		item, _ := x.(map[string]any)
@@ -59,9 +59,9 @@ func (r *flowRunner) each(run map[string]any, tag string, def any, steps []fl.St
 			failed++
 		}
 	}
-	b := stepBody(r.id, s, try, "", fl.DecidedAt(snap)) // the each's own instant, which its `end` reads
+	b := stepBody(r.ID, s, try, "", fl.DecidedAt(snap)) // the each's own instant, which its `end` reads
 	b["status"], b["outcome"] = fl.StepCompleted, map[string]any{"ok": map[string]any{"count": len(items), "failed": failed}}
-	return r.makeRow(b)
+	return r.MakeRow(b)
 }
 
 // snapshot lists the records of the each as the run's account and makes the row of the list: the items (the id and the fields the body names), or
@@ -70,11 +70,11 @@ func (r *flowRunner) each(run map[string]any, tag string, def any, steps []fl.St
 // the row keeps.
 func (r *flowRunner) snapshot(run map[string]any, tag string, def any, s fl.Step, rd fl.Reading, steps []fl.Step, rows map[string]map[string]any, at time.Time) (bool, error) {
 	node, try := fl.Step{ID: fl.SnapshotNode(s.ID)}, tryOf(run)
-	_, res, found := r.e.ops.Find(s.Each.Operation)
+	_, res, found := r.Engine.Ops.Find(s.Each.Operation)
 	if !found {
 		return r.refused(node, try, http.StatusNotFound, fl.CallOperationGone, at)
 	}
-	bound, ok := r.e.ops.Values(s.Each.Operation, s.Each.Parameters, r.e.ops.Env(def, steps, rd, at))
+	bound, ok := r.Engine.Ops.Values(s.Each.Operation, s.Each.Parameters, r.Engine.Ops.Env(def, steps, rd, at))
 	q := url.Values{}
 	for k, v := range bound {
 		if v == nil { // a filter on NULL lists nothing it means
@@ -85,8 +85,8 @@ func (r *flowRunner) snapshot(run map[string]any, tag string, def any, s fl.Step
 	if !ok {
 		return false, r.incident(tag, fl.WhyValue, s.ID) //mutant:equivalent negate-bool the run is an incident: a drive again reads it and stops
 	}
-	as := r.e.host.AsCall(context.WithoutCancel(r.ctx), run, fl.KeyForward, node.ID, "") // a list: no write, so no row to fence
-	most := r.e.host.EachMax(r.ctx)
+	as := r.Engine.Host.AsCall(context.WithoutCancel(r.Ctx), run, fl.KeyForward, node.ID, "") // a list: no write, so no row to fence
+	most := r.Engine.Host.EachMax(r.Ctx)
 	recs, code := r.listAll(as, "/"+res.Plural, q, most+1)
 	switch {
 	case code == http.StatusOK:
@@ -99,7 +99,7 @@ func (r *flowRunner) snapshot(run map[string]any, tag string, def any, s fl.Step
 	default:
 		return false, r.later()
 	}
-	b := stepBody(r.id, node, try, "", at)
+	b := stepBody(r.ID, node, try, "", at)
 	items := make([]any, len(recs))
 	for i, rec := range recs {
 		it := map[string]any{}
@@ -118,7 +118,7 @@ func (r *flowRunner) snapshot(run map[string]any, tag string, def any, s fl.Step
 	default:
 		b["status"], b["outcome"] = fl.StepCompleted, map[string]any{"ok": kept}
 	}
-	return r.makeRow(b)
+	return r.MakeRow(b)
 }
 
 // planItems says how many items each each step of the run has for its plan: n for the one being snapshotted (id), the items of a snapshot that is
@@ -166,7 +166,7 @@ func (r *flowRunner) item(run map[string]any, tag string, def any, steps []fl.St
 			}
 			skip, at := false, stepInstant() // the instant of this item's step; a row that is there keeps its own (call)
 			if b.When != nil && row == nil && !retried {
-				switch t, err := fl.Judge(b.When, at, r.e.ops.FoldOf(def), r.e.ops.Slots(def, steps, rd)); {
+				switch t, err := fl.Judge(b.When, at, r.Engine.Ops.FoldOf(def), r.Engine.Ops.Slots(def, steps, rd)); {
 				case err != nil || t == model.TriUnknown:
 					return failed, false, r.incident(tag, fl.WhyWhen, sub.ID)
 				case t == model.TriFalse:
@@ -176,7 +176,7 @@ func (r *flowRunner) item(run map[string]any, tag string, def any, steps []fl.St
 			r.wrote = nil
 			var again bool
 			if skip {
-				again, err = r.skip(sub, try, at)
+				again, err = r.Skip(sub, try, at)
 			} else {
 				again, err = r.call(run, tag, def, steps, sub, row, rd, at)
 			}

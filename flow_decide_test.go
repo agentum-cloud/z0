@@ -43,7 +43,7 @@ func newDecideWorld(t *testing.T, mk appMaker) *decideWorld {
 	d.fid, d.vid = d.w.flow("approve", waitDef(paidUntil, "1h"))
 	d.w.rows(d.fid)
 	r, _ := d.runner("", nil)
-	ver, _, ok := r.get("/flow_versions/" + d.vid)
+	ver, _, ok := r.Get("/flow_versions/" + d.vid)
 	if !ok {
 		t.Fatal("the version is not there")
 	}
@@ -93,13 +93,13 @@ func (d *decideWorld) runner(run string, hold func()) (*flowRunner, *answers) {
 			a.mu.Unlock()
 		}
 	})
-	return &flowRunner{e: d.w.app.flow, ctx: ctx, api: api, id: run}, a
+	return &flowRunner{Engine: d.w.app.flow, Ctx: ctx, API: api, ID: run}, a
 }
 
 // register is the drive's registration of the wait of the run on the refund rec, decided at at (flowRunner.register, as wait calls it).
 func (d *decideWorld) register(r *flowRunner, rec string, at time.Time) (bool, error) {
 	rd := fl.Reading{Input: map[string]any{"id": rec}, Done: map[string]map[string]any{}}
-	return r.register("", d.def, d.steps, d.steps[0], rd, 1, at)
+	return r.Register("", d.def, d.steps, d.steps[0], rd, 1, at)
 }
 
 // drive is one drive's write of the decision of `approval`.
@@ -175,7 +175,7 @@ func TestDecideWaitFirstSkipRefused(t *testing.T) {
 		d := newDecideWorld(t, mk)
 		run, rec := d.start()
 		at := stepInstant()
-		g := d.race(t, run, func(r *flowRunner) (bool, error) { return r.skip(d.steps[0], 1, at) },
+		g := d.race(t, run, func(r *flowRunner) (bool, error) { return r.Skip(d.steps[0], 1, at) },
 			func(r *flowRunner) (bool, error) { return d.register(r, rec, at) })
 		if g.firstAgain || !retryLater(g.firstErr) {
 			t.Fatalf("the registration: %v %v", g.firstAgain, g.firstErr)
@@ -207,7 +207,7 @@ func TestDecideSkipFirstWaitRefused(t *testing.T) {
 		run, rec := d.start()
 		at := stepInstant()
 		g := d.race(t, run, func(r *flowRunner) (bool, error) { return d.register(r, rec, at) },
-			func(r *flowRunner) (bool, error) { return r.skip(d.steps[0], 1, at) })
+			func(r *flowRunner) (bool, error) { return r.Skip(d.steps[0], 1, at) })
 		if !g.firstAgain || g.firstErr != nil {
 			t.Fatalf("the skip: %v %v", g.firstAgain, g.firstErr)
 		}
@@ -216,7 +216,7 @@ func TestDecideSkipFirstWaitRefused(t *testing.T) {
 			t.Fatalf("the waits %v, the steps %v: want the skipped row and no wait", ws, st)
 		}
 		tuneOf(t).FlowStopped.Store(false)
-		if r, _ := d.runner(run, nil); r.driveSafe() != nil {
+		if r, _ := d.runner(run, nil); r.DriveSafe() != nil {
 			t.Fatal("the drive after the race failed")
 		}
 		if got := d.w.ends(run); got != fl.RunDone || d.w.steps(run)["mk"]["status"] != fl.StepCompleted || len(d.w.refunds()) != 2 {
@@ -236,7 +236,7 @@ func TestDecideWrongEndRefused(t *testing.T) {
 		d.w.pay(rec)
 		at := stepInstant()
 		g := d.race(t, run, func(r *flowRunner) (bool, error) {
-			return r.endStep(d.steps[0], 1, fl.StepFailed, noCode(fl.IncidentWaitRecordGone), at)
+			return r.EndStep(d.steps[0], 1, fl.StepFailed, noCode(fl.IncidentWaitRecordGone), at)
 		}, func(r *flowRunner) (bool, error) { return d.register(r, rec, at) })
 		if !g.firstAgain || g.firstErr != nil {
 			t.Fatalf("the registration: %v %v", g.firstAgain, g.firstErr)
@@ -246,7 +246,7 @@ func TestDecideWrongEndRefused(t *testing.T) {
 			t.Fatalf("the waits %v, the steps %v: want the matched wait and no row", ws, st)
 		}
 		tuneOf(t).FlowStopped.Store(false)
-		if r, _ := d.runner(run, nil); r.driveSafe() != nil {
+		if r, _ := d.runner(run, nil); r.DriveSafe() != nil {
 			t.Fatal("the drive after the race failed")
 		}
 		st := d.w.steps(run)
@@ -289,7 +289,7 @@ func TestDecideBothOpenOneCommits(t *testing.T) {
 			var skipAgain, waitAgain bool
 			var skipErr, waitErr error
 			wg.Add(2)
-			go func() { defer wg.Done(); skipAgain, skipErr = skipper.skip(d.steps[0], 1, at) }()
+			go func() { defer wg.Done(); skipAgain, skipErr = skipper.Skip(d.steps[0], 1, at) }()
 			go func() { defer wg.Done(); waitAgain, waitErr = d.register(waiter, rec, at) }()
 			wg.Wait()
 			ws, st := d.w.waits(run), d.w.steps(run)

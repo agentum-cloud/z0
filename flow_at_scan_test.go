@@ -199,8 +199,8 @@ func TestAContentionIsRetriedNeverDone(t *testing.T) {
 			due := hourAfter(began)
 			w.setNow(due.Add(time.Second))
 			var wait *outbox.WaitError
-			r := &flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.flow.tapped(w.app.engineAPI)} // the delivery through the tap
-			if err := r.fire(Event{RecordID: fid, At: w.activatedAt(vid)}, vid); !errors.As(err, &wait) || wait.At.After(time.Now().Add(time.Minute)) {
+			r := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.flow.Tapped(w.app.engineAPI)} // the delivery through the tap
+			if err := r.Fire(Event{RecordID: fid, At: w.activatedAt(vid)}, vid); !errors.As(err, &wait) || wait.At.After(time.Now().Add(time.Minute)) {
 				t.Fatalf("the delivery answered %v, want RetryAt in a poll, not at the next instant", err)
 			}
 			w.fired(vid)

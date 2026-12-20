@@ -264,7 +264,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 		dec.Assembled(j)
 	}
 	if c.flow != nil {
-		c.flow.ops = fl.NewOps(rs)
+		c.flow.Ops = fl.NewOps(rs)
 	}
 	only := map[string]map[string]string{} // the Only entries, by resource (handlerFault has checked them)
 	for _, n := range c.onlyClaims(rs) {

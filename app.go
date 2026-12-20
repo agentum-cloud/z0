@@ -87,15 +87,15 @@ func (t *tuning) of() *tuning {
 	return t
 }
 
-func (t *tuning) grace() time.Duration    { return t.of().handlerGrace.get(30 * time.Second) }
-func (t *tuning) purge() time.Duration    { return t.of().purgeEvery.get(time.Hour) }
-func (t *tuning) settings() time.Duration { return t.of().settingsPoll.get(time.Second) }
-func (t *tuning) beat() time.Duration     { return t.of().instanceBeat.get(model.InstanceBeat) }
+func (t *tuning) grace() time.Duration    { return t.of().handlerGrace.Get(30 * time.Second) }
+func (t *tuning) purge() time.Duration    { return t.of().purgeEvery.Get(time.Hour) }
+func (t *tuning) settings() time.Duration { return t.of().settingsPoll.Get(time.Second) }
+func (t *tuning) beat() time.Duration     { return t.of().instanceBeat.Get(model.InstanceBeat) }
 
 // The driver's, through of: a promoted method on a nil t would panic.
-func (t *tuning) poll() time.Duration     { return t.of().flowTuning.poll() }
-func (t *tuning) waitPoll() time.Duration { return t.of().flowTuning.waitPoll() }
-func (t *tuning) sending() fl.Sending     { return t.of().flowTuning.sending() }
+func (t *tuning) poll() time.Duration     { return t.of().flowTuning.Poll() }
+func (t *tuning) waitPoll() time.Duration { return t.of().flowTuning.WaitPoll() }
+func (t *tuning) sending() fl.Sending     { return t.of().flowTuning.Sending() }
 
 // carry is ctx with the settings of the app: every path that runs code of the app (the token verifier, the middleware, a public handler,
 // the API and what it calls, the explorer, MCP over HTTP) starts from a context made here, from App.ServeHTTP or the stdio server.

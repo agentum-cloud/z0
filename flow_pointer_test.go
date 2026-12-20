@@ -37,8 +37,8 @@ func (w *flowWorld) stampOf(fid string) time.Time {
 // deliverRow is the delivery of the row the activation made at `at` left for the version vid of the flow, as a runner makes it.
 func (w *flowWorld) deliverRow(fid, vid string, at time.Time) error {
 	w.t.Helper()
-	r := &flowRunner{e: w.app.flow, ctx: w.app.carry(w.t.Context()), api: w.app.engineAPI}
-	return r.fire(Event{RecordID: fid, At: at}, vid)
+	r := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(w.t.Context()), API: w.app.engineAPI}
+	return r.Fire(Event{RecordID: fid, At: at}, vid)
 }
 
 // versionsOf are the versions of the runs of the flow, by record.

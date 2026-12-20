@@ -53,7 +53,7 @@ func sendRace(t *testing.T, w *flowWorld, run, node string) (string, error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		err = (&flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: api, id: run}).driveSafe()
+		err = (&flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: api, ID: run}).DriveSafe()
 	}()
 	select {
 	case <-in:
@@ -64,8 +64,8 @@ func sendRace(t *testing.T, w *flowWorld, run, node string) (string, error) {
 	}
 	rows := w.stepRows(run, node)
 	for i := range 2 {
-		other := &flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}
-		if got, again, err := other.sent(rows[len(rows)-1]); got == nil || again || err != nil {
+		other := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
+		if got, again, err := other.Sent(rows[len(rows)-1]); got == nil || again || err != nil {
 			t.Fatalf("drive %d's send: %v %v %v", i, got, again, err)
 		}
 	}

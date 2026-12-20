@@ -53,7 +53,7 @@ func (r *flowRunner) undo(run map[string]any, tag string, def any, steps []fl.St
 				return r.call(run, tag, def, steps, s, row, fl.ItemReading(s, steps, rows, rd), fl.DecidedAt(row))
 			}
 		}
-		code, m, _ := r.do(r.ctx, "PATCH", "/flow_runs/"+r.id, map[string]any{"planned": true}, "If-Match", tag)
+		code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_runs/"+r.ID, map[string]any{"planned": true}, "If-Match", tag)
 		if code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "step_unknown") { // a step was sent since the rows were read: read them again
 			return true, nil
 		}
@@ -88,19 +88,19 @@ func (r *flowRunner) undo(run map[string]any, tag string, def any, steps []fl.St
 		}
 		return r.call(run, tag, def, steps, us, urow, fl.ItemReading(steps[i], steps, rows, rd), stepInstant())
 	}
-	return false, r.settle(tag, fl.RunCompensated, "", "")
+	return false, r.Settle(tag, fl.RunCompensated, "", "")
 }
 
 // undone marks the row of a step whose undo is completed: compensated.
 func (r *flowRunner) undone(row map[string]any) (bool, error) {
-	cur, tag, ok := r.get("/flow_steps/" + flowStr(row, "id"))
+	cur, tag, ok := r.Get("/flow_steps/" + flowStr(row, "id"))
 	if !ok {
 		return false, r.later()
 	}
 	if flowStr(cur, "status") == fl.StepCompensated {
 		return true, nil
 	}
-	return r.makeRowWrite(r.do(r.ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{"status": fl.StepCompensated}, "If-Match", tag))
+	return r.makeRowWrite(r.Do(r.Ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{"status": fl.StepCompensated}, "If-Match", tag))
 }
 
 // makeRowWrite is the answer of a write of a row as makeRow says it: the run does not run any longer (not_running), or what bookkeeping says.

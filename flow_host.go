@@ -18,7 +18,7 @@ import (
 
 // newFlowEngine is the driver of the runs of an app whose test seams are t; its catalogue is set at assembly.
 func newFlowEngine(t *tuning) *flowEngine {
-	return &flowEngine{tune: &t.of().flowTuning, host: flowHost{
+	return &flowEngine{Tune: &t.of().flowTuning, Host: flowHost{
 		AsFlow: func(ctx context.Context, flowID, via, triggerKey string) context.Context {
 			return WithAuthority(ctx, As(Principal{Actor: flowID, Via: via, Kind: KindService, Claims: map[string]any{"trigger_key": triggerKey}}))
 		},
@@ -38,7 +38,7 @@ func newFlowEngine(t *tuning) *flowEngine {
 
 // flowHandler is the one outbox handler of the engine e: a run is driven from the event of its creation.
 func flowHandler(e *flowEngine) Handler {
-	return Handler{Name: fl.HandlerName, Match: e.match, Func: e.deliver}
+	return Handler{Name: fl.HandlerName, Match: e.Match, Func: e.Deliver}
 }
 
 // runPrincipal is the account of a flow as one of its runs acts: the actor is the flow's id (a rename keeps its grants, a flow made again under

@@ -24,7 +24,7 @@ const hourly = `{"trigger":{"schedule":{"every":"1h"}},"steps":[{"stepId":"hold"
 // setNow is the clock the schedules of the world's app are due by.
 func (w *flowWorld) setNow(t time.Time) {
 	f := func() time.Time { return t }
-	w.app.flow.clock.Store(&f)
+	w.app.flow.Clock.Store(&f)
 }
 
 // scheduled makes a flow of the definition, opens its rows to it and activates the version, with the clock before the activation: the row the
@@ -65,12 +65,12 @@ func (w *flowWorld) cursorOf(fid string) (c time.Time) {
 // rewind puts the cursor of the scan of the version back, as the engine alone may: what a runner sees that read the row before another moved the cursor.
 func (w *flowWorld) rewind(vid string, to time.Time) {
 	w.t.Helper()
-	r := &flowRunner{e: w.app.flow, ctx: w.app.carry(w.t.Context()), api: w.app.engineAPI}
-	row, tag, found, ok := r.scanRow(vid)
+	r := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(w.t.Context()), API: w.app.engineAPI}
+	row, tag, found, ok := r.ScanRow(vid)
 	if !ok || !found {
 		w.t.Fatalf("the scan of the version %s cannot be read (found %v)", vid, found)
 	}
-	if code, _, b := r.do(r.ctx, "PATCH", "/flow_scans/"+flowStr(row, "id"), map[string]any{fl.CursorKey: to.UTC().Format(time.RFC3339Nano)}, "If-Match", tag); code != 200 {
+	if code, _, b := r.Do(r.Ctx, "PATCH", "/flow_scans/"+flowStr(row, "id"), map[string]any{fl.CursorKey: to.UTC().Format(time.RFC3339Nano)}, "If-Match", tag); code != 200 {
 		w.t.Fatalf("rewind: %d %v", code, b)
 	}
 }

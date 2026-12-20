@@ -69,9 +69,9 @@ func TestCursorNeverBeforeActivation(t *testing.T) {
 // deliver is the delivery of the row of the version's schedule or scan, as a runner does it, for the activation made at `at`.
 func (w *flowWorld) deliver(vid string, at time.Time) error {
 	w.t.Helper()
-	r := &flowRunner{e: w.app.flow, ctx: w.app.carry(w.t.Context()), api: w.app.engineAPI}
+	r := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(w.t.Context()), API: w.app.engineAPI}
 	_, v := w.call("GET", "/flow_versions/"+vid, "")
-	return r.fire(Event{RecordID: flowStr(v, "flow_id"), At: at}, vid)
+	return r.Fire(Event{RecordID: flowStr(v, "flow_id"), At: at}, vid)
 }
 
 // scanAt is the delivery of the row of the version's scan for the activation made at `at`: the row stays, so it answers RetryAt.

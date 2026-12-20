@@ -26,9 +26,9 @@ import (
 // flowScheduleTag marks the tag of the activation of a version that has a schedule.
 const flowScheduleTag = "schedule"
 
-// fire is the delivery of the row of the schedule of the version vid (the tag), made by an activation of the flow of the event (ev.RecordID).
-func (r *flowRunner) fire(ev model.Event, vid string) error {
-	code, flow, _ := r.do(r.ctx, "GET", "/flows/"+ev.RecordID, nil)
+// Fire is the delivery of the row of the schedule of the version vid (the tag), made by an activation of the flow of the event (ev.RecordID).
+func (r *flowRunner) Fire(ev model.Event, vid string) error {
+	code, flow, _ := r.Do(r.Ctx, "GET", "/flows/"+ev.RecordID, nil)
 	switch code {
 	case http.StatusOK:
 	case http.StatusNotFound:
@@ -41,7 +41,7 @@ func (r *flowRunner) fire(ev model.Event, vid string) error {
 		slog.Info("flow: a schedule ended, its version is no longer in force", "version", vid)
 		return nil
 	}
-	code, ver, _ := r.do(r.ctx, "GET", "/flow_versions/"+vid, nil)
+	code, ver, _ := r.Do(r.Ctx, "GET", "/flow_versions/"+vid, nil)
 	switch code {
 	case http.StatusOK:
 	case http.StatusNotFound:
@@ -76,10 +76,10 @@ func (r *flowRunner) fire(ev model.Event, vid string) error {
 		slog.Info("flow: a schedule ended, no version in force carries one", "flow", fid)
 		return nil
 	}
-	now := r.e.now()
+	now := r.Engine.now()
 	if due, found := sched.Latest(cursor, now); found { // the last due instant of the window: a missed window runs once
 		body := map[string]any{"flow_id": fid, "flow_version_id": ev.RecordID, "trigger_key": fl.KeySchedule + fid + ":" + due.UTC().Format(time.RFC3339Nano)}
-		switch code, m, _ := r.do(r.ctx, "POST", "/flow_runs", body); {
+		switch code, m, _ := r.Do(r.Ctx, "POST", "/flow_runs", body); {
 		case contended(code, m): // the create could not be serialized in its budget: made again, the instant is not lost
 			return r.later()
 		case code == http.StatusCreated, code == http.StatusConflict: // 409: the run of this instant exists, another runner or row made it

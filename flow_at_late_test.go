@@ -32,9 +32,9 @@ func tappedScan(r *http.Request) bool { return r.Context().Value(tapMark{}) != n
 // scanMarked is the delivery of the row of the version's scan through the test's tap, its requests marked.
 func (w *flowWorld) scanMarked(vid string) error {
 	w.t.Helper()
-	r := &flowRunner{e: w.app.flow, ctx: context.WithValue(w.app.carry(w.t.Context()), tapMark{}, true), api: w.app.flow.tapped(w.app.engineAPI)}
+	r := &flowRunner{Engine: w.app.flow, Ctx: context.WithValue(w.app.carry(w.t.Context()), tapMark{}, true), API: w.app.flow.Tapped(w.app.engineAPI)}
 	_, v := w.call("GET", "/flow_versions/"+vid, "")
-	return r.fire(Event{RecordID: flowStr(v, "flow_id"), At: w.activatedAt(vid)}, vid)
+	return r.Fire(Event{RecordID: flowStr(v, "flow_id"), At: w.activatedAt(vid)}, vid)
 }
 
 // flowTime is the instant the field key of the scan row of the flow's version in force holds, zero for none.

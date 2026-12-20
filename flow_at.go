@@ -30,7 +30,7 @@ import (
 
 // asFlow is the flow's account as a date's read is made, as a trigger's pre-read is: no run exists yet, so no run token, and the trigger key it will have.
 func (r *flowRunner) asFlow(fid string) context.Context {
-	return r.e.host.AsFlow(context.WithoutCancel(r.ctx), fid, "", fl.KeyAt+fid)
+	return r.Engine.Host.AsFlow(context.WithoutCancel(r.Ctx), fid, "", fl.KeyAt+fid)
 }
 
 // readRefused is a status of a read that no waiting mends: the flow may not read, or the record is gone. A 409 is the contention of a page
@@ -43,7 +43,7 @@ func readRefused(code int) bool {
 // Law: FlowAt.cursor_covered
 func (r *flowRunner) scan(ev model.Event, ver map[string]any, a fl.At) error {
 	vid, fid := ev.RecordID, flowStr(ver, "flow_id")
-	res, found := r.e.ops.Resource(a.Resource)
+	res, found := r.Engine.Ops.Resource(a.Resource)
 	field, hasField := res.Field(a.Field)
 	trig, err := fl.TriggerOf(ver["definition"])
 	if !found || !hasField || err != nil {
@@ -58,7 +58,7 @@ func (r *flowRunner) scan(ev model.Event, ver map[string]any, a fl.At) error {
 	if ev.At.After(from) {
 		from = ev.At
 	}
-	now := r.e.now()
+	now := r.Engine.now()
 	if now.After(from) {
 		// The reach first, committed before the first page: a write that commits after this pass lists has its row, and the row sees a reach at
 		// or past its due (a reach is never moved back). Law: FlowAt.due_attempted
@@ -74,7 +74,7 @@ func (r *flowRunner) scan(ev model.Event, ver map[string]any, a fl.At) error {
 		// Every page at SERIALIZABLE READ ONLY: a write that began before the activation (its Match saw no flow) and commits after a page that missed
 		// it is aborted by PostgreSQL, and its rerun sees the activation and has its row; a page that is aborted answers 409 and the pass runs later.
 		query := url.Values{a.Field + "_gt": {bound(from.Add(-a.Offset))}, a.Field + "_lte": {bound(now.Add(-a.Offset))}}
-		recs, code := r.listAll(r.e.host.SerialRead(r.asFlow(fid)), "/"+res.Plural, query, 0)
+		recs, code := r.listAll(r.Engine.Host.SerialRead(r.asFlow(fid)), "/"+res.Plural, query, 0)
 		switch {
 		case code == http.StatusOK:
 		case readRefused(code): // the flow may not read the resource: no run, as a trigger that may not read the record
@@ -111,28 +111,28 @@ func (r *flowRunner) scan(ev model.Event, ver map[string]any, a fl.At) error {
 // and so after the write's commit; no clock is read. A version no longer in force, a record gone or one the flow may not read makes no run.
 // Law: FlowAt.due_attempted
 func (r *flowRunner) due(ev model.Event, vid string) error {
-	code, ver, _ := r.do(r.ctx, "GET", "/flow_versions/"+vid, nil)
+	code, ver, _ := r.Do(r.Ctx, "GET", "/flow_versions/"+vid, nil)
 	if code != http.StatusOK {
 		return r.ended(code)
 	}
 	fid := flowStr(ver, "flow_id")
-	code, flow, _ := r.do(r.ctx, "GET", "/flows/"+fid, nil)
+	code, flow, _ := r.Do(r.Ctx, "GET", "/flows/"+fid, nil)
 	if code != http.StatusOK {
 		return r.ended(code)
 	}
-	scan, _, _, ok := r.scanRow(vid)
+	scan, _, _, ok := r.ScanRow(vid)
 	if !ok {
 		return r.later()
 	}
 	a, isAt := fl.AtOf(ver["definition"])
-	res, found := r.e.ops.Resource(a.Resource)
+	res, found := r.Engine.Ops.Resource(a.Resource)
 	trig, err := fl.TriggerOf(ver["definition"])
 	act, actErr := time.Parse(time.RFC3339Nano, flowStr(flow, fl.ActivatedKey))
 	reach, reachErr := time.Parse(time.RFC3339Nano, flowStr(scan, fl.ReachKey)) // no row, or no reach: no pass began yet
 	if !isAt || !found || err != nil || a.Resource != ev.Resource || flowStr(flow, "active_version_id") != vid || actErr != nil || reachErr != nil {
 		return nil // not the version in force, or no pass began yet: the first pass lists the record
 	}
-	code, rec, _ := r.do(r.asFlow(fid), "GET", "/"+res.Plural+"/"+url.PathEscape(ev.RecordID), nil)
+	code, rec, _ := r.Do(r.asFlow(fid), "GET", "/"+res.Plural+"/"+url.PathEscape(ev.RecordID), nil)
 	if code != http.StatusOK {
 		return r.ended(code)
 	}
@@ -167,13 +167,13 @@ const (
 // startAt makes the run of the record rec of version vid that came due, when its criteria are TRUE at the instant `at` (the due, on both paths) on the
 // record as the flow's account reads it.
 func (r *flowRunner) startAt(vid, fid, key string, trig fl.Trigger, def any, a fl.At, rec map[string]any, at time.Time) (int, error) {
-	in := r.e.ops.Input(a.Resource, rec)
-	if ok, err := r.e.ops.Holds(trig, def, at, nil, in); err != nil || !ok { // undetermined: no run
+	in := r.Engine.Ops.Input(a.Resource, rec)
+	if ok, err := r.Engine.Ops.Holds(trig, def, at, nil, in); err != nil || !ok { // undetermined: no run
 		return atDone, err
 	}
 	// no started_by and no started_via: the run's chain is empty, as a schedule's, and the flow acts as itself
 	body := map[string]any{"flow_id": fid, "flow_version_id": vid, "record_id": flowStr(rec, "id"), "trigger_key": key, "input": in}
-	code, m, _ := r.do(r.ctx, "POST", "/flow_runs", body)
+	code, m, _ := r.Do(r.Ctx, "POST", "/flow_runs", body)
 	switch {
 	case code == http.StatusCreated:
 	case contended(code, m): // the create could not be serialized in its budget: made again
@@ -194,10 +194,10 @@ func (r *flowRunner) startAt(vid, fid, key string, trig fl.Trigger, def any, a f
 	return atDone, nil
 }
 
-// scanRow is the scan row of the version vid (flow_scans, one for each version) and its tag: found is false when the version has none yet, ok when the
+// ScanRow is the scan row of the version vid (flow_scans, one for each version) and its tag: found is false when the version has none yet, ok when the
 // reads could be made.
-func (r *flowRunner) scanRow(vid string) (row map[string]any, tag string, found, ok bool) {
-	code, page, _ := r.do(r.ctx, "GET", "/flow_scans?limit=1&flow_version_id="+url.QueryEscape(vid), nil)
+func (r *flowRunner) ScanRow(vid string) (row map[string]any, tag string, found, ok bool) {
+	code, page, _ := r.Do(r.Ctx, "GET", "/flow_scans?limit=1&flow_version_id="+url.QueryEscape(vid), nil)
 	if code != http.StatusOK {
 		return nil, "", false, false
 	}
@@ -206,7 +206,7 @@ func (r *flowRunner) scanRow(vid string) (row map[string]any, tag string, found,
 		return nil, "", false, true
 	}
 	first, _ := items[0].(map[string]any)
-	row, tag, ok = r.get("/flow_scans/" + flowStr(first, "id")) // the row and its tag in one read, so a write with the tag never goes back
+	row, tag, ok = r.Get("/flow_scans/" + flowStr(first, "id")) // the row and its tag in one read, so a write with the tag never goes back
 	return row, tag, ok, ok
 }
 
@@ -215,12 +215,12 @@ func (r *flowRunner) scanRow(vid string) (row map[string]any, tag string, found,
 func (r *flowRunner) cursor(vid, key string, to time.Time, init bool) (cur time.Time, ok bool) {
 	at := to.UTC().Format(time.RFC3339Nano)
 	for range 5 {
-		row, tag, found, ok := r.scanRow(vid)
+		row, tag, found, ok := r.ScanRow(vid)
 		if !ok {
 			return time.Time{}, false
 		}
 		if !found {
-			switch code, _, _ := r.do(r.ctx, "POST", "/flow_scans", map[string]any{"flow_version_id": vid, key: at}); {
+			switch code, _, _ := r.Do(r.Ctx, "POST", "/flow_scans", map[string]any{"flow_version_id": vid, key: at}); {
 			case code == http.StatusCreated:
 				return to, true
 			case code != http.StatusConflict: // the row of the version exists (another runner made it first) or the create was not serialized: read again
@@ -233,7 +233,7 @@ func (r *flowRunner) cursor(vid, key string, to time.Time, init bool) (cur time.
 		if !cur.IsZero() && (init || !to.After(cur)) {
 			return cur, true
 		}
-		code, _, _ := r.do(r.ctx, "PATCH", "/flow_scans/"+flowStr(row, "id"), map[string]any{key: at}, "If-Match", tag)
+		code, _, _ := r.Do(r.Ctx, "PATCH", "/flow_scans/"+flowStr(row, "id"), map[string]any{key: at}, "If-Match", tag)
 		switch {
 		case code == http.StatusOK:
 			return to, true
@@ -253,7 +253,7 @@ func (r *flowRunner) listAll(as context.Context, path string, query url.Values, 
 		q[k] = v
 	}
 	for {
-		code, page, _ := r.do(as, "GET", path+"?"+q.Encode(), nil)
+		code, page, _ := r.Do(as, "GET", path+"?"+q.Encode(), nil)
 		if code != http.StatusOK {
 			return nil, code
 		}
