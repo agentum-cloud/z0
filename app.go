@@ -23,6 +23,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/explorer"
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/mcp"
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -51,7 +52,7 @@ type App struct {
 	timeout      time.Duration             // the deadline of the context of a request
 	snap         *settingSnap              // the settings of the app, nil when it registers none
 	peers        map[string]model.Resource // the resources as the engine serves them, for Allowed
-	flow         *flowEngine               // the driver of the flow runs, nil where no permission table is wired
+	flow         *driver.Engine            // the driver of the flow runs, nil where no permission table is wired
 	engineAPI    http.Handler              // the api of its handler: what starts a run
 	marks        map[string]*handlerMark   // WithHandler: the registrations AsHandler accepts, by name
 	scopeNames   map[string]bool           // the catalogue of the automatic scope check, nil without WithAuth: what Allowed and As check a Principal against, as a request does
@@ -61,16 +62,16 @@ type App struct {
 // tuning is the test seams of one app, the config's: a test gives its apps its own, so it changes no other test's app. Each is atomic (a
 // test sets it while the runners of its app read it), and the zero value of each, as a nil tuning, is the default.
 type tuning struct {
-	flowTuning // the driver's
+	driver.Tuning // the driver's
 	// handlerGrace is how long a stopping App waits for the handler in flight, and for the file sweep: 30 seconds. After it the message stays
 	// claimed, and its lease ends.
-	handlerGrace tunable
+	handlerGrace driver.Tunable
 	// purgeEvery is how often the Idempotency-Keys older than rest.KeyTTL are forgotten, retention runs and the files are swept: an hour.
-	purgeEvery tunable
+	purgeEvery driver.Tunable
 	// settingsPoll is how often a live setting is reread from the resource: a second.
-	settingsPoll tunable
+	settingsPoll driver.Tunable
 	// instanceBeat is P, how often the instance writes its heartbeat: model.InstanceBeat.
-	instanceBeat tunable
+	instanceBeat driver.Tunable
 	// tuneOutbox adjusts each runner (its lease and poll) before it starts.
 	tuneOutbox atomic.Pointer[func(*outbox.Runner)]
 	// purgeStore forgets the keys in place of rest.PurgeKeys.
@@ -93,9 +94,9 @@ func (t *tuning) settings() time.Duration { return t.of().settingsPoll.Get(time.
 func (t *tuning) beat() time.Duration     { return t.of().instanceBeat.Get(model.InstanceBeat) }
 
 // The driver's, through of: a promoted method on a nil t would panic.
-func (t *tuning) poll() time.Duration     { return t.of().flowTuning.Poll() }
-func (t *tuning) waitPoll() time.Duration { return t.of().flowTuning.WaitPoll() }
-func (t *tuning) sending() fl.Sending     { return t.of().flowTuning.Sending() }
+func (t *tuning) poll() time.Duration     { return t.of().Tuning.Poll() }
+func (t *tuning) waitPoll() time.Duration { return t.of().Tuning.WaitPoll() }
+func (t *tuning) sending() fl.Sending     { return t.of().Tuning.Sending() }
 
 // carry is ctx with the settings of the app: every path that runs code of the app (the token verifier, the middleware, a public handler,
 // the API and what it calls, the explorer, MCP over HTTP) starts from a context made here, from App.ServeHTTP or the stdio server.

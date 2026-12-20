@@ -17,6 +17,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
@@ -32,15 +33,15 @@ func tappedScan(r *http.Request) bool { return r.Context().Value(tapMark{}) != n
 // scanMarked is the delivery of the row of the version's scan through the test's tap, its requests marked.
 func (w *flowWorld) scanMarked(vid string) error {
 	w.t.Helper()
-	r := &flowRunner{Engine: w.app.flow, Ctx: context.WithValue(w.app.carry(w.t.Context()), tapMark{}, true), API: w.app.flow.Tapped(w.app.engineAPI)}
+	r := &driver.Runner{Engine: w.app.flow, Ctx: context.WithValue(w.app.carry(w.t.Context()), tapMark{}, true), API: w.app.flow.Tapped(w.app.engineAPI)}
 	_, v := w.call("GET", "/flow_versions/"+vid, "")
-	return r.Fire(Event{RecordID: flowStr(v, "flow_id"), At: w.activatedAt(vid)}, vid)
+	return r.Fire(Event{RecordID: driver.Str(v, "flow_id"), At: w.activatedAt(vid)}, vid)
 }
 
 // flowTime is the instant the field key of the scan row of the flow's version in force holds, zero for none.
 func (w *flowWorld) flowTime(fid, key string) time.Time {
 	w.t.Helper()
-	t, _ := time.Parse(time.RFC3339Nano, flowStr(w.scanOf(fid), key))
+	t, _ := time.Parse(time.RFC3339Nano, driver.Str(w.scanOf(fid), key))
 	return t
 }
 

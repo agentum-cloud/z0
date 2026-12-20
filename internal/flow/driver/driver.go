@@ -1,7 +1,9 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package z0
+// Package driver is the driver of the flow runs (docs/flow.md, "A run"): the handler z0_flow of the app. Every principal and authority it
+// acts with is the app's to build (Host).
+package driver
 
 import (
 	"bytes"
@@ -28,65 +30,65 @@ import (
 // and writes what it did into the rows, one write at a time through its api. It keeps nothing in memory between deliveries: the rows say
 // where the run is, so a runner that dies or two that meet do no step twice (a send is made again under the same Idempotency-Key).
 
-// tunable is a duration a test may change while the runners of its app go on: atomic, and the default its reader gives when it is zero
+// Tunable is a duration a test may change while the runners of its app go on: atomic, and the default its reader gives when it is zero
 // (Set(0) restores it).
-type tunable struct{ n atomic.Int64 }
+type Tunable struct{ n atomic.Int64 }
 
-func (t *tunable) Set(d time.Duration) { t.n.Store(int64(d)) }
+func (t *Tunable) Set(d time.Duration) { t.n.Store(int64(d)) }
 
-func (t *tunable) Get(def time.Duration) time.Duration {
+func (t *Tunable) Get(def time.Duration) time.Duration {
 	if n := t.n.Load(); n != 0 {
 		return time.Duration(n)
 	}
 	return def
 }
 
-// flowTuning is the test seams of the driver, part of the app's (tuning). Each is atomic (a test sets it while the runners of its app read it),
+// Tuning is the test seams of the driver, part of the app's (the root's tuning). Each is atomic (a test sets it while the runners of its app read it),
 // and the zero value of each is the default.
-type flowTuning struct {
+type Tuning struct {
 	// FlowPoll is how long until what could not be answered now is asked again: 10 seconds.
-	FlowPoll tunable
+	FlowPoll Tunable
 	// FlowWaitPoll, when above zero, is P of a wait (the setting's lowest is ten seconds).
-	FlowWaitPoll tunable
+	FlowWaitPoll Tunable
 	// FlowKeyWindow is W, how long the receiving app remembers an Idempotency-Key (24 hours) less a margin, 23 hours: a step is sent again only
 	// while now + L < its first send + W, on the database's clock (fl.Sending).
-	FlowKeyWindow tunable
+	FlowKeyWindow Tunable
 	// FlowSendDeadline is how long one send of a call may take, from the committed instant of that send: 30 seconds. L is twice it.
-	FlowSendDeadline tunable
+	FlowSendDeadline Tunable
 	// FlowTap wraps the api the driver writes through; nil is no wrapper.
 	FlowTap atomic.Pointer[func(http.Handler) http.Handler]
 	// FlowStopped says the handler of the runs drives nothing: the test writes the rows of a run itself.
 	FlowStopped atomic.Bool
 }
 
-func (t *flowTuning) Poll() time.Duration     { return t.FlowPoll.Get(10 * time.Second) }
-func (t *flowTuning) WaitPoll() time.Duration { return t.FlowWaitPoll.Get(0) }
+func (t *Tuning) Poll() time.Duration     { return t.FlowPoll.Get(10 * time.Second) }
+func (t *Tuning) WaitPoll() time.Duration { return t.FlowWaitPoll.Get(0) }
 
 // Sending is the clock of a call's send that the Hook of a step reads: W and the deadline of one send.
-func (t *flowTuning) Sending() fl.Sending {
+func (t *Tuning) Sending() fl.Sending {
 	return fl.Sending{Window: t.FlowKeyWindow.Get(23 * time.Hour), Deadline: t.FlowSendDeadline.Get(30 * time.Second)}
 }
 
 // Tapped is api as the driver writes through it, wrapped by the test's tap when there is one.
-func (e *flowEngine) Tapped(api http.Handler) http.Handler {
+func (e *Engine) Tapped(api http.Handler) http.Handler {
 	if f := e.Tune.FlowTap.Load(); f != nil {
 		return (*f)(api)
 	}
 	return api
 }
 
-// flowEngine is the driver as the app holds it: the catalogue of its operations, set at assembly.
-type flowEngine struct {
+// Engine is the driver as the app holds it: the catalogue of its operations, set at assembly.
+type Engine struct {
 	Ops fl.Ops
 	// Clock, when a test sets it on its app's engine, is the Clock the schedules are due by (atomic: the runner of the app reads it).
 	Clock atomic.Pointer[func() time.Time]
-	Tune  *flowTuning // the test seams of the app
-	Host  flowHost    // what the app does for the driver (flow_host.go)
+	Tune  *Tuning // the test seams of the app
+	Host  Host    // what the app does for the driver (the root's flow_host.go)
 }
 
-// flowHost is what the driver asks of the app: every principal and authority it acts with is the app's to build, and so are the reads of the
+// Host is what the driver asks of the app: every principal and authority it acts with is the app's to build, and so are the reads of the
 // app's settings and of the store's isolation. The driver builds none.
-type flowHost struct {
+type Host struct {
 	// AsFlow is ctx with the authority of the flow's account as a trigger's or a date's read is made: no run exists yet, so no run token; via is
 	// the chain the run will have, triggerKey the key it will have.
 	AsFlow func(ctx context.Context, flowID, via, triggerKey string) context.Context
@@ -105,7 +107,7 @@ type flowHost struct {
 
 // now is the instant a schedule is due by: the real clock, or the test's. The waits and the steps of a run read the real clock, and the
 // database's clock still ends a delay (the Hook of a step).
-func (e *flowEngine) now() time.Time {
+func (e *Engine) now() time.Time {
 	if f := e.Clock.Load(); f != nil {
 		return (*f)()
 	}
@@ -113,7 +115,7 @@ func (e *flowEngine) now() time.Time {
 }
 
 // Match is the Match of the engine's handler (flowHandler): the tags of the write r.
-func (e *flowEngine) Match(ctx context.Context, r model.Request) []string {
+func (e *Engine) Match(ctx context.Context, r model.Request) []string {
 	switch {
 	case r.Resource == fl.ResRun && (r.Op == model.OpCreate || fl.Drives(r.Action, r.New)): // a run is driven when it is made, and again when an operator retries, resumes or compensates it, or settles a step as landed
 		return []string{"run"}
@@ -125,7 +127,7 @@ func (e *flowEngine) Match(ctx context.Context, r model.Request) []string {
 			panic(err) // the database's error: the write is run again
 		}
 		if found && fl.Scheduled(v["definition"]) {
-			return []string{flowScheduleTag + ":" + vid}
+			return []string{ScheduleTag + ":" + vid}
 		}
 		return nil
 	case fl.OwnResource(r.Resource):
@@ -142,11 +144,11 @@ func (e *flowEngine) Match(ctx context.Context, r model.Request) []string {
 }
 
 // Deliver is the Func of the engine's handler (flowHandler): the delivery of the event ev through api.
-func (e *flowEngine) Deliver(ctx context.Context, api http.Handler, ev model.Event) error {
+func (e *Engine) Deliver(ctx context.Context, api http.Handler, ev model.Event) error {
 	if e.Tune.FlowStopped.Load() {
 		return nil
 	}
-	run := &flowRunner{Engine: e, Ctx: ctx, API: e.Tapped(api), ID: ev.RecordID}
+	run := &Runner{Engine: e, Ctx: ctx, API: e.Tapped(api), ID: ev.RecordID}
 	if ev.Resource == fl.ResRun {
 		switch {
 		case ev.Action == fl.ActionSettle: // a settle has a row only when its step landed (Match)
@@ -171,7 +173,7 @@ func (e *flowEngine) Deliver(ctx context.Context, api http.Handler, ev model.Eve
 			err = run.due(ev, vid)
 		} else if tag == flowWakeTag {
 			err = run.Wake(ev)
-		} else if vid, ok := strings.CutPrefix(tag, flowScheduleTag+":"); ok && ev.Resource == fl.ResFlow {
+		} else if vid, ok := strings.CutPrefix(tag, ScheduleTag+":"); ok && ev.Resource == fl.ResFlow {
 			err = run.Fire(ev, vid)
 		}
 		if first == nil {
@@ -196,7 +198,7 @@ const flowWakeTag = "wake"
 // waitedFor says a run waits for the record the write touched: one indexed read of flow_waits through the write's own transaction, so a
 // registration that commits alongside the write makes the database abort one of them and the retry sees the other (the wake cannot be lost, and
 // the write that lands before the registration is seen by the registration).
-func (e *flowEngine) waitedFor(ctx context.Context, r model.Request) bool {
+func (e *Engine) waitedFor(ctx context.Context, r model.Request) bool {
 	if r.Op == model.OpGet || r.Op == model.OpList {
 		return false
 	}
@@ -222,7 +224,7 @@ func (e *flowEngine) waitedFor(ctx context.Context, r model.Request) bool {
 // at:<resource>) tags it flowDueTag + its id when the record the write left has a due after the flow's activation, with no judgement of the
 // criteria: they are judged at the due, by the delivery of the row (due, which names FlowAt.due_attempted), which commits with the write or not at all.
 // Law: FlowTrigger.judged_at_write
-func (e *flowEngine) matchTriggers(ctx context.Context, r model.Request) []string {
+func (e *Engine) matchTriggers(ctx context.Context, r model.Request) []string {
 	if r.Op == model.OpGet || r.Op == model.OpList || r.New == nil && r.Op != model.OpDelete {
 		return nil
 	}
@@ -241,9 +243,9 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r model.Request) []strin
 		pointers := make([]any, 0, len(fs))
 		activated := map[string]string{} // the activation of the flow of each version in force
 		for _, f := range fs {
-			if v := flowStr(f, "active_version_id"); v != "" {
+			if v := Str(f, "active_version_id"); v != "" {
 				pointers = append(pointers, v)
-				activated[v] = flowStr(f, fl.ActivatedKey)
+				activated[v] = Str(f, fl.ActivatedKey)
 			}
 		}
 		if len(pointers) == 0 {
@@ -254,7 +256,7 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r model.Request) []strin
 			failed(err)
 		}
 		for _, v := range vs {
-			id := flowStr(v, "id")
+			id := Str(v, "id")
 			if a, isAt := fl.AtOf(v["definition"]); isAt {
 				if dueAfter(a, r, activated[id]) {
 					tags = append(tags, flowDueTag+id)
@@ -293,12 +295,12 @@ func dueAfter(a fl.At, r model.Request, act string) bool {
 // with trigger_key event:version. A second delivery meets the unique key and is done. A run of the flow that is live for the record is no run:
 // one line in the log, and the delivery is done. via is the chain the writer acted through (the tag of the event): the run's starter is the writer,
 // and the accounts behind the writer stay in the run's chain.
-func (r *flowRunner) Trigger(ev model.Event, vid, via string) error {
+func (r *Runner) Trigger(ev model.Event, vid, via string) error {
 	ver, _, ok := r.Get("/flow_versions/" + vid)
 	if !ok {
 		return r.later()
 	}
-	fid := flowStr(ver, "flow_id")
+	fid := Str(ver, "flow_id")
 	flow, _, ok := r.Get("/flows/" + fid)
 	if !ok {
 		return r.later()
@@ -353,27 +355,29 @@ func (r *flowRunner) Trigger(ev model.Event, vid, via string) error {
 	return r.later()
 }
 
-type flowRunner struct {
-	Engine   *flowEngine
-	Ctx context.Context
-	API http.Handler
-	ID  string
+type Runner struct {
+	Engine *Engine
+	Ctx    context.Context
+	API    http.Handler
+	ID     string
 	// wrote is the row the last makeRow made or answer wrote, as the api answered it; nil when that write was not ours (another runner was first)
 	// or none was made. The item loop of an each reads it instead of every row of the run again.
 	wrote map[string]any
 }
 
-func flowStr(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+func Str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 
 // wall is the real clock of a run's waits and steps: a schedule test moves the engine's now, never this.
 func wall() time.Time { return time.Now() }
 
-// stepInstant is the instant a step is decided at, as its row keeps it (fl.DecidedAtKey, to the microsecond of the column): the drive that decides it
+// StepInstant is the instant a step is decided at, as its row keeps it (fl.DecidedAtKey, to the microsecond of the column): the drive that decides it
 // reads the very instant every later drive reads back.
-func stepInstant() time.Time { return wall().Truncate(time.Microsecond) }
+func StepInstant() time.Time { return wall().Truncate(time.Microsecond) }
 
 // later is the retry of what could not be answered now: one poll of the app away.
-func (r *flowRunner) later() error { return &outbox.WaitError{At: time.Now().Add(r.Engine.Tune.Poll())} }
+func (r *Runner) later() error {
+	return &outbox.WaitError{At: time.Now().Add(r.Engine.Tune.Poll())}
+}
 
 // contended says the answer of a create of a run is the contention of its write budget (a 409 coded contention: the create could not be serialized and
 // made nothing), which is made again, where every other 409 says the run is there (its trigger_key, or a live run of the flow for the record).
@@ -382,7 +386,7 @@ func contended(code int, m map[string]any) bool {
 }
 
 // Do is one call through api: the status, the answer and its ETag.
-func (r *flowRunner) Do(ctx context.Context, method, path string, body any, hdr ...string) (int, map[string]any, string) {
+func (r *Runner) Do(ctx context.Context, method, path string, body any, hdr ...string) (int, map[string]any, string) {
 	var rd *bytes.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -410,13 +414,13 @@ func (r *flowRunner) Do(ctx context.Context, method, path string, body any, hdr 
 	return w.Code, m, w.Header().Get("ETag")
 }
 
-func (r *flowRunner) Get(path string) (map[string]any, string, bool) {
+func (r *Runner) Get(path string) (map[string]any, string, bool) {
 	code, m, tag := r.Do(r.Ctx, "GET", path, nil)
 	return m, tag, code == 200
 }
 
 // rows are the steps of the run by node: the latest try of each.
-func (r *flowRunner) rows() (map[string]map[string]any, bool) {
+func (r *Runner) rows() (map[string]map[string]any, bool) {
 	out := map[string]map[string]any{}
 	for cursor := ""; ; { // every page: the rows grow with each retry and each undo, and a list cut short is never acted on
 		page, _, ok := r.Get("/flow_steps?limit=200&flow_run_id=" + url.QueryEscape(r.ID) + "&cursor=" + url.QueryEscape(cursor))
@@ -426,11 +430,11 @@ func (r *flowRunner) rows() (map[string]map[string]any, bool) {
 		items, _ := page["items"].([]any)
 		for _, x := range items {
 			m, _ := x.(map[string]any)
-			if n := flowStr(m, "node"); m != nil && (out[n] == nil || tryOf(m) > tryOf(out[n])) {
+			if n := Str(m, "node"); m != nil && (out[n] == nil || tryOf(m) > tryOf(out[n])) {
 				out[n] = m
 			}
 		}
-		if cursor = flowStr(page, "next"); cursor == "" {
+		if cursor = Str(page, "next"); cursor == "" {
 			return out, true
 		}
 	}
@@ -445,7 +449,7 @@ func tryOf(m map[string]any) int {
 // DriveSafe is drive as one delivery of one run: a panic, or an error that no waiting mends (a refusal of the api that will be the same again), is
 // this run's alone. The run is made an incident in a write of its own and the delivery is done, so the runs of the other deliveries go on, and
 // this one is not delivered again and again to the same end.
-func (r *flowRunner) DriveSafe() (err error) {
+func (r *Runner) DriveSafe() (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			slog.Error("flow: the driver panicked for a run", "run", r.ID, "panic_type", fmt.Sprintf("%T", p)) // the type, never the value: it may hold the app's data
@@ -468,13 +472,13 @@ func (r *flowRunner) DriveSafe() (err error) {
 // compensated or terminated it) is that move's; a retry refused (another step of the run is still unknown) or not let through by the rows leaves the
 // run an incident, for a person's retry. A driver that stops before its move leaves the same: the step completed, the run an incident.
 // Law: FlowSettle.settle_landed_continues
-func (r *flowRunner) settled(ev model.Event) error {
+func (r *Runner) settled(ev model.Event) error {
 	run, tag, ok := r.Get("/flow_runs/" + r.ID)
 	if !ok {
 		return r.later()
 	}
 	n, _ := run["version"].(json.Number)
-	if v, _ := n.Int64(); flowStr(run, "status") != fl.RunIncident || v != ev.Version {
+	if v, _ := n.Int64(); Str(run, "status") != fl.RunIncident || v != ev.Version {
 		return nil
 	}
 	switch code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_runs/"+r.ID, map[string]any{"status": fl.RunRunning}, "If-Match", tag); {
@@ -490,19 +494,19 @@ func (r *flowRunner) settled(ev model.Event) error {
 
 // stuck makes the run an incident for why at the step node when it still runs, with the version it reads now; a run that is not running any longer
 // is left as it is.
-func (r *flowRunner) stuck(why, node string) error {
+func (r *Runner) stuck(why, node string) error {
 	run, tag, ok := r.Get("/flow_runs/" + r.ID)
 	if !ok {
 		return r.later()
 	}
-	if status := flowStr(run, "status"); status != fl.RunRunning && status != fl.RunCompensating {
+	if status := Str(run, "status"); status != fl.RunRunning && status != fl.RunCompensating {
 		return nil
 	}
 	return r.incident(tag, why, node)
 }
 
 // Drive does the steps of the run, one after another, until it ends, must wait (RetryAt) or is no longer running.
-func (r *flowRunner) Drive() error {
+func (r *Runner) Drive() error {
 	for range 1000 {
 		if r.Ctx.Err() != nil {
 			return &outbox.WaitError{At: wall()}
@@ -511,14 +515,14 @@ func (r *flowRunner) Drive() error {
 		if !ok {
 			return r.later()
 		}
-		status := flowStr(run, "status")
+		status := Str(run, "status")
 		if status != fl.RunRunning && status != fl.RunCompensating {
 			return nil // ended, paused or an incident: a move of a person wakes it again
 		}
-		if len(model.ViaIDs(chainOf(run))) > fl.MaxChain { // flows that start one another with no end stop here
+		if len(model.ViaIDs(ChainOf(run))) > fl.MaxChain { // flows that start one another with no end stop here
 			return r.incident(tag, fl.WhyChain, "")
 		}
-		ver, _, ok := r.Get("/flow_versions/" + flowStr(run, "flow_version_id"))
+		ver, _, ok := r.Get("/flow_versions/" + Str(run, "flow_version_id"))
 		if !ok {
 			return r.later()
 		}
@@ -542,15 +546,15 @@ func (r *flowRunner) Drive() error {
 	return &outbox.WaitError{At: wall()}
 }
 
-// whyText is why as the run keeps it: the first 40 bytes, cut at a rune and never in the middle of one.
-func whyText(why string) string { return strings.ToValidUTF8(why[:min(len(why), 40)], "") }
+// WhyText is why as the run keeps it: the first 40 bytes, cut at a rune and never in the middle of one.
+func WhyText(why string) string { return strings.ToValidUTF8(why[:min(len(why), 40)], "") }
 
 // Settle moves the run to status, with the version of the run it read: a run a person moved meanwhile is read again. An incident also writes why
 // (the code, at most 40 characters) and the step it stopped at (none, for a fault of the driver).
-func (r *flowRunner) Settle(tag, status, node, why string) error {
+func (r *Runner) Settle(tag, status, node, why string) error {
 	body := map[string]any{"status": status}
 	if why != "" {
-		body["why"] = whyText(why)
+		body["why"] = WhyText(why)
 		if node != "" {
 			body["node"] = node
 		}
@@ -570,7 +574,7 @@ func (r *flowRunner) Settle(tag, status, node, why string) error {
 
 // incident moves the run to incident for a reason (a code: fl.Why*, or the code of the step's refused call), writes it on the run with the step, and
 // says it in the log.
-func (r *flowRunner) incident(tag, why, step string) error {
+func (r *Runner) incident(tag, why, step string) error {
 	slog.Warn("flow: the run is an incident", "run", r.ID, "why", why, "step", step)
 	return r.Settle(tag, fl.RunIncident, step, why)
 }
@@ -586,7 +590,7 @@ func outcomeOf(row map[string]any, k string) map[string]any {
 // run's incident), and never one whose outcome is unknown, whatever its try: its call may have landed, and the next try is sent under the next key.
 // Law: FlowSettle.move_needs_nothing_landed
 func remade(row map[string]any, try int) bool {
-	return tryOf(row) < try && flowStr(outcomeOf(row, "no"), "code") != fl.OutcomeUnknown
+	return tryOf(row) < try && Str(outcomeOf(row, "no"), "code") != fl.OutcomeUnknown
 }
 
 // advance does the next step of the run; it answers whether the rows changed so that they are read again. The steps go in order, each decided
@@ -594,13 +598,13 @@ func remade(row map[string]any, try int) bool {
 // answer it gave whatever the clock of this drive; a step with no row is judged on `when` at a new instant (a row that exists is never judged
 // again), then called or delayed; a wait judges its `when` when it registers, and never while its row stands (wait).
 // Law: FlowSteps.redrive_extends
-func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
+func (r *Runner) advance(run map[string]any, tag string, def any, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
 	in, _ := run["input"].(map[string]any)
 	rd := fl.Reading{Input: in, Done: map[string]map[string]any{}}
 	try := tryOf(run) // the try of every row made now: an operator's retry makes it higher than the try of a row that failed before it
 	for _, s := range steps {
 		row := rows[s.ID]
-		if flowStr(row, "status") == fl.StepSkipped {
+		if Str(row, "status") == fl.StepSkipped {
 			continue
 		}
 		if out, ok := fl.Kept(s, row); ok {
@@ -620,16 +624,16 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 			return r.each(run, tag, def, steps, s, rows, rd)
 		}
 		retried := false
-		if flowStr(row, "status") == fl.StepFailed { // a refusal the step kept and did not list, or the end of a wait: the run stops, the steps stay
+		if Str(row, "status") == fl.StepFailed { // a refusal the step kept and did not list, or the end of a wait: the run stops, the steps stay
 			if !remade(row, try) {
-				return false, r.incident(tag, cmp.Or(flowStr(outcomeOf(row, "no"), "code"), fl.WhyCall), s.ID)
+				return false, r.incident(tag, cmp.Or(Str(outcomeOf(row, "no"), "code"), fl.WhyCall), s.ID)
 			}
 			row, retried = nil, true
 		}
 		if s.Wait != nil {
 			return r.wait(tag, def, steps, s, rd, try, retried)
 		}
-		at := stepInstant()
+		at := StepInstant()
 		if s.When != nil && row == nil && !retried { // a row that is there decides: it was made when `when` was TRUE, and is never judged again
 			switch t, err := fl.Judge(s.When, at, r.Engine.Ops.FoldOf(def), r.Engine.Ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
@@ -648,7 +652,7 @@ func (r *flowRunner) advance(run map[string]any, tag string, def any, steps []fl
 
 // Skip makes the row of a step whose `when` is FALSE at at, already skipped: one write, so that no crash leaves an active row for a step that was
 // skipped (the replay would find the row and send).
-func (r *flowRunner) Skip(s fl.Step, try int, at time.Time) (bool, error) {
+func (r *Runner) Skip(s fl.Step, try int, at time.Time) (bool, error) {
 	b := stepBody(r.ID, s, try, "", at)
 	b["status"], b["outcome"] = fl.StepSkipped, map[string]any{"skipped": map[string]any{}}
 	return r.MakeRow(b)
@@ -659,13 +663,13 @@ func (r *flowRunner) Skip(s fl.Step, try int, at time.Time) (bool, error) {
 // outcome_unknown: that call may have landed) makes the run an incident outcome_unknown at the node, for a person to settle; the row is not made. A
 // row refused because another drive registered a wait of the try (decided) is no fault: the rows changed, and the next read follows the wait.
 // Law: FlowSettle.move_needs_nothing_landed
-func (r *flowRunner) MakeRow(b map[string]any) (bool, error) {
+func (r *Runner) MakeRow(b map[string]any) (bool, error) {
 	code, m, tag := r.Do(r.Ctx, "POST", "/flow_steps", b)
 	switch {
 	case code == http.StatusCreated:
 		r.wrote = m
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.OutcomeUnknown):
-		return false, r.stuck(fl.OutcomeUnknown, flowStr(b, "node"))
+		return false, r.stuck(fl.OutcomeUnknown, Str(b, "node"))
 	case overtaken(code, m): // a wait of the try decides it: read the rows again
 		return true, nil
 	}
@@ -681,7 +685,7 @@ func overtaken(code int, m map[string]any) bool {
 
 // bookkeeping says what an answer of the api to a write of a row means for the delivery: the rows changed (201, or 409 and 412 where another
 // runner was first), or it fails (a refusal that no waiting mends) or waits.
-func (r *flowRunner) bookkeeping(code int) (again bool, err error) {
+func (r *Runner) bookkeeping(code int) (again bool, err error) {
 	switch {
 	case code == 200 || code == 201 || code == 409 || code == 412:
 		return true, nil
@@ -702,11 +706,11 @@ func stepBody(run string, s fl.Step, try int, ifMatch string, at time.Time) map[
 
 // delay makes the row of a delay step the first time the step is reached, and ends it when the instant of the row plus the delay has come: the
 // row is the timer, so a runner that starts later counts from the first one's instant.
-func (r *flowRunner) delay(s fl.Step, row map[string]any, try int, at time.Time) (bool, error) {
+func (r *Runner) delay(s fl.Step, row map[string]any, try int, at time.Time) (bool, error) {
 	if row == nil {
 		return r.MakeRow(stepBody(r.ID, s, try, "", at))
 	}
-	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
+	made, _ := time.Parse(time.RFC3339Nano, Str(row, "created_at"))
 	if due := made.Add(s.Delay); wall().Before(due) {
 		return false, &outbox.WaitError{At: due}
 	}
@@ -714,20 +718,20 @@ func (r *flowRunner) delay(s fl.Step, row map[string]any, try int, at time.Time)
 }
 
 // answer writes the answer of a step once, with the version of the row it reads now.
-func (r *flowRunner) answer(row map[string]any, status string, outcome map[string]any, due time.Time) (bool, error) {
-	cur, tag, ok := r.Get("/flow_steps/" + flowStr(row, "id"))
+func (r *Runner) answer(row map[string]any, status string, outcome map[string]any, due time.Time) (bool, error) {
+	cur, tag, ok := r.Get("/flow_steps/" + Str(row, "id"))
 	if !ok {
 		return false, r.later()
 	}
 	if cur["outcome"] != nil {
 		return true, nil // another runner wrote it
 	}
-	code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{"status": status, "outcome": outcome}, "If-Match", tag)
+	code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_steps/"+Str(row, "id"), map[string]any{"status": status, "outcome": outcome}, "If-Match", tag)
 	if code == http.StatusOK {
 		r.wrote = m
 	}
 	if code == 422 { // another runner answered after the read above: the rule of the step (answered) speaks before the version does
-		if now, _, ok := r.Get("/flow_steps/" + flowStr(row, "id")); ok && now["outcome"] != nil {
+		if now, _, ok := r.Get("/flow_steps/" + Str(row, "id")); ok && now["outcome"] != nil {
 			return true, nil
 		}
 	}
@@ -743,7 +747,7 @@ func (r *flowRunner) answer(row map[string]any, status string, outcome map[strin
 // like any refused call, and nothing was sent. The values are bound at the instant the step is decided at: at for a step with no row, which the
 // row keeps, and the row's own for a step that has one, so every send carries the body the rules judged.
 // Law: FlowSteps.redrive_same_body
-func (r *flowRunner) call(run map[string]any, tag string, def any, steps []fl.Step, s fl.Step, row map[string]any, rd fl.Reading, at time.Time) (bool, error) {
+func (r *Runner) call(run map[string]any, tag string, def any, steps []fl.Step, s fl.Step, row map[string]any, rd fl.Reading, at time.Time) (bool, error) {
 	if row != nil {
 		at = fl.DecidedAt(row)
 	}
@@ -763,10 +767,10 @@ func (r *flowRunner) call(run map[string]any, tag string, def any, steps []fl.St
 		*v = bound
 	}
 	kind, node := keyOf(s)
-	as := r.Engine.Host.AsCall(context.WithoutCancel(r.Ctx), run, kind, node, flowStr(row, "id"))
+	as := r.Engine.Host.AsCall(context.WithoutCancel(r.Ctx), run, kind, node, Str(row, "id"))
 	id, _ := s.Parameters["id"].(string)
 	record := "/" + res.Plural + "/" + url.PathEscape(id)
-	ifMatch, try := flowStr(row, "if_match"), tryOf(run)
+	ifMatch, try := Str(row, "if_match"), tryOf(run)
 	if row == nil {
 		var old map[string]any
 		if id != "" {
@@ -804,8 +808,8 @@ func (r *flowRunner) call(run map[string]any, tag string, def any, steps []fl.St
 // the database's clock, or, past the window of the key, answers the step outcome_unknown in that same write. It answers the row as recorded, or nil
 // when nothing is Sent now (again says the rows changed).
 // Law: FlowSettle.unsent_has_no_effect
-func (r *flowRunner) Sent(row map[string]any) (map[string]any, bool, error) {
-	cur, tag, ok := r.Get("/flow_steps/" + flowStr(row, "id"))
+func (r *Runner) Sent(row map[string]any) (map[string]any, bool, error) {
+	cur, tag, ok := r.Get("/flow_steps/" + Str(row, "id"))
 	switch {
 	case !ok:
 		return nil, false, r.later()
@@ -814,7 +818,7 @@ func (r *flowRunner) Sent(row map[string]any) (map[string]any, bool, error) {
 	}
 	n, _ := cur[fl.SendsKey].(json.Number)
 	sends, _ := n.Int64()
-	code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{fl.SendsKey: sends + 1}, "If-Match", tag)
+	code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_steps/"+Str(row, "id"), map[string]any{fl.SendsKey: sends + 1}, "If-Match", tag)
 	switch {
 	case code == http.StatusOK && m["outcome"] != nil: // past the window: unknown, a person settles it
 		r.wrote = m
@@ -825,7 +829,7 @@ func (r *flowRunner) Sent(row map[string]any) (map[string]any, bool, error) {
 	case overtaken(code, m): // another drive recorded a send after the read above: read the rows again, and send from the fresh row
 		return nil, true, nil
 	case code == http.StatusUnprocessableEntity: // another runner answered after the read above: the rule of the step (answered) speaks before the version does
-		if now, _, ok := r.Get("/flow_steps/" + flowStr(row, "id")); ok && now["outcome"] != nil {
+		if now, _, ok := r.Get("/flow_steps/" + Str(row, "id")); ok && now["outcome"] != nil {
 			return nil, true, nil
 		}
 	}
@@ -834,7 +838,7 @@ func (r *flowRunner) Sent(row map[string]any) (map[string]any, bool, error) {
 }
 
 // refused makes the row of a step decided at at whose call was refused before it was sent: failed, with the status and the code, in one write.
-func (r *flowRunner) refused(s fl.Step, try, status int, code string, at time.Time) (bool, error) {
+func (r *Runner) refused(s fl.Step, try, status int, code string, at time.Time) (bool, error) {
 	slog.Warn("flow: a call was refused before it was sent", "run", r.ID, "step", s.ID, "code", code)
 	b := stepBody(r.ID, s, try, "", at)
 	b["status"], b["outcome"] = fl.StepFailed, map[string]any{"no": map[string]any{"status": status, "code": code}}
@@ -848,8 +852,8 @@ func (r *flowRunner) refused(s fl.Step, try, status int, code string, at time.Ti
 // database's by more than the deadline cancels every send before it leaves (safe, never live: docs/flow.md, "The sends of a step"). What the step
 // keeps of the answer is its outputs and nothing else.
 // Law: FlowSettle.settle_before_landing_pays_twice
-func (r *flowRunner) send(as context.Context, op model.Operation, res model.Resource, s fl.Step, row map[string]any, id, ifMatch string, try int) (bool, error) {
-	last, _ := time.Parse(time.RFC3339Nano, flowStr(row, fl.LastSentAtKey))
+func (r *Runner) send(as context.Context, op model.Operation, res model.Resource, s fl.Step, row map[string]any, id, ifMatch string, try int) (bool, error) {
+	last, _ := time.Parse(time.RFC3339Nano, Str(row, fl.LastSentAtKey))
 	deadline := r.Engine.Tune.Sending().Deadline
 	ctx, cancel := context.WithTimeout(as, deadline)
 	defer cancel()
@@ -914,14 +918,14 @@ func expected(listed []string, status int, m map[string]any) string {
 	if status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound {
 		return ""
 	}
-	if c := flowStr(m, "code"); slices.Contains(listed, c) {
+	if c := Str(m, "code"); slices.Contains(listed, c) {
 		return c
 	}
 	faults, _ := m["errors"].([]any)
 	first := ""
 	for _, x := range faults {
 		e, _ := x.(map[string]any)
-		c := flowStr(e, "code")
+		c := Str(e, "code")
 		if !slices.Contains(listed, c) {
 			return ""
 		}

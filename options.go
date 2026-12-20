@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	dec "github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
@@ -48,7 +49,7 @@ type config struct {
 	storages       int                           // how many plugins gave one (a second is refused)
 	decisions      dec.Options                   // WithSeed, WithLoginMethods
 	judge          *dec.Judge                    // core's judge, set at assembly
-	flow           *flowEngine                   // the driver of the runs, set by newConfig; its catalogue is set at assembly
+	flow           *driver.Engine                // the driver of the runs, set by newConfig; its catalogue is set at assembly
 	decisionsErr   error                         // a login method WithLoginMethods refuses
 	marks          []*handlerMark                // WithHandler, in the order given: the name and the needs of each; checked by config.check
 	starts         []func(context.Context) error // WithStart, in the order given

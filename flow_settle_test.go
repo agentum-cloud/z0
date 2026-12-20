@@ -17,6 +17,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -96,7 +97,7 @@ func (w *flowWorld) settle(run, claim string) (int, map[string]any) {
 // landedAfter waits until no request of the row can land: its last send + L, on the database's clock, which is this host's.
 func landedAfter(t *testing.T, row map[string]any) {
 	t.Helper()
-	last, err := time.Parse(time.RFC3339Nano, flowStr(row, fl.LastSentAtKey))
+	last, err := time.Parse(time.RFC3339Nano, driver.Str(row, fl.LastSentAtKey))
 	if err != nil {
 		t.Fatalf("the row has no last send: %v", row)
 	}
@@ -350,7 +351,7 @@ func (w *flowWorld) sqlMove(run, status string, try int) {
 
 // driveNow drives the run once, through the test's tap, as a delivery would.
 func (w *flowWorld) driveNow(run string) error {
-	return (&flowRunner{Engine: w.app.flow, Ctx: w.app.carry(w.t.Context()), API: w.app.flow.Tapped(w.app.engineAPI), ID: run}).Drive()
+	return (&driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(w.t.Context()), API: w.app.flow.Tapped(w.app.engineAPI), ID: run}).Drive()
 }
 
 // TestAnUnknownUndoIsSettledLanded (FlowSettle compensate_unknown_pays_twice, move_needs_nothing_landed): the
@@ -458,7 +459,7 @@ func TestAMoveNeverReopensASentTry(t *testing.T) {
 			}
 		}
 		w.sqlMove(run, fl.RunRunning, 2)
-		r := &flowRunner{Engine: w.app.flow, Ctx: engine, API: w.app.engineAPI, ID: run}
+		r := &driver.Runner{Engine: w.app.flow, Ctx: engine, API: w.app.engineAPI, ID: run}
 		if again, err := r.MakeRow(map[string]any{"flow_run_id": run, "node": "mk", "try": 2, "status": fl.StepActive, fl.DecidedAtKey: model.TimeText(time.Now())}); again || err != nil {
 			t.Fatalf("the row of try 2: %v %v", again, err)
 		}
@@ -505,8 +506,8 @@ func TestATryFencesItsCall(t *testing.T) {
 			t.Fatalf("retry: %d %v", code, m)
 		}
 		eventually(t, "the run holds", func() bool { return len(w.stepRows(run, "hold")) == 1 })
-		fid := flowStr(w.run(run), "flow_id")
-		other := w.start(fid, flowStr(w.run(run), "flow_version_id"), "bob", recB, "k2")
+		fid := driver.Str(w.run(run), "flow_id")
+		other := w.start(fid, driver.Str(w.run(run), "flow_version_id"), "bob", recB, "k2")
 		eventually(t, "the other run holds", func() bool { return len(w.stepRows(other, "hold")) == 1 })
 		rows := w.stepRows(run, "mk")
 		if len(rows) != 2 || codeOf(rows[0]) != fl.NotLanded || rows[1]["status"] != fl.StepCompleted {
@@ -523,8 +524,8 @@ func TestATryFencesItsCall(t *testing.T) {
 		for i, c := range []struct {
 			name, run, node, row string
 		}{
-			{"the try settled not landed", run, "mk", flowStr(rows[0], "id")},
-			{"the try answered", run, "mk", flowStr(rows[1], "id")},
+			{"the try settled not landed", run, "mk", driver.Str(rows[0], "id")},
+			{"the try answered", run, "mk", driver.Str(rows[1], "id")},
 			{"another node's row", run, "yy", zz},
 			{"another run's row", other, "zz", zz},
 		} {

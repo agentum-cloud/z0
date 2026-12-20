@@ -13,6 +13,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
@@ -42,7 +43,7 @@ func (w *flowWorld) scheduled(name, def string) (fid, vid string, began time.Tim
 func (w *flowWorld) scanOf(fid string) map[string]any {
 	w.t.Helper()
 	_, f := w.call("GET", "/flows/"+fid, "")
-	_, page := w.call("GET", "/flow_scans?flow_version_id="+flowStr(f, "active_version_id"), "")
+	_, page := w.call("GET", "/flow_scans?flow_version_id="+driver.Str(f, "active_version_id"), "")
 	items, _ := page["items"].([]any)
 	if len(items) == 0 {
 		return nil
@@ -56,7 +57,7 @@ func (w *flowWorld) cursorOf(fid string) (c time.Time) {
 	w.t.Helper()
 	eventually(w.t, "the cursor of the scan is set", func() bool {
 		var err error
-		c, err = time.Parse(time.RFC3339Nano, flowStr(w.scanOf(fid), fl.CursorKey))
+		c, err = time.Parse(time.RFC3339Nano, driver.Str(w.scanOf(fid), fl.CursorKey))
 		return err == nil
 	})
 	return c
@@ -65,12 +66,12 @@ func (w *flowWorld) cursorOf(fid string) (c time.Time) {
 // rewind puts the cursor of the scan of the version back, as the engine alone may: what a runner sees that read the row before another moved the cursor.
 func (w *flowWorld) rewind(vid string, to time.Time) {
 	w.t.Helper()
-	r := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(w.t.Context()), API: w.app.engineAPI}
+	r := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(w.t.Context()), API: w.app.engineAPI}
 	row, tag, found, ok := r.ScanRow(vid)
 	if !ok || !found {
 		w.t.Fatalf("the scan of the version %s cannot be read (found %v)", vid, found)
 	}
-	if code, _, b := r.Do(r.Ctx, "PATCH", "/flow_scans/"+flowStr(row, "id"), map[string]any{fl.CursorKey: to.UTC().Format(time.RFC3339Nano)}, "If-Match", tag); code != 200 {
+	if code, _, b := r.Do(r.Ctx, "PATCH", "/flow_scans/"+driver.Str(row, "id"), map[string]any{fl.CursorKey: to.UTC().Format(time.RFC3339Nano)}, "If-Match", tag); code != 200 {
 		w.t.Fatalf("rewind: %d %v", code, b)
 	}
 }
@@ -126,7 +127,7 @@ func TestScheduleTwoRunnersOneRun(t *testing.T) {
 		if len(got) != 1 || got[0]["trigger_key"] != scheduleKey(fid, last) || got[0]["flow_version_id"] != vid {
 			t.Fatalf("runs %v, want one for %s", w.keys(fid), last)
 		}
-		if due, _ := time.Parse(time.RFC3339Nano, flowStr(got[0], "due_at")); !due.Equal(last) {
+		if due, _ := time.Parse(time.RFC3339Nano, driver.Str(got[0], "due_at")); !due.Equal(last) {
 			t.Errorf("the run keeps the instant %v, want %s", got[0]["due_at"], last)
 		}
 	})
@@ -293,7 +294,7 @@ func TestAScheduleIsTheFlows(t *testing.T) {
 				w := newFlowWorld(t, mk)
 				fid, a, _ := w.scheduled("handover", hourly)
 				w.setNow(time.Now().Add(-4 * time.Hour)) // no delivery of the runner fires while the test moves the versions
-				if got := w.startOf(fid); got != flowStr(w.callFlow(fid), fl.ActivatedKey) {
+				if got := w.startOf(fid); got != driver.Str(w.callFlow(fid), fl.ActivatedKey) {
 					t.Fatalf("the start %v is not the first activation", got)
 				}
 				began := time.Now().Add(-3 * time.Hour)
@@ -304,7 +305,7 @@ func TestAScheduleIsTheFlows(t *testing.T) {
 					t.Fatalf("after B the start is %v", w.startOf(fid))
 				}
 				w.activateVersion(a)
-				if got := w.startOf(fid); c.runs == 0 && got != flowStr(w.callFlow(fid), fl.ActivatedKey) {
+				if got := w.startOf(fid); c.runs == 0 && got != driver.Str(w.callFlow(fid), fl.ActivatedKey) {
 					t.Fatalf("A over none: the start %v is not its activation", got)
 				}
 				now := time.Now()
@@ -374,8 +375,8 @@ func TestAnEndedScheduleLeavesItsTask(t *testing.T) {
 				if len(tasks) != 1 {
 					t.Fatalf("tasks %v, want one", tasks)
 				}
-				due, _ := time.Parse(time.RFC3339Nano, flowStr(tasks[0], fl.DueKey))
-				start, _ := time.Parse(time.RFC3339Nano, flowStr(tasks[0], fl.ScheduleStartKey))
+				due, _ := time.Parse(time.RFC3339Nano, driver.Str(tasks[0], fl.DueKey))
+				start, _ := time.Parse(time.RFC3339Nano, driver.Str(tasks[0], fl.ScheduleStartKey))
 				if !due.Equal(want) || !start.Equal(began.Truncate(time.Microsecond)) {
 					t.Fatalf("the task %v, want one naming %s of the schedule begun %s", tasks[0], want, began)
 				}
@@ -387,7 +388,7 @@ func TestAnEndedScheduleLeavesItsTask(t *testing.T) {
 				if runs := w.keys(fid); !slices.Equal(runs, wantRuns) {
 					t.Fatalf("runs %v, want %v", runs, wantRuns)
 				}
-				id := flowStr(tasks[0], "id")
+				id := driver.Str(tasks[0], "id")
 				if code, m := w.call("POST", "/flow_tasks", `{"flow_id":"`+fid+`","schedule_started_at":"2020-01-01T00:00:00Z","due_at":"2020-01-01T01:00:00Z"}`); code != 422 {
 					t.Errorf("a client made a task: %d %v", code, m)
 				}
@@ -509,7 +510,7 @@ func faultsOf(m map[string]any) []string {
 	list, _ := m["errors"].([]any)
 	for _, x := range list {
 		e, _ := x.(map[string]any)
-		out = append(out, flowStr(e, "field")+" "+flowStr(e, "code"))
+		out = append(out, driver.Str(e, "field")+" "+driver.Str(e, "code"))
 	}
 	return out
 }
@@ -588,14 +589,14 @@ func TestTheCursorIsTheEnginesAlone(t *testing.T) {
 			t.Errorf("a client made a scan row: %d %v", code, m)
 		}
 		row := w.scanOf(fid)
-		path := "/flow_scans/" + flowStr(row, "id")
+		path := "/flow_scans/" + driver.Str(row, "id")
 		for _, k := range []string{fl.CursorKey, fl.ReachKey} {
 			code, _, b := hdo(t, "PATCH", w.base+path, `{"`+k+`":"`+early+`"}`, "If-Match", w.etag(path), "Content-Type", "application/merge-patch+json")
 			if code < 400 || code >= 500 {
 				t.Errorf("a client wrote %s: %d %s", k, code, b)
 			}
 		}
-		if got := w.scanOf(fid); flowStr(got, fl.CursorKey) != flowStr(row, fl.CursorKey) || flowStr(got, fl.ReachKey) != flowStr(row, fl.ReachKey) {
+		if got := w.scanOf(fid); driver.Str(got, fl.CursorKey) != driver.Str(row, fl.CursorKey) || driver.Str(got, fl.ReachKey) != driver.Str(row, fl.ReachKey) {
 			t.Errorf("the scan row changed: %v, was %v", got, row)
 		}
 	})

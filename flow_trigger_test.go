@@ -14,6 +14,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -123,7 +124,7 @@ func TestOneEventOneRun(t *testing.T) {
 			t.Errorf("input %v", runs[0]["input"])
 		}
 		ev := Event{ID: "evt-1", Resource: "refund", RecordID: rec, Op: OpCreate, Actor: "ann"}
-		r := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI}
+		r := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI}
 		for range 2 {
 			if err := r.Trigger(ev, vid, ""); err != nil {
 				t.Fatal(err)
@@ -309,7 +310,7 @@ func TestManualStartInputIsASnapshot(t *testing.T) {
 		w.quiet() // both rows delivered as nothing, so the runner cannot meet the manual drive below on the key
 		tuneOf(t).FlowStopped.Store(false)
 		run := m["id"].(string)
-		if err := (&flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}).Drive(); err != nil {
+		if err := (&driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}).Drive(); err != nil {
 			t.Fatal(err)
 		}
 		if in, _ := w.run(run)["input"].(map[string]any); in["amount"] != float64(7) {

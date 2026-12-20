@@ -9,6 +9,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 )
 
 // RT98: the version in force of a flow is the pointer of the flow (active_version_id), written by its activate action alone. The flow engine reads
@@ -27,7 +28,7 @@ func (w *flowWorld) point(fid, vid string) {
 func (w *flowWorld) stampOf(fid string) time.Time {
 	w.t.Helper()
 	_, f := w.call("GET", "/flows/"+fid, "")
-	at, err := time.Parse(time.RFC3339Nano, flowStr(f, fl.ActivatedKey))
+	at, err := time.Parse(time.RFC3339Nano, driver.Str(f, fl.ActivatedKey))
 	if err != nil {
 		w.t.Fatalf("the flow %s has no activated_at: %v", fid, f)
 	}
@@ -37,7 +38,7 @@ func (w *flowWorld) stampOf(fid string) time.Time {
 // deliverRow is the delivery of the row the activation made at `at` left for the version vid of the flow, as a runner makes it.
 func (w *flowWorld) deliverRow(fid, vid string, at time.Time) error {
 	w.t.Helper()
-	r := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(w.t.Context()), API: w.app.engineAPI}
+	r := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(w.t.Context()), API: w.app.engineAPI}
 	return r.Fire(Event{RecordID: fid, At: at}, vid)
 }
 
@@ -45,7 +46,7 @@ func (w *flowWorld) deliverRow(fid, vid string, at time.Time) error {
 func versionsOf(runs []map[string]any) map[string]string {
 	out := map[string]string{}
 	for _, r := range runs {
-		out[flowStr(r, "record_id")] = flowStr(r, "flow_version_id")
+		out[driver.Str(r, "record_id")] = driver.Str(r, "flow_version_id")
 	}
 	return out
 }
@@ -151,7 +152,7 @@ func TestAManualStartNamesTheVersionInForce(t *testing.T) {
 // scheduleRows counts the rows of the outbox that the activations of the version left for its schedule (handler z0_flow, tag schedule:<vid>).
 func (w *flowWorld) scheduleRows(vid string) (n int) {
 	w.t.Helper()
-	if err := w.pool.QueryRow(w.t.Context(), `SELECT count(*) FROM z0_outbox WHERE handler = $1 AND $2 = ANY(tags)`, fl.HandlerName, flowScheduleTag+":"+vid).Scan(&n); err != nil {
+	if err := w.pool.QueryRow(w.t.Context(), `SELECT count(*) FROM z0_outbox WHERE handler = $1 AND $2 = ANY(tags)`, fl.HandlerName, driver.ScheduleTag+":"+vid).Scan(&n); err != nil {
 		w.t.Fatal(err)
 	}
 	return n
@@ -162,7 +163,7 @@ func (w *flowWorld) scheduleRows(vid string) (n int) {
 func (w *flowWorld) driverRuns(fid, vid string, n int) (runs []map[string]any) {
 	w.t.Helper()
 	eventually(w.t, "the runner makes the run of the schedule row", func() bool {
-		_, err := w.pool.Exec(w.t.Context(), `UPDATE z0_outbox SET due_at = now() WHERE handler = $1 AND status = 'pending' AND due_at > now() AND $2 = ANY(tags)`, fl.HandlerName, flowScheduleTag+":"+vid)
+		_, err := w.pool.Exec(w.t.Context(), `UPDATE z0_outbox SET due_at = now() WHERE handler = $1 AND status = 'pending' AND due_at > now() AND $2 = ANY(tags)`, fl.HandlerName, driver.ScheduleTag+":"+vid)
 		runs = w.runsOf(fid, 0)
 		return err == nil && len(runs) >= n
 	})
@@ -228,7 +229,7 @@ func TestAScheduledFlowRunsTheVersionInForce(t *testing.T) {
 		w.setNow(time.Now().Add(5*time.Hour + time.Minute))
 		runs := w.driverRuns(fid, v1, 2) // the older row of v1 is made due too: its activation is not the latest, so it ends
 		w.quiet()
-		if got := versionsOf(runs); len(runs) != 2 || flowStr(runs[0], "flow_version_id") == flowStr(runs[1], "flow_version_id") {
+		if got := versionsOf(runs); len(runs) != 2 || driver.Str(runs[0], "flow_version_id") == driver.Str(runs[1], "flow_version_id") {
 			t.Fatalf("runs %v, want one of v2 and one of v1", got)
 		}
 		for _, row := range []struct {

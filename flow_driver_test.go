@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/pgtest"
 )
@@ -69,7 +70,7 @@ func newFlowWorld(t *testing.T, mk appMaker, extra ...Option) *flowWorld {
 // retry as busy. Every world is built through it (worldOf, pgBoot).
 func pollOf(t *testing.T) {
 	t.Helper()
-	if tuneOf(t).FlowPoll.n.Load() == 0 {
+	if tuneOf(t).FlowPoll.Get(0) == 0 {
 		tuneOf(t).FlowPoll.Set(50 * time.Millisecond)
 		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0) })
 	}
@@ -421,7 +422,7 @@ func TestDelaySurvivesRestart(t *testing.T) {
 		t0 := time.Now()
 		run := w.start(fid, vid, "bob", "", "k1")
 		eventually(t, "the row of the delay", func() bool { return w.steps(run)["wait"] != nil })
-		second := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
+		second := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
 		if err := second.Drive(); err == nil {
 			t.Error("the second runner did not wait")
 		}
@@ -615,8 +616,8 @@ func TestTheKeyWindowEndsInOutcomeUnknown(t *testing.T) {
 		if st["status"] != fl.StepFailed || !strings.Contains(string(b), `"code":"outcome_unknown"`) {
 			t.Fatalf("the step: %v", st)
 		}
-		first, err1 := time.Parse(time.RFC3339Nano, flowStr(st, fl.SentAtKey))
-		last, err2 := time.Parse(time.RFC3339Nano, flowStr(st, fl.LastSentAtKey))
+		first, err1 := time.Parse(time.RFC3339Nano, driver.Str(st, fl.SentAtKey))
+		last, err2 := time.Parse(time.RFC3339Nano, driver.Str(st, fl.LastSentAtKey))
 		mu.Lock()
 		defer mu.Unlock()
 		if len(keys) < 2 || st[fl.SendsKey] != float64(len(keys)) || err1 != nil || err2 != nil || !last.After(first) || last.Add(200*time.Millisecond).After(first.Add(2500*time.Millisecond)) {
@@ -662,7 +663,7 @@ func TestSettleWritesTheWhyCutAtARune(t *testing.T) {
 		fid, vid := w.flow("why", defOf(`{"stepId":"hold","delay":"1h"}`))
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
-		r := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
+		r := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
 		_, tag, ok := r.Get("/flow_runs/" + run)
 		if !ok {
 			t.Fatal("the run is not there")
@@ -685,7 +686,7 @@ func TestWhyIsCutAtARune(t *testing.T) {
 		{strings.Repeat("a", 39) + "đ", strings.Repeat("a", 39)},
 		{strings.Repeat("a", 38) + "đb", strings.Repeat("a", 38) + "đ"},
 	} {
-		if got := whyText(c.in); got != c.want || !utf8.ValidString(got) {
+		if got := driver.WhyText(c.in); got != c.want || !utf8.ValidString(got) {
 			t.Errorf("whyText(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}

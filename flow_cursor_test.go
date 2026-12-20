@@ -9,6 +9,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 )
 
 // The cursor of an `at` scan is its version's (a schedule keeps none: its runs are its record), but a version never fires an instant that fell due before its
@@ -69,9 +70,9 @@ func TestCursorNeverBeforeActivation(t *testing.T) {
 // deliver is the delivery of the row of the version's schedule or scan, as a runner does it, for the activation made at `at`.
 func (w *flowWorld) deliver(vid string, at time.Time) error {
 	w.t.Helper()
-	r := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(w.t.Context()), API: w.app.engineAPI}
+	r := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(w.t.Context()), API: w.app.engineAPI}
 	_, v := w.call("GET", "/flow_versions/"+vid, "")
-	return r.Fire(Event{RecordID: flowStr(v, "flow_id"), At: at}, vid)
+	return r.Fire(Event{RecordID: driver.Str(v, "flow_id"), At: at}, vid)
 }
 
 // scanAt is the delivery of the row of the version's scan for the activation made at `at`: the row stays, so it answers RetryAt.
@@ -87,8 +88,8 @@ func (w *flowWorld) scanAt(vid string, at time.Time) {
 func (w *flowWorld) activatedAt(vid string) time.Time {
 	w.t.Helper()
 	_, v := w.call("GET", "/flow_versions/"+vid, "")
-	_, f := w.call("GET", "/flows/"+flowStr(v, "flow_id"), "")
-	at, err := time.Parse(time.RFC3339Nano, flowStr(f, fl.ActivatedKey))
+	_, f := w.call("GET", "/flows/"+driver.Str(v, "flow_id"), "")
+	at, err := time.Parse(time.RFC3339Nano, driver.Str(f, fl.ActivatedKey))
 	if err != nil {
 		w.t.Fatalf("the flow of the version %s has no activated_at: %v", vid, f)
 	}
@@ -107,7 +108,7 @@ func TestActivatedAtIsTheActivation(t *testing.T) {
 		_, f := w.call("GET", "/flows/"+fid, "")
 		// the flow is a record of its own now: its updated_at is the instant of its latest write, which is the activation's or later
 		// (one clock, z0.At, in two fields: the activation writes both from the one request instant, so >= is right)
-		if upd, err := time.Parse(time.RFC3339Nano, flowStr(f, "updated_at")); err != nil || upd.Before(w.activatedAt(v1)) {
+		if upd, err := time.Parse(time.RFC3339Nano, driver.Str(f, "updated_at")); err != nil || upd.Before(w.activatedAt(v1)) {
 			t.Errorf("updated_at %v is before activated_at %v (%v)", f["updated_at"], f[fl.ActivatedKey], err)
 		}
 		if code, m := w.call("POST", "/flows", `{"name":"stamped","activated_at":"2020-01-01T00:00:00Z"}`); code != 400 || !strings.Contains(toJSON(m["errors"]), "generated") {
@@ -117,7 +118,7 @@ func TestActivatedAtIsTheActivation(t *testing.T) {
 		if code != 201 || m[fl.ActivatedKey] != nil {
 			t.Fatalf("a draft: %d %v", code, m)
 		}
-		v2 := flowStr(m, "id")
+		v2 := driver.Str(m, "id")
 		w.activateVersion(v2)
 		at2 := w.activatedAt(v2)
 		if !at2.After(began) {

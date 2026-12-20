@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package z0
+package driver
 
 import (
 	"log/slog"
@@ -15,7 +15,7 @@ import (
 )
 
 // The schedule of a flow (docs/flow.md, "Schedules"): the activation of a version whose trigger has `schedule` leaves one row of the outbox for the
-// handler z0_flow, tagged flowScheduleTag. Its delivery is `fire`: it makes the run of the latest due instant that has come, then answers RetryAt the
+// handler z0_flow, tagged ScheduleTag. Its delivery is `fire`: it makes the run of the latest due instant that has come, then answers RetryAt the
 // next due instant, so the row is delivered again then and its attempts never grow. The row ends, answering nothing more, when its version is no longer
 // in force; the row of the version in force goes on from the start of the flow's schedule (flows.schedule_started_at), which a handover to a version
 // that carries a schedule keeps, so a window the old row missed is run by the new one. The run is the record of the instant: it keeps it (flow_runs.due_at), and no cursor is read or written. So a new version, a second row and a
@@ -23,11 +23,11 @@ import (
 // refuses an instant at or before the latest one that has its run (due_passed), so a delivery that computed its instant before another committed a later
 // one makes none. Nothing is written after the create.
 
-// flowScheduleTag marks the tag of the activation of a version that has a schedule.
-const flowScheduleTag = "schedule"
+// ScheduleTag marks the tag of the activation of a version that has a schedule.
+const ScheduleTag = "schedule"
 
 // Fire is the delivery of the row of the schedule of the version vid (the tag), made by an activation of the flow of the event (ev.RecordID).
-func (r *flowRunner) Fire(ev model.Event, vid string) error {
+func (r *Runner) Fire(ev model.Event, vid string) error {
 	code, flow, _ := r.Do(r.Ctx, "GET", "/flows/"+ev.RecordID, nil)
 	switch code {
 	case http.StatusOK:
@@ -37,7 +37,7 @@ func (r *flowRunner) Fire(ev model.Event, vid string) error {
 	default:
 		return r.later()
 	}
-	if flowStr(flow, "active_version_id") != vid { // another version was activated, or this one was put in force again later: the schedule of this row ends
+	if Str(flow, "active_version_id") != vid { // another version was activated, or this one was put in force again later: the schedule of this row ends
 		slog.Info("flow: a schedule ended, its version is no longer in force", "version", vid)
 		return nil
 	}
@@ -53,7 +53,7 @@ func (r *flowRunner) Fire(ev model.Event, vid string) error {
 	ev.RecordID = vid // from here the code reads the event as the version's: its id is the record
 	// The row is the one of the flow's latest activation, or it ends: a version put in force again has a newer row, and the old one (still alive,
 	// delivered late) would fire what fell due in the gap. The flow's own activated_at is the lower bound of every instant.
-	if act, err := time.Parse(time.RFC3339Nano, flowStr(flow, fl.ActivatedKey)); err == nil {
+	if act, err := time.Parse(time.RFC3339Nano, Str(flow, fl.ActivatedKey)); err == nil {
 		if act.After(ev.At) {
 			slog.Info("flow: a schedule row ended, its version was activated again", "version", ev.RecordID)
 			return nil
@@ -68,10 +68,10 @@ func (r *flowRunner) Fire(ev model.Event, vid string) error {
 		slog.Warn("flow: a schedule ended, its definition has none", "version", ev.RecordID)
 		return nil
 	}
-	fid := flowStr(ver, "flow_id")
+	fid := Str(ver, "flow_id")
 	// the schedule is the flow's: no instant at or before its start is due, whichever version took force since (a window missed before a handover runs
 	// after it); one that has its run is refused by the create (due_passed), so no read of the runs is needed here
-	cursor, err := time.Parse(time.RFC3339Nano, flowStr(flow, fl.ScheduleStartKey))
+	cursor, err := time.Parse(time.RFC3339Nano, Str(flow, fl.ScheduleStartKey))
 	if err != nil {
 		slog.Info("flow: a schedule ended, no version in force carries one", "flow", fid)
 		return nil
@@ -99,7 +99,7 @@ func (r *flowRunner) Fire(ev model.Event, vid string) error {
 }
 
 // next is the first due instant after the cursor and after now: a delivery that comes early (a clock a little behind) waits for the next one.
-func (r *flowRunner) next(s fl.Schedule, cursor, now time.Time) time.Time {
+func (r *Runner) next(s fl.Schedule, cursor, now time.Time) time.Time {
 	if cursor.After(now) {
 		now = cursor
 	}

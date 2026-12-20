@@ -13,6 +13,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
@@ -138,7 +139,7 @@ func TestAScannedVersionIsDeletedWithItsRow(t *testing.T) {
 		w.setNow(atDue(began, 0).Add(time.Hour))
 		w.fired(v1) // one pass: the row of v1 exists
 		row := w.scanOf(fid)
-		path := "/flow_scans/" + flowStr(row, "id")
+		path := "/flow_scans/" + driver.Str(row, "id")
 		if row == nil {
 			t.Fatal("the pass left no scan row")
 		}
@@ -199,7 +200,7 @@ func TestAContentionIsRetriedNeverDone(t *testing.T) {
 			due := hourAfter(began)
 			w.setNow(due.Add(time.Second))
 			var wait *outbox.WaitError
-			r := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.flow.Tapped(w.app.engineAPI)} // the delivery through the tap
+			r := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.flow.Tapped(w.app.engineAPI)} // the delivery through the tap
 			if err := r.Fire(Event{RecordID: fid, At: w.activatedAt(vid)}, vid); !errors.As(err, &wait) || wait.At.After(time.Now().Add(time.Minute)) {
 				t.Fatalf("the delivery answered %v, want RetryAt in a poll, not at the next instant", err)
 			}

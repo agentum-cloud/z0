@@ -9,16 +9,17 @@ import (
 	"maps"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
-// The app's side of the flow driver (flow_driver.go): every principal and authority a run acts with is built here and handed to the driver
-// as the functions of its host, so the driver builds none.
+// The app's side of the flow driver (internal/flow/driver): every principal and authority a run acts with is built here and handed to the
+// driver as the functions of its host, so the driver builds none.
 
 // newFlowEngine is the driver of the runs of an app whose test seams are t; its catalogue is set at assembly.
-func newFlowEngine(t *tuning) *flowEngine {
-	return &flowEngine{Tune: &t.of().flowTuning, Host: flowHost{
+func newFlowEngine(t *tuning) *driver.Engine {
+	return &driver.Engine{Tune: &t.of().Tuning, Host: driver.Host{
 		AsFlow: func(ctx context.Context, flowID, via, triggerKey string) context.Context {
 			return WithAuthority(ctx, As(Principal{Actor: flowID, Via: via, Kind: KindService, Claims: map[string]any{"trigger_key": triggerKey}}))
 		},
@@ -37,7 +38,7 @@ func newFlowEngine(t *tuning) *flowEngine {
 }
 
 // flowHandler is the one outbox handler of the engine e: a run is driven from the event of its creation.
-func flowHandler(e *flowEngine) Handler {
+func flowHandler(e *driver.Engine) Handler {
 	return Handler{Name: fl.HandlerName, Match: e.Match, Func: e.Deliver}
 }
 
@@ -52,7 +53,7 @@ func runPrincipal(flowID, runID, chain string) Principal {
 // principalOf is the account the run (its record, or what a start knows of it) acts as: its Via is the whole chain (chainOf), the accounts its
 // starter acted through and the starter.
 func principalOf(run map[string]any) Principal {
-	return runPrincipal(flowStr(run, "flow_id"), flowStr(run, "id"), chainOf(run))
+	return runPrincipal(driver.Str(run, "flow_id"), driver.Str(run, "id"), driver.ChainOf(run))
 }
 
 // runCall is the account of run as it makes one call under a key of kind key for the step node (principalOf, whose claims also say the kind of
@@ -64,7 +65,7 @@ func runCall(run map[string]any, key, node, row string) (Principal, Authority) {
 	claims := maps.Clone(p.Claims)
 	claims["key"], claims["node"] = key, node
 	p.Claims = claims
-	guard := fl.TokenGuard(flowStr(run, "id"), key, node, row)
+	guard := fl.TokenGuard(driver.Str(run, "id"), key, node, row)
 	return p, Authority{func(ctx context.Context) (context.Context, bool) {
 		ctx, ok := asPrincipal(model.Unmarked(ctx), p)
 		if !ok {

@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package z0
+package driver
 
 import (
 	"errors"
@@ -20,20 +20,20 @@ import (
 // flow_waits is its state, made and settled by the Hook of flow_waits (internal/flow/wait.go), which reads the record and the database's clock.
 // The row of the step is made once, when the wait has ended: completed as matched, or failed with the code of the incident.
 
-// chainOf is the chain of the run (its record, or what a start knows of it), the Via of its account (principalOf): the accounts its starter acted
+// ChainOf is the chain of the run (its record, or what a start knows of it), the Via of its account (the root's principalOf): the accounts its starter acted
 // through, then the starter.
-func chainOf(run map[string]any) string {
+func ChainOf(run map[string]any) string {
 	var chain []string
 	ids, _ := run["started_via"].([]any)
 	for _, x := range ids {
 		id, _ := x.(string)
 		chain = append(chain, id)
 	}
-	return model.Chain(append(chain, flowStr(run, "started_by"))...)
+	return model.Chain(append(chain, Str(run, "started_by"))...)
 }
 
-// pollEvery is P: the setting's, or a test's (flowTuning.FlowWaitPoll).
-func (r *flowRunner) pollEvery() time.Duration {
+// pollEvery is P: the setting's, or a test's (Tuning.FlowWaitPoll).
+func (r *Runner) pollEvery() time.Duration {
 	if d := r.Engine.Tune.WaitPoll(); d > 0 {
 		return d
 	}
@@ -41,10 +41,10 @@ func (r *flowRunner) pollEvery() time.Duration {
 }
 
 // nextLook is when the run's own row looks at a wait again: min(deadline, now + P), never now (the database's clock may be behind this one).
-func (r *flowRunner) nextLook(w map[string]any) time.Time {
+func (r *Runner) nextLook(w map[string]any) time.Time {
 	now := wall()
 	at := now.Add(r.pollEvery())
-	if d, err := time.Parse(time.RFC3339Nano, flowStr(w, "deadline")); err == nil && d.Before(at) {
+	if d, err := time.Parse(time.RFC3339Nano, Str(w, "deadline")); err == nil && d.Before(at) {
 		at = d
 	}
 	if !at.After(now) {
@@ -59,13 +59,13 @@ func faultCodes(m map[string]any) []string {
 	list, _ := m["errors"].([]any)
 	for _, x := range list {
 		e, _ := x.(map[string]any)
-		out = append(out, flowStr(e, "code"))
+		out = append(out, Str(e, "code"))
 	}
 	return out
 }
 
 // waitRow is the latest try of the wait of a node and its version; none (nil, ok) when the run has not registered it.
-func (r *flowRunner) waitRow(node string) (w map[string]any, tag string, ok bool) {
+func (r *Runner) waitRow(node string) (w map[string]any, tag string, ok bool) {
 	page, _, ok := r.Get("/flow_waits?limit=200&flow_run_id=" + url.QueryEscape(r.ID))
 	if !ok {
 		return nil, "", false
@@ -73,28 +73,28 @@ func (r *flowRunner) waitRow(node string) (w map[string]any, tag string, ok bool
 	items, _ := page["items"].([]any)
 	var last map[string]any
 	for _, x := range items {
-		if m, _ := x.(map[string]any); m != nil && flowStr(m, "node") == node && (last == nil || tryOf(m) > tryOf(last)) {
+		if m, _ := x.(map[string]any); m != nil && Str(m, "node") == node && (last == nil || tryOf(m) > tryOf(last)) {
 			last = m
 		}
 	}
 	if last == nil {
 		return nil, "", true
 	}
-	return r.Get("/flow_waits/" + flowStr(last, "id"))
+	return r.Get("/flow_waits/" + Str(last, "id"))
 }
 
 // wait does a wait step: registers the wait, asks the Hook to settle it, or, once it has ended, makes the row of the step in the end it came to. Its
 // `when` is judged when it registers, at the instant the wait row keeps, and never again while that row stands: a `when` that reads now and turns
 // FALSE in the middle of the wait never skips it (retried says the step's failed row of a lower try was made again: it is not judged then either).
 // Law: FlowSteps.when_kept_at_stored_instant
-func (r *flowRunner) wait(tag string, def any, steps []fl.Step, s fl.Step, rd fl.Reading, runTry int, retried bool) (bool, error) {
+func (r *Runner) wait(tag string, def any, steps []fl.Step, s fl.Step, rd fl.Reading, runTry int, retried bool) (bool, error) {
 	w, wtag, ok := r.waitRow(s.ID)
 	if !ok {
 		return false, r.later()
 	}
 	// none, or a wait that ended badly and the operator retried: it waits again, decided now
-	if w == nil || tryOf(w) < runTry && flowStr(w, "status") != fl.WaitWaiting && flowStr(w, "status") != fl.WaitMatched {
-		at := stepInstant()
+	if w == nil || tryOf(w) < runTry && Str(w, "status") != fl.WaitWaiting && Str(w, "status") != fl.WaitMatched {
+		at := StepInstant()
 		if s.When != nil && !retried {
 			switch t, err := fl.Judge(s.When, at, r.Engine.Ops.FoldOf(def), r.Engine.Ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
@@ -105,7 +105,7 @@ func (r *flowRunner) wait(tag string, def any, steps []fl.Step, s fl.Step, rd fl
 		}
 		return r.Register(tag, def, steps, s, rd, runTry, at)
 	}
-	if flowStr(w, "status") == fl.WaitWaiting {
+	if Str(w, "status") == fl.WaitWaiting {
 		switch res, err := r.trySettle(w, wtag, ""); {
 		case err != nil:
 			return false, err
@@ -122,11 +122,11 @@ func (r *flowRunner) wait(tag string, def any, steps []fl.Step, s fl.Step, rd fl
 	return false, nil // cancelled: a move of a person ends the run
 }
 
-func noCode(code string) map[string]any { return map[string]any{"no": map[string]any{"code": code}} }
+func NoCode(code string) map[string]any { return map[string]any{"no": map[string]any{"code": code}} }
 
 // EndStep makes the row of the wait step decided at at, over, in one write (a second runner meets 409 and reads the rows again): its `end` reads
 // the instant its `when` was judged at.
-func (r *flowRunner) EndStep(s fl.Step, try int, status string, outcome map[string]any, at time.Time) (bool, error) {
+func (r *Runner) EndStep(s fl.Step, try int, status string, outcome map[string]any, at time.Time) (bool, error) {
 	b := stepBody(r.ID, s, try, "", at)
 	b["status"], b["outcome"] = status, outcome
 	return r.MakeRow(b)
@@ -136,7 +136,7 @@ func (r *flowRunner) EndStep(s fl.Step, try int, status string, outcome map[stri
 // judges `until` in the same transaction as the create, so what was written before the run got here is seen at once. A record that is gone or
 // unreadable, or a run that is no longer running, is a refused create: the first ends the step in an incident, the second ends the delivery. A
 // wait registered by another drive (409) or a try another drive decided (decided) is read again.
-func (r *flowRunner) Register(tag string, def any, steps []fl.Step, s fl.Step, rd fl.Reading, try int, at time.Time) (bool, error) {
+func (r *Runner) Register(tag string, def any, steps []fl.Step, s fl.Step, rd fl.Reading, try int, at time.Time) (bool, error) {
 	v, ok := fl.Value(s.Wait.ID, false, r.Engine.Ops.Env(def, steps, rd, at)) //mutant:equivalent negate-bool an id is a reference, read as stored: no number in it
 	target, _ := v.(string)
 	if !ok || target == "" { // a reference to a step that did not complete, or to a NULL: nothing to wait for
@@ -150,7 +150,7 @@ func (r *flowRunner) Register(tag string, def any, steps []fl.Step, s fl.Step, r
 	code, m, _ := r.Do(r.Ctx, "POST", "/flow_waits", body)
 	switch code {
 	case http.StatusCreated:
-		if flowStr(m, "status") == fl.WaitWaiting {
+		if Str(m, "status") == fl.WaitWaiting {
 			return false, &outbox.WaitError{At: r.nextLook(m)}
 		}
 		return true, nil
@@ -163,7 +163,7 @@ func (r *flowRunner) Register(tag string, def any, steps []fl.Step, s fl.Step, r
 		codes := faultCodes(m)
 		for _, c := range fl.WaitIncidents {
 			if slices.Contains(codes, c) {
-				return r.EndStep(s, try, fl.StepFailed, noCode(c), at)
+				return r.EndStep(s, try, fl.StepFailed, NoCode(c), at)
 			}
 		}
 		if slices.Contains(codes, "not_running") {
@@ -183,12 +183,12 @@ const (
 )
 
 // trySettle asks the Hook of the wait to end it, with the version of the row read; by is the id of the event that woke the run, empty for the poll.
-func (r *flowRunner) trySettle(w map[string]any, tag, by string) (settleResult, error) {
+func (r *Runner) trySettle(w map[string]any, tag, by string) (settleResult, error) {
 	body := map[string]any{"woken_by": nil}
 	if by != "" {
 		body["woken_by"] = by
 	}
-	code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_waits/"+flowStr(w, "id"), body, "If-Match", tag)
+	code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_waits/"+Str(w, "id"), body, "If-Match", tag)
 	codes := faultCodes(m)
 	switch {
 	case code == 200:
@@ -200,7 +200,7 @@ func (r *flowRunner) trySettle(w map[string]any, tag, by string) (settleResult, 
 	case code == 422 && slices.Contains(codes, "not_running"):
 		return halted, nil
 	case code >= 400 && code < 500 && code != 408 && code != 429:
-		return halted, fmt.Errorf("flow: the wait %s was refused: %d", flowStr(w, "id"), code)
+		return halted, fmt.Errorf("flow: the wait %s was refused: %d", Str(w, "id"), code)
 	}
 	return halted, r.later()
 }
@@ -208,7 +208,7 @@ func (r *flowRunner) trySettle(w map[string]any, tag, by string) (settleResult, 
 // Wake is the delivery of a write of a record some run waits for: it asks the Hook to settle each wait on the record, and drives the run whose
 // wait ended. It never asks to be delivered again: a wait it does not end is the poll's (the run's own row), and a settle it did not see through
 // is finished by the poll within P. The runs are driven here only to be quick.
-func (r *flowRunner) Wake(ev model.Event) error {
+func (r *Runner) Wake(ev model.Event) error {
 	page, _, ok := r.Get("/flow_waits?limit=200&status=" + fl.WaitWaiting + "&target_id=" + url.QueryEscape(ev.RecordID)) // an id is of one resource
 	if !ok {
 		return errors.New("flow: the waits for a record could not be read")
@@ -217,10 +217,10 @@ func (r *flowRunner) Wake(ev model.Event) error {
 	items, _ := page["items"].([]any)
 	for _, x := range items {
 		item, _ := x.(map[string]any)
-		if flowStr(item, "resource") != ev.Resource {
+		if Str(item, "resource") != ev.Resource {
 			continue
 		}
-		w, tag, ok := r.Get("/flow_waits/" + flowStr(item, "id"))
+		w, tag, ok := r.Get("/flow_waits/" + Str(item, "id"))
 		if !ok {
 			first = firstErr(first, errors.New("flow: a wait could not be read"))
 			continue
@@ -230,7 +230,7 @@ func (r *flowRunner) Wake(ev model.Event) error {
 			first = firstErr(first, err)
 			continue
 		}
-		run := &flowRunner{Engine: r.Engine, Ctx: r.Ctx, API: r.API, ID: flowStr(w, "flow_run_id")}
+		run := &Runner{Engine: r.Engine, Ctx: r.Ctx, API: r.API, ID: Str(w, "flow_run_id")}
 		var wait *outbox.WaitError
 		if err := run.DriveSafe(); err != nil && !errors.As(err, &wait) {
 			first = firstErr(first, err)

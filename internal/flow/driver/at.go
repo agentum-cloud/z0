@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package z0
+package driver
 
 import (
 	"context"
@@ -29,7 +29,7 @@ import (
 // and an instant, whichever path and however often.
 
 // asFlow is the flow's account as a date's read is made, as a trigger's pre-read is: no run exists yet, so no run token, and the trigger key it will have.
-func (r *flowRunner) asFlow(fid string) context.Context {
+func (r *Runner) asFlow(fid string) context.Context {
 	return r.Engine.Host.AsFlow(context.WithoutCancel(r.Ctx), fid, "", fl.KeyAt+fid)
 }
 
@@ -41,8 +41,8 @@ func readRefused(code int) bool {
 
 // scan is the delivery of the row of the `at` version ver of the event.
 // Law: FlowAt.cursor_covered
-func (r *flowRunner) scan(ev model.Event, ver map[string]any, a fl.At) error {
-	vid, fid := ev.RecordID, flowStr(ver, "flow_id")
+func (r *Runner) scan(ev model.Event, ver map[string]any, a fl.At) error {
+	vid, fid := ev.RecordID, Str(ver, "flow_id")
 	res, found := r.Engine.Ops.Resource(a.Resource)
 	field, hasField := res.Field(a.Field)
 	trig, err := fl.TriggerOf(ver["definition"])
@@ -88,7 +88,7 @@ func (r *flowRunner) scan(ev model.Event, ver map[string]any, a fl.At) error {
 			if !has || !due.After(from) || due.After(now) {
 				continue
 			}
-			st, err := r.startAt(vid, fid, fl.AtKey(fid, flowStr(rec, "id"), due), trig, ver["definition"], a, rec, due)
+			st, err := r.startAt(vid, fid, fl.AtKey(fid, Str(rec, "id"), due), trig, ver["definition"], a, rec, due)
 			if err != nil {
 				return err // criteria that cannot be judged: the row backs off and ends dead, in the operator's list
 			}
@@ -110,12 +110,12 @@ func (r *flowRunner) scan(ev model.Event, ver map[string]any, a fl.At) error {
 // account, when activated_at < d <= the reach of the version's scan row. A d past the reach is left to the pass that reaches it, which lists after this read
 // and so after the write's commit; no clock is read. A version no longer in force, a record gone or one the flow may not read makes no run.
 // Law: FlowAt.due_attempted
-func (r *flowRunner) due(ev model.Event, vid string) error {
+func (r *Runner) due(ev model.Event, vid string) error {
 	code, ver, _ := r.Do(r.Ctx, "GET", "/flow_versions/"+vid, nil)
 	if code != http.StatusOK {
 		return r.ended(code)
 	}
-	fid := flowStr(ver, "flow_id")
+	fid := Str(ver, "flow_id")
 	code, flow, _ := r.Do(r.Ctx, "GET", "/flows/"+fid, nil)
 	if code != http.StatusOK {
 		return r.ended(code)
@@ -127,9 +127,9 @@ func (r *flowRunner) due(ev model.Event, vid string) error {
 	a, isAt := fl.AtOf(ver["definition"])
 	res, found := r.Engine.Ops.Resource(a.Resource)
 	trig, err := fl.TriggerOf(ver["definition"])
-	act, actErr := time.Parse(time.RFC3339Nano, flowStr(flow, fl.ActivatedKey))
-	reach, reachErr := time.Parse(time.RFC3339Nano, flowStr(scan, fl.ReachKey)) // no row, or no reach: no pass began yet
-	if !isAt || !found || err != nil || a.Resource != ev.Resource || flowStr(flow, "active_version_id") != vid || actErr != nil || reachErr != nil {
+	act, actErr := time.Parse(time.RFC3339Nano, Str(flow, fl.ActivatedKey))
+	reach, reachErr := time.Parse(time.RFC3339Nano, Str(scan, fl.ReachKey)) // no row, or no reach: no pass began yet
+	if !isAt || !found || err != nil || a.Resource != ev.Resource || Str(flow, "active_version_id") != vid || actErr != nil || reachErr != nil {
 		return nil // not the version in force, or no pass began yet: the first pass lists the record
 	}
 	code, rec, _ := r.Do(r.asFlow(fid), "GET", "/"+res.Plural+"/"+url.PathEscape(ev.RecordID), nil)
@@ -151,7 +151,7 @@ func (r *flowRunner) due(ev model.Event, vid string) error {
 }
 
 // ended is the end of a delivery whose read answered code: done for a refusal no waiting mends (gone, or not readable), else made again later.
-func (r *flowRunner) ended(code int) error {
+func (r *Runner) ended(code int) error {
 	if readRefused(code) {
 		return nil
 	}
@@ -166,13 +166,13 @@ const (
 
 // startAt makes the run of the record rec of version vid that came due, when its criteria are TRUE at the instant `at` (the due, on both paths) on the
 // record as the flow's account reads it.
-func (r *flowRunner) startAt(vid, fid, key string, trig fl.Trigger, def any, a fl.At, rec map[string]any, at time.Time) (int, error) {
+func (r *Runner) startAt(vid, fid, key string, trig fl.Trigger, def any, a fl.At, rec map[string]any, at time.Time) (int, error) {
 	in := r.Engine.Ops.Input(a.Resource, rec)
 	if ok, err := r.Engine.Ops.Holds(trig, def, at, nil, in); err != nil || !ok { // undetermined: no run
 		return atDone, err
 	}
 	// no started_by and no started_via: the run's chain is empty, as a schedule's, and the flow acts as itself
-	body := map[string]any{"flow_id": fid, "flow_version_id": vid, "record_id": flowStr(rec, "id"), "trigger_key": key, "input": in}
+	body := map[string]any{"flow_id": fid, "flow_version_id": vid, "record_id": Str(rec, "id"), "trigger_key": key, "input": in}
 	code, m, _ := r.Do(r.Ctx, "POST", "/flow_runs", body)
 	switch {
 	case code == http.StatusCreated:
@@ -180,7 +180,7 @@ func (r *flowRunner) startAt(vid, fid, key string, trig fl.Trigger, def any, a f
 		return atLater, nil
 	case code == http.StatusConflict:
 		if !strings.Contains(fmt.Sprint(m["errors"]), "trigger_key") {
-			slog.Info("flow: a date made no run, a run of the flow is live for the record", "flow", fid, "version", vid, "record", flowStr(rec, "id"))
+			slog.Info("flow: a date made no run, a run of the flow is live for the record", "flow", fid, "version", vid, "record", Str(rec, "id"))
 		}
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "not_active"):
 		slog.Info("flow: a date trigger ended, its version is no longer in force", "version", vid)
@@ -196,7 +196,7 @@ func (r *flowRunner) startAt(vid, fid, key string, trig fl.Trigger, def any, a f
 
 // ScanRow is the scan row of the version vid (flow_scans, one for each version) and its tag: found is false when the version has none yet, ok when the
 // reads could be made.
-func (r *flowRunner) ScanRow(vid string) (row map[string]any, tag string, found, ok bool) {
+func (r *Runner) ScanRow(vid string) (row map[string]any, tag string, found, ok bool) {
 	code, page, _ := r.Do(r.Ctx, "GET", "/flow_scans?limit=1&flow_version_id="+url.QueryEscape(vid), nil)
 	if code != http.StatusOK {
 		return nil, "", false, false
@@ -206,13 +206,13 @@ func (r *flowRunner) ScanRow(vid string) (row map[string]any, tag string, found,
 		return nil, "", false, true
 	}
 	first, _ := items[0].(map[string]any)
-	row, tag, ok = r.Get("/flow_scans/" + flowStr(first, "id")) // the row and its tag in one read, so a write with the tag never goes back
+	row, tag, ok = r.Get("/flow_scans/" + Str(first, "id")) // the row and its tag in one read, so a write with the tag never goes back
 	return row, tag, ok, ok
 }
 
 // cursor is the instant the field key (the cursor or the reach) of the scan row of version vid holds, moved to `to` when `to` is after it (never back);
 // with init only an empty one is set. The first use makes the row. ok is false when the row could not be read or written, to be tried again.
-func (r *flowRunner) cursor(vid, key string, to time.Time, init bool) (cur time.Time, ok bool) {
+func (r *Runner) cursor(vid, key string, to time.Time, init bool) (cur time.Time, ok bool) {
 	at := to.UTC().Format(time.RFC3339Nano)
 	for range 5 {
 		row, tag, found, ok := r.ScanRow(vid)
@@ -229,11 +229,11 @@ func (r *flowRunner) cursor(vid, key string, to time.Time, init bool) (cur time.
 			}
 			continue
 		}
-		cur, _ = time.Parse(time.RFC3339Nano, flowStr(row, key))
+		cur, _ = time.Parse(time.RFC3339Nano, Str(row, key))
 		if !cur.IsZero() && (init || !to.After(cur)) {
 			return cur, true
 		}
-		code, _, _ := r.Do(r.Ctx, "PATCH", "/flow_scans/"+flowStr(row, "id"), map[string]any{key: at}, "If-Match", tag)
+		code, _, _ := r.Do(r.Ctx, "PATCH", "/flow_scans/"+Str(row, "id"), map[string]any{key: at}, "If-Match", tag)
 		switch {
 		case code == http.StatusOK:
 			return to, true
@@ -247,7 +247,7 @@ func (r *flowRunner) cursor(vid, key string, to time.Time, init bool) (cur time.
 
 // listAll reads every page of a list as `as` (a short page is not the end: the cursor says when it is); with max above zero it stops at the page
 // that brings the records to max or more, so the caller sees whether the list is longer than it takes.
-func (r *flowRunner) listAll(as context.Context, path string, query url.Values, max int) (recs []map[string]any, code int) {
+func (r *Runner) listAll(as context.Context, path string, query url.Values, max int) (recs []map[string]any, code int) {
 	q := url.Values{"limit": {"200"}}
 	for k, v := range query {
 		q[k] = v
@@ -263,7 +263,7 @@ func (r *flowRunner) listAll(as context.Context, path string, query url.Values, 
 				recs = append(recs, m)
 			}
 		}
-		next := flowStr(page, "next")
+		next := Str(page, "next")
 		if next == "" || max > 0 && len(recs) >= max {
 			return recs, http.StatusOK
 		}

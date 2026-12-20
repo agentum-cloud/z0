@@ -18,6 +18,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 )
 
 // The each step of the driver (18.57; laws FlowEach: snapshot_kept, snapshot_whole_or_incident, item_judged_at_send, items_in_order,
@@ -295,7 +296,9 @@ func TestEachTwoDeliveriesOneEffectPerItemSub(t *testing.T) {
 		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 		run := w.eachRun(eachDef("b", itemMk+","+itemPay), "k1")
 		ctx := w.app.carry(t.Context())
-		drive := func() error { return (&flowRunner{Engine: w.app.flow, Ctx: ctx, API: w.app.engineAPI, ID: run}).Drive() }
+		drive := func() error {
+			return (&driver.Runner{Engine: w.app.flow, Ctx: ctx, API: w.app.engineAPI, ID: run}).Drive()
+		}
 		var wg sync.WaitGroup
 		for range 2 {
 			wg.Add(1)
@@ -345,11 +348,11 @@ func TestEachCancelledDeliveryThenRestartOneEffectPerItem(t *testing.T) {
 		mu.Lock()
 		cancelIt = cancel
 		mu.Unlock()
-		_ = (&flowRunner{Engine: w.app.flow, Ctx: lease, API: w.app.flow.Tapped(w.app.engineAPI), ID: run}).Drive()
+		_ = (&driver.Runner{Engine: w.app.flow, Ctx: lease, API: w.app.flow.Tapped(w.app.engineAPI), ID: run}).Drive()
 		if got := w.run(run)["status"]; got != fl.RunRunning {
 			t.Fatalf("the cancelled delivery left the run %v, want running: %v", got, w.steps(run))
 		}
-		if err := (&flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.flow.Tapped(w.app.engineAPI), ID: run}).Drive(); err != nil {
+		if err := (&driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.flow.Tapped(w.app.engineAPI), ID: run}).Drive(); err != nil {
 			t.Fatalf("the next delivery: %v", err)
 		}
 		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 3 {
@@ -453,7 +456,7 @@ func TestThePlanBoundCountsTheSnapshotsOfTheRun(t *testing.T) {
 		fl.SnapshotNode("a"): done,
 		fl.SnapshotNode("b"): {"status": fl.StepFailed, "outcome": map[string]any{"no": map[string]any{"code": fl.IncidentEachTooMany}}},
 	}
-	items := planItems(rows, "c", 7)
+	items := driver.PlanItems(rows, "c", 7)
 	for id, want := range map[string]int{"a": 3, "b": 0, "c": 7, "d": 0} {
 		if got := items(id); got != want {
 			t.Errorf("items of %s: %d, want %d", id, got, want)

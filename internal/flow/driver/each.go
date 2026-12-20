@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package z0
+package driver
 
 import (
 	"cmp"
@@ -25,11 +25,11 @@ import (
 
 // each does the next of an each step: its snapshot, its items, its join.
 // Law: FlowEach.item_judged_at_send
-func (r *flowRunner) each(run map[string]any, tag string, def any, steps []fl.Step, s fl.Step, rows map[string]map[string]any, rd fl.Reading) (bool, error) {
+func (r *Runner) each(run map[string]any, tag string, def any, steps []fl.Step, s fl.Step, rows map[string]map[string]any, rd fl.Reading) (bool, error) {
 	try := tryOf(run)
 	snap := rows[fl.SnapshotNode(s.ID)]
-	if snap == nil || flowStr(snap, "status") == fl.StepFailed && tryOf(snap) < try { // none, or one an operator retried past: the list is made again
-		at := stepInstant()               // the instant of the each: its `when`, its filters, and the snapshot and the join that keep it
+	if snap == nil || Str(snap, "status") == fl.StepFailed && tryOf(snap) < try { // none, or one an operator retried past: the list is made again
+		at := StepInstant()               // the instant of the each: its `when`, its filters, and the snapshot and the join that keep it
 		if snap == nil && s.When != nil { // the snapshot is the row that is there: `when` is judged once, before it
 			switch t, err := fl.Judge(s.When, at, r.Engine.Ops.FoldOf(def), r.Engine.Ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
@@ -40,8 +40,8 @@ func (r *flowRunner) each(run map[string]any, tag string, def any, steps []fl.St
 		}
 		return r.snapshot(run, tag, def, s, rd, steps, rows, at)
 	}
-	if flowStr(snap, "status") == fl.StepFailed { // the failure of this try: the run stops, the rows stay
-		return false, r.incident(tag, cmp.Or(flowStr(outcomeOf(snap, "no"), "code"), fl.WhyCall), s.ID)
+	if Str(snap, "status") == fl.StepFailed { // the failure of this try: the run stops, the rows stay
+		return false, r.incident(tag, cmp.Or(Str(outcomeOf(snap, "no"), "code"), fl.WhyCall), s.ID)
 	}
 	items, _ := outcomeOf(snap, "ok")["items"].([]any)
 	failed := 0
@@ -68,7 +68,7 @@ func (r *flowRunner) each(run map[string]any, tag string, def any, steps []fl.St
 // the incident that the list has more records than z0.flow.each_max or more bytes than a JSON value may hold, or that the plan of the compensation of the
 // run (every each of it and every step with a compensate) would. Never a prefix: no item runs on a cut list. The filters are bound at at, which
 // the row keeps.
-func (r *flowRunner) snapshot(run map[string]any, tag string, def any, s fl.Step, rd fl.Reading, steps []fl.Step, rows map[string]map[string]any, at time.Time) (bool, error) {
+func (r *Runner) snapshot(run map[string]any, tag string, def any, s fl.Step, rd fl.Reading, steps []fl.Step, rows map[string]map[string]any, at time.Time) (bool, error) {
 	node, try := fl.Step{ID: fl.SnapshotNode(s.ID)}, tryOf(run)
 	_, res, found := r.Engine.Ops.Find(s.Each.Operation)
 	if !found {
@@ -113,7 +113,7 @@ func (r *flowRunner) snapshot(run map[string]any, tag string, def any, s fl.Step
 	switch {
 	case len(recs) > most:
 		b["status"], b["outcome"] = fl.StepFailed, map[string]any{"no": map[string]any{"code": fl.IncidentEachTooMany}}
-	case len(enc) > model.MaxJSONBytes || fl.PlanBytes(steps, planItems(rows, s.ID, len(recs))) > model.MaxJSONBytes:
+	case len(enc) > model.MaxJSONBytes || fl.PlanBytes(steps, PlanItems(rows, s.ID, len(recs))) > model.MaxJSONBytes:
 		b["status"], b["outcome"] = fl.StepFailed, map[string]any{"no": map[string]any{"code": fl.IncidentEachTooLarge}}
 	default:
 		b["status"], b["outcome"] = fl.StepCompleted, map[string]any{"ok": kept}
@@ -121,15 +121,15 @@ func (r *flowRunner) snapshot(run map[string]any, tag string, def any, s fl.Step
 	return r.MakeRow(b)
 }
 
-// planItems says how many items each each step of the run has for its plan: n for the one being snapshotted (id), the items of a snapshot that is
+// PlanItems says how many items each each step of the run has for its plan: n for the one being snapshotted (id), the items of a snapshot that is
 // completed for the others, none for one that is not made yet. The plan is one list for the whole run, so the bound is on all of them.
-func planItems(rows map[string]map[string]any, id string, n int) func(each string) int {
+func PlanItems(rows map[string]map[string]any, id string, n int) func(each string) int {
 	return func(each string) int {
 		if each == id {
 			return n
 		}
 		row := rows[fl.SnapshotNode(each)]
-		if flowStr(row, "status") != fl.StepCompleted {
+		if Str(row, "status") != fl.StepCompleted {
 			return 0
 		}
 		items, _ := outcomeOf(row, "ok")["items"].([]any)
@@ -142,29 +142,29 @@ func planItems(rows map[string]map[string]any, id string, n int) func(each strin
 // remade). The row it wrote is the one it
 // reads next: every row of the run is read again only when the write was another runner's. failed says one of its steps ended in a refusal it
 // expects; done is false when the delivery must end (err says how).
-func (r *flowRunner) item(run map[string]any, tag string, def any, steps []fl.Step, s fl.Step, i int, rd fl.Reading, rows map[string]map[string]any) (failed, done bool, err error) {
+func (r *Runner) item(run map[string]any, tag string, def any, steps []fl.Step, s fl.Step, i int, rd fl.Reading, rows map[string]map[string]any) (failed, done bool, err error) {
 	try := tryOf(run)
 	for _, b := range s.Each.Body {
 		sub := b
 		sub.ID = fl.ItemNode(s.ID, i, b.ID)
 		for {
 			row := rows[sub.ID]
-			if flowStr(row, "status") == fl.StepSkipped {
+			if Str(row, "status") == fl.StepSkipped {
 				break
 			}
 			if out, ok := fl.Kept(sub, row); ok {
 				rd.Done[b.ID] = out
-				failed = failed || flowStr(row, "status") == fl.StepFailed
+				failed = failed || Str(row, "status") == fl.StepFailed
 				break
 			}
 			retried := false
-			if flowStr(row, "status") == fl.StepFailed {
+			if Str(row, "status") == fl.StepFailed {
 				if !remade(row, try) {
-					return failed, false, r.incident(tag, cmp.Or(flowStr(outcomeOf(row, "no"), "code"), fl.WhyCall), sub.ID)
+					return failed, false, r.incident(tag, cmp.Or(Str(outcomeOf(row, "no"), "code"), fl.WhyCall), sub.ID)
 				}
 				row, retried = nil, true
 			}
-			skip, at := false, stepInstant() // the instant of this item's step; a row that is there keeps its own (call)
+			skip, at := false, StepInstant() // the instant of this item's step; a row that is there keeps its own (call)
 			if b.When != nil && row == nil && !retried {
 				switch t, err := fl.Judge(b.When, at, r.Engine.Ops.FoldOf(def), r.Engine.Ops.Slots(def, steps, rd)); {
 				case err != nil || t == model.TriUnknown:

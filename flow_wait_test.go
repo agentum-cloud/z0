@@ -17,6 +17,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/pgtest"
@@ -357,7 +358,7 @@ func TestWaitSurvivesRestart(t *testing.T) {
 		rec := w.refund(`{"amount":100}`)
 		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
-		second := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
+		second := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
 		if err := second.Drive(); err == nil {
 			t.Error("the second runner did not wait")
 		}
@@ -671,7 +672,7 @@ func TestSettleOnce(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				r := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
+				r := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
 				for range 5 {
 					_ = r.Wake(Event{ID: "redelivered", Resource: "refund", RecordID: rec})
 					_ = r.Drive()
@@ -688,7 +689,7 @@ func TestSettleOnce(t *testing.T) {
 		if len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || ws[0]["version"] != float64(2) || len(w.steps(run)) != 2 || len(w.refunds()) != 2 {
 			t.Errorf("the wait %v, the steps %v, %d refunds", ws, w.steps(run), len(w.refunds()))
 		}
-		(&flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}).Wake(Event{ID: "again", Resource: "refund", RecordID: rec}) //nolint:errcheck // nothing waits
+		(&driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}).Wake(Event{ID: "again", Resource: "refund", RecordID: rec}) //nolint:errcheck // nothing waits
 		if n := len(w.refunds()); n != 2 {
 			t.Errorf("a wake delivered after the end made %d refunds", n)
 		}
@@ -755,7 +756,7 @@ func TestStaleWakeOnLaterWait(t *testing.T) {
 		eventually(t, "the first wait is made", func() bool { return len(w.waits(run)) == 1 })
 		w.pay(rec)
 		eventually(t, "the second wait is made", func() bool { return len(w.waits(run)) == 2 })
-		stale := &flowRunner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
+		stale := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
 		_ = stale.Wake(Event{ID: "of-the-first", Resource: "refund", RecordID: rec})
 		for _, x := range w.waits(run) {
 			if x["node"] == "second" && (x["status"] != fl.WaitWaiting || x["version"] != float64(1)) {

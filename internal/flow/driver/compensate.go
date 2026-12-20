@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-package z0
+package driver
 
 import (
 	"fmt"
@@ -38,7 +38,7 @@ func callKey(run string, s fl.Step, try int) string {
 // order, each under its own key; a refused undo is an incident, and `compensate` again goes on from the plan with the next try. When every step is
 // undone the run is `compensated`. A plan that is empty (the step in flight was refused) is an incident, `nothing_to_undo`. An undo is decided
 // at the instant its row keeps, as a step is: every send of it carries the values bound at that instant.
-func (r *flowRunner) undo(run map[string]any, tag string, def any, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
+func (r *Runner) undo(run map[string]any, tag string, def any, steps []fl.Step, rows map[string]map[string]any) (bool, error) {
 	in, _ := run["input"].(map[string]any)
 	rd := fl.Reading{Input: in, Done: map[string]map[string]any{}}
 	steps = fl.Flatten(steps, func(node string) map[string]any { return rows[node] }) // the steps of the items of an each are steps of the run
@@ -49,7 +49,7 @@ func (r *flowRunner) undo(run map[string]any, tag string, def any, steps []fl.St
 	}
 	if run["planned"] != true {
 		for _, s := range steps {
-			if row := rows[s.ID]; s.Operation != "" && flowStr(row, "status") == fl.StepActive {
+			if row := rows[s.ID]; s.Operation != "" && Str(row, "status") == fl.StepActive {
 				return r.call(run, tag, def, steps, s, row, fl.ItemReading(s, steps, rows, rd), fl.DecidedAt(row))
 			}
 		}
@@ -64,7 +64,7 @@ func (r *flowRunner) undo(run map[string]any, tag string, def any, steps []fl.St
 	}
 	for _, id := range fl.PlanOf(run) {
 		forward := rows[id]
-		if flowStr(forward, "status") == fl.StepCompensated {
+		if Str(forward, "status") == fl.StepCompensated {
 			continue
 		}
 		i := slices.IndexFunc(steps, func(s fl.Step) bool { return s.ID == id })
@@ -74,11 +74,11 @@ func (r *flowRunner) undo(run map[string]any, tag string, def any, steps []fl.St
 		u := steps[i].Undo
 		us := fl.Step{ID: fl.UndoPrefix + id, Operation: u.Operation, Parameters: u.Parameters, Body: u.Body}
 		urow := rows[us.ID]
-		switch flowStr(urow, "status") {
+		switch Str(urow, "status") {
 		case fl.StepCompleted:
 			return r.undone(forward)
 		case fl.StepFailed:
-			switch code := flowStr(outcomeOf(urow, "no"), "code"); {
+			switch code := Str(outcomeOf(urow, "no"), "code"); {
 			case code == fl.OutcomeUnknown: // the undo may have landed: a person settles it, and a new try is never made over it
 				return false, r.incident(tag, fl.OutcomeUnknown, us.ID)
 			case !remade(urow, tryOf(run)): // refused under this try: the run is an incident (a try that compensate made since is another)
@@ -86,25 +86,25 @@ func (r *flowRunner) undo(run map[string]any, tag string, def any, steps []fl.St
 			}
 			urow = nil
 		}
-		return r.call(run, tag, def, steps, us, urow, fl.ItemReading(steps[i], steps, rows, rd), stepInstant())
+		return r.call(run, tag, def, steps, us, urow, fl.ItemReading(steps[i], steps, rows, rd), StepInstant())
 	}
 	return false, r.Settle(tag, fl.RunCompensated, "", "")
 }
 
 // undone marks the row of a step whose undo is completed: compensated.
-func (r *flowRunner) undone(row map[string]any) (bool, error) {
-	cur, tag, ok := r.Get("/flow_steps/" + flowStr(row, "id"))
+func (r *Runner) undone(row map[string]any) (bool, error) {
+	cur, tag, ok := r.Get("/flow_steps/" + Str(row, "id"))
 	if !ok {
 		return false, r.later()
 	}
-	if flowStr(cur, "status") == fl.StepCompensated {
+	if Str(cur, "status") == fl.StepCompensated {
 		return true, nil
 	}
-	return r.makeRowWrite(r.Do(r.Ctx, "PATCH", "/flow_steps/"+flowStr(row, "id"), map[string]any{"status": fl.StepCompensated}, "If-Match", tag))
+	return r.makeRowWrite(r.Do(r.Ctx, "PATCH", "/flow_steps/"+Str(row, "id"), map[string]any{"status": fl.StepCompensated}, "If-Match", tag))
 }
 
 // makeRowWrite is the answer of a write of a row as makeRow says it: the run does not run any longer (not_running), or what bookkeeping says.
-func (r *flowRunner) makeRowWrite(code int, m map[string]any, _ string) (bool, error) {
+func (r *Runner) makeRowWrite(code int, m map[string]any, _ string) (bool, error) {
 	if code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "not_running") {
 		return false, nil
 	}

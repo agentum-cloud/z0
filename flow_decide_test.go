@@ -16,6 +16,7 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/pgtest"
 )
@@ -79,7 +80,7 @@ func (a *answers) last() string {
 
 // runner is one drive of the run through the engine's api, as a delivery: hold, when set, is the seam its Hooks call after their read; the answers
 // to its creates are kept.
-func (d *decideWorld) runner(run string, hold func()) (*flowRunner, *answers) {
+func (d *decideWorld) runner(run string, hold func()) (*driver.Runner, *answers) {
 	ctx := d.w.app.carry(d.w.t.Context())
 	if hold != nil {
 		ctx = fl.WithHold(ctx, hold)
@@ -93,17 +94,17 @@ func (d *decideWorld) runner(run string, hold func()) (*flowRunner, *answers) {
 			a.mu.Unlock()
 		}
 	})
-	return &flowRunner{Engine: d.w.app.flow, Ctx: ctx, API: api, ID: run}, a
+	return &driver.Runner{Engine: d.w.app.flow, Ctx: ctx, API: api, ID: run}, a
 }
 
 // register is the drive's registration of the wait of the run on the refund rec, decided at at (flowRunner.register, as wait calls it).
-func (d *decideWorld) register(r *flowRunner, rec string, at time.Time) (bool, error) {
+func (d *decideWorld) register(r *driver.Runner, rec string, at time.Time) (bool, error) {
 	rd := fl.Reading{Input: map[string]any{"id": rec}, Done: map[string]map[string]any{}}
 	return r.Register("", d.def, d.steps, d.steps[0], rd, 1, at)
 }
 
 // drive is one drive's write of the decision of `approval`.
-type drive func(r *flowRunner) (bool, error)
+type drive func(r *driver.Runner) (bool, error)
 
 // raced is what a race did: first's answer, second's answer, the tries of second's create and the last answer second was given.
 type raced struct {
@@ -174,9 +175,9 @@ func TestDecideWaitFirstSkipRefused(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		d := newDecideWorld(t, mk)
 		run, rec := d.start()
-		at := stepInstant()
-		g := d.race(t, run, func(r *flowRunner) (bool, error) { return r.Skip(d.steps[0], 1, at) },
-			func(r *flowRunner) (bool, error) { return d.register(r, rec, at) })
+		at := driver.StepInstant()
+		g := d.race(t, run, func(r *driver.Runner) (bool, error) { return r.Skip(d.steps[0], 1, at) },
+			func(r *driver.Runner) (bool, error) { return d.register(r, rec, at) })
 		if g.firstAgain || !retryLater(g.firstErr) {
 			t.Fatalf("the registration: %v %v", g.firstAgain, g.firstErr)
 		}
@@ -205,9 +206,9 @@ func TestDecideSkipFirstWaitRefused(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		d := newDecideWorld(t, mk)
 		run, rec := d.start()
-		at := stepInstant()
-		g := d.race(t, run, func(r *flowRunner) (bool, error) { return d.register(r, rec, at) },
-			func(r *flowRunner) (bool, error) { return r.Skip(d.steps[0], 1, at) })
+		at := driver.StepInstant()
+		g := d.race(t, run, func(r *driver.Runner) (bool, error) { return d.register(r, rec, at) },
+			func(r *driver.Runner) (bool, error) { return r.Skip(d.steps[0], 1, at) })
 		if !g.firstAgain || g.firstErr != nil {
 			t.Fatalf("the skip: %v %v", g.firstAgain, g.firstErr)
 		}
@@ -234,10 +235,10 @@ func TestDecideWrongEndRefused(t *testing.T) {
 		d := newDecideWorld(t, mk)
 		run, rec := d.start()
 		d.w.pay(rec)
-		at := stepInstant()
-		g := d.race(t, run, func(r *flowRunner) (bool, error) {
-			return r.EndStep(d.steps[0], 1, fl.StepFailed, noCode(fl.IncidentWaitRecordGone), at)
-		}, func(r *flowRunner) (bool, error) { return d.register(r, rec, at) })
+		at := driver.StepInstant()
+		g := d.race(t, run, func(r *driver.Runner) (bool, error) {
+			return r.EndStep(d.steps[0], 1, fl.StepFailed, driver.NoCode(fl.IncidentWaitRecordGone), at)
+		}, func(r *driver.Runner) (bool, error) { return d.register(r, rec, at) })
 		if !g.firstAgain || g.firstErr != nil {
 			t.Fatalf("the registration: %v %v", g.firstAgain, g.firstErr)
 		}
@@ -282,7 +283,7 @@ func TestDecideBothOpenOneCommits(t *testing.T) {
 					})
 				}
 			}
-			at := stepInstant()
+			at := driver.StepInstant()
 			skipper, _ := d.runner(run, meet())
 			waiter, _ := d.runner(run, meet())
 			var wg sync.WaitGroup
@@ -317,10 +318,10 @@ func TestDecideOneWaitPerTry(t *testing.T) {
 		d := newDecideWorld(t, mk)
 		run, rec := d.start()
 		r, ans := d.runner(run, nil)
-		if again, err := d.register(r, rec, stepInstant()); again || !retryLater(err) {
+		if again, err := d.register(r, rec, driver.StepInstant()); again || !retryLater(err) {
 			t.Fatalf("the first registration: %v %v", again, err)
 		}
-		if again, err := d.register(r, rec, stepInstant()); !again || err != nil || !strings.HasPrefix(ans.last(), "409 ") {
+		if again, err := d.register(r, rec, driver.StepInstant()); !again || err != nil || !strings.HasPrefix(ans.last(), "409 ") {
 			t.Fatalf("the second registration: %v %v, answered %s", again, err, ans.last())
 		}
 		if ws := d.w.waits(run); len(ws) != 1 {
