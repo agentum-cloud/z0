@@ -19,6 +19,7 @@ import (
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
 // A date has its run however late the write that set it commits (story W5-D, Z0laws/FlowAt.lean): a write of a watched record leaves a row in its own
@@ -168,6 +169,9 @@ func TestAtReachBeforeList(t *testing.T) {
 				return
 			}
 			what := r.Method + " " + r.URL.Path
+			if r.Method == http.MethodGet && !postgres.SerialRead(r.Context()) {
+				what += " next" // the read of the next due, after the pass (nextPass): no page of it
+			}
 			if r.Method == http.MethodPatch {
 				b, _ := io.ReadAll(r.Body)
 				r.Body = io.NopCloser(bytes.NewReader(b))

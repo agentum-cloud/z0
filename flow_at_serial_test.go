@@ -16,7 +16,7 @@ import (
 )
 
 // TestAtScanPagesAreSerialReadOnly (FlowAt P5): every page of a scan is read at SERIALIZABLE READ ONLY, the second of two as the first (the store's
-// side, View under the flag, is TestViewSerialRead).
+// side, View under the flag, is TestViewSerialRead); the read of the next due that ends the pass is not, at READ COMMITTED (19.5 (a)).
 func TestAtScanPagesAreSerialReadOnly(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -42,8 +42,8 @@ func TestAtScanPagesAreSerialReadOnly(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if !slices.Equal(pages, []bool{true, true}) {
-			t.Fatalf("the pages read SERIALIZABLE READ ONLY: %v, want two, both", pages)
+		if !slices.Equal(pages, []bool{true, true, false}) {
+			t.Fatalf("the reads SERIALIZABLE READ ONLY: %v, want the two pages, then the next due's read at READ COMMITTED", pages)
 		}
 	})
 }

@@ -209,16 +209,15 @@ const flowPollTag = "poll"
 const flowDriveTag = "drive:"
 
 // waitTags are the rows a write of a wait leaves: one poll row for a create that ends waiting (a create that ends at once leaves none), one drive
-// row for a settle out of waiting to an end; a stop's cancel leaves none (the move drives the run).
+// row for a settle to an end (the Hook of a wait takes a write from waiting only: a settle or a stop's cancel, which leaves none, as the move
+// drives the run).
 // Law: FlowWait.polled_by_own_registration
 func waitTags(r model.Request) []string {
-	if r.Op == model.OpCreate {
-		if Str(r.New, "status") == fl.WaitWaiting {
-			return []string{flowPollTag}
-		}
-		return nil
-	}
-	if _, _, ended := fl.WaitEnd(r.New); ended && Str(r.Old, "status") == fl.WaitWaiting {
+	_, _, ended := fl.WaitEnd(r.New)
+	switch {
+	case r.Op == model.OpCreate && Str(r.New, "status") == fl.WaitWaiting:
+		return []string{flowPollTag}
+	case r.Op != model.OpCreate && ended:
 		return []string{flowDriveTag + Str(r.New, "flow_run_id")}
 	}
 	return nil

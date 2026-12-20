@@ -202,6 +202,38 @@ func TestRowEnds(t *testing.T) {
 	})
 }
 
+// TestPollWhilePaused: the wait's own row of a paused run settles nothing; it looks again while the deadline is ahead and ends past it, and the
+// resume then settles the wait in its own drive (not matched: timeout, the incident wait_timeout).
+func TestPollWhilePaused(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		tuneOf(t).FlowWaitPoll.Set(time.Hour)
+		t.Cleanup(func() { tuneOf(t).FlowWaitPoll.Set(0) })
+		w := newFlowWorld(t, mk)
+		_, run := waiting(t, w, "5s")
+		w.mustMove(run, "pause")
+		x := w.waits(run)[0]
+		id, deadline := x["id"].(string), instantOf(t, x, "deadline")
+		var wait *outbox.WaitError
+		if ahead := time.Now().Before(deadline.Add(-time.Second)); ahead {
+			if err := w.deliverPoll(id); !errors.As(err, &wait) || !wait.At.Equal(deadline) {
+				t.Errorf("paused, before the deadline: %v, want RetryAt the deadline %s", err, deadline)
+			}
+		}
+		waitUntil(t, deadline.Add(100*time.Millisecond))
+		if err := w.deliverPoll(id); err != nil {
+			t.Errorf("paused, past the deadline: %v, want the row ended", err)
+		}
+		if w.waitStatus(run) != fl.WaitWaiting {
+			t.Fatalf("a paused run's wait was settled: %v", w.waits(run))
+		}
+		w.mustMove(run, "resume")
+		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimeout {
+			t.Errorf("%s: %v", got, w.waits(run))
+		}
+	})
+}
+
 // TestOwnRowMovedByNoOther (item 6, F1; Lean polled_by_own_registration with any h₂, Eng.own): the first wait is matched by a wake and the run
 // waits at the second. The delivery of the first wait's row ends that row: it answers no RetryAt (never the second wait's next look), and the
 // second wait's row stays as its create and its own first look made it, due at its created_at + P.

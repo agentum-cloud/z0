@@ -51,6 +51,9 @@ func TestAtNextDuePhantomCoveredByClamp(t *testing.T) {
 		if d := retryIn(t, w.fire(vid)); !near(d, p) { // nothing due in (T-10m, T-5m]
 			t.Errorf("a pass with no due within P asks again in %v, want P", d)
 		}
+		if err := w.dueRow(vid, next); err != nil { // due after now + P: a pass before it reads it as its next due
+			t.Errorf("the row of a due past P: %v, want it ended", err)
+		}
 		phantom := w.invoice("due_at", at.Add(-8*time.Minute), "") // after the pass's read, due before its RetryAt
 		if d := retryIn(t, w.dueRow(vid, phantom)); !near(d, 2*time.Minute) {
 			t.Errorf("the phantom's own row asks again in %v, want at its due, 2m", d)
