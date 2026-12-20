@@ -14,15 +14,11 @@ import (
 
 // W5-C L4: a mark only rises. The Hook of user writes the mark of an action as the instant of the request, or one microsecond above the stored
 // mark when that is not above it, so a mark equal to the instant (or ahead of it) still rises and a token made one second after the stored
-// mark is under the new one. A mark far behind the instant takes the instant. A disable writes the mark end_sessions writes; outside the engine it
-// is refused, since it reads the owner set (the last live owner) in the write's transaction, which a bare call has not.
+// mark is under the new one. A mark far behind the instant takes the instant.
 func TestAMarkEqualToTheStoredOneStillRises(t *testing.T) {
 	t.Parallel()
 	hook := identity.User{}.Hook()
-	if err := hook(context.Background(), z0.Request{Op: z0.OpPatch, Action: "disable", Old: map[string]any{"id": "x"}}, map[string]any{}); err == nil {
-		t.Error("a disable outside the engine passed without reading the owners")
-	}
-	for _, action := range []string{"end_sessions", "factor_reset"} {
+	for _, action := range []string{"end_sessions", "disable", "factor_reset"} {
 		mark := map[string]string{"end_sessions": "sessions_valid_after", "disable": "sessions_valid_after", "factor_reset": "factors_reset_at"}[action]
 		for _, tc := range []struct {
 			name  string

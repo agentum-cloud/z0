@@ -49,7 +49,8 @@ func stillNamed(err error) error {
 // wraps a 40001, a 40P01, a FATAL or a class 08 error, none of which it maps.
 func Refusal(err error) error { return refusal(err) }
 
-// refusal turns a RAISE EXCEPTION (P0001) of the app's trigger or function, a RAISE of a plugin's rule with an SQLSTATE of the class Z0 (its
+// refusal turns the RAISE of model.SQLStateLastOwner into model.ErrLastOwner (the one code of the class Z0 core keeps: the write would leave
+// the owners with no live member), a RAISE EXCEPTION (P0001) of the app's trigger or function, a RAISE of a plugin's rule with an SQLSTATE of the class Z0 (its
 // code kept), a CHECK (23514) or a number out of range (22003), into a DatabaseRefusal, and an exclusion
 // violation (23P01) into the ConflictError of its constraint; any other error is returned as it is, so the retry classes (40001, 40P01,
 // 23505) are never mapped here, and a 23P01 only when run has retried it (the error keeps the database's, so run still sees it). run calls it on the error of a whole
@@ -64,6 +65,8 @@ func refusal(err error) error {
 	case !ok:
 	case pe.Code == "P0001": // the author's own words
 		return &model.DatabaseRefusal{Msg: pe.Message, Err: err}
+	case pe.Code == model.SQLStateLastOwner: // after the rows: they allowed the write, and its statement met the rule
+		return fmt.Errorf("%w: %w", model.ErrLastOwner, err)
 	case strings.HasPrefix(pe.Code, "Z0"): // a plugin's rule (Plugin.SQL): its words and its code
 		return &model.DatabaseRefusal{Msg: pe.Message, Code: pe.Code, Err: err}
 	case pe.Code == "23514": // the name of the constraint; one with none (a RAISE with that ERRCODE) has the author's message

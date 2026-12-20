@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -223,9 +222,9 @@ func wrote(tag pgconn.CommandTag, err error) error {
 // NoRestore: a user that was deleted is not restored.
 func (User) NoRestore() bool { return true }
 
-// Hook keeps what the fields cannot: an address and its key kept together on every write that sets or changes them, a create with no credential change and no revocation mark (Immutable lets a create set any member; mfa_confirmed_at is the database's, Generated), and
-// the last live owner ([lastOwner]). The rest is the engine's: the create and
-// the actions are the module's alone (Only), the members of the module change only by those actions (Immutable). An application that wraps this Hook must call it and keep its refusal.
+// Hook keeps what the fields cannot: an address and its key kept together on every write that sets or changes them, and a create with no credential change and no revocation mark (Immutable lets a create set any member; mfa_confirmed_at is the database's, Generated). The rest is the engine's: the create and
+// the actions are the module's alone (Only), the members of the module change only by those actions (Immutable); the last live owner is the
+// database's (the trigger users_last_owner of identity.sql), so it holds whatever Hook an application gives. An application that wraps this Hook must call it and keep its refusal.
 func (User) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
@@ -233,14 +232,7 @@ func (User) Hook() z0.Hook {
 			if rec["credentials_changed_at"] != nil || rec["sessions_valid_after"] != nil || rec["factors_reset_at"] != nil {
 				return errors.New("a user is made with no credential change and no revocation mark")
 			}
-		case z0.OpDelete:
-			return lastOwner(ctx, asString(req.Old["id"]))
 		case z0.OpUpdate, z0.OpPatch:
-			if req.Action == "disable" {
-				if err := lastOwner(ctx, asString(req.Old["id"])); err != nil {
-					return err
-				}
-			}
 			if marks, admin := marksOf[req.Action]; admin || req.Action == "enable" {
 				now := z0.At(ctx) // a body value is overwritten: the instant of the commit is the request's, never the caller's
 				at := stamp(now)
@@ -272,33 +264,6 @@ func (User) Hook() z0.Hook {
 		}
 		return nil
 	}
-}
-
-// lastOwner refuses the disable or the delete of the user id (a delete's erase and a parent's cascade go through the delete) when id is in the
-// owner set in force and no other member is a live, enabled person, whatever the rows say: z0.ErrLastOwner, a 409 last_owner. The set is the ids
-// the declaration resolved (z0_owner, never its addresses again), and a member that names no user (a key kept as given) never counts. Both are
-// read in the write's transaction, at SERIALIZABLE (the engine's): a disable of the other owner and a hand-over that commit after the read are
-// a write skew and a phantom, so one of the two transactions aborts and runs again, and its second read sees the first's commit. An enable is
-// never refused.
-// Law: Accounts.last_live_owner, Accounts.kept_owner_never_counts, Accounts.snapshot_disables_strand, Accounts.handover_disable_race
-func lastOwner(ctx context.Context, id string) error {
-	owners, err := z0.Owners(ctx)
-	if err != nil || !slices.Contains(owners, id) {
-		return err
-	}
-	for _, o := range owners {
-		if o == id || !uuidShaped(o) { // a key that is no id names no user
-			continue
-		}
-		u, ok, err := z0.ReaderFrom(ctx).Get("user", o)
-		if err != nil {
-			return err
-		}
-		if ok && u["disabled_at"] == nil && u["person"] == true {
-			return nil
-		}
-	}
-	return z0.ErrLastOwner
 }
 
 // timeString is a stored time as the RFC 3339 string a record member takes; any other value is returned as it is.

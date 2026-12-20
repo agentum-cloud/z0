@@ -132,7 +132,8 @@ type Plugin struct {
 	// `<app> ddl` prints it after the tables, and the start refuses a database where a function it makes is missing, made twice or has
 	// another body (pg_proc.prosrc), or a trigger it makes is missing, disabled or calls another function, naming it; Z0_SCHEMA_CHECK=warn
 	// does not waive it. A RAISE of it names an SQLSTATE of the class Z0 of its own (USING ERRCODE = 'Z0xyy'): core answers it as a refusal
-	// of the database, 422 database_refused with its message, and a module reads the code on its own SQL's error.
+	// of the database, 422 database_refused with its message, and a module reads the code on its own SQL's error. One code is core's: Z0O01, a
+	// write that would leave the owner set in force with no live member, answered as [ErrLastOwner] (409 last_owner).
 	SQL func(schemas []Interface) (string, error)
 	// Prune is the plugin's hourly job (Experimental): the loop that purges the Idempotency-Keys calls it every hour, on every instance of the
 	// app, after that purge and the pass of retention, with the context of [App.Context] (so it may call [Do]) and no deadline. It deletes what a

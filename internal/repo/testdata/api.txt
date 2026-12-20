@@ -454,8 +454,6 @@ func Operations(schemas []Interface, opts ...Option) ([]Operation, error)
 
 type Option func(*config)
 
-func Owners(ctx context.Context) ([]string, error)
-
 func ParseCondition(data []byte) (Condition, error)
 
 func ParseInputs(data []byte) ([]Input, error)

@@ -3,29 +3,20 @@
 
 package model
 
-import (
-	"context"
-	"errors"
-)
+import "errors"
 
-// ErrLastOwner is what a Hook returns, wrapped or not, to refuse a write that would leave the owners in force with no live member (a disable
-// or a delete of the last one): the API answers 409 last_owner, whatever the rows say. The engine passes it through as it is.
+// ErrLastOwner is the refusal of a write that would leave the owners in force with no live member (a disable or a delete of the last one): a
+// rule of the database raises SQLStateLastOwner in the write's statement, after the rows allowed it, and the store turns it into this error,
+// the API's 409 last_owner. The one rule today is contrib/identity's trigger on its users.
 var ErrLastOwner = errors.New("z0: the write would leave the declared owners with no live member")
 
-// The problem of ErrLastOwner.
+// The problem of ErrLastOwner, and the SQLSTATE of the class Z0 that core keeps for it (a plugin's rule raises it; no other code of a plugin
+// is mapped).
 const (
-	CodeLastOwner = "last_owner"
-	TextLastOwner = "no other declared owner would be left who can sign in: declare another owner (Z0_OWNER) first"
+	CodeLastOwner     = "last_owner"
+	TextLastOwner     = "no other declared owner would be left who can sign in: declare another owner (Z0_OWNER) first"
+	SQLStateLastOwner = "Z0O01"
 )
-
-// OwnersFrom is the actor ids of the owner set in force, read through the transaction of the hook ctx is the context of ([OwnerTx.Owners]); an
-// error outside a hook.
-func OwnersFrom(ctx context.Context) ([]string, error) {
-	if c, ok := ReaderFrom(ctx).(interface{ Owners() ([]string, error) }); ok {
-		return c.Owners()
-	}
-	return nil, ErrNoReader
-}
 
 // OwnerTable is the table of the owner declarations: one row per set of owners the deploy has declared, written once (a set already
 // declared writes nothing). It exists only in an app that wires decision tables. Owners is the JSON array text of the sorted, deduplicated
@@ -53,6 +44,4 @@ type OwnerTx interface {
 	DeclareOwners(OwnerRow) (inserted, last bool, err error)
 	// ResolveOwners writes ids, the JSON array text of the actor ids, on the row id that this transaction declared.
 	ResolveOwners(id, ids string) error
-	// Owners is the actor ids of the set in force (the newest declaration's), read in this transaction; nil when none was ever declared.
-	Owners() ([]string, error)
 }

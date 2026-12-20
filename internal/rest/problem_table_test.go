@@ -131,7 +131,7 @@ func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
 	note("a fault of the store", w.serve("POST", "/clients", `{"name":"x"}`, nil), "internal_error")
 	w.fail = &model.TooDeep{Field: "parent_id", K: 64}
 	note("a write that passes K steps", w.serve("POST", "/clients", `{"name":"x"}`, nil), "chain_too_deep")
-	w.fail = model.ErrLastOwner // a Hook's z0.ErrLastOwner, as the engine passes it through (identity's TestGO2TheLastLiveOwnerIsNeverDisabledOrDeleted answers it from a Hook)
+	w.fail = model.ErrLastOwner // the store's form of the rule's SQLSTATE (the root's TestARuleOfTheLastOwnerIsA409AfterTheRows, identity's TestGO2TheLastLiveOwnerIsNeverDisabledOrDeleted)
 	note("a write that would leave no live owner", w.serve("POST", "/clients", `{"name":"x"}`, nil), "last_owner")
 	w.fail = nil
 	rec := httptest.NewRecorder()

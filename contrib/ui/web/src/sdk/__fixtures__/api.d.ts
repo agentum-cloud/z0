@@ -13409,6 +13409,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
+            /** @description a Unique field already has this value */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
             /** @description the record changed since the If-Match version */
             412: {
                 headers: {
@@ -13634,7 +13643,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the record kept changing; try again */
+            /** @description a Unique field already has this value */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13856,6 +13865,15 @@ export interface operations {
             };
             /** @description not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description a Unique field already has this value */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

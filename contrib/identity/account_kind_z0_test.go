@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn/webauthntest"
 )
 
 // Story 19.3, the Go list of z0-laws Accounts.lean, sections Kind and Reset: a user's kind (users.person) is a fact set at its create, no path
@@ -80,8 +81,9 @@ func TestGK2ANonPersonCreateIsJudgedByTheRows(t *testing.T) {
 }
 
 // G-K3 (Accounts.login_subject_person, creds_all_persons, ungated_path_breaks): from a store where a user who is no person holds a password, a
-// login family, a consent, an open code of an application, an open reset challenge and a link (the kind was a person's when they were made),
-// every path that issues or extends a person's login refuses it, and no login row is written for it.
+// login family, a consent, an open code of an application, an open reset challenge, a link and the nonce of another (the kind was a person's
+// when they were made), every path that issues or extends a person's login refuses it, no login row is written for it, and the person's
+// tokens it held no longer authenticate (identity.session_live).
 func TestGK3EveryPersonPathRefusesANonPerson(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
@@ -90,7 +92,7 @@ func TestGK3EveryPersonPathRefusesANonPerson(t *testing.T) {
 	if c != 200 {
 		t.Fatalf("ann's login: %d %v", c, login)
 	}
-	_, _, consentRefresh := o.grant(t, o.ann)
+	_, consentAccess, consentRefresh := o.grant(t, o.ann)
 	code := o.openCode(t)
 	c, out, _ := o.r.do(t, "POST", "/auth/otp", "", jsonOf(map[string]string{"email": "ann@example.com", "purpose": "reset"}))
 	if c != 202 {
@@ -99,6 +101,12 @@ func TestGK3EveryPersonPathRefusesANonPerson(t *testing.T) {
 	resetCh, resetCode := s(out, "challenge"), o.mailed(t, "reset").Code
 	d, lv := linkWorld(o.r)
 	o.r.linked(t, d, o.ann, o.annTok, "ann-at-idp")
+	proof := d.token(idpIssuer, "ann-elsewhere", o.r.startLink(t, o.ann, o.annTok))
+	for name, tok := range map[string]string{"the login's": s(login, "access_token"), "the consent's": consentAccess} {
+		if !o.works(t, tok) {
+			t.Fatalf("the control, %s access token before the kind", name)
+		}
+	}
 	o.r.sql(t, `UPDATE users SET person = false WHERE id = $1`, o.ann) // the store where the non-person holds them all
 	flipped, codes := o.r.count(t, `SELECT count(*) FROM token`), o.r.count(t, `SELECT count(*) FROM otp`)
 
@@ -118,10 +126,19 @@ func TestGK3EveryPersonPathRefusesANonPerson(t *testing.T) {
 		t.Errorf("the right reset code: %d %v, want 401", c, out)
 	}
 	for action, body := range map[string]string{"change_password": `{"new":"a brand new password"}`, "change_email": `{"email":"new@example.com"}`,
-		"enrol_factor": `{}`, "start_link": `{}`} {
+		"enrol_factor": `{}`, "confirm_factor": `{"code":"123456"}`, "regenerate_recovery": `{}`, "begin_passkey": `{}`, "start_link": `{}`,
+		"link": `{"proof":"` + proof + `"}`} {
 		if c, out, _ := o.r.do(t, "POST", "/users/"+o.ann+"/"+action, o.annTok, body); c < 400 {
 			t.Errorf("%s with the login it held: %d %v", action, c, out)
 		}
+	}
+	for name, tok := range map[string]string{"the login's": o.annTok, "the new login's": s(login, "access_token"), "the consent's": consentAccess} {
+		if o.works(t, tok) {
+			t.Errorf("%s access token still authenticates", name)
+		}
+	}
+	if n := o.r.liveLinks(t, o.ann); n != 1 {
+		t.Errorf("%d live links, want the one of before", n)
 	}
 	if actsAs(t, lv, d.token(idpIssuer, "ann-at-idp", ""), o.ann) {
 		t.Error("the sign-in through the link acts as the non-person")
@@ -137,6 +154,65 @@ func TestGK3EveryPersonPathRefusesANonPerson(t *testing.T) {
 	}
 	if n := o.r.count(t, `SELECT count(*) FROM otp`); n > codes {
 		t.Errorf("%d code rows written after the kind, was %d", n, codes)
+	}
+}
+
+// G-K3, the second steps and the passkeys: from a store where users who are no person hold a pending second step, a confirmed factor and its
+// recovery codes, an enrolment's challenge and its secret, a passkey and an open registration (each made while they were persons), the second
+// step, the enrolment and its confirm, the passkey sign-in, begin_passkey and add_passkey, confirm_factor and regenerate_recovery are refused,
+// and no login row, factor or passkey is written.
+func TestGK3TheSecondStepsAndAPasskeyRefuseANonPerson(t *testing.T) {
+	t.Parallel()
+	r := enrolledUser(t)
+	pending := r.password(t)
+	_, _, a, _ := passkeyUser(t, r.tokRig, "bob@example.com")
+	carol, tk := r.user(t, "carol@example.com") // no factor: her registration needs no second step
+	carolTok := s(tk, "access_token")
+	c, opts := r.beginPasskey(t, carol, carolTok)
+	if c != 200 {
+		t.Fatalf("begin_passkey before: %d %v", c, opts)
+	}
+	f := forcedRig(t)
+	enrol := f.forced(t, f.pw)
+	secret := f.secretOf(t, enrol)
+	r.sql(t, `UPDATE users SET person = false`) // ann, bob and carol
+	f.sql(t, `UPDATE users SET person = false WHERE id = $1`, f.id)
+	pairs, passkeys, ffPairs := r.pairs(t), r.count(t, `SELECT count(*) FROM passkeys`), f.count(t, issuedSQL)
+
+	if c, out, _ := r.do(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+pending+`","code":"`+r.code(t, r.secret, 0)+`"}`); c == 200 || s(out, "access_token") != "" {
+		t.Errorf("the second step: %d %v", c, out)
+	}
+	if c, out := r.passkeyLogin(t, a, ""); c == 200 || s(out, "access_token") != "" {
+		t.Errorf("the passkey sign-in: %d %v", c, out)
+	}
+	if c, out := r.finishPasskey(t, carol, carolTok, s(opts, "challenge"), webauthntest.New(webauthntest.ES256, handleOf(t, carol))); c < 400 {
+		t.Errorf("add_passkey of the open registration: %d %v", c, out)
+	}
+	if c, out := r.beginPasskey(t, carol, carolTok); c < 400 {
+		t.Errorf("begin_passkey: %d %v", c, out)
+	}
+	for action, body := range map[string]string{"confirm_factor": `{"code":"` + r.code(t, r.secret, 0) + `"}`, "regenerate_recovery": `{}`} {
+		if c, out, _ := r.do(t, "POST", "/users/"+r.id+"/"+action, r.login, body); c < 400 {
+			t.Errorf("%s with the login it held: %d %v", action, c, out)
+		}
+	}
+	if c, out, _ := f.do(t, "POST", "/auth/login/mfa/enrol/confirm", "", `{"challenge":"`+enrol+`","code":"`+f.code(t, secret, 0)+`"}`); c == 200 || s(out, "access_token") != "" {
+		t.Errorf("the enrolment's confirm: %d %v", c, out)
+	}
+	if c, out, _ := f.do(t, "POST", "/auth/login/mfa/enrol", "", `{"challenge":"`+enrol+`"}`); c < 400 {
+		t.Errorf("the enrolment: %d %v", c, out)
+	}
+	if n := r.pairs(t); n != pairs {
+		t.Errorf("%d login rows, were %d", n, pairs)
+	}
+	if n := r.count(t, `SELECT count(*) FROM passkeys`); n != passkeys {
+		t.Errorf("%d passkeys, were %d", n, passkeys)
+	}
+	if n := f.count(t, issuedSQL); n != ffPairs {
+		t.Errorf("%d login rows of the enrolment, were %d", n, ffPairs)
+	}
+	if n := f.count(t, `SELECT count(*) FROM mfa WHERE confirmed_at IS NOT NULL`); n != 0 {
+		t.Errorf("%d factors confirmed by the enrolment", n)
 	}
 }
 
@@ -357,13 +433,56 @@ func TestGO2TheLastLiveOwnerIsNeverDisabledOrDeleted(t *testing.T) {
 	}
 }
 
-// G-O3 (Accounts.snapshot_disables_strand, handover_disable_race): the reads of the check are in the write's SERIALIZABLE transaction. Two
-// disables of the two owners at once are a write skew (each reads the other live, each writes its own row): exactly one commits. A declaration
-// of an heir racing the heir's disable: the declaration's new z0_owner row is a phantom of the disable's read of the set (no row lock sees a
-// row not yet there), and the declaration's resolve reads the heir's row the disable writes: exactly one of the two commits.
+// G-O2, the route the module's Hook does not see: the application's own User, whose Hook does not call identity.User{}.Hook(), under rows that
+// allow every write of a user. The last owner's delete through REST and in a z0.Do is refused (409 last_owner, z0.ErrLastOwner), and her
+// disable leaves her enabled; nothing changes: the rule is the database's. Another user's delete is not refused.
+func TestGO2AnAppHookThatSkipsTheModulesKeepsTheLastOwner(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, User{}, `ALTER TABLE users ADD COLUMN display_name text`)
+	narrow(t, r.srv.URL, tableOf("user", "", allowAllRow))
+	ctx := r.app.Context(context.Background())
+	ann, err := r.m.CreateUser(ctx, "ann@example.com", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := r.m.CreateUser(ctx, "bob@example.com", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.pool.Exec(ctx, `INSERT INTO z0_owner (id, owners, owners_key, at, ids) VALUES (gen_random_uuid(), 'ann', 'go2-app-hook', clock_timestamp(), $1)`, `["`+ann.ID+`"]`); err != nil {
+		t.Fatal(err) // the set in force is ann
+	}
+	tok := "p-" + bob.ID
+	etag := func(id string) string { _, _, h := r.do(t, "GET", "/users/"+id, tok, ""); return h.Get("ETag") }
+	if code, out, _ := r.do(t, "POST", "/users/"+ann.ID+"/disable", tok, `{}`, "If-Match", etag(ann.ID)); code != 409 && code != 200 {
+		t.Errorf("the last owner's disable: %d %s", code, out) // 200: this app's Hook stamps nothing, so the action writes no disabled_at
+	}
+	if code, out, _ := r.do(t, "DELETE", "/users/"+ann.ID, tok, "", "If-Match", etag(ann.ID)); code != 409 || !strings.Contains(out, `"last_owner"`) {
+		t.Errorf("the last owner's delete: %d %s, want 409 last_owner", code, out)
+	}
+	if err := z0.Do(ctx, z0.As(z0.Principal{Actor: bob.ID, Kind: z0.KindPerson}), func(tx z0.Tx) error { _, e := tx.Delete("user", ann.ID); return e }); !errors.Is(err, z0.ErrLastOwner) {
+		t.Errorf("the last owner's delete in a z0.Do: %v, want ErrLastOwner", err)
+	}
+	if n := r.countWhere(t, `SELECT count(*) FROM users WHERE id = '`+ann.ID+`' AND disabled_at IS NULL AND deleted_at IS NULL`); n != 1 {
+		t.Error("a refused write changed ann")
+	}
+	if code, out, _ := r.do(t, "DELETE", "/users/"+bob.ID, tok, "", "If-Match", etag(bob.ID)); code != 204 {
+		t.Errorf("the control, the delete of a user who is no owner: %d %s", code, out)
+	}
+}
+
+// G-O3 (Accounts.snapshot_disables_strand, handover_disable_race): the reads of the rule (the trigger users_last_owner) are in the write's
+// SERIALIZABLE transaction. Two disables of the two owners at once are a write skew (each reads the other live, each writes its own row):
+// exactly one commits. A declaration of an heir racing the heir's disable, overlapped on every round: the declaration is held inside its
+// transaction (its insert of the new set waits for a lock on z0_owner the test holds, after its first read took its snapshot) while the
+// disable runs and commits whole. The anomaly SERIALIZABLE breaks is a phantom: the declaration's z0_owner row is not there for the disable's
+// read of the set (no row lock sees a row not yet written), and the declaration's resolve reads the heir's row as it was before the disable
+// wrote it; at any lower level both commit and the heir, disabled, is the only owner. Exactly one commits: the disable, then the declaration
+// fails (40001, and its next try finds the heir disabled).
 //
 //testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestGO3RacesOfTheLastOwnersCommitOne(t *testing.T) {
+	ctx := context.Background()
 	d, carolTok := ownersWorld(t, annMail+","+bobMail)
 	ann, bob := liveID(t, d.pool, annMail), liveID(t, d.pool, bobMail)
 	for round := range 3 {
@@ -383,14 +502,27 @@ func TestGO3RacesOfTheLastOwnersCommitOne(t *testing.T) {
 		verifiedLogin(t, d, d.tokRig, email)
 		heir := liveID(t, d.pool, email)
 		t.Setenv("Z0_OWNER", email) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
+		hold, err := d.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = hold.Rollback(ctx) })
+		if _, err := hold.Exec(ctx, `LOCK TABLE z0_owner IN EXCLUSIVE MODE`); err != nil { // a read passes, an insert waits
+			t.Fatal(err)
+		}
 		var started error
-		var disabled int
 		var wg sync.WaitGroup
 		wg.Go(func() { _, started = d.launch(t) })
-		wg.Go(func() { disabled, _ = userAct(t, d.tokRig, carolTok, heir, "disable") })
+		identity.WaitForLocks(t, d.pool, 1) // the declaration waits inside its transaction
+		disabled, out := userAct(t, d.tokRig, carolTok, heir, "disable")
+		identity.WaitForLocks(t, d.pool, 1) // the clash: the disable committed while the declaration's transaction was open
+		_ = hold.Rollback(ctx)
 		wg.Wait()
-		if (started == nil) == (disabled == 200) {
-			t.Fatalf("round %d: the declaration %v and the disable %d: want exactly one", round, started, disabled)
+		if disabled != 200 || started == nil {
+			t.Fatalf("round %d: the disable %d %v and the declaration %v: want the disable alone", round, disabled, out, started)
+		}
+		if n := d.count(t, `SELECT count(*) FROM z0_owner WHERE ids LIKE '%`+heir+`%'`); n != 0 {
+			t.Fatalf("round %d: a set names the disabled heir", round)
 		}
 	}
 }

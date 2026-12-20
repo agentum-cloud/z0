@@ -1289,7 +1289,8 @@ $$;
 CREATE OR REPLACE FUNCTION identity.session_live(t public.token, idle float8) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT coalesce(t.deleted_at IS NULL AND t.expires_at > now()
     AND (t.kind <> 'browser' OR coalesce(t.used_at, t.created_at) > now() - idle * interval '1 second')
-    AND identity.can_act(t.actor_id) AND t.created_at > identity.cut('S', t.actor_id), false)
+    AND CASE WHEN t.client_id IS NULL OR to_jsonb(t) ->> 'grant_id' IS NOT NULL THEN identity.can_login(t.actor_id) ELSE identity.can_act(t.actor_id) END
+    AND t.created_at > identity.cut('S', t.actor_id), false)
 $$;
 
 CREATE OR REPLACE FUNCTION identity.login_fresh(t public.token, idle float8, w float8) RETURNS boolean LANGUAGE sql STABLE AS $$
@@ -1429,6 +1430,28 @@ END $$;
 
 CREATE OR REPLACE TRIGGER passkeys_keep_signin AFTER UPDATE OF deleted_at ON public.passkeys FOR EACH ROW
   WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION identity.passkey_keeps_signin();
+
+CREATE OR REPLACE FUNCTION identity.last_owner() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE ids jsonb;
+BEGIN
+  SELECT o.ids::jsonb INTO ids FROM public.z0_owner o ORDER BY o."at" DESC, o.id DESC LIMIT 1;
+  IF ids ? OLD.id::text AND identity.can_login(OLD.id) AND NOT EXISTS (
+       SELECT 1 FROM jsonb_array_elements_text(ids) i(id)
+         JOIN public.users u ON u.id = CASE WHEN i.id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN i.id::uuid END
+       WHERE u.id <> OLD.id AND identity.can_login(u.id)) THEN
+    RAISE EXCEPTION 'identity: the last live owner is not disabled or deleted' USING ERRCODE = 'Z0O01';
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE TRIGGER users_last_owner BEFORE UPDATE OF disabled_at, deleted_at ON public.users FOR EACH ROW
+  WHEN (OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL OR OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL)
+  EXECUTE FUNCTION identity.last_owner();
+
+CREATE OR REPLACE TRIGGER users_last_owner_erase BEFORE DELETE ON public.users FOR EACH ROW EXECUTE FUNCTION identity.last_owner();
 
 CREATE OR REPLACE FUNCTION identity.session_made() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

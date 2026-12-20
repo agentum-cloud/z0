@@ -49,12 +49,15 @@ CREATE OR REPLACE FUNCTION identity.factor_copy(uid uuid) RETURNS timestamptz LA
 $$;
 
 -- session_live: a token row is live: not ended (deleted_at: a revoke, a use, the cut, a cascade, the prune), not expired, a browser session
--- used within the idle limit (seconds; NULL: none), of a user who can act, made above the user's cut S.
--- Law: IdentityPredicates.live_iff
+-- used within the idle limit (seconds; NULL: none), made above the user's cut S, of a user who can log in for a person's row (a login's, no
+-- client; or a client's through a grant) and who can act for a client's own (client credentials: a client and no grant). grant_id is the
+-- provider's column, read through to_jsonb: the token of an app without the provider has neither it nor a client.
+-- Law: IdentityPredicates.live_iff, Accounts.login_subject_person
 CREATE OR REPLACE FUNCTION identity.session_live(t public.token, idle float8) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT coalesce(t.deleted_at IS NULL AND t.expires_at > now()
     AND (t.kind <> 'browser' OR coalesce(t.used_at, t.created_at) > now() - idle * interval '1 second')
-    AND identity.can_act(t.actor_id) AND t.created_at > identity.cut('S', t.actor_id), false)
+    AND CASE WHEN t.client_id IS NULL OR to_jsonb(t) ->> 'grant_id' IS NOT NULL THEN identity.can_login(t.actor_id) ELSE identity.can_act(t.actor_id) END
+    AND t.created_at > identity.cut('S', t.actor_id), false)
 $$;
 
 -- login_fresh: a live token whose login is at most w seconds old.
@@ -217,6 +220,38 @@ END $$;
 
 CREATE OR REPLACE TRIGGER passkeys_keep_signin AFTER UPDATE OF deleted_at ON public.passkeys FOR EACH ROW
   WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION identity.passkey_keeps_signin();
+
+-- last_owner: the disable, the delete and the erase of a user of the owner set in force (z0_owner.ids, the ids the newest declaration resolved,
+-- never its addresses again) when no other member is a live, enabled person (can_login; a key that names no user never counts), whatever the
+-- rows said and whoever writes (a route, a /batch, a flow, a Hook's write, a z0.Do, a cascade, an app's Hook that does not call the module's):
+-- core's SQLSTATE of the last owner, Z0O01, the 409 last_owner. The rows judged the write before its statement, so their 403 and 404 come first.
+-- It reads z0_owner and the members' rows in the write's own transaction, at that transaction's level (the engine's SERIALIZABLE): z0_owner has
+-- no index on at, so the read scans it, and a declaration that commits after the read is a phantom of it (Accounts.handover_disable_race), a
+-- disable of the other owner a write skew (Accounts.snapshot_disables_strand): one of the two aborts and runs again. An enable, and a write
+-- of a user who is no live person already (a disabled owner's delete, a deleted owner's erase by core's retention), are never refused: they
+-- strand nobody. A statement that writes several owners sees, for each row, the rows it wrote before it.
+-- Law: Accounts.last_live_owner, Accounts.kept_owner_never_counts, Accounts.snapshot_disables_strand, Accounts.handover_disable_race
+CREATE OR REPLACE FUNCTION identity.last_owner() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE ids jsonb;
+BEGIN
+  SELECT o.ids::jsonb INTO ids FROM public.z0_owner o ORDER BY o."at" DESC, o.id DESC LIMIT 1;
+  IF ids ? OLD.id::text AND identity.can_login(OLD.id) AND NOT EXISTS (
+       SELECT 1 FROM jsonb_array_elements_text(ids) i(id)
+         JOIN public.users u ON u.id = CASE WHEN i.id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN i.id::uuid END
+       WHERE u.id <> OLD.id AND identity.can_login(u.id)) THEN
+    RAISE EXCEPTION 'identity: the last live owner is not disabled or deleted' USING ERRCODE = 'Z0O01';
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE TRIGGER users_last_owner BEFORE UPDATE OF disabled_at, deleted_at ON public.users FOR EACH ROW
+  WHEN (OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL OR OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL)
+  EXECUTE FUNCTION identity.last_owner();
+
+CREATE OR REPLACE TRIGGER users_last_owner_erase BEFORE DELETE ON public.users FOR EACH ROW EXECUTE FUNCTION identity.last_owner();
 
 -- session_made: a session record is made before the tokens of its family (they name it, token.session_id); its last use is its making.
 CREATE OR REPLACE FUNCTION identity.session_made() RETURNS trigger LANGUAGE plpgsql AS $$

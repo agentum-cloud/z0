@@ -408,7 +408,7 @@ func TestARecreatedAccountDoesNotArmAnOldSet(t *testing.T) {
 //
 //testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestARecreatedAddressWithAPasswordIsRefused(t *testing.T) {
-	d := newDeploy(t, annMail)
+	d := newDeploy(t, annMail+",carol@example.com") // carol, a live owner, lets ann's account go (the last live owner is never deleted)
 	if _, err := d.pool.Exec(context.Background(), `UPDATE users SET deleted_at = now() WHERE email_key = $1`, annMail); err != nil {
 		t.Fatal(err)
 	}
