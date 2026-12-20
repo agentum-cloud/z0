@@ -1,0 +1,149 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package payroll_test
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/z0/app/finance/banktest"
+)
+
+// Case 9 of the ERP acceptance build (the hub's docs/epics/18.23-plan.md, G1): the monthly pay as an each over the payees, at the ceiling of an
+// each and past it, and the variance row that asks a second person's vote.
+
+func TestMain(m *testing.M) { erptest.Main(m) }
+
+// pay is a world with the bank connected (by the owner: an owner-only record) and staff sam and kim.
+type pay struct {
+	*erptest.World
+	sam, kim string
+	bank     *banktest.Bank
+}
+
+func newPay(t *testing.T) *pay {
+	t.Helper()
+	w := erptest.New(t)
+	p := &pay{World: w, sam: w.Person("sam"), kim: w.Person("kim"), bank: banktest.New(t)}
+	w.AddRows("bank_connection", `{"key":"world-owner-connects","when":{"all":[{"field":"$actor.id","eq":"`+w.OwnerID()+`"},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}}`)
+	w.Make(w.Owner(), "/bank_connections", `{"name":"test bank","url":"`+p.bank.URL+`"}`)
+	return p
+}
+
+// payees makes n active payees of gross 3000.00 taxed at a fifth, as sam.
+func (p *pay) payees(n int, gross string) {
+	p.T.Helper()
+	for i := range n {
+		p.Make(p.sam, "/payroll_profiles", fmt.Sprintf(`{"name":"payee %d","gross":%q,"tax_rate":"0.2000"}`, i, gross))
+	}
+}
+
+// run opens the run of the period (previous "" for none) and answers it and the flow's run it started.
+func (p *pay) run(period, previous string) (id, flowRun string) {
+	p.T.Helper()
+	body := `{"period":"` + period + `"`
+	if previous != "" {
+		body += `,"previous_id":"` + previous + `"`
+	}
+	id = p.Make(p.sam, "/payroll_runs", body+`}`)
+	return id, p.RunOn(p.FlowID("payroll-run"), id)
+}
+
+// computed waits for the run to be computed: the each made its payslips.
+func (p *pay) computed(id string) {
+	p.T.Helper()
+	p.Eventually("the run is computed", func() bool { return p.Get(p.sam, "/payroll_runs/"+id)["status"] == "computed" })
+}
+
+// approve approves the computed run as kim, citing the approval request r ("" for none); it answers the status and the answer.
+func (p *pay) approve(id, r string) (int, map[string]any) {
+	p.T.Helper()
+	_, _, h := p.Do(p.kim, "GET", "/payroll_runs/"+id, "")
+	hdr := []string{"If-Match", h.Get("ETag")}
+	if r != "" {
+		hdr = append(hdr, "Approval-Request", r)
+	}
+	c, out, _ := p.Do(p.kim, "POST", "/payroll_runs/"+id+"/approve", `{}`, hdr...)
+	return c, out
+}
+
+// TestCase09PayrollEach: 1,000 payees, the ceiling of an each (z0.flow.each_max): the run's flow makes one payslip for each, with the tax an
+// expression of the step (gross times the rate, rounded to cents) and the net the database's; a staff member approves it in person, the flow
+// releases it, and the bank gets one transfer of the total net for the 1,000 lines. The time from the run's open to its computed is logged.
+func TestCase09PayrollEach(t *testing.T) {
+	t.Parallel()
+	p := newPay(t)
+	began := time.Now()
+	p.payees(1000, "3000.00")
+	made := time.Since(began)
+	began = time.Now()
+	id, fr := p.run("2026-11", "")
+	p.computed(id)
+	took := time.Since(began)
+	if n := p.Count(`SELECT count(*) FROM payslips WHERE payroll_run_id = $1 AND tax = 600.00 AND net = 2400.00`, id); n != 1000 {
+		t.Fatalf("%d payslips of tax 600.00 and net 2400.00, want 1000", n)
+	}
+	if c, out := p.approve(id, ""); c != 200 {
+		t.Fatalf("approve the run: %d %v", c, out)
+	}
+	if got := p.Ends(fr); got != "done" {
+		t.Fatalf("the run's flow is %s: %v", got, p.Steps(fr))
+	}
+	p.Eventually("the run is sent", func() bool { return p.Get(p.sam, "/payroll_runs/"+id)["status"] == "sent" })
+	if held := p.bank.Held()[id]; held.Lines != 1000 || held.Amount != "2400000.00" {
+		t.Errorf("the bank holds %+v", held)
+	}
+	t.Logf("1000 payees made in %s; the run computed in %s after its open", made, took)
+}
+
+// TestCase09EachCeiling: 1,001 payees is past the ceiling of an each: the run is an incident each_too_many at the each and no payslip is made
+// (never a prefix); the run stays a draft.
+func TestCase09EachCeiling(t *testing.T) {
+	t.Parallel()
+	p := newPay(t)
+	p.payees(1001, "3000.00")
+	id, fr := p.run("2026-11", "")
+	if got, run := p.Ends(fr), p.Get(p.Owner(), "/flow_runs/"+fr); got != "incident" || run["node"] != "slips" || run["why"] != "each_too_many" {
+		t.Fatalf("the run's flow is %s at %v: %v", got, run["node"], run["why"])
+	}
+	if n := p.Count(`SELECT count(*) FROM payslips WHERE payroll_run_id = $1`, id); n != 0 || p.Get(p.sam, "/payroll_runs/"+id)["status"] != "draft" {
+		t.Errorf("%d payslips made past the ceiling; the run is %v", n, p.Get(p.sam, "/payroll_runs/"+id)["status"])
+	}
+}
+
+// TestCase09Variance: a run whose total moves more than a tenth from the month before needs a second person's vote on a cited approval request;
+// one within the tenth is approved alone.
+func TestCase09Variance(t *testing.T) {
+	t.Parallel()
+	p := newPay(t)
+	p.payees(3, "3000.00")
+	nov, _ := p.run("2026-11", "")
+	p.computed(nov)
+	if c, out := p.approve(nov, ""); c != 200 {
+		t.Fatalf("approve the first run: %d %v", c, out)
+	}
+	p.payees(1, "3000.00") // a fourth payee: the total grows by a third
+	dec, _ := p.run("2026-12", nov)
+	p.computed(dec)
+	if c, out := p.approve(dec, ""); c != 403 || out["row"] != "variance-needs-second-approval" {
+		t.Fatalf("a run a third over approved alone: %d %v", c, out)
+	}
+	for _, name := range []string{"kim", "sam"} {
+		id := p.UserID(name)
+		p.AddRows("approval_request", `{"key":"world-`+name+`-asks","when":{"all":[{"field":"$actor.id","eq":"`+id+`"},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}}`)
+		p.AddRows("approval", `{"key":"world-`+name+`-votes","when":{"all":[{"field":"$actor.id","eq":"`+id+`"},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}}`)
+	}
+	r := p.Make(p.kim, "/approval_requests", fmt.Sprintf(`{"operation":"approve_payroll_run","record_id":%q,"input":{},"expires_at":%q}`, dec, time.Now().Add(time.Hour).UTC().Format(time.RFC3339)))
+	p.Make(p.sam, "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
+	if c, out := p.approve(dec, r); c != 200 {
+		t.Fatalf("the run approved with a second person's vote: %d %v", c, out)
+	}
+	jan, _ := p.run("2027-01", dec)
+	p.computed(jan)
+	if c, out := p.approve(jan, ""); c != 200 {
+		t.Errorf("a run equal to the month before approved alone: %d %v", c, out)
+	}
+}

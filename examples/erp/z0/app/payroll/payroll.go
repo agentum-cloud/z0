@@ -1,0 +1,70 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// Package payroll is the monthly pay of the ERP: a profile for each payee, a run for each month, and the payslips the flow payroll-run makes of
+// the active profiles (an each, the tax an expression of the step). A staff member approves the run in person, with a second person's vote when
+// the total moves more than a tenth from the month before; the flow then releases the run to the bank (the handler finance). Who may do what,
+// and the flow, are seed/payroll.json.
+package payroll
+
+import "github.com/agentum-cloud/z0"
+
+// PayrollProfile is a payee: their monthly gross and the rate of tax withheld.
+type PayrollProfile struct{ z0.Schema }
+
+// Fields of a profile.
+func (PayrollProfile) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("name").MaxLen(200).Title(),
+		z0.Decimal("gross", 12, 2),
+		z0.Decimal("tax_rate", 5, 4).Comment("The share of the gross withheld, 0.2000 for a fifth."),
+		z0.Enum("status").Values("active", "left").Default("active").Filter(),
+	}
+}
+
+// PayrollRun is the pay of one month, with the run of the month before (the variance row compares the two).
+type PayrollRun struct{ z0.Schema }
+
+// Fields of a run.
+func (PayrollRun) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("period").MaxLen(7).Unique().Filter().Comment("The month paid, 2026-12."),
+		z0.Enum("status").Values("draft", "computed", "approved", "released", "sent").Default("draft").Strict().Filter(),
+		z0.String("bank_ref").MaxLen(64).Optional().Comment("The bank's reference of the transfer, given by confirm."),
+	}
+}
+
+// Edges: the run of the month before, when there is one.
+func (PayrollRun) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("previous", PayrollRun{}).Optional().Ref("next_runs")}
+}
+
+// Actions of a run.
+func (PayrollRun) Actions() []z0.Action {
+	return []z0.Action{
+		z0.Act("compute").Sets("status", "computed").From("draft"),
+		z0.Act("approve").Sets("status", "approved").From("computed"),
+		z0.Act("release").Sets("status", "released").From("approved"),
+		z0.Act("confirm").Sets("status", "sent").From("released").Input("bank_ref"),
+	}
+}
+
+// Payslip is the pay of one payee in a run; the net is the database's.
+type Payslip struct{ z0.Schema }
+
+// Fields of a payslip.
+func (Payslip) Fields() []z0.Field {
+	return []z0.Field{
+		z0.Decimal("gross", 12, 2),
+		z0.Decimal("tax", 12, 2),
+		z0.Decimal("net", 12, 2).GeneratedAs(`{"-":[{"ref":"$record.gross"},{"ref":"$record.tax"}]}`),
+	}
+}
+
+// Edges: the run and the payee.
+func (Payslip) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("payroll_run", PayrollRun{}), z0.To("payroll_profile", PayrollProfile{})}
+}
+
+// Indexes: one payslip of a payee in a run.
+func (Payslip) Indexes() []z0.Index { return []z0.Index{z0.Unique("payroll_run", "payroll_profile")} }
