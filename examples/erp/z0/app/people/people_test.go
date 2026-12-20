@@ -56,7 +56,9 @@ func staffIn(w *erptest.World, name string, teams ...string) string {
 }
 
 // extend puts in force the rows of tables/<resource>.json (and its inputs) beside the table in force for the resource, as a version the owner
-// activates: the module's rows on the resources of identity that its seed cannot hold (README, "Rows on identity's tables").
+// activates: the module's rows on the resources of identity that its seed cannot hold (README, "Rows on identity's tables"). It is the
+// workaround of two core gaps: S1, a seed cannot add rows to a table another plugin seeds (identity's invitation and session), and S2, a seed
+// row that names a flow closes its table at the first start (user). The cases that call it run with the owner's version, not the seed alone.
 func extend(w *erptest.World, resource string) {
 	w.T.Helper()
 	b, err := os.ReadFile(filepath.Join("tables", resource+".json")) // #nosec G304 -- the module's own file
@@ -150,6 +152,14 @@ func TestCase07HireInvitesAndLinks(t *testing.T) {
 		t.Errorf("HR links the employee: %d", c)
 	}
 
+	// staff get a user's disabled_at alone, what the check of a record's edge needs (row people-staff-edge-check), and list no user
+	if c, out, _ := w.Do(sam, "GET", "/users", ""); c != 403 {
+		t.Errorf("a staff member lists the users: %d %v", c, out)
+	}
+	if c, out, _ := w.Do(sam, "GET", "/users/"+w.UserID("eve"), ""); c != 200 || out["email"] != nil {
+		t.Errorf("a staff member gets a customer's user: %d %v, want 200 with no email", c, out)
+	}
+
 	// the checklist is late: HR moves its due a few seconds ahead, and the date flow escalates it
 	task, _ := tasks[0]["id"].(string)
 	if c := w.Patch(hr, "/onboarding_tasks/"+task, `{"due_at":"`+in(2*time.Second)+`"}`); c != 200 {
@@ -165,6 +175,96 @@ func TestCase07HireInvitesAndLinks(t *testing.T) {
 	})
 }
 
+// hireWaiting makes the employee name with the address email, HR hires them, and the hire run waits for the accept: it answers the employee, the
+// run and the token the invitation mailed.
+func hireWaiting(w *erptest.World, hr, name, email string) (emp, run, token string) {
+	w.T.Helper()
+	emp = w.Make(hr, "/employees", `{"name":"`+name+`","email":"`+email+`"}`)
+	seen := w.Mail.Seen(email, "invite")
+	if c := w.Move(hr, "/employees/"+emp, "hire", ""); c != 200 {
+		w.T.Fatalf("HR hires %s: %d", name, c)
+	}
+	run = w.RunOn(w.FlowID("people-hire"), emp)
+	w.Eventually("the hire run waits for the accept", func() bool { return w.WaitStatus(run) == "waiting" })
+	return emp, run, w.Mail.Code(w.T, email, "invite", seen)
+}
+
+// accept is the answer of the accept of an invitation token through erp-web.
+func accept(w *erptest.World, token string) (int, map[string]any) {
+	c, out, _ := w.Do("", "POST", "/auth/invitations/accept", `{"token":"`+token+`","client_id":"`+erptest.WebClient+`"}`)
+	return c, out
+}
+
+// TestCase07AddressInAnotherCase: HR types the address of a person who has a user in another case. The accept goes through (identity matches
+// an address by its lower case), but the hire flow's join by email finds nobody: the step unmatched leaves HR a note on the employee (row
+// hr-reads-employee-notes), so the hire that is not linked is not silent.
+func TestCase07AddressInAnotherCase(t *testing.T) {
+	t.Parallel()
+	w := world(t)
+	extend(w, "invitation")
+	hr := staffIn(w, "hana", "hr")
+	w.Customer("leo")
+	emp, run, token := hireWaiting(w, hr, "Leo", "Leo@example.com")
+	if c, out := accept(w, token); c != 204 {
+		t.Fatalf("Leo accepts: %d %v", c, out)
+	}
+	if got := w.Ends(run); got != "done" {
+		t.Fatalf("the hire run is %s: %v", got, w.Steps(run))
+	}
+	if n := w.Count(`SELECT count(*) FROM employees WHERE id = $1 AND user_id IS NOT NULL`, emp); n != 0 {
+		t.Errorf("the hire is linked: %d", n)
+	}
+	notes := w.Items(hr, "/notifications?employee_id="+emp)
+	unmatched := false
+	for _, n := range notes {
+		unmatched = unmatched || strings.HasPrefix(fmt.Sprint(n["text"]), "No user has this address")
+	}
+	if !unmatched {
+		t.Errorf("HR's notes on the hire: %v, want the unmatched one", notes)
+	}
+}
+
+// TestCase08TerminateBeforeAccept: HR terminates two hires whose runs still wait for the accept. Nora accepts before her leaves_at: the hire
+// flow's link asks $old.status eq hired (row hire-flow-links-a-hired), so it is refused, the run stops at the link, and Nora is neither linked
+// nor staff. Olga's leaves_at passes first: the offboard flow revokes her pending invitation (row people-offboard-uninvites of invitation), and
+// her accept is refused.
+func TestCase08TerminateBeforeAccept(t *testing.T) {
+	t.Parallel()
+	w := world(t)
+	extend(w, "invitation")
+	hr := staffIn(w, "hana", "hr")
+	nora, noraRun, noraToken := hireWaiting(w, hr, "Nora", erptest.Mail("nora"))
+	olga, _, olgaToken := hireWaiting(w, hr, "Olga", erptest.Mail("olga"))
+	for emp, end := range map[string]time.Duration{nora: time.Hour, olga: 2 * time.Second} {
+		if c, out := act(w, hr, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(end)+`"}`); c != 200 {
+			t.Fatalf("HR terminates: %d %v", c, out)
+		}
+	}
+
+	if c, out := accept(w, noraToken); c != 204 {
+		t.Fatalf("Nora accepts while leaving: %d %v", c, out)
+	}
+	if got := w.Ends(noraRun); got == "done" || w.Steps(noraRun)["join:0:staff"] != nil {
+		t.Errorf("the hire run of a leaving employee is %s: %v, want it stopped at the link (hire-flow-links-a-hired)", got, w.Steps(noraRun))
+	}
+	if n := w.Count(`SELECT count(*) FROM employees WHERE id = $1 AND user_id IS NOT NULL`, nora); n != 0 {
+		t.Errorf("the leaving employee is linked: %d", n)
+	}
+	if n := w.Count(`SELECT count(*) FROM staff_members s JOIN users u ON u.id = s.user_id WHERE u.email = $1 AND s.deleted_at IS NULL`, erptest.Mail("nora")); n != 0 {
+		t.Errorf("the leaving employee is staff: %d", n)
+	}
+
+	if run := w.RunOn(w.FlowID("people-offboard"), olga); w.Ends(run) != "done" {
+		t.Fatalf("Olga's offboard run: %v", w.Steps(run))
+	}
+	if c, out := accept(w, olgaToken); c != 401 {
+		t.Errorf("Olga accepts after her leaves_at: %d %v, want 401 (people-offboard-uninvites revoked it)", c, out)
+	}
+	if n := w.Count(`SELECT count(*) FROM users WHERE email = $1`, erptest.Mail("olga")); n != 0 {
+		t.Errorf("Olga's accept made a user: %d", n)
+	}
+}
+
 // TestCase08TerminateOnLastDay: HR terminates an employee with the instant their access ends; at that instant the flow people-offboard
 // disables the user, ends their staff_member (so nothing of the master stays theirs, even after an enable) and marks the employee left. From
 // then the person's login, their API key and the token of the agent they consented to are all refused. Only HR terminates, leaves_at moves by
@@ -173,8 +273,14 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 	t.Parallel()
 	w := world(t)
 	extend(w, "invitation")
-	hr, sam, leo := staffIn(w, "hana", "hr"), w.Person("sam"), w.Person("leo")
+	hr, it, sam, leo := staffIn(w, "hana", "hr"), staffIn(w, "ivan", "it"), w.Person("sam"), staffIn(w, "leo", "it")
 	consent := w.Consent("leo", "customers:list customers:read")
+	// Leo is in IT and has access to ops: the offboard ends both, so an enable later gives back no power of a group
+	ask := w.Make(leo, "/access_requests", `{"team":"ops","until":"`+in(time.Hour)+`","user_id":"`+w.UserID("leo")+`"}`)
+	if c := w.Move(it, "/access_requests/"+ask, "approve", ""); c != 200 {
+		t.Fatalf("IT approves Leo's access: %d", c)
+	}
+	w.Eventually("Leo's access", func() bool { return len(w.Items(leo, "/memberships?status=active")) == 1 })
 	c, out, _ := w.Do(leo, "POST", "/api_keys", `{"name":"k","kind":"agent","scopes":"customers:list","audience":"`+erptest.Resource+`"}`)
 	key, _ := out["digest"].(string)
 	if c != 201 || key == "" {
@@ -217,6 +323,12 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 	}
 	if n := w.Count(`SELECT count(*) FROM staff_members WHERE user_id = $1 AND deleted_at IS NULL`, w.UserID("leo")); n != 0 {
 		t.Errorf("Leo is still staff: %d", n)
+	}
+	if n := w.Count(`SELECT count(*) FROM group_members WHERE user_id = $1 AND deleted_at IS NULL`, w.UserID("leo")); n != 0 {
+		t.Errorf("Leo is still in a group: %d", n)
+	}
+	if n := w.Count(`SELECT count(*) FROM memberships WHERE user_id = $1 AND status = 'active'`, w.UserID("leo")); n != 0 {
+		t.Errorf("Leo still has access: %d", n)
 	}
 	if s := status(w, hr, "/employees/"+emp); s != "left" {
 		t.Errorf("the employee is %v, want left", s)
@@ -326,6 +438,16 @@ func TestCase14OnboardingAfterVerify(t *testing.T) {
 	w.Eventually("the outbox delivered Cat's reset", func() bool {
 		return w.Count(`SELECT count(*) FROM z0_outbox WHERE status IN ('pending', 'claimed') AND record_id = $1`, w.UserID("cat")) == 0
 	})
+	// the delivery makes the run row, so the count of runs is settled once the outbox is (a workspace a second run made might not be yet)
+	runs := 0
+	for _, r := range w.Runs(welcome) {
+		if r["record_id"] == w.UserID("cat") {
+			runs++
+		}
+	}
+	if runs != 1 {
+		t.Errorf("Cat's welcome runs after the reset: %d, want 1", runs)
+	}
 	if n := w.Count(`SELECT count(*) FROM workspaces WHERE user_id = $1`, w.UserID("cat")); n != 1 {
 		t.Errorf("Cat's workspaces after the reset: %d", n)
 	}
@@ -409,6 +531,15 @@ func TestCase16MfaGroup(t *testing.T) {
 	}
 	if c, cd := login("bob"); c != 200 {
 		t.Errorf("Bob out of the group logs in: %d %s", c, cd)
+	}
+
+	// IT changes the groups of others, never its own (row it-adds-and-removes: user_id ne $actor.id)
+	if c, out, _ := w.Do(it, "POST", "/group_members", `{"team":"hr","user_id":"`+w.UserID("ivan")+`"}`); c != 403 {
+		t.Errorf("IT puts himself in HR: %d %v", c, out)
+	}
+	own := w.Make(w.Owner(), "/group_members", `{"team":"mfa-required","user_id":"`+w.UserID("ivan")+`"}`)
+	if c, _, _ := w.Do(it, "DELETE", "/group_members/"+own, "", "If-Match", etag(w, it, "/group_members/"+own)); c != 403 {
+		t.Errorf("IT leaves mfa-required himself: %d", c)
 	}
 }
 

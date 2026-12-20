@@ -1,3 +1,4 @@
 {"rows":[
  {"key":"people-hire-invites","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
- {"key":"people-hire-waits","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow","fields":["state"]}}]}
+ {"key":"people-hire-waits","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow","fields":["state"]}},
+ {"key":"people-offboard-uninvites","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","list","revoke"]}]},"then":{"effect":"allow"}}]}

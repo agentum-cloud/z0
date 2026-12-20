@@ -15,27 +15,29 @@ of a trial that is still running. Customers read their own workspace and rename 
 
 | Case | Test | Verdict | Flows | How |
 |---|---|---|---|---|
-| 7 Hire | TestCase07HireInvitesAndLinks | workaround (rows on identity's tables, below) | people-hire, people-onboarding-late | `employee.hire` starts a run. It invites the address, opens the laptop ticket and the checklist due in 72 h, leaves a note, waits for the accept (`wait` on `invitation.state`, 168 h), then in an `each` over `list_users` by email it links the user (`link`, a Strict edge only this flow's row moves) and makes the `staff_member`. An `at` flow on `due_at` escalates an open task. |
-| 8 Leave | TestCase08TerminateOnLastDay | workaround (same) | people-offboard | `terminate` (HR, in person, `HighImpact`) sets `leaves_at`. At that instant an `at` flow disables the user (login, API key and consent token all 401 after), deletes their `staff_member` rows, and marks the employee `left`. **Decision (§11):** offboarding deletes `staff_member`, so an `enable` later gives back no master rights. |
-| 13 Access expires | TestCase13AccessExpires | data | people-access | `approve` (IT, in person, never on their own request) starts the run. It makes the membership, waits until `revoked` with a deadline of `$input.until`, and on the timeout revokes it. A hand revoke ends the wait, and the revoke step is skipped. A deny row caps `until` at 90 days on create, update and patch. |
-| 14 Onboarding after verify | TestCase14OnboardingAfterVerify | data | people-welcome, people-trial-nudge, people-trial-end | On `user.proof`, the criteria `$old.email_verified_at eq null` and `$new... ne null` make a 14-day trial workspace and a welcome note. A reset proves the address again and makes nothing. Two `at` flows on `trial_ends_at` (offset −264 h, and 0) send the reminder and expire the trial. |
-| 16 MFA group | TestCase16MfaGroup | workaround (same) | people-mfa-nudge | A deny row on `session` counts the person's `mfa-required` membership and refuses a login whose `$request.amr` lacks `mfa`. Identity then answers 401 `mfa_enrollment_required` to a person with no factor and `mfa_required` to an enrolled one. On `group_member.create` the flow ends at once for someone already enrolled. Otherwise it notifies, waits for `mfa_confirmed_at` until `enrol_by`, and reminds once on the timeout. |
+| 7 Hire | TestCase07HireInvitesAndLinks, TestCase07AddressInAnotherCase | workaround: runs with the owner's version, gaps S1/S2 (below) | people-hire, people-onboarding-late | `employee.hire` starts a run. It invites the address, opens the laptop ticket and the checklist due in 72 h, leaves a note, waits for the accept (`wait` on `invitation.state`, 168 h), then in an `each` over `list_users` by email it links the user (`link`, a Strict edge only this flow's row moves, and only while the employee is `hired`) and makes the `staff_member`. A join that finds nobody leaves HR a note on the employee (step `unmatched`). An `at` flow on `due_at` escalates an open task. |
+| 8 Leave | TestCase08TerminateOnLastDay, TestCase08TerminateBeforeAccept | workaround: runs with the owner's version, gaps S1/S2 | people-offboard | `terminate` (HR, in person, `HighImpact`) sets `leaves_at`. At that instant an `at` flow disables the user (login, API key and consent token all 401 after), deletes their `staff_member` and `group_member` rows, revokes their active memberships and every pending invitation to the employee's address, and marks the employee `left`. **Decision (§11):** offboarding deletes `staff_member` and the groups, so an `enable` later gives back no master rights and no HR or IT power. |
+| 13 Access expires | TestCase13AccessExpires | workaround: runs with the owner's version (the flow gets the user), gaps S1/S2 | people-access | `approve` (IT, in person, never on their own request) starts the run. It makes the membership, waits until `revoked` with a deadline of `$input.until`, and on the timeout revokes it. A hand revoke ends the wait, and the revoke step is skipped. A deny row caps `until` at 90 days on create, update and patch. |
+| 14 Onboarding after verify | TestCase14OnboardingAfterVerify | workaround: runs with the owner's version (the flow gets the user), gaps S1/S2 | people-welcome, people-trial-nudge, people-trial-end | On `user.proof`, the criteria `$old.email_verified_at eq null` and `$new... ne null` make a 14-day trial workspace and a welcome note. A reset proves the address again and makes nothing. Two `at` flows on `trial_ends_at` (offset −264 h, and 0) send the reminder and expire the trial. |
+| 16 MFA group | TestCase16MfaGroup | workaround: runs with the owner's version, gaps S1/S2 | people-mfa-nudge | A deny row on `session` counts the person's `mfa-required` membership and refuses a login whose `$request.amr` lacks `mfa`. Identity then answers 401 `mfa_enrollment_required` to a person with no factor and `mfa_required` to an enrolled one. On `group_member.create` the flow ends at once for someone already enrolled. Otherwise it notifies, waits for `mfa_confirmed_at` until `enrol_by`, and reminds once on the timeout. |
 
 Controls that hold after the fact. Each test tries every one as staff and gets refused:
 - A hired employee's `user_id` is moved by `link` alone, and only the hire flow's row allows it. HR's create or patch of `user_id` is refused,
-  and HR's `link` is 403. `leaves_at` is moved by `terminate` alone. HR edits an employee while it is `offer` or `hired`, and only `name`,
+  and HR's `link` is 403. The flow links only an employee still `hired` (row `hire-flow-links-a-hired`, `$old.status eq hired`): a hire
+  terminated while the run waits is not linked or made staff when they accept, the run stops at the link. `leaves_at` is moved by `terminate` alone. HR edits an employee while it is `offer` or `hired`, and only `name`,
   `start_date` and `department_id`. A `left` employee is frozen.
 - The due date of an escalated (`late`) task does not move. HR's patch row asks `$old.status eq open`.
 - An approved access request does not change: the requester edits only while `new`. Approval is direct (`not $actor.via intersects`, the
   token one of session, access, key or oauth), by IT, and never by the requester (`created_by ne $actor.id`). A request names its requester as
   its `user_id` (`user_id eq $actor.id`), so nobody asks for another person. No membership is made by hand.
 - A trial's end is moved by staff only while it is `trial`. The person renames their workspace and does nothing else.
-- Only IT adds and removes group members. A member cannot leave `mfa-required` by deleting their own row.
+- Only IT adds and removes group members, and never its own (`user_id ne $actor.id`): IT neither joins `hr` nor leaves `mfa-required`; another
+  IT person or the owner changes an IT person's groups. A member cannot leave `mfa-required` by deleting their own row.
 
 ## Rows on identity's tables (the workaround)
 
 Each flow needs rows on resources that identity owns. The hire flow creates an `invitation` and lists and gets users. The offboard flow
-disables a user. Every flow that writes a record naming a user must be able to get that user: a write re-checks each edge
+disables a user and revokes the pending invitations to the employee's address. Every flow that writes a record naming a user must be able to get that user: a write re-checks each edge
 (`docs/relations.md`, "The frozen record"). Case 16's deny row lives on `session`. These rows cannot be in the app's seed:
 - **`invitation` and `session`** get their table from the identity plugin's own seed. The app's seed cannot name them again (one table per
   resource across all seeds).
@@ -44,12 +46,17 @@ disables a user. Every flow that writes a record naming a user must be able to g
   (`shipped` in `internal/decision`), and the flow names in them have not been turned into ids yet. So the table fails its check
   (`value_not_scalar`), `user` is closed, and the start fails ("policy: the owner …: forbidden").
 
-So the module's rows on those three resources are `tables/invitation.json`, `tables/session.json` and `tables/user.json`. Each test puts
-them in force with `extend` in `people_test.go`: the owner saves the table in force plus these rows as a new version and activates it. This
-breaks the tests' rule that `Put` is for admin rows only. The row that has no flow (staff read users' `email`, which the frozen-record rule
-needs for IT, HR and staff) is in `seed/identity.json`.
+These are gaps S1 (a seed cannot add rows to a table another plugin seeds) and S2 (a seed row naming a flow closes the table). So the
+module's rows on those three resources are `tables/invitation.json`, `tables/session.json` and `tables/user.json`. Each test puts them in
+force with `extend` in `people_test.go`: the owner saves the table in force plus these rows as a new version and activates it, as a real owner
+would. Every case runs with that owner's version: without it (the shipped app, `main.go`) no flow of the module can get a user, so the hire,
+the offboard, the access, the welcome and the MFA nudge each stop at their first write that names a user.
 
-Rows on other modules' resources, appended to the owner's entry (N3): `seed/identity.json` user, `people-staff-see-addresses`;
+The row that has no flow is in `seed/identity.json`: `people-staff-edge-check` lets a staff person `get` a user and see `disabled_at` alone, no
+`list`, no agent and no address. It serves only gap S4: a write re-checks every reference it keeps against the target's rows, so HR's
+terminate, IT's approve and group change, and staff's patch of a workspace each need a `get` of the user their record names.
+
+Rows on other modules' resources, appended to the owner's entry (N3): `seed/identity.json` user, `people-staff-edge-check`;
 `master/seed/master.json` staff_member, `people-hire-makes-staff` and `people-offboard-ends-staff`.
 
 ## Gaps and findings
@@ -57,14 +64,21 @@ Rows on other modules' resources, appended to the owner's entry (N3): `seed/iden
 - **Known gap, payroll (G1):** payroll is G1's module and is not on develop. The hire's `create_payroll_profile` step and its row on
   `payroll_profile` come after G1 merges, so subtest `payroll` of case 7 is skipped.
 - **Identity's String addresses (P5):** `employee.email` is a String, not `z0.Email` (a `ponytail:` comment in `people.go`). With a
-  String the hire flow joins the accepted user by address, and case 7 runs whole.
+  String the hire flow joins the accepted user by address, and case 7 runs whole. The join is exact: an address HR types in another case
+  than the user's (`Leo@example.com` for `leo@example.com`) is accepted by identity, which matches by lower case, but links nobody. The join
+  does not fold case; it signals instead: a join that finds nobody leaves HR the note "No user has this address ..." on the employee (step
+  `unmatched`, row `hr-reads-employee-notes`; TestCase07AddressInAnotherCase). `z0.Email`, which normalises, would close it.
+- **A window left after the link guard:** a `link` made while `hired`, then terminate and its offboard both landing between the run's `link`
+  and `staff` steps (one run's two calls, milliseconds apart, against a `leaves_at` that must be in the future and an `at` scan), would make
+  the `staff_member` after the unstaff. It is recorded, not closed.
 - **New gap, seed tables naming flows** (above).
 - **Finding, doc versus behaviour:** `{"flow": name}` resolves only as the value of an atom on `$actor.id` (or `$actor.via`) that sits
   directly in the row. Inside a member of `in` it is refused (`value_not_scalar at /all/0/in/0`), and so is an `eq` inside `any`
   (`/all/0/any/0/eq`). The first contradicts `docs/policy-reference.md` ("a member of in and not_in"). So each flow gets its own row
   (8 rows on `user` instead of 1).
-- **Side effect:** worlds start before the module's user rows are in force, so the owner's own proof at start makes no welcome run. The
-  log has 4 "a trigger made no run" warnings (status 404); I did not trace them.
+- **Side effect:** worlds start before the module's user rows are in force, so the owner's own proof at start fires `people-welcome` before
+  `extend` puts `people-welcome-reads` in force: the flow's get of the owner is 404, logged as "a trigger made no run" (one a world at most;
+  how many depends on the race between the outbox delivery and `extend`). The shipped app gets the same 404 for every welcome (S1/S2).
 
 ## Measures (§7)
 
@@ -73,16 +87,15 @@ Rows on other modules' resources, appended to the owner's entry (N3): `seed/iden
 | schema Go (`people.go`) | 180 lines, 9 resources |
 | logic Go | 0 |
 | integration Go | 0 (no Plugin, no SQL, no `app.go` line) |
-| seed JSON | `seed/people.json` 109 lines: 9 tables, 48 rows, 8 flows (21 steps). `tables/*.json` 15 lines: 10 rows. 3 rows appended to identity's and master's entries |
+| seed JSON | `seed/people.json` 123 lines: 9 tables, 53 rows, 8 flows (25 steps). `tables/*.json` 16 lines: 11 rows. 3 rows appended to identity's and master's entries |
 | SQL | 0 |
-| tests (`people_test.go`) | 451 lines, including `extend`, `act` and a TOTP of 10 lines for case 16 |
+| tests (`people_test.go`) | 582 lines, including `extend`, `act`, `hireWaiting` and a TOTP of 10 lines for case 16 |
 | rows the tests add | 1 owner admin row (`group_member` create, get), and the `tables/` rows above |
 | save warnings | none logged |
 
-Rows by resource (`seed/people.json`): department 4, employee 9, onboarding_task 5, it_ticket 3, notification 5, access_request 7, membership 4, group_member 4, workspace 7; `tables/`: user 7, invitation 2, session 1.
+Rows by resource (`seed/people.json`): department 4, employee 10, onboarding_task 5, it_ticket 3, notification 6, access_request 8, membership 5, group_member 5, workspace 7; `tables/`: user 7, invitation 3, session 1.
 
-Wall time (`go test -v ./z0/app/people/`, in parallel, 2026-12-20): 22.7 s. Case 7: 21.9 s. Case 8: 21.9 s. Case 13: 15.8 s. Case 14:
-11.6 s. Case 16: 14.7 s. The `at` flows scan every 10 s (`z0.flow.wait_poll` pinned in `TestMain`), so each `at` step takes up to one scan.
+Wall time (`go test ./z0/app/people/`, seven tests in parallel, 2026-12-20): 23.5 s. The `at` flows scan every 10 s (`z0.flow.wait_poll` pinned in `TestMain`), so each `at` step takes up to one scan.
 
 **M8, an address is verified once (case 14):** `user.proof` with `$old.email_verified_at eq null` makes one run per address. A reset proves
 the address again and starts none, and Cat keeps one workspace.

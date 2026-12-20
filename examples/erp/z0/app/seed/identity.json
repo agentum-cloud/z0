@@ -5,7 +5,7 @@
  {"key":"identity-own-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["end_other_sessions","change_password","change_email","enrol_factor","regenerate_recovery","start_link","link","begin_passkey","add_passkey"]},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
  {"key":"identity-reads-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
  {"key":"identity-resets-factors","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"factor_reset"}]},"then":{"effect":"allow"}},
- {"key":"people-staff-see-addresses","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow","fields":["email"]}}]}},
+ {"key":"people-staff-edge-check","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow","fields":["disabled_at"]}}]}},
 {"name":"api_key","resource":"api_key","table":{"hit":"PRIORITY","inputs":[{"name":"keys","value":{"count":{"resource":"api_key","where":{"field":"actor_id","eq":{"ref":"$record.actor_id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"key-limit","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.keys","gte":100}]},"then":{"effect":"deny"}},
  {"key":"login-required","when":{"all":[{"field":"$request.action","in":["create","activate"]},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}},
