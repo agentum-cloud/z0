@@ -16,10 +16,10 @@ of a trial that is still running. Customers read their own workspace and rename 
 
 | Case | Test | Verdict | Flows | How |
 |---|---|---|---|---|
-| 7 Hire | TestCase07HireInvitesAndLinks, TestCase07AddressInAnotherCase | workaround: runs with the owner's version of `invitation`, gap S1 (below) | people-hire, people-onboarding-late | `employee.hire` starts a run. It invites the address and keeps that invitation on the employee (`invited`, a Strict edge only this flow's row sets, once), opens the laptop ticket and the checklist due in 72 h, leaves a note, waits until the invitation leaves `pending` (168 h), and ends there unless it was accepted (step `answer`: a revoked or expired invitation ends the run at once). Then in an `each` over `list_users` by email it links the user (`link`, a Strict edge only this flow's row moves, and only while the employee is `hired`) and makes the `staff_member`. A join that finds nobody leaves HR a note on the employee (step `unmatched`). An `at` flow on `due_at` escalates an open task. |
-| 8 Leave | TestCase08TerminateOnLastDay, TestCase08TerminateBeforeAccept | workaround: runs with the owner's version of `invitation`, gap S1 | people-offboard | `terminate` (HR, in person, `HighImpact`) sets `leaves_at`. At that instant an `at` flow disables the user (login, API key and consent token all 401 after), deletes their `staff_member` and `group_member` rows, revokes their active memberships, revokes the invitation the hire kept if it is still pending (that one by its id: another invitation to the same address is not touched), disables the user of an accept the link refused (a hire who accepted while `leaving`: step `stray`), and marks the employee `left`. **Decision (§11):** offboarding deletes `staff_member` and the groups, so an `enable` later gives back no master rights and no HR or IT power. |
+| 7 Hire | TestCase07HireInvitesAndLinks, TestCase07AddressInAnotherCase | workaround: runs with the owner's version of `invitation`, gap S1 (below) | people-hire, people-onboarding-late | `employee.hire` starts a run. It invites the address and keeps that invitation on the employee (`invited`, a Strict edge only this flow's row sets, once), opens the laptop ticket and the checklist due in 72 h, leaves a note, waits until the invitation leaves `pending` (168 h), and ends there unless it was accepted (step `answer`: a revoked or expired invitation ends the run at once). Then in an `each` over `list_users` by email, of the users made after the invitation (`created_at_gt` its `created_at`, which row `people-hire-waits` lets the flow read beside `state`), it links the user (`link`, a Strict edge only this flow's row moves, and only while the employee is `hired`) and makes the `staff_member`. So the user linked is the one the accept of this hire's invitation made, never an account that existed before it (the owner's, a customer's). A join that finds nobody leaves HR a note on the employee (step `unmatched`). An `at` flow on `due_at` escalates an open task. |
+| 8 Leave | TestCase08TerminateOnLastDay, TestCase08TerminateBeforeAccept, TestCase08OwnerInvitedIsNotOffboarded | workaround: runs with the owner's version of `invitation`, gap S1 | people-offboard | `terminate` (HR, in person, `HighImpact`) sets `leaves_at`. At that instant an `at` flow disables the user (login, API key and consent token all 401 after; only the user the hire invited, row `people-offboard` of user, below), deletes their `staff_member` and `group_member` rows, revokes their active memberships, revokes the invitation the hire kept if it is still pending (that one by its id: another invitation to the same address is not touched), disables the user of an accept the link refused (a hire who accepted while `leaving`: step `stray`), and marks the employee `left`. **Decision (§11):** offboarding deletes `staff_member` and the groups, so an `enable` later gives back no master rights and no HR or IT power. |
 | 13 Access expires | TestCase13AccessExpires | runs | people-access | `approve` (IT, in person, never on their own request) starts the run. It makes the membership, waits until `revoked` with a deadline of `$input.until`, and on the timeout revokes it. A hand revoke ends the wait, and the revoke step is skipped. A deny row caps `until` at 90 days on create, update and patch. |
-| 14 Onboarding after verify | TestCase14OnboardingAfterVerify | runs | people-welcome, people-trial-nudge, people-trial-end | On `user.proof`, the criteria `$old.email_verified_at eq null` and `$new... ne null` make a 14-day trial workspace and a welcome note. A reset proves the address again and makes nothing. Two `at` flows on `trial_ends_at` (offset −264 h, and 0) send the reminder and expire the trial. |
+| 14 Onboarding after verify | TestCase14OnboardingAfterVerify | runs | people-welcome, people-trial-nudge, people-trial-end | On `user.proof`, the criteria `$old.email_verified_at eq null`, `$new... ne null` and `$new.credentials_changed_at eq null` make a 14-day trial workspace and a welcome note for a sign-up. Identity proves a sign-up's address with no cut of credentials, and every other first proof with one: the owner's at start, and the accept of an invitation by a person who had signed up and not proved the address yet. So the owner and staff get no trial. A reset proves the address again and makes nothing. Two `at` flows on `trial_ends_at` (offset −264 h, and 0) send the reminder and expire the trial. |
 | 16 MFA group | TestCase16MfaGroup | workaround: runs with the owner's version of `session`, gap S1 | people-mfa-nudge | A deny row on `session` counts the person's `mfa-required` membership and refuses a login whose `$request.amr` lacks `mfa`. Identity then answers 401 `mfa_enrollment_required` to a person with no factor and `mfa_required` to an enrolled one. On `group_member.create` the flow ends at once for someone already enrolled. Otherwise it notifies, waits for `mfa_confirmed_at` until `enrol_by`, and reminds once on the timeout. |
 
 Controls that hold after the fact. Each test tries every one as staff and gets refused:
@@ -38,6 +38,11 @@ Controls that hold after the fact. Each test tries every one as staff and gets r
 - The invitation the offboard revokes is the one the hire flow kept (`invitation_id`, Strict, set by `invited` under the row
   `hire-flow-keeps-the-invitation` while it is empty); HR's `invited` is 403. HR gets that invitation's `state` alone (row
   `people-hr-edge-check` of `tables/invitation.json`), what gap S4's edge re-check needs for HR's terminate and patch.
+- The offboard disables only a user the hire invited (row `people-offboard` of user): one an employee links (`people_hired`: `user_id`,
+  which the hire flow alone sets, and the employee made before the user), or one made after an invitation of `people-hire` to its
+  address that was accepted (`people_invited`, step `stray`). Any other user, the owner's account above all, is refused: an employee HR makes
+  with the owner's address, hired, accepted by the owner and terminated, stops the offboard run at that step (TestCase08OwnerInvitedIsNotOffboarded).
+  `people_hired` keeps a hire who changed their address after the link in reach.
 
 ## Rows on identity's tables
 
@@ -46,7 +51,8 @@ lists and disables users and gets and revokes the invitation the hire kept. Ever
 (`docs/relations.md`, "The frozen record"). Case 16's deny row lives on `session`.
 - **`user`**: the app's seed holds its table (`seed/identity.json`), and the module's rows are there, appended to it (N3): `flows-get-users`
   (the `get` of every flow of the module that reads a user, and agents-sponsor-gone's, one row with `in`), `people-flows-list-users` (the
-  hire's and the offboard's `list`) and `people-offboard` (its `disable`). Until 19.1 a seed row naming a flow closed `user` at the first
+  hire's and the offboard's `list`) and `people-offboard` (its `disable`, of the user the hire invited: its inputs `people_hired` and
+  `people_invited`, above). Until 19.1 a seed row naming a flow closed `user` at the first
   start (gap S2: the owner resolve read the raw seed table), so these were 8 rows in `tables/user.json` the tests put in force by hand.
 - **`invitation` and `session`** get their table from the identity plugin's own seed. The app's seed cannot name them again (one table per
   resource across all seeds): gap S1. So the module's rows on them are `tables/invitation.json` and `tables/session.json`, and the tests of
@@ -81,8 +87,12 @@ Rows on other modules' resources, appended to the owner's entry (N3): `seed/iden
   join does, and only when the kept invitation was accepted; an address typed in another case than the user's finds nobody (P5 below).
 - **Closed by 19.1:** a seed table naming a flow closed it at the first start (S2), and the rows on `user` were one per flow. They are
   three rows of the seed now, with `in`.
-- **Side effect:** the owner's own proof at start fires `people-welcome`, whose row on `user` is in force from the first start: the owner of
-  every world gets a trial workspace and a welcome note.
+- **Closed by 19.12a:** since 19.1 the offboard's `disable` was in force from the first start for any user, so HR could have the owner
+  disabled (an employee with the owner's address, hired, accepted, terminated). It is bounded to the user the hire invited (above). The
+  welcome no longer gives the owner and staff a trial (case 14).
+- **The owner set is not in a row:** the bound says nothing of who owns the app. An owner whose user the accept of a hire's invitation made is
+  that hire, and is disabled at their `leaves_at`; so is an address the owner set names after HR invited it, whose user is made after the
+  invitation. A guard of the last owner is core's (19.3), not a row.
 
 ## Measures (§7)
 
@@ -93,7 +103,7 @@ Rows on other modules' resources, appended to the owner's entry (N3): `seed/iden
 | integration Go | 0 (no Plugin, no SQL, no `app.go` line) |
 | seed JSON | `seed/people.json` 129 lines: 9 tables, 54 rows, 8 flows (29 steps). `tables/*.json` 12 lines: 5 rows. 6 rows appended to identity's and master's entries (one of the 3 flow rows on `user` names agents' flow too) |
 | SQL | 0 |
-| tests (`people_test.go`) | 620 lines, including `extend`, `act`, `hireWaiting` and a TOTP of 10 lines for case 16 |
+| tests (`people_test.go`) | 689 lines, including `extend`, `act`, `hireWaiting` and a TOTP of 10 lines for case 16 |
 | rows the tests add | 1 owner admin row (`group_member` create, get), and the `tables/` rows above |
 | save warnings | none logged |
 

@@ -292,7 +292,7 @@ func TestCase08TerminateBeforeAccept(t *testing.T) {
 	}
 }
 
-// TestCase08TerminateOnLastDay: HR terminates an employee with the instant their access ends; at that instant the flow people-offboard
+// TestCase08TerminateOnLastDay: HR hires a person and terminates them with the instant their access ends; at that instant the flow people-offboard
 // disables the user, ends their staff_member (so nothing of the master stays theirs, even after an enable) and marks the employee left. From
 // then the person's login, their API key and the token of the agent they consented to are all refused. Only HR terminates, leaves_at moves by
 // terminate alone, and a left employee is not edited.
@@ -300,7 +300,20 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 	t.Parallel()
 	w := world(t)
 	extend(w, "invitation")
-	hr, it, sam, leo := staffIn(w, "hana", "hr"), staffIn(w, "ivan", "it"), w.Person("sam"), staffIn(w, "leo", "it")
+	hr, it, sam := staffIn(w, "hana", "hr"), staffIn(w, "ivan", "it"), w.Person("sam")
+	// Leo is hired for real: the accept of the hire's invitation makes his user, the one the run links and makes staff and the one the offboard
+	// may disable (row people-offboard of user). Person then gives him a password (his accept of the owner's invitation leaves his user as it is).
+	emp, run, token := hireWaiting(w, hr, "Leo", erptest.Mail("leo"))
+	if c, out := accept(w, token); c != 204 {
+		t.Fatalf("Leo accepts: %d %v", c, out)
+	}
+	if w.Ends(run) != "done" {
+		t.Fatalf("the hire run: %v", w.Steps(run))
+	}
+	leo := staffIn(w, "leo", "it")
+	if got := w.Get(hr, "/employees/"+emp)["user_id"]; got != w.UserID("leo") {
+		t.Fatalf("the hire links %v, want the user its invitation made, %s", got, w.UserID("leo"))
+	}
 	consent := w.Consent("leo", "customers:list customers:read")
 	// Leo is in IT and has access to ops: the offboard ends both, so an enable later gives back no power of a group
 	ask := w.Make(leo, "/access_requests", `{"team":"ops","until":"`+in(time.Hour)+`","user_id":"`+w.UserID("leo")+`"}`)
@@ -312,18 +325,6 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 	key, _ := out["digest"].(string)
 	if c != 201 || key == "" {
 		t.Fatalf("Leo's key: %d %v", c, out)
-	}
-	// Leo is staff already (erptest.Person): his hire invites his address again, and his accept leaves his user as it is and links it
-	emp := w.Make(hr, "/employees", `{"name":"Leo","email":"leo@example.com"}`)
-	seen := w.Mail.Seen("leo@example.com", "invite")
-	if c := w.Move(hr, "/employees/"+emp, "hire", ""); c != 200 {
-		t.Fatalf("HR hires: %d", c)
-	}
-	if c, out, _ := w.Do("", "POST", "/auth/invitations/accept", `{"token":"`+w.Mail.Code(t, "leo@example.com", "invite", seen)+`","client_id":"`+erptest.WebClient+`"}`); c != 204 {
-		t.Fatalf("Leo accepts: %d %v", c, out)
-	}
-	if run := w.RunOn(w.FlowID("people-hire"), emp); w.Ends(run) != "done" || w.Get(hr, "/employees/"+emp)["user_id"] != w.UserID("leo") {
-		t.Fatalf("the hire run: %v", w.Steps(run))
 	}
 	creds := map[string]string{"login": leo, "consent": consent, "key": key}
 	for name, tok := range creds {
@@ -365,6 +366,44 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 	}
 	if c := w.Move(hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(time.Hour)+`"}`); c == 200 {
 		t.Errorf("HR terminates a left employee again: %d", c)
+	}
+}
+
+// TestCase08OwnerInvitedIsNotOffboarded (round table 107, adversary H1): HR makes an employee with the owner's address and hires it, the hire
+// flow invites the address, and the owner accepts. The owner's user existed before the invitation, so the hire's join (users made after it)
+// links nobody and leaves HR the unmatched note. HR terminates: at leaves_at the offboard's step stray finds the owner's user by the address,
+// and the row people-offboard of user refuses the disable, since no employee links that user and no invitation of people-hire predates it.
+// The run stops there for a person to look at, and the owner is enabled and still signs in.
+func TestCase08OwnerInvitedIsNotOffboarded(t *testing.T) {
+	t.Parallel()
+	w := world(t)
+	extend(w, "invitation")
+	hr := staffIn(w, "hana", "hr")
+	emp, run, token := hireWaiting(w, hr, "Owner", erptest.OwnerMail)
+	if c, out := accept(w, token); c != 204 {
+		t.Fatalf("the owner accepts: %d %v", c, out)
+	}
+	if got := w.Ends(run); got != "done" || w.Steps(run)["unmatched"]["status"] != "completed" {
+		t.Fatalf("the hire run of the owner's address is %s: %v, want done at the step unmatched", got, w.Steps(run))
+	}
+	if n := w.Count(`SELECT count(*) FROM employees WHERE id = $1 AND user_id IS NOT NULL`, emp); n != 0 {
+		t.Errorf("the hire linked the owner's user: %d", n)
+	}
+	if c, out := act(w, hr, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(2*time.Second)+`"}`); c != 200 {
+		t.Fatalf("HR terminates: %d %v", c, out)
+	}
+	off := w.RunOn(w.FlowID("people-offboard"), emp)
+	got, steps := w.Ends(off), w.Steps(off)
+	o, _ := steps["stray:0:shut"]["outcome"].(map[string]any)
+	no, _ := o["no"].(map[string]any)
+	if got == "done" || steps["stray:0:shut"]["status"] != "failed" || fmt.Sprint(no["status"]) != "403" {
+		t.Errorf("the offboard run is %s: %v, want it stopped at stray:0:shut, 403 by the row people-offboard of user", got, steps)
+	}
+	if n := w.Count(`SELECT count(*) FROM users WHERE id = $1 AND disabled_at IS NULL`, w.OwnerID()); n != 1 {
+		t.Errorf("the owner is disabled: enabled %d, want 1", n)
+	}
+	if c, out, _ := w.Do(w.Owner(), "GET", "/users/"+w.OwnerID(), ""); c != 200 {
+		t.Errorf("the owner's login after the offboard: %d %v, want 200", c, out)
 	}
 }
 
@@ -428,7 +467,8 @@ func TestCase13AccessExpires(t *testing.T) {
 }
 
 // TestCase14OnboardingAfterVerify: each sign-up whose address is proved gets one trial workspace of 14 days and a welcome (the flow
-// people-welcome on user.proof); a later proof of the same address (a password reset) makes none. Eleven days before the end the flow
+// people-welcome on user.proof); a later proof of the same address (a password reset) makes none, and neither does the proof of the owner or of
+// an invited person. Eleven days before the end the flow
 // people-trial-nudge reminds the person, and at the end people-trial-end expires the trial. The person renames their workspace and nothing
 // else; staff move the end of a trial, never of one that ended.
 func TestCase14OnboardingAfterVerify(t *testing.T) {
@@ -436,11 +476,6 @@ func TestCase14OnboardingAfterVerify(t *testing.T) {
 	w := world(t)
 	staff, cat, dan := w.Person("sam"), w.Customer("cat"), w.Customer("dan")
 	welcome := w.FlowID("people-welcome")
-	// S2 (19.1): the flow's read of a user is a row of the app's seed, in force from the first start with no owner's version, so the owner's
-	// own proof at start is welcomed too
-	if run := w.RunOn(welcome, w.OwnerID()); w.Ends(run) != "done" {
-		t.Errorf("the owner's welcome run: %v", w.Steps(run))
-	}
 	ws := map[string]string{}
 	for name, tok := range map[string]string{"cat": cat, "dan": dan} {
 		if run := w.RunOn(welcome, w.UserID(name)); w.Ends(run) != "done" {
@@ -482,6 +517,35 @@ func TestCase14OnboardingAfterVerify(t *testing.T) {
 	}
 	if n := w.Count(`SELECT count(*) FROM workspaces WHERE user_id = $1`, w.UserID("cat")); n != 1 {
 		t.Errorf("Cat's workspaces after the reset: %d", n)
+	}
+
+	// the welcome is a sign-up's: its own proof cuts no credential. The owner's first proof at start, and the accept of an invitation by Pat, who
+	// signed up and had not proved the address yet, prove it with a cut (credentials_changed_at), so neither starts a run; Sam, invited with no
+	// account before, is made verified and proves nothing
+	if c, out, _ := w.Do("", "POST", "/auth/signup", `{"email":"pat@example.com","password":"`+erptest.Password+`","client_id":"`+erptest.ShopClient+`"}`); c != 202 {
+		t.Fatalf("Pat signs up: %d %v", c, out)
+	}
+	seen = w.Mail.Seen("pat@example.com", "invite")
+	w.Make(w.Owner(), "/invitations", `{"email":"pat@example.com"}`)
+	if c, out := accept(w, w.Mail.Code(t, "pat@example.com", "invite", seen)); c != 204 {
+		t.Fatalf("Pat accepts: %d %v", c, out)
+	}
+	var pat string
+	if err := w.Pool.QueryRow(t.Context(), `SELECT id::text FROM users WHERE email = 'pat@example.com' AND email_verified_at IS NOT NULL`).Scan(&pat); err != nil {
+		t.Fatalf("Pat's proved user: %v", err)
+	}
+	for who, uid := range map[string]string{"the owner": w.OwnerID(), "Sam": w.UserID("sam"), "Pat": pat} {
+		w.Eventually("the outbox delivered the writes of "+who, func() bool {
+			return w.Count(`SELECT count(*) FROM z0_outbox WHERE status IN ('pending', 'claimed') AND record_id = $1`, uid) == 0
+		})
+		for _, r := range w.Runs(welcome) {
+			if r["record_id"] == uid {
+				t.Errorf("%s has a welcome run: %v", who, r)
+			}
+		}
+		if n := w.Count(`SELECT count(*) FROM workspaces WHERE user_id = $1`, uid); n != 0 {
+			t.Errorf("%s's trial workspaces: %d, want none", who, n)
+		}
 	}
 
 	if c := w.Patch(cat, "/workspaces/"+ws["cat"], `{"trial_ends_at":"`+in(1000*time.Hour)+`"}`); c != 403 {

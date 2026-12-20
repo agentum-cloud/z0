@@ -90,11 +90,11 @@
  {"stepId":"checklist","operationId":"create_onboarding_task","requestBody":{"employee_id":"$input.id","title":"First week checklist","due_at":{"now":"72h"}}},
  {"stepId":"welcome","operationId":"create_notification","requestBody":{"employee_id":"$input.id","text":"Welcome aboard"}},
  {"stepId":"accepted","wait":{"record":{"resource":"invitation","id":"$steps.invite.id"},"until":{"field":"state","ne":"pending"},"timeout":"168h"},"expect":["wait_timeout"],"end":{"field":"$steps.accepted.code","ne":null}},
- {"stepId":"answer","operationId":"get_invitation","parameters":{"id":"$steps.invite.id"},"outputs":{"state":"$response.body#/state"},"end":{"field":"$steps.answer.state","ne":"accepted"}},
- {"stepId":"join","each":{"operationId":"list_users","parameters":{"email":"$input.email"}},"steps":[
+ {"stepId":"answer","operationId":"get_invitation","parameters":{"id":"$steps.invite.id"},"outputs":{"state":"$response.body#/state","at":"$response.body#/created_at"},"end":{"field":"$steps.answer.state","ne":"accepted"}},
+ {"stepId":"join","each":{"operationId":"list_users","parameters":{"email":"$input.email","created_at_gt":"$steps.answer.at"}},"steps":[
   {"stepId":"link","operationId":"link_employee","parameters":{"id":"$input.id"},"requestBody":{"user_id":"$item.id"}},
   {"stepId":"staff","operationId":"create_staff_member","requestBody":{"user_id":"$item.id"}}]},
- {"stepId":"unmatched","when":{"field":"$steps.join.count","eq":0},"operationId":"create_notification","requestBody":{"employee_id":"$input.id","text":"No user has this address as it is written (the case counts): the hire is not linked"}}]}},
+ {"stepId":"unmatched","when":{"field":"$steps.join.count","eq":0},"operationId":"create_notification","requestBody":{"employee_id":"$input.id","text":"No user has this address as it is written (the case counts), or its user existed before the invitation: the hire is not linked"}}]}},
 {"name":"people-onboarding-late","definition":{"trigger":{"at":{"resource":"onboarding_task","field":"due_at"},"criteria":{"field":"$input.status","eq":"open"}},"steps":[
  {"stepId":"late","operationId":"escalate_onboarding_task","parameters":{"id":"$input.id"},"expect":["action_refused"]}]}},
 {"name":"people-offboard","definition":{"trigger":{"at":{"resource":"employee","field":"leaves_at"},"criteria":{"field":"$input.status","eq":"leaving"}},"steps":[
@@ -114,7 +114,7 @@
  {"stepId":"grant","operationId":"create_membership","requestBody":{"team":"$input.team","user_id":"$input.user_id","access_request_id":"$input.id"},"outputs":{"mid":"$response.body#/id"}},
  {"stepId":"term","wait":{"record":{"resource":"membership","id":"$steps.grant.mid"},"until":{"field":"status","eq":"revoked"},"deadline":"$input.until"},"expect":["wait_timeout"]},
  {"stepId":"revoke","when":{"field":"$steps.term.code","ne":null},"operationId":"revoke_membership","parameters":{"id":"$steps.grant.mid"},"expect":["action_refused"]}]}},
-{"name":"people-welcome","definition":{"trigger":{"type":"user.proof","criteria":{"all":[{"field":"$old.email_verified_at","eq":null},{"field":"$new.email_verified_at","ne":null}]}},"steps":[
+{"name":"people-welcome","definition":{"trigger":{"type":"user.proof","criteria":{"all":[{"field":"$old.email_verified_at","eq":null},{"field":"$new.email_verified_at","ne":null},{"field":"$new.credentials_changed_at","eq":null}]}},"steps":[
  {"stepId":"workspace","operationId":"create_workspace","requestBody":{"user_id":"$input.id","name":"My workspace","trial_ends_at":{"now":"336h"}}},
  {"stepId":"hello","operationId":"create_notification","requestBody":{"user_id":"$input.id","text":"Welcome: your trial runs 14 days"}}]}},
 {"name":"people-trial-nudge","definition":{"trigger":{"at":{"resource":"workspace","field":"trial_ends_at","offset":"-264h"},"criteria":{"field":"$input.status","eq":"trial"}},"steps":[
