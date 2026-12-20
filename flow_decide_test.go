@@ -5,7 +5,6 @@ package z0
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +16,6 @@ import (
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/flow/driver"
-	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -161,12 +159,6 @@ func (g raced) refusedAfterRetry(t *testing.T) {
 	}
 }
 
-// retryLater says err is the driver's RetryAt of a wait it made waiting.
-func retryLater(err error) bool {
-	var w *outbox.WaitError
-	return errors.As(err, &w)
-}
-
 // T1 (the wait first, probe L1 of 18.54; Lean FlowDecide.wait_first_skip_refused, two_drives_one_commits): a drive that judged `when` FALSE is held
 // after its read while another registers the wait; its skip is aborted, then refused `decided`, no skipped row of the try exists, the run goes on
 // by the wait and ends in the completed row once the record matches.
@@ -178,7 +170,7 @@ func TestDecideWaitFirstSkipRefused(t *testing.T) {
 		at := driver.StepInstant()
 		g := d.race(t, run, func(r *driver.Runner) (bool, error) { return r.Skip(d.steps[0], 1, at) },
 			func(r *driver.Runner) (bool, error) { return d.register(r, rec, at) })
-		if g.firstAgain || !retryLater(g.firstErr) {
+		if g.firstAgain || g.firstErr != nil { // a wait made waiting ends the drive: its own row looks at it
 			t.Fatalf("the registration: %v %v", g.firstAgain, g.firstErr)
 		}
 		g.refusedAfterRetry(t)
@@ -300,7 +292,7 @@ func TestDecideBothOpenOneCommits(t *testing.T) {
 			if met.Load() != 2 || tries.Load() < 3 {
 				t.Fatalf("pair %d: %d drives met, %d tries: the transactions did not overlap", i, met.Load(), tries.Load())
 			}
-			if !skipAgain || skipErr != nil || len(ws) == 1 && (waitAgain || !retryLater(waitErr)) || len(ws) == 0 && (!waitAgain || waitErr != nil) {
+			if !skipAgain || skipErr != nil || len(ws) == 1 && (waitAgain || waitErr != nil) || len(ws) == 0 && (!waitAgain || waitErr != nil) {
 				t.Fatalf("pair %d: the skip %v %v, the registration %v %v", i, skipAgain, skipErr, waitAgain, waitErr)
 			}
 			if s := d.w.run(run)["status"]; s != fl.RunRunning {
@@ -318,7 +310,7 @@ func TestDecideOneWaitPerTry(t *testing.T) {
 		d := newDecideWorld(t, mk)
 		run, rec := d.start()
 		r, ans := d.runner(run, nil)
-		if again, err := d.register(r, rec, driver.StepInstant()); again || !retryLater(err) {
+		if again, err := d.register(r, rec, driver.StepInstant()); again || err != nil {
 			t.Fatalf("the first registration: %v %v", again, err)
 		}
 		if again, err := d.register(r, rec, driver.StepInstant()); !again || err != nil || !strings.HasPrefix(ans.last(), "409 ") {

@@ -90,8 +90,8 @@ warning was logged at the start.
    judged as a patch, so the table refuses (403 and an incident) before the `From` check. A step can expect it only if the flow may also
    patch. gl-lock therefore reads the period and locks only while it is `closing`. If the last two tasks are completed at the same instant,
    one run can still end in an incident (a residual race). The test completes the tasks one after another.
-3. **No app clock.** A date flow is seen up to `z0.flow.wait_poll` (5 minutes by default) late. The tests pin it to its floor, 10 s,
-   through `Z0_SETTINGS` (as ops and people do), so a case 5 test waits seconds, not about 5 minutes.
+3. **No app clock.** A date flow was seen up to `z0.flow.wait_poll` (5 minutes by default) late, and the tests pinned it to 10 s. Since
+   19.5 a scan's pass comes at the next due date (never later than P), so a case 5 test waits seconds with no pin.
 4. **N5, rows naming the owners are not seedable.** Since 19.4 a seed entry marked `extend` adds rows to core's tables of `flow`,
    `approval_request` and `approval`, so a staff row (one that counts `staff_member`) could be seeded there; the staff's votes are still the
    tests' rows today (a follow-up moves them). A row that names the owners' ids stays a row through the API: no seed may name the owners.

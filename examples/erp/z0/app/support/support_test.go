@@ -5,7 +5,6 @@ package support_test
 
 import (
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -15,12 +14,7 @@ import (
 // The cases of support (the hub's docs/epics/18.23-plan.md, G4): 10 the SLA of a ticket, 11 the score and nurture of a lead, 15 the segment
 // of a sign-up. Every rule is seed/support.json.
 
-// TestMain pins P (z0.flow.wait_poll) to its floor, 10 s, as a deploy pins a setting: the scan of a date then comes within seconds, so a date
-// a test sets a few seconds ahead runs its flow inside the test.
-func TestMain(m *testing.M) {
-	_ = os.Setenv("Z0_SETTINGS", `{"z0.flow.wait_poll":10000}`)
-	erptest.Main(m)
-}
+func TestMain(m *testing.M) { erptest.Main(m) }
 
 // in is an instant d from now, as a body writes it.
 func in(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339Nano) }

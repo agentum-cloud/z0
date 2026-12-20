@@ -160,9 +160,11 @@ effect is made once. A refused call is an incident, with the steps already done 
 - **One exit.** The wait ends `matched` or `timeout` in a transaction that reads the record and the database's clock again, from `waiting`
   only: a timer that comes late, an event sent again and a timeout racing an approval change nothing. `timeout` is written only when `until` is
   not true then. After `matched` the row of the next call is made, so the window of its key starts at the first send, not at the wait.
-- **Two ways to wake.** Every write of a record some run waits for leaves an outbox row for the engine, and each waiting run has a row of its
-  own, due at the earlier of its deadline and now plus P (`z0.flow.wait_poll`, default 5 minutes, 10 seconds to 1 hour): a lost wake costs P
-  at most. A write that leaves no event (a `Part` child's bump of its parent) is seen within P.
+- **Two ways to wake.** Every write of a record some run waits for leaves an outbox row for the engine, and each waiting wait has a row of its
+  own, left by its create in the same transaction: it looks at that wait alone, at the earlier of its deadline and the next whole period P after
+  the wait was made (`z0.flow.wait_poll`, default 5 minutes, 10 seconds to 1 hour), and ends once the wait leaves `waiting`. A lost wake costs P
+  at most, and each wait of a run times out at its own deadline. A write that leaves no event (a `Part` child's bump of its parent) is seen
+  within P. A wait that ends leaves, in the same transaction, the row that drives its run on.
 - **A timeout is an incident** (`wait_timeout`, kept on the step of the wait); nothing after the wait is sent. A wait that lists
   `expect: ["wait_timeout"]` is not: its step is `failed` with that code, and the run goes on. The deadline is absolute:
   `timeout` or `z0.flow.wait_timeout` (default 7 days) from the moment of entering, at most 90 days.
@@ -248,8 +250,9 @@ refused on `$old` and `$new` as on `$input`.
 - **`at`** starts a run for each record of `resource` whose `field` plus `offset` (a Go duration, negative for before the date) comes due. The
   field is of kind time or date (a date is midnight UTC), no Secret, and declared `Filter()`: the scan asks the list for the records due in a range,
   which only an indexed field answers (`unindexed_read`). `criteria` reads the record as `$input` as for a write; `$old` and `$new` are refused (no write starts the run), and so is `fields`.
-- **The scan** is the delivery of the row the activation leaves, made again after P (`z0.flow.wait_poll`, default 5 minutes), so a due date is
-  seen at most P late. It reads as the account of the flow, page after page, so a record the flow may not read makes no run and a field it may not
+- **The scan** is the delivery of the row the activation leaves, made again at the next due date the flow's account reads (one list of the
+  dates due within P, at READ COMMITTED), never later than P (`z0.flow.wait_poll`, default 5 minutes). A record written after that read with an
+  earlier due is seen by its own row (below), or at most P late. It reads as the account of the flow, page after page, so a record the flow may not read makes no run and a field it may not
   read is not in the input. It first moves the reach of the version (`flow_scans.scan_reach`, never back) to its instant, then lists the records that came due
   since the cursor (`flow_scans.scanned_until`), each page at `SERIALIZABLE READ ONLY`, and the cursor moves to the scan's instant once every record of
   the window has its run. **The state is one row for each version**, kept in a table of its own that no write of a watched record reads: a pass aborts no
@@ -257,7 +260,7 @@ refused on `$old` and `$new` as on `$input`.
   the due on both paths, never at the instant of the scan.
   **A write whose date is already reached makes its run from its own row**: each write of a record a date trigger in force watches leaves an outbox
   row in its own transaction, and its delivery makes the run when the date is at most the reach, however late the write commits (a date edited into
-  the past, a write that waited). The one write a date trigger costs is the activation of a flow (or an owner's edit of one): a write that began
+  the past, a write that waited); a date past the reach and within P is delivered again at the date, and makes a pass then. The one write a date trigger costs is the activation of a flow (or an owner's edit of one): a write that began
   before it and commits after a page that missed it is aborted by PostgreSQL and made again, and then has its row; one whose first try outlasted
   the write budget answers 503 and commits nothing. **A date at or before the
   activation makes no run**, on either path, whatever is edited later and whatever the cursor held: the dates of a version are those after its

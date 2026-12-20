@@ -9,7 +9,6 @@ import (
 	"encoding/base32"
 	"encoding/binary"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +21,7 @@ import (
 // extend) or the app's seed/identity.json for user (README): the cases run as the shipped app does, with no row a test puts in force but the
 // owner's admin row.
 
-// TestMain pins P (z0.flow.wait_poll) to its floor, 10 s, as a deploy pins a setting (Z0_SETTINGS): the scan of a date and the poll of a wait
-// then come within seconds, so a date a test sets a few seconds ahead runs its flow inside the test.
-func TestMain(m *testing.M) {
-	_ = os.Setenv("Z0_SETTINGS", `{"z0.flow.wait_poll":10000}`)
-	erptest.Main(m)
-}
+func TestMain(m *testing.M) { erptest.Main(m) }
 
 // world is a world whose owner may add people to teams: a test actor's admin row, the first HR and IT people being the owner's to name. The
 // module's rows on user (its flows' reads and the offboard's disable) are in the app's seed/identity.json.

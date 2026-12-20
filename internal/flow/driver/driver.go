@@ -130,6 +130,8 @@ func (e *Engine) Match(ctx context.Context, r model.Request) []string {
 			return []string{ScheduleTag + ":" + vid}
 		}
 		return nil
+	case r.Resource == fl.ResWait:
+		return waitTags(r)
 	case fl.OwnResource(r.Resource):
 		return nil // the engine's own resources start nothing and wake nothing
 	}
@@ -173,6 +175,10 @@ func (e *Engine) Deliver(ctx context.Context, api http.Handler, ev model.Event) 
 			err = run.due(ev, vid)
 		} else if tag == flowWakeTag {
 			err = run.Wake(ev)
+		} else if tag == flowPollTag && ev.Resource == fl.ResWait {
+			err = run.Poll(ev)
+		} else if id, ok := strings.CutPrefix(tag, flowDriveTag); ok && ev.Resource == fl.ResWait {
+			err = (&Runner{Engine: e, Ctx: ctx, API: run.API, ID: id}).DriveSafe()
 		} else if vid, ok := strings.CutPrefix(tag, ScheduleTag+":"); ok && ev.Resource == fl.ResFlow {
 			err = run.Fire(ev, vid)
 		}
@@ -194,6 +200,29 @@ const flowViaTag = "via:"
 
 // flowWakeTag marks a write of a record that a run waits for.
 const flowWakeTag = "wake"
+
+// flowPollTag marks the create of a wait that ended waiting: the wait's own row, keyed by the wait (run, node, try), which looks at it (Poll).
+const flowPollTag = "poll"
+
+// flowDriveTag marks a settle that moved a wait out of waiting to an end (matched, timeout, gone): flowDriveTag + the run, whose drive goes on
+// from the row the settle left in its own transaction, whichever delivery settled it.
+const flowDriveTag = "drive:"
+
+// waitTags are the rows a write of a wait leaves: one poll row for a create that ends waiting (a create that ends at once leaves none), one drive
+// row for a settle out of waiting to an end; a stop's cancel leaves none (the move drives the run).
+// Law: FlowWait.polled_by_own_registration
+func waitTags(r model.Request) []string {
+	if r.Op == model.OpCreate {
+		if Str(r.New, "status") == fl.WaitWaiting {
+			return []string{flowPollTag}
+		}
+		return nil
+	}
+	if _, _, ended := fl.WaitEnd(r.New); ended && Str(r.Old, "status") == fl.WaitWaiting {
+		return []string{flowDriveTag + Str(r.New, "flow_run_id")}
+	}
+	return nil
+}
 
 // waitedFor says a run waits for the record the write touched: one indexed read of flow_waits through the write's own transaction, so a
 // registration that commits alongside the write makes the database abort one of them and the retry sees the other (the wake cannot be lost, and

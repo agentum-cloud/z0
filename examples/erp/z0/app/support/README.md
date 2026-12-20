@@ -42,7 +42,7 @@ Controls, each tried and refused in the tests:
 | tests (`support_test.go`) | 209 lines |
 | rows the tests add | none |
 
-Wall time (`go test ./z0/app/support/`, three tests in parallel, 2026-12-20): 20.9 s, `z0.flow.wait_poll` pinned to 10 s in `TestMain`.
+Wall time (`go test ./z0/app/support/`, three tests in parallel, 2026-12-20): 20.9 s, `z0.flow.wait_poll` pinned to 10 s in `TestMain` (19.5 removed the pin: a date's scan comes at its next due).
 
 **M3, the closed domains the rows name:** `$request.kind` `person`, `agent`; `$request.token` `session`, `access`, `key`, `oauth`; tiers
 `standard`, `gold`, `vip`.

@@ -109,7 +109,8 @@ Rows on other modules' resources, appended to the owner's entry (N3): `seed/iden
 
 Rows by resource (`seed/people.json`): department 4, employee 11, onboarding_task 5, it_ticket 3, notification 6, access_request 8, membership 5, group_member 5, workspace 7; extends: invitation 4, session 1; `seed/identity.json`: user 4 (`people-staff-edge-check` and the three flow rows).
 
-Wall time (`go test ./z0/app/people/`, seven tests in parallel, 2026-12-20): 23.5 s. The `at` flows scan every 10 s (`z0.flow.wait_poll` pinned in `TestMain`), so each `at` step takes up to one scan.
+Wall time (`go test ./z0/app/people/`, seven tests in parallel, 2026-12-20): 23.5 s, with the `at` flows scanning every 10 s (`z0.flow.wait_poll` pinned in `TestMain`). 19.5 removed the pin: a pass comes at the next
+due date, never later than P.
 
 **M8, an address is verified once (case 14):** `user.proof` with `$old.email_verified_at eq null` makes one run per address. A reset proves
 the address again and starts none, and Cat keeps one workspace.

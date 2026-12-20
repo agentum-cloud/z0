@@ -40,10 +40,18 @@ func (r *Runner) pollEvery() time.Duration {
 	return r.Engine.Host.WaitPoll(r.Ctx)
 }
 
-// nextLook is when the run's own row looks at a wait again: min(deadline, now + P), never now (the database's clock may be behind this one).
+// nextLook is when the wait's own row looks at the wait w again: min(deadline, t0 + k·P), the first such instant after now, where t0 is the
+// instant the wait was made. Every due is an instant of the clock the Hook wrote the wait by (its created_at plus whole periods, or its
+// deadline); this instance's clock only picks k. A deadline this clock has passed while the Hook's had not (the settle said not yet) is looked at a
+// second later, never now.
+// Law: FlowWait.own_row_due
 func (r *Runner) nextLook(w map[string]any) time.Time {
-	now := wall()
-	at := now.Add(r.pollEvery())
+	now, p := wall(), r.pollEvery()
+	t0, err := time.Parse(time.RFC3339Nano, Str(w, "created_at"))
+	if err != nil || t0.After(now) {
+		t0 = now
+	}
+	at := t0.Add(p * (now.Sub(t0)/p + 1))
 	if d, err := time.Parse(time.RFC3339Nano, Str(w, "deadline")); err == nil && d.Before(at) {
 		at = d
 	}
@@ -106,15 +114,15 @@ func (r *Runner) wait(tag string, def any, steps []fl.Step, s fl.Step, rd fl.Rea
 		return r.Register(tag, def, steps, s, rd, runTry, at)
 	}
 	if Str(w, "status") == fl.WaitWaiting {
+		// One look, for a drive that comes while the wait waits (a resume after its deadline): never a RetryAt, since only the wait's own row
+		// looks at it again, and a settle leaves the row that drives the run on.
 		switch res, err := r.trySettle(w, wtag, ""); {
 		case err != nil:
 			return false, err
-		case res == settled || res == reread:
+		case res == reread:
 			return true, nil
-		case res == notYet:
-			return false, &outbox.WaitError{At: r.nextLook(w)}
 		}
-		return false, nil // the run is not running: a move of a person wakes it again
+		return false, nil // settled (its row drives on), not yet (its own row looks), or the run is not running (a move of a person drives it)
 	}
 	if status, outcome, ok := fl.WaitEnd(w); ok { // the one end the Hook of the step takes over this wait
 		return r.EndStep(s, tryOf(w), status, outcome, fl.DecidedAt(w))
@@ -150,10 +158,7 @@ func (r *Runner) Register(tag string, def any, steps []fl.Step, s fl.Step, rd fl
 	code, m, _ := r.Do(r.Ctx, "POST", "/flow_waits", body)
 	switch code {
 	case http.StatusCreated:
-		if Str(m, "status") == fl.WaitWaiting {
-			return false, &outbox.WaitError{At: r.nextLook(m)}
-		}
-		return true, nil
+		return Str(m, "status") != fl.WaitWaiting, nil // waiting: the create left the wait's own row, which looks at it; this drive ends
 	case http.StatusConflict:
 		return true, nil
 	case http.StatusUnprocessableEntity:
@@ -205,9 +210,9 @@ func (r *Runner) trySettle(w map[string]any, tag, by string) (settleResult, erro
 	return halted, r.later()
 }
 
-// Wake is the delivery of a write of a record some run waits for: it asks the Hook to settle each wait on the record, and drives the run whose
-// wait ended. It never asks to be delivered again: a wait it does not end is the poll's (the run's own row), and a settle it did not see through
-// is finished by the poll within P. The runs are driven here only to be quick.
+// Wake is the delivery of a write of a record some run waits for: it asks the Hook to settle each wait on the record, and nothing else. It never
+// asks to be delivered again and moves no row: a wait it does not end is its own row's to look at, and a settle leaves the row that drives the run.
+// Law: FlowWait.polled_by_own_registration
 func (r *Runner) Wake(ev model.Event) error {
 	page, _, ok := r.Get("/flow_waits?limit=200&status=" + fl.WaitWaiting + "&target_id=" + url.QueryEscape(ev.RecordID)) // an id is of one resource
 	if !ok {
@@ -225,18 +230,45 @@ func (r *Runner) Wake(ev model.Event) error {
 			first = firstErr(first, errors.New("flow: a wait could not be read"))
 			continue
 		}
-		res, err := r.trySettle(w, tag, ev.ID)
-		if err != nil || res != settled {
-			first = firstErr(first, err)
-			continue
-		}
-		run := &Runner{Engine: r.Engine, Ctx: r.Ctx, API: r.API, ID: Str(w, "flow_run_id")}
-		var wait *outbox.WaitError
-		if err := run.DriveSafe(); err != nil && !errors.As(err, &wait) {
+		if _, err := r.trySettle(w, tag, ev.ID); err != nil {
 			first = firstErr(first, err)
 		}
 	}
 	return first
+}
+
+// Poll is the delivery of the wait's own row (flowPollTag), which its create left when it ended waiting (ev.RecordID is the wait): it settles
+// that wait alone and answers that wait's RetryAt or none, never a drive's. Not yet, it answers min(deadline, t0 + k·P); a wait no longer waiting
+// ends its row. A run that is not running (paused) is looked at again while the deadline is ahead; past it the row ends, and the move that runs the
+// run again settles the wait in its drive. A settle it makes leaves the row that drives the run (Match): this delivery drives nothing.
+// Law: FlowWait.row_ends
+func (r *Runner) Poll(ev model.Event) error {
+	code, w, tag := r.Do(r.Ctx, "GET", "/flow_waits/"+url.PathEscape(ev.RecordID), nil)
+	switch {
+	case code == http.StatusOK:
+	case readRefused(code):
+		return nil
+	default:
+		return r.later()
+	}
+	if Str(w, "status") != fl.WaitWaiting {
+		return nil
+	}
+	res, err := r.trySettle(w, tag, "")
+	switch {
+	case err != nil:
+		return err
+	case res == reread: // another settle was first, or this one could not be serialized: read again
+		return r.later()
+	case res == halted: // the run is not running
+		if d, err := time.Parse(time.RFC3339Nano, Str(w, "deadline")); err != nil || !d.After(wall()) {
+			return nil
+		}
+		return &outbox.WaitError{At: r.nextLook(w)}
+	case res == notYet:
+		return &outbox.WaitError{At: r.nextLook(w)}
+	}
+	return nil
 }
 
 func firstErr(first, err error) error {

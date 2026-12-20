@@ -5,6 +5,7 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -103,12 +104,47 @@ func (r *Runner) scan(ev model.Event, ver map[string]any, a fl.At) error {
 			return r.later()
 		}
 	}
-	return &outbox.WaitError{At: wall().Add(r.pollEvery())}
+	after := now // the window the pass covered ends at now, or at the cursor when it is ahead of now
+	if from.After(now) {
+		after = from
+	}
+	return &outbox.WaitError{At: wall().Add(r.nextPass(fid, res, a, after, now))}
+}
+
+// nextPass is how long after now the next pass of the scan comes: at the next due the flow's account reads after `after`, never later than P.
+// The read is one list of the records due in (after, now + P], made as the flow at READ COMMITTED (no SERIALIZABLE page: it only says when to
+// look). A record that commits after it with an earlier due is a phantom it misses: its run comes at the clamp, now + P, from the next pass, or
+// from its own write's row (due), once by the key of its instant.
+// Law: FlowAt.cursor_covered
+func (r *Runner) nextPass(fid string, res model.Resource, a fl.At, after, now time.Time) time.Duration {
+	p := r.pollEvery()
+	if !after.Before(now.Add(p)) {
+		return p
+	}
+	field, _ := res.Field(a.Field)
+	bound := func(t time.Time) string {
+		if field.Type == model.Date { // a day keeps every record that can lie inside; the exact test is the due below
+			return t.UTC().Format(time.DateOnly)
+		}
+		return model.TimeText(t)
+	}
+	query := url.Values{a.Field + "_gt": {bound(after.Add(-a.Offset))}, a.Field + "_lte": {bound(now.Add(p - a.Offset))}}
+	recs, code := r.listAll(r.asFlow(fid), "/"+res.Plural, query, 0)
+	if code != http.StatusOK {
+		return p
+	}
+	for _, rec := range recs {
+		if due, has := a.Due(rec); has && due.After(after) && due.Before(now.Add(p)) {
+			p = due.Sub(now)
+		}
+	}
+	return p
 }
 
 // due is the delivery of the row a write of a record of the `at` version vid left (tag due:<vid>): the run of the record's due d, read now as the flow's
 // account, when activated_at < d <= the reach of the version's scan row. A d past the reach is left to the pass that reaches it, which lists after this read
-// and so after the write's commit; no clock is read. A version no longer in force, a record gone or one the flow may not read makes no run.
+// and so after the write's commit: a d within P is that pass's, run by this row at d (the scan's row read its next due before this write), and a
+// later d is read by a pass before it as its next due. A version no longer in force, a record gone or one the flow may not read makes no run.
 // Law: FlowAt.due_attempted
 func (r *Runner) due(ev model.Event, vid string) error {
 	code, ver, _ := r.Do(r.Ctx, "GET", "/flow_versions/"+vid, nil)
@@ -138,8 +174,22 @@ func (r *Runner) due(ev model.Event, vid string) error {
 	}
 	d, has := a.Due(rec)
 	// Law: FlowAt.no_run_before_activation
-	if !has || !d.After(act) || d.After(reach) {
+	if !has || !d.After(act) {
 		return nil
+	}
+	if d.After(reach) { // no pass reached d yet: one comes at d, which the scan's own row may not know of (it read its next due before this write)
+		now := r.Engine.now()
+		switch {
+		case d.After(now.Add(r.pollEvery())): // a pass before d reads it as its next due
+			return nil
+		case d.After(now):
+			return &outbox.WaitError{At: wall().Add(d.Sub(now))}
+		}
+		var wait *outbox.WaitError
+		if err := r.scan(model.Event{RecordID: vid, At: act}, ver, a); err != nil && !errors.As(err, &wait) { // a pass now; its RetryAt is the scan row's
+			return err
+		}
+		return r.later() // the pass reached d (and made the run) or failed: the row looks again, and finds the run made or makes it, once
 	}
 	switch st, err := r.startAt(vid, fid, fl.AtKey(fid, ev.RecordID, d), trig, ver["definition"], a, rec, d); {
 	case err != nil:

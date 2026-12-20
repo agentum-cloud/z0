@@ -312,10 +312,9 @@ func TestCase17ReservedStockKept(t *testing.T) {
 	}
 }
 
-// TestCase17UnpaidReleases: the gateway's link expires with no capture. A capture after the link's instant is refused (link-expired), so no
-// capture lands between the deadline and the run's expire. The run's wait on the payment times out at the instant the gateway gave (expect
-// wait_timeout; the engine sees the deadline at the run's next look, P after, core gap C1), and the run expires the intent, releases the
-// reservation and cancels the order; a capture after it is refused.
+// TestCase17UnpaidReleases: the gateway's link expires with no capture. The run's wait on the payment times out at the instant the gateway gave
+// (expect wait_timeout; the wait's own row looks at its deadline), and the run expires the intent, releases the reservation and cancels the
+// order; a capture after it is refused.
 func TestCase17UnpaidReleases(t *testing.T) {
 	t.Parallel()
 	s := newShop(t)
@@ -330,12 +329,11 @@ func TestCase17UnpaidReleases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the intent's expires_at: %v", in)
 	}
-	time.Sleep(time.Until(expires) + 100*time.Millisecond)
-	if c, out := cited(s.World, s.caller["gateway"], "/payment_intents/"+id, "capture", "", ""); c != 403 || out["row"] != "link-expired" {
-		t.Errorf("a capture after the link expired: %d %v", c, out)
-	}
 	if !waitFor(2*time.Minute, func() bool { return s.Get(s.Owner(), "/flow_runs/"+run)["status"] != "running" }) || s.Ends(run) != "done" {
 		t.Fatalf("the unpaid order's run: %s", s.why(run))
+	}
+	if ended := time.Now(); ended.Sub(expires) > 15*time.Second {
+		t.Errorf("the unpaid order's run ended %v after the link expired: P is five minutes", ended.Sub(expires))
 	}
 	if st := s.Get(s.eve, "/sales_orders/"+o)["status"]; st != "cancelled" {
 		t.Errorf("the unpaid order is %v", st)

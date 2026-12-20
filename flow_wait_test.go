@@ -349,7 +349,7 @@ func TestStepRowAfterMatch(t *testing.T) {
 }
 
 // TestWaitSurvivesRestart: the row of the wait is the state: a second runner (another delivery of the run, as after a restart) finds it, registers
-// nothing and waits; the approval then ends the one wait and the run goes on once.
+// nothing and ends without a RetryAt (the wait's own row looks at it); the approval then ends the one wait and the run goes on once.
 func TestWaitSurvivesRestart(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -359,8 +359,8 @@ func TestWaitSurvivesRestart(t *testing.T) {
 		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		second := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
-		if err := second.Drive(); err == nil {
-			t.Error("the second runner did not wait")
+		if err := second.Drive(); err != nil {
+			t.Errorf("the second runner answered %v: a run that waits asks for no look of its own", err)
 		}
 		if n := len(w.waits(run)); n != 1 || len(w.steps(run)) != 0 {
 			t.Fatalf("the second runner made rows: %v %v", w.waits(run), w.steps(run))
@@ -372,7 +372,7 @@ func TestWaitSurvivesRestart(t *testing.T) {
 	})
 }
 
-// TestPollSettlesWithinP: with no wake (the lookup of the waits of a written record answers none), the run's own row looks again within P and
+// TestPollSettlesWithinP: with no wake (the lookup of the waits of a written record answers none), the wait's own row looks again within P and
 // settles the wait: a poll settle leaves woken_by empty.
 func TestPollSettlesWithinP(t *testing.T) {
 	t.Parallel()
@@ -560,7 +560,7 @@ func TestWaitRecordGone(t *testing.T) {
 }
 
 // The tests of the wake: a write of the record a run waits for wakes that run, whatever version is in force, through one row of the write's
-// own; the poll of the run's own row is the net under it, and the tests that name the wake keep P at its default of five minutes, so that only
+// own; the poll of the wait's own row is the net under it, and the tests that name the wake keep P at its default of five minutes, so that only
 // the wake can end a wait inside them.
 
 // rowsFor lets a person do everything and each of the flows do what the refund table says of them: all of it.
@@ -696,8 +696,8 @@ func TestSettleOnce(t *testing.T) {
 	})
 }
 
-// TestCrashAfterSettle: the delivery that settled the wait dies before it does the next step (the requests after the settle fail): the run's own row
-// finds the wait matched and does the next step, once.
+// TestCrashAfterSettle: the requests after the settle of the wait fail for a while: the row the settle left in its own transaction drives the run on
+// once they answer, and does the next step, once.
 func TestCrashAfterSettle(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -935,13 +935,13 @@ func TestEveryWriteLeavesWakeRow(t *testing.T) {
 	})
 }
 
-// TestWakeSettleKeepsPollDeadline: a wake that settles nothing before the deadline writes nothing, and the run's own row, which never moved, still
+// TestWakeSettleKeepsPollDeadline: a wake that settles nothing before the deadline writes nothing, and the wait's own row, which never moved, still
 // ends the wait at the deadline, not P after the wake. The wake must be judged before the deadline: a machine too loaded for that in one timeout is
 // given a longer one, so a late wake is never read as a fault.
 func TestWakeSettleKeepsPollDeadline(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		const p = time.Minute // P: a wake that moved the run's own row would end the wait a minute after it
+		const p = time.Minute // P: a wake that moved the wait's own row would end the wait a minute after it
 		tuneOf(t).FlowWaitPoll.Set(p)
 		old := tuneOf(t).tuneOutbox.Load()
 		tune(t, func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond })
@@ -982,7 +982,7 @@ func TestWakeSettleKeepsPollDeadline(t *testing.T) {
 				t.Fatalf("%s: %v", got, w.waits(run))
 			}
 			if d := time.Since(woke); d >= p/2 {
-				t.Errorf("the wait ended %v after the wake, its deadline was %v after it: the wake moved the run's row by P", d, timeout/2)
+				t.Errorf("the wait ended %v after the wake, its deadline was %v after it: the wake moved the wait's row by P", d, timeout/2)
 			}
 			return
 		}

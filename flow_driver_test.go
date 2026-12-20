@@ -94,7 +94,7 @@ func (w *flowWorld) quiet() {
 	w.t.Helper()
 	poll := w.app.tune.poll()
 	window := 2 * poll
-	if p := w.app.tune.waitPoll(); p > 0 { // a waiting run's own row is due every P (quickPoll): that look is rest, a retry is due in one poll
+	if p := w.app.tune.waitPoll(); p > 0 { // a waiting wait's own row is due every P (quickPoll): that look is rest, a retry is due in one poll
 		if poll > p/2 { // the cap p/2 holds only then: a retry due in one poll would be rest too, and a "nothing was made" test would pass falsely
 			w.t.Fatalf("quiet: flowPoll %v is slower than half the wait poll %v: a retry cannot be told from a waiting run's look", poll, p)
 		}

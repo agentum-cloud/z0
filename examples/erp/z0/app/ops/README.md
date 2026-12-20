@@ -8,7 +8,8 @@ of the tests.
 
 ## Measures (18.23 G2, 2026-12-20; FIX round 1)
 
-Wall times come from one run of `go test -v ./z0/app/ops/`, with every test in parallel and P (`z0.flow.wait_poll`) pinned to 10 s. Lines are
+Wall times come from one run of `go test -v ./z0/app/ops/`, with every test in parallel and P (`z0.flow.wait_poll`) pinned to 10 s (a pin
+19.5 removed: a wait and a date now come on time with P at its default). Lines are
 `wc -l`, comments included.
 
 | | lines |
@@ -28,7 +29,7 @@ Wall times come from one run of `go test -v ./z0/app/ops/`, with every test in p
 | 2 match by line | data | ops-po (an `each` over the requisition lines); four-eyes, requisition-frozen, sent-requisition-lines-kept, received-over-ordered, billed-over-received, price-differs, billed-once, lines-unbilled, receiver-bills, bill-names-vendor-bill, vendor-bill-differs; on finance's vendor_bill ops-po-unmatched, ops-receiver-approves and ops-po-bill-unlinked; CHECK `unit_price >= 0` | `TestCase02MatchByLine` 12.0 s |
 | 3 reorder point, crossed once | data plus logic Go (the Hook touches the level) plus SQL (on hand) | ops-reorder (`stock_level.patch`, `$old.on_hand > reorder_at >= $new.on_hand`); below-zero, below-zero-first, reserved-stock | `TestCase03CrossesLevelOnce` 14.2 s, `TestRollupConcurrentMoves` 12.6 s |
 | 12 sign and renew | data plus integration Go (the e-sign handler) | ops-contract (wait for the signature), ops-renew (`at` ends_at − 1440h); four-eyes, legal-review, contract-frozen, esign-signs; CHECK `value >= 0` | `TestCase12SignAndRenew` 116.6 s (the date is 90 s ahead) |
-| 17 shop order | data plus integration Go (gateway, carrier) plus SQL (total, amount) | ops-order (reserve, pay, wait with `expect: ["wait_timeout"]`, ship, issue the stock, invoice and issue it, complete; when unpaid: expire, release, cancel; `compensate` on the order, each hold and the intent); shopper-opens, shopper-places, staff-not-shopper, no-lines, placed-order-kept, product-inactive, out-of-stock, reserved-stock, link-expired, gateway-captures, carrier-delivers; finance's ops-order rows (invoice, invoice_line, account, journal_entry, journal_line), run-invoice-kept and run-invoice-lines-kept | `TestCase17Paid` 21.7 s, `TestCase17ShortOrderCompensated` 24.2 s, `TestCase17ReservedStockKept` 19.5 s, `TestCase17UnpaidReleases` 27.7 s, `TestCase17Guest` 3.3 s (N1), `TestCase17RunInvoiceKept`, `TestPartyPersonLoginCapturesNothing` |
+| 17 shop order | data plus integration Go (gateway, carrier) plus SQL (total, amount) | ops-order (reserve, pay, wait with `expect: ["wait_timeout"]`, ship, issue the stock, invoice and issue it, complete; when unpaid: expire, release, cancel; `compensate` on the order, each hold and the intent); shopper-opens, shopper-places, staff-not-shopper, no-lines, placed-order-kept, product-inactive, out-of-stock, reserved-stock, gateway-captures, carrier-delivers; finance's ops-order rows (invoice, invoice_line, account, journal_entry, journal_line), run-invoice-kept and run-invoice-lines-kept | `TestCase17Paid` 21.7 s, `TestCase17ShortOrderCompensated` 24.2 s, `TestCase17ReservedStockKept` 19.5 s, `TestCase17UnpaidReleases` 27.7 s, `TestCase17Guest` 3.3 s (N1), `TestCase17RunInvoiceKept`, `TestPartyPersonLoginCapturesNothing` |
 | SSRF | data (the owner's row) plus the handler's client | party_connection: the handler's read only; no redirect followed | `TestPartyConnectionOwnerOnly` 15.2 s, `TestPostRefusesRedirect` 0.0 s |
 
 Rows on other modules' tables, appended to the owner's entry (N3):
@@ -98,8 +99,7 @@ Rows a test adds, the owner's ones because no seed may name the owners:
   invoiced or completed, and its reservation stays held (only the flow deletes one; `terminate` ends the run and releases nothing). A
   refund is not built.
 - **Available stock.** A staff move takes no reserved stock: `reserved-stock` refuses a move that is not a run's when it takes on hand below
-  the sum of the product's reservations. The flow's own issue keeps `below-zero` alone. A capture after the link's `expires_at` is refused
-  (`link-expired`), so no capture lands between the wait's deadline and the run's expire.
+  the sum of the product's reservations. The flow's own issue keeps `below-zero` alone.
 - **Server-made values.** The client sends none of these, and the database computes them: a line's price, an order's total, a payment's amount
   and on hand. A purchase order and its lines are made only by the flow, from the approved requisition. No quantity is below 1 (`Min`), and no
   price or value is negative (CHECK constraints).
@@ -112,9 +112,9 @@ Rows a test adds, the owner's ones because no seed may name the owners:
    refused the flow's approve. The row skips runs (`$request.token ne run`).
 3. **A flow step keeps the code, not the row.** An order past the stock is an incident `not_allowed` at `reserve:0:hold`, and its row
    (`out-of-stock`) is only in the log.
-4. **A wait's deadline is seen late, a core defect (C1).** flow.md says a wait's look is due at the earlier of its deadline and now plus P,
-   but the `paid` wait's timeout committed at the look the earlier `sent` wait had scheduled (deadline 08:08:33, timeout 08:13:30). The tests
-   pin P (`z0.flow.wait_poll`, a Live setting) to its floor, 10 s, through `Z0_SETTINGS`, so the unpaid order ends within seconds.
+4. **A wait's deadline was seen late, a core defect (C1), fixed by 19.5.** The `paid` wait's timeout committed at the look the earlier `sent`
+   wait had scheduled (deadline 08:08:33, timeout 08:13:30). Each waiting wait now has its own row, so the unpaid order ends within seconds of
+   its link with P at its default; the tests no longer pin P, and the row `link-expired` is gone.
 5. **S4 again.** A party's machine client that captures a payment must `get` its order, and the e-sign service must `get` its contract. The
    rows `gateway`, `carrier` and `esign` allow that only while the party's record is `sent`.
 6. **The consent client's scopes cover only the master data** (`erp-assistant`). So case 1's test widens them by the quote scopes, as the

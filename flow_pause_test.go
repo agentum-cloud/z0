@@ -271,8 +271,8 @@ func TestPauseVsSend(t *testing.T) {
 	})
 }
 
-// TestPauseVsTimer: the wake of an approval and the polls that come while the run is paused settle nothing, and the run's own row ends instead of
-// being asked again: after the one pending look, the driver reads the run no more.
+// TestPauseVsTimer: the wake of an approval and the polls that come while the run is paused settle nothing, and no row of the run is asked again:
+// after the one pending look, the driver reads the run no more (the wait's own row looks at the wait alone).
 func TestPauseVsTimer(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -352,7 +352,7 @@ func TestResumePastDeadline(t *testing.T) {
 }
 
 // TestResumeKeepsWaiting: a pause keeps the stored end of a wait: after resume the wait goes on with the deadline
-// it had, and the run's own row looks again at min(deadline, now + P), so with a P longer than the wait the incident comes at the deadline, not P
+// it had, and the wait's own row looks again at min(deadline, t0 + k·P), so with a P longer than the wait the incident comes at the deadline, not P
 // after the resume.
 func TestResumeKeepsWaiting(t *testing.T) {
 	t.Parallel()
@@ -379,8 +379,8 @@ func TestResumeKeepsWaiting(t *testing.T) {
 	})
 }
 
-// TestResumeAfterPollEnded: the poll row of the run ended while it was paused, and no wake finds the wait (the lookup of the wake finds none): resume
-// leaves a new row, which looks at the wait again, so the approval that comes after is settled within P.
+// TestResumeAfterPollEnded: a look of the wait's own row came while the run was paused, and no wake finds the wait (the lookup of the wake finds
+// none): the row looks again while the deadline is ahead, so the approval that comes after the resume is settled within P.
 func TestResumeAfterPollEnded(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -826,7 +826,7 @@ func TestResumeKeepsTheRunsChain(t *testing.T) {
 					if code, _, b := w.approve("carol:person", rec, ""); code != 200 {
 						t.Fatalf("approve: %d %s", code, b)
 					}
-					time.Sleep(400 * time.Millisecond) // the poll row of the run is delivered and ended: only the resume can drive it
+					time.Sleep(400 * time.Millisecond) // the wait's own row looks while the run is paused and settles nothing: only the resume runs it again
 				}
 			}
 			if got := w.ends(run); got != c.ends || (c.ends == fl.RunIncident) != (pays.count() == 0) {
