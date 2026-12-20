@@ -104,37 +104,27 @@ func (r *Runner) scan(ev model.Event, ver map[string]any, a fl.At) error {
 			return r.later()
 		}
 	}
-	after := now // the window the pass covered ends at now, or at the cursor when it is ahead of now
-	if from.After(now) {
-		after = from
-	}
-	return &outbox.WaitError{At: wall().Add(r.nextPass(fid, res, a, after, now))}
+	return &outbox.WaitError{At: wall().Add(r.nextPass(fid, res, a, now))}
 }
 
-// nextPass is how long after now the next pass of the scan comes: at the next due the flow's account reads after `after`, never later than P.
-// The read is one list of the records due in (after, now + P], made as the flow at READ COMMITTED (no SERIALIZABLE page: it only says when to
-// look). A record that commits after it with an earlier due is a phantom it misses: its run comes at the clamp, now + P, from the next pass, or
-// from its own write's row (due), once by the key of its instant.
+// nextPass is how long after now the next pass of the scan comes: at the next due the flow's account reads, never later than P. The read is
+// one list of the records due in (now, now + P], made as the flow at READ COMMITTED (no SERIALIZABLE page: it only says when to look; a due a
+// cursor ahead of now covered already costs one pass that finds nothing). A record that commits after it with an earlier due is a phantom it
+// misses: its run comes at the clamp, now + P, from the next pass, or from its own write's row (due), once by the key of its instant.
 // Law: FlowAt.cursor_covered
-func (r *Runner) nextPass(fid string, res model.Resource, a fl.At, after, now time.Time) time.Duration {
+func (r *Runner) nextPass(fid string, res model.Resource, a fl.At, now time.Time) time.Duration {
 	p := r.pollEvery()
-	if !after.Before(now.Add(p)) {
-		return p
-	}
 	field, _ := res.Field(a.Field)
 	bound := func(t time.Time) string {
-		if field.Type == model.Date { // a day keeps every record that can lie inside; the exact test is the due below
+		if field.Type == model.Date { // a date's due is its midnight plus the offset, so the day of the bound is exact
 			return t.UTC().Format(time.DateOnly)
 		}
 		return model.TimeText(t)
 	}
-	query := url.Values{a.Field + "_gt": {bound(after.Add(-a.Offset))}, a.Field + "_lte": {bound(now.Add(p - a.Offset))}}
-	recs, code := r.listAll(r.asFlow(fid), "/"+res.Plural, query, 0)
-	if code != http.StatusOK {
-		return p
-	}
+	query := url.Values{a.Field + "_gt": {bound(now.Add(-a.Offset))}, a.Field + "_lte": {bound(now.Add(p - a.Offset))}}
+	recs, _ := r.listAll(r.asFlow(fid), "/"+res.Plural, query, 0) // none when the read is refused: P
 	for _, rec := range recs {
-		if due, has := a.Due(rec); has && due.After(after) && due.Before(now.Add(p)) {
+		if due, has := a.Due(rec); has && due.Sub(now) < p {
 			p = due.Sub(now)
 		}
 	}
