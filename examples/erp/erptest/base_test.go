@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/examples/erp/erptest"
@@ -28,11 +27,6 @@ func flowRow(key, flow string, actions ...string) string {
 	return `{"key":"` + key + `","when":{"all":[{"field":"$actor.id","eq":{"flow":"` + flow + `"}},{"field":"$request.action","in":["` + strings.Join(actions, `","`) + `"]}]},"then":{"effect":"allow"}}`
 }
 
-// actorRow lets the actor id make the actions on a resource.
-func actorRow(key, id string, actions ...string) string {
-	return `{"key":"` + key + `","when":{"all":[{"field":"$actor.id","eq":"` + id + `"},{"field":"$request.action","in":["` + strings.Join(actions, `","`) + `"]}]},"then":{"effect":"allow"}}`
-}
-
 // ok is the outcome a completed step row kept (its answer, the outputs among it).
 func ok(step map[string]any) string {
 	o, _ := step["outcome"].(map[string]any)
@@ -41,8 +35,9 @@ func ok(step map[string]any) string {
 }
 
 // TestBaseTokens: a person's login, an agent's consent (the code grant of erp-assistant) and a standing agent (client_credentials of a machine
-// client) are three principals the rows tell apart by $request.kind, $actor.via and $request.token, and a write records the actor, the kind and
-// the via of each. A table of customer has one create row for each, on its own code: each token creates its own and none of the other two.
+// client) are three principals the rows tell apart by $request.kind and $actor.via, and a write records the actor, the kind and the via of each.
+// The three tokens are all access, so the $request.token atom of each row is the same (it keeps the rows to a login's or a client's token, never
+// a key or a run). A table of customer has one create row for each, on its own code: each token creates its own and none of the other two.
 func TestBaseTokens(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)
@@ -88,42 +83,100 @@ func TestBaseTokens(t *testing.T) {
 	}
 }
 
+// TestMasterStaffOnly: staff and customers are separate. erp-web admits no sign-up (staff join by invitation), and a stranger who signs up
+// through erp-shop is a customer: no staff_member, so the master tables give them the catalogue and no write. Their vendor create and their
+// product reprice are 403, and their vendor approve is 404, the vendor being hidden from a customer; the records stay as they were. A staff
+// member makes the same three writes.
+func TestMasterStaffOnly(t *testing.T) {
+	t.Parallel()
+	w := erptest.New(t)
+	if c, out, _ := w.Do("", "POST", "/auth/signup", `{"email":"walkin@example.com","password":"`+erptest.Password+`","client_id":"`+erptest.WebClient+`"}`); c != 404 {
+		t.Errorf("a sign-up through erp-web: %d %v, want 404", c, out)
+	}
+	staff, eve := w.Person("sam"), w.Customer("eve")
+	v := w.Make(staff, "/vendors", `{"code":"V1","name":"A"}`)
+	p := w.Make(staff, "/products", `{"sku":"P1","name":"p","price":"9.00","vendor_id":"`+v+`"}`)
+	tag := func(path string) string { _, _, h := w.Do(staff, "GET", path, ""); return h.Get("ETag") }
+	if c, out, _ := w.Do(eve, "POST", "/vendors", `{"code":"V2","name":"B"}`); c != 403 {
+		t.Errorf("the customer creates a vendor: %d %v, want 403", c, out)
+	}
+	if c, out, _ := w.Do(eve, "PATCH", "/products/"+p, `{"price":"0.01"}`, "If-Match", tag("/products/"+p)); c != 403 {
+		t.Errorf("the customer reprices a product: %d %v, want 403", c, out)
+	}
+	if c, out, _ := w.Do(eve, "POST", "/vendors/"+v+"/approve", `{}`, "If-Match", tag("/vendors/"+v)); c != 404 {
+		t.Errorf("the customer approves a vendor: %d %v, want 404", c, out)
+	}
+	if n := w.Count(`SELECT count(*) FROM vendors WHERE status = 'new'`) + w.Count(`SELECT count(*) FROM products WHERE id = $1 AND price = 9.00`, p); n != 2 {
+		t.Errorf("a refused write changed the master data")
+	}
+	w.Get(eve, "/products/"+p) // the catalogue
+	w.Make(staff, "/customers", `{"code":"C1","name":"One"}`)
+	if c, out, _ := w.Do(eve, "GET", "/customers", ""); c == 200 && out["items"] != nil && len(out["items"].([]any)) != 0 {
+		t.Errorf("the customer lists the customers: %v", out)
+	}
+	if c := w.Move(staff, "/vendors/"+v, "approve", ""); c != 200 {
+		t.Errorf("the staff member approves the vendor: %d", c)
+	}
+	if c := w.Patch(staff, "/products/"+p, `{"price":"8.00"}`); c != 200 {
+		t.Errorf("the staff member reprices the product: %d", c)
+	}
+}
+
 // P1 (cases 7, 14, 15): a seed flow that reads $old and $new of email_verified_at starts one run when identity proves an address (the module's
 // own confirmed fact, a write with no actor): none for a sign-up that is not proved, and none for a later proof of an address that was verified
 // already (a password reset). The trigger names the action, user.proof: a flow on user.patch hears none of the proofs (measured), though the
 // event's Op is patch (docs/identity.md, "Events of the user").
+//
+// ann's first run ends before her reset, so one_run_per_record refuses nothing and only the $old atom can keep the reset from a second run;
+// the control, the same flow without that atom, counts the second run.
 func TestProbeP1VerifiedAddressStartsOneRun(t *testing.T) {
 	t.Parallel()
-	w := erptest.New(t, erptest.Seed([]byte(`[{"name":"p1-verified","definition":{"trigger":{"type":"user.proof","criteria":{"all":[
-		{"field":"$old.email_verified_at","eq":null},{"field":"$new.email_verified_at","ne":null}]}},"steps":[{"stepId":"hold","delay":"1h"}]}}]`)))
-	w.AddRows("user", flowRow("p1-reads", "p1-verified", "get"))
-	fid := w.FlowID("p1-verified")
-	if f := w.Get(w.Owner(), "/flows/"+fid); f["active_version_id"] == nil {
-		t.Fatalf("the seed flow is not in force: %v", f)
-	}
-	w.Person("ann")
-	ann := w.UserID("ann")
-	w.RunOn(fid, ann)
-	// bob signs up and proves nothing; ann resets her password, which proves her address again
-	if c, out, _ := w.Do("", "POST", "/auth/signup", `{"email":"bob@example.com","password":"`+erptest.Password+`","client_id":"`+erptest.WebClient+`"}`); c != 202 {
-		t.Fatalf("bob's sign-up: %d %v", c, out)
-	}
-	c, out, _ := w.Do("", "POST", "/auth/otp", `{"email":"ann@example.com","purpose":"reset"}`)
-	if c != 202 {
-		t.Fatalf("ann asks a reset: %d %v", c, out)
-	}
-	body := fmt.Sprintf(`{"challenge":%q,"email":"ann@example.com","purpose":"reset","code":%q,"password":"another horse battery staple"}`, out["challenge"], w.Mail.Code(t, "ann@example.com", "reset"))
-	if c, out, _ := w.Do("", "POST", "/auth/otp/verify", body); c != 200 {
-		t.Fatalf("ann's reset: %d %v", c, out)
-	}
-	w.Person("cy") // a third proof: its run is the mark that the writes before it were delivered
-	w.RunOn(fid, w.UserID("cy"))
-	time.Sleep(300 * time.Millisecond)
-	if n := w.Count(`SELECT count(*) FROM flow_runs WHERE flow_id = $1 AND record_id = $2`, fid, ann); n != 1 {
-		t.Errorf("ann's proof and reset started %d runs, want 1", n)
-	}
-	if n := w.Count(`SELECT count(*) FROM flow_runs r JOIN users u ON u.id::text = r.record_id WHERE r.flow_id = $1 AND u.email = 'bob@example.com'`, fid); n != 0 {
-		t.Errorf("bob's sign-up that proved nothing started %d runs", n)
+	for name, c := range map[string]struct {
+		criteria string
+		ann      int
+	}{
+		"probe":   {`{"field":"$old.email_verified_at","eq":null},{"field":"$new.email_verified_at","ne":null}`, 1},
+		"control": {`{"field":"$new.email_verified_at","ne":null}`, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := erptest.New(t, erptest.Seed([]byte(`[{"name":"p1-verified","definition":{"trigger":{"type":"user.proof","criteria":{"all":[`+c.criteria+`]}},
+				"steps":[{"stepId":"read","operationId":"get_user","parameters":{"id":"$input.id"}}]}}]`)))
+			w.AddRows("user", flowRow("p1-reads", "p1-verified", "get"))
+			fid := w.FlowID("p1-verified")
+			if f := w.Get(w.Owner(), "/flows/"+fid); f["active_version_id"] == nil {
+				t.Fatalf("the seed flow is not in force: %v", f)
+			}
+			w.Customer("ann")
+			ann := w.UserID("ann")
+			if run := w.RunOn(fid, ann); w.Ends(run) != "done" {
+				t.Fatalf("ann's first run: %v", w.Steps(run))
+			}
+			// bob signs up and proves nothing; ann resets her password, which proves her address again
+			if c, out, _ := w.Do("", "POST", "/auth/signup", `{"email":"bob@example.com","password":"`+erptest.Password+`","client_id":"`+erptest.ShopClient+`"}`); c != 202 {
+				t.Fatalf("bob's sign-up: %d %v", c, out)
+			}
+			seen := w.Mail.Seen("ann@example.com", "reset")
+			c2, out, _ := w.Do("", "POST", "/auth/otp", `{"email":"ann@example.com","purpose":"reset"}`)
+			if c2 != 202 {
+				t.Fatalf("ann asks a reset: %d %v", c2, out)
+			}
+			body := fmt.Sprintf(`{"challenge":%q,"email":"ann@example.com","purpose":"reset","code":%q,"password":"another horse battery staple"}`, out["challenge"], w.Mail.Code(t, "ann@example.com", "reset", seen))
+			if c, out, _ := w.Do("", "POST", "/auth/otp/verify", body); c != 200 {
+				t.Fatalf("ann's reset: %d %v", c, out)
+			}
+			// every event of ann and bob is in the outbox from its commit: none pending means each was delivered, the flow's trigger included
+			w.Eventually("the outbox delivered ann's and bob's writes", func() bool {
+				return w.Count(`SELECT count(*) FROM z0_outbox WHERE status IN ('pending', 'claimed')
+					AND record_id::text IN (SELECT id::text FROM users WHERE email IN ('ann@example.com', 'bob@example.com'))`) == 0
+			})
+			if n := w.Count(`SELECT count(*) FROM flow_runs WHERE flow_id = $1 AND record_id = $2`, fid, ann); n != c.ann {
+				t.Errorf("ann's proof and reset started %d runs, want %d", n, c.ann)
+			}
+			if n := w.Count(`SELECT count(*) FROM flow_runs r JOIN users u ON u.id::text = r.record_id WHERE r.flow_id = $1 AND u.email = 'bob@example.com'`, fid); n != 0 {
+				t.Errorf("bob's sign-up that proved nothing started %d runs", n)
+			}
+		})
 	}
 }
 
@@ -134,7 +187,7 @@ func TestProbeP2FlowDisablesAUser(t *testing.T) {
 	vic := w.Person("vic")
 	// the trigger names the resource a run is on: no test enables a user, so only the start by hand makes a run
 	fid, ver := w.Flow("p2-disable", `{"trigger":{"type":"user.enable"},"steps":[{"stepId":"off","operationId":"disable_user","parameters":{"id":"$input.id"}}]}`)
-	w.AddRows("user", actorRow("owner-reads", w.OwnerID(), "get"), flowRow("p2-disables", "p2-disable", "get", "disable"))
+	w.AddRows("user", flowRow("p2-disables", "p2-disable", "get", "disable")) // the owner's get of a user is the world's (Person)
 	w.Activate(ver)
 	run := w.Start(fid, w.UserID("vic"))
 	if got := w.Ends(run); got != "done" {
@@ -150,21 +203,23 @@ func TestProbeP2FlowDisablesAUser(t *testing.T) {
 
 // P3 (cases 6, 15): a step keeps $response.body#/items/0/id of a list call, and the next step reads it.
 //
-// GAP: the save refuses a call step of a list operation (422 not_supported "a step calls no list, upload or download", at
-// /definition/steps/0/operationId), so a flow cannot take the first record of a list; and a flow with no trigger cannot read $input (the save
-// answers unknown_path "id is not an input"), so its trigger names the resource it is started on. The one way over a list is each (P4, P5),
-// which runs its body for every record and has no first.
+// GAP, narrower than "no list": the save refuses a call step of a list operation (422 not_supported "a step calls no list, upload or download",
+// at /definition/steps/0/operationId), a deliberate refusal. A lookup by a unique field is still possible: an each over the list filtered by it
+// (at most one item) with the dependent calls in its body (P4). What a flow cannot do: carry a value of an item past the each or across a wait
+// (the outputs of a body stay in the body), and take the first of a sorted list (case 15: an each filters by equality only, with no sort).
+// Also: a flow with no trigger cannot read $input (the save answers unknown_path "id is not an input"), so its trigger names the resource it
+// is started on.
 func TestProbeP3OutputOfAList(t *testing.T) {
-	t.Skip("core gap: a flow call step cannot call a list operation (422 not_supported at the save); each is the only way over a list, and it has no first item")
+	t.Skip("core gap: a flow cannot carry an item's value past an each or across a wait, nor take the first of a sorted list (a call step of a list is 422 not_supported; each filters by equality, with no sort)")
 	t.Parallel()
 	w := erptest.New(t)
-	o := w.Owner()
+	o := w.Person("sam")
 	w.Make(o, "/customers", `{"code":"C1","name":"One"}`)
 	two := w.Make(o, "/customers", `{"code":"C2","name":"Two"}`)
 	fid, ver := w.Flow("p3-first", `{"trigger":{"type":"customer.patch","fields":["tier"]},"steps":[
 		{"stepId":"find","operationId":"list_customers","parameters":{"code":"$input.code"},"outputs":{"first":"$response.body#/items/0/id"}},
 		{"stepId":"read","operationId":"get_customer","parameters":{"id":"$steps.find.first"},"outputs":{"name":"$response.body#/name"}}]}`)
-	w.AddRows("customer", flowRow("p3-reads", "p3-first", "get", "list"))
+	w.AddRows("customer", flowRow("p3-reads", "p3-first", "get", "list"), `{"key":"owner-starts","when":{"all":[{"field":"$actor.id","eq":"`+w.OwnerID()+`"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`)
 	w.Activate(ver)
 	run := w.Start(fid, two)
 	if got := w.Ends(run); got != "done" || !strings.Contains(ok(w.Steps(run)["read"]), `"Two"`) {
@@ -176,7 +231,7 @@ func TestProbeP3OutputOfAList(t *testing.T) {
 func TestProbeP4EachByAnEdge(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)
-	o := w.Owner()
+	o := w.Person("sam")
 	v1, v2 := w.Make(o, "/vendors", `{"code":"V1","name":"A"}`), w.Make(o, "/vendors", `{"code":"V2","name":"B"}`)
 	for i, v := range []string{v1, v1, v2} {
 		w.Make(o, "/products", fmt.Sprintf(`{"sku":"P%d","name":"p","price":"1.00","vendor_id":%q}`, i, v))
@@ -184,7 +239,8 @@ func TestProbeP4EachByAnEdge(t *testing.T) {
 	// the trigger names the resource a run is on ($input is typed by it): no test approves a vendor, so only the start by hand makes a run
 	fid, ver := w.Flow("p4-each", `{"trigger":{"type":"vendor.approve"},"steps":[{"stepId":"off","each":{"operationId":"list_products","parameters":{"vendor_id":"$input.id"}},
 		"steps":[{"stepId":"deactivate","operationId":"patch_product","parameters":{"id":"$item.id"},"requestBody":{"active":false}}]}]}`)
-	w.AddRows("vendor", flowRow("p4-reads", "p4-each", "get"))
+	// the owner starts the run by hand on a vendor, so reads it: a test actor's admin row (the master gives reads to staff alone)
+	w.AddRows("vendor", flowRow("p4-reads", "p4-each", "get"), `{"key":"owner-starts","when":{"all":[{"field":"$actor.id","eq":"`+w.OwnerID()+`"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`)
 	w.AddRows("product", flowRow("p4-writes", "p4-each", "get", "list", "patch"))
 	w.Activate(ver)
 	run := w.Start(fid, v1)
@@ -200,20 +256,23 @@ func TestProbeP4EachByAnEdge(t *testing.T) {
 // invitation.accept whose input holds the address (measured); the join, an each over the customers of $input.email that marks the one it finds
 // (a call step cannot list, P3), is refused at the save.
 //
-// GAP: identity's addresses (invitation.email, user.email) are String fields and an app's address is a z0.Email field, and a flow value has no
-// cast: the each's filter is 422 kind_mismatch ("email" is a string and "email" a email). An app that joins by address declares its own address
-// as a String (MaxLen 254), the kind identity uses.
+// GAP of contrib/identity, not of flow values: identity declares its addresses (invitation.email, user.email) as String fields, while core
+// offers z0.Email, which an app's address is. Core's kind rule holds as documented (a reference has the kind of the field it is compared with,
+// docs/policy-reference.md, kind_mismatch), so the each's filter is 422 kind_mismatch ("email" is a string and "email" a email). The story it
+// asks is identity's addresses as z0.Email (identity uses core for everything), not a cast in flow values. Until then an app that joins by
+// address declares its own address as a String (MaxLen 254), the kind identity uses.
 func TestProbeP5InvitationJoinsByAddress(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)
-	o := w.Owner()
-	other := w.Make(o, "/customers", `{"code":"H0","name":"Other","email":"other@example.com"}`)
-	hire := w.Make(o, "/customers", `{"code":"H1","name":"Hire","email":"hire@example.com"}`)
+	s, o := w.Person("sam"), w.Owner() // the staff member writes the customers, the owner invites (the world's rows, Person)
+	other := w.Make(s, "/customers", `{"code":"H0","name":"Other","email":"other@example.com"}`)
+	hire := w.Make(s, "/customers", `{"code":"H1","name":"Hire","email":"hire@example.com"}`)
 	fid, ver := w.Flow("p5-hears", `{"trigger":{"type":"invitation.accept"},"steps":[{"stepId":"hold","delay":"1h"}]}`)
-	w.AddRows("invitation", actorRow("owner-invites", w.OwnerID(), "create", "get", "list"), flowRow("p5-reads", "p5-hears", "get"))
+	w.AddRows("invitation", flowRow("p5-reads", "p5-hears", "get"))
 	w.Activate(ver)
+	seen := w.Mail.Seen("hire@example.com", "invite")
 	inv := w.Make(o, "/invitations", `{"email":"hire@example.com"}`)
-	token := w.Mail.Code(t, "hire@example.com", "invite")
+	token := w.Mail.Code(t, "hire@example.com", "invite", seen)
 	if c, out, _ := w.Do("", "POST", "/auth/invitations/accept", `{"token":"`+token+`","client_id":"`+erptest.WebClient+`"}`); c != 204 {
 		t.Fatalf("the accept: %d %v", c, out)
 	}
@@ -221,21 +280,22 @@ func TestProbeP5InvitationJoinsByAddress(t *testing.T) {
 		t.Fatalf("the run's input: %v", in)
 	}
 	t.Run("join", func(t *testing.T) {
-		t.Skip("core gap: invitation.email is a String and customer.email a z0.Email; a flow value has no cast, so the each's filter is 422 kind_mismatch")
+		t.Skip("identity gap: contrib/identity declares invitation.email as a String, not core's z0.Email, so the each's filter on customer.email is 422 kind_mismatch (core's kind rule)")
 		fid, ver := w.Flow("p5-join", `{"trigger":{"type":"invitation.accept"},"steps":[{"stepId":"find","each":{"operationId":"list_customers","parameters":{"email":"$input.email"}},
 			"steps":[{"stepId":"mark","operationId":"patch_customer","parameters":{"id":"$item.id"},"requestBody":{"tier":"gold"}}]}]}`)
 		w.AddRows("invitation", flowRow("p5-join-reads", "p5-join", "get"))
 		w.AddRows("customer", flowRow("p5-marks", "p5-join", "get", "list", "patch"))
 		w.Activate(ver)
+		seen := w.Mail.Seen("hire@example.com", "invite")
 		inv := w.Make(o, "/invitations", `{"email":"hire@example.com"}`)
-		token := w.Mail.Code(t, "hire@example.com", "invite")
+		token := w.Mail.Code(t, "hire@example.com", "invite", seen)
 		if c, out, _ := w.Do("", "POST", "/auth/invitations/accept", `{"token":"`+token+`","client_id":"`+erptest.WebClient+`"}`); c != 204 {
 			t.Fatalf("the accept: %d %v", c, out)
 		}
 		if got := w.Ends(w.RunOn(fid, inv)); got != "done" {
 			t.Fatalf("the run is %s", got)
 		}
-		if h, x := w.Get(o, "/customers/"+hire)["tier"], w.Get(o, "/customers/"+other)["tier"]; h != "gold" || x != "standard" {
+		if h, x := w.Get(s, "/customers/"+hire)["tier"], w.Get(s, "/customers/"+other)["tier"]; h != "gold" || x != "standard" {
 			t.Errorf("the hire's customer is %v, the other %v: want gold and standard", h, x)
 		}
 	})

@@ -44,8 +44,11 @@ const (
 	OwnerMail = "owner@example.com"
 	// Password is the password of every person of a world.
 	Password = "correct horse battery staple"
-	// WebClient is the static client persons sign up and log in through (seed/identity.json, signup open).
+	// WebClient is the static client of the staff (seed/identity.json, signup invitation): a person joins by accepting an owner's invitation
+	// through it, as case 7 hires them.
 	WebClient = "erp-web"
+	// ShopClient is the static client of the customers (seed/identity.json, signup open): anyone signs up through it.
+	ShopClient = "erp-shop"
 	// AssistantClient is the static client of ceiling agent a person consents to (a code grant): its tokens are the person, Via the client.
 	AssistantClient = "erp-assistant"
 	assistantCB     = "http://127.0.0.1:8765/agent"
@@ -74,7 +77,7 @@ func Main(m *testing.M) {
 }
 
 var ddl = sync.OnceValues(func() (string, error) {
-	cmd := exec.Command(os.Args[0], "ddl")
+	cmd := exec.Command(os.Args[0], "ddl") // #nosec G204 -- the test binary runs itself, with a fixed argument
 	cmd.Env = append(os.Environ(), ddlEnv+"=1")
 	out, err := cmd.Output()
 	return string(out), err
@@ -98,7 +101,7 @@ func Seed(docs ...[]byte) Option {
 	}
 }
 
-// Seeds replaces the app's seed documents by docs, in that order.
+// Seeds replaces the app's seed documents by docs, in that order: for P6 alone, which measures the seed itself. A case runs on the app's seed.
 func Seeds(docs ...[]byte) Option {
 	return func(c *config) { c.replaced, c.seeds = true, nil; Seed(docs...)(c) }
 }
@@ -119,6 +122,7 @@ type World struct {
 	uid   map[string]string // person -> user id
 	owner string            // the owner's login, made at its first use
 
+	hiring   sync.Once // the owner's rows on users, invitations and staff members (Person, Standing)
 	machines sync.Once // the owner's rows on machine clients and their secrets (Standing)
 }
 
@@ -173,21 +177,26 @@ func (m *Mailbox) send(_ context.Context, msg mail.Message) error {
 	return nil
 }
 
-// Code waits for the newest mail of purpose to an address and answers its code (the mail is sent after the commit, by the outbox).
-func (m *Mailbox) Code(t *testing.T, to, purpose string) string {
+// of are the mails of purpose to an address, in the order they came.
+func (m *Mailbox) of(to, purpose string) []mail.Message {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(m.msgs), func(x mail.Message) bool { return x.To != to || x.Purpose != purpose })
+}
+
+// Seen is how many mails of purpose to an address the box holds: read it before the request that sends one, and give it to Code.
+func (m *Mailbox) Seen(to, purpose string) int { return len(m.of(to, purpose)) }
+
+// Code waits for a mail of purpose to an address beyond the seen ones (the mail is sent after the commit, by the outbox) and answers the code
+// of the first of them, the one the request after Seen sent: never a code of an earlier request.
+func (m *Mailbox) Code(t *testing.T, to, purpose string, seen int) string {
 	t.Helper()
 	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		m.mu.Lock()
-		for i := len(m.msgs) - 1; i >= 0; i-- {
-			if m.msgs[i].To == to && m.msgs[i].Purpose == purpose {
-				c := m.msgs[i].Code
-				m.mu.Unlock()
-				return c
-			}
+		if got := m.of(to, purpose); len(got) > seen {
+			return got[seen].Code
 		}
-		m.mu.Unlock()
 	}
-	t.Fatalf("no %s mail to %s", purpose, to)
+	t.Fatalf("no %s mail to %s beyond the %d seen", purpose, to, seen)
 	return ""
 }
 
@@ -301,9 +310,35 @@ func (w *World) Count(q string, args ...any) int {
 // Mail is the address of the person name.
 func Mail(name string) string { return name + "@example.com" }
 
-// Person is the access token of the person name's login: the first call signs them up through erp-web and proves the address with the mailed
-// code, which logs them in.
+// Person is the access token of the staff member name's login. The first call hires them as case 7 does: the owner invites the address, the
+// person accepts through erp-web (invitation only), the owner makes their staff_member (what the master tables ask of staff), and the person
+// sets Password with a mailed reset code, which logs them in. A name is one person: Person and Customer share the names of a world.
 func (w *World) Person(name string) string {
+	w.T.Helper()
+	return w.join(name, func(email string) string {
+		o := w.Owner()
+		w.admin()
+		seen := w.Mail.Seen(email, "invite")
+		w.Make(o, "/invitations", `{"email":"`+email+`"}`)
+		if c, out, _ := w.Do("", "POST", "/auth/invitations/accept", `{"token":"`+w.Mail.Code(w.T, email, "invite", seen)+`","client_id":"`+WebClient+`"}`); c != http.StatusNoContent {
+			w.T.Fatalf("the accept of %s: %d %v", email, c, out)
+		}
+		w.Make(o, "/staff_members", `{"user_id":"`+w.userOf(email)+`"}`)
+		return w.otp(email, "reset", "/auth/otp", fmt.Sprintf(`{"email":%q,"purpose":"reset"}`, email))
+	})
+}
+
+// Customer is the access token of the customer name's login: the first call signs them up through erp-shop (open) and proves the address with
+// the mailed code, which logs them in. A customer has no staff_member.
+func (w *World) Customer(name string) string {
+	w.T.Helper()
+	return w.join(name, func(email string) string {
+		return w.otp(email, "verify", "/auth/signup", fmt.Sprintf(`{"email":%q,"password":%q,"client_id":%q}`, email, Password, ShopClient))
+	})
+}
+
+// join is the token of name, made by enrol on the first call and kept with the user id.
+func (w *World) join(name string, enrol func(email string) string) string {
 	w.T.Helper()
 	w.mu.Lock()
 	tok := w.tok[name]
@@ -312,34 +347,58 @@ func (w *World) Person(name string) string {
 		return tok
 	}
 	email := Mail(name)
-	code, out, _ := w.Do("", "POST", "/auth/signup", fmt.Sprintf(`{"email":%q,"password":%q,"client_id":%q}`, email, Password, WebClient))
-	if code != 202 {
-		w.T.Fatalf("the sign-up of %s: %d %v", name, code, out)
-	}
-	tok = w.prove(email, out)
-	var id string
-	if err := w.Pool.QueryRow(context.Background(), `SELECT id::text FROM users WHERE email = $1`, email).Scan(&id); err != nil {
-		w.T.Fatal(err)
-	}
+	tok = enrol(email)
+	id := w.userOf(email)
 	w.mu.Lock()
 	w.tok[name], w.uid[name] = tok, id
 	w.mu.Unlock()
 	return tok
 }
 
-// prove sends the mailed verify code of the challenge out and answers the access token of the login it makes.
-func (w *World) prove(email string, out map[string]any) string {
+// admin puts in force, once a world, the owner's rows the app's seed leaves to an admin: get a user (an edge to a user, staff_member.user_id or
+// oauth_client.actor_id, is read as the writer), invite, and make a staff member. They are the test's, not the app's (README, "Measures").
+func (w *World) admin() {
+	w.hiring.Do(func() {
+		id := w.OwnerID()
+		w.AddRows("user", ownerRow("world-owner-reads-users", id, "get"))
+		w.AddRows("invitation", ownerRow("world-owner-invites", id, "create", "get"))
+		w.AddRows("staff_member", ownerRow("world-owner-hires", id, "create", "get"))
+	})
+}
+
+// otp asks a code of purpose for the address by POST path body (a sign-up, or /auth/otp), sends the mailed code back (a reset sets Password)
+// and answers the access token of the login it makes.
+func (w *World) otp(email, purpose, path, body string) string {
 	w.T.Helper()
-	body := fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":"verify","code":%q}`, out["challenge"], email, w.Mail.Code(w.T, email, "verify"))
-	code, out, _ := w.Do("", "POST", "/auth/otp/verify", body)
+	seen := w.Mail.Seen(email, purpose)
+	code, out, _ := w.Do("", "POST", path, body)
+	if code != http.StatusAccepted {
+		w.T.Fatalf("%s for %s: %d %v", path, email, code, out)
+	}
+	password := ""
+	if purpose == "reset" {
+		password = fmt.Sprintf(`,"password":%q`, Password)
+	}
+	body = fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":%q,"code":%q%s}`, out["challenge"], email, purpose, w.Mail.Code(w.T, email, purpose, seen), password)
+	code, out, _ = w.Do("", "POST", "/auth/otp/verify", body)
 	tok, _ := out["access_token"].(string)
-	if code != 200 || tok == "" {
-		w.T.Fatalf("the proof of %s: %d %v", email, code, out)
+	if code != http.StatusOK || tok == "" {
+		w.T.Fatalf("the %s code of %s: %d %v", purpose, email, code, out)
 	}
 	return tok
 }
 
-// UserID is the user id of the person name (signed up by Person).
+// userOf is the user id of the address (a read; the API lists no user to the owner).
+func (w *World) userOf(email string) string {
+	w.T.Helper()
+	var id string
+	if err := w.Pool.QueryRow(context.Background(), `SELECT id::text FROM users WHERE email = $1`, email).Scan(&id); err != nil {
+		w.T.Fatal(err)
+	}
+	return id
+}
+
+// UserID is the user id of the person name (hired by Person, or a customer of Customer called first).
 func (w *World) UserID(name string) string {
 	w.T.Helper()
 	w.Person(name)
@@ -358,11 +417,7 @@ func (w *World) Owner() string {
 	if tok != "" {
 		return tok
 	}
-	code, out, _ := w.Do("", "POST", "/auth/otp", fmt.Sprintf(`{"email":%q,"purpose":"verify"}`, OwnerMail))
-	if code != 202 {
-		w.T.Fatalf("the owner asks a code: %d %v", code, out)
-	}
-	tok = w.prove(OwnerMail, out)
+	tok = w.otp(OwnerMail, "verify", "/auth/otp", fmt.Sprintf(`{"email":%q,"purpose":"verify"}`, OwnerMail))
 	w.mu.Lock()
 	w.owner = tok
 	w.mu.Unlock()
@@ -372,11 +427,7 @@ func (w *World) Owner() string {
 // OwnerID is the user id of the owner.
 func (w *World) OwnerID() string {
 	w.T.Helper()
-	var id string
-	if err := w.Pool.QueryRow(context.Background(), `SELECT id::text FROM users WHERE email = $1`, OwnerMail).Scan(&id); err != nil {
-		w.T.Fatal(err)
-	}
-	return id
+	return w.userOf(OwnerMail)
 }
 
 // consentKind is the hidden field of the consent page that names the kind it shows; the form posts it back.
@@ -460,7 +511,7 @@ func (b *browser) do(method, target string, form url.Values) *httptest.ResponseR
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	for k, v := range b.cookies {
-		req.AddCookie(&http.Cookie{Name: k, Value: v})
+		req.AddCookie(&http.Cookie{Name: k, Value: v}) // #nosec G124 -- a cookie a request carries back: Secure, HttpOnly and SameSite are the server's, on its answer
 	}
 	res := httptest.NewRecorder()
 	b.w.App.ServeHTTP(res, req)
@@ -480,11 +531,10 @@ func (b *browser) do(method, target string, form url.Values) *httptest.ResponseR
 func (w *World) Standing(name, scopes string) string {
 	w.T.Helper()
 	actor, o := w.UserID(name), w.Owner()
+	w.admin() // the edge actor_id is read as the writer
 	w.machines.Do(func() {
-		w.AddRows("user", ownerRow("owner-names-actors", w.OwnerID(), "get")) // the edge actor_id is read as the writer
-		w.AddRows("oauth_client", ownerRow("owner-makes-machines", w.OwnerID(), "create", "get"))
-		w.Put("oauth_client_secret", `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[`+
-			ownerRow("owner-makes-secrets", w.OwnerID(), "create", "activate", "get")+`]}`) // a Digest create is judged as its activate too
+		w.AddRows("oauth_client", ownerRow("world-owner-makes-machines", w.OwnerID(), "create", "get"))
+		w.AddRows("oauth_client_secret", ownerRow("world-owner-makes-secrets", w.OwnerID(), "create", "activate", "get")) // a Digest create is judged as its activate too
 	})
 	c, out, _ := w.Do(o, "POST", "/oauth_clients", `{"name":"`+name+`","allowed_scopes":"`+scopes+`","kind_ceiling":"agent","token_endpoint_auth_method":"client_secret_post","signup":"closed","redirect_uris":[],"actor_id":"`+actor+`"}`)
 	if c != http.StatusCreated {
@@ -534,11 +584,15 @@ func (w *World) Put(resource, table string) {
 	}
 }
 
-// AddRows puts in force the table of the resource with the rows (JSON objects) added after its own, as a new version by the owner. A row may
-// name a flow as {"flow": "<name>"}.
+// AddRows puts in force the table of the resource with the rows (JSON objects) added after its own, as a new version by the owner; a resource
+// with no table (closed) gets one that denies by default, holding the rows. A row may name a flow as {"flow": "<name>"}. In a case it is for a
+// test actor's admin rows only: a rule of the business is a row of the app's seed (README, "Rules of the tests").
 func (w *World) AddRows(resource string, rows ...string) {
 	w.T.Helper()
 	_, table := w.table(resource)
+	if table == nil {
+		_ = json.Unmarshal([]byte(`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"}}`), &table)
+	}
 	for _, r := range rows {
 		var row any
 		if err := json.Unmarshal([]byte(r), &row); err != nil {
